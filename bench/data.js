@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795888212163,
+  "lastUpdate": 1795888733574,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -59430,6 +59430,48 @@ window.BENCHMARK_DATA = {
             "value": 101.365933,
             "unit": "ms",
             "extra": "median of 5 runs: 101.071, 101.086, 101.366, 101.654, 102.458 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "ce4bbb38e5d50752ba9cf8d97cec8ddee6c2af0c",
+          "message": "piececlaim: a removal holds the claims lock only to judge and claim, and a refusal names the holder (#8024) (#8048)\n\n* fix(piececlaim): a removal holds the claims lock only to judge and claim, and a refusal names who holds it (#8024)\n\npiececlaim::removing ran the whole removal (git checks, the forge's merged-request\nquery, git worktree remove, the branch's deletion) under the workspace's claims\nlock, so a second removal or any brokered write in the workspace waited 5 s and\nwas refused. The removal is now judged, and a free folder claimed for the\nremoving chat, under the lock; the removal runs outside it, and the lock is\ntaken again only for the removed line. The folder's claim, not the lock, keeps\na second chat out while it goes, as for any write.\n\nEach taker writes its pid, chat number and since into .claims.lock and empties\nit before letting go; a take that waited too long names that holder and how\nlong it has held the lock (numbers and a timestamp only). A removal that loses\nthe race once tries once more before refusing.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8GM5MH66W143BX8N2DQZ4TY\nPurlis-Persona: steward\n\n* Claims lock, round 2 (#8048): a refused removal releases its own claim; a branch is force-deleted only at its judged tip; a hard-linked lock is refused\n\n- A chat's removal that does not happen writes a `released` line for the claim it took\n  (one it held before stays), and one for its own claim once the folder is gone, so it does\n  not come back with a folder cut again under the name. Not a declaration: the briefing\n  does not read the piece as done. docs/plane-format.md records it, and what a crash\n  mid-removal leaves.\n- drop_carried takes the tip read before the judge and deletes only at it, at every caller\n  (prune's folders and gone branches, worktree remove, a gone folder's --delete-branch,\n  the window's discard): a commit made during the removal keeps the branch.\n- .claims.lock with more than one link is refused.\n- A slow lock's refusal names the last holder its lock records and when it took it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HABY5F38GRBTAT61ZGCJ0Q\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-28T17:15:47Z",
+          "tree_id": "cc6fac55e6fa819dcf640a01565105f17041ab41",
+          "url": "https://github.com/purlis/purlis/commit/ce4bbb38e5d50752ba9cf8d97cec8ddee6c2af0c"
+        },
+        "date": 1795888726623,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7278125,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.711, 0.716, 0.728, 0.744, 0.759 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.573088500000004,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.415, 16.551, 16.573, 16.633, 16.688 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.7869125,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.595, 101.713, 101.787, 101.916, 101.937 ms"
           }
         ]
       }
