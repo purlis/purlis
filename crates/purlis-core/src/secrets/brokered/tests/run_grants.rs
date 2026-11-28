@@ -4827,9 +4827,9 @@ fn the_notebook_runners_of_8055_are_offered_no_run_grant() {
 }
 
 /// The query consoles #8055's comment names, each of which runs a shell command or the code it is
-/// handed: `duckdb` by its `.shell`, Hive's `beeline` by its `!sh` and `hive` by its `!`, Pig's
-/// `pig` by its `sh`, and Spark's consoles `spark-shell`, `pyspark` and `sparkR`, by the name it
-/// is run by; and Spark's `spark-submit`, which runs the application it is handed.
+/// handed: `duckdb` by its `.shell` and `.system`, Hive's `beeline` by its `!sh` and `hive` by
+/// its `!`, Pig's `pig` by its `sh`, and Spark's consoles `spark-shell`, `pyspark` and `sparkR`, by
+/// the name it is run by; and Spark's `spark-submit`, which runs the application it is handed.
 #[test]
 fn the_query_consoles_of_8055_are_offered_no_run_grant() {
     for name in [
@@ -4848,8 +4848,8 @@ fn the_query_consoles_of_8055_are_offered_no_run_grant() {
 
 /// The file managers #8055 and its comment name, each of which runs a shell command or opens a
 /// file with a program: Midnight Commander's `mcview` and `mcdiff`, `xplr`, `broot`, whose
-/// `--conf` names the files of the verbs it runs, `joshuto`, `clifm`, `fff`, `far2l` and
-/// superfile's `spf`.
+/// `--conf` names the files of the verbs it runs and whose `--cmd` runs verbs, `joshuto`, `clifm`,
+/// `fff`, `far2l` and superfile's `spf`.
 #[test]
 fn the_file_managers_of_8055_are_offered_no_run_grant() {
     for name in [
@@ -4871,7 +4871,7 @@ fn the_shells_of_8055_are_offered_no_run_grant() {
 /// plan9port's programs #8055's comment names: `9`, which runs the command it is handed, `9term`,
 /// a terminal that runs a shell, and `win`, which runs one in an `acme` window.
 #[test]
-fn plan9ports_programs_of_8055_are_offered_no_run_grant() {
+fn the_plan9port_programs_of_8055_are_offered_no_run_grant() {
     for name in ["9", "9term", "win"] {
         refused_as_running_others(name);
     }

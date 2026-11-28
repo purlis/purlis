@@ -103,7 +103,9 @@ another program that shares the name.
   `charm`, a command line for its key-value store and file store, shares a name with PyCharm's
   launcher and loses its Allow. aquaproj's `aqua` shares one with JetBrains Aqua's, and it installs
   and runs the tools it is handed (`aqua exec`), so that reach costs nothing. By their first and
-  last parts the rows reach every `studio-<word>`, `<word>-studio`, `<word>-gateway` and the rest.
+  last parts the rows reach every `studio-<word>`, `<word>-studio`, `<word>-gateway` and the rest:
+  any program named for a studio or a gateway that way, an API gateway's command line among them,
+  loses its Allow. None of those is on the machine either.
 - **`amp`** (delegated: recommended path: refused whole). A common word. The editor's own
   documentation was not in reach, and it is refused on #8055's reading and on the conservative
   side. Sourcegraph's coding agent `amp` shares the name, and it runs shell commands, so that reach
@@ -124,9 +126,10 @@ another program that shares the name.
   its `command` segment, so that reach costs nothing.
 - **`9`** and **`win`** (delegated: recommended path: refused whole). plan9port's `9` runs the
   command it is handed, as `env` does, and its `win` runs a shell in an `acme` window. A
-  one-letter row and a common word; neither is on the machine. The `9` row reaches only `9`,
-  `9-<word>`, its stem before a `.`, and its `g` and `gnu` forms, as a name of digits has no
-  version to take off.
+  one-letter row and a common word; neither is on the machine. The `9` row reaches `9`,
+  `9-<word>`, its stem before a `.`, its versions after a `-` or a `_` (`9-1`, `9_1`), and its `g`
+  and `gnu` forms. A bare `9<digits>` is not reached: its version taken off would leave nothing,
+  so the forms keep the name whole.
 - **`q`** (delegated: recommended path: refused whole). A one-letter row, kdb+'s interpreter.
   harelba's `q`, which runs SQL over text files, shares the name and loses its Allow. Neither is on
   the machine. The row reaches `q-<word>`, `<word>-q`, `gq` and the versioned `q2` and `q3`.
@@ -141,11 +144,13 @@ another program that shares the name.
   above, runs no shell command, and it loses its Allow with the row, as macOS's `vis` filter lost
   its with #8037's `vis`. A key is not a reason to run a desk calculator, so this costs little.
   GNU's `dc` runs one by `!`, and a row can only match a name, so it cannot tell the two apart. By
-  its `g` form the row also reaches GCC's D compiler `gdc`, which loads plugins as `gcc` does.
+  its `g` form the row also reaches GCC's D compiler `gdc`, which loads the plugins its `-fplugin`
+  names as `gcc` does, and `gcc` is refused already, so that reach costs nothing.
 - **`seed`**, **`idle`** and **`yap`** (delegated: recommended path: refused whole). Common words,
   and each is an interpreter that runs the code it is handed. Only IDLE is on the machine. The
   `idle` row reaches `idle3`, which keeps a row of its own (a unit test pins it), and every
-  versioned IDLE (`idle3.12`, `idle3.14`, Debian's `idle-python3.11`), each of which runs code.
+  versioned IDLE (`idle3.12`, `idle3.14`), each of which runs code. Debian's `idle-python3.11` is
+  reached too, and was refused already by `REFUSED_PREFIXES`' `python`, by its last part.
 - **`apl`**, **`tpl`** and **`tjs`** (delegated: recommended path: refused whole). Short rows,
   each the program of a project #8055 names (above). The `apl` row reaches `gnu-apl` by its last
   part, and `gnu-apl` keeps a row of its own (a unit test pins it). Other tools called `tpl`, for

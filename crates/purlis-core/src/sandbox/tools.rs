@@ -3506,8 +3506,8 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     // `codium` row reaches; the agent IDEs `antigravity`, `qoder` and `pearai`, which are VS Code
     // forks with its terminal and extensions; LunarVim's `lvim` and the Neovim front-ends `fvim`
     // and `nvui`, which start `nvim`; vim's `evim`, `vimx`, `eview` and `rvim`, refused before this
-    // row only where each is a link to `vim`, and `rvim`, vim's restricted mode, on the
-    // conservative side; `vile` and `xvile`, which run a shell command by `:!` and filter through
+    // row only where each is a link to `vim` (`rvim`, vim's restricted mode, is refused on the
+    // conservative side); `vile` and `xvile`, which run a shell command by `:!` and filter through
     // one; `lem`, which runs Common Lisp; `howl`, which runs Lua and MoonScript; qemacs's own
     // binary `qe`, which runs a shell command by its `shell-command`, as `qemacs` does; `amp`, on
     // #8055's reading of its documentation and on the conservative side; and the IDEs `spyder`,
@@ -3601,9 +3601,10 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     // (`main`, in `idlelib/pyshell.py` of the Python 3.14 on the machine that did this), and
     // `idle3`, which the `idle` row reaches as its version and which keeps a row of its own (a unit
     // test pins it); bpython's debugger `bpdb`; Maxima's front-ends `xmaxima` and `rmaxima`; the
-    // JavaScript runtimes `gjs`, `seed`, `cjs`, txiki.js by its name `txiki` and its program `tjs`,
-    // and `llrt`; `luvit`, which runs Lua; and Mono's `csharp`. `seed` and `idle` are common words,
-    // and `tjs` a short row; what each costs is in ADR 0112's amendment for #8055.
+    // JavaScript runtimes `gjs`, `seed`, `cjs`, txiki.js by its name `txiki` and by its program
+    // `tjs`, beyond #8055's list, and `llrt`; `luvit`, which runs Lua; and Mono's `csharp`. `seed`
+    // and `idle` are common words, and `tjs` a short row; what each costs is in ADR 0112's
+    // amendment for #8055.
     "rexx",
     "raku",
     "rakudo",
@@ -3624,12 +3625,13 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     "csharp",
     // The array languages, Prologs and Forth #8055's comment names, refused on this list and not
     // on REFUSED_NAMES, as #8047's `swipl` and `gforth` are: each runs the code or the script it
-    // is handed. GNU APL by its name `gnu-apl` and its program `apl`, which reaches `gnu-apl` by
-    // its last part and which keeps that row (a unit test pins it); `dyalog`; J's `jconsole`, also
-    // the name of Java's JMX console, whose `-pluginpath` loads Java code; `bqn` and `cbqn`; kdb+'s
-    // `q`; `gprolog`, `yap`, `scryer-prolog`, and Trealla by its name `trealla` and its program
-    // `tpl`; and `pforth`. `q` is a one-letter row, `yap` a common word, and `apl` and `tpl` short
-    // rows; what each costs is in ADR 0112's amendment for #8055.
+    // is handed. GNU APL by its name `gnu-apl` and by its program `apl`, beyond #8055's comment,
+    // which reaches `gnu-apl` by its last part and which keeps that row (a unit test pins it);
+    // `dyalog`; J's `jconsole`, also the name of Java's JMX console, whose `-pluginpath` loads
+    // Java code; `bqn` and `cbqn`; kdb+'s `q`; `gprolog`, `yap`, `scryer-prolog`, and Trealla by
+    // its name `trealla` and by its program `tpl`, beyond #8055's comment; and `pforth`. `q` is a
+    // one-letter row, `yap` a common word, and `apl` and `tpl` short rows; what each costs is in
+    // ADR 0112's amendment for #8055.
     "gnu-apl",
     "apl",
     "dyalog",

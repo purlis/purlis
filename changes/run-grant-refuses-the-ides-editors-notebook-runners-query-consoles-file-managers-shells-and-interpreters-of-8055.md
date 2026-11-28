@@ -9,10 +9,11 @@
   (`duckdb`, `beeline`, `hive`, `pig`, `spark-shell`, `spark-submit`, `pyspark`, `sparkR`), **file
   managers** (`mcview`, `mcdiff`, `xplr`, `broot`, `joshuto`, `clifm`, `fff`, `far2l`, `spf`),
   **shells** (`sash`, `brush`, `mrsh`, `oh`, `closh`, `rash`, `xs`), **plan9port's** `9`, `9term`
-  and `win`, and **interpreters** (`rexx`, `raku`, `rakudo`, `moar`, `nqp`, `idle`, `idle3`,
-  `bpdb`, `xmaxima`, `rmaxima`, `gjs`, `seed`, `cjs`, `txiki`, `tjs`, `llrt`, `luvit`, `csharp`,
-  `gnu-apl`, `apl`, `dyalog`, `jconsole`, `bqn`, `cbqn`, `q`, `gprolog`, `yap`, `scryer-prolog`,
-  `trealla`, `tpl`, `pforth`, `gp`, `gap`, `M2`, `wolframscript`, `matlab`, `gnuplot`, `dc`).
+  and `win`, **interpreters** (`rexx`, `raku`, `rakudo`, `moar`, `nqp`, `idle`, `idle3`, `bpdb`,
+  `xmaxima`, `rmaxima`, `gjs`, `seed`, `cjs`, `txiki`, `tjs`, `llrt`, `luvit`, `csharp`), **array
+  languages, Prologs and Forth** (`gnu-apl`, `apl`, `dyalog`, `jconsole`, `bqn`, `cbqn`, `q`,
+  `gprolog`, `yap`, `scryer-prolog`, `trealla`, `tpl`, `pforth`) and **maths systems** (`gp`,
+  `gap`, `M2`, `wolframscript`, `matlab`, `gnuplot`, `dc`).
   Each runs the shell command, the task, the plugin or the code it is handed. A persona can still
   declare any of them as a tool (#8055).
 - **Programs that share a name, or a form of one, with these lose their Allow too.** These include
