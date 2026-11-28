@@ -4845,3 +4845,16 @@ fn the_query_consoles_of_8055_are_offered_no_run_grant() {
         refused_as_running_others(name);
     }
 }
+
+/// The file managers #8055 and its comment name, each of which runs a shell command or opens a
+/// file with a program: Midnight Commander's `mcview` and `mcdiff`, `xplr`, `broot`, whose
+/// `--conf` names the files of the verbs it runs, `joshuto`, `clifm`, `fff`, `far2l` and
+/// superfile's `spf`.
+#[test]
+fn the_file_managers_of_8055_are_offered_no_run_grant() {
+    for name in [
+        "mcview", "mcdiff", "xplr", "broot", "joshuto", "clifm", "fff", "far2l", "spf",
+    ] {
+        refused_as_running_others(name);
+    }
+}

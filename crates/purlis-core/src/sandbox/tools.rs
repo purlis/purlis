@@ -3556,6 +3556,24 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     "spark-submit",
     "pyspark",
     "sparkr",
+    // The file managers #8055 and its comment name, refused whole on what each is for, as `mc` and
+    // `ranger` are: Midnight Commander's `mcview` and `mcdiff`, which no form of the `mc` row
+    // reaches, as the forms split a name only at a `-`, and which start Midnight Commander with
+    // its subshell and user menu; `xplr`, which runs Lua and the shell commands its keys name;
+    // `broot`, whose `--conf` names the files of the verbs it runs, shell commands among them,
+    // and whose `--cmd` runs verbs (by its `--help`, on the machine that did this); `joshuto`,
+    // `clifm`, `fff`, `far2l` and superfile's `spf`, each of which runs a shell command or opens
+    // a file with the program its settings name. `fff` and `spf` are short rows; what each costs
+    // is in ADR 0112's amendment for #8055.
+    "mcview",
+    "mcdiff",
+    "xplr",
+    "broot",
+    "joshuto",
+    "clifm",
+    "fff",
+    "far2l",
+    "spf",
     // Kept offered, Allow once on the exact command alone (#5799, D-5619-7): `ssh`, `scp`,
     // `sftp`, `rsync`, `kubectl`, `psql`, `zip` and `wget` are the usual reason a chat is handed a
     // key at all. Only their forms that name a command, or a file that can, are refused
