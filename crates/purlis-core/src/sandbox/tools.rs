@@ -3594,6 +3594,34 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     "9",
     "9term",
     "win",
+    // The interpreters #8055 and its comment name, refused on this list and not on REFUSED_NAMES,
+    // as #8047's are: each runs the code or the script it is handed. `rexx`, Regina's and ooRexx's
+    // other name; Raku's `raku` and `rakudo`, its virtual machine `moar` and its compiler `nqp`;
+    // Python's `idle`, whose `-c` runs the command it is handed and whose `-r` runs a script
+    // (`main`, in `idlelib/pyshell.py` of the Python 3.14 on the machine that did this), and
+    // `idle3`, which the `idle` row reaches as its version and which keeps a row of its own (a unit
+    // test pins it); bpython's debugger `bpdb`; Maxima's front-ends `xmaxima` and `rmaxima`; the
+    // JavaScript runtimes `gjs`, `seed`, `cjs`, txiki.js by its name `txiki` and its program `tjs`,
+    // and `llrt`; `luvit`, which runs Lua; and Mono's `csharp`. `seed` and `idle` are common words,
+    // and `tjs` a short row; what each costs is in ADR 0112's amendment for #8055.
+    "rexx",
+    "raku",
+    "rakudo",
+    "moar",
+    "nqp",
+    "idle",
+    "idle3",
+    "bpdb",
+    "xmaxima",
+    "rmaxima",
+    "gjs",
+    "seed",
+    "cjs",
+    "luvit",
+    "txiki",
+    "tjs",
+    "llrt",
+    "csharp",
     // Kept offered, Allow once on the exact command alone (#5799, D-5619-7): `ssh`, `scp`,
     // `sftp`, `rsync`, `kubectl`, `psql`, `zip` and `wget` are the usual reason a chat is handed a
     // key at all. Only their forms that name a command, or a file that can, are refused

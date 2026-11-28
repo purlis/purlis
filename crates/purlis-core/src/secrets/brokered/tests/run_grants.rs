@@ -4876,3 +4876,17 @@ fn plan9ports_programs_of_8055_are_offered_no_run_grant() {
         refused_as_running_others(name);
     }
 }
+
+/// The interpreters #8055 and its comment name, each of which runs the code or the script it is
+/// handed: `rexx`, `raku`, `rakudo`, `moar` and `nqp`, Python's `idle` and `idle3`, bpython's
+/// `bpdb`, Maxima's `xmaxima` and `rmaxima`, the JavaScript runtimes `gjs`, `seed`, `cjs`,
+/// txiki.js as `txiki` and `tjs`, and `llrt`, `luvit`, and Mono's `csharp`.
+#[test]
+fn the_interpreters_of_8055_are_offered_no_run_grant() {
+    for name in [
+        "rexx", "raku", "rakudo", "moar", "nqp", "idle", "idle3", "bpdb", "xmaxima", "rmaxima",
+        "gjs", "seed", "cjs", "luvit", "txiki", "tjs", "llrt", "csharp",
+    ] {
+        refused_as_running_others(name);
+    }
+}
