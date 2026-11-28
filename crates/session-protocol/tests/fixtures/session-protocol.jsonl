@@ -285,3 +285,5 @@
 {"call":{"id":222,"command":"start_program","project":"01J9PRJCT00000000000000000","kind":"harness","harness":"claude","program":"01J9ZQ5000000000000000000A","start":"01JD3Q4M0R8W2ZK7A6F1B9CXYE"}}
 {"call":{"id":223,"command":"start_program","project":"01J9PRJCT00000000000000000","kind":"harness","workspace":"app","harness":"claude","profile":"work","profile_held":"3f0c1b9e5a7d2e4f6081a3c5e7f9b1d3a5c7e9f1b3d5f7a9c1e3f5a7b9d1f3e5"}}
 {"reply":{"re":223,"refused":{"code":"profile_changed","why":"the runner no longer holds profile `work` as it was kept"}}}
+{"call":{"id":224,"command":"heads_held","project":"01J9PRJCT00000000000000000","repo":"workspaces/app/web"}}
+{"reply":{"re":224,"ok":{"code":{"heads":[{"name":"refs/heads/fix-login","oid":"2222222222222222222222222222222222222222"},{"name":"refs/purlis/snapshots/fix-login","oid":"3333333333333333333333333333333333333333"}]}}}}

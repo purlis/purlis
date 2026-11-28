@@ -18,7 +18,11 @@
 //!
 //! What the runner held after each send is kept for the next, so a send carries only what the
 //! runner lacks. It is forgotten after a send that failed, and whenever the project is held
-//! again, so the next send is whole. The git calls are the core's ([`purlis_core::codelink`]).
+//! again. **A repository whose holding is not known is asked of the runner** (1.100, #7866, #7186
+//! Q6): the branches and snapshots it holds there, which the send leaves out, so a reconnect
+//! sends nothing the runner kept. A wrong claim fails safe: a bundle names its prerequisites by
+//! hash, a runner that lacks one refuses it, and a send that left anything out and was refused
+//! is made again whole. The git calls are the core's ([`purlis_core::codelink`]).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -30,7 +34,8 @@ use purlis_session_protocol::session::CodeRef;
 use crate::hostedsessions::HostLink;
 
 /// What a runner held of each repository after the last send, by its folder in the project
-/// (empty for the project's own): the commits a next send leaves out.
+/// (empty for the project's own): the commits a next send leaves out. A repository not in it is
+/// asked of the runner ([`have_of`]).
 pub(crate) type Sent = Mutex<HashMap<String, Vec<String>>>;
 
 fn code_refs(refs: Vec<Ref>) -> Vec<CodeRef> {
@@ -56,10 +61,44 @@ fn lock(sent: &Sent) -> std::sync::MutexGuard<'_, HashMap<String, Vec<String>>> 
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// **Forget what the runner held of every repository**, so the next send of each is whole: the
-/// project is held again, and the runner may hold none of it.
+/// **Forget what the runner held of every repository**: the project is held again, and the
+/// runner may hold any of it or none, so the next send of each asks it ([`have_of`]).
 pub(crate) fn forget(sent: &Sent) {
     lock(sent).clear();
+}
+
+/// **The commits a send of the repository at `rel` leaves out** (#7866): what the runner held
+/// after the last send there, or, where that is not known, what the runner says it holds now.
+/// A runner that can't say, or doesn't, is sent the repository whole.
+fn have_of(link: &HostLink, project: &str, rel: &str, sent: &Sent) -> Vec<String> {
+    if let Some(have) = lock(sent).get(rel) {
+        return have.clone();
+    }
+    match link.heads_held(project, rel) {
+        Ok(Some(heads)) => heads.into_iter().map(|one| one.oid).collect(),
+        Ok(None) => Vec::new(),
+        Err(why) => {
+            tracing::info!(
+                "purlis: the runner did not say what it holds of {}, so it is sent whole: {why}",
+                shown(rel)
+            );
+            Vec::new()
+        }
+    }
+}
+
+/// **`once` with what the runner holds left out, and again whole where that failed** (#7866),
+/// whatever the failure was, as [`send`] does: no runner's words are read to tell a refused
+/// prerequisite from another failure, so a claim of what the runner holds that is wrong costs one
+/// send, never the send.
+fn whole_if_refused<T>(
+    have: &[String],
+    once: impl Fn(&[String]) -> Result<T, String>,
+) -> Result<T, String> {
+    match once(have) {
+        Err(_) if !have.is_empty() => once(&[]),
+        answered => answered,
+    }
 }
 
 fn scratch() -> Result<tempfile::TempDir, String> {
@@ -80,7 +119,7 @@ pub(crate) fn send(
 ) -> Result<(), String> {
     let repo = folder_of(root, rel)?;
     let leave_out = leave_out_of(root, rel)?;
-    let have = lock(sent).get(rel).cloned().unwrap_or_default();
+    let have = have_of(link, project, rel, sent);
     let once = |have: &[String]| -> Result<(Vec<Ref>, Vec<String>), String> {
         let scratch = scratch()?;
         codelink::send(&repo, &leave_out, have, scratch.path(), |sending| {
@@ -97,7 +136,7 @@ pub(crate) fn send(
     };
     // A send that leaves out what the runner held last may fail where the runner no longer holds
     // it: that send is made again whole, and what the runner held is not known after a send that
-    // failed, so the next one is whole too.
+    // failed, so the next one asks it ([`have_of`]).
     let (first, hit_by_it) = purlis_core::poollimits::attempt(|| once(&have));
     let answered = match first {
         // Sent again, what the first send hit refused nothing: only the send that answers offers.
@@ -175,16 +214,18 @@ pub(crate) fn send_ahead(
         let Some(branch) = codelink::current_branch(&repo) else {
             continue;
         };
-        let have = lock(sent).get(&rel).cloned().unwrap_or_default();
-        let scratch = scratch()?;
-        let into = scratch.path().join("ahead.bundle");
-        let ahead = codelink::bundle_branch(&repo, None, &branch, &have, &into, scratch.path())
-            .map_err(|why| why.to_string())
-            .and_then(|bundled| {
-                let bundle =
-                    (bundled.bundled == codelink::Bundled::Wrote).then_some(into.as_path());
-                link.send_code(project, &rel, code_refs(bundled.refs), None, bundle)
-            });
+        let have = have_of(link, project, &rel, sent);
+        let ahead = whole_if_refused(&have, |have| {
+            let scratch = scratch()?;
+            let into = scratch.path().join("ahead.bundle");
+            codelink::bundle_branch(&repo, None, &branch, have, &into, scratch.path())
+                .map_err(|why| why.to_string())
+                .and_then(|bundled| {
+                    let bundle =
+                        (bundled.bundled == codelink::Bundled::Wrote).then_some(into.as_path());
+                    link.send_code(project, &rel, code_refs(bundled.refs), None, bundle)
+                })
+        });
         match ahead {
             Ok(held) => {
                 lock(sent).insert(rel, held.into_iter().map(|one| one.oid).collect());
@@ -215,21 +256,23 @@ pub(crate) fn move_workspace_to(
     for rel in clones_of(root, workspace) {
         let repo = folder_of(root, &rel)?;
         let leave_out = leave_out_of(root, &rel)?;
-        let have = lock(sent).get(&rel).cloned().unwrap_or_default();
-        let scratch = scratch()?;
-        let into = scratch.path().join("work.bundle");
-        let moved = codelink::work_of(&repo, scratch.path(), &leave_out)
-            .and_then(|work| {
-                codelink::bundle_work(&repo, &work, &have, &into).map(|bundled| (work, bundled))
-            })
-            .map_err(|why| why.to_string())
-            .and_then(|(work, (refs, bundled))| {
-                let bundle = (bundled == codelink::Bundled::Wrote).then_some(into.as_path());
-                let checkout = format!("{}{}", codelink::HEADS, work.branch);
-                let held = link.send_work(project, &rel, code_refs(refs), checkout, bundle)?;
-                codelink::sent(&repo, &work).map_err(|why| why.to_string())?;
-                Ok(held)
-            });
+        let have = have_of(link, project, &rel, sent);
+        let moved = whole_if_refused(&have, |have| {
+            let scratch = scratch()?;
+            let into = scratch.path().join("work.bundle");
+            codelink::work_of(&repo, scratch.path(), &leave_out)
+                .and_then(|work| {
+                    codelink::bundle_work(&repo, &work, have, &into).map(|bundled| (work, bundled))
+                })
+                .map_err(|why| why.to_string())
+                .and_then(|(work, (refs, bundled))| {
+                    let bundle = (bundled == codelink::Bundled::Wrote).then_some(into.as_path());
+                    let checkout = format!("{}{}", codelink::HEADS, work.branch);
+                    let held = link.send_work(project, &rel, code_refs(refs), checkout, bundle)?;
+                    codelink::sent(&repo, &work).map_err(|why| why.to_string())?;
+                    Ok(held)
+                })
+        });
         match moved {
             Ok(held) => {
                 lock(sent).insert(rel, held.into_iter().map(|one| one.oid).collect());

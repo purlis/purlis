@@ -2462,6 +2462,26 @@ impl HostLink {
         }
     }
 
+    /// **The commits the host holds of `repo` in `project`** (1.100, #7866), by the branches and
+    /// snapshots a take there answers: none where it holds no such repository yet, and `None`
+    /// from a host before 1.100, which cannot say.
+    pub(crate) fn heads_held(
+        &self,
+        project: &str,
+        repo: &str,
+    ) -> Result<Option<Vec<session::CodeRef>>, String> {
+        if self.version() < session::KNOWS_HEADS_HELD {
+            return Ok(None);
+        }
+        match self.call(Command::HeadsHeld {
+            project: project.to_owned(),
+            repo: repo.to_owned(),
+        })? {
+            Answer::Code { heads } => Ok(Some(heads)),
+            _ => Err("the runner did not say which commits it holds".to_owned()),
+        }
+    }
+
     /// How long this link waits for any answer.
     pub(crate) fn answer_within(&self) -> Duration {
         if self.pool.is_some() {
