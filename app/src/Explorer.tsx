@@ -402,7 +402,7 @@ export function Explorer({
   const [filter, setFilter] = useState("");
   // PROTOTYPE (#7998, B14): the filter belongs to the scope it narrowed, so a change of scope
   // empties it, as React has state follow a prop, while drawing.
-  const filterScope = `${focus?.workspace}/${focus?.repo}/${focus?.piece}|${spot?.repo}/${spot?.piece}`;
+  const filterScope = `${workspace}|${focus?.workspace}/${focus?.repo}/${focus?.piece}|${spot?.repo}/${spot?.piece}`;
   const [filterOf, setFilterOf] = useState(filterScope);
   if (filterOf !== filterScope) {
     setFilterOf(filterScope);
@@ -688,6 +688,29 @@ export function Explorer({
   const cockpitKey = cockpit === undefined ? undefined : branchKey(cockpit.ref);
   const was = useRef(cockpitKey);
   const navRef = useRef<HTMLElement>(null);
+  /** Whether the keyboard was last inside the nav: a row it was on may since have gone. */
+  const wasIn = useRef(false);
+  /** PROTOTYPE (#7998): whether this Explorer is the prototype's, which drew a head of its own. */
+  const proto = useRef(false);
+  useEffect(() => {
+    if (cockpitHead !== undefined) proto.current = true;
+  });
+  useEffect(() => {
+    const nav = navRef.current;
+    if (nav === null) return;
+    const inside = () => (wasIn.current = true);
+    const outside = (event: FocusEvent) => {
+      // To nowhere (a row taken away, the window left) is not out.
+      if (event.relatedTarget !== null && !nav.contains(event.relatedTarget as Node))
+        wasIn.current = false;
+    };
+    nav.addEventListener("focusin", inside);
+    nav.addEventListener("focusout", outside);
+    return () => {
+      nav.removeEventListener("focusin", inside);
+      nav.removeEventListener("focusout", outside);
+    };
+  });
   useEffect(() => {
     if (workspace === undefined) return;
     const left = was.current;
@@ -695,8 +718,10 @@ export function Explorer({
     if (left === cockpitKey) return;
     const nav = navRef.current;
     const active = document.activeElement;
-    if (nav === null || (active !== document.body && active !== null && !nav.contains(active)))
-      return;
+    // PROTOTYPE (#7998, round 3): the keyboard on nothing moves only if it was last in here,
+    // where a row it was on went away; anything else holding it keeps it.
+    const lost = active === document.body || active === null;
+    if (nav === null || (lost ? proto.current && !wasIn.current : !nav.contains(active))) return;
     const wanted =
       cockpit !== undefined
         ? drawnOf(fileRows)[0]?.id
@@ -712,6 +737,10 @@ export function Explorer({
       );
       if (row !== undefined) row.focus();
       else if (wanted !== undefined && (tries += 1) < 20) soon = window.setTimeout(land, 16);
+      // PROTOTYPE (#7998, round 3): the one rule for an exit: the branch's row where the wide
+      // tree draws it, else its first row, so the keyboard stays in Files.
+      else if (proto.current)
+        nav.querySelector<HTMLElement>('[role="treegrid"] [role="row"]')?.focus();
     };
     land();
     return () => window.clearTimeout(soon);
@@ -1092,6 +1121,7 @@ export function Explorer({
 
   if (cockpit !== undefined) {
     const { ref, name, on } = cockpit;
+    const cockpitLevel = filesTop === undefined ? undefined : levelOf(files, filesTop);
     return (
       <nav
         ref={navRef}
@@ -1132,10 +1162,51 @@ export function Explorer({
             {state.trouble}
           </ReadRefused>
         )}
-        {filterBox}
-        <Tree aria-label={`Files of ${name}`} size="sm" fit="content" {...fileTree}>
-          {filesOf(ref.repo, ref.piece, `files-${ref.repo}-${ref.piece}`)}
-        </Tree>
+        {cockpitHead !== undefined && (
+          // PROTOTYPE (#7998, D8.13): no head-beside, and Collapse all back on the title row.
+          <ViewHeadLine
+            title={name}
+            actions={
+              <IconButton
+                size="sm"
+                variant="ghost"
+                aria-label="Collapse all folders"
+                tooltip="Collapse all folders"
+                onPress={() =>
+                  setExpanded((was) => {
+                    const mine = `${FILE_FOLD}${workspace}\u0000`;
+                    const now = new Set([...was].filter((key) => !key.startsWith(mine)));
+                    return now.size === was.size ? was : now;
+                  })
+                }
+                icon={<ChevronsDownUp className="node-icon" aria-hidden="true" />}
+              />
+            }
+          />
+        )}
+        {cockpitHead !== undefined && ref.piece !== null && cockpit.path === undefined ? (
+          // PROTOTYPE (#7998, round 3): until the listing answers, the folder is not read: it
+          // may be gone, and its refused read is not what to show.
+          <Pending>Reading the branches…</Pending>
+        ) : (
+          <>
+            {filterBox}
+            <Tree aria-label={`Files of ${name}`} size="sm" fit="content" {...fileTree}>
+              {cockpitHead !== undefined && filesTop !== undefined && cockpitLevel !== undefined
+                ? // PROTOTYPE (#7998, round 3): the folder's own rows, with no lone Files row.
+                  [
+                    <TopItems
+                      key={`${workspace}\u0000${folderKey(filesTop)}`}
+                      top={filesTop}
+                      level={cockpitLevel}
+                      reading={`Reading the files of ${name}…`}
+                      at={at}
+                    />,
+                  ]
+                : filesOf(ref.repo, ref.piece, `files-${ref.repo}-${ref.piece}`)}
+            </Tree>
+          </>
+        )}
         {pickedBar}
         {toggles}
       </nav>

@@ -156,78 +156,92 @@
   color: var(--text-secondary);
 }
 
-/* ---- The one design: a head block inside the Explorer's cockpit, then the tree ---- */
+/* ---- The one design: "Only <name>" on the title row, a two-line head, then the tree ---- */
 
-.np-head {
-  margin-block-end: var(--space-3);
+/* One quiet surface from the title row down to the head's rule: narrowed and wide differ before
+   a word is read. No card, no side stripe. */
+.np-side-body[data-narrowed] > .side-head {
+  background: var(--list-selected);
 }
 
-/* The breadcrumb, then the exit at the line's end. */
-.np-crumbs-line {
+.np-only {
   display: flex;
-  gap: var(--space-3);
-  align-items: flex-start;
-  justify-content: space-between;
-}
-
-.np-crumbs-line > .cockpit-crumbs {
-  flex: 1 1 auto;
-  min-inline-size: 0;
-}
-
-.np-crumbs-line > :last-child {
-  flex: none;
-}
-
-/* The name once, two lines at most; the full branch is the quiet line under it. */
-.np-head .cockpit-name > span {
-  display: -webkit-box;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-.np-full {
-  display: flex;
-  gap: var(--space-1);
+  gap: var(--space-2);
   align-items: center;
-  margin: var(--space-1) 0 0;
-  color: var(--text-secondary);
+  min-inline-size: 0;
 }
 
-.np-full-name {
-  min-inline-size: 0;
+.np-only > svg {
+  flex: none;
+  color: var(--accent-text);
+}
+
+.np-only > span {
   overflow: hidden;
-  font-family: var(--font-mono);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.np-head .cockpit-actions {
-  flex-wrap: wrap;
+/* The head sits flush with the title row's surface: out to the Explorer's own padding. */
+.np-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: calc(var(--space-4) * -1) calc(var(--space-4) * -1) var(--space-3);
+  padding: 0 var(--space-4) var(--space-3);
+  border-block-end: var(--separator-width) solid var(--border-subtle);
+  background: var(--list-selected);
 }
 
-/* The chats started in the branch: a few rows, then they scroll, so the tree keeps its room. */
-.np-chats-here {
-  max-block-size: 7rem;
-  margin-block-start: calc(var(--space-4) * -1);
-  padding-block: var(--space-2);
-  overflow-y: auto;
-  border-block-end: var(--separator-width) solid var(--border-subtle);
+.np-line {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: space-between;
+  min-block-size: var(--size-chrome);
+}
+
+.np-facts {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 0 var(--space-3);
+  min-inline-size: 0;
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.np-apart {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.np-line-end {
+  display: flex;
+  flex: none;
 }
 
 .np-went {
   padding: var(--space-3) var(--space-4) 0;
 }
 
-/* New chat keeps its width: the branch mark holds its room, drawn only while narrowed. */
-.np-new-chat .np-new-chat-mark {
-  visibility: hidden;
+/* New chat says where it starts in a fixed slot: the place's mark, then its name, cut. */
+.np-new-chat-slot {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  inline-size: 14ch;
+  margin-inline-start: var(--space-2);
+  padding-inline-start: var(--space-2);
+  border-inline-start: var(--separator-width) solid var(--border-subtle);
 }
 
-.np-new-chat[data-narrowed] .np-new-chat-mark {
-  visibility: visible;
+.np-new-chat-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* The row Files is narrowed to, marked in Repos. */

@@ -2,65 +2,64 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * **PROTOTYPE, never merged** (#7998, map #7990, decision #7994 as amended on 2026-11-29),
- * round 2: ONE design for the narrowed file list a branch click opens, and its edge stories.
- * Round 1's three variants and its switcher are gone; the critique
- * (`work/repos-view/reviews/proto-1/7998-critique.md`) picked A's shape with C's exit, B's tab
- * chip and today's cockpit.
+ * **PROTOTYPE, never merged** (#7998, map #7990, decision #7994 as amended; D8.9-13), round 3:
+ * ONE design for the narrowed file list a branch click opens, and its edge stories. Critiques:
+ * `work/repos-view/reviews/proto-1/7998-critique.md` and `proto-2/7998-critique.md`.
  *
- * **The one value**: a window holds, per workspace, the cockpit `focus` (today's
- * `focusedBranch`): a branch folder, a repo's own folder (`piece: null`), or none. It is what
- * Files lists, where the next chat starts (today only the pick, `spot`, says that) and what the
- * header is of; the pick retires. A click on a row in Repos sets it and opens the sidebar on
- * Files if it was hidden or on another view; another click replaces it (no stack); it is kept
- * with the window's views (Machine tier, device-bound), and forgotten silently once the
- * workspace's listing answers without its folder.
+ * **The one value**: a window holds, per workspace, the cockpit `focus`: a branch folder, a
+ * repo's own folder (`piece: null`), or none. It is what Files lists, where the next chat starts
+ * and what the head is of; the pick (`spot`) retires. A click on a row in Repos sets it and opens
+ * the sidebar on Files if it was hidden or on another view; another click replaces it (no
+ * stack); a reveal elsewhere (Show in Explorer) moves it too, and says so. It is kept with the
+ * window's views (Machine tier, device-bound).
  *
- * **What the sidebar draws while narrowed**, inside the REAL `Explorer`'s cockpit `nav` (through
- * a prototype-only `cockpitHead` hook, so the Explorer's Esc and its moves of the keyboard hold
- * for it): one block, then the tree.
+ * **The head is minimal and says "only"** (D8.13: the first file row about 120 px down):
  *
- * 1. A line: the breadcrumb (`smart-ide › purlis`, the workspace widening, the repo narrowing to
- *    the repo's own folder), ending in the exit, `Whole workspace` with its key, Esc, drawn on
- *    it. There is no sentence about Esc (the amendment of #7994: the key moves onto the button).
- * 2. The REAL `CockpitHeader`: the name once (the task title, or the branch without its tail,
- *    two lines at most), the full branch on a quiet line whose Copy button carries it as its
- *    tooltip, ahead/behind and changes, then Merge, Done and New chat here.
- * 3. The chats started in the branch, as rows, when there are any.
+ * 1. The sidebar's title row reads `Only <name>` (the task title, or the branch without its tail,
+ *    cut at a word's end), with the branch's chats as a count that opens them, and Collapse all
+ *    back on it. No head-beside (D8.13).
+ * 2. One line of facts (repo · ahead · behind · changes), then Merge, Done and Copy branch name.
+ * 3. New chat here, then the exit, `Whole workspace`, whose key cap (Esc) is drawn only while the
+ *    keyboard is in Files, where Esc does it.
  *
- * **Esc** widens only from Files, in the bubble phase, after anything inside took it (the
- * filter clearing itself, a menu closing): it is the Explorer's own handler. It never acts from
- * Repos (where React Aria's Esc clears a choice of many) or from a chat pane (where it is the
- * harness's, and interrupts a turn). An exit from Files keeps the keyboard in Files; the
- * workspace's row in Repos keeps it in Repos. Nothing looks a Repos row up by selector.
+ * Then the folder's own rows, with no lone Files row. The title row and the head share one quiet
+ * surface, so narrowed and wide differ before a word is read.
  *
- * **Where the next chat starts is said where chats are started**, always, sidebar or not: the
- * New chat button keeps its width and carries a branch mark, and its name and tooltip say where.
- * A chat started narrowed carries the branch on its tab.
+ * **Esc** widens only from Files, after anything inside took it: the Explorer's own handler.
+ * Never from Repos (where it clears a choice of rows) or a chat pane (where it interrupts a turn).
+ * **One focus rule, in the Explorer**: an exit from Files lands on the branch's row where the wide
+ * tree draws it, else on its first row; the keyboard on nothing moves only if it was last in
+ * Files. The workspace's row in Repos keeps it in Repos.
  *
- * Actions are stubs: they print what they would do in the log beside the window.
+ * **Where the next chat starts is said in words where chats are started**: the New chat button
+ * holds the place's name in a fixed-width slot after its mark (a branch, or a folder for a repo's
+ * own folder or the workspace), and the live message says "New chats start there".
+ *
+ * Every story's `play` asserts the state, the keyboard and the words that matter. Actions are
+ * stubs: they print what they would do in the log beside the window.
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { useArgs } from "storybook/preview-api";
+import { useEffect, useMemo, useReducer, useState } from "react";
 import { expect, waitFor } from "storybook/test";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import {
-  ChevronRight,
+  ArrowDown,
+  ArrowUp,
+  CircleCheck,
   Copy,
   FolderGit2,
   FolderOpen,
   Files,
   GitBranch,
+  GitMerge,
   MessageSquare,
   MessagesSquare,
   PanelBottom,
   Plus,
 } from "lucide-react";
 import { Explorer } from "./Explorer";
-import { CockpitHeader, useAheadBehind } from "./Cockpit";
+import { commitsSaid, useAheadBehind } from "./Cockpit";
 import type { Offer } from "./actions";
-import type { StatusRead } from "./branchStatus";
 import { ChatsHere, fixedChats, nothingKnown } from "./chatState";
 import type { FolderEntry, Panels as PanelsModel, Piece, PlaneId } from "./bindings";
 import type { WorkspaceState } from "./workspaceState";
@@ -72,6 +71,7 @@ import { List, ListRow, type Selection } from "./ui/list/List";
 import { RowLabel, RowLead, RowTrail } from "./ui/list/Row";
 import { EmptyState } from "./ui/empty-state/EmptyState";
 import { TextField } from "./ui/field/Field";
+import { Menu, MenuItem, MenuTrigger } from "./ui/menu/Menu";
 import { untilFocusWithin } from "./stories.testkit";
 
 // ---------------------------------------------------------------------------------------------
@@ -186,11 +186,13 @@ function nameOf(f: Focus): string {
   return branchOf(f)?.title ?? f.piece.replace(/-[a-z0-9]{8}$/, "");
 }
 
-/** Middle-ellipsised to `most` characters. */
-function middle(text: string, most: number): string {
+/** **Cut only at a word's end** (D8.8): at the last space or hyphen that fits in `most`,
+ *  with an ellipsis; the whole name is in the tooltip. */
+function wordCut(text: string, most: number): string {
   if (text.length <= most) return text;
-  const keep = most - 1;
-  return `${text.slice(0, Math.ceil(keep / 2))}…${text.slice(text.length - Math.floor(keep / 2))}`;
+  const room = text.slice(0, most - 1);
+  const end = Math.max(room.lastIndexOf(" "), room.lastIndexOf("-"));
+  return `${(end > most / 3 ? room.slice(0, end) : room).replace(/[\s-]+$/, "")}…`;
 }
 
 const pathOf = (ws: string, f: Focus) =>
@@ -346,7 +348,10 @@ type Win = {
   gone: ReadonlySet<string>;
   /** Whether git has answered the workspace's listing since launch. */
   listed: boolean;
-  /** The folder that went while narrowed: one quiet line, cleared by the next act in Files. */
+  /** Whether a narrowed head has been drawn since launch: what a later widening has to explain. */
+  drawn: boolean;
+  /** The folder that went while it was on screen: one quiet line, until the scope changes, a
+   *  file opens or Dismiss. */
   went?: { ws: string; name: string };
   said: string;
   log: string[];
@@ -366,19 +371,27 @@ type Act =
   | { type: "newChat"; how: string }
   | { type: "removeFolder" }
   | { type: "listed" }
+  | { type: "opened"; path: string }
   | { type: "settled" }
   | { type: "log"; line: string };
 
-/** Today's rule (`PlaneView.tsx`, #1152): a focus whose folder the answered listing lacks is
- *  forgotten, silently; never while the listing is still being read. */
+const startsThere = (f: Focus) => `Files shows only ${nameOf(f)}. New chats start there.`;
+
+/** A focus whose folder the answered listing lacks is forgotten (today's rule, #1152). Said
+ *  with the quiet line only if its head was on screen; otherwise silently. */
 function forgetGone(win: Win): Win {
   if (!win.listed) return win;
   const f = win.focus[win.ws];
   if (f === undefined || f.piece === null || !win.gone.has(goneKey(win.ws, f))) return win;
+  const seen = win.drawn && win.side === "files";
   return {
     ...win,
     focus: { ...win.focus, [win.ws]: undefined },
-    log: [...win.log, `forgot ${keyOf(f)}: the listing answered without its folder (silently)`],
+    went: seen ? { ws: win.ws, name: nameOf(f) } : undefined,
+    log: [
+      ...win.log,
+      `forgot ${keyOf(f)}: the listing answered without its folder (${seen ? "said, since its head was drawn" : "silently"})`,
+    ],
   };
 }
 
@@ -387,18 +400,22 @@ function reduce(win: Win, act: Act): Win {
   const f = win.focus[win.ws];
   switch (act.type) {
     case "narrow": {
-      act = { ...act, to: { repo: act.to.repo, piece: act.to.piece } };
+      const to: Focus = { repo: act.to.repo, piece: act.to.piece };
       const opened = win.side !== "files";
-      if (same(f, act.to) && !opened)
-        return { ...win, log: log(`${act.how} ${keyOf(act.to)}: already narrowed to it`) };
+      if (same(f, to) && !opened)
+        return { ...win, log: log(`${act.how} ${keyOf(to)}: already narrowed to it`) };
       return {
         ...win,
-        focus: { ...win.focus, [win.ws]: act.to },
+        focus: { ...win.focus, [win.ws]: to },
         side: "files",
+        drawn: true,
         went: undefined,
-        said: `Files shows only ${nameOf(act.to)}.`,
+        said:
+          act.how === "Show in Explorer"
+            ? `Show in Explorer narrowed Files to ${nameOf(to)}. New chats start there.`
+            : startsThere(to),
         log: log(
-          `${act.how}: narrow ${win.ws} to ${keyOf(act.to)}${opened ? ` (sidebar was ${win.side}: opened on Files)` : ""}`,
+          `${act.how}: narrow ${win.ws} to ${keyOf(to)}${opened ? ` (sidebar was ${win.side}: opened on Files)` : ""}`,
         ),
       };
     }
@@ -407,11 +424,17 @@ function reduce(win: Win, act: Act): Win {
       return {
         ...win,
         focus: { ...win.focus, [win.ws]: undefined },
-        said: "Files shows the whole workspace.",
+        went: undefined,
+        said: "Files shows the whole workspace. New chats start in its own folder.",
         log: log(`widen ${win.ws} by ${act.how}`),
       };
     case "side":
-      return { ...win, side: act.to, log: log(`sidebar: ${act.to}`) };
+      return {
+        ...win,
+        side: act.to,
+        drawn: win.drawn || (act.to === "files" && f !== undefined),
+        log: log(`sidebar: ${act.to}`),
+      };
     case "panel":
       return { ...win, panel: act.open, log: log(`Panel ${act.open ? "opened" : "closed"}`) };
     case "ws":
@@ -431,16 +454,21 @@ function reduce(win: Win, act: Act): Win {
         ...win,
         gone: new Set(win.gone).add(goneKey(win.ws, f)),
         focus: { ...win.focus, [win.ws]: undefined },
-        went: { ws: win.ws, name: nameOf(f) },
-        // The Notice says it; the live region does not say it again (B6).
+        // Said only where it was seen: on Chats, or hidden, Files just opens wide later.
+        went: win.side === "files" ? { ws: win.ws, name: nameOf(f) } : undefined,
+        // The Notice says it; the live region does not say it again.
         said: "",
-        log: log(`${keyOf(f)} landed; its branch and folder were removed (#7992): widened`),
+        log: log(
+          `${keyOf(f)} landed; its branch and folder were removed (#7992): widened${win.side === "files" ? "" : " (Files not on screen: no line)"}`,
+        ),
       };
     }
     case "listed":
       return forgetGone({ ...win, listed: true, log: log("git answered the listing") });
+    case "opened":
+      return { ...win, went: undefined, log: log(`would open ${act.path}`) };
     case "settled":
-      return win.went === undefined ? win : { ...win, went: undefined };
+      return win.went === undefined ? win : { ...win, went: undefined, log: log("Dismiss") };
     case "log":
       return { ...win, log: log(act.line) };
   }
@@ -457,177 +485,116 @@ function offersFor(f: Focus | undefined): ReadonlyMap<string, Offer> {
     { id, title, available: true, reason: "", does: { verb: "stub" } } as unknown as Offer,
   ];
   return new Map([
-    row(`worktree.merge:${at}`, `Merge ${f.piece} into main`),
-    row(`worktree.done:${at}`, `Mark ${f.piece} done`),
+    row(`worktree.merge:${at}`, `Merge into main`),
+    row(`worktree.done:${at}`, `Mark done`),
   ]);
 }
 
-function statusOf(f: Focus | undefined): StatusRead | undefined {
-  if (f === undefined) return undefined;
-  const changes = branchOf(f)?.changes ?? 0;
-  return {
-    status: {
-      refused: [],
-      changes: [],
-      folders: changes === 0 ? [] : [{ folder: "", mark: "changed", count: changes }],
-      more: 0,
-      base: "main",
-    },
-  } as unknown as StatusRead;
-}
+const WAITING = "Waiting for git's list of branches";
 
-/** Click beside multi-select (#7994's rows, critique 3.4): React Aria's two ways a row chooses. */
-type RowsChoose = "toggle" | "replace";
-
-function Window({
-  win,
-  dispatch,
-  rowsChoose,
-}: {
-  win: Win;
-  dispatch: (act: Act) => void;
-  rowsChoose: RowsChoose;
-}) {
+function Window({ win, dispatch }: { win: Win; dispatch: (act: Act) => void }) {
   const ws = win.ws;
   const f = win.focus[ws];
   const [head, setHead] = useState<HTMLElement | null>(null);
   const state = useMemo(() => stateOf(ws, win.gone, win.listed), [ws, win.gone, win.listed]);
   const apart = useAheadBehind(PLANE, ws, f, undefined);
   const offers = useMemo(() => offersFor(f), [f]);
-  const sideRef = useRef<HTMLDivElement>(null);
-  const [chosen, setChosen] = useState<Selection>(new Set());
+  /** Each repo's choice of rows: ⌘A chooses within its own group. */
+  const [chosen, setChosen] = useState<Record<string, Selection>>({});
   const [composer, setComposer] = useState("");
+  /** Whether the keyboard is in Files, where Esc widens: only then is its key drawn. */
+  const [inFiles, setInFiles] = useState(false);
+  const waiting = f !== undefined && f.piece !== null && !win.listed;
 
-  /** **An exit from Files keeps the keyboard in Files** (critique 7): on the tree's first row,
-   *  looked for a few frames, since the tree draws a row a moment after it knows of it. */
-  const landInFiles = () => {
-    let tries = 0;
-    const land = () => {
-      const row = sideRef.current?.querySelector<HTMLElement>('[role="treegrid"] [role="row"]');
-      if (row !== null && row !== undefined) row.focus();
-      else if ((tries += 1) < 30) requestAnimationFrame(land);
-    };
-    requestAnimationFrame(land);
-  };
-  const keyboardInFiles = () => {
-    const at = document.activeElement;
-    return at === null || at === document.body || (sideRef.current?.contains(at) ?? false);
-  };
-  const widen = (how: string) => {
-    const inFiles = keyboardInFiles();
-    dispatch({ type: "widen", how });
-    if (inFiles) landInFiles();
-  };
-  // The folder went under the keyboard: its row is gone, so the keyboard is nowhere (B5).
-  const went = win.went;
-  useEffect(() => {
-    if (went !== undefined && keyboardInFiles()) landInFiles();
-  }, [went]);
+  const widen = (how: string) => dispatch({ type: "widen", how });
 
+  const x = branchOf(f);
   const here = f === undefined ? [] : win.chats.filter((c) => c.ws === ws && same(c.focus, f));
+  const facts =
+    f === undefined ? null : waiting ? (
+      <span>{WAITING}…</span>
+    ) : (
+      <>
+        <span>{f.repo}</span>
+        {f.piece === null ? (
+          <span>on main</span>
+        ) : apart?.trouble !== undefined ? (
+          <span role="alert">{apart.trouble}</span>
+        ) : apart?.apart === undefined ? (
+          <span>Counting…</span>
+        ) : (
+          <span
+            className="np-apart"
+            aria-label={`${commitsSaid(apart.apart.ahead)} ahead, ${commitsSaid(apart.apart.behind)} behind ${apart.apart.base ?? "its base"}`}
+          >
+            <ArrowUp className="node-icon" aria-hidden="true" />
+            {apart.apart.ahead}
+            <ArrowDown className="node-icon" aria-hidden="true" />
+            {apart.apart.behind}
+          </span>
+        )}
+        <span>
+          {x === undefined || x.changes === 0
+            ? "no changes"
+            : `${x.changes} change${x.changes === 1 ? "" : "s"}`}
+        </span>
+      </>
+    );
+  const stub = (id: string) => () => dispatch({ type: "log", line: `would run ${id}` });
   const cockpitHead = f !== undefined && (
-    <div className="np-head">
-      <div className="np-crumbs-line">
-        <nav className="cockpit-crumbs" aria-label="Breadcrumb">
-          <ol className="ui-text-meta">
-            <li>
-              <Button
+    <section className="np-head" aria-label={`Only ${nameOf(f)}, ${f.repo}`}>
+      <div className="np-line">
+        <p className="np-facts ui-text-meta">{facts}</p>
+        {f.piece !== null && (
+          <span className="np-line-end">
+            {[
+              [`worktree.merge:${keyOf(f)}`, "Merge into main", GitMerge] as const,
+              [`worktree.done:${keyOf(f)}`, "Mark done", CircleCheck] as const,
+            ].map(([id, label, Icon]) => (
+              <IconButton
+                key={id}
                 size="sm"
                 variant="ghost"
-                tooltip="Files of the whole workspace"
-                onPress={() => widen("the breadcrumb's workspace")}
-              >
-                {ws}
-              </Button>
-            </li>
-            <li>
-              <ChevronRight className="node-icon" aria-hidden="true" />
-              {f.piece === null ? (
-                <span aria-current="location">{f.repo}</span>
-              ) : (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  tooltip={`Files of ${f.repo}'s own folder`}
-                  onPress={() =>
-                    dispatch({
-                      type: "narrow",
-                      to: { repo: f.repo, piece: null },
-                      how: "the breadcrumb's repo",
-                    })
-                  }
-                >
-                  {f.repo}
-                </Button>
-              )}
-            </li>
-          </ol>
-        </nav>
+                aria-label={label}
+                tooltip={waiting ? `${label}: ${WAITING.toLowerCase()}` : label}
+                isDisabled={waiting || offers.get(id) === undefined}
+                onPress={stub(id)}
+                icon={<Icon className="node-icon" aria-hidden="true" />}
+              />
+            ))}
+            <IconButton
+              size="sm"
+              variant="ghost"
+              aria-label="Copy branch name"
+              tooltip={`Copy branch name\n${f.piece}`}
+              onPress={() => dispatch({ type: "log", line: `would copy ${f.piece}` })}
+              icon={<Copy className="node-icon" aria-hidden="true" />}
+            />
+          </span>
+        )}
+      </div>
+      <div className="np-line">
+        <Button
+          size="sm"
+          isDisabled={waiting}
+          tooltip={waiting ? WAITING : undefined}
+          onPress={() => dispatch({ type: "newChat", how: "New chat here" })}
+          icon={<Plus className="node-icon" aria-hidden="true" />}
+        >
+          New chat here
+        </Button>
         <Button
           size="sm"
           variant="ghost"
           shortcut="Esc"
-          aria-keyshortcuts="Escape"
+          shortcutOff={!inFiles}
+          aria-keyshortcuts={inFiles ? "Escape" : undefined}
           onPress={() => widen("the Whole workspace button")}
         >
           Whole workspace
         </Button>
       </div>
-      <CockpitHeader
-        // For a repo's own folder, the branch it has checked out, as today's header says it.
-        name={f.piece === null ? "main" : nameOf(f)}
-        repo={f.repo}
-        piece={f.piece}
-        apart={apart}
-        status={statusOf(f)}
-        offers={offers}
-        onPress={(o) => dispatch({ type: "log", line: `would run ${o.id}` })}
-        full={
-          f.piece !== null && (
-            <p className="np-full ui-text-meta">
-              <span className="np-full-name">{middle(f.piece, 46)}</span>
-              <IconButton
-                size="sm"
-                variant="ghost"
-                aria-label={`Copy the branch name, ${f.piece}`}
-                tooltip={f.piece}
-                onPress={() => dispatch({ type: "log", line: `would copy ${f.piece}` })}
-                icon={<Copy className="node-icon" aria-hidden="true" />}
-              />
-            </p>
-          )
-        }
-        more={
-          <Button
-            size="sm"
-            onPress={() => dispatch({ type: "newChat", how: "New chat here" })}
-            icon={<Plus className="node-icon" aria-hidden="true" />}
-          >
-            New chat here
-          </Button>
-        }
-      />
-      {here.length > 0 && (
-        <div className="np-chats-here">
-          <List
-            aria-label={`Chats in ${nameOf(f)}`}
-            size="sm"
-            onAction={(key) =>
-              dispatch({ type: "log", line: `would bring chat ${String(key)} forward` })
-            }
-          >
-            {here.map((c) => (
-              <ListRow key={c.id} id={String(c.id)} textValue={c.title}>
-                <RowLead>
-                  <MessageSquare className="node-icon" aria-hidden="true" />
-                </RowLead>
-                <RowLabel>{c.title}</RowLabel>
-              </ListRow>
-            ))}
-          </List>
-        </div>
-      )}
-    </div>
+    </section>
   );
 
   const explorer = (
@@ -653,7 +620,7 @@ function Window({
           offers={offers}
           onPress={(o) => dispatch({ type: "log", line: `would run ${o.id}` })}
           onReadAgain={() => {}}
-          onOpenFile={(_, path) => dispatch({ type: "log", line: `would open ${path}` })}
+          onOpenFile={(_, path) => dispatch({ type: "opened", path })}
           onSearchContents={(kind, at, query) =>
             dispatch({
               type: "log",
@@ -671,14 +638,18 @@ function Window({
       : f.piece === null
         ? `${f.repo}'s own folder`
         : `${nameOf(f)} (${f.repo})`;
+  const slot = f === undefined ? ws : nameOf(f);
+  const SlotIcon = f === undefined || f.piece === null ? FolderGit2 : GitBranch;
   const groups = REPOS.map((repo) => ({
     repo,
     rows: win.listed
-      ? BRANCHES.filter((x) => x.repo === repo && !win.gone.has(goneKey(ws, x)))
+      ? BRANCHES.filter((b) => b.repo === repo && !win.gone.has(goneKey(ws, b)))
       : [],
   }));
-  const chosenCount = chosen === "all" ? -1 : chosen.size;
-  const filesShown = win.side === "files";
+  const chosenCount = groups.reduce((sum, { repo, rows }) => {
+    const keys = chosen[repo];
+    return sum + (keys === undefined ? 0 : keys === "all" ? rows.length + 1 : keys.size);
+  }, 0);
 
   return (
     <div className="np-window">
@@ -733,11 +704,56 @@ function Window({
         className="np-side"
         hidden={win.side === "hidden"}
       >
-        <div className="np-side-body" ref={sideRef}>
+        <div
+          className="np-side-body"
+          data-narrowed={win.side === "files" && f !== undefined ? "" : undefined}
+          onFocus={() => setInFiles(win.side === "files")}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setInFiles(false);
+          }}
+        >
           {win.side === "files" && (
             <>
               <div className="side-head" data-side="left">
-                <PanelTitle className="side-title">{ws}</PanelTitle>
+                {f === undefined ? (
+                  <PanelTitle className="side-title">{ws}</PanelTitle>
+                ) : (
+                  <PanelTitle
+                    className="side-title np-only"
+                    aria-label={`Files: only ${nameOf(f)}${f.piece === null ? "" : `, ${f.repo}`}`}
+                  >
+                    {f.piece === null ? (
+                      <FolderGit2 className="node-icon" aria-hidden="true" />
+                    ) : (
+                      <GitBranch className="node-icon" aria-hidden="true" />
+                    )}
+                    <span>Only {wordCut(nameOf(f), 26)}</span>
+                  </PanelTitle>
+                )}
+                {here.length > 0 && (
+                  <MenuTrigger>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label={`${here.length} chat${here.length === 1 ? "" : "s"} in this branch`}
+                      icon={<MessageSquare className="node-icon" aria-hidden="true" />}
+                    >
+                      {here.length}
+                    </Button>
+                    <Menu
+                      aria-label={`Chats in ${f === undefined ? "" : nameOf(f)}`}
+                      onAction={(key) =>
+                        dispatch({ type: "log", line: `would bring chat ${String(key)} forward` })
+                      }
+                    >
+                      {here.map((c) => (
+                        <MenuItem key={c.id} id={String(c.id)}>
+                          {c.title}
+                        </MenuItem>
+                      ))}
+                    </Menu>
+                  </MenuTrigger>
+                )}
                 <span className="view-actions" ref={setHead} />
               </div>
               {win.went !== undefined && win.went.ws === ws && (
@@ -756,14 +772,7 @@ function Window({
                   </Notice>
                 </div>
               )}
-              <div
-                className="region-view"
-                // The line goes with the next thing the person does in Files.
-                onPointerDown={() => dispatch({ type: "settled" })}
-                onKeyDown={(e) => e.key !== "Tab" && dispatch({ type: "settled" })}
-              >
-                {explorer}
-              </div>
+              <div className="region-view">{explorer}</div>
             </>
           )}
           {win.side === "chats" && (
@@ -810,7 +819,7 @@ function Window({
                       ) : (
                         <GitBranch className="node-icon" aria-hidden="true" />
                       )}{" "}
-                      {nameOf(c.focus)}
+                      {wordCut(nameOf(c.focus), 24)}
                     </span>
                   )}
                 </li>
@@ -820,14 +829,19 @@ function Window({
             size="sm"
             variant="primary"
             className="np-new-chat"
-            data-narrowed={f === undefined ? undefined : ""}
-            aria-label={`New chat, starts in ${startsIn}`}
-            tooltip={`Starts in ${startsIn}`}
+            isDisabled={waiting}
+            aria-label={
+              waiting ? `New chat: ${WAITING.toLowerCase()}` : `New chat, starts in ${startsIn}`
+            }
+            tooltip={waiting ? WAITING : `Starts in ${startsIn}`}
             onPress={() => dispatch({ type: "newChat", how: "the New chat button" })}
             icon={<Plus className="node-icon" aria-hidden="true" />}
           >
             New chat
-            <GitBranch className="node-icon np-new-chat-mark" aria-hidden="true" />
+            <span className="np-new-chat-slot">
+              <SlotIcon className="node-icon" aria-hidden="true" />
+              <span className="np-new-chat-name">{wordCut(slot, 14)}</span>
+            </span>
           </Button>
         </div>
         <TextField
@@ -845,10 +859,12 @@ function Window({
           <span className="ui-text-meta">
             {win.listed ? `${BRANCHES.length} branch folders` : "Reading the branches…"}
           </span>
-          {chosenCount !== 0 && (
+          {chosenCount > 0 && (
             <span className="np-chosen ui-text-meta" role="group" aria-label="Chosen rows">
-              {chosenCount === -1 ? "All chosen" : `${chosenCount} chosen`}
-              <Button size="sm" variant="ghost" onPress={() => setChosen(new Set())}>
+              <span data-testid="np-chosen">
+                {chosenCount} chosen · a click chooses while rows are chosen
+              </span>
+              <Button size="sm" variant="ghost" onPress={() => setChosen({})}>
                 Clear
               </Button>
             </span>
@@ -860,11 +876,9 @@ function Window({
             size="sm"
             onAction={() => widen("the workspace's row in Repos")}
           >
-            <ListRow id="ws" textValue={`${ws}, the whole workspace`}>
+            <ListRow id="ws" data-key="ws" textValue={`${ws}, the whole workspace`}>
               <RowLabel>{ws}</RowLabel>
-              <RowTrail>
-                {f === undefined && filesShown ? "In Files · whole workspace" : "whole workspace"}
-              </RowTrail>
+              <RowTrail>whole workspace</RowTrail>
             </ListRow>
           </List>
           {groups.map(({ repo, rows }) => (
@@ -873,14 +887,16 @@ function Window({
               <List
                 aria-label={`${repo}: its folder and branches`}
                 size="sm"
+                // #7994's rows choose many; a click narrows while nothing is chosen, and chooses
+                // once something is (React Aria's "toggle", decided in round 3).
                 selectionMode="multiple"
-                selectionBehavior={rowsChoose}
-                selectedKeys={chosen}
+                selectionBehavior="toggle"
+                selectedKeys={chosen[repo] ?? new Set()}
                 onSelectionChange={(keys) => {
-                  setChosen(keys);
+                  setChosen((was) => ({ ...was, [repo]: keys }));
                   dispatch({
                     type: "log",
-                    line: `Repos choice: ${keys === "all" ? "all" : `${keys.size} chosen`}`,
+                    line: `Repos choice in ${repo}: ${keys === "all" ? "all" : `${keys.size} chosen`}`,
                   });
                 }}
                 onAction={(key) => {
@@ -896,7 +912,7 @@ function Window({
                 {[{ repo, piece: null } as Focus, ...rows].map((row) => {
                   const key = keyOf(row);
                   const at = same(f, row);
-                  const x = branchOf(row);
+                  const b = branchOf(row);
                   return (
                     <ListRow
                       key={key}
@@ -920,12 +936,12 @@ function Window({
                         )}
                       </RowLead>
                       <RowLabel>
-                        {row.piece === null ? `${repo} (its own folder)` : middle(nameOf(row), 60)}
+                        {row.piece === null ? `${repo} (its own folder)` : wordCut(nameOf(row), 44)}
                       </RowLabel>
                       <RowTrail>
                         {[
-                          at && filesShown ? "In Files" : "",
-                          x === undefined || x.changes === 0 ? "" : `${x.changes} changed`,
+                          at ? "Narrowed" : "",
+                          b === undefined || b.changes === 0 ? "" : `${b.changes} changed`,
                         ]
                           .filter(Boolean)
                           .join(" · ")}
@@ -956,23 +972,17 @@ type Scenario = {
 };
 
 const RULES = [
-  "One value per workspace: the cockpit focus. It sets Files, where the next chat starts and the header. The pick retires.",
-  "A click on a row narrows (and opens the sidebar on Files); another click replaces it. No stack.",
-  "Esc widens only from Files, after anything inside took it. Never from Repos, never from a chat pane. It never touches the sidebar's view.",
-  "An exit from Files keeps the keyboard in Files; the workspace's row keeps it in Repos.",
-  "New chat says where it starts, always, at a fixed width; a chat started narrowed carries the branch on its tab.",
-  "Folder gone while narrowed: widen, keyboard stays in Files, one quiet line that goes with the next act there. Gone while closed: widen silently.",
-  "Kept per workspace with the window's views (Machine tier, device-bound). It stands while the listing is read.",
+  "One value per workspace: the cockpit focus. It sets Files, where the next chat starts and the head. The pick retires.",
+  "A click on a row narrows and opens the sidebar on Files; another click replaces it (no stack). While rows are chosen, a click chooses.",
+  "The head is three lines: “Only <name>” on the title row, the facts with Merge, Done and Copy, then New chat here and Whole workspace. One quiet surface.",
+  "Esc widens only from Files, after anything inside took it; its key is drawn only while the keyboard is there. Never from Repos, never from a chat pane.",
+  "An exit from Files lands on the branch's row if the wide tree draws it, else the first row. The workspace's row keeps the keyboard in Repos.",
+  "New chat says where it starts in words, in a fixed slot; the live message says “New chats start there”.",
+  "Folder gone while seen: widen, one quiet line until the scope changes, a file opens or Dismiss. Not seen: widen silently.",
+  "Until git lists the branches, the head stands, the tree reads “Reading…” and Merge, Done and New chat wait.",
 ];
 
-type PrototypeProps = {
-  scenario: Scenario;
-  start?: Partial<Win>;
-  kept?: Kept;
-  slowListing?: boolean;
-  rowsChoose: RowsChoose;
-  onRowsChoose: (to: RowsChoose) => void;
-};
+type PrototypeProps = { scenario: Scenario; start?: Partial<Win>; slowListing?: boolean };
 
 /** A relaunch is a new session: nothing in memory survives it, only what was kept on disk. */
 function Prototype(props: PrototypeProps) {
@@ -986,13 +996,11 @@ function Session({
   scenario,
   start,
   slowListing = false,
-  rowsChoose,
-  onRowsChoose,
   launch,
   onRelaunch,
 }: PrototypeProps & { launch: number; onRelaunch: () => void }) {
-  const fresh = (): Win =>
-    forgetGone({
+  const fresh = (): Win => {
+    const opened: Win = {
       ws: ON_DISK.ws,
       focus: ON_DISK.focus,
       side: ON_DISK.side,
@@ -1000,10 +1008,18 @@ function Session({
       chats: [],
       gone: GONE,
       listed: !slowListing,
+      drawn: false,
       said: "",
       log: launch === 0 ? ["launch"] : [`relaunch #${launch}: read ${JSON.stringify(ON_DISK)}`],
       ...(launch === 0 ? start : {}),
-    });
+    };
+    // A listing already answered: nothing narrowed has been drawn yet, so a gone one goes silently.
+    const checked = forgetGone(opened);
+    return {
+      ...checked,
+      drawn: checked.side === "files" && checked.focus[checked.ws] !== undefined,
+    };
+  };
   const [win, dispatch] = useReducer(reduce, undefined, fresh);
   // What git answers, a moment after launch when the listing is slow.
   useEffect(() => {
@@ -1019,22 +1035,22 @@ function Session({
     GONE = win.gone;
   }, [win.gone]);
   const f = win.focus[win.ws];
-  const narrow = (to: Focus) => dispatch({ type: "narrow", to, how: "a step" });
+  const narrow = (to: Focus, how = "a step") => dispatch({ type: "narrow", to, how });
   return (
     <div className="np-stage">
-      <Window win={win} dispatch={dispatch} rowsChoose={rowsChoose} />
+      <Window win={win} dispatch={dispatch} />
       <aside className="np-notes" aria-label="Prototype notes">
         <section>
           <h2 className="ui-text-lg ui-text-strong">{scenario.title}</h2>
           <p className="ui-text-body">{scenario.look}</p>
           <div className="np-steps">
-            <Button size="sm" onPress={() => narrow(BRANCH_X)}>
+            <Button size="sm" onPress={() => narrow(AT_X)}>
               Click branch X
             </Button>
-            <Button size="sm" onPress={() => narrow(BRANCH_Y)}>
+            <Button size="sm" onPress={() => narrow(AT_Y)}>
               Click branch Y
             </Button>
-            <Button size="sm" onPress={() => narrow(BRANCH_LONG)}>
+            <Button size="sm" onPress={() => narrow(AT_LONG)}>
               Click the long one
             </Button>
             <Button
@@ -1053,40 +1069,19 @@ function Session({
                   type: "log",
                   line:
                     f === undefined
-                      ? "⌘P would look in the whole workspace"
-                      : `⌘P and ⌘⇧F would look in ${keyOf(f)} first, then the workspace`,
+                      ? "⌘P and ⌘⇧F would look in the whole workspace"
+                      : `⌘P and ⌘⇧F would look in ${keyOf(f)} first, then the whole workspace`,
                 })
               }
             >
               Search files (⌘P)
             </Button>
-            <Button
-              size="sm"
-              onPress={() => {
-                dispatch({ type: "narrow", to: BRANCH_Y, how: "Show in Explorer of a file in Y" });
-              }}
-            >
+            <Button size="sm" onPress={() => narrow(AT_Y, "Show in Explorer")}>
               Show in Explorer: a file in Y
             </Button>
             <Button size="sm" onPress={onRelaunch}>
               Relaunch the app
             </Button>
-          </div>
-          <div className="np-steps" role="group" aria-label="How a Repos row chooses">
-            <ToggleButton
-              size="sm"
-              isSelected={rowsChoose === "toggle"}
-              onChange={() => onRowsChoose("toggle")}
-            >
-              Rows choose: toggle
-            </ToggleButton>
-            <ToggleButton
-              size="sm"
-              isSelected={rowsChoose === "replace"}
-              onChange={() => onRowsChoose("replace")}
-            >
-              Rows choose: replace
-            </ToggleButton>
           </div>
         </section>
         <section>
@@ -1127,7 +1122,7 @@ function Session({
 }
 
 // ---------------------------------------------------------------------------------------------
-// Stories: one design; one story per scenario, each walking its step in `play`.
+// Stories: one design; one story per scenario, each walking its step and asserting what matters.
 
 type Args = {
   scenario: Scenario;
@@ -1135,19 +1130,12 @@ type Args = {
   kept?: Kept;
   gone?: string[];
   slowListing?: boolean;
-  rowsChoose: RowsChoose;
 };
 
 const meta = {
   title: "Prototypes/Narrowed file list (#7998)",
   parameters: { layout: "fullscreen" },
-  // A story function, where Storybook's hooks may be called: the toggles write `rowsChoose`.
-  render: function Render(args) {
-    const [, setArgs] = useArgs<Args>();
-    return <Prototype {...args} onRowsChoose={(to) => setArgs({ rowsChoose: to })} />;
-  },
-  args: { rowsChoose: "toggle" },
-  argTypes: { rowsChoose: { control: "inline-radio", options: ["toggle", "replace"] } },
+  render: (args) => <Prototype {...args} />,
   beforeEach: ({ args }) => {
     ON_DISK = args.kept ?? FIRST;
     GONE = new Set(args.gone ?? []);
@@ -1161,18 +1149,54 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+const AT_X: Focus = { repo: BRANCH_X.repo, piece: BRANCH_X.piece };
+const AT_Y: Focus = { repo: BRANCH_Y.repo, piece: BRANCH_Y.piece };
+const AT_LONG: Focus = { repo: BRANCH_LONG.repo, piece: BRANCH_LONG.piece };
+const OWN_PURLIS: Focus = { repo: "purlis", piece: null };
+const X_KEY = `${WORKSPACES[0]}:${keyOf(AT_X)}`;
+const NAMED_X = "Prototype the narrowed file list";
+
 /** The row of `f` in the Repos view. */
-const rowOf = (root: HTMLElement, f: Focus) =>
+const rowOf = (root: HTMLElement, f: Focus | "ws") =>
   waitFor(() => {
-    const row = [...root.querySelectorAll<HTMLElement>("[data-key]")].find(
-      (el) => el.dataset.key === keyOf(f),
+    const want = f === "ws" ? "ws" : keyOf(f);
+    const row = [...root.querySelectorAll<HTMLElement>('[role="row"][data-key]')].find(
+      (el) => el.dataset.key === want,
     );
-    if (row === undefined) throw new Error(`no row for ${keyOf(f)}`);
+    if (row === undefined) throw new Error(`no row for ${want}`);
     return row;
   });
 
-const X_KEY = `${WORKSPACES[0]}:${keyOf(BRANCH_X)}`;
-const AT_X: Focus = { repo: BRANCH_X.repo, piece: BRANCH_X.piece };
+/** What the window holds, as the state panel prints it. */
+const winOf = (root: HTMLElement) =>
+  JSON.parse(root.querySelector('[data-testid="np-state"]')?.textContent ?? "{}") as {
+    workspace: string;
+    focus: Record<string, Focus | undefined>;
+    sidebar: SideView;
+    listed: boolean;
+    chats: string[];
+  };
+const focusOf = (root: HTMLElement) => {
+  const w = winOf(root);
+  return w.focus[w.workspace] ?? null;
+};
+const sideOf = (root: HTMLElement) => root.querySelector<HTMLElement>(".np-side");
+const saidOf = (root: HTMLElement) => root.querySelector(".np-said")?.textContent ?? "";
+const titleOf = (root: HTMLElement) =>
+  root.querySelector(".np-side .side-title")?.textContent ?? "";
+const newChatOf = (root: HTMLElement) =>
+  root.querySelector(".np-new-chat")?.getAttribute("aria-label") ?? "";
+const currentOf = (root: HTMLElement) =>
+  [...root.querySelectorAll<HTMLElement>('[role="row"][aria-current]')].map((el) => el.dataset.key);
+/** The keyboard is on a file row of the sidebar's tree. */
+const onAFileRow = async (root: HTMLElement) => {
+  await untilFocusWithin(
+    () => sideOf(root)?.querySelector('[role="treegrid"]') ?? null,
+    "the keyboard on a row of the wide tree",
+  );
+};
+const fileRow = (canvas: { findByRole: (r: string, o: object) => Promise<HTMLElement> }) =>
+  canvas.findByRole("row", { name: /^README\.md/ });
 
 export const FreePlay: Story = {
   args: {
@@ -1181,21 +1205,30 @@ export const FreePlay: Story = {
       look: "Click any row in Repos, under the chats: a branch, or a repo's own folder at the top of its group. The steps here do the rest.",
     },
   },
+  play: async ({ canvasElement }) => {
+    await expect(focusOf(canvasElement)).toBeNull();
+    await expect(titleOf(canvasElement)).toBe(WORKSPACES[0]);
+    await expect(newChatOf(canvasElement)).toBe("New chat, starts in smart-ide's own folder");
+    await expect(currentOf(canvasElement)).toEqual([]);
+  },
 };
 
 export const FromAHiddenSidebar: Story = {
   args: {
     scenario: {
       title: "The sidebar was hidden when the person clicked",
-      look: "The click on X opens the sidebar on Files, narrowed; the keyboard stays on the row in Repos. Esc in Files only widens: the sidebar stays open (round 1's A closed it again, which went stale).",
+      look: "The click on X opens the sidebar on Files, narrowed, and the title row says “Only Prototype the narrowed…”. The keyboard stays on the row in Repos. Esc in Files only widens; the sidebar stays open.",
     },
     start: { side: "hidden" },
   },
   play: async ({ canvasElement, userEvent }) => {
-    await userEvent.click(await rowOf(canvasElement, BRANCH_X));
-    await waitFor(() =>
-      expect(canvasElement.querySelector(".np-side")).not.toHaveAttribute("hidden"),
-    );
+    const row = await rowOf(canvasElement, AT_X);
+    await userEvent.click(row);
+    await waitFor(() => expect(sideOf(canvasElement)).not.toHaveAttribute("hidden"));
+    await expect(focusOf(canvasElement)).toEqual(AT_X);
+    await expect(titleOf(canvasElement)).toMatch(/^Only Prototype the narrowed/);
+    await expect(document.activeElement).toBe(row);
+    await expect(saidOf(canvasElement)).toBe(`Files shows only ${NAMED_X}. New chats start there.`);
   },
 };
 
@@ -1208,7 +1241,9 @@ export const FromAnotherView: Story = {
     start: { side: "chats" },
   },
   play: async ({ canvasElement, userEvent }) => {
-    await userEvent.click(await rowOf(canvasElement, BRANCH_X));
+    await userEvent.click(await rowOf(canvasElement, AT_X));
+    await waitFor(() => expect(winOf(canvasElement).sidebar).toBe("files"));
+    await expect(titleOf(canvasElement)).toMatch(/^Only /);
   },
 };
 
@@ -1216,9 +1251,14 @@ export const NarrowedWithTheSidebarElsewhere: Story = {
   args: {
     scenario: {
       title: "Narrowed while the sidebar is hidden or on Chats",
-      look: "Narrowed to X, the sidebar on Chats. The mode still decides where the next chat starts, so it shows where chats start: the New chat button keeps its width and carries a branch mark; its name and tooltip say “starts in Prototype the narrowed file list (purlis)”. X's row in Repos keeps its mark and aria-current, and drops “In Files”, since Files is not on screen. The Files rail button's tooltip says it too. Hide the sidebar with the rail to see the same.",
+      look: "Narrowed to X, the sidebar on Chats. The mode still decides where the next chat starts, so New chat says it in words: its slot holds “Prototype the…” after a branch mark, and its name says “starts in Prototype the narrowed file list (purlis)”. X's row in Repos keeps “Narrowed” and aria-current.",
     },
-    start: { side: "chats", focus: { [WORKSPACES[0]]: AT_X } },
+    start: { side: "chats", focus: { [WORKSPACES[0]]: { ...AT_X } } },
+  },
+  play: async ({ canvasElement }) => {
+    await expect(newChatOf(canvasElement)).toBe(`New chat, starts in ${NAMED_X} (purlis)`);
+    await waitFor(() => expect(currentOf(canvasElement)).toEqual([keyOf(AT_X)]));
+    await expect((await rowOf(canvasElement, AT_X)).textContent).toMatch(/Narrowed/);
   },
 };
 
@@ -1226,33 +1266,116 @@ export const FromXToY: Story = {
   args: {
     scenario: {
       title: "From branch X to branch Y",
-      look: "Narrowed to X with “md” in the filter, then Y in the other repo. Y replaces X (no stack, so Esc goes to the whole workspace, never back to X), the header reads Y's counts, and the filter is empty: it belonged to X's scope (B14).",
+      look: "Narrowed to X with “md” in the filter, then Y in the other repo. Y replaces X (no stack, so Esc goes to the whole workspace, never back to X), the head reads Y's counts, and the filter is empty: it belonged to X's scope.",
     },
-    start: { focus: { [WORKSPACES[0]]: AT_X } },
+    start: { focus: { [WORKSPACES[0]]: { ...AT_X } } },
   },
   play: async ({ canvas, canvasElement, userEvent }) => {
     await userEvent.type(await canvas.findByRole("searchbox"), "md");
-    await userEvent.click(await rowOf(canvasElement, BRANCH_Y));
+    await userEvent.click(await rowOf(canvasElement, AT_Y));
+    await waitFor(() => expect(focusOf(canvasElement)).toEqual(AT_Y));
     await waitFor(() => expect(canvas.getByRole("searchbox")).toHaveValue(""));
+    await expect(currentOf(canvasElement)).toEqual([keyOf(AT_Y)]);
+    await expect(titleOf(canvasElement)).toMatch(/^Only Theme specimen/);
   },
 };
 
 export const WaysBackOut: Story = {
   args: {
     scenario: {
-      title: "Esc and the other ways back out",
-      look: "Narrowed to X, the keyboard on README.md in the tree, then Esc: the whole workspace, and the keyboard on the tree's first row, still in Files. The other ways: Whole workspace (Esc drawn on it), the breadcrumb's workspace (or its repo, for the repo's own folder), and the workspace's row at the top of Repos, which keeps the keyboard in Repos.",
+      title: "Esc in the tree",
+      look: "Narrowed to X, the keyboard on README.md, Esc: the whole workspace, and the keyboard on the tree's first row, still in Files. The live message says so, and where chats start now.",
     },
-    start: { focus: { [WORKSPACES[0]]: AT_X } },
+    start: { focus: { [WORKSPACES[0]]: { ...AT_X } } },
   },
   play: async ({ canvas, canvasElement, userEvent }) => {
-    const row = await canvas.findByRole("row", { name: /^README\.md/ });
-    row.focus();
+    (await fileRow(canvas)).focus();
     await userEvent.keyboard("{Escape}");
-    await untilFocusWithin(
-      () => canvasElement.querySelector(".np-side"),
-      "the keyboard back in Files",
+    await waitFor(() => expect(focusOf(canvasElement)).toBeNull());
+    await onAFileRow(canvasElement);
+    await expect(saidOf(canvasElement)).toBe(
+      "Files shows the whole workspace. New chats start in its own folder.",
     );
+    await expect(titleOf(canvasElement)).toBe(WORKSPACES[0]);
+  },
+};
+
+export const OutByTheButton: Story = {
+  args: {
+    scenario: {
+      title: "Whole workspace, by the pointer",
+      look: "Narrowed to X, the person clicks Whole workspace: the keyboard lands in the wide tree, never in Repos.",
+    },
+    start: { focus: { [WORKSPACES[0]]: { ...AT_X } } },
+  },
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: /^Whole workspace/ }));
+    await waitFor(() => expect(focusOf(canvasElement)).toBeNull());
+    await onAFileRow(canvasElement);
+  },
+};
+
+export const OutByTheWorkspaceRow: Story = {
+  args: {
+    scenario: {
+      title: "The workspace's row in Repos",
+      look: "Narrowed to X, the keyboard in Repos: Enter on the workspace's row widens, and the keyboard stays on that row.",
+    },
+    start: { focus: { [WORKSPACES[0]]: { ...AT_X } } },
+  },
+  play: async ({ canvasElement, userEvent }) => {
+    const row = await rowOf(canvasElement, "ws");
+    row.focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(focusOf(canvasElement)).toBeNull());
+    await expect(document.activeElement).toBe(row);
+  },
+};
+
+export const EscWithRowsChosen: Story = {
+  args: {
+    scenario: {
+      title: "Esc in Files while rows are chosen in Repos",
+      look: "Two rows chosen in Repos, narrowed to X, Esc in the tree: Files widens and the choice stands. Esc in Repos is the choice's: it clears it (the second press, while the row's tooltip takes the first), and never widens.",
+    },
+    start: { focus: { [WORKSPACES[0]]: { ...AT_X } } },
+  },
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const rows = await canvas.findAllByRole("row");
+    const branchRows = rows.filter((el) => el.dataset.key?.startsWith("purlis/") === true);
+    branchRows[2].focus();
+    await userEvent.keyboard(" ");
+    branchRows[3].focus();
+    await userEvent.keyboard(" ");
+    await waitFor(() => expect(canvas.getByTestId("np-chosen")).toHaveTextContent(/^2 chosen/));
+    (await fileRow(canvas)).focus();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(focusOf(canvasElement)).toBeNull());
+    await expect(canvas.getByTestId("np-chosen")).toHaveTextContent(/^2 chosen/);
+    branchRows[3].focus();
+    await userEvent.keyboard("{Escape}");
+    // The row's tooltip, up while the keyboard is on the row, takes the first Esc (round 1's
+    // finding, still open in the view's keyboard model).
+    if (canvas.queryByTestId("np-chosen") !== null) await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(canvas.queryByTestId("np-chosen")).toBeNull());
+    await expect(focusOf(canvasElement)).toBeNull();
+  },
+};
+
+export const EscOnAHeadButton: Story = {
+  args: {
+    scenario: {
+      title: "Esc on a head button whose tooltip is open",
+      look: "Narrowed to X, the keyboard on Copy branch name, whose tooltip opens on focus. Esc: the first press is the tooltip's, if it is up; the next widens. The walk asserts it ends wide within two presses; a render says which (a finding for the keyboard model).",
+    },
+    start: { focus: { [WORKSPACES[0]]: { ...AT_X } } },
+  },
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    (await canvas.findByRole("button", { name: "Copy branch name" })).focus();
+    await userEvent.keyboard("{Escape}");
+    if (focusOf(canvasElement) !== null) await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(focusOf(canvasElement)).toBeNull());
+    await onAFileRow(canvasElement);
   },
 };
 
@@ -1260,14 +1383,36 @@ export const EscInAChatPane: Story = {
   args: {
     scenario: {
       title: "Esc in a chat pane does not widen",
-      look: "Narrowed to X, the keyboard in a chat's composer, Esc. Files stays narrowed: Esc there is the harness's, which interrupts a turn (B1). That is why no line promises “Esc for the whole workspace” any more; the key is drawn on the exit button only.",
+      look: "Narrowed to X, the keyboard in a chat's composer, Esc. Files stays narrowed: Esc there is the harness's, which interrupts a turn. Whole workspace draws no key cap while the keyboard is out of Files, so nothing promises otherwise.",
     },
-    start: { focus: { [WORKSPACES[0]]: AT_X } },
+    start: { focus: { [WORKSPACES[0]]: { ...AT_X } } },
   },
-  play: async ({ canvas, userEvent }) => {
+  play: async ({ canvas, canvasElement, userEvent }) => {
     await userEvent.click(canvas.getByRole("textbox", { name: "Message" }));
     await userEvent.keyboard("{Escape}");
-    await expect(canvas.getByRole("button", { name: "Whole workspace" })).toBeInTheDocument();
+    await expect(focusOf(canvasElement)).toEqual(AT_X);
+    await expect(canvas.getByRole("button", { name: /^Whole workspace/ })).not.toHaveAttribute(
+      "aria-keyshortcuts",
+    );
+  },
+};
+
+export const TheKeyCapInFiles: Story = {
+  args: {
+    scenario: {
+      title: "The key cap is drawn while the keyboard is in Files",
+      look: "Narrowed to X, the keyboard on a file row: Whole workspace now draws Esc and says aria-keyshortcuts=Escape, because there Esc does it.",
+    },
+    start: { focus: { [WORKSPACES[0]]: { ...AT_X } } },
+  },
+  play: async ({ canvas }) => {
+    (await fileRow(canvas)).focus();
+    await waitFor(() =>
+      expect(canvas.getByRole("button", { name: /^Whole workspace/ })).toHaveAttribute(
+        "aria-keyshortcuts",
+        "Escape",
+      ),
+    );
   },
 };
 
@@ -1275,13 +1420,19 @@ export const ANewChatWhileNarrowed: Story = {
   args: {
     scenario: {
       title: "A new chat started while narrowed",
-      look: "Narrowed to X, New chat here in the header. It starts in X's folder (the log says the path); its tab carries X's name, and it is listed under the header as a chat in this branch. The main New chat button says the same before the press.",
+      look: "Narrowed to X, New chat here. It starts in X's folder (the log says the path); its tab carries X's name, and the title row gains “1”, the chats in this branch, which opens them.",
     },
-    start: { focus: { [WORKSPACES[0]]: AT_X } },
+    start: { focus: { [WORKSPACES[0]]: { ...AT_X } } },
   },
-  play: async ({ canvas, userEvent }) => {
+  play: async ({ canvas, canvasElement, userEvent }) => {
     await userEvent.click(await canvas.findByRole("button", { name: "New chat here" }));
-    await canvas.findByRole("grid", { name: /^Chats in / });
+    await waitFor(() =>
+      expect(winOf(canvasElement).chats).toEqual([`New chat 1 in ${pathOf(WORKSPACES[0], AT_X)}`]),
+    );
+    await canvas.findByRole("button", { name: "1 chat in this branch" });
+    await expect(canvas.getByRole("list", { name: "Open chats" })).toHaveTextContent(
+      /Prototype the narrowed/,
+    );
   },
 };
 
@@ -1289,11 +1440,15 @@ export const TheReposOwnFolder: Story = {
   args: {
     scenario: {
       title: "Narrowed to a repo's own folder",
-      look: "The first row of a repo's group is its own folder (its checkout of main). The breadcrumb ends at the repo, the header has no Merge or Done, and New chat says it starts in purlis.",
+      look: "The first row of a repo's group is its own folder (its checkout of main). The title row says “Only purlis” with a folder mark, the head has no Merge, Done or Copy, and New chat's slot shows the folder mark and “purlis”.",
     },
   },
-  play: async ({ canvasElement, userEvent }) => {
-    await userEvent.click(await rowOf(canvasElement, { repo: "purlis", piece: null }));
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    await userEvent.click(await rowOf(canvasElement, OWN_PURLIS));
+    await waitFor(() => expect(focusOf(canvasElement)).toEqual(OWN_PURLIS));
+    await expect(titleOf(canvasElement)).toBe("Only purlis");
+    await expect(canvas.queryByRole("button", { name: "Merge into main" })).toBeNull();
+    await expect(newChatOf(canvasElement)).toBe("New chat, starts in purlis's own folder");
   },
 };
 
@@ -1301,13 +1456,44 @@ export const ClickBesideMultiSelect: Story = {
   args: {
     scenario: {
       title: "A click narrows, beside #7994's multi-select",
-      look: "Repos rows choose many (⌘/⇧-click, Space, ⌘A in a group) and a click narrows. Here Space chooses X, then a click on Y. With “toggle”, React Aria's default for a list that acts: while nothing is chosen a click narrows, and once something is chosen a click adds to the choice and narrows nothing, until Clear or Esc in Repos. With “replace”: a click chooses, and only a double click or Enter narrows. Flip the toggle above and try both. Esc in Repos is now free for clearing the choice, since it no longer widens.",
+      look: "Decided: React Aria's “toggle”. While nothing is chosen a click narrows; Space or ⌘-click chooses, and once a row is chosen a click chooses too, which the bar beside “N chosen” says. Clear (or Esc in Repos) and a click narrows again. Finding: each repo's list holds its own choice (so ⌘A stays in its group), and a click in another group still narrows while rows are chosen elsewhere; the fold-in has to say whether that is wanted.",
     },
   },
-  play: async ({ canvasElement, userEvent }) => {
-    (await rowOf(canvasElement, BRANCH_X)).focus();
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    (await rowOf(canvasElement, AT_X)).focus();
     await userEvent.keyboard(" ");
-    await userEvent.click(await rowOf(canvasElement, BRANCH_Y));
+    await userEvent.click(await rowOf(canvasElement, AT_LONG));
+    await waitFor(() =>
+      expect(canvas.getByTestId("np-chosen")).toHaveTextContent(
+        "2 chosen · a click chooses while rows are chosen",
+      ),
+    );
+    await expect(focusOf(canvasElement)).toBeNull();
+    // Each repo's list holds its own choice, so a click in another group still narrows.
+    await userEvent.click(await rowOf(canvasElement, AT_Y));
+    await waitFor(() => expect(focusOf(canvasElement)).toEqual(AT_Y));
+    await expect(canvas.getByTestId("np-chosen")).toHaveTextContent(/^2 chosen/);
+    await userEvent.click(canvas.getByRole("button", { name: "Clear" }));
+    await userEvent.click(await rowOf(canvasElement, AT_X));
+    await waitFor(() => expect(focusOf(canvasElement)).toEqual(AT_X));
+  },
+};
+
+export const SelectAllStaysInItsGroup: Story = {
+  args: {
+    scenario: {
+      title: "⌘A chooses within its group",
+      look: "⌘A on a theme-lab row chooses theme-lab's rows only, not purlis's: each repo's list holds its own choice.",
+    },
+  },
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    (await rowOf(canvasElement, AT_Y)).focus();
+    await userEvent.keyboard("{Control>}a{/Control}");
+    if (canvas.queryByTestId("np-chosen") === null) await userEvent.keyboard("{Meta>}a{/Meta}");
+    const themeLab = BRANCHES.filter((b) => b.repo === "theme-lab").length + 1;
+    await waitFor(() =>
+      expect(canvas.getByTestId("np-chosen")).toHaveTextContent(new RegExp(`^${themeLab} chosen`)),
+    );
   },
 };
 
@@ -1315,16 +1501,38 @@ export const TheFolderDisappears: Story = {
   args: {
     scenario: {
       title: "The branch lands and its folder goes, while narrowed",
-      look: "Under #7992 a landed branch is deleted with its folder, so this is the common case. Narrowed to X, the keyboard in its tree, X lands: Files widens at once, the keyboard stays in Files, and one quiet line says so with a link to Removed today. It is said once (no second live message), it makes no claim about the branch, and it goes with the next thing done in Files.",
+      look: "Under #7992 a landed branch is deleted with its folder, so this is the common case. Narrowed to X, the keyboard in its tree, X lands: Files widens, the keyboard stays in Files, and one quiet line says so with a link to Removed today. Arrow keys leave it; a change of scope, a file opened or Dismiss clear it.",
     },
-    start: { focus: { [WORKSPACES[0]]: AT_X } },
+    start: { focus: { [WORKSPACES[0]]: { ...AT_X } } },
   },
-  play: async ({ canvas, userEvent }) => {
+  play: async ({ canvas, canvasElement, userEvent }) => {
     await userEvent.click(canvas.getByRole("button", { name: "Land it in 2 s (its folder goes)" }));
-    (await canvas.findByRole("row", { name: /^README\.md/ })).focus();
+    (await fileRow(canvas)).focus();
     await canvas.findByText(/folder was removed, so Files shows the whole workspace/, undefined, {
       timeout: 4000,
     });
+    await expect(focusOf(canvasElement)).toBeNull();
+    await onAFileRow(canvasElement);
+    await userEvent.keyboard("{ArrowDown}");
+    await expect(canvas.getByText(/folder was removed/)).toBeInTheDocument();
+    await expect(saidOf(canvasElement)).toBe("");
+  },
+};
+
+export const TheFolderGoesWhileFilesIsAway: Story = {
+  args: {
+    scenario: {
+      title: "The folder goes while the sidebar is on Chats",
+      look: "Narrowed to X, the sidebar on Chats, X lands. Opening Files later shows the whole workspace and no line: nobody saw the narrowing go.",
+    },
+    start: { side: "chats", focus: { [WORKSPACES[0]]: { ...AT_X } } },
+  },
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Land it in 2 s (its folder goes)" }));
+    await waitFor(() => expect(focusOf(canvasElement)).toBeNull(), { timeout: 4000 });
+    await userEvent.click(canvas.getByRole("button", { name: "Files" }));
+    await waitFor(() => expect(titleOf(canvasElement)).toBe(WORKSPACES[0]));
+    await expect(canvasElement.querySelector(".np-went")).toBeNull();
   },
 };
 
@@ -1336,8 +1544,11 @@ export const Relaunch: Story = {
     },
   },
   play: async ({ canvasElement, canvas, userEvent }) => {
-    await userEvent.click(await rowOf(canvasElement, BRANCH_Y));
+    await userEvent.click(await rowOf(canvasElement, AT_Y));
     await userEvent.click(canvas.getByRole("button", { name: "Relaunch the app" }));
+    await waitFor(() => expect(canvas.getByTestId("np-log")).toHaveTextContent(/^relaunch #1/));
+    await expect(focusOf(canvasElement)).toEqual(AT_Y);
+    await expect(titleOf(canvasElement)).toMatch(/^Only Theme specimen/);
   },
 };
 
@@ -1345,10 +1556,16 @@ export const RelaunchAfterTheFolderWentWhileClosed: Story = {
   args: {
     scenario: {
       title: "Relaunch after the folder was removed while the app was closed",
-      look: "The window was kept narrowed to X, and X's folder went while purlis was closed. It opens on the whole workspace, silently: the listing answers without X, and the focus is forgotten (today's rule), so nothing points at a folder whose read is refused. The log says it.",
+      look: "Kept narrowed to X, whose folder went while purlis was closed, and git answers at once. Nothing narrowed was ever drawn, so it opens on the whole workspace silently; the log says why.",
     },
-    kept: { ws: WORKSPACES[0], focus: { [WORKSPACES[0]]: AT_X }, side: "files" },
+    kept: { ws: WORKSPACES[0], focus: { [WORKSPACES[0]]: { ...AT_X } }, side: "files" },
     gone: [X_KEY],
+  },
+  play: async ({ canvas, canvasElement }) => {
+    await expect(focusOf(canvasElement)).toBeNull();
+    await expect(titleOf(canvasElement)).toBe(WORKSPACES[0]);
+    await expect(canvasElement.querySelector(".np-went")).toBeNull();
+    await expect(canvas.getByTestId("np-log")).toHaveTextContent(/forgot .*\(silently\)/);
   },
 };
 
@@ -1356,11 +1573,28 @@ export const RelaunchWhileTheListingIsRead: Story = {
   args: {
     scenario: {
       title: "Relaunch while git has not answered yet",
-      look: "Kept narrowed to X, whose folder went while closed, and git is slow (2.5 s). Until it answers the narrowing stands: the header and the breadcrumb are there, and the tree waits. Then it widens silently. A folder that is still there simply stays. Finding: for those seconds the tree shows its refused read, because the Explorer reads the folder at once; the fold-in should hold the tree's read (“Reading…”) until the listing has answered.",
+      look: "Kept narrowed to X, whose folder went while closed, and git is slow (2.5 s). Until it answers the head stands, the tree reads “Reading the branches…”, and Merge, Done and both New chat controls wait, saying why. Then, since the head was on screen, Files widens with the quiet line.",
     },
-    kept: { ws: WORKSPACES[0], focus: { [WORKSPACES[0]]: AT_X }, side: "files" },
+    kept: { ws: WORKSPACES[0], focus: { [WORKSPACES[0]]: { ...AT_X } }, side: "files" },
     gone: [X_KEY],
     slowListing: true,
+  },
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByText("Reading the branches…", { selector: ".np-side *" });
+    // The family keeps a disabled button focusable, so its tooltip says why: aria-disabled.
+    await expect(canvas.getByRole("button", { name: "Merge into main" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    await expect(canvas.getByRole("button", { name: "New chat here" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    await expect(newChatOf(canvasElement)).toBe("New chat: waiting for git's list of branches");
+    await canvas.findByText(/folder was removed, so Files shows the whole workspace/, undefined, {
+      timeout: 4000,
+    });
+    await expect(focusOf(canvasElement)).toBeNull();
   },
 };
 
@@ -1368,13 +1602,18 @@ export const TwoWorkspaces: Story = {
   args: {
     scenario: {
       title: "Two workspaces, each with its own narrowing",
-      look: "smart-ide is narrowed to X; release-train to nothing. Switch on the strip at the top: each keeps its own, and a relaunch reopens both as they were. New chat follows the workspace in front.",
+      look: "smart-ide is narrowed to X; release-train to nothing. Switch on the strip at the top: each keeps its own, New chat follows the workspace in front, and a relaunch reopens both as they were.",
     },
-    start: { focus: { [WORKSPACES[0]]: AT_X } },
+    start: { focus: { [WORKSPACES[0]]: { ...AT_X } } },
   },
-  play: async ({ canvas, userEvent }) => {
+  play: async ({ canvas, canvasElement, userEvent }) => {
     await userEvent.click(canvas.getByRole("button", { name: WORKSPACES[1] }));
+    await waitFor(() => expect(winOf(canvasElement).workspace).toBe(WORKSPACES[1]));
+    await expect(focusOf(canvasElement)).toBeNull();
+    await expect(newChatOf(canvasElement)).toBe("New chat, starts in release-train's own folder");
     await userEvent.click(canvas.getByRole("button", { name: WORKSPACES[0] }));
+    await waitFor(() => expect(focusOf(canvasElement)).toEqual(AT_X));
+    await expect(newChatOf(canvasElement)).toBe(`New chat, starts in ${NAMED_X} (purlis)`);
   },
 };
 
@@ -1382,17 +1621,15 @@ export const LeavingWithThePanelClosed: Story = {
   args: {
     scenario: {
       title: "Leaving while the Panel is closed",
-      look: "The Panel (and Repos with it) is closed. Esc in the tree widens and the keyboard lands on the tree's first row: an exit never looks for a row in Repos, which may be closed, or virtualised and not drawn (B4).",
+      look: "The Panel (and Repos with it) is closed. Esc in the tree widens and the keyboard lands in the wide tree: an exit never looks for a row in Repos, which may be closed, or virtualised and not drawn.",
     },
-    start: { focus: { [WORKSPACES[0]]: AT_X }, panel: false },
+    start: { focus: { [WORKSPACES[0]]: { ...AT_X } }, panel: false },
   },
   play: async ({ canvas, canvasElement, userEvent }) => {
-    (await canvas.findByRole("row", { name: /^README\.md/ })).focus();
+    (await fileRow(canvas)).focus();
     await userEvent.keyboard("{Escape}");
-    await untilFocusWithin(
-      () => canvasElement.querySelector(".np-side"),
-      "the keyboard back in Files",
-    );
+    await waitFor(() => expect(focusOf(canvasElement)).toBeNull());
+    await onAFileRow(canvasElement);
   },
 };
 
@@ -1400,17 +1637,20 @@ export const KeyboardOnly: Story = {
   args: {
     scenario: {
       title: "Keyboard only",
-      look: "Into Repos, ↓ to a branch, Enter narrows: the keyboard stays in Repos, the row is marked current, and a screen reader hears “Files shows only …” (no Esc promise). Shift+Tab reaches the sidebar: the breadcrumb, Whole workspace, the header, the filter, the tree. Esc in Repos does nothing to the narrowing.",
+      look: "Into Repos, ↓ to a branch, Enter narrows: the keyboard stays in Repos, the row is marked current, and a screen reader hears “Files shows only … New chats start there.” Shift+Tab reaches the sidebar. Esc in Repos does nothing to the narrowing.",
     },
   },
   play: async ({ canvasElement, userEvent }) => {
-    (await rowOf(canvasElement, BRANCH_X)).focus();
+    const row = await rowOf(canvasElement, AT_X);
+    row.focus();
     await userEvent.keyboard("{Enter}");
     await waitFor(() =>
-      expect(canvasElement.querySelector('[role="status"].np-said')).toHaveTextContent(
-        /^Files shows only Prototype the narrowed file list\.$/,
-      ),
+      expect(saidOf(canvasElement)).toBe(`Files shows only ${NAMED_X}. New chats start there.`),
     );
+    await expect(document.activeElement).toBe(row);
+    await expect(currentOf(canvasElement)).toEqual([keyOf(AT_X)]);
+    await userEvent.keyboard("{Escape}");
+    await expect(focusOf(canvasElement)).toEqual(AT_X);
   },
 };
 
@@ -1418,10 +1658,50 @@ export const AVeryLongBranchName: Story = {
   args: {
     scenario: {
       title: "A very long branch name, with no title",
-      look: "130 characters and no task title. The name (the branch without its tail) is said once, clamped to two lines; the full branch is a quiet line cut in the middle, whose Copy button carries it whole as its tooltip, on focus too. Its Repos row cuts in the middle.",
+      look: "130 characters and no task title. The title row cuts the name at a word's end (“Only when-a-person-clicks…”); the whole branch is Copy branch name's tooltip, on focus too, and the head's name for a screen reader.",
     },
   },
-  play: async ({ canvasElement, userEvent }) => {
-    await userEvent.click(await rowOf(canvasElement, BRANCH_LONG));
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    await userEvent.click(await rowOf(canvasElement, AT_LONG));
+    await waitFor(() => expect(focusOf(canvasElement)).toEqual(AT_LONG));
+    const title = titleOf(canvasElement);
+    await expect(title).toMatch(/^Only [a-z-]+…$/);
+    // Cut at a word's end: what is left before the ellipsis is a whole word of the name.
+    const kept = title.slice("Only ".length, -1);
+    await expect(nameOf(AT_LONG).startsWith(`${kept}-`)).toBe(true);
+    await expect(canvas.getByRole("button", { name: "Copy branch name" })).toBeInTheDocument();
+  },
+};
+
+export const ShowInExplorerElsewhere: Story = {
+  args: {
+    scenario: {
+      title: "Show in Explorer of a file in another branch",
+      look: "Narrowed to X, the person asks Show in Explorer of a file in Y. Decided: it narrows to Y, which also moves where the next chat starts, and it says both.",
+    },
+    start: { focus: { [WORKSPACES[0]]: { ...AT_X } } },
+  },
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Show in Explorer: a file in Y" }));
+    await waitFor(() => expect(focusOf(canvasElement)).toEqual(AT_Y));
+    await expect(saidOf(canvasElement)).toBe(
+      "Show in Explorer narrowed Files to Theme specimen: dark contrast floors. New chats start there.",
+    );
+  },
+};
+
+export const SearchWhileNarrowed: Story = {
+  args: {
+    scenario: {
+      title: "⌘P and ⌘⇧F while narrowed",
+      look: "Narrowed to X, search looks in X first and then the whole workspace (today's nearBranch); widened, the whole workspace.",
+    },
+    start: { focus: { [WORKSPACES[0]]: { ...AT_X } } },
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Search files (⌘P)" }));
+    await expect(canvas.getByTestId("np-log")).toHaveTextContent(
+      `would look in ${keyOf(AT_X)} first, then the whole workspace`,
+    );
   },
 };
