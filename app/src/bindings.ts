@@ -1316,6 +1316,12 @@ export const commands = {
 	text: string,
 	/**  Why it was not sent, as a sentence. */
 	why: string,
+	/**
+	 *  The sessions whose pane may show it: the woken run's, and the hibernated run's it woke
+	 *  from, where that is known. It is handed over once, to whichever asks first, so the
+	 *  window keeps it under each: the pane that swaps to the woken run still shows it.
+	 */
+	sessions: number[],
 } | null, string>(__TAURI_INVOKE("chat_unsent_handed_back", { plane, session })),
 	/**
 	 *  **What hibernated chat `session` showed as it was hibernated** (SC-4b, #7631): what its pane
@@ -11647,6 +11653,12 @@ export type HandedBack = {
 	text: string,
 	/**  Why it was not sent, as a sentence. */
 	why: string,
+	/**
+	 *  The sessions whose pane may show it: the woken run's, and the hibernated run's it woke
+	 *  from, where that is known. It is handed over once, to whichever asks first, so the
+	 *  window keeps it under each: the pane that swaps to the woken run still shows it.
+	 */
+	sessions: number[],
 };
 
 /**

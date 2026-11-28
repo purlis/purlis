@@ -11300,9 +11300,7 @@ fn a_woken_run_that_ends_before_it_is_heard_from_hands_back_what_was_typed_with_
     assert!(host.typed(woken).is_empty());
     for pane in [woken, session] {
         assert!(
-            told.lock()
-                .expect("the log")
-                .contains(&(pane, false, None)),
+            told.lock().expect("the log").contains(&(pane, false, None)),
             "the window was never told for chat {pane}'s pane: {:?}",
             told.lock().expect("the log")
         );

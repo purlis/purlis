@@ -114,9 +114,11 @@ type Measured = {
 /**
  * **What the window holds and asks now: the baseline** (2026-11-28, on main at 15eab6a312).
  *
- * - **Listeners:** 219 over 75 events. `plane-changed` is held 24 times, `chat-events` 7 and
+ * - **Listeners:** 220 over 75 events. `plane-changed` is held 24 times, `chat-events` 7 and
  *   `asks-changed` 5, and two events once for each chat open and once more (51 each at 50 chats,
- *   {@link PER_CHAT}). W1 (#7909) brings each event to 1.
+ *   {@link PER_CHAT}). W1 (#7909) brings each event to 1. `chat-hibernation-changed` is held
+ *   once more by the plane's view, which moves a pane to the run a typed key or a tell woke
+ *   (SC-4j, #7639): once for each project open, never for each chat.
  * - **A focus:** 16 asks, among them the asks, the saving rows, the alerts and the sandbox's
  *   standing, `sandbox_state` four times.
  * - **`plane-changed`:** each kind reads what holds its answer. `settings` costs 19 asks
@@ -143,7 +145,7 @@ const BASELINE: Measured = {
     "chat-browsers-ended": 1,
     "chat-browsers-listed": 2,
     "chat-events": 7,
-    "chat-hibernation-changed": 3,
+    "chat-hibernation-changed": 4,
     "chat-input-refused": 1,
     "chat-lost-with-the-host": 1,
     "chat-mcp-failed": 1,
