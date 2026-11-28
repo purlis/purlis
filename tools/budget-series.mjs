@@ -156,8 +156,10 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const screen = screenMode(existsSync(o.displays) ? readFileSync(o.displays, "utf8") : "");
   const { series, evidence, warnings } = seriesPoints(results, { commit: o.commit, model: o.model, screen });
   for (const warning of warnings) console.log(`::warning title=budget run::${warning}`);
-  if (series.length > 0) writeFileSync(o.out, `${JSON.stringify(series, null, 2)}\n`);
-  if (evidence.length > 0) writeFileSync(o["evidence-out"], `${JSON.stringify(evidence, null, 2)}\n`);
+  // One file at most (#8041): the record job's two actions each fetch the branch and commit, and
+  // a second after a first is refused. `seriesPoints` gives one set or the other, never both.
+  const [file, points] = series.length > 0 ? [o.out, series] : [o["evidence-out"], evidence];
+  if (points.length > 0) writeFileSync(file, `${JSON.stringify(points, null, 2)}\n`);
   const said = `${series.length} series point(s), ${evidence.length} evidence point(s); screen ${screen}`;
   console.log(said);
   if (process.env.GITHUB_STEP_SUMMARY)

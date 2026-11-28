@@ -261,6 +261,20 @@ impl World {
         )
     }
 
+    /// [`Self::new`]'s repos, the proxy asking `credentials` for the person's credential.
+    #[allow(dead_code)]
+    pub fn with_credentials(credentials: Box<dyn CredentialSource>) -> Self {
+        Self::build_with(
+            credentials,
+            Self::default_repos(),
+            Arc::new(purlis_core::forge::pin::NoPin),
+            None,
+            None,
+            None,
+            None,
+        )
+    }
+
     fn build(
         repos: Vec<AllowedRepo>,
         pin: Arc<dyn purlis_core::forge::pin::Pin>,
@@ -269,7 +283,27 @@ impl World {
         dispatches: Option<std::path::PathBuf>,
         asking: Option<std::path::PathBuf>,
     ) -> Self {
-        let mut proxy = ForgeProxy::new(Box::new(Creds), Box::new(NoObjects)).with_pin(pin);
+        Self::build_with(
+            Box::new(Creds),
+            repos,
+            pin,
+            stance,
+            record_to,
+            dispatches,
+            asking,
+        )
+    }
+
+    fn build_with(
+        credentials: Box<dyn CredentialSource>,
+        repos: Vec<AllowedRepo>,
+        pin: Arc<dyn purlis_core::forge::pin::Pin>,
+        stance: Option<Arc<dyn purlis_core::forge::mergestance::MergeStance>>,
+        record_to: Option<std::path::PathBuf>,
+        dispatches: Option<std::path::PathBuf>,
+        asking: Option<std::path::PathBuf>,
+    ) -> Self {
+        let mut proxy = ForgeProxy::new(credentials, Box::new(NoObjects)).with_pin(pin);
         if let Some(stance) = stance {
             proxy = proxy.with_merge_stance(stance);
         }

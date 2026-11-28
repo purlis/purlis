@@ -95,14 +95,15 @@ test("outcome-bars.yml's own steps are for a self-hosted runner alone, where a p
   const own = steps.filter(selfHostedOnly).map(nameOf);
   assert.deepEqual(own, [
     "Say that these bars ran on a self-hosted runner",
-    "A self-hosted Mac's window can be painted",
     "A self-hosted runner's workspace starts empty",
+    "A self-hosted Mac's window can be painted",
     "A self-hosted runner's Cargo, rustup and temporary folder are this job's own",
     "A self-hosted Mac keeps its display awake for the bars",
     "A self-hosted runner keeps no job folder",
   ]);
-  const [, painted, empties, homes, awake, cleans] = own;
-  // A locked Mac fails before the build (#7738); emptied before the checkout; its own homes
+  const [, empties, painted, homes, awake, cleans] = own;
+  // A locked Mac fails before the build (#7738), from the action the checkout brings (#8012);
+  // emptied before the checkout; its own homes
   // before the toolchain and rust-cache read them; awake before the first harness's bars and
   // after the homes it writes its pid into; cleaned up last, whatever came before.
   assert.ok(names.indexOf(painted) < names.indexOf("Build the app, the harness and the CLI for the scenario tests"));

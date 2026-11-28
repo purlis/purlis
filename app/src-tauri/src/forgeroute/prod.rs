@@ -308,6 +308,14 @@ impl Gate for ChatGate {
     fn credential(&self, request: &CredentialRequest) -> Result<Credential, CredentialError> {
         self.route.credential_for(request)
     }
+
+    fn refused(
+        &self,
+        request: &CredentialRequest,
+        refused: &[u8],
+    ) -> purlis_core::forge::proxy::CredentialRefused {
+        self.route.refused(request, refused)
+    }
 }
 
 #[cfg(test)]
