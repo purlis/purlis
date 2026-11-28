@@ -241,11 +241,13 @@ jobs:
     permissions:
       contents: write
     # **No concurrency group** (#7944): GitHub keeps one pending job per group, so a third record
-    # job queued in one would replace the one waiting and lose its point. A push that lost the
-    # race to another writer of the branch (this job's next run, ci.yml's bench-record or
-    # stress.yml's stress-record) is settled by `tools/benchmarks-push.sh`, not by the action,
-    # whose own retry of a rejected push was never shown to cover that (#8014): the action commits
-    # with `auto-push: false`, and the script fetches, rebases and pushes again.
+    # job queued in one would replace the one waiting and lose its point. The action commits with
+    # `auto-push: false` (its own retry of a rejected push was never shown to cover a lost race,
+    # #8014), and `tools/benchmarks-push.sh` pushes: a push that lost the race to another writer
+    # of the branch fetches, rebases and pushes again. A point of ci.yml's bench-record or
+    # stress.yml's stress-record is another data set, so that rebase is clean; one of this job's
+    # own next run writes `macos-max/data.js` too, and the rebase merges the two points into it
+    # (#8041). Only a clash that merge cannot settle loses this run's point, with an `::error`.
     # No cache: the job that writes restores nothing another job saved.
     steps:
       # **The token is never left in `.git/config`** (#7944), beside the artifact this job
@@ -275,10 +277,21 @@ jobs:
             auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
             echo "::add-mask::$auth"
             # A record job beside this one may have made it first: then it is there, which is all
-            # this step is for.
-            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" push origin "$root:refs/heads/benchmarks" \
+            # this step is for. The token goes to that one push through git's environment, not
+            # its arguments (#8041).
+            GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+              GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" git push origin "$root:refs/heads/benchmarks" \
               || git ls-remote --exit-code --heads origin benchmarks
           fi
+      # **One data set per run** (#8041): each action fetches `benchmarks` and commits onto it, so
+      # a second after a first, whose commit is not pushed yet, is refused as non-fast-forward.
+      # `tools/budget-series.mjs` writes one file of the two; a run that brought both is an error
+      # here, and records neither.
+      - name: One data set per run
+        if: hashFiles('budget/series.json') != '' && hashFiles('budget/evidence.json') != ''
+        run: |
+          echo "::error title=Budget point not recorded::the run wrote both budget/series.json and budget/evidence.json; tools/budget-series.mjs writes one"
+          exit 1
       - if: hashFiles('budget/series.json') != ''
         uses: benchmark-action/github-action-benchmark@4322e5726e6334590d251fc4f92bec0efafc45dc # v1.22.2
         with:

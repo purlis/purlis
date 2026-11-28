@@ -21,6 +21,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { publishedBuild } from "./dev-build-order.mjs";
+import { jobLines } from "./workflow-jobs.mjs";
 
 const REPO = "purlis/purlis";
 const text = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
@@ -404,7 +405,7 @@ test("every job has a deadline, so a hung one cannot hold the dev builds' group 
     const uses = body.find((line) => line.startsWith("    uses: ./.github/workflows/"));
     if (!uses) return null;
     const other = readFileSync(new URL(`../${uses.trim().slice("uses: ./".length)}`, import.meta.url), "utf8");
-    return deadlines(other.split("\n"));
+    return deadlines(other);
   };
   const minutesOf = new Map();
   for (const name of names) {
@@ -452,20 +453,9 @@ function chain(names, minutesOf, needs) {
   return Math.max(...names.map(finish));
 }
 
-/** The longest chain of deadlines through a workflow's jobs, given its lines. */
+/** The longest chain of deadlines through a workflow's jobs, given its text. */
 function deadlines(other) {
-  const start = other.indexOf("jobs:");
-  const bodies = new Map();
-  let current = null;
-  for (const line of other.slice(start + 1)) {
-    if (/^\S/.test(line)) break;
-    if (/^ {2}[\w-]+:$/.test(line)) {
-      current = line.trim().slice(0, -1);
-      bodies.set(current, []);
-    } else if (current && !line.trim().startsWith("#")) {
-      bodies.get(current).push(line);
-    }
-  }
+  const bodies = jobLines(other);
   const names = [...bodies.keys()];
   const minutesOf = new Map(names.map((n) => [n, Number(value(bodies.get(n), 4, "timeout-minutes"))]));
   return chain(names, minutesOf, (name) => needsOf(bodies.get(name)));
