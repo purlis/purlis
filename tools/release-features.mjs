@@ -22,7 +22,10 @@
 // shipping workflow with no build it can read,
 // `cargo tree` output it cannot parse, or a canary that no longer finds the feature where a
 // dev-dependency does turn it on: each is an error, so a change in how a binary is built or in
-// what Cargo prints cannot quietly turn the check off.
+// what Cargo prints cannot quietly turn the check off. One feature flag is read rather than
+// refused: `--features tauri/custom-protocol`, alone and once on a plain cargo build, the one
+// Tauri's own build adds, which the macOS `build` job's first pass asks for (#7851). It is
+// handed to `cargo tree`, so the check sees what that pass resolves.
 //
 // Not cargo-deny's `bans.features`: the `deny` job runs with `--all-features` and cargo-deny
 // resolves dev-dependencies into its graph, so the feature the tests ask for is always there;

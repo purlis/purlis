@@ -605,7 +605,7 @@ test("every compile of a build takes the Report intake's address from the releas
   // The secret is reached only where the build publishes: the job's environment says so, on
   // both channels, a dev build too (its reports say channel=dev, from its profile).
   assert.equal(value(build, 4, "environment"), "${{ needs.keys.outputs.publish == 'true' && 'release' || '' }}");
-  // `option_env!` reads it when purlis-core compiles: the one cargo run, Tauri's (R1, #7380).
+  // `option_env!` reads it when purlis-core compiles: each cargo pass, macOS's first and Tauri's (R1, #7380; #7851).
   // With the secret absent it is empty, which is no address, so nothing is sent. The bundling
   // steps compile nothing, so they are not given it.
   for (const name of ["Compile everything but the app's lib first, on macOS", "Compile the app, the purlis binary and the built-in extensions"]) {
@@ -624,7 +624,7 @@ test("on macOS a first pass compiles all but the app's lib before Tauri's run, a
   const names = build.map((line) => line.trim()).filter((line) => line.startsWith("- name: ")).map((line) => line.slice(8));
   const first = "Compile everything but the app's lib first, on macOS";
   const second = "Compile the app, the purlis binary and the built-in extensions";
-  const checked = "The second pass compiled none of the first's crates, on macOS";
+  const checked = "The second pass found purlis-core built, on macOS";
   assert.deepEqual(names.slice(names.indexOf(first), names.indexOf(first) + 3), [first, second, checked]);
   assert.ok(names.indexOf("The front end the app embeds") < names.indexOf(first));
 

@@ -964,8 +964,8 @@ jobs:
 
       # What #7851 is for, said where it is read: the second pass found purlis-core built. A
       # warning and not a failure, because the build is as correct either way and only slower;
-      # the summary names how many crates the second pass compiled.
-      - name: The second pass compiled none of the first's crates, on macOS
+      # the summary names how many units (`Compiling` lines) the second pass compiled.
+      - name: The second pass found purlis-core built, on macOS
         if: runner.os == 'macOS'
         shell: bash
         run: |
@@ -976,10 +976,10 @@ jobs:
           compiled=$(grep -cE '^ *Compiling ' "$log" || true)
           if grep -qE '^ *Compiling purlis-core ' "$log"; then
             echo "::warning::the second pass compiled purlis-core again: the first pass no longer resolves the features Tauri's run does (#7851), and this build lost its head start"
-            echo "**Two-pass build:** the second pass compiled purlis-core again ($compiled crates in all). See #7851." >> "$GITHUB_STEP_SUMMARY"
+            echo "**Two-pass build:** the second pass compiled purlis-core again ($compiled units in all). See #7851." >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "the second pass compiled $compiled crates, purlis-core not among them"
-            echo "**Two-pass build:** the second pass found purlis-core built and compiled $compiled crates (#7851)." >> "$GITHUB_STEP_SUMMARY"
+            echo "the second pass compiled $compiled units, purlis-core not among them"
+            echo "**Two-pass build:** the second pass found purlis-core built and compiled $compiled units (#7851)." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       # `purlis` is the command line; `charter` is its alias for the rename's window, a small
