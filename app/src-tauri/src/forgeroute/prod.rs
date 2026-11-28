@@ -308,6 +308,10 @@ impl Gate for ChatGate {
     fn credential(&self, request: &CredentialRequest) -> Result<Credential, CredentialError> {
         self.route.credential_for(request)
     }
+
+    fn refused(&self, request: &CredentialRequest, refused: &[u8]) -> Option<std::time::Duration> {
+        self.route.refused(request, refused)
+    }
 }
 
 #[cfg(test)]

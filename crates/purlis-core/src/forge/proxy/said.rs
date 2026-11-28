@@ -128,6 +128,18 @@ impl Act {
     }
 }
 
+/// What a chat is told when `host`'s credential is renewing ([`Refusal::CredentialRenewing`],
+/// #8025): that nothing was sent, and when to try again, in whole seconds, never fewer than one.
+pub(super) fn renewing(host: &str, wait: std::time::Duration) -> String {
+    let seconds = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
+    format!(
+        "purlis is renewing its sign-in to {}, so this request was not sent. Try again in {} \
+         seconds; if it goes on, check Settings › You › Accounts.",
+        host,
+        seconds.max(1)
+    )
+}
+
 /// Whether `refusal` is one of the two kinds a forge refusal says, wherever it was going.
 pub(super) fn is_said(refusal: Refusal) -> bool {
     matches!(

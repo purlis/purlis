@@ -79,6 +79,8 @@ mod a_chats_forge_listener_keeps_serving_after_a_request_handler_panics;
 #[cfg(all(unix, feature = "forge-wiring"))]
 mod a_chats_forge_listener_reads_one_request_and_never_hands_the_chat_a_credential;
 #[cfg(all(unix, feature = "forge-wiring"))]
+mod a_chats_forge_listener_renews_a_credential_the_forge_refuses_and_sends_once_more;
+#[cfg(all(unix, feature = "forge-wiring"))]
 mod a_chats_forge_listener_serves_a_real_unix_socket_and_a_real_connect_port;
 #[cfg(all(unix, feature = "forge-wiring"))]
 mod a_chats_forge_listener_serves_the_real_gh_glab_and_git;

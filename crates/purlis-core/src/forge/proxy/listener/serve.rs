@@ -254,7 +254,11 @@ fn serve<S: Read + Write>(w: &Wiring, framed: &mut Framed<S>, route: &Route<'_>)
                 hosts: &hosts,
                 alias: alias.as_ref(),
             };
-            forward(w, &mut framed.stream, &rh, forwarded, body, &side)
+            let chat = ChatRequest {
+                head: &rh,
+                headers: &headers,
+            };
+            forward(w, &mut framed.stream, &chat, forwarded, body, &side)
         }
     }
 }
@@ -367,6 +371,10 @@ fn refused<W: Write>(out: &mut W, refusal: Refusal) -> io::Result<()> {
 /// signing in does not change it, [`ForgeProxy::pin_said`]), the check a malformed request
 /// failed, or what was blocked and why ([`ForgeProxy::refused_said`]).
 fn refused_saying<W: Write>(out: &mut W, refusal: Refusal, said: Option<String>) -> io::Result<()> {
+    // A credential that is renewing is the forge's side not ready, not a refusal of the chat's.
+    if let (Refusal::CredentialRenewing, Some(said)) = (refusal, &said) {
+        return write_answer(out, 503, &message(said));
+    }
     if let (false, Some(said)) = (refusal == Refusal::NoSentinel, &said) {
         return write_answer(out, 403, &message(said));
     }
@@ -457,27 +465,134 @@ fn upstream_headers(headers: &[(String, String)]) -> Vec<(String, String)> {
 fn forward<W: Write>(
     w: &Wiring,
     out: &mut W,
-    rh: &RequestHead,
+    chat: &ChatRequest<'_>,
     mut forwarded: Forwarded,
     chat_body: Vec<u8>,
     side: &ChatSide<'_>,
 ) -> io::Result<()> {
-    // The one copy of a body that goes upstream is moved, not cloned.
-    let body = forwarded.body.take().unwrap_or(chat_body);
-    let request = UpstreamRequest {
+    let rh = chat.head;
+    // The one copy of a body that goes upstream is moved, not cloned, except to send a
+    // credentialed request again after a `401` (#8025): the chat's own body is kept for that,
+    // cloned only where it is what goes upstream, and only when it is small.
+    let (body, kept) = match forwarded.body.take() {
+        Some(canonical) => (canonical, forwarded.credentialed.then_some(chat_body)),
+        None if forwarded.credentialed && chat_body.len() <= MOST_RESENT => {
+            (chat_body.clone(), Some(chat_body))
+        }
+        None => (chat_body, None),
+    };
+    match send(w, rh, &forwarded, body) {
+        Ok(response) if response.status == 401 && forwarded.credentialed => {
+            drop(response);
+            again(w, out, chat, &forwarded, kept, side)
+        }
+        Ok(response) => answer(w, out, rh, &forwarded, response, side, false),
+        Err(e) => could_not_reach(out, &e),
+    }
+}
+
+/// The most bytes of a credentialed request's body that are kept to send it again after a `401`.
+/// A git fetch's or push's first request (the advertisement) has none, so a credential the forge
+/// refuses is met there; a larger body is answered with the refusal instead.
+const MOST_RESENT: usize = 1 << 20;
+
+/// The chat's request as it was read: what the core decides again for a second send.
+struct ChatRequest<'a> {
+    head: &'a RequestHead,
+    headers: &'a [(String, String)],
+}
+
+fn send(
+    w: &Wiring,
+    rh: &RequestHead,
+    forwarded: &Forwarded,
+    body: Vec<u8>,
+) -> Result<UpstreamResponse, super::upstream::UpstreamError> {
+    w.upstream.send(UpstreamRequest {
         method: rh.method.to_ascii_uppercase(),
         url: forwarded.upstream.clone(),
         headers: upstream_headers(&forwarded.headers),
         body,
+    })
+}
+
+fn could_not_reach<W: Write>(out: &mut W, e: &super::upstream::UpstreamError) -> io::Result<()> {
+    write_answer(
+        out,
+        502,
+        &message(&format!("purlis could not reach the forge: {e}")),
+    )
+}
+
+/// **The forge answered `401` to the person's credential** (#8025): the credential's source is
+/// told, renews it once where it can, and the request is decided afresh and sent **once more**,
+/// only with a credential that is not the one refused. A second `401`, a credential that did not
+/// change, or a body too large to send again is answered with [`Refusal::CredentialRenewing`]:
+/// what is renewing and when to try again, never a bare `401`, and never the request without a
+/// credential.
+fn again<W: Write>(
+    w: &Wiring,
+    out: &mut W,
+    chat: &ChatRequest<'_>,
+    refused: &Forwarded,
+    kept: Option<Vec<u8>>,
+    side: &ChatSide<'_>,
+) -> io::Result<()> {
+    let rh = chat.head;
+    w.proxy.credential_refused(&w.chat, refused);
+    let Some(chat_body) = kept else {
+        return renewing(w, out, chat, &[]);
     };
-    match w.upstream.send(request) {
-        Ok(response) => answer(w, out, rh, &forwarded, response, side, false),
-        Err(e) => write_answer(
-            out,
-            502,
-            &message(&format!("purlis could not reach the forge: {e}")),
-        ),
+    let inbound = Inbound {
+        head: rh,
+        headers: chat.headers,
+        body: &chat_body,
+    };
+    let mut next = match w.proxy.handle(&w.chat, &inbound) {
+        Outcome::Forward(next)
+            if next.credentialed
+                && next.class == refused.class
+                && next.upstream == refused.upstream
+                && !next.same_credential(refused) =>
+        {
+            next
+        }
+        Outcome::Refused(refusal) if refusal != Refusal::CredentialRenewing => {
+            // As a first refusal is answered: the refusal's own sentence where it has one.
+            let said = w.proxy.refused_said(&w.chat, rh, chat.headers, refusal);
+            if git_refused(out, &rh.method, &rh.target, &chat_body, refusal, &said)? {
+                return Ok(());
+            }
+            return refused_saying(out, refusal, said);
+        }
+        _ => return renewing(w, out, chat, &chat_body),
+    };
+    let body = next.body.take().unwrap_or_else(|| chat_body.clone());
+    match send(w, rh, &next, body) {
+        Ok(response) if response.status == 401 => {
+            drop(response);
+            renewing(w, out, chat, &chat_body)
+        }
+        Ok(response) => answer(w, out, rh, &next, response, side, false),
+        Err(e) => could_not_reach(out, &e),
     }
+}
+
+/// [`Refusal::CredentialRenewing`], answered: in git's words to git, and `503` with the sentence
+/// to anything else.
+fn renewing<W: Write>(
+    w: &Wiring,
+    out: &mut W,
+    chat: &ChatRequest<'_>,
+    body: &[u8],
+) -> io::Result<()> {
+    let rh = chat.head;
+    let refusal = Refusal::CredentialRenewing;
+    let said = w.proxy.refused_said(&w.chat, rh, chat.headers, refusal);
+    if git_refused(out, &rh.method, &rh.target, body, refusal, &said)? {
+        return Ok(());
+    }
+    refused_saying(out, refusal, said)
 }
 
 /// What the chat is sent of the forge's answer.

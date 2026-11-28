@@ -97,6 +97,32 @@ impl SignedIn {
         }
     }
 
+    /// The forge answered `401` to `refused`, the token of the account `account_id` on `host`
+    /// ([`Refresher::renew_refused`], #8025): forgotten, and renewed once where it is still the
+    /// one kept. `None` when another token is kept now; otherwise how long until a renewal is tried
+    /// again. An account that is not signed in to `host` renews nothing.
+    pub fn renew_refused(
+        &self,
+        host: &str,
+        account_id: &str,
+        refused: &[u8],
+        now: u64,
+    ) -> Option<std::time::Duration> {
+        let host = host.trim().to_ascii_lowercase();
+        let Some(account) = self.on(&host).ok().and_then(|on| {
+            on.into_iter()
+                .find(|a| a.id == account_id && a.state == State::SignedIn)
+        }) else {
+            return Some(crate::forge::refresh::LEAST_RETRY);
+        };
+        self.refresher.renew_refused(&account, refused, now)
+    }
+
+    /// How long until a renewal of `account` is tried again, at `now` ([`Refresher::retry_in`]).
+    pub fn retry_in(&self, account: &ForgeAccount, now: u64) -> std::time::Duration {
+        self.refresher.retry_in(account, now)
+    }
+
     /// Every account listed for `host`, signed in or not.
     fn on(&self, host: &str) -> Result<Vec<ForgeAccount>, CredentialError> {
         Ok(accounts::listed(&self.config_root)
