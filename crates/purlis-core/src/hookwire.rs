@@ -1720,6 +1720,22 @@ pub enum Ask {
     /// in, never one a line names. It waits on nothing. No ticket, for a record's reason: it
     /// reads.
     Prerequisites(PrerequisitesAsk),
+    /// **Where one of this machine's pools' link stands** (#7865, the person's ruling Q8 of
+    /// 2026-11-27): what `purlis pool status` asks in a chat, which reaches no pool's machine and
+    /// reads no pool's file. The app answers [`Answer::PoolStatus`] from the link it keeps to the
+    /// pool, with no host, user, path or key ([`crate::poolstatus`]), or [`Answer::No`] for a
+    /// pool it has not. No ticket, for a record's reason: it reads.
+    PoolStatus(PoolStatusAsk),
+}
+
+/// **A chat's ask for a pool's standing** ([`Ask::PoolStatus`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PoolStatusAsk {
+    /// The chat asking, from [`CHAT_ENV`]: the chat whose token the line must carry.
+    pub chat: u32,
+    /// The pool, by its name.
+    pub pool: String,
 }
 
 /// **A chat's ask for its project's prerequisites** ([`Ask::Prerequisites`]).
@@ -2684,6 +2700,8 @@ pub enum Answer {
     /// The asking chat's project's whole list of prerequisites ([`Ask::Prerequisites`]): the
     /// app's `Prerequisites`, the same payload its window's event carries.
     Prerequisites { data: serde_json::Value },
+    /// Where a pool's link stands ([`Ask::PoolStatus`]): typed words and numbers only.
+    PoolStatus(Box<crate::poolstatus::Standing>),
     /// What a chat's router points its prompt at (SK-15c): the text its hook adds to the turn's
     /// context, in purlis's own words, or none.
     Pointed {
@@ -2956,6 +2974,7 @@ impl Ask {
             Self::PolicyLog(line) => line.chat,
             Self::RemoteRefs(asked) => asked.chat,
             Self::Prerequisites(asked) => asked.chat,
+            Self::PoolStatus(asked) => asked.chat,
         }
     }
 }

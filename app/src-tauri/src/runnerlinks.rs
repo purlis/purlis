@@ -317,7 +317,7 @@ impl ToARunner {
     /// at once, and the 5 to 120 second wait is for purlis's own tries only.
     pub fn keep(&self) -> hostlink::Links {
         let pool = self.pool.clone();
-        hostlink::keep_linked(
+        let links = hostlink::keep_linked(
             self.connector.clone(),
             Handshake::THIS_BUILD,
             Identity {
@@ -327,7 +327,10 @@ impl ToARunner {
             self.pinned.clone(),
             Liveness::default(),
         )
-        .with_try_now(move || purlis_core::sshroute::pool::try_now(&pool))
+        .with_try_now(move || purlis_core::sshroute::pool::try_now(&pool));
+        // Where it stands, for `purlis pool status` and the status bar (#7865).
+        crate::poolstatus::kept().keeping(&self.pool, &links);
+        links
     }
 }
 

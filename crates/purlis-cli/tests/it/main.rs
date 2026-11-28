@@ -108,6 +108,7 @@ mod plane_resolution;
 mod plane_root;
 mod plugin_install;
 mod pool_setup;
+mod pool_status_in_a_chat;
 mod profile_create;
 mod profile_list;
 mod profile_sign_in;

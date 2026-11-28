@@ -3313,6 +3313,7 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             Ask::PolicyLog(_) => 27,
             Ask::RemoteRefs(_) => 28,
             Ask::Prerequisites(_) => 29,
+            Ask::PoolStatus(_) => 30,
         }
     }
     let asks = vec![
@@ -3498,10 +3499,15 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
         }),
         // What the asking chat's project needs from the person (ADR 0130 §2): a read.
         Ask::Prerequisites(purlis_core::hookwire::PrerequisitesAsk { chat }),
+        // Where a pool's link stands (#7865): a read.
+        Ask::PoolStatus(purlis_core::hookwire::PoolStatusAsk {
+            chat,
+            pool: "builds".to_owned(),
+        }),
     ];
     let mut kinds: Vec<usize> = asks.iter().map(kind).collect();
     kinds.dedup();
-    assert_eq!(kinds, (0..=29).collect::<Vec<_>>(), "one of every kind");
+    assert_eq!(kinds, (0..=30).collect::<Vec<_>>(), "one of every kind");
     asks
 }
 

@@ -129,6 +129,36 @@ pub struct FarEndRefused(pub String);
 #[error("{0}")]
 pub struct FarEndHostKeyChanged(pub String);
 
+/// **Where a kept link stands now** (#7865): what the window's status bar and `purlis pool status`
+/// say, read from the link itself rather than from its log. Typed throughout: nothing here is a
+/// host, a user, a path or the far end's own words.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Status {
+    /// A link is up.
+    pub up: bool,
+    /// The tries since the link was last up that failed; `0` while it is up.
+    pub attempt: u32,
+    /// Why the last try failed, or why the last link ended; `None` while it is up.
+    pub cause: Option<crate::steps::Cause>,
+    /// When the next try is due, where one is: none while it is up, and none once it has stopped
+    /// trying on its own ([`Down::ends_its_links`]). Try now makes it sooner.
+    pub next_try: Option<Instant>,
+    /// The last dial's steps, each child before the step it is inside, `link_dial` last: a renewal
+    /// that failed while the link stayed up among them.
+    pub last_dial: Vec<crate::steps::Took>,
+    /// The round trip the link's last answered ping measured, while it is up.
+    pub rtt: Option<Duration>,
+}
+
+impl Status {
+    /// How long until the next try, from now, where one is due.
+    #[must_use]
+    pub fn next_try_in(&self) -> Option<Duration> {
+        self.next_try
+            .map(|at| at.saturating_duration_since(Instant::now()))
+    }
+}
+
 /// A kept link's [`Linked`]s. Dropping it lets the link go.
 pub struct Links {
     told: mpsc::Receiver<Linked>,
@@ -141,9 +171,17 @@ pub struct Links {
     /// What else Try now does before it wakes the pause (#7187): a connector's own memory of
     /// why its last try failed is let go of, so the try is made, not answered from memory.
     on_try_now: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
+    /// Where it stands now ([`Links::status`]).
+    status: watch::Receiver<Status>,
 }
 
 impl Links {
+    /// **Where the kept link stands**, now and as it changes (#7865).
+    #[must_use]
+    pub fn status(&self) -> watch::Receiver<Status> {
+        self.status.clone()
+    }
+
     /// What happened next, or `None` once the link has been let go of.
     pub async fn next(&mut self) -> Option<Linked> {
         let linked = self.told.recv().await;
@@ -213,6 +251,7 @@ pub fn keep_linked<C: Connector>(
 ) -> Links {
     let (tell, told) = mpsc::channel(4);
     let (moved, moved_to) = watch::channel(0);
+    let (report, status) = watch::channel(Status::default());
     let wake = std::sync::Arc::new(tokio::sync::Notify::new());
     let woken = std::sync::Arc::clone(&wake);
     // The steps the caller is inside, so a link made for a step names it (`steps`, #7182): a step
@@ -225,9 +264,25 @@ pub fn keep_linked<C: Connector>(
         // Each try since the link was last up, for its `link_dial` line (#7864).
         let tries = std::sync::atomic::AtomicU32::new(0);
         let came_up = std::sync::atomic::AtomicBool::new(false);
+        // Why the last try failed, for the status once the loop knows it is down.
+        let last_cause = std::sync::Mutex::new(None);
+        let report = &report;
+        let last_cause = &last_cause;
         let dial = || async {
             let attempt = tries.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-            let begun = || crate::steps::begin(crate::steps::Name::LinkDial).attempt(attempt);
+            let times = crate::steps::Times::default();
+            // The dial's steps, said once its own line is: a renewal's too.
+            let told = |cause: Option<crate::steps::Cause>| {
+                if let Ok(mut last) = last_cause.lock() {
+                    *last = cause;
+                }
+                report.send_modify(|status| status.last_dial = times.taken());
+            };
+            let begun = || {
+                crate::steps::begin(crate::steps::Name::LinkDial)
+                    .attempt(attempt)
+                    .timed(&times)
+            };
             let mut step = if came_up.load(std::sync::atomic::Ordering::Relaxed) {
                 begun()
             } else {
@@ -258,7 +313,10 @@ pub fn keep_linked<C: Connector>(
             let io = match io {
                 Ok(io) => io,
                 Err(down) => {
-                    step.found(cause_of(&down, crate::steps::Cause::Unreachable));
+                    let cause = cause_of(&down, crate::steps::Cause::Unreachable);
+                    step.found(cause);
+                    drop(step);
+                    told(Some(cause));
                     return Err(down);
                 }
             };
@@ -281,8 +339,14 @@ pub fn keep_linked<C: Connector>(
                     tries.store(0, std::sync::atomic::Ordering::Relaxed);
                     came_up.store(true, std::sync::atomic::Ordering::Relaxed);
                     step.done();
+                    told(None);
                 }
-                Err(down) => step.found(cause_of(down, handshake_cause)),
+                Err(down) => {
+                    let cause = cause_of(down, handshake_cause);
+                    step.found(cause);
+                    drop(step);
+                    told(Some(cause));
+                }
             }
             linked
         };
@@ -294,6 +358,14 @@ pub fn keep_linked<C: Connector>(
                     // A far end gone for good, or one that answers and refuses (#7187), is said
                     // once, and the kept link ends.
                     let stops = why.ends_its_links();
+                    let cause = last_cause.lock().ok().and_then(|cause| *cause);
+                    report.send_modify(|status| {
+                        status.up = false;
+                        status.attempt = tries.load(std::sync::atomic::Ordering::Relaxed);
+                        status.cause = cause;
+                        status.next_try = (!stops).then(|| Instant::now() + pause);
+                        status.rtt = None;
+                    });
                     if tell.send(Linked::Down(why)).await.is_err() || stops {
                         return;
                     }
@@ -306,6 +378,13 @@ pub fn keep_linked<C: Connector>(
                 }
             };
             pause = FIRST_PAUSE;
+            report.send_modify(|status| {
+                status.up = true;
+                status.attempt = 0;
+                status.cause = None;
+                status.next_try = None;
+                status.rtt = None;
+            });
             if tell.send(Linked::Up(Box::new(link))).await.is_err() {
                 ends.retire.abort();
                 return;
@@ -318,12 +397,20 @@ pub fn keep_linked<C: Connector>(
                 liveness,
                 &mut ups,
                 moved_to.clone(),
+                report,
             )
             .await
             else {
                 ends.retire.abort();
                 return;
             };
+            // It dials again at once.
+            report.send_modify(|status| {
+                status.up = false;
+                status.cause = Some(crate::steps::Cause::Ended);
+                status.next_try = Some(Instant::now());
+                status.rtt = None;
+            });
             if tell.send(Linked::Down(Down::because(why))).await.is_err() {
                 return;
             }
@@ -335,6 +422,7 @@ pub fn keep_linked<C: Connector>(
         ups: 0,
         moved,
         on_try_now: None,
+        status,
     }
 }
 
@@ -349,6 +437,7 @@ async fn hold<F, Fut>(
     liveness: Liveness,
     ups: &mut u64,
     mut moved_to: watch::Receiver<u64>,
+    report: &watch::Sender<Status>,
 ) -> Option<String>
 where
     F: Fn() -> Fut,
@@ -368,6 +457,10 @@ where
                 return Some(why.unwrap_or_else(|_| "the link was ended".to_owned()));
             }
             () = tell.closed() => return None,
+            Ok(()) = ends.rtt.changed() => {
+                let rtt = *ends.rtt.borrow_and_update();
+                report.send_modify(|status| status.rtt = rtt);
+            }
             () = renewal => match dial().await {
                 Ok((link, renewed)) => {
                     tell.send(Linked::Up(Box::new(link))).await.ok()?;
