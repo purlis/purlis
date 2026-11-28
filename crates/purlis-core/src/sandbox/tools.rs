@@ -3401,6 +3401,26 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     "atom",
     "apm",
     "ppm",
+    // The file managers #8047 names, refused whole on what each is for: Midnight Commander's `mc`
+    // and its editor `mcedit` run a shell command by their subshell and user menu; `ranger`'s
+    // `--confdir` names the folder whose `commands.py` and plugins it imports, and it imports them
+    // before it looks for a terminal, so it runs Python with no stdin (`load_settings`, in
+    // `ranger/core/main.py` of the 1.9.4 on the machine that did this), and its `--cmd` runs a
+    // ranger command, `shell` among them; `nnn` runs plugins and a shell; `lf`'s `-command` runs
+    // an lf command, a shell command among them, and its `-remote` hands one to a running lf;
+    // `yazi` runs Lua plugins and a shell command by its `shell`; and `vifm` runs one by `:!` and
+    // the commands its `-c` names. And yazi's own command line `ya`, beyond #8047's list: its
+    // `emit` and `emit-to` hand a running yazi an action to run, its `shell` among them, and its
+    // `pkg` fetches plugins, by its `--help` on that machine. `mc` is also MinIO's client, and
+    // `lf` and `ya` are short rows; what each costs is in ADR 0112's amendment for #8047.
+    "mc",
+    "mcedit",
+    "ranger",
+    "nnn",
+    "lf",
+    "yazi",
+    "vifm",
+    "ya",
     // Kept offered, Allow once on the exact command alone (#5799, D-5619-7): `ssh`, `scp`,
     // `sftp`, `rsync`, `kubectl`, `psql`, `zip` and `wget` are the usual reason a chat is handed a
     // key at all. Only their forms that name a command, or a file that can, are refused

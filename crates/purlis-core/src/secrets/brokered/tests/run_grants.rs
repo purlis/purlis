@@ -4667,3 +4667,15 @@ fn the_editors_with_a_terminal_tasks_or_extensions_of_8047_are_offered_no_run_gr
         refused_as_running_others(name);
     }
 }
+
+/// The file managers #8047 names, each of which runs a shell command, a plugin or a command
+/// file it is handed: Midnight Commander's `mc` and its editor `mcedit`, `ranger`, whose
+/// `--confdir` names the folder whose `commands.py` it imports before it looks for a terminal,
+/// `nnn`, `lf`, `yazi` and `vifm`; and yazi's own command line `ya`, whose `emit` hands a
+/// running yazi an action to run, its `shell` among them.
+#[test]
+fn the_file_managers_of_8047_are_offered_no_run_grant() {
+    for name in ["mc", "mcedit", "ranger", "nnn", "lf", "yazi", "vifm", "ya"] {
+        refused_as_running_others(name);
+    }
+}
