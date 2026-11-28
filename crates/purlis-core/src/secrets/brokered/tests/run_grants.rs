@@ -4711,3 +4711,19 @@ fn the_interpreters_of_8047_are_offered_no_run_grant() {
         refused_as_running_others(name);
     }
 }
+
+/// The terminal sharers and recorders #8047's comment names, each of which runs a shell or the
+/// command it is handed and shares or records its terminal: `shellinaboxd`, `xpra`, `svg-term`,
+/// `byzanz-record` and `ttystudio`.
+#[test]
+fn the_terminal_sharers_and_recorders_of_8047_are_offered_no_run_grant() {
+    for name in [
+        "shellinaboxd",
+        "xpra",
+        "svg-term",
+        "byzanz-record",
+        "ttystudio",
+    ] {
+        refused_as_running_others(name);
+    }
+}

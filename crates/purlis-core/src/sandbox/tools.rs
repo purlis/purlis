@@ -3460,6 +3460,16 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     "regina",
     "hyc",
     "hy2py",
+    // The terminal sharers and recorders #8047's comment names, refused whole on what each is
+    // for, as `ttyd` and `asciinema` are: `shellinaboxd` serves the command its `-s` names in a
+    // browser; `xpra` runs the commands its `--start` and `--start-child` name and shares their
+    // windows; and `svg-term`, `byzanz-record` and `ttystudio` run the shell or the command they
+    // record, by `svg-term`'s `--command` and `byzanz-record`'s `--exec`.
+    "shellinaboxd",
+    "xpra",
+    "svg-term",
+    "byzanz-record",
+    "ttystudio",
     // Kept offered, Allow once on the exact command alone (#5799, D-5619-7): `ssh`, `scp`,
     // `sftp`, `rsync`, `kubectl`, `psql`, `zip` and `wget` are the usual reason a chat is handed a
     // key at all. Only their forms that name a command, or a file that can, are refused
