@@ -45,7 +45,10 @@ pub async fn plane_pin(
 ) -> Result<PinReport, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
     // Off the window's thread (#1949): the project's manifest is read from the disk.
-    crate::off_the_window("reading the project's pin", move || Ok(report(&root))).await
+    crate::answer("plane_pin", "reading the project's pin", move || {
+        Ok(report(&root))
+    })
+    .await
 }
 
 pub(crate) fn report(root: &std::path::Path) -> PinReport {

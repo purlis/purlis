@@ -824,7 +824,10 @@ pub async fn dispatch_away(
     plane: PlaneId,
 ) -> Result<Vec<AwayRefusal>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(AWAY, move || Ok(with_ground(&held, listed))).await
+    crate::answer("dispatch_away", AWAY, move || {
+        Ok(with_ground(&held, listed))
+    })
+    .await
 }
 
 /// **Allow from now on** on a needs-you item: chats running as `asking` may dispatch to
@@ -844,7 +847,7 @@ pub async fn allow_dispatch_away(
     shown: String,
 ) -> Result<AwayAnswered, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(AWAY, move || {
+    crate::answer("allow_dispatch_away", AWAY, move || {
         with_ground(&held, |on| {
             let said = allow(on, &asking, &target, workspace.as_deref(), Some(&shown))?;
             Ok(AwayAnswered {
@@ -870,7 +873,7 @@ pub async fn never_dispatch_away(
     workspace: Option<String>,
 ) -> Result<AwayAnswered, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(AWAY, move || {
+    crate::answer("never_dispatch_away", AWAY, move || {
         with_ground(&held, |on| {
             let said = never(on, &asking, &target, workspace.as_deref())?;
             Ok(AwayAnswered {
@@ -895,7 +898,7 @@ pub async fn dismiss_dispatch_away(
     workspace: Option<String>,
 ) -> Result<Vec<AwayRefusal>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(AWAY, move || {
+    crate::answer("dismiss_dispatch_away", AWAY, move || {
         with_ground(&held, |on| {
             dismiss(on, &asking, &target, workspace.as_deref())?;
             Ok(listed(on))

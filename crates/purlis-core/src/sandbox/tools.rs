@@ -3147,6 +3147,342 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     "mitmdump",
     "mitmweb",
     "terminal-notifier",
+    // The terminals #8017 names beside #7964's and #7988's, refused whole on what each is for, as
+    // `xterm` and `kitty` are: `rio`, `contour`, `cool-retro-term`, `sakura`, the drop-down
+    // terminals `guake`, `tilda` and `yakuake`, Eterm's `eterm` (its program is `Eterm`, and every
+    // form is lowercased), `aterm`, `mlterm`, `roxterm`, COSMIC's `cosmic-term`,
+    // `blackbox-terminal`, `deepin-terminal`, `hyper`, `tabby` and `warp-terminal` each run the
+    // command they are handed, or the shell their settings name, in the window they open.
+    "rio",
+    "contour",
+    "cool-retro-term",
+    "sakura",
+    "guake",
+    "tilda",
+    "yakuake",
+    "eterm",
+    "aterm",
+    "mlterm",
+    "roxterm",
+    "cosmic-term",
+    "blackbox-terminal",
+    "deepin-terminal",
+    "hyper",
+    "tabby",
+    "warp-terminal",
+    // The tmux session managers #8017 names beside `tmuxinator` and `tmuxp`, refused whole on
+    // what each is for: `teamocil`, `smug`, `sesh` and `tmuxifier` run the commands of a layout
+    // file in the panes they open, and `mux`, a name `tmuxinator` is often installed or aliased
+    // as, by #8017's account, is kept with them on the conservative side.
+    "teamocil",
+    "smug",
+    "sesh",
+    "tmuxifier",
+    "mux",
+    // The VM and container runners #8017 names beside #7964's and #7988's, refused whole on what
+    // each is for, as `lima`, `lxc` and `virsh` are: libguestfs's `virt-customize`
+    // (`--run-command`) and `virt-sysprep` run a command in a guest's disk image and `guestfish`
+    // runs one there by its `command` and `sh`; `virt-install` installs and boots a guest;
+    // `crictl exec` runs a command in a container, and the runtime `youki` runs one, as `runc`
+    // and `crun` do; `firecracker`, `vfkit`, `hyperkit` and `xhyve` boot the guest they are
+    // handed, and `krunvm` runs a command in a micro-VM; `lxd` is the daemon `lxc` drives;
+    // VirtualBox's `VBoxHeadless` (its row is `vboxheadless`, as every form is lowercased) starts
+    // a VM; and Parallels' `prlsrvctl`, which sets up the server `prlctl` drives, is kept with
+    // them on the conservative side.
+    "virt-customize",
+    "virt-sysprep",
+    "guestfish",
+    "virt-install",
+    "crictl",
+    "youki",
+    "firecracker",
+    "vfkit",
+    "krunvm",
+    "hyperkit",
+    "xhyve",
+    "lxd",
+    "vboxheadless",
+    "prlsrvctl",
+    // The interpreters #8017 names, refused on this list and not on REFUSED_NAMES, as #7964's and
+    // #7988's are: each runs the code or the script it is handed. `newlisp`, `picolisp`, Gerbil's
+    // `gxi` and `gerbil`, CHICKEN's compiler `csc` (`csi` is refused; `csc` is also the C#
+    // compiler's name, whose analyzers and source generators run as it compiles), the shell
+    // `murex`, Ammonite's `amm` and `ammonite`, and coursier's `cs` and `coursier` (`cs launch`
+    // runs what it fetches).
+    "newlisp",
+    "picolisp",
+    "gxi",
+    "gerbil",
+    "csc",
+    "murex",
+    "amm",
+    "ammonite",
+    "cs",
+    "coursier",
+    // The tracer #8017 names, refused whole, as `strace` and `bpftrace` are: macOS's own `ktrace`
+    // runs the command its `-c` names under `ktrace trace` and `ktrace artrace`, by its manual,
+    // and stops tracing when it exits; the copy on macOS is a binary, with no source to read.
+    "ktrace",
+    // The terminals #8031 names beside #7988's and #8017's, refused whole on what each is for, as
+    // `xterm` and `kitty` are: xterm's wrappers `uxterm`, `lxterm` and `koi8rxterm` `exec` xterm
+    // with what they are handed (none of them is reached by the `xterm` row, as no form splits a
+    // name that has no `-` in it); PuTTY's `pterm`, `termite`, `zutty`, `mrxvt` and `wterm` run
+    // the command they are handed in the window they open, most of them by `-e`; `kmscon`, a
+    // terminal on the kernel's console, runs the one after its `-l` on the console it takes; and
+    // `waveterm` and `extraterm` run the commands their blocks and sessions are handed.
+    "uxterm",
+    "lxterm",
+    "koi8rxterm",
+    "pterm",
+    "termite",
+    "kmscon",
+    "zutty",
+    "mrxvt",
+    "wterm",
+    "waveterm",
+    "extraterm",
+    // The terminal sharers and recorders #8031 names, refused whole on what each is for: `ttyd`
+    // and `gotty` run the command after them and serve its terminal over HTTP, and, with `-W`
+    // (`ttyd`) or `-w` (`gotty`), let whoever opens the page type into it; `asciinema rec -c`
+    // runs the command it records (and, without `-c`, the shell its settings name); and `vhs`
+    // runs the commands of the tape file it is handed in a terminal of its own.
+    "ttyd",
+    "gotty",
+    "asciinema",
+    "vhs",
+    // The VM and sandbox runners #8031 names beside #8017's, refused whole on what each is for, as
+    // `lima` and `multipass` are: libguestfs's `virt-builder` runs the command its
+    // `--run-command` names in the disk image it builds, and `virt-rescue` opens a shell in a
+    // guest's disk; gVisor's `runsc` is an OCI runtime, which runs a container's process as
+    // `runc` does (`runsc do` runs the command after it); Kata Containers' `kata-runtime` runs a
+    // container in a VM, and its `exec` opens a shell in the guest; and `cloud-hypervisor` and
+    // FreeBSD's `bhyve` boot the guest they are handed.
+    "virt-builder",
+    "virt-rescue",
+    "runsc",
+    "kata-runtime",
+    "cloud-hypervisor",
+    "bhyve",
+    // The interpreters and installers #8031 names, refused on this list and not on REFUSED_NAMES,
+    // as #7964's runtimes are: Gerbil's compiler `gxc` runs a module's macros as it compiles it,
+    // as `gsi` runs Gambit's; CHICKEN's `chicken-install` runs an egg's setup as it installs it,
+    // as `csi` runs Scheme; and Hy's `hy` runs the Lisp it is handed as Python. `hy` is a short
+    // row, so it reaches every `hy-<word>`, `<word>-hy` and `ghy` as well.
+    "gxc",
+    "chicken-install",
+    "hy",
+    // Helix, the editor #8031 names, refused whole, as `vim` and `emacs` are: its `:sh`, `:pipe`
+    // and `:insert-output` run a shell command. `hx` is its program, and `helix` the name some
+    // systems install it as. `hx` is a short row, so it reaches every `hx-<word>`, `<word>-hx`
+    // and `ghx` as well, and a hex viewer that is also called `hx`.
+    "hx",
+    "helix",
+    // The editors #8037 names beside `vim`, `emacs` and Helix, refused whole on what each is for:
+    // Kakoune's `kak` runs the shell of its `%sh{}` blocks and the commands its `-e` names;
+    // `micro` runs a shell command by its `run` and plugins in Lua; `vis` runs one by its `:!`
+    // and filters through one by `:|`; `mg` runs one by its `shell-command` and, by its manual,
+    // the mg commands of a file its `-b` names; `jed` and `joe` run shell commands of their own;
+    // `lite-xl` and `pulsar` run plugins in Lua and JavaScript; `neovide` and MacVim's `mvim`
+    // start `nvim` and `vim`; and `code`, VSCodium's `codium`, Sublime Text's `subl`, `zed` and
+    // `lapce` each have an integrated terminal, tasks or build systems, and extensions that run as
+    // they open a folder. `zed`'s `--zed` also names the program it starts, by its `--help`.
+    // `code`, `mg`, `micro`, `vis` and `zed` are common words, and `kak`, `jed` and `joe` short
+    // rows; what each costs is in ADR 0112's amendment for #8037. macOS's own `vis` is a filter
+    // that runs nothing, and loses its Allow with the editor's row.
+    "kak",
+    "micro",
+    "vis",
+    "mg",
+    "jed",
+    "joe",
+    "lite-xl",
+    "pulsar",
+    "neovide",
+    "mvim",
+    "code",
+    "codium",
+    "subl",
+    "zed",
+    "lapce",
+    // The terminal sharers #8037 names, refused whole on what each is for: `upterm`, `sshx`,
+    // `tty-share`, `teleconsole` and `wetty` each run a shell or the command they are handed and
+    // share its terminal with whoever joins. And the terminal recorders, as `asciinema` is:
+    // `ttyrec`, `termtosvg`, `terminalizer` and `t-rec` each run the shell or the command they
+    // record.
+    "upterm",
+    "sshx",
+    "tty-share",
+    "teleconsole",
+    "wetty",
+    "ttyrec",
+    "termtosvg",
+    "terminalizer",
+    "t-rec",
+    // The guest's converter #8037 names, refused whole, as libguestfs's `virt-customize` is:
+    // `virt-v2v`'s `--run` runs a script in the guest it converts.
+    "virt-v2v",
+    // The interpreters and shells #8037 names, refused on this list and not on REFUSED_NAMES, as
+    // #7964's, #7988's and #8017's are: each runs the code or the script it is handed. Gambit's
+    // compiler `gsc` (its `-e` runs code, as `gsi`'s does), Hissp's `hissp` and `lissp`, the
+    // name its documentation gives its command line, and the shells `ion` and `oil`. `gsc`, `ion`
+    // and `oil` are short rows; what each costs is in ADR 0112's amendment for #8037.
+    "gsc",
+    "hissp",
+    "lissp",
+    "ion",
+    "oil",
+    // The editors #8047 names with a shell or an eval, refused whole on what each is for, as `vim`,
+    // `emacs` and `kak` are: `emacsclient`'s `--eval` runs Lisp in the Emacs it reaches, and no
+    // form of it reaches the `emacs` row; `nvi` and `elvis` run a shell command by `:!` and the ex
+    // commands their `-c` names; `zile`, `qemacs`, `jove`, `uemacs` and `xemacs` run one by their
+    // own commands (`shell-command`), and `xemacs`'s `-eval` runs Lisp; `ne` pipes a block through
+    // one by its `Through`; `dte` runs one by commands of its own and runs the dte commands its
+    // `-c` names; JOE's other names, `jmacs`, `jstar`, `jpico` and `rjoe`, were refused before this
+    // row only where each is a link to `joe`, and `rjoe`, JOE's restricted mode, is refused on the
+    // conservative side; `kakoune` and `xjed` are other names of `kak` and `jed`; `mle`'s `-x` runs
+    // a script of its own; Plan 9's `acme` and `sam` run the commands their text names;
+    // `textadept`'s `-e` runs Lua, and `lite` and `pragtical` run plugins in Lua; and the Neovim
+    // front-ends `vimr` and `goneovim` start `nvim`. `acme`, `sam` and `lite` are common words, and
+    // `ne`, `dte`, `mle` and `nvi` short rows; what each costs is in ADR 0112's amendment for
+    // #8047. `lite` reaches `lite-xl` by its first part, which keeps a row of its own (a unit test
+    // pins it).
+    "emacsclient",
+    "nvi",
+    "elvis",
+    "zile",
+    "qemacs",
+    "ne",
+    "dte",
+    "jmacs",
+    "jstar",
+    "jpico",
+    "rjoe",
+    "kakoune",
+    "xjed",
+    "jove",
+    "mle",
+    "uemacs",
+    "xemacs",
+    "acme",
+    "sam",
+    "textadept",
+    "lite",
+    "pragtical",
+    "vimr",
+    "goneovim",
+    // The editors #8047 names with an integrated terminal, tasks or build systems, or extensions
+    // that run as they open a folder, refused whole on what each is for, as `code` and `subl` are:
+    // `kate`, `geany` and `ecode`; the VS Code forks `cursor`, `windsurf`, `positron`, `void`,
+    // `trae` and `kiro`, and `openvscode-server`, which serves VS Code with its terminal in a
+    // browser; JetBrains' `idea` and `fleet`; Panic's `nova`; `bbedit`, whose `#!` menu runs the
+    // script it is editing; TextMate's `mate`, whose bundles run shell commands; Zed's CLI by
+    // Arch's name, `zeditor`; Sublime Text's `sublime_text` and `sublime`; and `atom`. And the
+    // package managers of `atom` and `pulsar`, `apm` and `ppm`, which run a package's install
+    // scripts. `cursor`, `idea`, `fleet`, `nova`, `mate`, `void` and `atom` are common words, and
+    // `apm` and `ppm` short rows; what each costs is in ADR 0112's amendment for #8047. `mate`
+    // reaches MATE's `mate-terminal` by its first part, which keeps a row of its own (a unit test
+    // pins it).
+    "kate",
+    "geany",
+    "ecode",
+    "cursor",
+    "windsurf",
+    "positron",
+    "void",
+    "trae",
+    "kiro",
+    "openvscode-server",
+    "idea",
+    "fleet",
+    "nova",
+    "bbedit",
+    "mate",
+    "zeditor",
+    "sublime_text",
+    "sublime",
+    "atom",
+    "apm",
+    "ppm",
+    // The file managers #8047 names, refused whole on what each is for: Midnight Commander's `mc`
+    // and its editor `mcedit` run a shell command by their subshell and user menu; `ranger`'s
+    // `--confdir` names the folder whose `commands.py` and plugins it imports, and it imports them
+    // before it looks for a terminal, so it runs Python with no stdin (`load_settings`, in
+    // `ranger/core/main.py` of the 1.9.4 on the machine that did this), and its `--cmd` runs a
+    // ranger command, `shell` among them; `nnn` runs plugins and a shell; `lf`'s `-command` runs an
+    // lf command, a shell command among them, and its `-remote` hands one to a running lf; `yazi`
+    // runs Lua plugins and a shell command by its `shell`; and `vifm` runs one by `:!` and the
+    // commands its `-c` names. And yazi's own command line `ya`, beyond #8047's list: its `emit`,
+    // `emit-to` and `exec` hand a running yazi an action to run, its `shell` among them, and its
+    // `pkg` fetches plugins, by its `--help` on that machine. `mc` is also MinIO's client, and `lf`
+    // and `ya` are short rows; what each costs is in ADR 0112's amendment for #8047.
+    "mc",
+    "mcedit",
+    "ranger",
+    "nnn",
+    "lf",
+    "yazi",
+    "vifm",
+    "ya",
+    // ranger's opener `rifle`, beyond #8047's list and on the machine that did this: its `-w` runs
+    // the program it names on the files it is handed, and its `-c` names the file of the commands
+    // it runs on them (`main`, in `ranger/ext/rifle.py` of ranger 1.9.4). `rifle` is a common
+    // word; what it costs is in ADR 0112's amendment for #8047.
+    "rifle",
+    // The shells #8047 names, refused on this list and not on REFUSED_NAMES, as #8037's `ion` and
+    // `oil` are: each runs the script or the command it is handed. Oils' current names `ysh` and
+    // `oils-for-unix` (its `osh` is on REFUSED_NAMES), `hilbish`, which runs Lua, `ngs`, `loksh`,
+    // OpenBSD's ksh, `posh`, Debian's Policy-compliant Ordinary SHell, and `scsh`, the Scheme
+    // shell. `ngs` and `posh` are short rows; what each costs is in ADR 0112's amendment for
+    // #8047.
+    "ysh",
+    "oils-for-unix",
+    "hilbish",
+    "ngs",
+    "loksh",
+    "posh",
+    "scsh",
+    // The interpreters #8047's comment names, refused on this list and not on REFUSED_NAMES, as
+    // #8037's are: each runs the code or the script it is handed. `ipython`, and `ipython3`, which
+    // the `ipython` row reaches as its version and which keeps a row of its own (a unit test pins
+    // it); `jupyter`, which runs a kernel's code and the `jupyter-<command>` it finds on the search
+    // path, and whose row reaches every `jupyter-<command>` by its first part; `bpython`,
+    // `ptpython` and `ptipython`; Ruby's `pry`; `octave`, whose `--eval` runs code; `sage`, whose
+    // `-c` does; `maxima`; SWI-Prolog's `swipl`; `gforth`; `pike`; `regina`, a Rexx interpreter;
+    // and Hy's compilers `hyc` and `hy2py`, whose macros run as they compile (#8038 refuses `hy`).
+    // `ipython` and `jupyter` are common programs, `pike`, `sage` and `pry` common words, and `hyc`
+    // a short row; what each costs is in ADR 0112's amendment for #8047.
+    "ipython",
+    "ipython3",
+    "jupyter",
+    "bpython",
+    "ptpython",
+    "ptipython",
+    "pry",
+    "octave",
+    "sage",
+    "maxima",
+    "swipl",
+    "gforth",
+    "pike",
+    "regina",
+    "hyc",
+    "hy2py",
+    // The terminal sharers and recorders #8047's comment names, refused whole on what each is
+    // for, as `ttyd` and `asciinema` are: `shellinaboxd` serves the command its `-s` names in a
+    // browser; `xpra` runs the commands its `--start` and `--start-child` name and shares their
+    // windows; and `svg-term`, `byzanz-record` and `ttystudio` run the shell or the command they
+    // record, by `svg-term`'s `--command` and `byzanz-record`'s `--exec`.
+    "shellinaboxd",
+    "xpra",
+    "svg-term",
+    "byzanz-record",
+    "ttystudio",
+    // libguestfs's guest tools #8047 names, refused whole, as `virt-customize` and `virt-v2v`
+    // are: `virt-v2v-in-place`'s `--run` runs a script in the guest it converts, as `virt-v2v`'s
+    // does, and no form of it reaches that row (its forms are `virt` and `place`); and `virt-dib`
+    // runs the scripts of the diskimage-builder elements it is handed.
+    "virt-v2v-in-place",
+    "virt-dib",
     // Kept offered, Allow once on the exact command alone (#5799, D-5619-7): `ssh`, `scp`,
     // `sftp`, `rsync`, `kubectl`, `psql`, `zip` and `wget` are the usual reason a chat is handed a
     // key at all. Only their forms that name a command, or a file that can, are refused

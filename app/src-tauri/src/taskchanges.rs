@@ -437,7 +437,7 @@ pub(crate) async fn task_changes(
     id: String,
 ) -> Result<TaskChanges, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading what the task changed", move || {
+    crate::answer("task_changes", "reading what the task changed", move || {
         changes_of(&held, &id)
     })
     .await
@@ -575,9 +575,11 @@ pub(crate) async fn task_branch_merge_question(
     id: String,
 ) -> Result<BranchMerge, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading what the branch would land", move || {
-        merge_asked(&held, &id)
-    })
+    crate::answer(
+        "task_branch_merge_question",
+        "reading what the branch would land",
+        move || merge_asked(&held, &id),
+    )
     .await
 }
 
@@ -595,9 +597,11 @@ pub(crate) async fn task_branch_merge(
     seen: BranchMerge,
 ) -> Result<TaskMerged, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("merging the task's branch", move || {
-        merge(&held, &id, &seen)
-    })
+    crate::answer(
+        "task_branch_merge",
+        "merging the task's branch",
+        move || merge(&held, &id, &seen),
+    )
     .await
 }
 
@@ -641,9 +645,11 @@ pub(crate) async fn task_branch_delete(
     tip: String,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("deleting the task's branch", move || {
-        delete_branch(&held, &id, &tip)
-    })
+    crate::answer(
+        "task_branch_delete",
+        "deleting the task's branch",
+        move || delete_branch(&held, &id, &tip),
+    )
     .await
 }
 
@@ -818,9 +824,11 @@ pub(crate) async fn tasks_sharing_a_folder(
     session: u32,
 ) -> Result<Vec<SharedFolder>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading which tasks share a folder", move || {
-        Ok(shared_by(&held, session))
-    })
+    crate::answer(
+        "tasks_sharing_a_folder",
+        "reading which tasks share a folder",
+        move || Ok(shared_by(&held, session)),
+    )
     .await
 }
 
@@ -864,9 +872,11 @@ pub(crate) async fn task_folder_shared(
     place: Option<String>,
 ) -> Result<Option<String>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading whether a task's folder is shared", move || {
-        Ok(sharing_before_asking(&held, session, place.as_deref()))
-    })
+    crate::answer(
+        "task_folder_shared",
+        "reading whether a task's folder is shared",
+        move || Ok(sharing_before_asking(&held, session, place.as_deref())),
+    )
     .await
 }
 
