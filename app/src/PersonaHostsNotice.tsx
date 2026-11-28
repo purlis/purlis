@@ -1,11 +1,11 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { commands, type PersonaHosts, type PlaneId, type SandboxState } from "./bindings";
 import { useChatStarts } from "./chatStarts";
 import { Notice } from "./Notice";
-import { SETTINGS, usePlaneChanged } from "./planeChanged";
+import { READS, readAgain, useRead, wroteThrough } from "./reads";
 import {
   allowLabel,
   allowPersonaHosts,
@@ -17,7 +17,6 @@ import {
   whatWaits,
   whoReaches,
 } from "./personaHostsAllow";
-import { useWindowFocused } from "./windowFocused";
 import { asksMoved } from "./asks";
 
 /** The personas whose hosts or tools this machine has not allowed as they stand: hosts a chat
@@ -69,43 +68,24 @@ export function PersonaHostsNotice({
    *  window, only those have a Notice. A link reads no asks, and draws each that waits. */
   asked?: readonly string[];
 }) {
-  const [state, setState] = useState<SandboxState>();
   const [later, setLater] = useState<readonly string[]>([]);
   const [said, setSaid] = useState<Readonly<Record<string, string>>>({});
-  const onDisk = usePlaneChanged([plane], SETTINGS);
-  const focused = useWindowFocused();
-  // And when a chat starts (#1407): a list allowed from another window is not asked about again.
+  // Read with the project's sandbox state (`reads.ts`), and again when a chat starts (#1407): a
+  // list allowed from another window is not asked about again. A project whose state cannot be
+  // read asks nothing here: no persona's host reaches a chat until it is allowed, so saying
+  // nothing is the safe way to be wrong.
   const started = useChatStarts();
-
-  useEffect(() => {
-    let live = true;
-    void commands
-      .sandboxState(plane)
-      .then((answer) => {
-        if (live && answer.status === "ok") setState(answer.data);
-      })
-      // A project whose state cannot be read asks nothing here: no persona's host reaches a
-      // chat until it is allowed, so saying nothing is the safe way to be wrong.
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [plane, onDisk, focused, started]);
+  const state: SandboxState | undefined = useRead(READS.sandboxState(plane), started);
 
   const allow = (one: PersonaHosts) =>
     void allowPersonaHosts(plane, one).then((answer) => {
       if ("state" in answer) {
-        setState(answer.state);
+        wroteThrough(READS.sandboxState(plane), answer.state);
         setSaid((now) => ({ ...now, [one.persona]: "" }));
         return;
       }
       setSaid((now) => ({ ...now, [one.persona]: answer.refused }));
-      void commands
-        .sandboxState(plane)
-        .then((again) => {
-          if (again.status === "ok") setState(again.data);
-        })
-        .catch(() => {});
+      readAgain(READS.sandboxState(plane));
     });
 
   const hostsLocked = state?.policy?.persona_hosts === true;

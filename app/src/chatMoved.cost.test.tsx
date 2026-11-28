@@ -6,9 +6,12 @@ import { cleanup } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { chatMoves } from "./projectSwitch.testkit";
 import { keepTheirOrder } from "./commandOrder";
+import { followTheLanes } from "./reads";
 import { countReactsCommits } from "./reactCommits.testkit";
 
+// As `main.tsx` wires them: the lanes, then the store's following of them (`reads.ts`).
 keepTheirOrder();
+followTheLanes();
 
 /**
  * **A busy chat's moves do not draw the window again** (#4727, spec #4724).

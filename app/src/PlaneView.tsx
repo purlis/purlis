@@ -77,6 +77,7 @@ import {
   type WindowDraft,
   type ArtifactFound,
 } from "./bindings";
+import { READS, askRead } from "./reads";
 import {
   catalogue,
   catalogued,
@@ -7632,8 +7633,7 @@ export const PlaneView = memo(function PlaneView({
    */
   const readUseSkillOf = useCallback(
     (session: number) => {
-      void commands
-        .chatSkills(plane, session)
+      void askRead(READS.chatSkills(plane, session))
         .catch((err: unknown) => ({ status: "error" as const, error: String(err) }))
         .then((said) => {
           if (said.status === "ok") setChatSkills(session, said.data);

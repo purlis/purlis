@@ -3,6 +3,7 @@
 
 import { useContext, useEffect, useState } from "react";
 import { commands, type PlaneId, type SkillsMissing } from "./bindings";
+import { READS, askRead } from "./reads";
 import { counted } from "./dispatches";
 import { Notice, NoticeOf } from "./Notice";
 import { SHOW_IN_SKILLS, askChatSkills, skillsMissingPutAway } from "./chatSkillsAsk";
@@ -27,8 +28,7 @@ export function SkillsMissingNotice({ plane, session }: { plane: PlaneId; sessio
   const offScreen = useContext(NoticeOf) !== null;
   useEffect(() => {
     let gone = false;
-    void commands
-      .chatSkillsMissing(plane, session)
+    void askRead(READS.chatSkillsMissing(plane, session))
       .then((answer) => {
         if (!gone && answer.status === "ok") setSaid(answer.data);
       })

@@ -12,12 +12,12 @@ import { keepTheirOrder } from "./commandOrder";
 import { panes } from "./countedPane.testkit";
 import { countReactsCommits } from "./reactCommits.testkit";
 import { stripNamed } from "./test-strips";
-import { shareTheReads } from "./sharedReads";
+import { followTheLanes } from "./reads";
 
-// As `main.tsx` wires them: the lanes, then the sharing outermost, so a read asked by several
-// parts at once is counted as the one ask the core is sent.
+// As `main.tsx` wires them: the lanes, then the store's following of them (`reads.ts`), so a
+// read asked by several parts at once is counted as the one ask the core is sent.
 keepTheirOrder();
-shareTheReads();
+followTheLanes();
 
 /**
  * **What the window listens for, and what it asks the core for the things that happen to it

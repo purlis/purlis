@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { commands, type SigningLane, type SigningRetried } from "./bindings";
+import { READS, askRead } from "./reads";
 
 /** Told on `window` whenever work waiting on signing may have moved: set up, signed or sent. */
 export const SIGNING_WAITING_CHANGED = "purlis:signing-waiting-changed";
@@ -53,7 +54,7 @@ export async function signAndRetry(
 
 /** **Sign and retry every lane of `plane` still waiting on signing** (#5633). */
 export async function signAndRetryAll(plane: string): Promise<readonly SigningRetried[] | string> {
-  const read = await commands.signingWaiting(plane);
+  const read = await askRead(READS.signingWaiting(plane));
   if (read.status === "error") return read.error;
   return signAndRetry(
     plane,
