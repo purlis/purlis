@@ -139,7 +139,7 @@ The window only says the policy; the app resolves it, as below.
 
 **Every hook and permission decision uses the current policy**, so a tightening applies at once and
 a loosening applies at the next decision after you press Accept. Only the shell sandbox, compiled
-when the chat started, waits for a restart (ADR 0127, amended 2026-11-25).
+when the chat started, waits for a restart (ADR 0133, amended 2026-11-25).
 
 - **A tightening reaches it at its next decision**, with no restart: every hook and proxy ask reads
   the committed project and your sealed answers afresh, and seals each tightening it sees into the

@@ -4,8 +4,9 @@ Amends [ADR 0125](../0125-blocks-are-off-by-default-and-opt-in-per-family.md), w
 families and their modes, with the person's rulings of 2026-11-27 on "every chat-to-chat
 interaction, and every enforcement, protection and rule on it, is controllable by the project
 policy", after four Fable critiques of that idea. It binds the M75 record of the Cedar policy
-("One project policy governs every chat decision", on the `m75-policy` integration branch, whose
-number there collides with main's 0127 and is settled when it lands) and the M75 spec
+([ADR 0133](../0133-one-project-policy-governs-every-chat-decision-cedar.md), "One project
+policy governs every chat decision", numbered 0127 on the `m75-policy` integration branch until
+main's 0127 took the number) and the M75 spec
 (`work/who-judges/tickets/m75-policy/spec.md` on the plane) wherever they speak of chats.
 
 ## Where purlis was

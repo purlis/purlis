@@ -260,12 +260,12 @@ enum Command {
     #[command(subcommand)]
     Theme(theme::ThemeCommand),
 
-    /// The project policy: the Cedar rules that judge what a chat may do (M75, ADR 0127).
+    /// The project policy: the Cedar rules that judge what a chat may do (M75, ADR 0133).
     #[command(subcommand)]
     Policy(policy::PolicyCommand),
 
     /// Needs-you: the asks refused because nobody could be asked. List them, deny one or dismiss
-    /// it. Allowing is the window's alone, so there is no allow here (M75, ADR 0127).
+    /// it. Allowing is the window's alone, so there is no allow here (M75, ADR 0133).
     #[command(subcommand)]
     Inbox(inbox::InboxCommand),
 

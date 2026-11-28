@@ -551,7 +551,7 @@ fn forge_options(base: &str, args: &[String], reach: &mut Reach) -> Result<bool,
                     let value = args.get(i).map(String::as_str).unwrap_or_default();
                     name(value, "the repo `--repo` names", reach)?;
                 }
-                None if crate::mergehold::VALUE_FLAGS.contains(&arg) => i += 1,
+                None if crate::mergehold::takes_a_value(base, arg) => i += 1,
                 None => {}
             }
         } else if arg.len() > 1 && arg.starts_with('-') {

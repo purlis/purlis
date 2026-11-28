@@ -222,14 +222,25 @@ fn a_record_a_chat_edited_never_makes_it_an_owner() {
     // the forge route's own list and the piece log. Each is written as its own writer writes it,
     // and read back by its own reader, so the check is of a claim purlis does read elsewhere.
     let config = m.dir.path().join("config");
+    // The project id and repo id are the route's own keys (#7034's push half): any will do, as
+    // long as the reader is asked for the same.
+    let (project, repo_id) = ("01PROJECT", 7);
     crate::forge::createdbranches::record(
         &config,
+        project,
         TASK,
-        &[("github.com".into(), "acme/app".into(), "work".into())],
+        &[crate::forge::createdbranches::CreatedBranch {
+            host: "github.com".into(),
+            repo: "acme/app".into(),
+            repo_id: Some(repo_id),
+            branch: "work".into(),
+            tip: "0123456789abcdef0123456789abcdef01234567".into(),
+            fast_forward_only: false,
+        }],
     )
     .expect("written");
     assert_eq!(
-        crate::forge::createdbranches::created_by(&config, TASK, "github.com", "acme/app"),
+        crate::forge::createdbranches::created_by(&config, project, TASK, "github.com", repo_id),
         ["work"],
         "the forge route's list names TASK as the branch's maker"
     );

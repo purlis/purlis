@@ -124,7 +124,7 @@ impl Prerequisite {
                 needs_new_key: policy.needs_new_key,
                 after_new_key: policy.after_new_key,
                 nothing_kept: policy.nothing_kept,
-                policy: crate::policypress::state_of_standing(policy.standing.clone()),
+                policy: crate::policypress::state_of_standing(policy.standing.clone(), None),
             }),
         }
     }

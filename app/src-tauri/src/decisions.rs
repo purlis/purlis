@@ -62,7 +62,11 @@ fn with_its_repo(held: &Held, chat: u32, action: &str, id: &str, cwd: Option<&st
     };
     let ask = MergeAsk {
         chat,
-        request: purlis_core::mergehold::Request { repo: None, number },
+        request: purlis_core::mergehold::Request {
+            repo: None,
+            number,
+            act: purlis_core::mergehold::LandAs::Merge,
+        },
         cwd: cwd.to_owned(),
     };
     match crate::mergeholds::found(held.root(), &ask) {
