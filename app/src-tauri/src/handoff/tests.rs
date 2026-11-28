@@ -6176,14 +6176,21 @@ fn closing_a_worktree_task_s_chat_takes_its_worktree_away_once_its_branch_is_mer
 
     // Its chat closes, for real: its dispatch ends, the chat goes, and only then are the chats
     // still open read (decision #7992), so its own folder is not held by it. The tidy runs on a
-    // thread of its own, so the folder is waited for.
+    // thread of its own, so the folder is waited for, and then its branch, which
+    // `git branch -d` deletes in a git run of its own after the folder has gone.
     held.close_chat(chat).expect("it closes");
     assert_eq!(
         eventually(|| folder.symlink_metadata().is_err().then_some(())),
         Some(()),
         "its folder is gone"
     );
-    assert_eq!(git(&clone, &["branch", "--list", &branch]), "");
+    assert_eq!(
+        eventually(|| git(&clone, &["branch", "--list", &branch])
+            .is_empty()
+            .then_some(())),
+        Some(()),
+        "its branch is gone"
+    );
     assert!(
         clone.join("fix.txt").is_file(),
         "the work is where it was merged"
