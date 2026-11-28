@@ -541,7 +541,7 @@ fn app_running_git(root: &Path) -> (tauri::App<MockRuntime>, PlaneId) {
 ///
 /// `workspace_create` and `workspace_remove` are not here: they take the app's handle to
 /// tell the extensions, and the mock runtime cannot hand them one. Each runs its work in
-/// `crate::off_the_window`, as `workspace_at_risk` does.
+/// the door, as `workspace_at_risk` does.
 fn the_git_commands(plane: &PlaneId, root: &Path) -> Vec<(&'static str, Value)> {
     let piece = json!({
         "plane": plane, "workspace": "alpha", "repo": "thing", "piece": "piece",

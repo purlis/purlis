@@ -25,7 +25,10 @@
 //! - **Always**: `step`, `outcome`, `ms`. **Where known**: `pool` (the pool's alias), `parent`,
 //!   a typed `cause` ([`Cause`], on a step that was not done), `attempt`, and `start`, the id the
 //!   window's Start made ([`StartId`]), which goes over the link to the runner in the start it
-//!   asks for, so the host's `harness_spawn` line there carries it too.
+//!   asks for, so the host's `harness_spawn` line there carries it too. A step names the Start
+//!   only while that Start runs (#7927): work it hands on that runs after it ends, a kept link's
+//!   redial among them, names none. A step begun for it, and every step inside that step, names
+//!   it to the end, however late it ends, as does a step told its Start ([`Step::of_start`]).
 //! - **Never** a host, a user, a path, a `docker` argument or a token. A pool's alias is written
 //!   only where it has the shape of a pool's name (lower-case letters, digits and dashes), and a
 //!   start's id only where it has the shape of one, so a value of any other shape, handed in by
@@ -347,7 +350,7 @@ pub struct Step {
     parent: Option<&'static str>,
     cause: Option<Cause>,
     attempt: Option<u32>,
-    start: Option<StartId>,
+    start: Option<ForStart>,
     debug: bool,
     outcome: Outcome,
     /// Whether this step still runs, shared with every [`Context`] made inside it, so a context
@@ -362,11 +365,43 @@ struct Frame {
     running: Arc<AtomicBool>,
 }
 
+/// The Start a piece of work is for, and whether it still runs for it (#7927): a [`Context`]
+/// carried past its Start, as a kept link's is, names it no more, as one kept past its step names
+/// that step no more. What runs for it is the Start's own [`Starting`], or, for a step begun for
+/// the Start, that step ([`Step::context`]): kept past the one that ran it, it names its Start no
+/// more.
+#[derive(Clone)]
+struct ForStart {
+    id: StartId,
+    running: Arc<AtomicBool>,
+}
+
+impl ForStart {
+    /// For the Start `id`, running for as long as the work it is handed to: a Start a peer named,
+    /// or one a step is told, whose length no [`Starting`] here holds.
+    fn lasting(id: StartId) -> ForStart {
+        ForStart {
+            id,
+            running: Arc::new(AtomicBool::new(true)),
+        }
+    }
+
+    /// The Start, while it still runs.
+    fn running(&self) -> Option<&ForStart> {
+        self.running.load(Ordering::Acquire).then_some(self)
+    }
+}
+
 thread_local! {
     /// The steps this thread is inside, innermost last.
     static INSIDE: RefCell<Vec<Frame>> = const { RefCell::new(Vec::new()) };
     /// The Start this thread works for, if any.
-    static START: RefCell<Option<StartId>> = const { RefCell::new(None) };
+    static START: RefCell<Option<ForStart>> = const { RefCell::new(None) };
+}
+
+/// The Start this thread works for, while it still runs.
+fn start_now() -> Option<ForStart> {
+    START.with(|start| start.borrow().as_ref().and_then(ForStart::running).cloned())
 }
 
 /// The steps a piece of work is inside, and the Start it is for, carried across a thread or a
@@ -376,47 +411,52 @@ thread_local! {
 #[derive(Clone, Default)]
 pub struct Context {
     frames: Vec<Frame>,
-    start: Option<StartId>,
+    start: Option<ForStart>,
 }
 
 /// The steps this thread is inside now, and the Start it works for.
 pub fn current() -> Context {
     Context {
         frames: INSIDE.with(|inside| inside.borrow().clone()),
-        start: start_id(),
+        start: start_now(),
     }
 }
 
-/// The Start this thread works for, if any: what the window puts in the start it asks a host
-/// for, so the host's lines name it too.
+/// The Start this thread works for, if any, while it still runs: what the window puts in the
+/// start it asks a host for, so the host's lines name it too.
 pub fn start_id() -> Option<StartId> {
-    START.with(|start| start.borrow().clone())
+    start_now().map(|start| start.id)
 }
 
 /// **This thread works for the Start `id` until the answer is dropped**: what the window holds
 /// for the length of a chat's start, so every step it makes, and every [`Context`] it hands to
 /// another thread, names `id`. The Start it worked for before is its own again after.
+///
+/// **A Start that is dropped is over** (#7927), the person's Cancel among the ways: a
+/// [`Context`] made inside it and carried on past it names it no more.
 pub fn starting(id: StartId) -> Starting {
-    let before = START.with(|start| start.replace(Some(id.clone())));
-    Starting { id, before }
+    let start = ForStart::lasting(id);
+    let before = START.with(|now| now.replace(Some(start.clone())));
+    Starting { start, before }
 }
 
 /// A Start this thread works for ([`starting`]), until it is dropped.
 #[must_use = "a start is named only while it is held"]
 pub struct Starting {
-    id: StartId,
-    before: Option<StartId>,
+    start: ForStart,
+    before: Option<ForStart>,
 }
 
 impl Starting {
     /// The Start's id.
     pub fn id(&self) -> &StartId {
-        &self.id
+        &self.start.id
     }
 }
 
 impl Drop for Starting {
     fn drop(&mut self) {
+        self.start.running.store(false, Ordering::Release);
         let before = self.before.take();
         START.with(|start| *start.borrow_mut() = before);
     }
@@ -427,7 +467,7 @@ impl Context {
     /// which every step it makes names `id`.
     pub fn of_start(id: StartId) -> Context {
         Context {
-            start: Some(id),
+            start: Some(ForStart::lasting(id)),
             ..current()
         }
     }
@@ -436,7 +476,7 @@ impl Context {
     /// running now, with no Start.
     pub fn of_start_said(said: &str) -> Context {
         Context {
-            start: StartId::parse(said),
+            start: StartId::parse(said).map(ForStart::lasting),
             ..current()
         }
     }
@@ -452,7 +492,7 @@ impl Context {
 
     /// Runs `then` inside these steps, for this Start.
     pub fn run<T>(&self, then: impl FnOnce() -> T) -> T {
-        struct Restores(Vec<Frame>, Option<StartId>);
+        struct Restores(Vec<Frame>, Option<ForStart>);
         impl Drop for Restores {
             fn drop(&mut self) {
                 INSIDE.with(|inside| *inside.borrow_mut() = std::mem::take(&mut self.0));
@@ -539,7 +579,7 @@ fn start(name: &'static str, pool: Option<String>, debug: bool) -> Step {
         parent,
         cause: None,
         attempt: None,
-        start: if debug { None } else { start_id() },
+        start: if debug { None } else { start_now() },
         debug,
         outcome: Outcome::Refused,
         running: OnceLock::new(),
@@ -576,7 +616,7 @@ impl Step {
     /// `harness_spawn`, told it in the start it was asked for. `None` changes nothing.
     pub fn of_start(mut self, start: Option<&StartId>) -> Step {
         if let Some(start) = start {
-            self.start = Some(start.clone());
+            self.start = Some(ForStart::lasting(start.clone()));
         }
         self
     }
@@ -622,12 +662,20 @@ impl Step {
 
     /// What is running now, with this step inside it: for work this step starts on another
     /// thread or task, which [`Context::run`] or [`Context::future`] puts it in.
+    ///
+    /// A step begun for a Start names it inside itself for as long as it runs, the Start over or
+    /// not (#7927): what it does is one try of the Start's, so its children's rows agree with its
+    /// own. Kept past the step, the context names its Start no more.
     pub fn context(&self) -> Context {
         let mut context = current();
-        context.frames.push(self.frame());
-        if self.start.is_some() {
-            context.start = self.start.clone();
+        let frame = self.frame();
+        if let Some(start) = &self.start {
+            context.start = Some(ForStart {
+                id: start.id.clone(),
+                running: Arc::clone(&frame.running),
+            });
         }
+        context.frames.push(frame);
         context
     }
 
@@ -669,7 +717,7 @@ impl Drop for Step {
         let pool = self.pool.as_deref();
         let parent = self.parent;
         let attempt = self.attempt;
-        let start = self.start.as_ref().map(StartId::as_str);
+        let start = self.start.as_ref().map(|start| start.id.as_str());
         let mut said: Vec<String> = Vec::new();
         if let Some(pool) = pool {
             said.push(format!("pool: {pool}"));
