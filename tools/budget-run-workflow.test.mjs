@@ -153,14 +153,16 @@ test("the series file is recorded as the trend and the evidence file as the evid
 test("the record job keeps no token in its checkout, and pushes with one only where it pushes", () => {
   const checkout = recordSteps().find((s) => s.includes("actions/checkout@"));
   assert.match(checkout, /persist-credentials: false/);
-  // The branch made once is pushed with the token as that one command's header, never written to
-  // `.git/config`.
+  // The branch made once is pushed with the token as that one command's header, in git's
+  // environment (#8041), never in its arguments or `.git/config`.
   const made = recordSteps().find((s) => s.includes("- name: The benchmarks branch, made once"));
   assert.match(made, /TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}/);
-  assert.match(made, /git -c "http\.https:\/\/github\.com\/\.extraheader=AUTHORIZATION: basic \$auth" push origin/);
+  assert.match(made, /GIT_CONFIG_KEY_0=http\.https:\/\/github\.com\/\.extraheader \\\n\s+GIT_CONFIG_VALUE_0="AUTHORIZATION: basic \$auth" git push origin/);
+  assert.doesNotMatch(made, /git -c/);
   assert.doesNotMatch(made, /git config|x-access-token:\$\{\{/);
   // github-action-benchmark commits and pushes nothing (#8014); `tools/benchmarks-push.sh` pushes,
-  // with the token as its own commands' header, never written to `.git/config`.
+  // with the token as its own commands' header, in git's environment, never written to
+  // `.git/config` (benchmarks-push.test.mjs runs it).
   for (const step of recordSteps().filter((s) => s.includes("github-action-benchmark@"))) {
     assert.match(step, /github-token: \$\{\{ secrets\.GITHUB_TOKEN \}\}/);
     assert.match(step, /auto-push: false/);
@@ -168,11 +170,26 @@ test("the record job keeps no token in its checkout, and pushes with one only wh
   const push = recordSteps().find((s) => s.includes("run: tools/benchmarks-push.sh"));
   assert.match(push, /TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}/);
   const script = readFileSync(new URL("./benchmarks-push.sh", import.meta.url), "utf8");
-  assert.match(script, /git -c "http\.https:\/\/github\.com\/\.extraheader=AUTHORIZATION: basic \$auth" "\$@"/);
+  assert.match(script, /config http\.https:\/\/github\.com\/\.extraheader "AUTHORIZATION: basic \$auth"/);
+  assert.doesNotMatch(script, /git -c/);
   assert.doesNotMatch(script, /git config|remote set-url/);
 });
 
 test("no record job waits in a group, where a third would replace the one waiting and lose its point", () => {
   const record = code(jobs["budget-record"]).join("\n");
   assert.doesNotMatch(record, /^ {4}concurrency:/m);
+});
+
+test("a run that brought both files records neither, with one error, before either action fetches", () => {
+  // Each action fetches `benchmarks` and commits onto it: a second after a first, with the first's
+  // commit not pushed, is refused as non-fast-forward (#8041). `budget-series.mjs` writes one file.
+  const steps = recordSteps();
+  const guard = steps.findIndex((s) =>
+    s.includes("if: hashFiles('budget/series.json') != '' && hashFiles('budget/evidence.json') != ''"),
+  );
+  assert.ok(guard >= 0, "no step refuses both files");
+  assert.match(steps[guard], /::error title=[^:]+::/);
+  assert.match(steps[guard], /exit 1/);
+  const first = steps.findIndex((s) => s.includes("uses: benchmark-action/github-action-benchmark@"));
+  assert.ok(guard < first, "the refusal comes after the first record");
 });

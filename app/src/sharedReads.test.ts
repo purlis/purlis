@@ -52,8 +52,15 @@ function aCoreAnsweringWhenTold() {
       one.answer(said);
     }
   };
+  /** Answers the oldest command `cmd` sent, and not yet answered, with `said`. */
+  const releaseOldest = (cmd: string, said: unknown = null) => {
+    const one = waiting.find((w) => w.cmd === cmd);
+    if (one === undefined) throw new Error(`no ${cmd} waiting`);
+    waiting.splice(waiting.indexOf(one), 1);
+    one.answer(said);
+  };
   const count = (cmd: string) => sent.filter((one) => one.cmd === cmd).length;
-  return { sent, release, count };
+  return { sent, release, releaseOldest, count };
 }
 
 describe("an identical read already in flight", () => {
@@ -130,6 +137,50 @@ describe("a read in a lane", () => {
     core.release("persona_grants_held", { from: 2 });
     expect(await after).toEqual({ status: "ok", data: { from: 2 } });
   });
+
+  it("is the sandbox's state, asked once by every notice at once, and afresh after an offer's answer", async () => {
+    const core = aCoreAnsweringWhenTold();
+    const atFocus = Array.from({ length: 4 }, () => commands.sandboxState("/p"));
+    await tick();
+    expect(core.count("sandbox_state")).toBe(1);
+
+    const answer = commands.answerSandboxOffer("/p", true);
+    const afterAnswer = commands.sandboxState("/p");
+    core.release("sandbox_state", { offer: true });
+    for (const one of await Promise.all(atFocus))
+      expect(one).toEqual({ status: "ok", data: { offer: true } });
+    await tick();
+    core.release("answer_sandbox_offer", { offer: false });
+    expect(await answer).toEqual({ status: "ok", data: { offer: false } });
+    await tick();
+    expect(core.count("sandbox_state")).toBe(2);
+    core.release("sandbox_state", { offer: false });
+    expect(await afterAnswer).toEqual({ status: "ok", data: { offer: false } });
+  });
+});
+
+describe("a read shared within one tick", () => {
+  // A change outside the lane — the settings changed on disk, a level confirmed, a chat started,
+  // another window — can land between two asks a tick apart, and the core's `state_once` answers
+  // no ask with a read that started before it (H15).
+  it.each([
+    ["sandboxState", () => commands.sandboxState("/p"), "sandbox_state"],
+    ["personaGrantsHeld", () => commands.personaGrantsHeld("/p", 1), "persona_grants_held"],
+  ] as const)(
+    "%s asked a tick after one still unanswered is sent again, and gets its own answer",
+    async (_, ask, cmd) => {
+      const core = aCoreAnsweringWhenTold();
+      const first = ask();
+      await tick();
+      const second = ask();
+      await tick();
+      expect(core.count(cmd)).toBe(2);
+      core.releaseOldest(cmd, { read: 1 });
+      expect(await first).toEqual({ status: "ok", data: { read: 1 } });
+      core.releaseOldest(cmd, { read: 2 });
+      expect(await second).toEqual({ status: "ok", data: { read: 2 } });
+    },
+  );
 });
 
 describe("a command that is not a read", () => {
@@ -145,13 +196,13 @@ describe("a command that is not a read", () => {
 describe("the reads that are shared", () => {
   it("are each one the bindings have", () => {
     const asks = commands as unknown as Record<string, unknown>;
-    for (const name of SHARED_READS) expect(typeof asks[name], name).toBe("function");
+    for (const name of SHARED_READS.keys()) expect(typeof asks[name], name).toBe("function");
   });
 
   it("include none that is a lane's change, writes a lane's file or waits by design", () => {
     const changes = new Set<string>(Object.values(LANES).flatMap((lane) => lane.changes));
     const writers = new Set(Object.values(WRITERS).flatMap((files) => Object.values(files).flat()));
-    for (const name of SHARED_READS) {
+    for (const name of SHARED_READS.keys()) {
       expect(changes.has(name), name).toBe(false);
       expect(writers.has(name), name).toBe(false);
       expect(WAITS_BY_DESIGN.has(name), name).toBe(false);
