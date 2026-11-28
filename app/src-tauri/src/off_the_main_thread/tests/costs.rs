@@ -1050,7 +1050,7 @@ fn the_door_is_the_one_off_the_window_and_no_counted_command_reaches_a_raw_hand_
 
 /// The calls of the unnamed door the app still ships (FS-M1b, #7897): each answers as
 /// `unnamed`, so the slow log cannot say which command it was. Only ever lowered.
-const UNNAMED_DOOR_CEILING: usize = 312;
+const UNNAMED_DOOR_CEILING: usize = 191;
 
 #[test]
 fn no_more_answers_go_through_the_unnamed_door_than_its_ceiling() {
@@ -1083,6 +1083,78 @@ fn no_more_answers_go_through_the_unnamed_door_than_its_ceiling() {
          test",
         calls.len()
     );
+}
+
+/// Every answer that names its command, `crate::answer("<name>", …)` (or `answer(` in lib.rs),
+/// in the files the app ships: where it is (`file:line`), the name, and the command whose body
+/// it is in, if any. The name may sit on the line after the call, as rustfmt breaks it.
+fn named_answers() -> Vec<(String, String, Option<String>)> {
+    let commands = commands_in_source();
+    let mut found = Vec::new();
+    for (file, lines) in sources() {
+        for (at, line) in lines.iter().enumerate() {
+            if is_comment(line) {
+                continue;
+            }
+            for (from, _) in line.match_indices("answer(") {
+                let before = line[..from].trim_end_matches("crate::");
+                if before
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.' || c == ':')
+                {
+                    continue;
+                }
+                let rest = &line[from + "answer(".len()..];
+                let rest = if rest.trim().is_empty() {
+                    lines.get(at + 1).map_or("", String::as_str)
+                } else {
+                    rest
+                };
+                let Some(name) = rest
+                    .trim_start()
+                    .strip_prefix('"')
+                    .and_then(|named| named.split('"').next())
+                else {
+                    continue;
+                };
+                let within = commands
+                    .iter()
+                    .find(|c| c.file == file && c.lines.contains(&at))
+                    .map(|c| c.name.clone());
+                found.push((
+                    format!("{}:{}", file.display(), at + 1),
+                    name.to_owned(),
+                    within,
+                ));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn every_answer_is_named_for_the_command_it_answers() {
+    // FS-M1b (#7897): the slow log tells an answer by the name it is handed, so a misspelled
+    // one, or one copied from the command above, is a cost told under the wrong command. In a
+    // command's own body it is that command's name; anywhere else it is a registered one.
+    let registered = registered();
+    let named = named_answers();
+    assert!(
+        !named.is_empty(),
+        "no named answer found: the scan is wrong"
+    );
+    let wrong: Vec<String> = named
+        .iter()
+        .filter_map(|(at, name, within)| match within {
+            Some(command) if command != name => Some(format!("{at}: `{name}` answers `{command}`")),
+            _ if !registered.contains(&name.as_str()) => {
+                Some(format!("{at}: `{name}` is no registered command"))
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// A project with its manifest and nothing else: a chat starts in it without a sandbox.

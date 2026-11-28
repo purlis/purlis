@@ -470,7 +470,7 @@ pub(crate) async fn chat_skills(
     session: u32,
 ) -> Result<ChatSkills, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading the chat's skills", move || {
+    crate::answer("chat_skills", "reading the chat's skills", move || {
         if !purlis_core::skills::studio_on_here() {
             return Ok(ChatSkills::none(false));
         }

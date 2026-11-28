@@ -887,7 +887,7 @@ pub(crate) async fn skill_sources(
     plane: crate::planes::PlaneId,
 ) -> Result<Vec<SkillSource>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading the skill sources", move || {
+    crate::answer("skill_sources", "reading the skill sources", move || {
         flag_on()?;
         Ok(source::sources(held.root())?
             .into_iter()
@@ -921,10 +921,14 @@ pub(crate) async fn skill_sources_checked(
     plane: crate::planes::PlaneId,
 ) -> Result<Vec<SourceChecked>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading when the skill sources were checked", move || {
-        flag_on()?;
-        checked_shown(held.root())
-    })
+    crate::answer(
+        "skill_sources_checked",
+        "reading when the skill sources were checked",
+        move || {
+            flag_on()?;
+            checked_shown(held.root())
+        },
+    )
     .await
 }
 
@@ -996,10 +1000,14 @@ pub(crate) async fn skill_sources_offered(
     plane: crate::planes::PlaneId,
 ) -> Result<Vec<OfferedSource>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading the offered skill sources", move || {
-        flag_on()?;
-        Ok(offered_shown(held.root()))
-    })
+    crate::answer(
+        "skill_sources_offered",
+        "reading the offered skill sources",
+        move || {
+            flag_on()?;
+            Ok(offered_shown(held.root()))
+        },
+    )
     .await
 }
 
@@ -1026,7 +1034,7 @@ pub(crate) async fn skill_source_add(
     source: SkillSource,
 ) -> Result<SkillChanged, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("adding the skill source", move || {
+    crate::answer("skill_source_add", "adding the skill source", move || {
         flag_on()?;
         heard(held.root(), |cx| {
             source::add(cx, &source.core(), source.kept.into())
@@ -1044,10 +1052,14 @@ pub(crate) async fn skill_source_remove(
     remote: SourceRemote,
 ) -> Result<SkillChanged, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("taking the skill source out", move || {
-        flag_on()?;
-        heard(held.root(), |cx| source::remove(cx, &remote.core()))
-    })
+    crate::answer(
+        "skill_source_remove",
+        "taking the skill source out",
+        move || {
+            flag_on()?;
+            heard(held.root(), |cx| source::remove(cx, &remote.core()))
+        },
+    )
     .await
 }
 
@@ -1061,10 +1073,14 @@ pub(crate) async fn skill_source_confirm(
     remote: SourceRemote,
 ) -> Result<SkillChanged, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("confirming the skill source", move || {
-        flag_on()?;
-        heard(held.root(), |cx| source::confirm(cx, &remote.core()))
-    })
+    crate::answer(
+        "skill_source_confirm",
+        "confirming the skill source",
+        move || {
+            flag_on()?;
+            heard(held.root(), |cx| source::confirm(cx, &remote.core()))
+        },
+    )
     .await
 }
 
@@ -1077,34 +1093,38 @@ pub(crate) async fn skill_source_browse(
     source: SkillSource,
 ) -> Result<SourceBrowse, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("browsing the skill source", move || {
-        flag_on()?;
-        let browse = source::browse(held.root(), &source.core())?;
-        Ok(SourceBrowse {
-            commit: (&browse.commit).into(),
-            skills: browse
-                .skills
-                .into_iter()
-                .map(|one| OfferedSkill {
-                    name: esc(&one.skill.name),
-                    description: esc(&one.skill.description),
-                    folder: esc(&one.skill.folder),
-                    installed: one.installed.iter().map(ToString::to_string).collect(),
-                    marks: one.marks,
-                    refused: one.refused.as_ref().map(Into::into),
-                })
-                .collect(),
-            not_skills: browse
-                .not_skills
-                .into_iter()
-                .map(|one| NotASkill {
-                    folder: esc(&one.folder),
-                    why: esc(&one.why),
-                })
-                .collect(),
-            checked: seconds(browse.checked),
-        })
-    })
+    crate::answer(
+        "skill_source_browse",
+        "browsing the skill source",
+        move || {
+            flag_on()?;
+            let browse = source::browse(held.root(), &source.core())?;
+            Ok(SourceBrowse {
+                commit: (&browse.commit).into(),
+                skills: browse
+                    .skills
+                    .into_iter()
+                    .map(|one| OfferedSkill {
+                        name: esc(&one.skill.name),
+                        description: esc(&one.skill.description),
+                        folder: esc(&one.skill.folder),
+                        installed: one.installed.iter().map(ToString::to_string).collect(),
+                        marks: one.marks,
+                        refused: one.refused.as_ref().map(Into::into),
+                    })
+                    .collect(),
+                not_skills: browse
+                    .not_skills
+                    .into_iter()
+                    .map(|one| NotASkill {
+                        folder: esc(&one.folder),
+                        why: esc(&one.why),
+                    })
+                    .collect(),
+                checked: seconds(browse.checked),
+            })
+        },
+    )
     .await
 }
 
@@ -1124,7 +1144,7 @@ pub(crate) async fn skill_install_review(
 ) -> Result<InstallReview, String> {
     let held = planes.held(&plane)?;
     let executor = views.executor();
-    crate::off_the_window("reviewing the install", move || {
+    crate::answer("skill_install_review", "reviewing the install", move || {
         flag_on()?;
         let at = (&level).into();
         let mut review =
@@ -1151,27 +1171,37 @@ pub(crate) async fn skill_install_set_review(
 ) -> Result<InstallSetReview, String> {
     let held = planes.held(&plane)?;
     let executor = views.executor();
-    crate::off_the_window("reviewing the install", move || {
-        flag_on()?;
-        let at = (&level).into();
-        Ok(
-            match source::review_set_without(held.root(), &source.core(), &names, &at, &without)? {
-                source::SetReview::Review { mut review, there } => InstallSetReview::Review {
-                    review: {
-                        lint_reviews(&executor, held.root(), &at, &mut review.skills);
-                        (&review).into()
+    crate::answer(
+        "skill_install_set_review",
+        "reviewing the install",
+        move || {
+            flag_on()?;
+            let at = (&level).into();
+            Ok(
+                match source::review_set_without(
+                    held.root(),
+                    &source.core(),
+                    &names,
+                    &at,
+                    &without,
+                )? {
+                    source::SetReview::Review { mut review, there } => InstallSetReview::Review {
+                        review: {
+                            lint_reviews(&executor, held.root(), &at, &mut review.skills);
+                            (&review).into()
+                        },
+                        there: there.iter().map(|one| esc(one)).collect(),
                     },
-                    there: there.iter().map(|one| esc(one)).collect(),
+                    source::SetReview::TooMuch(too_much) => InstallSetReview::TooMuch {
+                        fits: too_much.fits.iter().map(|one| esc(one)).collect(),
+                        rest: too_much.rest.iter().map(|one| esc(one)).collect(),
+                        why: esc(&too_much.why),
+                        there: too_much.there.iter().map(|one| esc(one)).collect(),
+                    },
                 },
-                source::SetReview::TooMuch(too_much) => InstallSetReview::TooMuch {
-                    fits: too_much.fits.iter().map(|one| esc(one)).collect(),
-                    rest: too_much.rest.iter().map(|one| esc(one)).collect(),
-                    why: esc(&too_much.why),
-                    there: too_much.there.iter().map(|one| esc(one)).collect(),
-                },
-            },
-        )
-    })
+            )
+        },
+    )
     .await
 }
 
@@ -1189,10 +1219,14 @@ pub(crate) async fn skill_install_widenings(
     already: Vec<String>,
 ) -> Result<Vec<SkillWidening>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading where the install reaches", move || {
-        flag_on()?;
-        Ok(widenings_shown(held.root(), &level, grant, &already))
-    })
+    crate::answer(
+        "skill_install_widenings",
+        "reading where the install reaches",
+        move || {
+            flag_on()?;
+            Ok(widenings_shown(held.root(), &level, grant, &already))
+        },
+    )
     .await
 }
 
@@ -1228,7 +1262,7 @@ pub(crate) async fn skill_install(
     renames: Vec<SkillRename>,
 ) -> Result<SkillChanged, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("installing the skill", move || {
+    crate::answer("skill_install", "installing the skill", move || {
         flag_on()?;
         let accepted = Accepted::try_from(&reviewed)?;
         let grant: Option<purlis_core::skills::Grant> = grant.map(Into::into);
@@ -1260,7 +1294,7 @@ pub(crate) async fn skill_updates(
 ) -> Result<SkillUpdates, String> {
     let held = planes.held(&plane)?;
     let executor = views.executor();
-    crate::off_the_window("asking the skill sources", move || {
+    crate::answer("skill_updates", "asking the skill sources", move || {
         flag_on()?;
         // An extension's source is asked its newest revision through the executor's gate, as
         // every studio question is (ADR 0101).
@@ -1317,7 +1351,7 @@ pub(crate) async fn skill_update_review(
 ) -> Result<UpdateReview, String> {
     let held = planes.held(&plane)?;
     let executor = views.executor();
-    crate::off_the_window("reviewing the update", move || {
+    crate::answer("skill_update_review", "reviewing the update", move || {
         flag_on()?;
         let at = (&level).into();
         let mut update = source::update_review(held.root(), &at, &name)?;
@@ -1361,7 +1395,7 @@ pub(crate) async fn skill_update(
     grant: Option<SkillGrant>,
 ) -> Result<SkillChanged, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("updating the skill", move || {
+    crate::answer("skill_update", "updating the skill", move || {
         flag_on()?;
         let accepted = Accepted::try_from(&reviewed)?;
         let grant: Option<purlis_core::skills::Grant> = grant.map(Into::into);

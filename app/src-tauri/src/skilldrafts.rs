@@ -147,15 +147,19 @@ pub(crate) async fn studio_chats_closed(
     plane: PlaneId,
 ) -> Result<Vec<ClosedStudioChat>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading the studio's chats", move || {
-        if !purlis_core::skills::studio_on_here() {
-            return Ok(Vec::new());
-        }
-        Ok(purlis_core::reopen::studio_chats::closed(held.root())
-            .iter()
-            .map(ClosedStudioChat::from)
-            .collect())
-    })
+    crate::answer(
+        "studio_chats_closed",
+        "reading the studio's chats",
+        move || {
+            if !purlis_core::skills::studio_on_here() {
+                return Ok(Vec::new());
+            }
+            Ok(purlis_core::reopen::studio_chats::closed(held.root())
+                .iter()
+                .map(ClosedStudioChat::from)
+                .collect())
+        },
+    )
     .await
 }
 
@@ -237,7 +241,7 @@ pub(crate) async fn skill_drafts(
     plane: PlaneId,
 ) -> Result<Vec<SkillDraft>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading the draft skills", move || {
+    crate::answer("skill_drafts", "reading the draft skills", move || {
         if !purlis_core::skills::studio_on_here() {
             return Ok(Vec::new());
         }
@@ -286,7 +290,7 @@ pub(crate) async fn skill_draft_accept(
     id: String,
 ) -> Result<SkillChanged, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("accepting the draft", move || {
+    crate::answer("skill_draft_accept", "accepting the draft", move || {
         crate::skillchange::flag_on()?;
         let changed = crate::skillchange::heard(held.root(), |cx| drafts::accept(cx, &id))?;
         crate::skillgrade::drafted::stop(&plane, &id);
@@ -306,7 +310,7 @@ pub(crate) async fn skill_level_accept(
     folder: String,
 ) -> Result<SkillChanged, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("accepting the folder", move || {
+    crate::answer("skill_level_accept", "accepting the folder", move || {
         crate::skillchange::flag_on()?;
         level_accepted(held.root(), &held.chats().skills_now(), &folder)?;
         Ok(SkillChanged::default())
@@ -325,11 +329,15 @@ pub(crate) async fn skill_levels_confirm(
     folders: Vec<String>,
 ) -> Result<SkillChanged, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("accepting the project's folders", move || {
-        crate::skillchange::flag_on()?;
-        levels_confirmed(held.root(), &held.chats().skills_now(), &folders)?;
-        Ok(SkillChanged::default())
-    })
+    crate::answer(
+        "skill_levels_confirm",
+        "accepting the project's folders",
+        move || {
+            crate::skillchange::flag_on()?;
+            levels_confirmed(held.root(), &held.chats().skills_now(), &folders)?;
+            Ok(SkillChanged::default())
+        },
+    )
     .await
 }
 
@@ -384,7 +392,7 @@ pub(crate) async fn skill_draft_reject(
     id: String,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("rejecting the draft", move || {
+    crate::answer("skill_draft_reject", "rejecting the draft", move || {
         crate::skillchange::flag_on()?;
         drafts::reject(held.root(), &id)?;
         crate::skillgrade::drafted::stop(&plane, &id);
