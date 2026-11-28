@@ -196,13 +196,12 @@ export function useStaleClones({
         }),
     [stale, dismissed, busy, said, press, dismiss],
   );
-  return {
-    lines,
-    unread,
-    unreadShown: unread.length > 0 && !dismissed.has(UNREAD),
-    reading,
-    dismiss,
-  };
+  const unreadShown = unread.length > 0 && !dismissed.has(UNREAD);
+  // One object while none of it moved (FS-W3, #7911): the Notices it is handed to are held on it.
+  return useMemo(
+    () => ({ lines, unread, unreadShown, reading, dismiss }),
+    [dismiss, lines, reading, unread, unreadShown],
+  );
 }
 
 /** **What the project's stale repos are**, read once and drawn in two places (#3650): the Inbox's
