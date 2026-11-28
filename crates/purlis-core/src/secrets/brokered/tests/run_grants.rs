@@ -4816,3 +4816,12 @@ fn the_editors_of_8055_are_offered_no_run_grant() {
         refused_as_running_others(name);
     }
 }
+
+/// The notebook runners #8055 names, each of which runs the cells of the notebook it is handed:
+/// `papermill`, `voila` and `marimo`.
+#[test]
+fn the_notebook_runners_of_8055_are_offered_no_run_grant() {
+    for name in ["papermill", "voila", "marimo"] {
+        refused_as_running_others(name);
+    }
+}

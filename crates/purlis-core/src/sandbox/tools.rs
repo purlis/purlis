@@ -3534,6 +3534,12 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     "spyder",
     "thonny",
     "rstudio",
+    // The notebook runners #8055 names, refused whole on what each is for, as `jupyter` is:
+    // `papermill` runs every cell of the notebook it is handed, `voila` serves one with a kernel
+    // that runs its cells, and `marimo` runs its notebooks, as apps among them.
+    "papermill",
+    "voila",
+    "marimo",
     // Kept offered, Allow once on the exact command alone (#5799, D-5619-7): `ssh`, `scp`,
     // `sftp`, `rsync`, `kubectl`, `psql`, `zip` and `wget` are the usual reason a chat is handed a
     // key at all. Only their forms that name a command, or a file that can, are refused
