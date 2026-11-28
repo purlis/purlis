@@ -294,7 +294,7 @@ pub async fn memory_read(
     slug: String,
 ) -> Result<Option<MemoryView>, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window(READING, move || read(&root, &scope, &slug)).await
+    crate::answer("memory_read", READING, move || read(&root, &scope, &slug)).await
 }
 
 fn read(root: &Path, scope: &MemoryScope, slug: &str) -> Result<Option<MemoryView>, String> {
@@ -321,7 +321,7 @@ pub async fn memory_edit(
     overwrite: bool,
 ) -> Result<MemoryEdited, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(WRITING, move || {
+    crate::answer("memory_edit", WRITING, move || {
         let edited = edit(held.root(), &scope, &slug, &title, &text, &read, overwrite);
         held.wrote(&[scope.store()]);
         edited
@@ -366,7 +366,7 @@ pub async fn memory_archive(
     slug: String,
 ) -> Result<MemoryArchived, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(WRITING, move || {
+    crate::answer("memory_archive", WRITING, move || {
         let archived = archive(held.root(), &scope, &slug);
         held.wrote(&[scope.store()]);
         archived
@@ -396,7 +396,7 @@ pub async fn memory_unarchive(
     restore_as: Option<String>,
 ) -> Result<MemoryView, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(WRITING, move || {
+    crate::answer("memory_unarchive", WRITING, move || {
         let back = unarchive(held.root(), &scope, &archived, restore_as.as_deref());
         held.wrote(&[scope.store()]);
         back
@@ -428,7 +428,7 @@ pub async fn memory_archived(
     scope: MemoryScope,
 ) -> Result<Vec<ArchivedMemory>, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window(READING, move || archived(&root, &scope)).await
+    crate::answer("memory_archived", READING, move || archived(&root, &scope)).await
 }
 
 fn archived(root: &Path, scope: &MemoryScope) -> Result<Vec<ArchivedMemory>, String> {
@@ -459,7 +459,7 @@ pub async fn memory_create(
     text: String,
 ) -> Result<MemoryView, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(WRITING, move || {
+    crate::answer("memory_create", WRITING, move || {
         let made = create(held.root(), &scope, &title, &text, now());
         held.wrote(&[scope.store()]);
         made
@@ -527,7 +527,7 @@ pub async fn memory_move(
     restore_as: Option<String>,
 ) -> Result<MemoryView, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(WRITING, move || {
+    crate::answer("memory_move", WRITING, move || {
         let moved = move_to(
             held.root(),
             &scope,
@@ -567,7 +567,7 @@ pub async fn memory_scopes(
     plane: PlaneId,
 ) -> Result<Vec<MemoryScope>, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window(READING, move || scopes(&root)).await
+    crate::answer("memory_scopes", READING, move || scopes(&root)).await
 }
 
 fn scopes(root: &Path) -> Result<Vec<MemoryScope>, String> {

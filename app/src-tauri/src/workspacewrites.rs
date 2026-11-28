@@ -42,7 +42,7 @@ pub async fn workspace_files_new_file(
     name: String,
 ) -> Result<String, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window("making the file", move || {
+    crate::answer("workspace_files_new_file", "making the file", move || {
         written(&root, &workspace, |files| {
             files.new_file(&folder, &name, &extension_folders())
         })
@@ -62,12 +62,16 @@ pub async fn workspace_files_new_folder(
     name: String,
 ) -> Result<String, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window("making the folder", move || {
-        written(&root, &workspace, |files| {
-            files.new_folder(&folder, &name, &extension_folders())
-        })
-        .map_err(|why| why.to_string())
-    })
+    crate::answer(
+        "workspace_files_new_folder",
+        "making the folder",
+        move || {
+            written(&root, &workspace, |files| {
+                files.new_folder(&folder, &name, &extension_folders())
+            })
+            .map_err(|why| why.to_string())
+        },
+    )
     .await
 }
 
@@ -83,7 +87,7 @@ pub async fn workspace_files_rename(
     name: String,
 ) -> Result<String, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window("renaming", move || {
+    crate::answer("workspace_files_rename", "renaming", move || {
         written(&root, &workspace, |files| {
             files.rename(&path, &name, &extension_folders())
         })
@@ -103,12 +107,16 @@ pub async fn workspace_files_trash(
     path: String,
 ) -> Result<(), String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window("moving it to the Trash", move || {
-        written(&root, &workspace, |files| {
-            files.trash(&path, &extension_folders(), &workspace::SystemTrash)
-        })
-        .map_err(|why| why.to_string())
-    })
+    crate::answer(
+        "workspace_files_trash",
+        "moving it to the Trash",
+        move || {
+            written(&root, &workspace, |files| {
+                files.trash(&path, &extension_folders(), &workspace::SystemTrash)
+            })
+            .map_err(|why| why.to_string())
+        },
+    )
     .await
 }
 
@@ -129,12 +137,16 @@ pub async fn workspace_files_import(
     if picked.is_empty() {
         return Ok(Vec::new());
     }
-    crate::off_the_window("copying the files in", move || {
-        written(&root, &workspace, |files| {
-            files.import(&folder, &picked, &extension_folders())
-        })
-        .map_err(|why| why.to_string())
-    })
+    crate::answer(
+        "workspace_files_import",
+        "copying the files in",
+        move || {
+            written(&root, &workspace, |files| {
+                files.import(&folder, &picked, &extension_folders())
+            })
+            .map_err(|why| why.to_string())
+        },
+    )
     .await
 }
 
@@ -156,12 +168,16 @@ pub async fn workspace_files_import_dropped(
     if files.is_empty() {
         return Ok(Vec::new());
     }
-    crate::off_the_window("copying the files in", move || {
-        written(&root, &workspace, |held| {
-            held.import(&folder, &files, &extension_folders())
-        })
-        .map_err(|why| why.to_string())
-    })
+    crate::answer(
+        "workspace_files_import_dropped",
+        "copying the files in",
+        move || {
+            written(&root, &workspace, |held| {
+                held.import(&folder, &files, &extension_folders())
+            })
+            .map_err(|why| why.to_string())
+        },
+    )
     .await
 }
 

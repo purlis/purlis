@@ -158,7 +158,7 @@ pub(crate) async fn finished_turns(
     };
     let since =
         crate::sandboxing::now_secs().saturating_sub(purlis_core::inboxupdates::KEPT_FOR_SECS);
-    crate::off_the_window("reading the chats' finishes", move || {
+    crate::answer("finished_turns", "reading the chats' finishes", move || {
         if chats.is_empty() {
             return Ok(Vec::new());
         }
