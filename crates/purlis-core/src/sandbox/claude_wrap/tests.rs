@@ -10,10 +10,10 @@ use std::path::{Path, PathBuf};
 use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile, Remote};
 use purlis_session_protocol::hostlink::{LinkKey, Pinned};
 
-use super::backend::{LANDLOCK, Missing};
-use super::claude_wrap::{self, Wrap};
-use super::signin::ProfileFolders;
-use super::{Applied, At, Form, Level, Machine, NotStarted, Os, Words, for_start};
+use crate::sandbox::backend::{LANDLOCK, Missing};
+use crate::sandbox::claude_wrap::{self, Wrap};
+use crate::sandbox::signin::ProfileFolders;
+use crate::sandbox::{Applied, At, Form, Level, Machine, NotStarted, Os, Words, for_start};
 use crate::harness::Harness;
 
 const FULL: &str = "[sandbox]\nmode = \"on\"\negress = [\"model-providers\"]\n";
@@ -29,7 +29,7 @@ struct Place {
 /// A project saying `manifest` on a Linux machine, paired as a runner where `paired` says so.
 fn place(manifest: &str, paired: bool) -> Place {
     let held = tempfile::tempdir().expect("a home");
-    let home = super::real(held.path());
+    let home = crate::sandbox::real(held.path());
     let config = home.join(".config");
     std::fs::create_dir_all(&config).expect("a config home");
     if paired {
@@ -123,7 +123,7 @@ fn a_claude_code_chat_on_a_runner_needs_the_kernel_and_no_program() {
 #[test]
 fn a_wrapped_claude_code_chat_never_writes_the_project_roots_git_folder_and_records_it_held() {
     let place = place(FULL, true);
-    let root = super::real(place.plane.path());
+    let root = crate::sandbox::real(place.plane.path());
     let held = root.join(".git");
     std::fs::create_dir_all(held.join("refs/heads")).unwrap();
     let applied = started(&place, &place.home.join("work"));
@@ -146,7 +146,7 @@ fn a_wrapped_claude_code_chat_never_writes_the_project_roots_git_folder_and_reco
 #[test]
 fn a_wrapped_claude_code_chat_in_a_branch_folder_never_writes_its_clones_git_folder() {
     let place = place(FULL, true);
-    let root = super::real(place.plane.path());
+    let root = crate::sandbox::real(place.plane.path());
     let workspace = root.join("workspaces/w");
     let clone_git = workspace.join("repos/a/.git");
     let record = clone_git.join("worktrees/p1");
@@ -313,7 +313,7 @@ fn what_waits_for_a_chat_is_not_denied_since_its_hooks_run_inside() {
         wrap.denied
             .iter()
             .filter(|denial| denial.path.ends_with(crate::handback::DIR_NAME))
-            .all(|denial| denial.access != super::Access::ReadWrite),
+            .all(|denial| denial.access != crate::sandbox::Access::ReadWrite),
         "{:?}",
         wrap.denied
     );
@@ -324,7 +324,7 @@ fn what_only_its_own_sandbox_needed_is_left_out() {
     let place = place(FLOOR, true);
     let repo = place.plane.path().join("repo");
     std::fs::create_dir_all(repo.join(".git")).expect("a repository");
-    let pin = super::real(&repo).join(".git/config");
+    let pin = crate::sandbox::real(&repo).join(".git/config");
     let wrap = wrap_of(&started(&place, &place.home.join("work")));
     let rule = format!("Edit(/{})", pin.display());
     assert!(!wrap.rules.deny.contains(&rule), "{:?}", wrap.rules.deny);
@@ -451,7 +451,7 @@ fn its_config_folder_is_written_only_where_a_turn_writes_at_either_level() {
         let place = place(manifest, true);
         let home = place.home.join("work");
         let applied = started(&place, &home);
-        let cwd = super::real(place.plane.path());
+        let cwd = crate::sandbox::real(place.plane.path());
         let tmp = place.home.join("tmp");
         let socket = place.home.join("run/hooks.sock");
         let profile = profile_of(&wrap_of(&applied), &cwd, &tmp, &socket);
@@ -514,7 +514,7 @@ fn below_a_plugin_s_data_folder_every_planted_name_stays_held_at_either_level() 
         let place = place(manifest, true);
         let home = place.home.join("work");
         let applied = started(&place, &home);
-        let cwd = super::real(place.plane.path());
+        let cwd = crate::sandbox::real(place.plane.path());
         let tmp = place.home.join("tmp");
         let socket = place.home.join("run/hooks.sock");
         let profile = profile_of(&wrap_of(&applied), &cwd, &tmp, &socket);
@@ -550,7 +550,7 @@ fn below_a_plugin_s_data_folder_every_planted_name_stays_held_at_either_level() 
 fn another_profile_s_folder_is_neither_read_nor_written() {
     for manifest in [FULL, FLOOR] {
         let place = place(manifest, true);
-        let profiles = super::Homes::of(&place.machine).profiles.expect("profiles");
+        let profiles = crate::sandbox::Homes::of(&place.machine).profiles.expect("profiles");
         let home = profiles.join("work/config");
         let other = profiles.join("private/config/.credentials.json");
         let applied = started(&place, &home);
@@ -558,7 +558,7 @@ fn another_profile_s_folder_is_neither_read_nor_written() {
         assert_eq!(wrap.home.as_deref(), Some(home.as_path()));
         let profile = profile_of(
             &wrap,
-            &super::real(place.plane.path()),
+            &crate::sandbox::real(place.plane.path()),
             &place.home.join("tmp"),
             &place.home.join("run/hooks.sock"),
         );
@@ -571,7 +571,7 @@ fn another_profile_s_folder_is_neither_read_nor_written() {
 #[test]
 fn a_chat_whose_folder_holds_its_config_folder_is_not_wrapped() {
     let place = place(FULL, true);
-    let cwd = super::real(place.plane.path());
+    let cwd = crate::sandbox::real(place.plane.path());
     let home = cwd.join(".claude-profile");
     let wrap = wrap_of(&started(&place, &home));
     let refused = claude_wrap::profile(&wrap, &cwd, &place.home.join("tmp"), &[4040], None);
@@ -603,7 +603,7 @@ fn a_chat_is_readied_by_purlis_before_the_wrap_and_keeps_what_the_file_held() {
         state["projects"]["/x"]["allowedTools"],
         serde_json::json!([])
     );
-    let folder = super::real(cwd).display().to_string();
+    let folder = crate::sandbox::real(cwd).display().to_string();
     assert_eq!(state["projects"][&folder]["hasTrustDialogAccepted"], true);
 }
 
@@ -649,7 +649,7 @@ fn on_a_profile_naming_no_config_folder_the_state_file_is_the_home_s() {
     // And the chat never writes it.
     let profile = profile_of(
         &wrap,
-        &super::real(place.plane.path()),
+        &crate::sandbox::real(place.plane.path()),
         &place.home.join("tmp"),
         &place.home.join("run/hooks.sock"),
     );
@@ -672,16 +672,16 @@ fn a_state_file_purlis_cannot_read_is_left_as_it_is() {
 #[test]
 fn a_wrapped_chat_is_told_as_one() {
     let wrapped = |name: &str| (name == crate::hookwire::WRAPPED_ENV).then(|| "1".to_owned());
-    assert!(super::wrapped_whole_in(&wrapped));
-    assert!(!super::wrapped_whole_in(&|_| None));
+    assert!(crate::sandbox::wrapped_whole_in(&wrapped));
+    assert!(!crate::sandbox::wrapped_whole_in(&|_| None));
     let harness_hook = |name: &str| match name {
         crate::hookwire::SANDBOXED_ENV | crate::hookwire::WRAPPED_ENV => Some("1".to_owned()),
         crate::hookwire::HARNESS_ENV => Some("claude-code".to_owned()),
         _ => None,
     };
-    assert!(super::writes_are_sandboxed_in(
+    assert!(crate::sandbox::writes_are_sandboxed_in(
         &harness_hook,
-        super::Started::ByTheHarness
+        crate::sandbox::Started::ByTheHarness
     ));
 }
 
@@ -692,16 +692,16 @@ fn a_wrapped_chat_is_told_as_one() {
 #[test]
 fn a_runner_holds_the_projects_skill_folders_whatever_its_own_flag_says() {
     let held = |place: &Place| {
-        let root = super::real(place.plane.path());
-        let skills = super::skills_held(&root);
+        let root = crate::sandbox::real(place.plane.path());
+        let skills = crate::sandbox::skills_held(&root);
         assert!(!skills.is_empty(), "the project has skill folders to hold");
-        let denied = super::Denied::of(&root, &place.machine);
+        let denied = crate::sandbox::Denied::of(&root, &place.machine);
         skills
             .iter()
             .all(|one| denied.paths.iter().any(|denial| denial.path == one.path))
     };
     assert!(held(&place(FLOOR, true)), "a runner holds them");
-    if !crate::skills::reach_chats_here(&super::real(place(FLOOR, false).plane.path())) {
+    if !crate::skills::reach_chats_here(&crate::sandbox::real(place(FLOOR, false).plane.path())) {
         assert!(!held(&place(FLOOR, false)), "by its own flag, which is off");
     }
 }

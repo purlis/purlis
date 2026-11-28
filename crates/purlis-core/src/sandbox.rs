@@ -9114,8 +9114,6 @@ pub mod wrapper;
 mod arrived_tests;
 #[cfg(test)]
 mod claude_tests;
-#[cfg(all(test, unix))]
-mod claude_wrap_tests;
 #[cfg(test)]
 mod codex_tests;
 #[cfg(test)]

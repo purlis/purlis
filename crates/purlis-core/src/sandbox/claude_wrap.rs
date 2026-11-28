@@ -660,3 +660,6 @@ pub(super) fn no_links_below(dir: &Path) {
 /// chat is wrapped there either.
 #[cfg(not(unix))]
 pub(super) fn no_links_below(_dir: &Path) {}
+
+#[cfg(all(test, unix))]
+mod tests;
