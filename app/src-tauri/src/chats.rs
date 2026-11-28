@@ -2161,7 +2161,7 @@ impl Chats {
         ) else {
             return why;
         };
-        match on_pools.ready(&self.project, &pool, profile) {
+        match on_pools.ready_again(&self.project, &pool, profile) {
             Err(words) => words,
             Ok(_) => purlis_core::profilestore::onrunner::signed_out_on_the_runner(&pool, profile),
         }
@@ -5506,6 +5506,9 @@ impl Chats {
         if let Some(profile) = chat.profile.as_deref().filter(|_| on_the_runner) {
             purlis_core::profilestore::onrunner::forget_left_out(profile);
         }
+        // What its pool's runner must still hold of its profile, as its readying decided it
+        // (#7863). A chat's own fresh runner is kept on every time, and is held to nothing more.
+        let mut profile_held = None;
         if on_the_runner
             && let (Some(on_pools), Some(profile)) = (&self.profiles_on_pools, &chat.profile)
             // A chat's own runner's pool, wherever its workspace runs since (#4569).
@@ -5524,11 +5527,11 @@ impl Chats {
                 &pool,
             );
             // Inside the step: the link it makes is a `first_link` under it.
-            step.inside(|| match &own_runner {
-                Some(runner) => {
-                    on_pools.ready_on_its_own_runner(&self.project, &pool, runner, profile)
-                }
-                None => on_pools.ready(&self.project, &pool, profile),
+            profile_held = step.inside(|| match &own_runner {
+                Some(runner) => on_pools
+                    .ready_on_its_own_runner(&self.project, &pool, runner, profile)
+                    .map(|()| None),
+                None => on_pools.ready_for_a_start(&self.project, &pool, profile),
             })?;
             step.done();
         }
@@ -6249,7 +6252,7 @@ impl Chats {
         };
         // Past every refusal: what the sandbox readies outside it before the chat starts.
         if let (Some(applied), false, Some(cwd)) = (sandbox, reattaching, chat.cwd.as_deref()) {
-            applied.ready_to_start(cwd);
+            applied.ready_to_start(cwd)?;
         }
         let mut env = env;
         // What the wrap sets wins over a profile's or the arming's value of the same name: its
@@ -6473,6 +6476,8 @@ impl Chats {
                         // The Skill studio's flag this start read (#3445): a runner arms it by
                         // this, not by its own machine's (SK-20b, #3084).
                         plane_skills,
+                        // What its pool's runner must still hold of its profile (#7863).
+                        profile_held: profile_held.clone(),
                         alone,
                         size,
                     },

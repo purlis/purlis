@@ -108,6 +108,10 @@ pub enum Refusal {
     NotOnList,
     /// The request was allowed, and the person's credential could not be had.
     NoCredential,
+    /// The request was allowed, and the person's credential is renewing, or its renewal could
+    /// not be made just now; or the forge refused it, and the one renewal made then did not give
+    /// one it takes (#8025). Nothing was sent; the chat is told when to try again.
+    CredentialRenewing,
     /// An administrator's policy pins this forge as never allowed (ADR 0128 D3g): refused for
     /// the chat entirely, whatever its repos and whoever is signed in.
     Pinned,

@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use super::{Credential, CredentialError, CredentialSource, Source, TokenKind};
 use crate::forge::accounts::{self, ForgeAccount, State};
-use crate::forge::refresh::{Refresher, Trouble, ended_said};
+use crate::forge::refresh::{AfterRefusal, Refresher, Trouble, ended_said};
 use crate::forge::route::HostScope;
 use crate::forge::signin::SIGN_IN_AT;
 use crate::forge::{Failure, ForgeError};
@@ -95,6 +95,31 @@ impl SignedIn {
                 ),
             )),
         }
+    }
+
+    /// The forge answered `401` to `refused`, the token of the account `account_id` on `host`
+    /// ([`Refresher::renew_refused`], #8025): forgotten, and renewed once where it is still the
+    /// one kept. An account that is not signed in to `host` renews nothing: it is signed in again.
+    pub fn renew_refused(
+        &self,
+        host: &str,
+        account_id: &str,
+        refused: &[u8],
+        now: u64,
+    ) -> AfterRefusal {
+        let host = host.trim().to_ascii_lowercase();
+        let Some(account) = self.on(&host).ok().and_then(|on| {
+            on.into_iter()
+                .find(|a| a.id == account_id && a.state == State::SignedIn)
+        }) else {
+            return AfterRefusal::SignInAgain;
+        };
+        self.refresher.renew_refused(&account, refused, now)
+    }
+
+    /// How long until a renewal of `account` is tried again, at `now` ([`Refresher::retry_in`]).
+    pub fn retry_in(&self, account: &ForgeAccount, now: u64) -> std::time::Duration {
+        self.refresher.retry_in(account, now)
     }
 
     /// Every account listed for `host`, signed in or not.
