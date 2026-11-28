@@ -967,23 +967,33 @@ jobs:
       # **The app's tests only the `e2e` build compiles** (#7872). Every other run of the app's
       # tests leaves the feature off, so a test or module gated on it (the scenario seams of
       # `poolfollow`, `chatevents` and `opener`, and `e2eforge`) compiled nowhere and could rot.
-      # It runs here because this job has just built the app's lib tests: only the app itself and
-      # the WebDriver plugins the feature adds are compiled again, where `lint` is over its budget
-      # and `rust-app` has no build of its own. Not the whole suite, which would run twice: libtest
+      # It runs here because this job has just built the app's lib tests, so the second build
+      # compiles again only what the feature changes (the app, the WebDriver plugins, and whatever
+      # they turn on), where `lint` is over its budget and `rust-app` has no build of its own.
+      # Not the whole suite, which would run twice: libtest
       # lists the tests of both builds, and the ones only the `e2e` build has are run, however
       # their gate is spelt, with no name or list to keep. `ipc::tests::` too, which run in both
-      # builds but read the `e2e` build's extra commands there. An empty difference is red (the
-      # listing broke, or nothing is gated any more and this step can go), and so is a name that
-      # picks no test that ran (`tools/tests-ran.sh`).
+      # builds but read the `e2e` build's extra commands there. `shell: bash` brings `pipefail`,
+      # so a listing whose build failed is red rather than an empty file, and an empty listing is
+      # red too: with the plain one empty, every test would count as e2e-only. An empty difference
+      # is red (nothing is gated any more, and this step can go), and so is a name that picks no
+      # test that ran (`tools/tests-ran.sh`).
       - name: The app's tests under the e2e feature
+        shell: bash
         run: |
           cargo test --locked -p purlis-app --lib -- --list --format terse | sort > "$RUNNER_TEMP/plain.txt"
           cargo test --locked -p purlis-app --lib --features e2e -- --list --format terse | sort > "$RUNNER_TEMP/e2e.txt"
+          for listing in plain e2e; do
+            if ! grep -q ': test$' "$RUNNER_TEMP/$listing.txt"; then
+              echo "::error::the $listing build listed no test"
+              exit 1
+            fi
+          done
           comm -13 "$RUNNER_TEMP/plain.txt" "$RUNNER_TEMP/e2e.txt" | sed -n 's/: test$//p' > "$RUNNER_TEMP/only.txt"
           only=()
           while IFS= read -r name; do only+=("$name"); done < "$RUNNER_TEMP/only.txt"
           if [ "${#only[@]}" -eq 0 ]; then
-            echo "::error::the e2e build lists no test the plain build lacks; was the listing broken, or is nothing gated on e2e any more?"
+            echo "::error::the e2e build lists no test the plain build lacks; is nothing gated on e2e any more?"
             exit 1
           fi
           printf 'only the e2e build has: %s\n' "${only[@]}"
