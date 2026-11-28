@@ -1191,7 +1191,10 @@ pub async fn asks_waiting(
     plane: PlaneId,
 ) -> Result<Asking, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(READING_ASKS, move || Ok(counted_once(&held))).await
+    crate::answer("asks_waiting", READING_ASKS, move || {
+        Ok(counted_once(&held))
+    })
+    .await
 }
 
 /// [`counted`] once per burst (H15): the window asks on every burst of moves, and the asks that

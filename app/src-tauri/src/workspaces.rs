@@ -170,7 +170,7 @@ pub async fn workspace_create(
     let (at, named) = (root.clone(), name.clone());
     // Off the window's thread (#1007): the scaffold is written, a LIVE one is saved with git,
     // and the sidebar's model is read again under its lock.
-    let said = crate::off_the_window(CREATING, move || {
+    let said = crate::answer("workspace_create", CREATING, move || {
         let made = create_in(
             &at,
             &held.chats().skills_now(),
@@ -215,7 +215,7 @@ pub async fn workspace_vision(
 ) -> Result<String, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
     // Off the window's thread (#1007, #1949): it reads and writes the workspace's file.
-    crate::off_the_window(RECORDING_VISION, move || {
+    crate::answer("workspace_vision", RECORDING_VISION, move || {
         vision_in(&root, &workspace, &vision)
     })
     .await
@@ -314,7 +314,10 @@ pub async fn workspace_at_risk(
 ) -> Result<Vec<AtRisk>, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
     // Off the window's thread (#1007): it asks git about every clone and worktree.
-    crate::off_the_window(READING_RISK, move || Ok(at_risk_in(&root, &workspace))).await
+    crate::answer("workspace_at_risk", READING_RISK, move || {
+        Ok(at_risk_in(&root, &workspace))
+    })
+    .await
 }
 
 /// The reading itself, against a root the registry has already vouched for.
@@ -369,7 +372,7 @@ pub(crate) async fn remove_for_the_person(
     let (at, named, held) = (root.clone(), workspace.clone(), std::sync::Arc::clone(held));
     // Off the window's thread (#1007): the guard asks git about every clone, the delete walks
     // the tree, and the sidebar's model is read again under its lock.
-    let removed = crate::off_the_window(REMOVING, move || {
+    let removed = crate::answer("workspace_remove", REMOVING, move || {
         let removed = remove_in(&at, &named, force);
         // The window reads the sidebar straight after (FD-10b).
         held.workspaces_moved();

@@ -212,14 +212,7 @@ import {
 import { useHeldWhileSame } from "./heldWhileSame";
 import { useBesideRows } from "./besideRows";
 import { useTaskBranchActs } from "./taskBranchActs";
-import {
-  heardFrom,
-  lostOnResume,
-  sessionTitle,
-  sessionView,
-  usePlaneRootPanels,
-  type Resuming,
-} from "./sessions";
+import { heardFrom, lostOnResume, usePlaneRootPanels, type Resuming } from "./sessions";
 import { useExtensionFacts } from "./extensionFacts";
 import {
   CURATIONS,
@@ -239,18 +232,18 @@ import { BROWSER_ASK_ENDED, useOpenBrowserAsked } from "./browserNeedsYou";
 import { usePlaneUpdated } from "./PlaneUpdated";
 import { useHarnessCards } from "./harnessCards";
 import { useEditorTabs, type EditorTabOpened } from "./editorTab";
-import { Notice, NoticeInCentre, NoticeOf, type NoticesDot } from "./Notice";
+import type { NoticesDot } from "./Notice";
 import { hibernateRefused, unsentHandedBack } from "./HibernatedNotice";
 import { NOT_HIBERNATED } from "./hibernationWords";
 import { useAskedControl } from "./windowControls";
 import { ReadOnlyLine, ReadOnlyMendable, ReadOnlySaid, useReadOnly } from "./ReadOnlyLine";
 import { LivesHere } from "./LivesHere";
-import { InboxAlerts, type WindowAlerts } from "./InboxAlerts";
+import type { WindowAlerts } from "./InboxAlerts";
 import { elsewhereCount, handSaid, type Elsewhere } from "./InboxElsewhere";
 import type { AllChatsFilter } from "./InboxAsks";
 import { useAsksArrival } from "./asksArrival";
 import { useHandBounce } from "./useHandBounce";
-import { sayAboutThisMachine, useAboutThisMachine } from "./windowprefs";
+import { sayAboutThisMachine } from "./windowprefs";
 import { drawWhatIsInForce } from "./Extensions";
 import { useScreenReaderMode } from "./screenReader";
 import { PersonaMarks, ReloadPersonaMarks } from "./PersonaMark";
@@ -311,11 +304,11 @@ import {
   unreadMine,
 } from "./inboxUpdates";
 import { useInboxOpenTold } from "./askNotices";
-import { ReportDraftNotices, undoAlwaysSend, type SentDraft } from "./ReportDraftNotices";
+import { undoAlwaysSend, type SentDraft } from "./ReportDraftNotices";
 import { useAnswered, useAnsweredWhenGone } from "./inboxRules";
 import { usePermissionAsks } from "./permissionAsks";
 import { useDismissals } from "./dismissals";
-import { dormantCause, dormantSays, type ChipNotices } from "./ChipNotices";
+import { dormantCause, type ChipNotices } from "./ChipNotices";
 import {
   ATTENTION_VIEWS,
   openView as viewOpenIn,
@@ -332,12 +325,9 @@ import { beginTriage, firstLead, triaging } from "./asksTriage";
 import { RegionFrame, stepRegions } from "./RegionFrame";
 import { putAway } from "./regionsAway";
 import { ActivityCount, ActivityDot, type PanelTab } from "./ActivityBar";
-import { DOCTOR_LINE, DoctorNotices, useDoctor } from "./Doctor";
+import { DOCTOR_LINE, useDoctor } from "./Doctor";
 import { useFirstOpen } from "./firstOpen";
-import { StaleCloneNotices, useStaleClones } from "./StaleCloneNotices";
-import { CloneVouchNotices } from "./CloneVouchNotice";
-import { ForgeReplacedNotice } from "./ForgeReplacedNotice";
-import { BrowsersAtQuitNotice } from "./BrowsersAtQuitNotice";
+import { useStaleClones } from "./StaleCloneNotices";
 import { usePin } from "./Updates";
 import { projectName } from "./projectName";
 import { StatusLine, runningIn, todoCount, type Alerts } from "./StatusLine";
@@ -444,7 +434,7 @@ import { artifactOf, artifactView } from "./artifacts";
 import { tileAll, zoomedLayout, zoomFocusedPane } from "./tiling";
 import { recorded } from "./layoutUndo";
 import { heardOffers, offersInForce, viewOpened } from "./offerStore";
-import { OfferNotices, type OfferOpening, OfferOpeningContext } from "./ViewOpen";
+import { type OfferOpening, OfferOpeningContext } from "./ViewOpen";
 import { paneSize } from "./paneSize";
 import { besideOf as viewBesideOf, besideRefusedSaid } from "./viewBeside";
 import { useArtifactDiscuss } from "./artifactDiscuss";
@@ -493,10 +483,6 @@ import {
   type GridTile,
 } from "./browsersGrid";
 
-/** Which window action a trouble line is about (NO-4): the picker's options, a shell, Needs
- *  you, or a browser (#2012). */
-type TroubleFrom = "start-options" | "shell" | "needs-you" | "browser" | "links";
-
 /** **A chat ended on purpose in its pane** (#5019), as the window held it when it ended: its
  *  name, and the record a Smart close wrote, which is its way back. */
 type EndedHere = EndedChat & { workspace: string };
@@ -528,7 +514,7 @@ import { BriefOpener, BriefPanel, type BriefAsk, type OpenBrief } from "./Brief"
 import { AnswerOpener, AnswerPanel, type AnswerAsk, type OpenAnswer } from "./AnswerPanel";
 import { activityTitle, activityView } from "./activity";
 import { type ChipToExplain } from "./ChipExplained";
-import { AwaySummary, useAwaySummary } from "./AwaySummary";
+import { useAwaySummary } from "./AwaySummary";
 import { AsksQuiet } from "./QuietSummary";
 import {
   asksInAModal,
@@ -567,7 +553,7 @@ import { DRAFT, isMemory, memoryRefOf } from "./memories";
 import type { FirstTaskDoes } from "./FirstTaskTab";
 import { onAMac } from "./tabKeys";
 import { pressed, SIDE_KEY_IDS } from "./keys/registry";
-import { SandboxChangedNotice, useLevelWhys, useOlderSandbox } from "./SandboxChanged";
+import { useLevelWhys, useOlderSandbox } from "./SandboxChanged";
 import { useSandboxCommands } from "./sandboxAsked";
 import { useAskOffer } from "./askOffer";
 import {
@@ -577,20 +563,17 @@ import {
   type AskPrefill,
   type OpenAskPersona,
 } from "./AskPersona";
-import { SandboxOffer } from "./SandboxOffer";
-import { ProjectHostsNotice } from "./ProjectHostsNotice";
-import { RunnerGoneNotice } from "./RunnerGoneNotice";
-import { FreshRunnerKeptNotice } from "./FreshRunnerKeptNotice";
-import { RunnerKeyChangedNotice } from "./RunnerKeyChangedNotice";
-import { RunnerLinkDownNotice } from "./RunnerLinkDownNotice";
-import { ProjectExpectsNotice } from "./ProjectExpectsNotice";
-import { TeamSandboxOffNotice } from "./TeamSandboxOffNotice";
-import { ProjectPolicyNotice } from "./ProjectPolicyNotice";
-import { PrerequisiteDialog } from "./PrerequisiteDialog";
-import { PolicyWatchAnnounced } from "./PolicyWatchAnnounced";
-import { ProjectPresetsNotice } from "./ProjectPresetsNotice";
-import { PersonaHostsNotice } from "./PersonaHostsNotice";
-import { ProjectDispatchNotice } from "./ProjectDispatchNotice";
+import { FromTheProject } from "./FromTheProject";
+import {
+  CHAT_NOTES,
+  chatNote,
+  FORGET_THIS_CHAT,
+  REVIEW_AND_APPROVE,
+  StandingNotices,
+  type FrontNotes,
+  type Trouble,
+  type TroubleFrom,
+} from "./StandingNotices";
 import type {
   ExtensionCommand,
   ExtensionHeard,
@@ -701,14 +684,7 @@ import {
   useChatMoves,
   useChatMovesHeard,
 } from "./chatMoves";
-import {
-  anyPoolKept,
-  checkPool,
-  readRunnerStage,
-  refusedWith,
-  saveLimits,
-  usePools,
-} from "./pools";
+import { anyPoolKept, readRunnerStage, refusedWith, saveLimits, usePools } from "./pools";
 import { useSignOutTerminals } from "./settings/signOutTerminals";
 import { LEAST, LEAST_CHIP, leastAt, pinnedFirst, useRoom } from "./fits";
 import type { Naming } from "./tabFace";
@@ -772,7 +748,6 @@ import {
   type ByHandNote,
   type StartNotes,
   withNote,
-  ChatNotices,
 } from "./ChatNotices";
 import {
   type EndedChat,
@@ -1229,10 +1204,7 @@ export const PlaneView = memo(function PlaneView({
    * options, or a shell. A Notice with Dismiss, and it clears itself when that same action next
    * succeeds — it used to stand until some other refusal replaced it.
    */
-  const [trouble, setTrouble] = useState<{
-    from: TroubleFrom;
-    said: string;
-  }>();
+  const [trouble, setTrouble] = useState<Trouble>();
   const refusedBy = useCallback(
     (from: TroubleFrom, said: string) => setTrouble({ from, said }),
     [],
@@ -1241,6 +1213,7 @@ export const PlaneView = memo(function PlaneView({
     (from: TroubleFrom) => setTrouble((was) => (was?.from === from ? undefined : was)),
     [],
   );
+  const dropTrouble = useCallback(() => setTrouble(undefined), []);
   const [sidebar, setSidebar] = useState<SidebarModel>();
   /** The plane's sidebar could not be read: the window still keeps a tab on its root strip
    *  (#4758), so it is never blank. */
@@ -3343,9 +3316,13 @@ export const PlaneView = memo(function PlaneView({
     () => surveyedPanels.filter((panel) => panel.from === null || (on?.has(panel.from) ?? false)),
     [on, surveyedPanels],
   );
-  const views = useMemo(
-    () => surveyedViews.filter((view) => on?.has(view.extension) ?? false),
-    [on, surveyedViews],
+  // Held while it says the same (FS-W3, #7911): a settings change reads which extensions are on
+  // again, and the Notices that offer their views are not drawn again for the copy.
+  const views = useHeldWhileSame(
+    useMemo(
+      () => surveyedViews.filter((view) => on?.has(view.extension) ?? false),
+      [on, surveyedViews],
+    ),
   );
   const extensionCommands = useMemo(
     () => surveyedCommands.filter((command) => on?.has(command.extension) ?? false),
@@ -11635,14 +11612,18 @@ export const PlaneView = memo(function PlaneView({
    * them on its pane's band there, where the person is reading it, and never here too. A tab
    * window has no Notices centre, so it lists none: the project window's is the one.
    */
-  const paneless = useMemo(
-    () =>
-      tabWindow !== undefined
-        ? []
-        : [...chatNames.keys()].filter(
-            (session) => tabHolding(tabs, session) === undefined && !shownElsewhere.has(session),
-          ),
-    [chatNames, shownElsewhere, tabWindow, tabs],
+  // Held while it lists the same chats (FS-W3, #7911): it is made anew with the tabs, and the
+  // standing lines that say their notes are not drawn again for a press on a tab.
+  const paneless = useHeldWhileSame(
+    useMemo(
+      () =>
+        tabWindow !== undefined
+          ? []
+          : [...chatNames.keys()].filter(
+              (session) => tabHolding(tabs, session) === undefined && !shownElsewhere.has(session),
+            ),
+      [chatNames, shownElsewhere, tabWindow, tabs],
+    ),
   );
   /** The causes of the Notices each chat in no pane has standing in the Notices centre. */
   const [centred, setCentred] = useState<ReadonlyMap<number, ReadonlySet<string>>>(() => new Map());
@@ -12000,12 +11981,22 @@ export const PlaneView = memo(function PlaneView({
    * **Stop on a row of Asks** (ADR 0121 decision 21, #6013): the chat's own Stop, as its row in
    * the Chats list and the palette press it: a task's lets it report first.
    */
+  // From the rows beside the tabs, which a press on a tab moves none of (FS-W3, #7911): a chat's
+  // Stop is no row of the tab strip's.
   const stopFromARow = useCallback(
     (session: number) => {
-      const stop = found.get(stopId(session)) ?? found.get(taskStopId(session));
-      if (stop?.available) press(stop);
+      const stop = besideRows.get(stopId(session)) ?? besideRows.get(taskStopId(session));
+      if (stop?.available) pressHeld(stop);
     },
-    [found, press],
+    [besideRows, pressHeld],
+  );
+  /** **Ignore on an ask's row**: the queue's own row, as the palette presses it. */
+  const ignoreFromARow = useCallback(
+    (session: number) => {
+      const ignore = queueRow(ignoreId(session), session);
+      if (ignore?.available) pressHeld(ignore);
+    },
+    [pressHeld, queueRow],
   );
   /**
    * **All chats** (#6013): the Chats sidebar's mode, and the one state it is filtered to.
@@ -12033,8 +12024,6 @@ export const PlaneView = memo(function PlaneView({
    *  person's own press arrived in it (D-1695-3), and a Result with it (#5645). */
   const inboxOnScreen = useCallback(() => showSide("notices"), [showSide]);
 
-  /** This machine's alerts (`windowprefs.ts`), listed in every project's Inbox. */
-  const aboutThisMachine = useAboutThisMachine();
   /** How many Notices this project's Inbox lists, for the status line's button. */
   const [noticesListed, setNoticesListed] = useState(0);
   /** The Notices icon's dot (#5645; ADR 0121 decision 3, #6004): red for something broken,
@@ -12093,370 +12082,197 @@ export const PlaneView = memo(function PlaneView({
   if (!inFront && drawn && !kept) setDrawn(false);
   const leftCovered = useCallback(() => setDrawn(false), []);
 
+  /** **The chat Asks' Chat lists** (ADR 0121, amended 2026-11-12, decision 2): the one in the
+   *  pane with the keyboard, never a shell's, and how many open tasks it holds, however deep. */
+  const asksChatName = chatNow === undefined ? undefined : nameOf(chatNow);
+  const asksChatTasks = chatNow === undefined ? 0 : (tasksBelow.get(chatNow)?.open.length ?? 0);
+  // By what it says (FS-W3, #7911): one object while the chat, its name and its count stand, so
+  // Asks is not drawn again for a copy.
+  const asksChat = useMemo(
+    () =>
+      chatNow === undefined || asksChatName === undefined
+        ? undefined
+        : { session: chatNow, name: asksChatName, tasks: asksChatTasks },
+    [asksChatName, asksChatTasks, chatNow],
+  );
+  /**
+   * **What the Inbox's three parts are handed to draw inside them** (FS-W3, #7911): the
+   * project's standing lines, what teammates changed and Quiet, each a component of its own,
+   * made here once and held while none of its props moved. The Inbox is memoised, so a draw of
+   * the window that moves none of what it is handed, such as a change to the project's settings,
+   * draws none of its parts (`windowDraws.cost.test.tsx`). A press on a tab still draws each part
+   * once, for the window's handlers made with the tabs (Go to chat, Escape), until the tabs are a
+   * store of their own (FS-W5, #7914).
+   *
+   * **The chat in front's notes** (NO-2) are what the standing lines read of the tabs: only
+   * where it came back from the record with something to say, so a press from one plain chat to
+   * another moves nothing here.
+   */
+  const frontName = frontTab?.name;
+  const front = useMemo<FrontNotes | undefined>(
+    () =>
+      frontName !== undefined &&
+      frontChat !== undefined &&
+      CHAT_NOTES.some((family) => chatNote(family, frontChat) !== undefined)
+        ? { name: frontName, chat: frontChat }
+        : undefined,
+    [frontChat, frontName],
+  );
+  /**
+   * **The project's standing lines, in its Inbox** (#1695, I-4): what stood under the tab strip
+   * (NO-1 to NO-6, V91a–d), listed in the Inbox's Notices (`StandingNotices`).
+   */
+  const standing = useMemo(
+    () => (
+      <StandingNotices
+        plane={plane}
+        trouble={trouble}
+        onTroubleDismiss={dropTrouble}
+        front={front}
+        olderSandbox={olderSandbox}
+        restartThem={restartThem}
+        openSettingsAt={openSettingsAt}
+        personasAsked={personasAsked}
+        doctor={doctor}
+        newBrowserAt={newBrowserAt}
+        staleClones={staleClones}
+        savedNotice={savedNotice}
+        setSavedNotice={setSavedNotice}
+        showView={showView}
+        keptOpen={keptOpen}
+        closeKeptOpen={closeKeptOpen}
+        forgetKeptOpen={forgetKeptOpen}
+        dormantPins={dormantPins}
+        forgetDormantPin={forgetDormantPin}
+        offerOpening={offerOpening}
+        paneless={paneless}
+        centredHeld={centredHeld}
+        nameOf={nameOf}
+        showChat={showChat}
+        byHand={byHand}
+        answerByHand={answerByHand}
+        startNotes={startNotes}
+        dismissStartNote={dismissStartNote}
+        askRestart={askRestart}
+        sandboxBlocks={sandboxBlocks}
+        dismissBlock={dismissBlock}
+        chatRestarted={chatRestarted}
+        oweRestart={oweRestart}
+        restartsSaid={restartsSaid}
+        answerRestart={answerRestart}
+        showInbox={showInbox}
+        forgottenPins={forgottenPins}
+        undoForget={undoForget}
+        setForgottenPins={setForgottenPins}
+        memoryUndo={memoryEdits.undo}
+        paneUndo={paneDrag.undoLine}
+        wouldNotStart={wouldNotStart}
+        askApprove={askApprove}
+        retryChat={retryChat}
+        askForget={askForget}
+        setWouldNotStart={setWouldNotStart}
+        awayNow={awayNow}
+        showFinished={showFinished}
+        showUpdates={showUpdates}
+        showChangesOf={showChangesOf}
+        setSentDrafts={setSentDrafts}
+        settleUpdates={settleUpdates}
+        alerts={alerts}
+      />
+    ),
+    [
+      plane,
+      trouble,
+      dropTrouble,
+      front,
+      olderSandbox,
+      restartThem,
+      openSettingsAt,
+      personasAsked,
+      doctor,
+      newBrowserAt,
+      staleClones,
+      savedNotice,
+      showView,
+      keptOpen,
+      closeKeptOpen,
+      forgetKeptOpen,
+      dormantPins,
+      forgetDormantPin,
+      offerOpening,
+      paneless,
+      centredHeld,
+      nameOf,
+      showChat,
+      byHand,
+      answerByHand,
+      startNotes,
+      dismissStartNote,
+      askRestart,
+      sandboxBlocks,
+      dismissBlock,
+      chatRestarted,
+      oweRestart,
+      restartsSaid,
+      answerRestart,
+      showInbox,
+      forgottenPins,
+      undoForget,
+      memoryEdits.undo,
+      paneDrag.undoLine,
+      wouldNotStart,
+      askApprove,
+      retryChat,
+      askForget,
+      awayNow,
+      showFinished,
+      showUpdates,
+      showChangesOf,
+      settleUpdates,
+      alerts,
+    ],
+  );
+  /**
+   * **What teammates changed in the project** (#5646, ADR 0119), listed under Updates' Project
+   * (`FromTheProject`). Drawn once the first-open baseline is answered: at a fresh open the core
+   * writes their seen records first, so a teammate's past change is never told as new (#5648).
+   */
+  const fromTheProject = useMemo(
+    () =>
+      firstOpen.ready ? (
+        <FromTheProject plane={plane} openSettingsAt={openSettingsAt} />
+      ) : undefined,
+    [firstOpen.ready, openSettingsAt, plane],
+  );
+  /** **Quiet, at the top of Asks** (#6017): "Quiet now", and what the Quiet that ended held. */
+  const quietTop = useMemo(
+    () => (
+      <AsksQuiet
+        plane={plane}
+        asks={waiting}
+        updates={keptUpdates}
+        isNew={seenRows.isNew}
+        onGoToAsk={goToAsking}
+        onShowUpdates={showUpdates}
+      />
+    ),
+    [goToAsking, keptUpdates, plane, seenRows.isNew, showUpdates, waiting],
+  );
+  /** What may yet list a Notice in the Inbox, each with its own mark there (#5325). */
+  const readingStale = staleClones.reading;
+  const readingAlerts = alerts?.reading.at === "reading";
+  const inboxReading = useMemo(
+    () => [
+      ...(readingStale ? ["Checking repos for a stale branch or address…"] : []),
+      ...(readingAlerts ? ["Reading the alerts…"] : []),
+    ],
+    [readingAlerts, readingStale],
+  );
+
   // A project the operator has not been in lately keeps every piece of state above and draws
   // none of it. One they were in lately stays drawn, off the window: see this module's own
   // docstring.
   if (!inFront && !(drawn && kept)) return null;
-
-  /**
-   * **The project's standing lines, in its Inbox** (#1695, I-4): what stood under the tab strip
-   * (NO-1 to NO-6, V91a–d) is listed in the Inbox's Notices, the most important first, each with
-   * its ways out. Every one is a `Notice`, and `Notice.guard.test.ts` fails on one drawn any
-   * other way. A refused action's line has Dismiss, and goes by itself when that action next
-   * succeeds (NO-4).
-   */
-  /** What may yet list a Notice in the Inbox, each with its own mark there (#5325). */
-  const inboxReading = [
-    ...(staleClones.reading ? ["Checking repos for a stale branch or address…"] : []),
-    ...(alerts?.reading.at === "reading" ? ["Reading the alerts…"] : []),
-  ];
-  /**
-   * **What teammates changed in the project** (#5646, ADR 0119): its hosts and browser sites,
-   * its Internet access presets and its dispatch grants. Listed under Updates' Project, never
-   * among the Notices and never counted: each is told once, and asks the person nothing that
-   * blocks a chat of theirs. purlis has no Notice of the purlis version a project expects yet.
-   */
-  // Drawn once the first-open baseline is answered: at a fresh open the core writes their seen
-  // records first, so a teammate's past change is never told as new (#5648).
-  const fromTheProject = firstOpen.ready ? (
-    <>
-      {/* **The project's own hosts changed** (#1341): told once to each teammate. With them,
-          the project's browser sites (#2443), each told before it reaches their browsers. */}
-      <ProjectHostsNotice
-        plane={plane}
-        onReview={() => openSettingsAt({ group: "project.sandbox" })}
-      />
-      {/* **The project's Internet access presets changed** (#1385): told once to each
-          teammate, so a preset that widens never widens unseen. */}
-      <ProjectPresetsNotice
-        plane={plane}
-        onReview={() => openSettingsAt({ group: "project.sandbox" })}
-      />
-      {/* **A teammate's dispatch grant arrived** (#1506): said here, at the window's level,
-          when the project's settings gain one this person has not answered. */}
-      <ProjectDispatchNotice
-        plane={plane}
-        onReview={() => openSettingsAt({ group: "project.dispatch" })}
-      />
-    </>
-  ) : undefined;
-  const standing = (
-    <>
-      {trouble && (
-        <Notice
-          cause={`window-trouble:${trouble.from}`}
-          tone="trouble"
-          onDismiss={() => setTrouble(undefined)}
-        >
-          {trouble.said}
-        </Notice>
-      )}
-
-      {/* What happened to the chat in front when it was put back. Only a chat that came from
-          the record has either, so a chat the operator just opened says nothing. */}
-      {/* Both notes name the chat by what its tab says — `frontTab.name`, the one field the
-          strip prints — and not by its recorded number, which the operator never reads
-          ("5 came back" beside a tab that says "steward 5"). */}
-      {frontTab && frontChat?.resumed && !dismissed.has(resumedNote(frontChat)) && (
-        <Notice cause={resumedNote(frontChat)} onDismiss={() => dismiss(resumedNote(frontChat))}>
-          {/* No conversation id (#1646): it means nothing to the person, and the session
-                record and Activity keep it. The cause still names it (D-NO2-9). */}
-          <strong>{frontTab.name}</strong> was resumed where it left off
-        </Notice>
-      )}
-      {/* A chat reattached in the session host whose state the host could not hand over
-          (#2006): what the window shows of it is right again from its next report. Why is in
-          the log, not here. */}
-      {frontTab && frontChat?.untaken && !dismissed.has(`chat-untaken:${frontChat.session}`) && (
-        <Notice
-          cause={`chat-untaken:${frontChat.session}`}
-          onDismiss={() => dismiss(`chat-untaken:${frontChat.session}`)}
-        >
-          <strong>{frontTab.name}</strong> is back, but purlis could not bring back what it was
-          doing while the window was closed. Its state here is right again from its next report.
-        </Notice>
-      )}
-      {/* What a Resume from a session record had to guess because the record could not say
-          it — its profile, its directory (SI-8e) — said beside what happened, never instead. */}
-      {frontTab && frontChat?.guessed && !dismissed.has(`chat-guessed:${frontChat.session}`) && (
-        <Notice
-          cause={`chat-guessed:${frontChat.session}`}
-          onDismiss={() => dismiss(`chat-guessed:${frontChat.session}`)}
-        >
-          <strong>{frontTab.name}</strong>: {frontChat.guessed}.
-        </Notice>
-      )}
-      {/* Only for a harness. Every chat is a shell until the harness picker lands, and a
-          shell has no conversation to bring back — saying so on every relaunch, forever,
-          is noise about the normal case. */}
-      {frontTab &&
-        frontChat?.fresh &&
-        frontChat.harness &&
-        !dismissed.has(`chat-fresh:${frontChat.session}`) && (
-          <Notice
-            cause={`chat-fresh:${frontChat.session}`}
-            onDismiss={() => dismiss(`chat-fresh:${frontChat.session}`)}
-          >
-            <strong>{frontTab.name}</strong> came back as a new chat: {frontChat.fresh}
-          </Notice>
-        )}
-
-      {/* **A smart close that ended on its record** (SI-8f): its tab has gone, so this is where
-          the window says so — quietly, as news and not as a question, with the record one
-          press away in its own view tab (SI-8d). */}
-      {/* **The sandbox's one-time offer** to a project made before it (ADR 0067 §1, V21 1):
-          a notice like the one below, answered once, never a dialog. */}
-      <SandboxOffer plane={plane} />
-      {/* **A sandbox setting changed under running chats** (#1428): how many keep the old
-          sandbox, and the restart that gives them the new one. */}
-      <SandboxChangedNotice
-        older={olderSandbox}
-        dismissed={dismissed}
-        dismiss={dismiss}
-        settle={settleNotices}
-        onRestart={restartThem}
-      />
-      {/* **The runner this project's chats run on answered with another key** (#2752): said
-          once for the project, where its pool is removed. */}
-      <RunnerKeyChangedNotice
-        plane={plane}
-        onOpenPools={() => openSettingsAt({ group: "you.machine.pools" })}
-      />
-      {/* **The runner this project's chats run on was removed outside purlis** (#4149): said
-          once for the project, with Start again on this pool. */}
-      <RunnerGoneNotice
-        plane={plane}
-        onOpenPools={() => openSettingsAt({ group: "you.machine.pools" })}
-      />
-      {/* **A runner's link that stays down past a blip** (#7134): said once for each pool, with
-          why, Try now and Check pool, while its chats' panes say Reconnecting…. */}
-      <RunnerLinkDownNotice
-        plane={plane}
-        onCheckPool={(pool) => {
-          openSettingsAt({ group: "you.machine.pools" });
-          void checkPool(pool);
-        }}
-      />
-      {/* **A task's runner kept, since its work is not all here** (#4569): never silent, with
-          Fetch again and Discard. */}
-      <FreshRunnerKeptNotice plane={plane} />
-      {/* **The project expects something this machine has not allowed** (ADR 0093): asked
-          once, up front, where the declaration is read, never first by a tool that failed. */}
-      <ProjectExpectsNotice
-        plane={plane}
-        onReview={() => openSettingsAt({ group: "project.sandbox" })}
-      />
-      {/* **The project turned the sandbox off** (#2071, SO-8): reaches each person only on
-          their one Accept. */}
-      <TeamSandboxOffNotice plane={plane} />
-      {/* **A loosening of the project's `[policy]`** (Q308a): reaches each person only on their
-          one Accept; a value it could not read is said beside it, enforced meanwhile. */}
-      <ProjectPolicyNotice plane={plane} />
-      {/* **What the project needs from you before its chats can work** (ADR 0130 §4): each open
-          prerequisite raised as an alert of the dialog family, one at a time. */}
-      <PrerequisiteDialog
-        plane={plane}
-        onOpenPolicy={() => openSettingsAt({ group: "project.policy" })}
-      />
-      {/* **Blocks are off by default** (Q308a): the upgrade to `watch`, said once on this
-          machine, in a project that names no policy. */}
-      <PolicyWatchAnnounced plane={plane} />
-      {/* **A persona's hosts wait for you** (#1362): asked on each machine, never told. A
-          Blocking ask too (ADR 0121, amended 2026-11-12), and drawn from that ask. */}
-      <PersonaHostsNotice plane={plane} asked={personasAsked} />
-      {/* The doctor's findings that stand as Notices, each with its fix (#1250). */}
-      <DoctorNotices
-        doctor={doctor}
-        dismissed={dismissed}
-        dismiss={dismiss}
-        settle={settleNotices}
-      />
-      {/* **Where this project's browsers were at the last quit** (#2022): offered once. */}
-      <BrowsersAtQuitNotice plane={plane} onOpen={newBrowserAt} />
-      {/* **A workspace's repo left off its default branch, or on a moved remote** (#1985): one
-          Notice per repo, with the Fix that loses no work. */}
-      <StaleCloneNotices clones={staleClones} />
-      {/* **A clone made outside purlis**: one Notice per workspace clone purlis did not clone
-          and the person has not trusted, naming its remote, with Trust this clone. */}
-      <CloneVouchNotices
-        plane={plane}
-        dismissed={dismissed}
-        dismiss={dismiss}
-        settle={settleNotices}
-      />
-      {/* **Old forge token lines the sign-in replaces** (ADR 0128): said once for the project's
-          lines, with Open sign-in; nothing in its file or a vault is changed from here. */}
-      <ForgeReplacedNotice
-        plane={plane}
-        dismissed={dismissed}
-        dismiss={dismiss}
-        settle={settleNotices}
-        onSignIn={() => openSettingsAt({ group: "you.accounts" })}
-      />
-      {savedNotice && (
-        <Notice
-          cause="session-saved"
-          link={
-            savedNotice.record
-              ? {
-                  label: "Open record",
-                  onPress: () => {
-                    const record = savedNotice.record;
-                    setSavedNotice(undefined);
-                    if (record) showView(sessionView(record.path), sessionTitle(record.title));
-                  },
-                }
-              : undefined
-          }
-          onDismiss={() => setSavedNotice(undefined)}
-        >
-          Session saved{savedNotice.record ? ` — ${savedNotice.record.title}` : "."}
-        </Notice>
-      )}
-      {/* **A Smart close that saved its record with no pass** (#1361): the chat ran it, and
-          purlis did not see /purlis-smart-close typed in its pane, so it was not ended. Never a
-          silent miss: one press ends it, as End… would (#4756: a close ends nothing, so the press
-          says End). Only while its tab is there. */}
-      {keptOpen.map(({ session, name }) => (
-        <Notice
-          key={session}
-          cause={`smart-close-kept-open:${session}`}
-          fixes={[{ label: "End chat", onPress: () => closeKeptOpen(session) }]}
-          onDismiss={() => forgetKeptOpen(session)}
-        >
-          {name} saved its session record. purlis did not see <code>/purlis-smart-close</code> typed
-          in it, so it was not ended.
-        </Notice>
-      ))}
-
-      {/* **A pin whose workspace is gone is kept dormant** (V91c as amended): drawn in the
-          title bar as a dormant chip that offers no way in, since that would be offering a
-          workspace the project does not have (ADR 0034's hazard, one scope down), and never
-          written away. This line hangs from that chip too (#3651); both read one dismissal. It
-          is a live pin again when the workspace comes back. Forget is the operator's, with an
-          Undo for this run, which stays here in the Notices centre: its chip is gone. */}
-      {dormantPins
-        .filter((name) => !dismissed.has(dormantCause(name)))
-        .map((name) => (
-          <Notice
-            key={name}
-            cause={dormantCause(name)}
-            fixes={[{ label: "Forget", onPress: () => void forgetDormantPin(name) }]}
-            onDismiss={() => dismiss(dormantCause(name))}
-          >
-            {dormantSays(name)}
-          </Notice>
-        ))}
-      {/* **Every offer an extension made of its view** (#4769): one quiet note each, here in the
-          Notices centre, and on the band of the chat it is about while that chat is on screen. */}
-      <OfferOpeningContext.Provider value={offerOpening}>
-        <OfferNotices />
-      </OfferOpeningContext.Provider>
-      {/* **What a chat in no pane has to say** (#4759, spec #4750): its notes, here in the
-          Notices centre, each saying whose it is with Go to it, and a mark on its row while
-          any stands. Its asks are the Inbox's own, from the registry, so none is drawn here. */}
-      {paneless.map((session) => (
-        <CentredFor key={session} session={session} onHeld={centredHeld}>
-          <NoticeOf.Provider value={{ whose: nameOf(session), onGo: () => showChat(session) }}>
-            <ChatNotices
-              plane={plane}
-              session={session}
-              byHand={byHand[session]}
-              onByHand={(open) => answerByHand(session, open)}
-              startNotes={startNotes[session]}
-              onDismissStartNote={() => dismissStartNote(session)}
-              onRestart={() => askRestart(session)}
-              blocks={sandboxBlocks[session]}
-              onDismissBlock={(block) => dismissBlock(session, block)}
-              onRestarted={(chat) => chatRestarted(session, chat)}
-              onAllowed={() => oweRestart(session)}
-              restartSaid={restartsSaid[session]}
-              onRestartAnswer={(act) => answerRestart(session, act)}
-              asks={NO_ASKS_HERE}
-              waiting={NO_ASKS_HERE}
-              onShowInbox={showInbox}
-            />
-          </NoticeOf.Provider>
-        </CentredFor>
-      ))}
-      {forgottenPins.map(({ name, after }) => (
-        <Notice
-          key={name}
-          cause={`pin-forgotten:${name}`}
-          fixes={[{ label: "Undo", onPress: () => void undoForget(name, after) }]}
-          onDismiss={() => setForgottenPins((was) => was.filter((one) => one.name !== name))}
-        >
-          Forgot the pin to {name}.
-        </Notice>
-      ))}
-
-      {/* A memory's Delete, which can be undone for a few seconds (SI-9b, ADR 0065 Q8). */}
-      {memoryEdits.undo}
-      {/* A pane dropped, which Undo or ⌘Z puts back (#4763). */}
-      {paneDrag.undoLine}
-
-      {/* By the chat's id, never its name: two waiting chats can share a name (a split's chat
-            takes its tab's), and each Notice acts on its own chat alone. */}
-      {wouldNotStart.map(({ id, name, why, approval }) => (
-        <Notice
-          key={id}
-          cause={`chat-did-not-start:${id}`}
-          tone="trouble"
-          fixes={[
-            // Never a one-press Approve here (D-1246-5): the press opens the question that
-            // shows what would run, and the approval is that question's answer.
-            approval
-              ? { label: REVIEW_AND_APPROVE, onPress: () => askApprove(id, name, approval) }
-              : { label: "Retry now", onPress: () => void retryChat(id) },
-            ...(approval ? [{ label: "Retry now", onPress: () => void retryChat(id) }] : []),
-            {
-              label: FORGET_THIS_CHAT,
-              onPress: () => askForget(id, name),
-            },
-          ]}
-          onDismiss={() => setWouldNotStart((was) => was.filter((one) => one.id !== id))}
-        >
-          <strong>{name}</strong> did not start ({why}). It is still recorded, and will be tried
-          again at the next launch.
-        </Notice>
-      ))}
-
-      {/* **While you were away** (#1514): what the project's tasks did while the person was
-            away from the window, one line with a link to each part. It answers nothing. */}
-      <AwaySummary
-        away={awayNow}
-        onShowChat={showChat}
-        onShowFinished={showFinished}
-        onShowInbox={showUpdates}
-        onShowChanges={showChangesOf}
-      />
-      {/* What the project's chats drafted with `purlis report`, for the person to read and file
-          (#5694). */}
-      <ReportDraftNotices
-        plane={plane}
-        onGo={(session) => showChat(session)}
-        onSent={(sent) =>
-          setSentDrafts((was) => [...was.filter((one) => one.id !== sent.id), sent])
-        }
-        onUnsent={(id) => {
-          // Undone, or past the day's cap (#5695): it is a draft again, and was never sent.
-          setSentDrafts((was) => was.filter((one) => one.id !== id));
-          settleUpdates([reportSentKey(id)], "dismissed");
-        }}
-      />
-      {alerts !== undefined && (
-        <InboxAlerts
-          plane={plane}
-          reading={alerts.reading}
-          machine={aboutThisMachine}
-          elsewhere={alerts.planes
-            .filter((one) => one !== plane)
-            .map((one) => ({ plane: one, name: alerts.nameOf(one) }))}
-          does={alerts.does}
-        />
-      )}
-    </>
-  );
 
   /** **The chat whose skills the Skills view shows** (#3266, #3693): the one shown in the pane
    *  with the keyboard, never a shell's, which runs no tool with skills. **While a tab that is not
@@ -12464,16 +12280,6 @@ export const PlaneView = memo(function PlaneView({
    *  chat last in front (`chatKept`, until its tab closes): its set is not read again for a new
    *  chat, and its cards are not drawn again. It is described as it is now, wherever it moved. */
   const skillsSession = chatNow ?? (frontTab !== undefined ? chatKept : undefined);
-  /** **The chat Asks' Chat lists** (ADR 0121, amended 2026-11-12, decision 2): the one in the
-   *  pane with the keyboard, never a shell's, and how many open tasks it holds, however deep. */
-  const asksChat =
-    chatNow === undefined
-      ? undefined
-      : {
-          session: chatNow,
-          name: nameOf(chatNow),
-          tasks: tasksBelow.get(chatNow)?.open.length ?? 0,
-        };
   /** Whether the project has one place on the strip, so Workspace would list what Project does:
    *  its workspaces, and the plane root while a chat is filed there. */
   const oneWorkspace =
@@ -12772,24 +12578,11 @@ export const PlaneView = memo(function PlaneView({
                       onLeave={leaveInbox}
                       whyOf={inboxWhy}
                       onAnswered={inboxAnswered}
-                      onIgnore={(session) => {
-                        // The queue's own row, as the palette presses it.
-                        const ignore = queueRow(ignoreId(session), session);
-                        if (ignore?.available) press(ignore);
-                      }}
+                      onIgnore={ignoreFromARow}
                       snoozing={snoozing}
                       cooling={cooling}
                       // **Quiet** (#6017): "Quiet now", and what the Quiet that ended held.
-                      quietTop={
-                        <AsksQuiet
-                          plane={plane}
-                          asks={waiting}
-                          updates={keptUpdates}
-                          isNew={seenRows.isNew}
-                          onGoToAsk={goToAsking}
-                          onShowUpdates={showUpdates}
-                        />
-                      }
+                      quietTop={quietTop}
                       // **The empty Asks' parts** (ADR 0121 decision 23): All chats filtered.
                       onAllChats={openAllChatsFrom}
                       onStop={stopFromARow}
@@ -14026,28 +13819,6 @@ function withoutKey<T>(record: Readonly<Record<number, T>>, key: number): Record
 /** The core's sentence for a restart held back by a permission prompt, where it sent none. */
 const NOT_YET = "It is waiting on a permission prompt, so it restarts once that is answered.";
 
-/** The notes a relaunch or a Resume says about a chat, by the family of their cause. */
-const CHAT_NOTES = ["chat-resumed", "chat-guessed", "chat-fresh", "chat-untaken"] as const;
-
-/**
- * **The cause of one note about a chat**, or none when the chat has nothing to say of that kind.
- *
- * A resumed chat's names the conversation it was resumed by (D-NO2-9), so a dismissal of one
- * conversation's note never hides another's. A new chat's and a guessed one's name the chat
- * alone: the core says why a conversation was lost and what was guessed in words, and exposes no
- * id of the conversation that was lost to name the occurrence by.
- */
-/** A resumed chat's note, for a chat that was resumed. */
-const resumedNote = (chat: OpenChat) => chatNote("chat-resumed", chat) ?? "chat-resumed";
-
-function chatNote(family: (typeof CHAT_NOTES)[number], chat: OpenChat): string | undefined {
-  if (family === "chat-resumed")
-    return chat.resumed ? `chat-resumed:${chat.session}:${chat.resumed}` : undefined;
-  if (family === "chat-guessed") return chat.guessed ? `chat-guessed:${chat.session}` : undefined;
-  if (family === "chat-untaken") return chat.untaken ? `chat-untaken:${chat.session}` : undefined;
-  return chat.fresh ? `chat-fresh:${chat.session}` : undefined;
-}
-
 /**
  * The strip a chat started in `cwd` is filed on until the plane says: the focused workspace's,
  * or the one for chats outside every workspace when it starts in no directory at all. One
@@ -14100,30 +13871,6 @@ function whoOf(persona: string | null, harness: string | null | undefined): stri
 const GO_TO_ARRIVED = "purlis:go-to-arrived";
 const goToArrived = (plane: PlaneId, session: number) =>
   window.dispatchEvent(new CustomEvent(GO_TO_ARRIVED, { detail: { plane, session } }));
-
-/**
- * **Chat `session`'s Notices, said in the Notices centre** (#4759): its pane's Notices drawn
- * there (`NoticeInCentre`), each telling `onHeld` as it comes and goes, by one function per chat,
- * so they are not drawn again for a new one each render.
- */
-function CentredFor({
-  session,
-  onHeld,
-  children,
-}: {
-  session: number;
-  onHeld: (session: number, cause: string, held: boolean) => void;
-  children: ReactNode;
-}) {
-  const told = useCallback(
-    (cause: string, held: boolean) => onHeld(session, cause, held),
-    [onHeld, session],
-  );
-  return <NoticeInCentre.Provider value={told}>{children}</NoticeInCentre.Provider>;
-}
-
-/** No asks: a chat in no pane has its asks in the Inbox's own list (#4759), not drawn twice. */
-const NO_ASKS_HERE: readonly Shown[] = [];
 
 /** Where a chat in no workspace works, in the words its handoff note uses (`plane root`). */
 const ROOT_WORD = "plane root";
@@ -14341,12 +14088,6 @@ function shownName(tabs: Tabs, chat: OpenChat): string {
   const own = ownTabOf(tabs, chat.session);
   return own !== undefined ? tabs.byId[own].name : untabbedName(chat);
 }
-
-/** The waiting chat's Notice's way out that asks first (NO-3), and where a Cancel goes back to. */
-const FORGET_THIS_CHAT = "Forget this chat…";
-/** The waiting chat's Notice's way to its profile's approval question (#1246), and where a
- *  Cancel goes back to. */
-const REVIEW_AND_APPROVE = "Review and approve…";
 
 /** A task's Restart chat, asked first where it was pressed (#1489, #1462): the question, and
  *  the answer that restarts it. */

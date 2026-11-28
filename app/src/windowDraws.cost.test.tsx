@@ -96,7 +96,7 @@ const parts = (times: number, ...named: (keyof typeof PARTS)[]): Draws =>
 
 /**
  * **What each part draws now: the baseline** (2026-11-28, on main at #7924; lowered by FS-W2,
- * #7910). Before FS-W2 every part was drawn again for a tab and three times for a settings
+ * #7910, and for the Inbox by FS-W3, #7911). Before FS-W2 every part was drawn again for a tab and three times for a settings
  * change, though neither moves what most of them show; a chat's state moving draws none of them.
  *
  * **The settings change's three**, traced commit by commit (2026-11-28): the `PlaneView` that
@@ -116,6 +116,15 @@ const BASELINE: Record<"tab" | "settings" | "move" | "workspace", Draws> = {
    * and panes (`besideRows`, `PlaneView.tsx`), and only those move for a press on a tab. The
    * view, the Chats list and the Inbox still draw once: the view holds the tabs, and props of
    * the other two still move with them.
+   *
+   * **What still draws each Inbox part for a tab** (traced 2026-11-28, FS-W3, #7911): no longer
+   * what it draws inside it (the standing lines, what teammates changed, Quiet), which are held
+   * while their props stand, but the window's handlers made with the tabs: Go to chat
+   * (`goToAsking`, through `queueRow` and `press`), Escape back to the chat in front
+   * (`leaveInbox`, its `frontSession`), and Updates' rows (`inboxUpdates`, through the same two);
+   * in the Notices, a chat's name and the views it opens (`nameOf`, `showView`). Asks has a reason
+   * of its own besides: its Chat is the chat in front. Those handlers read the tabs, which a tab
+   * moves, and stop moving with them only once the tabs are a store of their own (FS-W5, #7914).
    */
   tab: { ...each(1), ...parts(0, "ChangesView", "Panels", "Explorer") },
   /**
@@ -125,15 +134,23 @@ const BASELINE: Record<"tab" | "settings" | "move" | "workspace", Draws> = {
    * change and handed down as a new list (`contributed`); the explorer, for its file icons'
    * read (`useFileIcons`, `projectTheme.ts`), which answers again for one.
    */
+  /**
+   * **The Inbox draws nothing for it** (FS-W3, #7911): what it draws inside it is held while its
+   * props stand (`PlaneView.tsx`), and a settings change moves none of what its three parts are
+   * handed. Before, each part drew with each of the three commits: the standing lines, what
+   * teammates changed and Quiet were made anew in each draw of the view, and with them the
+   * doctor's and the stale repos' state, the chat Asks lists, and the extensions' views, which
+   * the settings change reads again and which say the same.
+   */
   settings: {
     ...each(3),
-    ...parts(0, "ChangesView"),
+    ...parts(0, "ChangesView", "Inbox"),
     ...parts(1, "Panels", "Explorer"),
   },
   move: each(0),
   /**
-   * **A press on a workspace visited before** (FS-W2, #7910): the view, the Chats list and the
-   * Inbox draw with the view's two commits for it, and the panels and the Changes view once,
+   * **A press on a workspace visited before** (FS-W2, #7910): the view and the Chats list draw
+   * with the view's two commits for it, and the panels and the Changes view once,
    * with the first: what they read moves in the draw that moves their workspace, since the
    * catalogue's rows they read are made in that draw (`besideRows`, `PlaneView.tsx`). Filled in
    * after it, as a store was, those rows drew each side view once more, with the new workspace
@@ -143,13 +160,17 @@ const BASELINE: Record<"tab" | "settings" | "move" | "workspace", Draws> = {
    * so it reads no folder (`tops` in `Explorer.tsx`). Traced 2026-11-28 by the props and hook
    * values each draw moved: the first moves the workspace's props, the last only `reads`.
    *
+   * **Each Inbox part draws once** (FS-W3, #7911), with the draw that moves the workspace in
+   * front: Asks and Updates are narrowed to it (`here`), and every part reads the handlers made
+   * with the tabs (see `tab`). The second commit moves none of what they are handed.
+   *
    * Only a workspace visited before is measured, on purpose: a workspace's first reads are kept
    * for the test run, so a first switch would cost the 10-chat window less than the 50-chat one
    * that ran before it, and the two would disagree for a reason that is not the window's.
    */
   workspace: {
     ...each(2),
-    ...parts(1, "ChangesView", "Panels"),
+    ...parts(1, "ChangesView", "Panels", "Inbox"),
     "explorer Explorer": 3,
     "repos Explorer": 2,
   },

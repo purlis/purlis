@@ -84,6 +84,30 @@ fn an_answer_through_the_unnamed_door_is_told_as_unnamed() {
 }
 
 #[test]
+fn the_sandbox_state_is_told_under_its_own_name_and_class_not_as_unnamed() {
+    // FS-M1b (#7897): the window asks it on every plane change, and a log of 2026-11-28 could
+    // not split its cost from the rest of the unnamed door's.
+    let project = super::costs::a_project();
+    let planes = crate::planes::Planes::telling(Arc::new(|_| {}), crate::Shipped::default(), None);
+    let plane = planes.open(project.path());
+    let app = tauri::test::mock_builder()
+        .manage(planes)
+        .build(tauri_context!(test = true))
+        .expect("the app builds");
+    let (state, _, summary) = answered(|| {
+        tauri::async_runtime::block_on(crate::sandboxing::sandbox_state(
+            tauri::Manager::state(app.handle()),
+            plane,
+        ))
+    });
+    assert!(state.is_ok(), "{:?}", state.err());
+    assert_eq!(
+        summarised(summary),
+        [("sandbox_state".to_owned(), "git".to_owned(), 1)]
+    );
+}
+
+#[test]
 fn a_synchronous_commands_answer_is_told_where_it_runs_and_an_async_ones_only_by_its_door() {
     // `send_input` answers on the window's thread; `plane_sidebar`'s handler only hands its work
     // to the door, whose span tells it, so a span here would count a dispatch as an answer.

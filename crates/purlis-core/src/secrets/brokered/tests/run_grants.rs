@@ -4541,3 +4541,221 @@ fn helix_the_editor_with_a_shell_of_8031_is_offered_no_run_grant() {
         refused_as_running_others(name);
     }
 }
+
+/// The editors #8037 names beside `vim`, `emacs` and Helix, each of which runs a shell command,
+/// a task or a plugin's code it is handed, or starts an editor that does: Kakoune's `kak`,
+/// `micro`, `vis`, `mg`, `jed`, `joe`, `lite-xl` and `pulsar`, the front-ends `neovide` and
+/// `mvim`, and the editors with an integrated terminal and tasks, `code`, `codium`, `subl`, `zed`
+/// and `lapce`.
+#[test]
+fn the_editors_with_a_shell_or_tasks_of_8037_are_offered_no_run_grant() {
+    for name in [
+        "kak", "micro", "vis", "mg", "jed", "joe", "lite-xl", "pulsar", "neovide", "mvim", "code",
+        "codium", "subl", "zed", "lapce",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The terminal sharers #8037 names, each of which runs a shell or the command it is handed and
+/// shares its terminal: `upterm`, `sshx`, `tty-share`, `teleconsole` and `wetty`; and the
+/// terminal recorders, each of which runs the shell or the command it records: `ttyrec`,
+/// `termtosvg`, `terminalizer` and `t-rec`.
+#[test]
+fn the_terminal_sharers_and_recorders_of_8037_are_offered_no_run_grant() {
+    for name in [
+        "upterm",
+        "sshx",
+        "tty-share",
+        "teleconsole",
+        "wetty",
+        "ttyrec",
+        "termtosvg",
+        "terminalizer",
+        "t-rec",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The guest's converter #8037 names: libguestfs's `virt-v2v`, whose `--run` runs a script in
+/// the guest it converts.
+#[test]
+fn the_guests_converter_of_8037_is_offered_no_run_grant() {
+    refused_as_running_others("virt-v2v");
+}
+
+/// The interpreters and shells #8037 names, each of which runs the code or the script it is
+/// handed: Gambit's compiler `gsc`, whose `-e` runs code as `gsi`'s does, Hissp's `hissp` and
+/// `lissp`, and the shells `ion` and `oil`.
+#[test]
+fn the_interpreters_and_shells_of_8037_are_offered_no_run_grant() {
+    for name in ["gsc", "hissp", "lissp", "ion", "oil"] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The editors #8047 names that run a shell command, a form they are handed or a script of their
+/// own language, or start an editor that does: `emacsclient`, whose `--eval` runs Lisp in the Emacs
+/// it reaches, `nvi`, `elvis`, `zile`, `qemacs`, `ne`, `dte`, JOE's other names `jmacs`, `jstar`,
+/// `jpico` and `rjoe` (JOE's restricted mode, refused on the conservative side), `kakoune` and
+/// `xjed`, the other names of `kak` and `jed`, `jove`, `mle`, `uemacs`, `xemacs`, Plan 9's `acme`
+/// and `sam`, `textadept`, `lite` and `pragtical`, which run plugins in Lua, and the Neovim
+/// front-ends `vimr` and `goneovim`.
+#[test]
+fn the_editors_with_a_shell_or_an_eval_of_8047_are_offered_no_run_grant() {
+    for name in [
+        "emacsclient",
+        "nvi",
+        "elvis",
+        "zile",
+        "qemacs",
+        "ne",
+        "dte",
+        "jmacs",
+        "jstar",
+        "jpico",
+        "rjoe",
+        "kakoune",
+        "xjed",
+        "jove",
+        "mle",
+        "uemacs",
+        "xemacs",
+        "acme",
+        "sam",
+        "textadept",
+        "lite",
+        "pragtical",
+        "vimr",
+        "goneovim",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The editors #8047 names that have an integrated terminal, tasks or build systems, or
+/// extensions that run as they open a folder, and the package managers that run a package's
+/// install scripts: `kate`, `geany`, `ecode`, the VS Code forks `cursor`, `windsurf`, `positron`,
+/// `void`, `trae` and `kiro` and the server `openvscode-server`, JetBrains' `idea` and `fleet`,
+/// Panic's `nova`, `bbedit`, TextMate's `mate`, Zed's CLI by Arch's name `zeditor`, Sublime
+/// Text's `sublime_text` and `sublime`, `atom` and its `apm`, and Pulsar's `ppm`.
+#[test]
+fn the_editors_with_a_terminal_tasks_or_extensions_of_8047_are_offered_no_run_grant() {
+    for name in [
+        "kate",
+        "geany",
+        "ecode",
+        "cursor",
+        "windsurf",
+        "positron",
+        "void",
+        "trae",
+        "kiro",
+        "openvscode-server",
+        "idea",
+        "fleet",
+        "nova",
+        "bbedit",
+        "mate",
+        "zeditor",
+        "sublime_text",
+        "sublime",
+        "atom",
+        "apm",
+        "ppm",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The file managers #8047 names, each of which runs a shell command, a plugin or a command file it
+/// is handed: Midnight Commander's `mc` and its editor `mcedit`, `ranger`, whose `--confdir` names
+/// the folder whose `commands.py` it imports before it looks for a terminal, `nnn`, `lf`, `yazi`
+/// and `vifm`; and yazi's own command line `ya`, whose `emit` and `exec` hand a running yazi an
+/// action to run, its `shell` among them.
+#[test]
+fn the_file_managers_of_8047_are_offered_no_run_grant() {
+    for name in ["mc", "mcedit", "ranger", "nnn", "lf", "yazi", "vifm", "ya"] {
+        refused_as_running_others(name);
+    }
+}
+
+/// ranger's opener `rifle`, beyond #8047's list: its `-w` runs the program it names, and its
+/// `-c` names the file of commands it runs on the files it is handed.
+#[test]
+fn rangers_opener_rifle_is_offered_no_run_grant() {
+    refused_as_running_others("rifle");
+}
+
+/// The shells #8047 names, each of which runs the script or the command it is handed: Oils'
+/// current names `ysh` and `oils-for-unix`, `hilbish`, `ngs`, `loksh`, `posh` and `scsh`.
+#[test]
+fn the_shells_of_8047_are_offered_no_run_grant() {
+    for name in [
+        "ysh",
+        "oils-for-unix",
+        "hilbish",
+        "ngs",
+        "loksh",
+        "posh",
+        "scsh",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The interpreters #8047's comment names, each of which runs the code or the script it is
+/// handed: `ipython` and `ipython3`, `jupyter`, which also runs the `jupyter-<command>` it finds
+/// on the search path, `bpython`, `ptpython` and `ptipython`, Ruby's `pry`, `octave`, `sage`,
+/// `maxima`, SWI-Prolog's `swipl`, `gforth`, `pike`, the Rexx interpreter `regina`, and Hy's
+/// compilers `hyc` and `hy2py`, whose macros run as they compile.
+#[test]
+fn the_interpreters_of_8047_are_offered_no_run_grant() {
+    for name in [
+        "ipython",
+        "ipython3",
+        "jupyter",
+        "bpython",
+        "ptpython",
+        "ptipython",
+        "pry",
+        "octave",
+        "sage",
+        "maxima",
+        "swipl",
+        "gforth",
+        "pike",
+        "regina",
+        "hyc",
+        "hy2py",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The terminal sharers and recorders #8047's comment names, each of which runs a shell or the
+/// command it is handed and shares or records its terminal: `shellinaboxd`, `xpra`, `svg-term`,
+/// `byzanz-record` and `ttystudio`.
+#[test]
+fn the_terminal_sharers_and_recorders_of_8047_are_offered_no_run_grant() {
+    for name in [
+        "shellinaboxd",
+        "xpra",
+        "svg-term",
+        "byzanz-record",
+        "ttystudio",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// libguestfs's guest tools #8047 names: `virt-v2v-in-place`, whose `--run` runs a script in the
+/// guest it converts, as `virt-v2v`'s does, and `virt-dib`, which runs the scripts of the
+/// diskimage-builder elements it is handed.
+#[test]
+fn the_guest_tools_of_8047_are_offered_no_run_grant() {
+    for name in ["virt-v2v-in-place", "virt-dib"] {
+        refused_as_running_others(name);
+    }
+}
