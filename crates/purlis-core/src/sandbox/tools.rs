@@ -3470,6 +3470,12 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     "svg-term",
     "byzanz-record",
     "ttystudio",
+    // libguestfs's guest tools #8047 names, refused whole, as `virt-customize` and `virt-v2v`
+    // are: `virt-v2v-in-place`'s `--run` runs a script in the guest it converts, as `virt-v2v`'s
+    // does, and no form of it reaches that row (its forms are `virt` and `place`); and `virt-dib`
+    // runs the scripts of the diskimage-builder elements it is handed.
+    "virt-v2v-in-place",
+    "virt-dib",
     // Kept offered, Allow once on the exact command alone (#5799, D-5619-7): `ssh`, `scp`,
     // `sftp`, `rsync`, `kubectl`, `psql`, `zip` and `wget` are the usual reason a chat is handed a
     // key at all. Only their forms that name a command, or a file that can, are refused

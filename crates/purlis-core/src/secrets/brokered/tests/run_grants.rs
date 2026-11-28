@@ -4727,3 +4727,13 @@ fn the_terminal_sharers_and_recorders_of_8047_are_offered_no_run_grant() {
         refused_as_running_others(name);
     }
 }
+
+/// libguestfs's guest tools #8047 names: `virt-v2v-in-place`, whose `--run` runs a script in the
+/// guest it converts, as `virt-v2v`'s does, and `virt-dib`, which runs the scripts of the
+/// diskimage-builder elements it is handed.
+#[test]
+fn the_guest_tools_of_8047_are_offered_no_run_grant() {
+    for name in ["virt-v2v-in-place", "virt-dib"] {
+        refused_as_running_others(name);
+    }
+}
