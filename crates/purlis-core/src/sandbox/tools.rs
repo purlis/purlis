@@ -3434,6 +3434,32 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     "loksh",
     "posh",
     "scsh",
+    // The interpreters #8047's comment names, refused on this list and not on REFUSED_NAMES, as
+    // #8037's are: each runs the code or the script it is handed. `ipython` and `ipython3`, which
+    // the `ipython` row reaches as its version and keeps a row of its own (a unit test pins it);
+    // `jupyter`, which runs a kernel's code and the `jupyter-<command>` it finds on the search
+    // path, and whose row reaches every `jupyter-<command>` by its first part; `bpython`,
+    // `ptpython` and `ptipython`; Ruby's `pry`; `octave` and `sage`, whose `-c` and `--eval` run
+    // code; `maxima`; SWI-Prolog's `swipl`; `gforth`; `pike`; `regina`, a Rexx interpreter; and
+    // Hy's compilers `hyc` and `hy2py`, whose macros run as they compile (#8038 refuses `hy`).
+    // `pike`, `sage` and `pry` are common words or short rows; what each costs is in ADR 0112's
+    // amendment for #8047.
+    "ipython",
+    "ipython3",
+    "jupyter",
+    "bpython",
+    "ptpython",
+    "ptipython",
+    "pry",
+    "octave",
+    "sage",
+    "maxima",
+    "swipl",
+    "gforth",
+    "pike",
+    "regina",
+    "hyc",
+    "hy2py",
     // Kept offered, Allow once on the exact command alone (#5799, D-5619-7): `ssh`, `scp`,
     // `sftp`, `rsync`, `kubectl`, `psql`, `zip` and `wget` are the usual reason a chat is handed a
     // key at all. Only their forms that name a command, or a file that can, are refused

@@ -4696,3 +4696,18 @@ fn the_shells_of_8047_are_offered_no_run_grant() {
         refused_as_running_others(name);
     }
 }
+
+/// The interpreters #8047's comment names, each of which runs the code or the script it is
+/// handed: `ipython` and `ipython3`, `jupyter`, which also runs the `jupyter-<command>` it finds
+/// on the search path, `bpython`, `ptpython` and `ptipython`, Ruby's `pry`, `octave`, `sage`,
+/// `maxima`, SWI-Prolog's `swipl`, `gforth`, `pike`, the Rexx interpreter `regina`, and Hy's
+/// compilers `hyc` and `hy2py`, whose macros run as they compile.
+#[test]
+fn the_interpreters_of_8047_are_offered_no_run_grant() {
+    for name in [
+        "ipython", "ipython3", "jupyter", "bpython", "ptpython", "ptipython", "pry", "octave",
+        "sage", "maxima", "swipl", "gforth", "pike", "regina", "hyc", "hy2py",
+    ] {
+        refused_as_running_others(name);
+    }
+}
