@@ -3421,6 +3421,19 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     "yazi",
     "vifm",
     "ya",
+    // The shells #8047 names, refused on this list and not on REFUSED_NAMES, as #8037's `ion` and
+    // `oil` are: each runs the script or the command it is handed. Oils' current names `ysh` and
+    // `oils-for-unix` (its `osh` is on REFUSED_NAMES), `hilbish`, which runs Lua, `ngs`, `loksh`,
+    // OpenBSD's ksh, `posh`, Debian's Policy-compliant Ordinary SHell, and `scsh`, the Scheme
+    // shell. `ngs` and `posh` are short rows; what each costs is in ADR 0112's amendment for
+    // #8047.
+    "ysh",
+    "oils-for-unix",
+    "hilbish",
+    "ngs",
+    "loksh",
+    "posh",
+    "scsh",
     // Kept offered, Allow once on the exact command alone (#5799, D-5619-7): `ssh`, `scp`,
     // `sftp`, `rsync`, `kubectl`, `psql`, `zip` and `wget` are the usual reason a chat is handed a
     // key at all. Only their forms that name a command, or a file that can, are refused

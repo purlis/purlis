@@ -4679,3 +4679,20 @@ fn the_file_managers_of_8047_are_offered_no_run_grant() {
         refused_as_running_others(name);
     }
 }
+
+/// The shells #8047 names, each of which runs the script or the command it is handed: Oils'
+/// current names `ysh` and `oils-for-unix`, `hilbish`, `ngs`, `loksh`, `posh` and `scsh`.
+#[test]
+fn the_shells_of_8047_are_offered_no_run_grant() {
+    for name in [
+        "ysh",
+        "oils-for-unix",
+        "hilbish",
+        "ngs",
+        "loksh",
+        "posh",
+        "scsh",
+    ] {
+        refused_as_running_others(name);
+    }
+}
