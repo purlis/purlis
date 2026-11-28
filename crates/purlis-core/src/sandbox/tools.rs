@@ -3540,6 +3540,22 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     "papermill",
     "voila",
     "marimo",
+    // The query consoles #8055's comment names, refused whole on what each is for, as `sqlite3` is:
+    // each runs a shell command or the code it is handed. `duckdb` runs one by its `.shell` and
+    // `.system`, in the SQL its `-c`, `-f` and `-init` name; Hive's `beeline` runs one by its
+    // `!sh` and `hive` by its `!`; Pig's `pig` runs one by its Grunt shell's `sh`, and the script
+    // it is handed; and Spark's `spark-shell`, `pyspark` and `sparkR` (lowercased here, as every
+    // row is) are Scala, Python and R consoles. And, beyond #8055's comment, Spark's
+    // `spark-submit`, which runs the application it is handed. `hive` and `pig` are common words;
+    // what each costs is in ADR 0112's amendment for #8055.
+    "duckdb",
+    "beeline",
+    "hive",
+    "pig",
+    "spark-shell",
+    "spark-submit",
+    "pyspark",
+    "sparkr",
     // Kept offered, Allow once on the exact command alone (#5799, D-5619-7): `ssh`, `scp`,
     // `sftp`, `rsync`, `kubectl`, `psql`, `zip` and `wget` are the usual reason a chat is handed a
     // key at all. Only their forms that name a command, or a file that can, are refused

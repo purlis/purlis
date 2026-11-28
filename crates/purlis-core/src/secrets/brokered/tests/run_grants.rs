@@ -4825,3 +4825,23 @@ fn the_notebook_runners_of_8055_are_offered_no_run_grant() {
         refused_as_running_others(name);
     }
 }
+
+/// The query consoles #8055's comment names, each of which runs a shell command or the code it is
+/// handed: `duckdb` by its `.shell`, Hive's `beeline` by its `!sh` and `hive` by its `!`, Pig's
+/// `pig` by its `sh`, and Spark's consoles `spark-shell`, `pyspark` and `sparkR`, by the name it
+/// is run by; and Spark's `spark-submit`, which runs the application it is handed.
+#[test]
+fn the_query_consoles_of_8055_are_offered_no_run_grant() {
+    for name in [
+        "duckdb",
+        "beeline",
+        "hive",
+        "pig",
+        "spark-shell",
+        "spark-submit",
+        "pyspark",
+        "sparkR",
+    ] {
+        refused_as_running_others(name);
+    }
+}
