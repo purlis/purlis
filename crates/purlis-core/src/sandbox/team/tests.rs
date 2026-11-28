@@ -448,6 +448,11 @@ fn a_substituted_object_on_an_off_the_upstream_does_hold_calls_it_local() {
         std::fs::read(loose(root.path(), written.out.trim())).unwrap()
     };
     substitute(root.path(), &next, &reworded);
+    // What was verified is kept by the ids it was verified of, which name the bytes it read: a
+    // store changed under the same ids takes nothing back from it (#7901).
+    assert!(upstream(&team_off(root.path())).is_some());
+    // Read again, the substituted bytes are not the ones their id names.
+    kept::forget(root.path());
     let off = team_off(root.path());
     assert!(matches!(off, TeamOff::Asks(Arrival::Local)), "{off:?}");
 }
@@ -576,7 +581,7 @@ fn an_executable_manifest_is_read_as_the_file_it_is() {
     assert!(mode.out.starts_with("100755"), "{mode:?}");
     let path = vec!["charter.toml".to_owned()];
     assert_eq!(
-        written_off(root.path(), tree_of(root.path(), &sha), &path),
+        written_off(&History::of(root.path()), tree_of(root.path(), &sha), &path),
         Some(true)
     );
     fetched(root.path(), &sha);
@@ -615,7 +620,7 @@ fn a_symlinked_manifest_turns_nothing_off_in_the_history() {
     assert!(mode.out.starts_with("120000"), "{mode:?}");
     let path = vec!["charter.toml".to_owned()];
     assert_eq!(
-        written_off(root.path(), tree_of(root.path(), &sha), &path),
+        written_off(&History::of(root.path()), tree_of(root.path(), &sha), &path),
         Some(false)
     );
     fetched(root.path(), &sha);
@@ -634,8 +639,8 @@ fn a_sha_256_repository_s_off_is_called_local() {
     fetched(root.path(), &sha);
     let off = team_off(root.path());
     assert!(matches!(off, TeamOff::Asks(Arrival::Local)), "{off:?}");
-    assert!(!written_ancestor(root.path(), &sha, &sha));
-    assert_eq!(written_arrival(root.path(), &sha), None);
+    assert!(!written_ancestor(&History::of(root.path()), &sha, &sha));
+    assert_eq!(written_arrival(&History::of(root.path()), &sha), None);
 }
 
 /// Q241 (T1-24's review, 2): **setup's row is bounded before the project is there.** A project
@@ -697,4 +702,71 @@ fn the_policy_press_on_a_team_s_off_answers_its_ask_too() {
         .expect("pressed");
     assert!(matches!(team_off(root.path()), TeamOff::Accepted(_)));
     assert_eq!(allowed_levels(root.path()).clamp(None), Off);
+}
+
+/// What `team_off` answers for the project at `root`, and how many programs it started.
+fn team_off_counted(root: &Path) -> (TeamOff, usize) {
+    let (off, tally) = crate::forklock::counting::counted(|| team_off(root));
+    (off, tally.started)
+}
+
+/// #7901 (FS-C1b): **a committed off read again, unchanged, starts no program.** The arrival is
+/// kept by what it was read from (`HEAD`, the manifest's blob there, the upstream purlis
+/// fetched, whether the repository has grafts or is shallow), each read in-process.
+#[test]
+fn a_committed_off_read_again_unchanged_starts_no_program() {
+    let root = project(OFF, "Ada Lovelace");
+    let sha = head(root.path());
+    fetched(root.path(), &sha);
+    let (first, started) = team_off_counted(root.path());
+    assert!(upstream(&first).is_some(), "{first:?}");
+    assert!(started > 0, "the first read reads the history");
+    let (again, started) = team_off_counted(root.path());
+    assert_eq!(again, first);
+    assert_eq!(started, 0, "read again unchanged");
+}
+
+/// #7901: **a fetch that moves the upstream reads the arrival again**: a local off the app's
+/// fetch then finds on the upstream is named by its commit and author.
+#[test]
+fn a_fetch_that_moves_the_upstream_changes_the_answer() {
+    let root = project(OFF, "Ada Lovelace");
+    let sha = head(root.path());
+    assert!(matches!(
+        team_off(root.path()),
+        TeamOff::Asks(Arrival::Local)
+    ));
+    fetched(root.path(), &sha);
+    let off = team_off(root.path());
+    let arrived = upstream(&off).expect("named once fetched");
+    assert_eq!(arrived.commit, sha);
+    assert_eq!(arrived.author, "Ada Lovelace");
+}
+
+/// #7901: **grafts that appear under an unchanged `HEAD` read the arrival again**, and call the
+/// off local.
+#[test]
+fn grafts_that_appear_change_the_answer() {
+    let root = project(OFF, "Ada Lovelace");
+    let sha = head(root.path());
+    fetched(root.path(), &sha);
+    assert!(upstream(&team_off(root.path())).is_some());
+    let info = root.path().join(".git/info");
+    std::fs::create_dir_all(&info).unwrap();
+    std::fs::write(info.join("grafts"), format!("{sha}\n")).unwrap();
+    let off = team_off(root.path());
+    assert!(matches!(off, TeamOff::Asks(Arrival::Local)), "{off:?}");
+}
+
+/// #7901: **a commit that moves `HEAD` reads the arrival again**, the upstream fetched unchanged:
+/// an off turned on and off again locally is this clone's own.
+#[test]
+fn a_commit_that_moves_head_changes_the_answer() {
+    let root = project(OFF, "Ada Lovelace");
+    fetched(root.path(), &head(root.path()));
+    assert!(upstream(&team_off(root.path())).is_some());
+    commit(root.path(), "[sandbox]\nmode = \"on\"\n", "Bob");
+    commit(root.path(), OFF, "Carol");
+    let off = team_off(root.path());
+    assert!(matches!(off, TeamOff::Asks(Arrival::Local)), "{off:?}");
 }
