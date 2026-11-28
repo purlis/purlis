@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795884802167,
+  "lastUpdate": 1795888212163,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -59388,6 +59388,48 @@ window.BENCHMARK_DATA = {
             "value": 101.1649845,
             "unit": "ms",
             "extra": "median of 5 runs: 100.012, 100.901, 101.165, 101.445, 101.691 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b8b7cc0b38e11c20fe211f79ff4200f6057892dc",
+          "message": "FS-C2: finishes indexed per file and per chat (#7902) (#8030)\n\n* FS-C2: finishes indexed per file and per chat (#7902)\n\nRecent keeps each log file's compact per-chat records behind a lock of\nits own: asks of one file share its parse, asks of others never wait,\nthe stat stays under the file's lock, files are let go of when gone,\npast a byte cap or (by chat) when a project closes, and a file outside\nan ask's window is kept (no more retain thrash).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8G3CJ93RHCKBVZ3MQE8X212\nPurlis-Persona: steward\n\n* FS-C2: fmt, and the held parse's type named for clippy (#7902)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8G3CJ93RHCKBVZ3MQE8X212\nPurlis-Persona: steward\n\n* FS-C2 review: no record past an unterminated line, eviction spares parses in flight (#7902)\n\nA last line with no end is in one answer only and never kept; the offset\nstays at the last whole line, checked still there before reading on, so a\ntorn line cut back and written over is never folded. New entries count as\nasked now, and the cap never lets go of one that frees nothing or is being\nread. Stamp from the opened file; slot bytes written under the file's lock;\nlet_go_of_gone re-checks existence; Record::bytes counts capacity.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8GQ12JVKGWY151C6VSV04VQ\nPurlis-Persona: steward\n\n* FS-C2 review 2: pin the last-whole-line check and the eviction try_lock, and the nits (#7902)\n\nTwo tests, each seen red by its mutation: a last whole line cut and\nwritten over by a longer one is read whole again (still_there forced to\nOk(true) fails it), and a kept file being read again is not let go of\nunder the cap (without the try_lock filter it is parsed whole twice).\n\nentry() marks an existing slot as asked now; the cap's doc says the file\njust asked and files being read are kept past it; the struct Read is\nReadTo; the unused lines and path are allowed outside tests.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8H8MFNQJ32GXT8X43FDP46M\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-28T16:55:29Z",
+          "tree_id": "bc84fbf6d4c7e039cf7625d52b3542a2e5e2daeb",
+          "url": "https://github.com/purlis/purlis/commit/b8b7cc0b38e11c20fe211f79ff4200f6057892dc"
+        },
+        "date": 1795888198377,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6944365,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.669, 0.680, 0.694, 0.695, 0.699 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.599262500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.405, 16.555, 16.599, 16.634, 16.686 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.365933,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.071, 101.086, 101.366, 101.654, 102.458 ms"
           }
         ]
       }
