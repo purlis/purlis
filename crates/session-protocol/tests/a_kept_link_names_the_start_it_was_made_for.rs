@@ -174,7 +174,7 @@ async fn a_kept_link_whose_start_ended_before_it_dialled_names_no_start() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_kept_link_names_its_start_until_it_first_comes_up_and_each_dial_holds_its_handshake() {
+async fn a_redial_after_a_kept_link_came_up_names_no_start_and_each_dial_holds_its_handshake() {
     use purlis_session_protocol::steps::{StartId, starting};
     // #7864: a redial an hour later is for no Start, and a sum of the rows with no parent counts
     // each try once.

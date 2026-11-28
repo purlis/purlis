@@ -365,9 +365,11 @@ struct Frame {
     running: Arc<AtomicBool>,
 }
 
-/// The Start a piece of work is for, and whether that Start still runs (#7927): a [`Context`]
+/// The Start a piece of work is for, and whether it still runs for it (#7927): a [`Context`]
 /// carried past its Start, as a kept link's is, names it no more, as one kept past its step names
-/// that step no more.
+/// that step no more. What runs for it is the Start's own [`Starting`], or, for a step begun for
+/// the Start, that step ([`Step::context`]): kept past the one that ran it, it names its Start no
+/// more.
 #[derive(Clone)]
 struct ForStart {
     id: StartId,

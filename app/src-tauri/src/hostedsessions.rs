@@ -409,8 +409,9 @@ pub struct Connection {
     /// The link each project root is held on, by the root (#2178).
     projects: Mutex<HashMap<PathBuf, Arc<HostLink>>>,
     /// The Start each program started over a link of this connection was started for, until a
-    /// view of it is first drawn (#7864): one for every link it opens, so a project held on a
-    /// link made again draws its chats' first views as part of the Starts that made them (#7927).
+    /// view of it is first drawn (#7864): the connection's, not the link's, and one for every link
+    /// it opens, so a project held on a link made again, the one it started over gone or not,
+    /// draws its chats' first views as part of the Starts that made them (#7927).
     starts: Starts,
     /// The links each project root was held on until their runner began to drain (#4248): each
     /// still carries what was started over it, until its runner is kept no more.
@@ -1457,32 +1458,60 @@ struct Shared {
     /// **The Start each program was started for** (#7864), by its id, until a view of it is
     /// first drawn: a pane attaches after the start that made it has returned, so its
     /// `view_first_frame` is told its Start here, and only the first view drawn of it is.
-    /// Shared by every link its [`Connection`] opens (#7927), so a pane that attaches over a link
-    /// made again since its start still names it.
+    /// Its [`Connection`]'s once the connection has opened it (#7927), so a pane that attaches
+    /// over a link made again since its start still names it, and the link the chat started over
+    /// ending lets none of them go.
     starts: Mutex<Starts>,
 }
 
-/// The Start each program was started for, by its id, until a view of it is first drawn
-/// ([`Shared::starts`]).
-type Starts = Arc<Mutex<HashMap<String, purlis_session_protocol::steps::StartId>>>;
+/// **The Start each program was started for, by its id, until a view of it is first drawn**
+/// ([`Shared::starts`], [`Connection::starts`]), held by every link that shares it.
+///
+/// Locks, in this order and never the other: a link's [`Shared::starts`], then the Starts it
+/// holds, then that link's `ends` or `unclaimed_ends`. A program's end is kept under the Starts'
+/// hold, so a start answered meanwhile sees it and keeps no Start for it.
+#[derive(Clone, Default)]
+struct Starts(Arc<Mutex<StartsKept>>);
+
+impl Starts {
+    fn is(&self, other: &Starts) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// What [`Starts`] holds.
+#[derive(Default)]
+struct StartsKept(HashMap<String, purlis_session_protocol::steps::StartId>);
 
 /// The most Starts kept for programs no view has drawn yet: a backstop. Each is let go of as its
-/// program is first drawn, ends, or ends with its host; one nobody was told the end of could
-/// stay, so past this many every Start kept is let go of at once, as unclaimed ends are
-/// ([`MOST_UNCLAIMED_ENDS`]), and a chat started before then and not drawn yet loses only the
-/// `start` of its `view_first_frame` line.
+/// program is first drawn or its end is told; one whose end nobody tells, as a program that went
+/// with its host, stays, so past this many every Start kept is let go of at once, as unclaimed
+/// ends are ([`MOST_UNCLAIMED_ENDS`]), and a chat started before then and not drawn yet loses
+/// only the `start` of its `view_first_frame` line.
 const MOST_STARTS_KEPT: usize = 1024;
+
+impl StartsKept {
+    /// `program` was started for `start`, kept within [`MOST_STARTS_KEPT`].
+    fn keep(&mut self, program: String, start: purlis_session_protocol::steps::StartId) {
+        if self.0.len() >= MOST_STARTS_KEPT {
+            self.0.clear();
+        }
+        self.0.insert(program, start);
+    }
+
+    /// The Start `program` was started for, kept no more.
+    fn take(&mut self, program: &str) -> Option<purlis_session_protocol::steps::StartId> {
+        self.0.remove(program)
+    }
+}
 
 impl Shared {
     /// `then`, with the Starts of the programs on this link ([`Shared::starts`]): under the hold
     /// that a link moving them to its connection's takes too, so none is put where it is no more.
-    fn with_starts<T>(
-        &self,
-        then: impl FnOnce(&mut HashMap<String, purlis_session_protocol::steps::StartId>) -> T,
-    ) -> T {
+    fn with_starts<T>(&self, then: impl FnOnce(&mut StartsKept) -> T) -> T {
         let starts = lock(&self.starts);
-        let mut starts = lock(&starts);
-        then(&mut starts)
+        let mut kept = lock(&starts.0);
+        then(&mut kept)
     }
 }
 
@@ -1909,12 +1938,12 @@ impl HostLink {
     /// over another link of it than the one its program was started over names its Start.
     fn keeps_starts_in(&self, starts: &Starts) {
         let mut own = lock(&self.shared.starts);
-        if Arc::ptr_eq(&own, starts) {
+        if own.is(starts) {
             return;
         }
-        let kept = std::mem::take(&mut *lock(&own));
-        lock(starts).extend(kept);
-        *own = Arc::clone(starts);
+        let kept = std::mem::take(&mut lock(&own.0).0);
+        lock(&starts.0).0.extend(kept);
+        *own = starts.clone();
     }
 
     /// This link, moving no bundle past `most` bytes: what a test makes a large one with.
@@ -2265,10 +2294,7 @@ impl HostLink {
             // One that ended before its answer came is drawn by nothing: kept, it would stay.
             self.shared.with_starts(|starts| {
                 if !lock(&self.shared.unclaimed_ends).contains_key(program) {
-                    if starts.len() >= MOST_STARTS_KEPT {
-                        starts.clear();
-                    }
-                    starts.insert(program.clone(), named);
+                    starts.keep(program.clone(), named);
                 }
             });
         }
@@ -2278,7 +2304,7 @@ impl HostLink {
     /// The Start `program` was started for, taken (#7864): the first view drawn of it names it,
     /// and none after does.
     fn start_of(&self, program: &str) -> Option<purlis_session_protocol::steps::StartId> {
-        self.shared.with_starts(|starts| starts.remove(program))
+        self.shared.with_starts(|starts| starts.take(program))
     }
 
     /// Send `command` and do not wait for its answer: what it refuses is logged.
@@ -3035,14 +3061,9 @@ fn everything_ended_with_the_host(shared: &Shared, link: u64) {
     for relayed in projects {
         relayed.unlinked(link);
     }
-    let ends: Vec<(String, TellEnd)> = lock(&shared.ends).drain().collect();
-    // Their Starts are drawn by nothing now, and the connection's other links keep them no more.
-    shared.with_starts(|starts| {
-        for (program, _) in &ends {
-            starts.remove(program);
-        }
-    });
-    for (_, tell) in ends {
+    // Their Starts stay: a link made again to a host that still runs them draws them (#7927).
+    let ends: Vec<TellEnd> = lock(&shared.ends).drain().map(|(_, tell)| tell).collect();
+    for tell in ends {
         tell(Ending::WithTheHost);
     }
     // Nothing more comes from a host that has gone: each pane is told now, once, and drawn
@@ -3433,20 +3454,27 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                 pathless,
             }) => lines.hear(&shared, project, heard, line, pathless),
             Told::Pushed(Pushed::Ended { program, exit, .. }) => {
-                // Never viewed, its Start is drawn by nothing now.
-                shared.with_starts(|starts| starts.remove(&program));
-                let tell = lock(&shared.ends).remove(&program);
-                match tell {
-                    Some(tell) => tell(Ending::Exited(exit)),
-                    // Nobody waits for it yet: a program a window that comes back is about to
-                    // reattach is told it once it does (#2006). Kept within bounds.
-                    None => {
-                        let mut unclaimed = lock(&shared.unclaimed_ends);
-                        if unclaimed.len() >= MOST_UNCLAIMED_ENDS {
-                            unclaimed.clear();
+                // Never viewed, its Start is drawn by nothing now. Under the Starts' hold
+                // ([`Starts`]), so a start answered as it ends keeps no Start for it.
+                let told = shared.with_starts(|starts| {
+                    starts.take(&program);
+                    let tell = lock(&shared.ends).remove(&program);
+                    match tell {
+                        Some(tell) => Some((tell, exit)),
+                        // Nobody waits for it yet: a program a window that comes back is about
+                        // to reattach is told it once it does (#2006). Kept within bounds.
+                        None => {
+                            let mut unclaimed = lock(&shared.unclaimed_ends);
+                            if unclaimed.len() >= MOST_UNCLAIMED_ENDS {
+                                unclaimed.clear();
+                            }
+                            unclaimed.insert(program, exit);
+                            None
                         }
-                        unclaimed.insert(program, exit);
                     }
+                });
+                if let Some((tell, exit)) = told {
+                    tell(Ending::Exited(exit));
                 }
             }
             Told::Pushed(Pushed::Saving {
