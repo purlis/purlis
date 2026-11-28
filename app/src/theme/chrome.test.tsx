@@ -137,6 +137,9 @@ import { themeInForce } from "./inForce.testkit";
 import { aTabForEachChat } from "../laidOut.testkit";
 import { findRow, findTree } from "../ui/tree/tree.testkit";
 import { RulesIMade } from "../AskRules";
+// PROTOTYPE (#7997, never merged): the Repos view prototype's confirm list.
+import { ConfirmList } from "../ReposView.prototype";
+import { FOLDERS } from "../ReposView.prototype.fixture";
 
 vi.mock("../SessionPane", () => ({
   SessionPane: ({ session }: { session: number }) => (
@@ -741,6 +744,28 @@ const SWITCHING: SwitchProject[] = [
 const SWITCHED: SwitchDoes = { go: nothing, choose: nothing, pin: nothing, create: nothing };
 
 const DIALOGS: Opened[] = [
+  {
+    name: "the Repos view prototype's confirm list (#7997, never merged)",
+    file: "ReposView.prototype.tsx",
+    open: async () => {
+      const [goes, stays] = [FOLDERS[1], FOLDERS[0]];
+      render(
+        <ConfirmList
+          confirm={{
+            title: "Put folders away?",
+            says: "Each folder is removed and its branch is kept.",
+            verb: "Put away",
+            frees: true,
+            goes: [{ row: goes, note: "branch kept" }],
+            stays: [{ row: stays, why: "A chat is working in it" }],
+            then: nothing,
+          }}
+          onClose={nothing}
+        />,
+      );
+      await screen.findByRole("dialog");
+    },
+  },
   {
     name: "About",
     file: "About.tsx",

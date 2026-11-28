@@ -15,16 +15,17 @@ rows. It takes every fix of the Fable critique
 3. Unwired is needs-you only where the plane carries a layer the folder lacks; otherwise it is not
    shown at all.
 
-C's own weak points, answered: in the 260 px Panel the tiles collapse into one strip of chips, so
-four rows show; Working (and Finished, Dormant) fold behind one line ("107 working") past 8 rows;
-the finished and dormant tiles show their bulk action on hover or focus ("Clear 46 · 61 GB",
-"Put away 12 · 18 GB"); the second line is the reason or the state in plain words, never a
-branch; in the sidebar the tiles are a 2×2 grid; the chosen tile is pressed and ticked, and
-Everything is the way back.
+**Round 3** builds the round-2 critique's 17 changes
+(`work/repos-view/reviews/proto-2/7997-critique.md`) and its two rulings: a second line only where
+it says something beyond the first (a reason, a state, an owner that matters); the big tiles in
+the Tall frame only, the chip strip in the Panel and the sidebar. Every bulk act keeps the sweep's
+guards and lists what goes and what stays before anything goes; the first sweep is one path,
+through that list. The repo lines and the filters are pinned; Working splits into a chat working,
+waiting on a pull request and idle; each number is said once; the badge follows the view.
 
 **Open it:** `cd app && npm run storybook`, then
 http://localhost:6006/?path=/story/prototypes-repos-view-7997--the-view.
-The floating bar switches the frame: Panel, Tall, Sidebar. What would reach git or a chat is
+The floating bar switches the frame: Panel and Sidebar (chips), Tall (tiles). What would reach git or a chat is
 written under the frame; the rest happens in memory: choosing (click, ⌘/⇧-click, arrows, Space,
 ⌘A) and the selection bar, the confirm list before Clear and Put away, Restore, the first sweep's
 question, Try again, Merge.

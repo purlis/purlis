@@ -2,15 +2,23 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // PROTOTYPE checks (#7997, never merged): every story renders with every control named, and
-// what round 2 says works does work, in memory: choosing, the confirm list, the Removed log's
-// Restore, the first sweep's question, the failed removal's Try again, and the badge's count.
+// what round 3 says works does work, in memory: the guards every bulk act keeps, the first
+// sweep's one path, choosing and Esc, Restore, Try again, Merge's settle, and the badge.
 import { composeStories } from "@storybook/react-vite";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import * as stories from "./ReposView.prototype.stories";
 import { namelessControls } from "./a11y.testkit";
-import { branchWords, nameOf } from "./ReposView.prototype.model";
+import {
+  branchWords,
+  nameOf,
+  putAwayStays,
+  removeStays,
+  type FolderRow,
+} from "./ReposView.prototype.model";
+import { secondLine } from "./ReposView.prototype";
+import { FOLDERS } from "./ReposView.prototype.fixture";
 
 const all = composeStories(stories);
 afterEach(() => {
@@ -20,6 +28,11 @@ afterEach(() => {
 
 const theList = () => screen.getByRole("grid", { name: "Branch folders" });
 const rowNamed = (name: RegExp | string) => within(theList()).getByRole("row", { name });
+const chips = () => screen.getByRole("group", { name: "Show" });
+const one = (state: FolderRow["state"], more: Partial<FolderRow> = {}): FolderRow => ({
+  ...(FOLDERS.find((r) => r.state === state) as FolderRow),
+  ...more,
+});
 
 describe("Repos view prototype", () => {
   for (const [name, Story] of Object.entries(all))
@@ -29,15 +42,47 @@ describe("Repos view prototype", () => {
       expect(namelessControls(container)).toEqual([]);
     });
 
-  it("names a row by its words with their spaces, and never by a trailing ticket", () => {
+  it("names a row by its words with their spaces, never by a ticket or a cut word", () => {
     expect(nameOf({ title: "Prototype the narrowed file list 7998" } as never)).toBe(
       "Prototype the narrowed file list",
     );
     expect(branchWords("4972-finish-strip-follow-ups-again-t7dxtpke")).toBe(
       "Finish strip follow ups again",
     );
+    expect(branchWords("m61-7988-run-grant-refuse-the-listed-fam-abcd1234")).toBe(
+      "Run grant refuse",
+    );
     render(<all.TheView />);
     expect(theList().textContent).not.toMatch(/recordsmeet|inthe|thelisted/);
+  });
+
+  it("keeps the sweep's guards in Put away and Remove", () => {
+    expect(putAwayStays(one("live"))).toBe("A chat is working in it");
+    expect(putAwayStays(one("idle", { heldBy: "Review" }))).toBe("Held by “Review”");
+    expect(putAwayStays(one("idle", { dirty: 3 }))).toBe("3 uncommitted files");
+    expect(putAwayStays(one("conflict"))).toMatch(/is open$/);
+    expect(putAwayStays(one("dormant", { dirty: 0, heldBy: undefined }))).toBeUndefined();
+    expect(removeStays(one("live"))).toBe("Not finished");
+    expect(removeStays(one("landed", { heldBy: "Review", removeFailed: undefined }))).toBe(
+      "Held by “Review”",
+    );
+    expect(removeStays(one("landed", { restored: true, heldBy: undefined }))).toBe(
+      "Restored by you",
+    );
+    expect(removeStays(one("landed", { restored: true, heldBy: undefined }), true)).toBeUndefined();
+  });
+
+  it("gives a row a second line only where it adds something", () => {
+    expect(secondLine(one("pr-open"), "on")).toBeUndefined();
+    expect(secondLine(one("idle"), "on")).toBeUndefined();
+    expect(secondLine(one("dormant"), "on")).toBeUndefined();
+    expect(secondLine(one("conflict"), "on")).toMatch(/conflicts with main/);
+    expect(secondLine(one("landed", { heldBy: "Review", removeFailed: undefined }), "on")).toBe(
+      "Held by “Review”",
+    );
+    expect(
+      secondLine(one("landed", { heldBy: undefined, removeFailed: undefined }), "off"),
+    ).toBeUndefined();
   });
 
   it("lists Needs you first, each row with its action and its reason in words", () => {
@@ -48,23 +93,22 @@ describe("Repos view prototype", () => {
     expect(needs.textContent).toMatch(/conflicts with main\. Resolve it/);
   });
 
-  it("folds Working behind one line past 8 rows, and no second line is a branch", () => {
+  it("folds Working behind its name past 8 rows, and no second line is a branch", () => {
     render(<all.TheView />);
-    expect(rowNamed(/^\d+ working$/)).toBeTruthy();
+    expect(rowNamed(/^Working/)).toBeTruthy();
     for (const below of theList().querySelectorAll('[data-part="below"]'))
       expect(below.textContent).not.toMatch(/-[a-z0-9]{8}\b/);
   });
 
-  it("filters the list by a tile, marks it chosen, and Everything goes back", async () => {
+  it("filters the list by a chip, marks it chosen, and Everything goes back", async () => {
     const user = userEvent.setup();
     render(<all.TheView />);
-    const tiles = screen.getByRole("group", { name: "Show" });
-    const needTile = within(tiles).getByRole("button", { name: /need you/ });
-    await user.click(needTile);
-    expect(needTile.getAttribute("aria-pressed")).toBe("true");
-    expect(screen.queryByRole("row", { name: /working$/ })).toBeNull();
-    await user.click(within(tiles).getByRole("button", { name: /^Everything/ }));
-    expect(rowNamed(/^\d+ working$/)).toBeTruthy();
+    const need = within(chips()).getByRole("button", { name: /Need you/ });
+    await user.click(need);
+    expect(need.getAttribute("aria-pressed")).toBe("true");
+    expect(within(theList()).queryByRole("row", { name: /^Working/ })).toBeNull();
+    await user.click(within(chips()).getByRole("button", { name: /^Everything/ }));
+    expect(rowNamed(/^Working/)).toBeTruthy();
   });
 
   it("counts a failed clone on the badge and lists it in Needs you", () => {
@@ -74,7 +118,7 @@ describe("Repos view prototype", () => {
     expect(screen.getByText("4 things need you")).toBeTruthy();
   });
 
-  it("chooses every shown folder with ⌘A, and the selection bar says so", async () => {
+  it("chooses Files-style, with ⌘A, and Esc chooses none", async () => {
     const user = userEvent.setup();
     render(<all.TheView />);
     const first = within(theList())
@@ -89,62 +133,68 @@ describe("Repos view prototype", () => {
     await user.keyboard("{Control>}a{/Control}");
     await waitFor(() =>
       expect(screen.getByRole("toolbar", { name: "Chosen folders" }).textContent).toMatch(
-        /([2-9]|\d\d+) chosen/,
+        /([3-9]|\d\d+) chosen/,
       ),
     );
-  });
-
-  it("asks with a list before Clear, removes what goes, and Restore brings one back", async () => {
-    const user = userEvent.setup();
-    render(<all.SweepOff />);
-    await user.click(screen.getByRole("button", { name: /^Clear \d+ · / }));
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText(/^Goes ·/)).toBeTruthy();
-    expect(within(dialog).getByText("Stays")).toBeTruthy();
-    await user.click(within(dialog).getByRole("button", { name: /^Clear ·/ }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    const toggle = await screen.findByRole("button", { name: /removed today/ }, { timeout: 2000 });
-    await user.click(toggle);
-    const restore = await waitFor(() =>
-      within(theList()).getAllByRole("button", { name: /^Restore folder/ }),
-    );
-    const before = restore.length;
-    await user.click(restore[0]);
+    await user.keyboard("{Escape}");
     await waitFor(() =>
-      expect(within(theList()).getAllByRole("button", { name: /^Restore folder/ })).toHaveLength(
-        before - 1,
-      ),
+      expect(screen.queryByRole("toolbar", { name: "Chosen folders" })).toBeNull(),
     );
   });
 
-  it("asks at the first sweep, and Clear them removes the finished folders", async () => {
+  it("asks with a list before Remove, keeps held folders, and Restore brings one back", async () => {
+    const user = userEvent.setup();
+    render(<all.TheView />);
+    await user.click(within(chips()).getByRole("button", { name: /finished/ }));
+    await user.click(screen.getByRole("button", { name: "Remove…" }));
+    const dialog = await screen.findByRole("dialog");
+    const stays = within(dialog).getByRole("list", { name: "Stays" });
+    expect(stays.textContent).toMatch(/Held by/);
+    expect(within(dialog).getByRole("list", { name: "Goes" }).textContent).not.toMatch(/Held/);
+    await user.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const restore = await screen.findByRole("button", { name: "Restore" }, { timeout: 2000 });
+    await user.click(restore);
+    expect(await screen.findByText(/restored to Finished/)).toBeTruthy();
+  });
+
+  it("takes the first sweep's yes only through its list, and keeps it", async () => {
     const user = userEvent.setup();
     render(<all.FirstSweep />);
-    const notice = screen.getByText(/finished folders · .* can go/).closest("[data-cause]");
-    if (!(notice instanceof HTMLElement)) throw new Error("no first-sweep notice");
-    await user.click(within(notice).getByRole("button", { name: "Clear them" }));
-    expect(
-      await screen.findByRole("button", { name: /removed today/ }, { timeout: 2000 }),
-    ).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Review the list…" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Remove, and keep doing it" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Review the list…" })).toBeNull(),
+    );
+    const removedChip = await within(chips()).findByRole(
+      "button",
+      { name: /removed/ },
+      { timeout: 2000 },
+    );
+    await user.click(removedChip);
+    await user.click(within(theList()).getAllByRole("button", { name: "Restore folder" })[0]);
+    expect(screen.queryByRole("button", { name: "Review the list…" })).toBeNull();
   });
 
   it("draws a failed removal with its reason and tries again", async () => {
     const user = userEvent.setup();
     render(<all.TheView />);
-    const tryAgain = screen.getByRole("button", { name: "Try again" });
     expect(screen.getByText(/Could not remove: the disk refused the rename/)).toBeTruthy();
-    await user.click(tryAgain);
+    await user.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Try again" })).toBeNull(), {
       timeout: 2000,
     });
   });
 
-  it("merges a row that waits for you, and the sweep takes it to the log", async () => {
+  it("merges, says the folder settles for 10 s, then removes it with a way back", async () => {
     const user = userEvent.setup();
     render(<all.TheView />);
     await user.click(screen.getByRole("button", { name: "Merge" }));
     expect(screen.getByTestId("rvp-log").textContent).toMatch(/Merge #/);
-    await act(async () => new Promise((r) => setTimeout(r, 2000)));
-    expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
-  });
+    expect(screen.getByText(/Merged just now: it goes by itself in 10 s/)).toBeTruthy();
+    await act(async () => new Promise((r) => setTimeout(r, 11_500)));
+    expect(screen.getByRole("button", { name: "Restore" })).toBeTruthy();
+    expect(screen.getByText("2 things need you")).toBeTruthy();
+  }, 20_000);
 });

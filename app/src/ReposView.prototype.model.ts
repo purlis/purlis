@@ -68,8 +68,10 @@ export interface FolderRow {
   heldBy?: string;
   /** Landed and still here because removing it failed: why, in git's or the disk's words. */
   removeFailed?: string;
-  /** Brought back from the Removed log: kept until the person clears it. */
+  /** Brought back from the Removed log: kept until the person removes it. */
   restored?: boolean;
+  /** Marked done by the person without a merge: finished, its branch kept when it goes. */
+  markedDone?: boolean;
   /** Being removed now (the trash rename, #8001). */
   removing?: boolean;
   /** Marked to go by itself once it lands (#7994's bulk "Remove when finished"). */
@@ -121,8 +123,8 @@ export interface ReposData {
   diskGb: number;
   /** What the idle cleanup cleared under pressure: build outputs of idle folders. */
   idleCleared?: { folders: number; gb: number };
-  /** Tasks whose folder waits for room (below 15 GB free, #7993). */
-  waitingForDisk?: number;
+  /** The tasks whose folder waits for room (below 15 GB free, #7993), by title. */
+  waitingForDisk?: string[];
   sweep: Sweep;
 }
 
@@ -201,7 +203,7 @@ export function stateSaid(row: FolderRow): string {
     case "merge-waiting":
       return `#${row.pr} passed every check. Merging waits for you.`;
     case "behind-dirty":
-      return `${row.dirty} uncommitted files, ${row.behind} behind main, and no chat in it.`;
+      return `${row.dirty} uncommitted files, ${row.behind} behind main, and no chat in it to finish them.`;
     case "unwired":
       return `The plane carries its ${row.lacks ?? "ask rules"} layer, which this folder lacks. Chats here run without it until it is wired again.`;
     case "live":
@@ -222,17 +224,43 @@ export function stateSaid(row: FolderRow): string {
   }
 }
 
-/** **Why a finished folder is still here**, said on its row (the sweep would have taken it). */
-export function stillHere(row: FolderRow, sweep: Sweep): string | undefined {
+/**
+ * **Why a finished folder is still here**, said on its row, or nothing where there is nothing to
+ * add: with the sweep off or waiting for its first yes, the notice says so once, not each row.
+ */
+export function stillHere(row: FolderRow): string | undefined {
   if (row.state !== "landed") return undefined;
-  if (row.removing) return "Removing…";
-  if (row.removeFailed) return "Could not remove";
+  if (row.removing) return "Being removed";
+  if (row.removeFailed) return `Could not remove: ${row.removeFailed}`;
   if (row.heldBy) return `Held by “${row.heldBy}”`;
-  if (row.restored) return "Restored: kept until you clear it";
-  if (sweep === "off") return "Kept: the sweep is off";
-  if (sweep === "first") return "Waits for your answer";
+  if (row.restored) return "Restored by you: kept until you remove it";
+  if (row.markedDone) return "Marked done by you, not merged: its branch is kept";
   return undefined;
 }
+
+/** **Why a folder stays out of Put away** (D2.6): every guard the sweep keeps, said. */
+export function putAwayStays(row: FolderRow): string | undefined {
+  if (row.removing) return "Being removed";
+  if (row.state === "live") return "A chat is working in it";
+  if (row.heldBy) return `Held by “${row.heldBy}”`;
+  if (row.dirty > 0) return `${row.dirty} uncommitted files`;
+  if (row.state !== "landed" && row.pr !== undefined) return `#${row.pr} is open`;
+  return undefined;
+}
+
+/** **Why a folder stays out of Remove**: only a finished folder nobody holds goes. A restored
+ *  one goes only when the person chose it. */
+export function removeStays(row: FolderRow, chosen = false): string | undefined {
+  if (row.state !== "landed") return "Not finished";
+  if (row.removing) return "Being removed";
+  if (row.heldBy) return `Held by “${row.heldBy}”`;
+  if (row.restored && !chosen) return "Restored by you";
+  return undefined;
+}
+
+/** Whether its branch goes with it: a merged branch is deleted; any other is kept. */
+export const branchGoes = (row: FolderRow) =>
+  row.state === "landed" && !row.markedDone && row.pr !== undefined;
 
 /** The primary action a needs-you row carries, on the row and first in its menu. */
 export function needsAction(row: FolderRow): { label: string; did: string } | undefined {
@@ -244,7 +272,7 @@ export function needsAction(row: FolderRow): { label: string; did: string } | un
     case "merge-waiting":
       return { label: "Merge", did: `Merge #${row.pr}` };
     case "behind-dirty":
-      return { label: "Push", did: `Commit ${row.dirty} files and push` };
+      return { label: "Start a chat", did: "Start a chat in it to finish its uncommitted work" };
     case "unwired":
       return { label: "Wire again", did: `Wire the ${row.lacks ?? "ask rules"} layer into it` };
     default:
@@ -259,10 +287,16 @@ const BRANCH_ID = /^\d{3,5}-|-[a-z0-9]{8}$/g;
 
 /** **A branch as words**, for a row with no title: no id tail, no ticket, no hyphens. */
 export function branchWords(branch: string): string {
-  const words = branch
-    .replace(BRANCH_ID, "")
+  // Its id tail, and a milestone's and a ticket's numbers at its start ("m61-7988-…").
+  const slug = branch.replace(BRANCH_ID, "").replace(/^(m\d+-)?(\d{3,5}-)?/i, "");
+  // A branch cut from a title stops near 40 characters, often inside a word: drop that word.
+  const whole = branch.length >= 44 ? slug.replace(/-[^-]*$/, "") : slug;
+  const words = whole
     .replace(/[-_/]+/g, " ")
-    .trim();
+    .replace(/n t\b/g, "n't")
+    .trim()
+    // Never end on a word that leads somewhere: "the listed", "a chat isn't a".
+    .replace(/(\s+(a|an|the|of|on|to|and|or|in|for|with|is|isn't|as|at|by|from|into|listed))+$/i, "");
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
@@ -286,15 +320,21 @@ export const BIG_GB = 5;
 
 export const sum = (rows: readonly { sizeGb: number }[]) => rows.reduce((a, r) => a + r.sizeGb, 0);
 
-/** What a press of Clear takes: finished folders no chat holds and none being removed. */
-export const clearable = (rows: readonly FolderRow[]) =>
-  rows.filter((r) => r.state === "landed" && !r.heldBy && !r.removing);
+/** What Remove takes from Finished: finished folders nobody holds, none being removed. */
+export const removable = (rows: readonly FolderRow[]) =>
+  rows.filter((r) => removeStays(r) === undefined);
 
-/** What could go now: what Clear takes, and every dormant folder (its branch kept). */
+/** What could go now: what Remove takes, and every dormant folder Put away may take. */
 export const canGo = (rows: readonly FolderRow[]) => [
-  ...clearable(rows),
-  ...rows.filter((r) => r.state === "dormant"),
+  ...removable(rows),
+  ...rows.filter((r) => r.state === "dormant" && putAwayStays(r) === undefined),
 ];
+
+/** How long a merged folder settles before the sweep takes it (D7.4). */
+export const SETTLE_MS = 10_000;
+
+/** "1 folder", "4 folders". */
+export const folders = (n: number, word = "folder") => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** Pressure starts below 50 GB or 10% free, whichever is larger (#7993). */
 export const underPressure = (d: Pick<ReposData, "freeGb" | "diskGb">) =>

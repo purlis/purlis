@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * PROTOTYPE (#7997, map #7990; never merged). **The one Repos view, round 2: variant C, triage**,
+ * PROTOTYPE (#7997, map #7990; never merged). **The one Repos view, round 3: variant C, triage**,
  * the person's pick: repo lines, tiles that filter the one list, needs you first, two-line rows.
  * Its edge stories and the states the critique asked for follow. The floating bar switches the
- * frame: Panel (260 px, where the tiles are one strip of chips), Tall, Sidebar (a 2×2 grid).
+ * frame: Panel (260 px) and Sidebar (300 px), where the filters are one strip of chips, and Tall,
+ * where they are the big tiles.
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { FOLDERS } from "./ReposView.prototype.fixture";
@@ -126,7 +127,12 @@ const DATA = {
     sweep: "off",
   },
   pressure: { ...base, freeGb: 19, ...idleCleared(AFTER_SWEEP) },
-  waitingForDisk: { ...base, freeGb: 12, waitingForDisk: 2, ...idleCleared(AFTER_SWEEP) },
+  waitingForDisk: {
+    ...base,
+    freeGb: 12,
+    waitingForDisk: ["Prototype the narrowed file list", "Fault suite B2 for the pool's runner"],
+    ...idleCleared(AFTER_SWEEP),
+  },
   removing: {
     ...base,
     rows: AFTER_SWEEP.map((r) =>

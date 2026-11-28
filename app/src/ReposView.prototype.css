@@ -1,7 +1,9 @@
 /* Copyright 2026 Purlis */
 /* SPDX-License-Identifier: Apache-2.0 */
 
-/* PROTOTYPE (#7997, never merged): places the Repos view prototype's pieces. Tokens only. */
+/* PROTOTYPE (#7997, never merged): places the Repos view prototype's pieces. Tokens only.
+   It sits in the `charter` layer, under the families': it places and sizes the prototype's own
+   elements, and never restyles a family's part (a family's rule would win anyway). */
 
 .rvp-stage {
   display: grid;
@@ -23,12 +25,7 @@
   min-inline-size: 0;
 }
 
-.rvp-frame > [data-scope="panel"] {
-  min-block-size: 0;
-  min-inline-size: 0;
-}
-
-/* The one scroller: nothing in it scrolls sideways (critique bug 6). */
+/* The one scroller: nothing in it scrolls sideways. */
 .rvp-scroll {
   block-size: 100%;
   overflow-x: hidden;
@@ -37,13 +34,15 @@
 }
 
 .rvp-view {
+  /* The pinned block's height, read as it is drawn (`ReposView`). */
+  --rvp-pinned: 0px;
   container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   min-block-size: 100%;
   min-inline-size: 0;
-  padding: var(--space-1) var(--space-2) 0;
+  padding: 0 var(--space-2);
   box-sizing: border-box;
 }
 
@@ -52,26 +51,154 @@
   flex: 1;
 }
 
-/* ── a row ── */
+/* ── pinned: the repo lines and the filters stay in sight as the list scrolls ── */
 
-/* The label takes the room the row gives it, whatever its words, so its words are measured
-   against that room (`CutWords`). */
-.rvp-label {
-  flex: 1 1 0%;
-  min-inline-size: 0;
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-3);
+.rvp-pinned {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 5;
+  display: grid;
+  gap: var(--space-2);
+  padding-block: var(--space-1) var(--space-2);
+  background: var(--surface-base);
 }
 
+/* An open group's name stays in sight under the pinned block. */
+.rvp-list [data-fold] {
+  position: sticky;
+  inset-block-start: var(--rvp-pinned, 0);
+  z-index: 4;
+  background: var(--surface-base);
+}
+
+.rvp-heads {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-4);
+  min-inline-size: 0;
+}
+.rvp-repo-line {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-3);
+  min-inline-size: 0;
+}
+.rvp-facts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-3);
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+}
+.rvp-branch {
+  font-family: var(--font-mono);
+}
+.rvp-free {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+}
+/* Under pressure the number is strong, with a glyph: never told by colour alone. */
+.rvp-free[data-tone="needs"] {
+  color: var(--text-primary);
+  font-weight: var(--font-weight-strong);
+}
+.rvp-free > svg {
+  inline-size: 0.85rem;
+  block-size: 0.85rem;
+  color: var(--state-waiting);
+}
+.rvp-spacer {
+  flex: 1;
+}
+.rvp-needs-head {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* ── the filters: a strip of chips, or (Tall) the big tiles ── */
+
+.rvp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  align-items: center;
+}
+.rvp-check {
+  inline-size: 0.85rem;
+  block-size: 0.85rem;
+  flex: none;
+}
+.rvp-quiet {
+  color: var(--text-secondary);
+}
+.rvp-filter-bar {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.rvp-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
+  gap: var(--space-3);
+}
+.rvp-tile {
+  position: relative;
+  display: grid;
+  min-inline-size: 0;
+}
+.rvp-tile-button {
+  inline-size: 100%;
+}
+.rvp-big {
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-strong);
+  font-variant-numeric: tabular-nums;
+  margin-inline-end: var(--space-2);
+}
+.rvp-big[data-tone="needs"] {
+  color: var(--needs-you-base);
+}
+.rvp-small {
+  color: var(--text-secondary);
+  font-weight: var(--font-weight-regular);
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* A tile's act stands over its end on hover or focus: no band is kept for it. */
+.rvp-tile-action {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: var(--space-2);
+  display: flex;
+  align-items: center;
+  visibility: hidden;
+}
+.rvp-tile:is(:hover, :focus-within) .rvp-tile-action {
+  visibility: visible;
+}
+
+/* ── a row ── */
+
+/* The name takes no room of its own: its label's flex basis is its words' width, so a row whose
+   name was long wrapped before its name gave way. Drawn at no width and stretched to the label's
+   whole room, the name is measured against that room and cut at a word (`CutWords`). */
 .rvp-name {
   position: relative;
   display: flex;
   align-items: baseline;
   gap: var(--space-2);
-  flex: 0 1 auto;
-  min-inline-size: 0;
-  max-inline-size: 100%;
+  inline-size: 0;
+  min-inline-size: 100%;
   overflow: hidden;
   white-space: nowrap;
 }
@@ -91,13 +218,15 @@
   pointer-events: none;
 }
 
-/* The second line: the reason or the state in plain words, under the name. */
+/* The second line: a reason, in the secondary tier; a needs-you reason in the body's. */
 .rvp-reason {
   color: var(--text-secondary);
-  padding-inline-start: calc(var(--space-7) + var(--space-1));
 }
 .rvp-reason[data-tone="needs"] {
   color: var(--text-primary);
+}
+.rvp-repo-tag {
+  color: var(--text-secondary);
 }
 
 .rvp-mark {
@@ -122,14 +251,20 @@
 .rvp-mark[data-tone="accent"] {
   color: var(--accent-base);
 }
-.rvp-tip {
-  display: grid;
-  gap: var(--space-1);
-  max-inline-size: 28rem;
+/* Being removed: the mark turns, as every running mark does (the motion layer stills it for
+   reduced motion). */
+.rvp-spin {
+  animation: rvp-spin var(--motion-duration-spin) var(--motion-easing-steady) infinite;
 }
-.rvp-tip code {
-  font-family: var(--font-mono);
-  font-size: var(--font-size-xs);
+@keyframes rvp-spin {
+  to {
+    rotate: 1turn;
+  }
+}
+
+.rvp-tip {
+  display: block;
+  max-inline-size: 24rem;
   overflow-wrap: anywhere;
 }
 
@@ -139,29 +274,25 @@
   align-items: center;
   white-space: nowrap;
 }
-.rvp-holder {
-  max-inline-size: 14rem;
+.rvp-words {
+  max-inline-size: 16rem;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.rvp-holder[data-tone="needs"] {
-  color: var(--text-primary);
-}
 .rvp-num,
-.rvp-age,
-.rvp-behind {
+.rvp-age {
   font-variant-numeric: tabular-nums;
   text-align: end;
 }
 .rvp-num {
   min-inline-size: 3.6rem;
 }
-/* A size worth finding is in the body's colour (critique item 16). */
+/* A size worth finding is in the body's colour. */
 .rvp-num[data-big] {
   color: var(--text-primary);
 }
 .rvp-age {
-  min-inline-size: 5.5rem;
+  min-inline-size: 2rem;
 }
 
 /* **The row's ⋯** stands on every row and is seen on the one under the pointer or the
@@ -181,153 +312,35 @@
   opacity: 1;
 }
 
-.rvp-facts {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 0 var(--space-3);
-}
-.rvp-branch {
-  font-family: var(--font-mono);
-}
-.rvp-ci {
-  display: inline-flex;
-  gap: var(--space-1);
-  align-items: center;
-}
-.rvp-ci > svg {
-  inline-size: 0.85rem;
-  block-size: 0.85rem;
-}
-
 .rvp-none {
   margin: var(--space-2) var(--space-3);
 }
 
-/* ── the repo lines: each repo's facts, free disk, Removed today and the view's options ── */
-
-.rvp-heads {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-5);
-  padding-inline: var(--space-2) 0;
-  min-inline-size: 0;
-}
-.rvp-repo-line {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 var(--space-3);
-  min-inline-size: 0;
-}
-.rvp-free {
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.rvp-free[data-tone="needs"] {
-  color: var(--text-primary);
-  font-weight: var(--font-weight-strong);
-}
-.rvp-spacer {
-  flex: 1;
-}
-.rvp-needs-head {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-/* ── the tiles: four filters; the chosen one is pressed and ticked ── */
-
-.rvp-tiles {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-2) var(--space-3);
-  padding-inline: var(--space-2);
-}
-.rvp-tile {
-  display: grid;
-  gap: var(--space-1);
-  min-inline-size: 0;
-}
-.rvp-tile-button {
-  block-size: auto;
-  min-block-size: 2.75rem;
-  justify-content: start;
-  min-inline-size: 0;
-}
-.rvp-big {
-  font-size: var(--font-size-lg);
-  font-weight: var(--font-weight-strong);
-  font-variant-numeric: tabular-nums;
-  margin-inline-end: var(--space-2);
-}
-.rvp-small {
-  color: var(--text-secondary);
-  font-weight: var(--font-weight-regular);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.rvp-tile-button[data-tone="needs"] .rvp-big {
-  color: var(--needs-you-base);
-}
-.rvp-check {
-  inline-size: 0.9rem;
-  block-size: 0.9rem;
-  flex: none;
-}
-/* A tile's bulk action keeps its room and is seen on hover, on focus, or while it is chosen. */
-.rvp-tile-action {
-  display: flex;
-  min-block-size: var(--size-chrome);
-  opacity: 0;
-}
-.rvp-tile:is(:hover, :focus-within, [data-selected]) .rvp-tile-action {
-  opacity: 1;
-}
-
-/* Short of room: one strip of chips, the hovered or chosen chip's action at its end. */
-.rvp-tiles[data-compact] {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-.rvp-tiles[data-compact] .rvp-tile-button {
-  min-block-size: 0;
-}
-.rvp-slot {
-  display: inline-flex;
-  min-inline-size: 9rem;
-}
-
-/* ── the selection bar: at the frame's foot while folders are chosen ── */
+/* ── the selection bar: one line at the frame's foot while folders are chosen ── */
 
 .rvp-selbar {
   position: sticky;
   inset-block-end: 0;
-  z-index: 4;
+  z-index: 6;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
   margin-inline: calc(var(--space-2) * -1);
   background: var(--surface-overlay);
   border-block-start: var(--separator-width) solid var(--border-subtle);
+  white-space: nowrap;
 }
 .rvp-selcount {
   margin-inline-end: auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: var(--font-weight-strong);
   font-variant-numeric: tabular-nums;
 }
 
 /* ── the confirm list ── */
-
-.rvp-repo-tag {
-  font-family: var(--font-mono);
-  color: var(--text-secondary);
-}
 
 .rvp-confirm {
   display: grid;
@@ -342,20 +355,33 @@
   list-style: none;
   display: grid;
   gap: var(--space-1);
-  max-block-size: 14rem;
+  max-block-size: 12rem;
   overflow-y: auto;
 }
 .rvp-confirm-list li {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   gap: var(--space-4);
+  align-items: baseline;
+}
+.rvp-confirm-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rvp-more-below {
+  margin: 0;
 }
 
-/* ── narrow (the sidebar, 300 px): the name takes the row; size stays; age goes ── */
+/* ── narrow (the sidebar, 300 px): the row stays one line, the name takes it; its size and ⋯
+   stay; its age, its words and its primary act (first in its ⋯) go ── */
 
 @container (max-width: 480px) {
   .rvp-age,
-  .rvp-holder {
+  .rvp-words,
+  .rvp-primary,
+  .rvp-chip-more,
+  .rvp-facts {
     display: none;
   }
   .rvp-trail {
@@ -364,13 +390,12 @@
   .rvp-num {
     min-inline-size: 3rem;
   }
-  /* The tiles are a 2×2 grid. */
-  .rvp-tiles:not([data-compact]) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .rvp-heads {
+    gap: 0 var(--space-2);
   }
 }
 
-/* ── the Repos icon: under disk pressure, a mark of its own shape (never colour alone) ── */
+/* ── the Repos icon: under disk pressure, a small mark of its own shape at its corner ── */
 
 .rvp-repos-icon {
   position: relative;
@@ -378,13 +403,13 @@
 }
 .rvp-pressure-mark {
   position: absolute;
-  inset-block-end: -0.3rem;
-  inset-inline-start: -0.35rem;
-  inline-size: 0.7rem;
-  block-size: 0.7rem;
-  color: var(--state-waiting);
-  background: var(--surface-deep);
+  inset-block-end: calc(var(--space-1) * -1);
+  inset-inline-start: calc(var(--space-1) * -1);
+  inline-size: 0.5rem;
+  block-size: 0.5rem;
   border-radius: var(--radius-full);
+  background: var(--state-waiting);
+  box-shadow: 0 0 0 2px var(--surface-deep);
 }
 
 /* ── the log and the floating switcher: not part of the design ── */
@@ -411,7 +436,7 @@
   z-index: 10;
 }
 .rvp-switcher-label {
-  min-inline-size: 9.5rem;
+  min-inline-size: 7rem;
   text-align: center;
   font-weight: var(--font-weight-strong);
   color: var(--text-primary);
