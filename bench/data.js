@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795881323628,
+  "lastUpdate": 1795884802167,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -59346,6 +59346,48 @@ window.BENCHMARK_DATA = {
             "value": 102.2989485,
             "unit": "ms",
             "extra": "median of 5 runs: 101.304, 102.116, 102.299, 102.534, 103.372 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "028585af1e706f698d069dafc122df49ae1dadb6",
+          "message": "Run grant: the editors, terminal sharers and recorders, virt-v2v and interpreters of #8037 refused (#8049)\n\n* Run grant: the editors with a shell or tasks of #8037 refused\n\nKakoune's kak (%sh{} and -e), micro (run, Lua plugins), vis (:! and :|),\nmg (shell-command, and -b by its manual on this Mac), jed and joe (shell\ncommands of their own), lite-xl and pulsar (Lua and JavaScript plugins),\nthe front-ends neovide and mvim, and code, codium, subl, zed and lapce\n(an integrated terminal, tasks or build systems, and extensions) run the\nshell command, task or code they are handed. Refused whole, as vim,\nemacs and Helix are: source out of reach. run_grants test seen red first.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8H6XWCD1SDA5XJMCQZJYC78\nPurlis-Persona: steward\n\n* Run grant: the terminal sharers and recorders of #8037 refused\n\nupterm, sshx, tty-share, teleconsole and wetty run a shell or the\ncommand they are handed and share its terminal; ttyrec, termtosvg,\nterminalizer and t-rec run the shell or the command they record.\nRefused whole, as asciinema is: source out of reach. run_grants test\nseen red first.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8H6XWCD1SDA5XJMCQZJYC78\nPurlis-Persona: steward\n\n* Run grant: the guest's converter of #8037 refused\n\nlibguestfs's virt-v2v runs the script its --run names in the guest it\nconverts. Refused whole, as virt-customize is: source out of reach.\nrun_grants test seen red first.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8H6XWCD1SDA5XJMCQZJYC78\nPurlis-Persona: steward\n\n* Run grant: the interpreters and shells of #8037 refused\n\nGambit's compiler gsc (its -e runs code, as gsi's does), Hissp's hissp\nand lissp, and the shells ion and oil run the code or the script they\nare handed. Refused on NOT_FOR_A_RUN_GRANT, as #7964's, #7988's and\n#8017's are. run_grants test seen red first.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8H6XWCD1SDA5XJMCQZJYC78\nPurlis-Persona: steward\n\n* ADR 0112 amendment and Security fragment for #8037\n\nThe families of #8037 refused whole, on what each is for (delegated:\nrecommended path): source out of reach, and macOS's mg and vis and Zed's\nCLI binaries judged by their manuals and --help. The common words and\nshort rows are weighed one by one: a granted run has no stdin and a home\nof its own, so no editor's everyday use happens in one, and the cost is\nthe programs that share a name, macOS's vis filter and ZFS's zed among\nthem. No row reaches another by chance, and on this Mac's PATH only mg,\nvis and zed, rows themselves, are newly refused.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8H6XWCD1SDA5XJMCQZJYC78\nPurlis-Persona: steward\n\n* Run grant: #8037's code review: one list of common words, the forms' cost, leads as #8047\n\nThe row comments and the ADR name the same common words and short rows.\nThe fragment's forms add gnu<name> and versioned forms, as the ADR's do.\ncode-server is Coder's, not VS Code's own; micro's Lua plugins are in\nthe ADR's list; Hissp's lissp is said as its documentation has it, with\nhissp the package's name. The PATH is counted as the precedents count\nit, a long line is wrapped, and the leads are filed as #8047, with\nvirt-v2v-in-place, ysh and oils-for-unix among them.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8H6XWCD1SDA5XJMCQZJYC78\nPurlis-Persona: steward\n\n* Run grant: review of #8049: what each short row shares, Q1 and Q3 said, leads on #8047\n\njoe, ion3 (by ion's versioned form), oil and Brim's zed are named as the\nprograms and words the rows share a name with; kak-lsp and jed-script\nrun code, so they are no cost. mg's name and vis's narrower row are\nanswered, micro's CLI is the Micro platform's, claude-code is dropped,\nNeovide is Rust, zed --help is quoted as it reads, and the ADR's list\nmatches the row comments (vis's :|, zed's --zed). The leftover sections\ncarry the delegated marker, the fragment says versioned forms, and the\neditors' test says neovide and mvim start an editor that runs commands.\nThe review's leads are filed on #8047.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8H6XWCD1SDA5XJMCQZJYC78\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-28T16:09:28Z",
+          "tree_id": "d6f3d3dd62c1ac19a1779186c25e967a7461c54b",
+          "url": "https://github.com/purlis/purlis/commit/028585af1e706f698d069dafc122df49ae1dadb6"
+        },
+        "date": 1795884794747,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5792255,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.569, 0.575, 0.579, 0.593, 0.595 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.425326000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.286, 16.288, 16.425, 16.444, 16.488 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.1649845,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.012, 100.901, 101.165, 101.445, 101.691 ms"
           }
         ]
       }
