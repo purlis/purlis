@@ -216,19 +216,20 @@ fn is_commit_id(said: &str) -> bool {
 /// the upstream fetched and the repository's grafts and shallow file unchanged, it starts no
 /// program.
 fn arrival(root: &Path) -> Option<Arrival> {
-    // Stamped before the read: a change made while it reads is one the next read differs from.
     let stamp = kept::stamp(root);
     if let Some(arrival) = stamp.as_ref().and_then(|stamp| kept::kept(root, stamp)) {
         return arrival;
     }
-    let history = History {
-        root,
-        grafts: stamp.as_ref().map(|stamp| stamp.grafts),
-        unanswered: std::cell::Cell::new(false),
-    };
+    // The read asks for what was stamped, by its ids.
+    let history = History::read_from(root, stamp.as_ref());
     let arrival = arrival_read(&history);
+    #[cfg(test)]
+    tests::after_read(&history);
+    // Stamped again once read: a change made while it read keeps nothing.
     match stamp {
-        Some(stamp) if history.answered() => kept::keep(root, stamp, arrival.clone()),
+        Some(stamp) if history.answered() && kept::stamp(root).as_ref() == Some(&stamp) => {
+            kept::keep(root, stamp, arrival.clone());
+        }
         _ => kept::forget(root),
     }
     arrival
@@ -237,32 +238,61 @@ fn arrival(root: &Path) -> Option<Arrival> {
 /// What one read of a project's history asks git, and whether git answered all of it.
 struct History<'a> {
     root: &'a Path,
+    /// The commit the history is read back from: `HEAD`'s, by the id it was stamped with, or
+    /// `HEAD` itself where it was not stamped.
+    head: String,
+    /// Whether `head` holds the manifest, as gitoxide read it; none where it could not.
+    manifest_at_head: Option<bool>,
+    /// The upstream commit purlis's own fetch kept, as stamped (or read, where it was not).
+    upstream: Option<String>,
     /// Whether the repository has grafts, as gitoxide read it; none where it could not.
     grafts: Option<bool>,
-    /// Whether an ask went unanswered: git did not start, or was stopped.
+    /// Whether an ask went unanswered: git did not start, was stopped, or refused it.
     unanswered: std::cell::Cell<bool>,
 }
 
 impl History<'_> {
-    /// A read of the history of the project at `root`, its grafts read here.
-    #[cfg(test)]
-    fn of(root: &Path) -> History<'_> {
+    /// A read of the history of the project at `root`, of what `stamp` says where there is one.
+    fn read_from<'a>(root: &'a Path, stamp: Option<&kept::Stamp>) -> History<'a> {
         History {
             root,
-            grafts: kept::stamp(root).map(|stamp| stamp.grafts),
+            head: stamp.map_or_else(|| "HEAD".to_owned(), |stamp| stamp.head.to_string()),
+            manifest_at_head: stamp.map(|stamp| stamp.manifest.is_some()),
+            upstream: match stamp {
+                Some(stamp) => stamp.upstream.clone(),
+                None => super::local::fetched_upstream(root),
+            },
+            grafts: stamp.map(|stamp| stamp.grafts),
             unanswered: std::cell::Cell::new(false),
         }
     }
 
-    /// git's answer to `args`, whatever its exit; none where it gave none.
+    /// A read of the history of the project at `root`, stamped here.
+    #[cfg(test)]
+    fn of(root: &Path) -> History<'_> {
+        History::read_from(root, kept::stamp(root).as_ref())
+    }
+
+    /// git's answer to `args` where it exited 0; none, noted unanswered, otherwise.
     fn git(&self, args: &[&str]) -> Option<crate::worktree::git::Run> {
         self.answer(
             crate::worktree::git::run(self.root, args, GIT_WAIT).ok(),
             |run| run.code,
+            false,
         )
     }
 
-    /// git's answer to `args`, given `input`, whatever its exit; none where it gave none.
+    /// git's answer to `args` whatever its exit; none, noted unanswered, where it gave none.
+    fn git_whatever_exit(&self, args: &[&str]) -> Option<crate::worktree::git::Run> {
+        self.answer(
+            crate::worktree::git::run(self.root, args, GIT_WAIT).ok(),
+            |run| run.code,
+            true,
+        )
+    }
+
+    /// git's answer to `args`, given `input`, where it exited 0; none, noted unanswered,
+    /// otherwise.
     fn git_with_input(
         &self,
         args: &[&str],
@@ -271,12 +301,24 @@ impl History<'_> {
         self.answer(
             crate::worktree::git::run_with_input(self.root, args, input, GIT_WAIT).ok(),
             |run| run.code,
+            false,
         )
     }
 
-    /// `run`, noted unanswered where it is none or has no exit code.
-    fn answer<R>(&self, run: Option<R>, code: impl Fn(&R) -> Option<i32>) -> Option<R> {
-        let run = run.filter(|run| code(run).is_some());
+    /// `run`, noted unanswered where it is none or has no exit code, and, unless
+    /// `any_exit_answers`, where it exited other than 0: git refuses for passing reasons too
+    /// (an owner it does not trust yet, a link it will not follow, a pack being rewritten).
+    fn answer<R>(
+        &self,
+        run: Option<R>,
+        code: impl Fn(&R) -> Option<i32>,
+        any_exit_answers: bool,
+    ) -> Option<R> {
+        let run = run.filter(|run| match code(run) {
+            Some(0) => true,
+            Some(_) => any_exit_answers,
+            None => false,
+        });
         if run.is_none() {
             self.unanswered.set(true);
         }
@@ -308,17 +350,17 @@ fn arrival_read(history: &History<'_>) -> Option<Arrival> {
 /// project, read as written ([`written_ancestor`]). Never where nothing was kept, the repository
 /// has grafts or purlis could not read whether it has, or git does not answer.
 fn on_fetched_upstream(history: &History<'_>, commit: &str) -> bool {
-    let Some(upstream) = super::local::fetched_upstream(history.root) else {
+    let Some(upstream) = history.upstream.as_deref() else {
         return false;
     };
-    if !is_commit_id(&upstream) || !is_commit_id(commit) {
+    if !is_commit_id(upstream) || !is_commit_id(commit) {
         return false;
     }
     // Grafts give a commit parents it was not written with.
     if history.grafts != Some(false) {
         return false;
     }
-    written_ancestor(history, commit, &upstream)
+    written_ancestor(history, commit, upstream)
 }
 
 /// Whether `commit` is in the history of `upstream` as that history was written, not as the
@@ -339,10 +381,7 @@ fn written_ancestor(history: &History<'_>, commit: &str, upstream: &str) -> bool
         return false;
     }
     let range = format!("{commit}..{upstream}");
-    let Some(listed) = history
-        .git(&[AS_WRITTEN, "rev-list", "--ancestry-path", &range])
-        .filter(crate::worktree::git::Run::ok)
-    else {
+    let Some(listed) = history.git(&[AS_WRITTEN, "rev-list", "--ancestry-path", &range]) else {
         return false;
     };
     let mut asked: Vec<gix::ObjectId> = listed
@@ -391,9 +430,7 @@ fn written(
     for id in ids {
         asked.push_str(&format!("{id}\n"));
     }
-    let read = history
-        .git_with_input(&[AS_WRITTEN, "cat-file", "--batch"], asked.into_bytes())
-        .filter(|run| run.code == Some(0))?;
+    let read = history.git_with_input(&[AS_WRITTEN, "cat-file", "--batch"], asked.into_bytes())?;
     let mut kept = std::collections::HashMap::new();
     let mut rest = read.out.as_slice();
     while !rest.is_empty() {
@@ -448,8 +485,7 @@ fn written_arrival(history: &History<'_>, commit: &str) -> Option<String> {
     if commit.kind() != gix::hash::Kind::Sha1 {
         return None;
     }
-    let upstream = super::local::fetched_upstream(history.root)?;
-    let upstream = gix::ObjectId::from_hex(upstream.as_bytes()).ok()?;
+    let upstream = gix::ObjectId::from_hex(history.upstream.as_ref()?.as_bytes()).ok()?;
     let path = manifest_path(history)?;
     let arrived = written_commit(history, commit)?;
     if !written_off(history, arrived.tree, &path)? {
@@ -494,9 +530,7 @@ fn written_commit(history: &History<'_>, id: gix::ObjectId) -> Option<WrittenCom
 fn manifest_path(history: &History<'_>) -> Option<Vec<String>> {
     let manifest = crate::names::manifest(history.root);
     let name = manifest.file_name()?.to_str()?.to_owned();
-    let prefix = history
-        .git(&["rev-parse", "--show-prefix"])
-        .filter(crate::worktree::git::Run::ok)?;
+    let prefix = history.git(&["rev-parse", "--show-prefix"])?;
     let mut path: Vec<String> = prefix
         .out
         .trim_end_matches(['\n', '\r'])
@@ -548,30 +582,36 @@ fn written_off(history: &History<'_>, tree: gix::ObjectId, path: &[String]) -> O
 fn arrived(history: &History<'_>) -> Option<Arrived> {
     let manifest = crate::names::manifest(history.root);
     let name = manifest.file_name()?.to_str()?;
-    let git = |args: &[&str]| {
-        history
-            .git(args)
-            .filter(crate::worktree::git::Run::ok)
-            .map(|run| run.out)
-    };
+    let shown = |commit: &str| format!("{commit}:./{name}");
     let off_at = |commit: &str| {
-        git(&[AS_WRITTEN, "show", &format!("{commit}:./{name}")])
-            .is_some_and(|text| Team::of_text(&text).off)
+        history
+            .git(&[AS_WRITTEN, "show", &shown(commit)])
+            .is_some_and(|run| Team::of_text(&run.out).off)
     };
-    if !off_at("HEAD") {
+    // Where the stamp says `HEAD` holds no manifest, git's refusal to show it is its answer.
+    let at_head = if history.manifest_at_head == Some(false) {
+        history
+            .git_whatever_exit(&[AS_WRITTEN, "show", &shown(&history.head)])
+            .filter(crate::worktree::git::Run::ok)
+    } else {
+        history.git(&[AS_WRITTEN, "show", &shown(&history.head)])
+    };
+    if !at_head.is_some_and(|run| Team::of_text(&run.out).off) {
         return None;
     }
     let most = MOST_COMMITS_READ.to_string();
-    let log = git(&[
-        AS_WRITTEN,
-        "log",
-        "-n",
-        &most,
-        "--format=%H%x1f%an",
-        "HEAD",
-        "--",
-        name,
-    ])?;
+    let log = history
+        .git(&[
+            AS_WRITTEN,
+            "log",
+            "-n",
+            &most,
+            "--format=%H%x1f%an",
+            &history.head,
+            "--",
+            name,
+        ])?
+        .out;
     let mut arrived = None;
     for line in log.lines() {
         let (commit, author) = line.split_once('\u{1f}')?;
