@@ -2814,6 +2814,415 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     "s6-setsid",
     "s6-svscanboot",
     "nodemon",
+    // The rest of execline's programs #7964 names, whose source was out of reach, refused on what
+    // each is for, as `execlineb` and the rest of #7833's are: each runs the program after it once
+    // it has set a variable, a descriptor, a signal or a loop up (`backtick`, `withstdinas`,
+    // `export`, `unexport`, `importas`, `elglob`, `forbacktickx`, `forstdin`, `loopwhilex`,
+    // `trap`, `tryexec`, `piperw`, `fdclose`, `fdblock`, `fdswap`, `fdreserve`, `heredoc`,
+    // `multisubstitute`, `multidefine`, `define`, `runblock`, `shift`, `wait`, `case`, `envfile`,
+    // `getpid`, `getcwd`, `posix-cd` and `posix-umask`), and `homeof`, which prints a home
+    // folder, is kept with them on the conservative side. (macOS's own `/usr/bin/wait` runs only
+    // the shell's `wait` builtin, read in source, and loses its Allow with execline's.) Then the
+    // chain loaders of #7964's comment: ucspi-tcp's `rblsmtpd` and `fixcrio`, busybox's `udpsvd`,
+    // and s6-networking's `s6-tcpserver4d` and `s6-tcpserver6d`, each of which runs the program
+    // after it.
+    "backtick",
+    "withstdinas",
+    "export",
+    "unexport",
+    "importas",
+    "elglob",
+    "forbacktickx",
+    "forstdin",
+    "loopwhilex",
+    "trap",
+    "tryexec",
+    "piperw",
+    "fdclose",
+    "fdblock",
+    "fdswap",
+    "fdreserve",
+    "heredoc",
+    "multisubstitute",
+    "multidefine",
+    "define",
+    "runblock",
+    "shift",
+    "wait",
+    "case",
+    "envfile",
+    "getpid",
+    "getcwd",
+    "homeof",
+    "posix-cd",
+    "posix-umask",
+    "rblsmtpd",
+    "fixcrio",
+    "udpsvd",
+    "s6-tcpserver4d",
+    "s6-tcpserver6d",
+    // The terminals and multiplexers #7964 names, refused whole on what each is for, as
+    // `screen` and `tmux` are: each runs the command it is handed in the window or the pane
+    // it opens (`xterm -e`, `kitty`, `alacritty -e`, `wezterm start`, `gnome-terminal --`,
+    // `konsole -e`, `zellij run`), and `byobu` is `tmux`'s or `screen`'s front-end.
+    "xterm",
+    "kitty",
+    "alacritty",
+    "wezterm",
+    "gnome-terminal",
+    "konsole",
+    "zellij",
+    "byobu",
+    // The remote and VM runners and the agents and configuration runners #7964 names,
+    // refused whole on what each is for: `lima` and `multipass exec` run a command in a VM
+    // and `orbctl run` in OrbStack's; `pssh`, `pdsh` and `clush` run one on the hosts they
+    // are named; `chef-client` and `chef-solo` run a cookbook's recipes, CFEngine's
+    // `cf-agent` (`cfagent`) a policy's commands, `buildkite-agent` a pipeline's steps,
+    // Concourse's `fly execute` a task (fly.io's `fly` loses its Allow with it), `drone
+    // exec` a pipeline and `garden` a project's actions.
+    "lima",
+    "multipass",
+    "orbctl",
+    "pssh",
+    "pdsh",
+    "clush",
+    "chef-client",
+    "chef-solo",
+    "cf-agent",
+    "cfagent",
+    "buildkite-agent",
+    "fly",
+    "drone",
+    "garden",
+    // The cron daemons and runners #7964 names, refused whole on what each is for, as
+    // `crontab` and `anacron` are: `fcron`, `bcron`, `dcron`, cronie's `crond`,
+    // `supercronic`, `ofelia`, `mcron` and `jobber` run the commands of a table or a file
+    // they are handed; `snooze` and runwhen's programs (`runwhen` itself, `rw-add`,
+    // `rw-match` and `rw-sleep`, by the names its documentation gives) run the program after
+    // them at a time, and its `rw-min` and `rw-max`, given nothing to run by its manual, are
+    // kept with them on the conservative side; and `cronitor exec` runs the command it wraps.
+    "fcron",
+    "bcron",
+    "dcron",
+    "crond",
+    "supercronic",
+    "ofelia",
+    "mcron",
+    "jobber",
+    "snooze",
+    "runwhen",
+    "rw-add",
+    "rw-match",
+    "rw-sleep",
+    "rw-min",
+    "rw-max",
+    "cronitor",
+    // The interpreters and runtimes #7964 names beside REFUSED_NAMES' own, refused on this
+    // list and not on that one, so a persona may still declare one in a reviewed line (ADR 0112's
+    // amendment for #7964): each runs the code, the script or the module it is handed.
+    // `kotlin`, `scala`, `groovy`, `clojure`, `boot`, `elixir`, `erl`, `escript`, `ghc`
+    // (`-e`, and Template Haskell in any build), `runghc`, `crystal`, `nim`, `v`, `dart`,
+    // `tcc` (`-run`), `mono`, the WebAssembly runtimes `wasmtime`, `wasmer` and `wasm3`,
+    // the JavaScript engines `qjs`, `jsc`, `d8`, `hermes`, `rhino` and `jjs`, and `frida`,
+    // which spawns the program it is named and runs a script in it.
+    "kotlin",
+    "scala",
+    "groovy",
+    "clojure",
+    "boot",
+    "elixir",
+    "erl",
+    "escript",
+    "ghc",
+    "runghc",
+    "crystal",
+    "nim",
+    "v",
+    "dart",
+    "tcc",
+    "mono",
+    "wasmtime",
+    "wasmer",
+    "wasm3",
+    "qjs",
+    "jsc",
+    "d8",
+    "hermes",
+    "rhino",
+    "jjs",
+    "frida",
+    // The tracers #7964 names, refused whole on what each is for, as `strace` and `ltrace`
+    // are: each runs the command after it to trace it, `bpftrace -c` (whose programs can
+    // also call `system()`), `trace-cmd record`, `uftrace`, `sysdig` (whose chisels are Lua
+    // it runs) and `cset proc --exec`.
+    "bpftrace",
+    "trace-cmd",
+    "uftrace",
+    "sysdig",
+    "cset",
+    // The build and version managers, builders and compiler wrappers #7964 and its comment name,
+    // refused whole: `rebar3` runs a project's `rebar.config` hooks, `nvm exec` the command after
+    // it, and SDKMAN's `sdk` the install hooks it downloads and the editor its `config` opens, each
+    // where it is a file of its own, `bundler` (where it is a file of its own beside `bundle`:
+    // macOS's, Bundler 1.17.2, evaluates the Gemfile as Ruby at `bundler/dsl.rb:47` and `exec`s the
+    // command `bundler exec` names at `bundler/cli/exec.rb:50-53`), `esy` and `ocamlfind` the build
+    // commands they are handed, the reloaders `air` and `modd` the commands their settings name,
+    // and `watchman` those its triggers name; CMake's `ccmake` and `cpack` (`ctest` and `cmake` are
+    // refused), Buck 1's `buck`, `muon` (meson's twin) and `samu` (ninja's) run a project's build
+    // files; and icecream's `icerun` and `iceccd` and `distccd` run the compiler commands they are
+    // handed. (`buck` reaches #7833's `buck2` by its unversioned form too: `buck2` keeps a row of
+    // its own, and a unit test pins it.)
+    "rebar3",
+    "sdk",
+    "nvm",
+    "bundler",
+    "esy",
+    "ocamlfind",
+    "air",
+    "modd",
+    "watchman",
+    "ccmake",
+    "cpack",
+    "buck",
+    "muon",
+    "samu",
+    "icerun",
+    "iceccd",
+    "distccd",
+    // The package managers and installers #7964's comment names, refused whole, as
+    // `pacman`, `installpkg` and `xbps-install` are: Slackware's `upgradepkg` runs a
+    // package's `doinst.sh`, `xbps-reconfigure` its `INSTALL` script, the AUR helpers
+    // `pikaur`, `trizen`, `aura`, `pamac` and `yaourt` build a `PKGBUILD`, and Arch's
+    // `pacstrap` runs `pacman` into a new root. `arch-chroot`, which runs the command after
+    // it in one, is refused already by REFUSED_NAMES' `arch` and `chroot` meeting its forms
+    // by chance, so it has a row of its own (a unit test pins it).
+    "upgradepkg",
+    "xbps-reconfigure",
+    "pikaur",
+    "trizen",
+    "aura",
+    "pamac",
+    "yaourt",
+    "pacstrap",
+    "arch-chroot",
+    // The terminals #7988 names beside #7964's, refused whole on what each is for, as `xterm` and
+    // `kitty` are: `xfce4-terminal`, `mate-terminal`, `terminator`, `tilix`, `foot`, `urxvt` and
+    // `rxvt`, suckless `st`, `ghostty`, `lxterminal`, `qterminal`, `terminology`, GNOME
+    // Console's `kgx`, and `ptyxis` each run the command they are handed in the window they open,
+    // most of them by `-e` as `xterm` does; `footclient` has a `foot` server open one, kitty's
+    // `kitten` has the running kitty launch one (`kitten @ launch`), and Debian's
+    // `x-terminal-emulator` is whichever terminal the system names. Then the tmux session runners
+    // `tmuxinator` and `tmuxp`, which run the commands of a YAML file in the panes they open
+    // (`tmux` is refused), and `tmate`, tmux's fork (#7988's comment).
+    "kitten",
+    "xfce4-terminal",
+    "mate-terminal",
+    "terminator",
+    "tilix",
+    "foot",
+    "footclient",
+    "urxvt",
+    "rxvt",
+    "st",
+    "ghostty",
+    "x-terminal-emulator",
+    "lxterminal",
+    "qterminal",
+    "terminology",
+    "kgx",
+    "ptyxis",
+    "tmuxinator",
+    "tmuxp",
+    "tmate",
+    // The VM and container runners #7988 names, refused whole on what each is for, as `lima`,
+    // `multipass` and `orbctl` are: OrbStack's `orb`, `orbctl`'s other name, runs a command in its
+    // Linux machine; Parallels' `prlctl exec`, UTM's `utmctl exec`, `tart exec` and VirtualBox's
+    // `VBoxManage guestcontrol run` run one in a VM's guest; `lxc exec` and `incus exec` in a
+    // container; `virsh` drives libvirt's guests, its QEMU agent's commands among them; `qemu`
+    // reaches every `qemu-system-*` by its first part, and the user-mode `qemu-<arch>`, which runs
+    // a program built for another CPU; and `wsl` runs a command in a WSL distribution. The `lxc`
+    // row also reaches the rows `lxc-attach`, `lxc-execute` and `lxc-init` by their first part, so
+    // each keeps a row of its own (a unit test pins them).
+    "orb",
+    "prlctl",
+    "utmctl",
+    "tart",
+    "vboxmanage",
+    "lxc",
+    "incus",
+    "virsh",
+    "qemu",
+    "wsl",
+    // The compilers and shells #7988 names that run code, siblings of the runtimes #7964 refuses,
+    // refused on this list and not on REFUSED_NAMES, as those are (ADR 0112's amendment for #7964):
+    // `runhaskell`, `runghc`'s twin, runs a Haskell file and `ghci` (`-e`) code; `kotlinc -script`
+    // runs a Kotlin script; `scalac`'s macros and compiler plugins run as it compiles; `groovysh`
+    // and Elixir's `iex` are shells; `clj` is `clojure`'s REPL front-end; `erlc` runs a module's
+    // parse transforms; and `jbang` runs the Java file it is handed. QuickJS's `qjsc`, `qjs`'s
+    // compiler, runs the C compiler to build what it makes, and is kept with them on the
+    // conservative side.
+    "runhaskell",
+    "ghci",
+    "kotlinc",
+    "scalac",
+    "groovysh",
+    "clj",
+    "iex",
+    "erlc",
+    "qjsc",
+    "jbang",
+    // The interpreters and runtimes of #7988's comment, refused on this list and not on
+    // REFUSED_NAMES, as #7964's are: each runs the code or the script it is handed. The Clojure and
+    // Lisp family: babashka's `bb` and `nbb`, `janet`, `fennel`, MoonScript's `moon`, Chez Scheme's
+    // `chez`, `scheme` and `petite`, CHICKEN's `csi` (the C# REPL's name too, which runs C#),
+    // Gambit's `gsi`, `chibi-scheme`, `ecl`, `ccl`, `abcl`, `kawa` and `lfe`. Then `jython`,
+    // `jruby`, `truffleruby`, `graalpy`, `mruby`, `ocamlrun` (OCaml's bytecode), `utop`, `tclkit`,
+    // `expectk` (`expect` is refused), F#'s `fsi`, `scriptcs`, the ClojureScript runners `planck`
+    // and `lumo`, and the compilers whose `run` builds and runs a program: `gleam`, `roc`, `odin`
+    // and `hare`.
+    "bb",
+    "nbb",
+    "janet",
+    "fennel",
+    "moon",
+    "chez",
+    "scheme",
+    "petite",
+    "csi",
+    "gsi",
+    "chibi-scheme",
+    "ecl",
+    "ccl",
+    "abcl",
+    "kawa",
+    "lfe",
+    "jython",
+    "jruby",
+    "truffleruby",
+    "graalpy",
+    "mruby",
+    "ocamlrun",
+    "utop",
+    "tclkit",
+    "expectk",
+    "fsi",
+    "scriptcs",
+    "planck",
+    "lumo",
+    "gleam",
+    "roc",
+    "odin",
+    "hare",
+    // The tracers of #7988's comment, refused whole, as `strace` and `bpftrace` are: SystemTap's
+    // `stap -c` runs the command it traces, and its `-g` embeds C in the kernel; `heaptrack` runs
+    // the program after it to trace its heap.
+    "stap",
+    "heaptrack",
+    // The build and version managers and the cron siblings #7988 names, refused whole on what each
+    // is for: rebar 2's `rebar` runs a project's hooks and plugins, as `rebar3` does (and reaches
+    // the `rebar3` row by its unversioned form, so `rebar3` keeps a row of its own, which a unit
+    // test pins); `nimble` runs a package's NimScript tasks, Crystal's `shards` its `postinstall`,
+    // D's `dub` its build's commands, `flutter` a project's build and the app `flutter run` starts,
+    // `mill` a build's Scala, `ghcup run` the command after it, and tj's `n` the command its `exec`
+    // and `run` are handed under a Node version (#7988's comment); then jobber's `jobberrunner`,
+    // which runs a jobfile's commands, and bcron's `bcrontab`, which installs the table `bcron`
+    // runs, as `crontab` does.
+    "rebar",
+    "nimble",
+    "shards",
+    "dub",
+    "flutter",
+    "mill",
+    "ghcup",
+    "n",
+    "jobberrunner",
+    "bcrontab",
+    // The configuration, proxy and notifier runners #7988 names, refused whole on what each is for:
+    // `pyinfra` runs a deploy file's Python and the commands it names on the hosts it is handed;
+    // `mitmproxy`, `mitmdump` and `mitmweb` load the Python script their `-s` names; and, from
+    // #7988's comment, `terminal-notifier -execute` runs a shell command when its notification is
+    // clicked.
+    "pyinfra",
+    "mitmproxy",
+    "mitmdump",
+    "mitmweb",
+    "terminal-notifier",
+    // The terminals #8017 names beside #7964's and #7988's, refused whole on what each is for, as
+    // `xterm` and `kitty` are: `rio`, `contour`, `cool-retro-term`, `sakura`, the drop-down
+    // terminals `guake`, `tilda` and `yakuake`, Eterm's `eterm` (its program is `Eterm`, and every
+    // form is lowercased), `aterm`, `mlterm`, `roxterm`, COSMIC's `cosmic-term`,
+    // `blackbox-terminal`, `deepin-terminal`, `hyper`, `tabby` and `warp-terminal` each run the
+    // command they are handed, or the shell their settings name, in the window they open.
+    "rio",
+    "contour",
+    "cool-retro-term",
+    "sakura",
+    "guake",
+    "tilda",
+    "yakuake",
+    "eterm",
+    "aterm",
+    "mlterm",
+    "roxterm",
+    "cosmic-term",
+    "blackbox-terminal",
+    "deepin-terminal",
+    "hyper",
+    "tabby",
+    "warp-terminal",
+    // The tmux session managers #8017 names beside `tmuxinator` and `tmuxp`, refused whole on
+    // what each is for: `teamocil`, `smug`, `sesh` and `tmuxifier` run the commands of a layout
+    // file in the panes they open, and `mux`, a name `tmuxinator` is often installed or aliased
+    // as, by #8017's account, is kept with them on the conservative side.
+    "teamocil",
+    "smug",
+    "sesh",
+    "tmuxifier",
+    "mux",
+    // The VM and container runners #8017 names beside #7964's and #7988's, refused whole on what
+    // each is for, as `lima`, `lxc` and `virsh` are: libguestfs's `virt-customize`
+    // (`--run-command`) and `virt-sysprep` run a command in a guest's disk image and `guestfish`
+    // runs one there by its `command` and `sh`; `virt-install` installs and boots a guest;
+    // `crictl exec` runs a command in a container, and the runtime `youki` runs one, as `runc`
+    // and `crun` do; `firecracker`, `vfkit`, `hyperkit` and `xhyve` boot the guest they are
+    // handed, and `krunvm` runs a command in a micro-VM; `lxd` is the daemon `lxc` drives;
+    // VirtualBox's `VBoxHeadless` (its row is `vboxheadless`, as every form is lowercased) starts
+    // a VM; and Parallels' `prlsrvctl`, which sets up the server `prlctl` drives, is kept with
+    // them on the conservative side.
+    "virt-customize",
+    "virt-sysprep",
+    "guestfish",
+    "virt-install",
+    "crictl",
+    "youki",
+    "firecracker",
+    "vfkit",
+    "krunvm",
+    "hyperkit",
+    "xhyve",
+    "lxd",
+    "vboxheadless",
+    "prlsrvctl",
+    // The interpreters #8017 names, refused on this list and not on REFUSED_NAMES, as #7964's and
+    // #7988's are: each runs the code or the script it is handed. `newlisp`, `picolisp`, Gerbil's
+    // `gxi` and `gerbil`, CHICKEN's compiler `csc` (`csi` is refused; `csc` is also the C#
+    // compiler's name, whose analyzers and source generators run as it compiles), the shell
+    // `murex`, Ammonite's `amm` and `ammonite`, and coursier's `cs` and `coursier` (`cs launch`
+    // runs what it fetches).
+    "newlisp",
+    "picolisp",
+    "gxi",
+    "gerbil",
+    "csc",
+    "murex",
+    "amm",
+    "ammonite",
+    "cs",
+    "coursier",
+    // The tracer #8017 names, refused whole, as `strace` and `bpftrace` are: macOS's own `ktrace`
+    // runs the command its `-c` names under `ktrace trace` and `ktrace artrace`, by its manual,
+    // and stops tracing when it exits; the copy on macOS is a binary, with no source to read.
+    "ktrace",
     // Kept offered, Allow once on the exact command alone (#5799, D-5619-7): `ssh`, `scp`,
     // `sftp`, `rsync`, `kubectl`, `psql`, `zip` and `wget` are the usual reason a chat is handed a
     // key at all. Only their forms that name a command, or a file that can, are refused
