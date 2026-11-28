@@ -126,7 +126,7 @@ type Measured = {
 };
 
 /**
- * **What the window holds and asks now: the baseline** (2026-11-28, on main at 15eab6a312; the
+ * **What the window holds and asks now: the baseline** (2026-11-28, on main at 028585af1e; the
  * listeners, a pane given a chat and a chat started lowered by W1, #7909; `sandbox_state` by
  * W0, #7908). Measured as `main.tsx` wires the window, the reads of `SHARED_READS` shared.
  *
