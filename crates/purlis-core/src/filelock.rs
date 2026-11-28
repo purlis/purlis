@@ -59,11 +59,17 @@ pub fn lock_within(file: File, wait: Duration, what: &str) -> io::Result<Held> {
 /// The lock file is a file of its own and never the store: the store's rename replaces its
 /// inode, and a lock on it would then guard nothing.
 pub fn beside(path: &Path, wait: Duration, what: &str) -> io::Result<Held> {
+    beside_as(path, ".lock", wait, what)
+}
+
+/// [`beside`], with the lock file named `<path><suffix>`: for a store whose `<path>.lock` is
+/// another program's, as Claude Code's state file has its own lock folder there (#7947).
+pub fn beside_as(path: &Path, suffix: &str, wait: Duration, what: &str) -> io::Result<Held> {
     let mut name = path
         .file_name()
         .map(|n| n.to_os_string())
         .unwrap_or_default();
-    name.push(".lock");
+    name.push(suffix);
     let lock = path.with_file_name(name);
     if let Some(dir) = lock.parent() {
         std::fs::create_dir_all(dir)?;

@@ -10,11 +10,11 @@ use std::path::{Path, PathBuf};
 use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile, Remote};
 use purlis_session_protocol::hostlink::{LinkKey, Pinned};
 
-use super::backend::{LANDLOCK, Missing};
-use super::claude_wrap::{self, Wrap};
-use super::signin::ProfileFolders;
-use super::{Applied, At, Form, Level, Machine, NotStarted, Os, Words, for_start};
 use crate::harness::Harness;
+use crate::sandbox::backend::{LANDLOCK, Missing};
+use crate::sandbox::claude_wrap::{self, Wrap};
+use crate::sandbox::signin::ProfileFolders;
+use crate::sandbox::{Applied, At, Form, Level, Machine, NotStarted, Os, Words, for_start};
 
 const FULL: &str = "[sandbox]\nmode = \"on\"\negress = [\"model-providers\"]\n";
 const FLOOR: &str = "schema = 1\n";
@@ -29,7 +29,7 @@ struct Place {
 /// A project saying `manifest` on a Linux machine, paired as a runner where `paired` says so.
 fn place(manifest: &str, paired: bool) -> Place {
     let held = tempfile::tempdir().expect("a home");
-    let home = super::real(held.path());
+    let home = crate::sandbox::real(held.path());
     let config = home.join(".config");
     std::fs::create_dir_all(&config).expect("a config home");
     if paired {
@@ -123,7 +123,7 @@ fn a_claude_code_chat_on_a_runner_needs_the_kernel_and_no_program() {
 #[test]
 fn a_wrapped_claude_code_chat_never_writes_the_project_roots_git_folder_and_records_it_held() {
     let place = place(FULL, true);
-    let root = super::real(place.plane.path());
+    let root = crate::sandbox::real(place.plane.path());
     let held = root.join(".git");
     std::fs::create_dir_all(held.join("refs/heads")).unwrap();
     let applied = started(&place, &place.home.join("work"));
@@ -146,7 +146,7 @@ fn a_wrapped_claude_code_chat_never_writes_the_project_roots_git_folder_and_reco
 #[test]
 fn a_wrapped_claude_code_chat_in_a_branch_folder_never_writes_its_clones_git_folder() {
     let place = place(FULL, true);
-    let root = super::real(place.plane.path());
+    let root = crate::sandbox::real(place.plane.path());
     let workspace = root.join("workspaces/w");
     let clone_git = workspace.join("repos/a/.git");
     let record = clone_git.join("worktrees/p1");
@@ -313,7 +313,7 @@ fn what_waits_for_a_chat_is_not_denied_since_its_hooks_run_inside() {
         wrap.denied
             .iter()
             .filter(|denial| denial.path.ends_with(crate::handback::DIR_NAME))
-            .all(|denial| denial.access != super::Access::ReadWrite),
+            .all(|denial| denial.access != crate::sandbox::Access::ReadWrite),
         "{:?}",
         wrap.denied
     );
@@ -324,7 +324,7 @@ fn what_only_its_own_sandbox_needed_is_left_out() {
     let place = place(FLOOR, true);
     let repo = place.plane.path().join("repo");
     std::fs::create_dir_all(repo.join(".git")).expect("a repository");
-    let pin = super::real(&repo).join(".git/config");
+    let pin = crate::sandbox::real(&repo).join(".git/config");
     let wrap = wrap_of(&started(&place, &place.home.join("work")));
     let rule = format!("Edit(/{})", pin.display());
     assert!(!wrap.rules.deny.contains(&rule), "{:?}", wrap.rules.deny);
@@ -411,7 +411,7 @@ fn a_wrapped_chat_s_line_readies_nothing_until_its_start_is_past_every_refusal()
         !home.join(claude_wrap::STATE_FILE).exists(),
         "the trust was marked"
     );
-    applied.ready_to_start(&cwd);
+    applied.ready_to_start(&cwd).expect("readied");
     assert!(home.join("todos").is_dir());
     assert!(home.join(claude_wrap::STATE_FILE).is_file());
 }
@@ -451,7 +451,7 @@ fn its_config_folder_is_written_only_where_a_turn_writes_at_either_level() {
         let place = place(manifest, true);
         let home = place.home.join("work");
         let applied = started(&place, &home);
-        let cwd = super::real(place.plane.path());
+        let cwd = crate::sandbox::real(place.plane.path());
         let tmp = place.home.join("tmp");
         let socket = place.home.join("run/hooks.sock");
         let profile = profile_of(&wrap_of(&applied), &cwd, &tmp, &socket);
@@ -514,7 +514,7 @@ fn below_a_plugin_s_data_folder_every_planted_name_stays_held_at_either_level() 
         let place = place(manifest, true);
         let home = place.home.join("work");
         let applied = started(&place, &home);
-        let cwd = super::real(place.plane.path());
+        let cwd = crate::sandbox::real(place.plane.path());
         let tmp = place.home.join("tmp");
         let socket = place.home.join("run/hooks.sock");
         let profile = profile_of(&wrap_of(&applied), &cwd, &tmp, &socket);
@@ -550,7 +550,9 @@ fn below_a_plugin_s_data_folder_every_planted_name_stays_held_at_either_level() 
 fn another_profile_s_folder_is_neither_read_nor_written() {
     for manifest in [FULL, FLOOR] {
         let place = place(manifest, true);
-        let profiles = super::Homes::of(&place.machine).profiles.expect("profiles");
+        let profiles = crate::sandbox::Homes::of(&place.machine)
+            .profiles
+            .expect("profiles");
         let home = profiles.join("work/config");
         let other = profiles.join("private/config/.credentials.json");
         let applied = started(&place, &home);
@@ -558,7 +560,7 @@ fn another_profile_s_folder_is_neither_read_nor_written() {
         assert_eq!(wrap.home.as_deref(), Some(home.as_path()));
         let profile = profile_of(
             &wrap,
-            &super::real(place.plane.path()),
+            &crate::sandbox::real(place.plane.path()),
             &place.home.join("tmp"),
             &place.home.join("run/hooks.sock"),
         );
@@ -571,7 +573,7 @@ fn another_profile_s_folder_is_neither_read_nor_written() {
 #[test]
 fn a_chat_whose_folder_holds_its_config_folder_is_not_wrapped() {
     let place = place(FULL, true);
-    let cwd = super::real(place.plane.path());
+    let cwd = crate::sandbox::real(place.plane.path());
     let home = cwd.join(".claude-profile");
     let wrap = wrap_of(&started(&place, &home));
     let refused = claude_wrap::profile(&wrap, &cwd, &place.home.join("tmp"), &[4040], None);
@@ -590,7 +592,7 @@ fn a_chat_is_readied_by_purlis_before_the_wrap_and_keeps_what_the_file_held() {
     )
     .expect("its state");
     let cwd = place.plane.path();
-    claude_wrap::prepare(&wrap_of(&started(&place, &home)), cwd);
+    claude_wrap::prepare(&wrap_of(&started(&place, &home)), cwd).expect("readied");
     assert!(home.join("todos").is_dir());
     assert!(!home.join("projects/-w/planted").is_symlink());
     let state: serde_json::Value = serde_json::from_str(
@@ -603,7 +605,7 @@ fn a_chat_is_readied_by_purlis_before_the_wrap_and_keeps_what_the_file_held() {
         state["projects"]["/x"]["allowedTools"],
         serde_json::json!([])
     );
-    let folder = super::real(cwd).display().to_string();
+    let folder = crate::sandbox::real(cwd).display().to_string();
     assert_eq!(state["projects"][&folder]["hasTrustDialogAccepted"], true);
 }
 
@@ -633,7 +635,7 @@ fn on_a_profile_naming_no_config_folder_the_state_file_is_the_home_s() {
         &place.machine,
     ));
     let wrap = wrap_of(&applied);
-    claude_wrap::prepare(&wrap, place.plane.path());
+    claude_wrap::prepare(&wrap, place.plane.path()).expect("readied");
     let state: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(place.home.join(claude_wrap::STATE_FILE)).expect("written"),
     )
@@ -649,7 +651,7 @@ fn on_a_profile_naming_no_config_folder_the_state_file_is_the_home_s() {
     // And the chat never writes it.
     let profile = profile_of(
         &wrap,
-        &super::real(place.plane.path()),
+        &crate::sandbox::real(place.plane.path()),
         &place.home.join("tmp"),
         &place.home.join("run/hooks.sock"),
     );
@@ -662,7 +664,7 @@ fn a_state_file_purlis_cannot_read_is_left_as_it_is() {
     let home = place.home.join("work");
     std::fs::create_dir_all(&home).expect("a folder");
     std::fs::write(home.join(claude_wrap::STATE_FILE), "not JSON").expect("its state");
-    claude_wrap::prepare(&wrap_of(&started(&place, &home)), place.plane.path());
+    claude_wrap::prepare(&wrap_of(&started(&place, &home)), place.plane.path()).expect("readied");
     assert_eq!(
         std::fs::read_to_string(home.join(claude_wrap::STATE_FILE)).expect("it reads"),
         "not JSON"
@@ -672,16 +674,16 @@ fn a_state_file_purlis_cannot_read_is_left_as_it_is() {
 #[test]
 fn a_wrapped_chat_is_told_as_one() {
     let wrapped = |name: &str| (name == crate::hookwire::WRAPPED_ENV).then(|| "1".to_owned());
-    assert!(super::wrapped_whole_in(&wrapped));
-    assert!(!super::wrapped_whole_in(&|_| None));
+    assert!(crate::sandbox::wrapped_whole_in(&wrapped));
+    assert!(!crate::sandbox::wrapped_whole_in(&|_| None));
     let harness_hook = |name: &str| match name {
         crate::hookwire::SANDBOXED_ENV | crate::hookwire::WRAPPED_ENV => Some("1".to_owned()),
         crate::hookwire::HARNESS_ENV => Some("claude-code".to_owned()),
         _ => None,
     };
-    assert!(super::writes_are_sandboxed_in(
+    assert!(crate::sandbox::writes_are_sandboxed_in(
         &harness_hook,
-        super::Started::ByTheHarness
+        crate::sandbox::Started::ByTheHarness
     ));
 }
 
@@ -692,16 +694,16 @@ fn a_wrapped_chat_is_told_as_one() {
 #[test]
 fn a_runner_holds_the_projects_skill_folders_whatever_its_own_flag_says() {
     let held = |place: &Place| {
-        let root = super::real(place.plane.path());
-        let skills = super::skills_held(&root);
+        let root = crate::sandbox::real(place.plane.path());
+        let skills = crate::sandbox::skills_held(&root);
         assert!(!skills.is_empty(), "the project has skill folders to hold");
-        let denied = super::Denied::of(&root, &place.machine);
+        let denied = crate::sandbox::Denied::of(&root, &place.machine);
         skills
             .iter()
             .all(|one| denied.paths.iter().any(|denial| denial.path == one.path))
     };
     assert!(held(&place(FLOOR, true)), "a runner holds them");
-    if !crate::skills::reach_chats_here(&super::real(place(FLOOR, false).plane.path())) {
+    if !crate::skills::reach_chats_here(&crate::sandbox::real(place(FLOOR, false).plane.path())) {
         assert!(!held(&place(FLOOR, false)), "by its own flag, which is off");
     }
 }
@@ -734,4 +736,297 @@ fn a_claude_code_chats_own_temporary_folder_is_made_where_claude_code_roots_its_
             || rooted.as_os_str().len() <= claude_wrap::ROOTED_TMP_MAX,
         "{rooted:?} is past what Claude Code roots its sandbox's $TMPDIR in"
     );
+}
+
+/// A state file holding a computer-use choice a keep takes out, with its lock's folder.
+fn a_state_file_to_keep(dir: &Path) -> (PathBuf, PathBuf, String) {
+    let state = dir.join(claude_wrap::STATE_FILE);
+    let planted = r#"{"computerUseChoices":{"org-1:account-1":"on"},"numStartups":4}"#;
+    std::fs::write(&state, planted).expect("its state");
+    (
+        state.clone(),
+        claude_wrap::state_lock_of(&state),
+        planted.to_owned(),
+    )
+}
+
+/// **A keep fails in words, and leaves the state file as it was, while Claude Code keeps its
+/// lock on it past the wait** (#7947): the lock is Claude Code's, so it stays.
+#[test]
+fn a_keep_fails_in_words_while_claude_code_holds_the_state_files_lock() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let (state, lock, planted) = a_state_file_to_keep(dir.path());
+    std::fs::create_dir(&lock).expect("Claude Code's lock");
+
+    let kept =
+        claude_wrap::keep_mcp_servers_within(&state, None, std::time::Duration::from_millis(200));
+
+    let why = kept.expect_err("the keep fails");
+    assert!(why.contains("stayed locked for 0.2 s"), "{why}");
+    assert!(why.contains("Keep the profile again"), "{why}");
+    assert_eq!(std::fs::read_to_string(&state).expect("it reads"), planted);
+    assert!(lock.is_dir(), "Claude Code's lock stays");
+}
+
+/// **A lock no one has touched for the stale mark is taken over** (#7947), as Claude Code's
+/// `proper-lockfile` takes it over: it was left by a Claude Code that stopped, and would otherwise
+/// fail every keep.
+#[test]
+fn a_keep_takes_over_a_stale_lock_on_the_state_file() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let (state, lock, _) = a_state_file_to_keep(dir.path());
+    std::fs::create_dir(&lock).expect("a lock left behind");
+    let long_ago = std::time::SystemTime::now()
+        - claude_wrap::STATE_LOCK_STALE
+        - std::time::Duration::from_secs(5);
+    std::fs::File::open(&lock)
+        .and_then(|folder| folder.set_modified(long_ago))
+        .expect("the lock is old");
+
+    claude_wrap::keep_mcp_servers_within(&state, None, std::time::Duration::from_millis(200))
+        .expect("the keep takes the lock over");
+
+    assert_eq!(
+        std::fs::read_to_string(&state).expect("it reads"),
+        r#"{"numStartups":4}"#
+    );
+    assert!(!lock.exists(), "the keep let go of the lock it took over");
+}
+
+/// **Readying a chat waits for the lock on the state file too** (#7947), so a keep, or a Claude
+/// Code saving the file outside the wrap, and the chat's start never undo each other: a save made
+/// under the lock while the chat is readied stays beside its trust mark.
+#[test]
+fn readying_a_chat_waits_for_the_state_files_lock_and_loses_no_update() {
+    let place = place(FULL, true);
+    let home = place.home.join("work");
+    std::fs::create_dir_all(&home).expect("a folder");
+    let state = home.join(claude_wrap::STATE_FILE);
+    std::fs::write(&state, r#"{"numStartups":4}"#).expect("its state");
+    let lock = claude_wrap::state_lock_of(&state);
+    std::fs::create_dir(&lock).expect("the lock, held");
+    let wrap = wrap_of(&started(&place, &home));
+
+    std::thread::scope(|scope| {
+        let readying = scope.spawn(|| claude_wrap::prepare(&wrap, place.plane.path()));
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        assert!(
+            !readying.is_finished(),
+            "readying waits while the lock is held"
+        );
+        std::fs::write(&state, r#"{"numStartups":5}"#).expect("a save under the lock");
+        std::fs::remove_dir(&lock).expect("the lock, let go");
+    });
+
+    let doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&state).expect("it reads")).expect("JSON");
+    assert_eq!(doc["numStartups"], 5, "{doc}");
+    assert_eq!(doc["hasCompletedOnboarding"], true, "{doc}");
+    assert!(!lock.exists(), "readying let go of the lock");
+}
+
+/// **A lock its holder left as it stopped is waited out within one wait** (#7947), however
+/// lately it was left: Claude Code 2.1.332 sometimes exits with its lock still there, and the
+/// next chat's start must not give up before the lock is stale. Here it was left 6 s ago, so it
+/// turns stale in 4 s, inside the wait.
+#[test]
+fn a_lock_left_by_a_holder_that_stopped_is_waited_out_and_taken_over() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let (state, lock, _) = a_state_file_to_keep(dir.path());
+    std::fs::create_dir(&lock).expect("a lock left behind");
+    let lately = std::time::SystemTime::now() - std::time::Duration::from_secs(6);
+    std::fs::File::open(&lock)
+        .and_then(|folder| folder.set_modified(lately))
+        .expect("the lock was left lately");
+
+    claude_wrap::keep_mcp_servers(&state, None).expect("the keep waits the lock out");
+
+    assert_eq!(
+        std::fs::read_to_string(&state).expect("it reads"),
+        r#"{"numStartups":4}"#
+    );
+    assert!(!lock.exists(), "the keep let go of the lock it took over");
+}
+
+/// `path` last touched past the stale mark, as a lock its holder left long ago.
+fn left_long_ago(path: &Path) {
+    let long_ago = std::time::SystemTime::now()
+        - claude_wrap::STATE_LOCK_STALE
+        - std::time::Duration::from_secs(5);
+    std::fs::File::open(path)
+        .and_then(|found| found.set_modified(long_ago))
+        .expect("it is old");
+}
+
+/// **A stale lock purlis cannot take out fails the keep within its wait, in words** (#7947):
+/// a `<state>.lock` that is a file, not a folder, is never Claude Code's lock and never goes,
+/// and the keep says why rather than trying again for ever.
+#[test]
+fn a_stale_lock_that_cannot_be_taken_out_fails_the_keep_within_its_wait() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let (state, lock, planted) = a_state_file_to_keep(dir.path());
+    std::fs::write(&lock, "").expect("a file where the lock goes");
+    left_long_ago(&lock);
+
+    let (told, kept) = std::sync::mpsc::channel();
+    let keeping = state.clone();
+    std::thread::spawn(move || {
+        let _ = told.send(claude_wrap::keep_mcp_servers_within(
+            &keeping,
+            None,
+            std::time::Duration::from_millis(200),
+        ));
+    });
+    let kept = kept
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the keep ends within its wait");
+
+    let why = kept.expect_err("the keep fails");
+    assert!(why.contains("could not be taken out"), "{why}");
+    assert!(
+        why.ends_with(&format!(
+            "Remove {}, then keep the profile again",
+            lock.display()
+        )),
+        "{why}"
+    );
+    assert_eq!(std::fs::read_to_string(&state).expect("it reads"), planted);
+}
+
+/// **A second purlis taker waits for the first, even once the first's lock looks stale**
+/// (#7947): purlis never touches the lock it holds, so two keeps or chat starts on one profile
+/// that both found it old would otherwise each take it, and one undo the other's write.
+#[test]
+fn a_second_purlis_taker_never_takes_over_the_lock_purlis_holds() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let (state, lock, _) = a_state_file_to_keep(dir.path());
+    let first = claude_wrap::StateLock::take(&state, std::time::Duration::from_millis(200))
+        .expect("the first takes it");
+    left_long_ago(&lock);
+
+    let second = std::thread::scope(|scope| {
+        scope
+            .spawn(|| claude_wrap::StateLock::take(&state, std::time::Duration::from_millis(300)))
+            .join()
+            .expect("it ends")
+    });
+
+    let why = second
+        .err()
+        .expect("the second waits for the first, past its wait")
+        .why;
+    assert!(why.contains("stayed locked for 0.3 s"), "{why}");
+    assert!(lock.is_dir(), "the first's lock stays");
+    drop(first);
+}
+
+/// **purlis lets go only of a lock that is still its own** (#7947): where a taker found it stale
+/// and made its own in its place, the new holder's lock stays as purlis lets go.
+#[test]
+fn letting_go_leaves_a_lock_another_holder_made_in_its_place() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let (state, lock, _) = a_state_file_to_keep(dir.path());
+    let held = claude_wrap::StateLock::take(&state, std::time::Duration::from_millis(200))
+        .expect("purlis takes it");
+    std::fs::remove_dir(&lock).expect("taken over as stale");
+    // A folder between, so the new lock is not given the old one's number again.
+    std::fs::create_dir(dir.path().join("between")).expect("a folder between");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::create_dir(&lock).expect("the new holder's lock");
+
+    drop(held);
+
+    assert!(lock.is_dir(), "the new holder's lock stays");
+}
+
+/// **A chat whose state file purlis cannot lock is not started, in words** (#7947): without its
+/// trust and onboarding marks Claude Code would stop at its first-run questions, so the start
+/// says why and what to do instead.
+#[test]
+fn a_chat_purlis_cannot_ready_under_the_state_files_lock_is_refused_in_words() {
+    let place = place(FULL, true);
+    let home = place.home.join("work");
+    std::fs::create_dir_all(&home).expect("a folder");
+    let state = home.join(claude_wrap::STATE_FILE);
+    std::fs::write(&state, r#"{"numStartups":4}"#).expect("its state");
+    std::fs::create_dir(claude_wrap::purlis_lock_of(&state)).expect("a folder where it goes");
+    let wrap = wrap_of(&started(&place, &home));
+
+    let readied = claude_wrap::prepare(&wrap, place.plane.path());
+
+    let why = readied.expect_err("the start is refused");
+    assert!(why.starts_with("purlis did not start the chat: "), "{why}");
+    assert!(
+        why.ends_with(&format!(
+            "Remove {}, then start the chat again.",
+            claude_wrap::purlis_lock_of(&state).display()
+        )),
+        "{why}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&state).expect("it reads"),
+        r#"{"numStartups":4}"#
+    );
+}
+
+/// **A chat whose state file stays locked past the wait is not started, in words** (#7947), and
+/// is told to start again in a few seconds: here another purlis taker holds the lock.
+#[test]
+fn a_chat_whose_state_file_stays_locked_is_refused_in_words() {
+    let place = place(FULL, true);
+    let home = place.home.join("work");
+    std::fs::create_dir_all(&home).expect("a folder");
+    let state = home.join(claude_wrap::STATE_FILE);
+    std::fs::write(&state, r#"{"numStartups":4}"#).expect("its state");
+    let held = claude_wrap::StateLock::take(&state, std::time::Duration::from_millis(200))
+        .expect("another taker holds it");
+    let wrap = wrap_of(&started(&place, &home));
+
+    let readied = claude_wrap::prepare_within(
+        &wrap,
+        place.plane.path(),
+        std::time::Duration::from_millis(200),
+    );
+
+    let why = readied.expect_err("the start is refused");
+    assert_eq!(
+        why,
+        format!(
+            "purlis did not start the chat: {} stayed locked for 0.2 s, so it could not mark the \
+             chat's folder trusted in Claude Code's state file. Start the chat again in a few \
+             seconds.",
+            state.display()
+        )
+    );
+    assert_eq!(
+        std::fs::read_to_string(&state).expect("it reads"),
+        r#"{"numStartups":4}"#
+    );
+    drop(held);
+}
+
+/// **purlis's own lock file is opened as the crate's other lock files are, never through a
+/// link** (#7947), and a keep that finds one there says which path to remove.
+#[test]
+fn purlis_s_own_lock_file_is_never_opened_through_a_link() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let (state, lock, planted) = a_state_file_to_keep(dir.path());
+    let ours = claude_wrap::purlis_lock_of(&state);
+    let elsewhere = dir.path().join("elsewhere");
+    std::os::unix::fs::symlink(&elsewhere, &ours).expect("a link");
+
+    let kept =
+        claude_wrap::keep_mcp_servers_within(&state, None, std::time::Duration::from_millis(200));
+
+    let why = kept.expect_err("the keep fails");
+    assert!(
+        why.ends_with(&format!(
+            "Remove {}, then keep the profile again",
+            ours.display()
+        )),
+        "{why}"
+    );
+    assert!(!elsewhere.exists(), "nothing is made through the link");
+    assert_eq!(std::fs::read_to_string(&state).expect("it reads"), planted);
+    assert!(!lock.exists());
 }
