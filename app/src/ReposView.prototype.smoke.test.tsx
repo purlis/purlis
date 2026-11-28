@@ -18,7 +18,7 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
-const theList = () => screen.getByRole("grid", { name: "Repos and their branch folders" });
+const theList = () => screen.getByRole("grid", { name: "Branch folders" });
 const rowNamed = (name: RegExp | string) => within(theList()).getByRole("row", { name });
 
 describe("Repos view prototype", () => {
@@ -40,12 +40,31 @@ describe("Repos view prototype", () => {
     expect(theList().textContent).not.toMatch(/recordsmeet|inthe|thelisted/);
   });
 
-  it("lists Needs you once, at the top, each row with its repo and its action", () => {
+  it("lists Needs you first, each row with its action and its reason in words", () => {
     render(<all.TheView />);
     const needs = within(theList()).getAllByRole("rowgroup")[0];
-    expect(within(needs).getByRole("row", { name: /needs you/i })).toBeTruthy();
     for (const action of ["Resolve", "See check", "Merge"])
       expect(within(needs).getByRole("button", { name: action })).toBeTruthy();
+    expect(needs.textContent).toMatch(/conflicts with main\. Resolve it/);
+  });
+
+  it("folds Working behind one line past 8 rows, and no second line is a branch", () => {
+    render(<all.TheView />);
+    expect(rowNamed(/^\d+ working$/)).toBeTruthy();
+    for (const below of theList().querySelectorAll('[data-part="below"]'))
+      expect(below.textContent).not.toMatch(/-[a-z0-9]{8}\b/);
+  });
+
+  it("filters the list by a tile, marks it chosen, and Everything goes back", async () => {
+    const user = userEvent.setup();
+    render(<all.TheView />);
+    const tiles = screen.getByRole("group", { name: "Show" });
+    const needTile = within(tiles).getByRole("button", { name: /need you/ });
+    await user.click(needTile);
+    expect(needTile.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByRole("row", { name: /working$/ })).toBeNull();
+    await user.click(within(tiles).getByRole("button", { name: /^Everything/ }));
+    expect(rowNamed(/^\d+ working$/)).toBeTruthy();
   });
 
   it("counts a failed clone on the badge and lists it in Needs you", () => {
@@ -78,15 +97,14 @@ describe("Repos view prototype", () => {
   it("asks with a list before Clear, removes what goes, and Restore brings one back", async () => {
     const user = userEvent.setup();
     render(<all.SweepOff />);
-    const finished = within(theList()).getAllByRole("row", { name: /^Finished/ })[0];
-    await user.click(within(finished).getByRole("button", { name: /^Clear/ }));
+    await user.click(screen.getByRole("button", { name: /^Clear \d+ · / }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(/^Goes ·/)).toBeTruthy();
     expect(within(dialog).getByText("Stays")).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: /^Clear ·/ }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await waitFor(() => expect(rowNamed(/^Removed today/)).toBeTruthy(), { timeout: 2000 });
-    await user.click(screen.getByRole("button", { name: /removed today/ }));
+    const toggle = await screen.findByRole("button", { name: /removed today/ }, { timeout: 2000 });
+    await user.click(toggle);
     const restore = await waitFor(() =>
       within(theList()).getAllByRole("button", { name: /^Restore folder/ }),
     );
@@ -105,7 +123,9 @@ describe("Repos view prototype", () => {
     const notice = screen.getByText(/finished folders · .* can go/).closest("[data-cause]");
     if (!(notice instanceof HTMLElement)) throw new Error("no first-sweep notice");
     await user.click(within(notice).getByRole("button", { name: "Clear them" }));
-    await waitFor(() => expect(rowNamed(/^Removed today/)).toBeTruthy(), { timeout: 2000 });
+    expect(
+      await screen.findByRole("button", { name: /removed today/ }, { timeout: 2000 }),
+    ).toBeTruthy();
   });
 
   it("draws a failed removal with its reason and tries again", async () => {

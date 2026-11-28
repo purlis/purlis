@@ -2,11 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * PROTOTYPE (#7997, map #7990; never merged). **The one Repos view, round 2**: one design
- * (variant A, the grouped list, with C's reason line, one workspace total and Removed today as a
- * quiet link, and B's sort by size), its edge stories, and the states the critique asked for.
- * The floating bar switches the one sub-choice left open, the needs-you reason under its row's
- * name (A1) or beside it (A2), and the frame: Panel, Tall, Sidebar.
+ * PROTOTYPE (#7997, map #7990; never merged). **The one Repos view, round 2: variant C, triage**,
+ * the person's pick: repo lines, tiles that filter the one list, needs you first, two-line rows.
+ * Its edge stories and the states the critique asked for follow. The floating bar switches the
+ * frame: Panel (260 px, where the tiles are one strip of chips), Tall, Sidebar (a 2×2 grid).
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { FOLDERS } from "./ReposView.prototype.fixture";
@@ -186,11 +185,9 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** **The view**: Needs you once at the top, then each repo and its groups. Its folds are
- *  remembered for the workspace, in this browser. */
+/** **The view**: repo lines, the tiles, then one list: needs you first, then Working, Finished
+ *  and Dormant, each folded behind its line past 8 rows (remembered for the workspace). */
 export const TheView: Story = { args: { remember: true } };
-/** The same, with the needs-you reason beside its name on one line (A2). */
-export const ReasonBeside: Story = { args: { initial: "A2" } };
 /** Raised to 55% of the window. */
 export const Tall: Story = { args: { frame: "tall" } };
 /** Sidebar-sized, as when the view is moved (#2885): nothing scrolls sideways at 300 px. */

@@ -52,28 +52,6 @@
   flex: 1;
 }
 
-/* ── the one workspace total ── */
-
-.rvp-totals {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-3);
-  padding-inline: var(--space-3) 0;
-  font-variant-numeric: tabular-nums;
-}
-.rvp-free[data-tone="needs"] {
-  color: var(--text-primary);
-  font-weight: var(--font-weight-strong);
-}
-.rvp-spacer {
-  flex: 1;
-}
-.rvp-line {
-  margin: 0;
-  padding-inline: var(--space-3);
-}
-
 /* ── a row ── */
 
 /* The label takes the room the row gives it, whatever its words, so its words are measured
@@ -97,10 +75,6 @@
   overflow: hidden;
   white-space: nowrap;
 }
-.rvp-label:has(.rvp-beside) .rvp-name {
-  flex: 0 1 auto;
-  max-inline-size: 60%;
-}
 .rvp-cut {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -117,20 +91,13 @@
   pointer-events: none;
 }
 
-/* A2: the needs-you reason on the row's one line, after its name, giving way first. */
-.rvp-beside {
-  flex: 1 1 0%;
-  min-inline-size: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: var(--text-secondary);
-  font-size: var(--font-size-xs);
-}
-
+/* The second line: the reason or the state in plain words, under the name. */
 .rvp-reason {
   color: var(--text-secondary);
   padding-inline-start: calc(var(--space-7) + var(--space-1));
+}
+.rvp-reason[data-tone="needs"] {
+  color: var(--text-primary);
 }
 
 .rvp-mark {
@@ -214,39 +181,6 @@
   opacity: 1;
 }
 
-/* ── a repo's own row, and the headers: they stay in sight as the list scrolls ── */
-
-.rvp-list [data-repo] {
-  position: sticky;
-  inset-block-start: 0;
-  z-index: 2;
-  background: var(--surface-base);
-  margin-block-start: var(--space-3);
-}
-.rvp-list [data-part="header"][data-fold] {
-  position: sticky;
-  inset-block-start: var(--size-chrome);
-  z-index: 1;
-  background: var(--surface-base);
-}
-.rvp-list [data-fold="needs:fold"],
-.rvp-list [data-fold="removed:fold"] {
-  inset-block-start: 0;
-  z-index: 3;
-}
-/* Every group of a repo is drawn under its repo's row. */
-.rvp-list
-  [data-part="section"]:not([aria-label="Needs you"], [aria-label="Removed today"])
-  [data-part="header"][data-fold] {
-  padding-inline-start: var(--space-6);
-}
-.rvp-repo-words {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 var(--space-4);
-  min-inline-size: 0;
-}
 .rvp-facts {
   display: inline-flex;
   flex-wrap: wrap;
@@ -267,6 +201,105 @@
 
 .rvp-none {
   margin: var(--space-2) var(--space-3);
+}
+
+/* ── the repo lines: each repo's facts, free disk, Removed today and the view's options ── */
+
+.rvp-heads {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-5);
+  padding-inline: var(--space-2) 0;
+  min-inline-size: 0;
+}
+.rvp-repo-line {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-3);
+  min-inline-size: 0;
+}
+.rvp-free {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.rvp-free[data-tone="needs"] {
+  color: var(--text-primary);
+  font-weight: var(--font-weight-strong);
+}
+.rvp-spacer {
+  flex: 1;
+}
+.rvp-needs-head {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* ── the tiles: four filters; the chosen one is pressed and ticked ── */
+
+.rvp-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-2) var(--space-3);
+  padding-inline: var(--space-2);
+}
+.rvp-tile {
+  display: grid;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+.rvp-tile-button {
+  block-size: auto;
+  min-block-size: 2.75rem;
+  justify-content: start;
+  min-inline-size: 0;
+}
+.rvp-big {
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-strong);
+  font-variant-numeric: tabular-nums;
+  margin-inline-end: var(--space-2);
+}
+.rvp-small {
+  color: var(--text-secondary);
+  font-weight: var(--font-weight-regular);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rvp-tile-button[data-tone="needs"] .rvp-big {
+  color: var(--needs-you-base);
+}
+.rvp-check {
+  inline-size: 0.9rem;
+  block-size: 0.9rem;
+  flex: none;
+}
+/* A tile's bulk action keeps its room and is seen on hover, on focus, or while it is chosen. */
+.rvp-tile-action {
+  display: flex;
+  min-block-size: var(--size-chrome);
+  opacity: 0;
+}
+.rvp-tile:is(:hover, :focus-within, [data-selected]) .rvp-tile-action {
+  opacity: 1;
+}
+
+/* Short of room: one strip of chips, the hovered or chosen chip's action at its end. */
+.rvp-tiles[data-compact] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.rvp-tiles[data-compact] .rvp-tile-button {
+  min-block-size: 0;
+}
+.rvp-slot {
+  display: inline-flex;
+  min-inline-size: 9rem;
 }
 
 /* ── the selection bar: at the frame's foot while folders are chosen ── */
@@ -318,14 +351,11 @@
   gap: var(--space-4);
 }
 
-/* ── narrow (the sidebar, 300 px): the name takes the row; size stays; holder and age go ── */
+/* ── narrow (the sidebar, 300 px): the name takes the row; size stays; age goes ── */
 
 @container (max-width: 480px) {
-  .rvp-holder,
   .rvp-age,
-  .rvp-behind,
-  .rvp-wide,
-  .rvp-beside {
+  .rvp-holder {
     display: none;
   }
   .rvp-trail {
@@ -334,10 +364,9 @@
   .rvp-num {
     min-inline-size: 3rem;
   }
-  .rvp-list
-    [data-part="section"]:not([aria-label="Needs you"], [aria-label="Removed today"])
-    [data-part="header"][data-fold] {
-    padding-inline-start: var(--space-4);
+  /* The tiles are a 2×2 grid. */
+  .rvp-tiles:not([data-compact]) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

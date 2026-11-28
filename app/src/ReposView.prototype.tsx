@@ -2,23 +2,23 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * PROTOTYPE (#7997, map #7990; never merged). **The one Repos view, round 2**: variant A, the
- * grouped list, built on the Fable critique's 21 changes and the rulings on its three open
- * questions. Drawn in a frame the size of the Panel's left half, beside the left activity bar's
- * Repos icon and its needs-you badge. Built from `app/src/ui` and the theme's tokens only.
+ * PROTOTYPE (#7997, map #7990; never merged). **The one Repos view, round 2: variant C, triage**,
+ * the person's pick. Drawn in a frame the size of the Panel's left half, beside the left
+ * activity bar's Repos icon and its needs-you badge. Built from `app/src/ui` and the theme's
+ * tokens only.
  *
- * - **One list, one keyboard model**: one grid whose sections are its groups. The arrows cross
- *   groups; → and ← fold a group; a group's smart action is on its name's row, which → reaches.
- * - **Needs you once, at the top**, for the whole workspace: each row its repo, its reason in
- *   words and its one action. A failed clone is one of them. Then each repo: its own row, and its
- *   groups (Chats working, Waiting on a pull request, Idle, Finished, Dormant).
- * - **Works, in memory**: Files-style choosing (⌘/⇧-click, Space, ⌘A) and the selection bar,
- *   the confirm list before Clear and Put away, Restore in the Removed log, the first sweep's
- *   question, the failed removal's Try again, Merge. What would reach git or a chat is a stub that
- *   says what it would do, in the log under the frame.
- *
- * The floating bar switches the one sub-choice still open: the needs-you reason **under** the
- * row's name (A1) or **beside** it on one line (A2).
+ * - **The repo lines**: each repo's name and only what is worth saying, and free disk.
+ * - **The tiles**: need you · finished GB · dormant GB · Everything (GB in N folders). Each is a
+ *   filter of the one list, the chosen one plainly marked, Everything the way back; the finished
+ *   and dormant tiles show their bulk action on hover or focus. In the 260 px Panel they
+ *   collapse into one strip of chips; in the sidebar they are a 2×2 grid.
+ * - **The one list**: needs you first (a failed clone among them, each with its action), then
+ *   Working, Finished and Dormant, each folded behind one line ("107 working") past 8 rows. Every
+ *   row is two lines: its name, then its reason or state in plain words, never a branch.
+ * - **Works, in memory**: Files-style choosing (⌘/⇧-click, arrows, Space, ⌘A) and the
+ *   selection bar, the confirm list before Clear and Put away, "N removed today" as a toggle with
+ *   Restore, the first sweep's question, the failed removal's Try again, Merge. What would reach
+ *   git or a chat is a stub that says what it would do, in the log under the frame.
  */
 import {
   useCallback,
@@ -30,9 +30,9 @@ import {
   type ReactNode,
 } from "react";
 import {
-  ChevronLeft,
-  ChevronRight,
+  Check,
   CircleCheck,
+  CircleDot,
   CircleX,
   Ellipsis,
   FolderGit2,
@@ -46,7 +46,6 @@ import {
   Undo2,
   X,
 } from "lucide-react";
-import type { Selection } from "./ui/list/List";
 import { Button, IconButton, ToggleButton } from "./ui/button/Button";
 import {
   ActivityBarFrame,
@@ -55,8 +54,8 @@ import {
   ActivityItem,
 } from "./ui/activity/ActivityItem";
 import { Panel } from "./ui/panel/Panel";
-import { List, ListRow } from "./ui/list/List";
-import { ListFoldSection, ListRun } from "./ui/list/Fold";
+import { List, ListRow, ListRowSection, type Selection } from "./ui/list/List";
+import { ListRun } from "./ui/list/Fold";
 import { RowBelow, RowLabel, RowLead, RowTrail } from "./ui/list/Row";
 import { Menu, MenuItem, MenuSeparator, MenuTrigger, MenuWords } from "./ui/menu/Menu";
 import { RoundCount } from "./ui/badge/Badge";
@@ -68,7 +67,6 @@ import {
   FOLDS_PAST,
   NEEDS_YOU,
   NO_NEW_FOLDERS_GB,
-  REPO_GROUPS,
   STATES,
   ageSaid,
   byUrgency,
@@ -91,7 +89,6 @@ import {
   type Did,
   type FolderRow,
   type RemovedLine,
-  type RepoGroup,
   type RepoHead,
   type ReposData,
   type Sweep,
@@ -102,8 +99,8 @@ import {
 /**
  * **A name cut only between words** (critique bugs 1–3): drawn whole while it fits; else as
  * many whole words as fit, then "…". Its suffix (a pull request's number) stays whole after it.
- * A reader hears it whole. The old `MiddleName` split the words into two flex items, and the
- * space at the split was dropped by the layout: "records" and "meet" ran together.
+ * A reader hears it whole. Round 1's `MiddleName` split the words into two flex items, and the
+ * layout dropped the space at the split: "records" and "meet" ran together.
  */
 export function CutWords({ text, suffix }: { text: string; suffix?: ReactNode }) {
   const box = useRef<HTMLSpanElement>(null);
@@ -285,30 +282,37 @@ const Size = ({ gb }: { gb: number }) => (
   </span>
 );
 
-/** What an idle or dormant row says at its end in place of its age: how far it has fallen. */
-function whenSaid(row: FolderRow) {
-  if (row.state === "idle") {
-    const left = DORMANT_AFTER_DAYS - daysOf(row.ageMin);
-    return left <= 1 ? "dormant tomorrow" : `dormant in ${left}d`;
+/** **The row's second line**: its reason, or its state in plain words; never a branch. */
+export function lineOf(row: FolderRow, sweep: Sweep): string {
+  if (NEEDS_YOU.has(row.state)) return stateSaid(row);
+  switch (row.state) {
+    case "live":
+      return `${row.holder ? `“${row.holder}”` : "A chat"} is working in it${row.dirty ? `, ${row.dirty} files uncommitted` : ""}`;
+    case "pr-open":
+      return `Waiting on #${row.pr} · ${row.behind} behind main`;
+    case "idle": {
+      const left = DORMANT_AFTER_DAYS - daysOf(row.ageMin);
+      return `Idle, no chat in it for ${ageSaid(row.ageMin)} · dormant ${left <= 1 ? "tomorrow" : `in ${left} days`}${row.dirty ? ` · ${row.dirty} uncommitted` : ""}`;
+    }
+    case "landed":
+      if (row.removeFailed) return `Could not remove: ${row.removeFailed}`;
+      return stillHere(row, sweep) ?? `#${row.pr} merged ${ageSaid(row.landedMin ?? 60)} ago`;
+    default:
+      return `Silent ${ageSaid(row.ageMin)} · ${row.behind} behind main · put away keeps the branch`;
   }
-  return ageSaid(row.landedMin ?? row.ageMin);
 }
 
-/** **A folder's row**: one line, or two where it needs the person and says why under it. */
+/** **A folder's row**: two lines, its name and then why it is where it is. */
 function FolderRowView({ row, ctx, tipOff }: { row: FolderRow; ctx: ViewCtx; tipOff: boolean }) {
-  const { act, data, layout } = ctx;
-  const needs = NEEDS_YOU.has(row.state);
+  const { act, data } = ctx;
   const primary = needsAction(row);
-  const here = stillHere(row, data.sweep);
-  const reason = needs ? STATES[row.state].word : row.removeFailed ? row.removeFailed : undefined;
-  const behindShown = (row.state === "idle" || row.state === "dormant") && row.behind > 0;
   return (
     <ListRow
       id={row.id}
       textValue={nameOf(row)}
       tip={tipOff ? undefined : rowTip(row)}
       menu={() => <FolderMenu row={row} act={act} />}
-      data-needs={needs || undefined}
+      data-needs={NEEDS_YOU.has(row.state) || undefined}
     >
       <RowLead>
         <Mark row={row} />
@@ -320,17 +324,9 @@ function FolderRowView({ row, ctx, tipOff }: { row: FolderRow; ctx: ViewCtx; tip
             row.pr !== undefined ? <span className="ui-text-meta">#{row.pr}</span> : undefined
           }
         />
-        {needs && layout === "beside" && <span className="rvp-beside">{stateSaid(row)}</span>}
       </RowLabel>
       <RowTrail>
         <span className="rvp-trail ui-text-meta">
-          {needs && data.repos.length > 1 && <span className="rvp-repo-tag">{row.repo}</span>}
-          {!needs && (here ?? row.holder) && (
-            <span className="rvp-holder" data-tone={row.removeFailed ? "needs" : undefined}>
-              {here ?? row.holder}
-            </span>
-          )}
-          {behindShown && <span className="rvp-behind">↓{row.behind}</span>}
           {primary && (
             <Button size="sm" variant="secondary" onPress={() => act.onRow(row, "primary")}>
               {primary.label}
@@ -347,104 +343,95 @@ function FolderRowView({ row, ctx, tipOff }: { row: FolderRow; ctx: ViewCtx; tip
             </Button>
           )}
           <Size gb={row.sizeGb} />
-          <span className="rvp-age">{needs ? ageSaid(row.ageMin) : whenSaid(row)}</span>
+          <span className="rvp-age">{ageSaid(row.landedMin ?? row.ageMin)}</span>
           <More label={`More for ${nameOf(row)}`}>
             <FolderMenu row={row} act={act} />
           </More>
         </span>
       </RowTrail>
-      {reason && (layout === "under" || !needs) && (
-        <RowBelow clamp={1} className="rvp-reason">
-          {needs ? stateSaid(row) : `Could not remove: ${reason}`}
-        </RowBelow>
-      )}
+      <RowBelow clamp={1} className="rvp-reason" data-tone={row.removeFailed ? "needs" : undefined}>
+        {lineOf(row, data.sweep)}
+        {data.repos.length > 1 && <span className="rvp-repo-tag"> · {row.repo}</span>}
+      </RowBelow>
     </ListRow>
   );
 }
 
-/* ───────────────────────────── a repo's own row ───────────────────────────── */
+/** **A failed clone, in Needs you** (ruling 2): it counts on the badge. */
+function CloneFailedRow({ repo, act }: { repo: RepoHead; act: Act }) {
+  const why = repo.clone?.kind === "failed" ? repo.clone.why : "";
+  return (
+    <ListRow id={`clone:${repo.name}`} textValue={`Cloning ${repo.name} failed`} isDisabled>
+      <RowLead>
+        <span className="rvp-mark" data-tone="needs" role="img" aria-label="Clone failed">
+          <CircleX aria-hidden="true" />
+        </span>
+      </RowLead>
+      <RowLabel className="rvp-label">
+        <CutWords text={`Cloning ${repo.name} failed`} />
+      </RowLabel>
+      <RowTrail>
+        <span className="rvp-trail ui-text-meta">
+          <Button size="sm" variant="secondary" onPress={() => act.clone(repo.name)}>
+            Clone again
+          </Button>
+          <span className="rvp-more-room" />
+        </span>
+      </RowTrail>
+      <RowBelow clamp={1} className="rvp-reason">
+        {why}
+      </RowBelow>
+    </ListRow>
+  );
+}
+
+/* ───────────────────────────── the repo lines ───────────────────────────── */
 
 const CI_SAID = {
   failing: { icon: CircleX, said: "checks fail on main" },
   running: { icon: LoaderCircle, said: "checks running" },
 } as const;
 
-/** **A repo's own row**: its name and only what is worth saying, its disk, and its menu. */
-function RepoRow({ repo, rows, ctx }: { repo: RepoHead; rows: FolderRow[]; ctx: ViewCtx }) {
-  const { act } = ctx;
-  const goes = sum(canGo(rows));
+/** **A repo's line**: its name and only what is worth saying, and its menu. */
+function RepoLine({ repo, act }: { repo: RepoHead; act: Act }) {
   const ci = repo.ci === "failing" || repo.ci === "running" ? CI_SAID[repo.ci] : undefined;
-  const tip = [
-    repo.branch !== "main" ? `On ${repo.branch}` : "On main",
-    `↑${repo.ahead} ↓${repo.behind}`,
-    repo.ci === "passing" ? "checks pass" : repo.ci === "none" ? "no checks" : "",
-    `${repo.uncommitted} uncommitted`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
   return (
-    <ListRow
-      id={`repo:${repo.name}`}
-      textValue={repo.name}
-      isDisabled
-      tip={repo.clone ? undefined : tip}
-      data-repo=""
-      menu={() => <RepoMenu repo={repo} act={act} />}
-    >
-      <RowLead>
-        <FolderGit2 aria-hidden="true" />
-      </RowLead>
-      <RowLabel className="rvp-label">
-        <span className="rvp-repo-words">
-          <span className="ui-text-strong">{repo.name}</span>
-          {!repo.clone && (
-            <span className="rvp-facts ui-text-meta">
-              {repo.branch !== "main" && <span className="rvp-branch">{repo.branch}</span>}
-              {repo.behind > 0 && <span>{repo.behind} behind</span>}
-              {repo.ahead > 0 && repo.branch !== "main" && <span>{repo.ahead} ahead</span>}
-              {ci && (
-                <span className="rvp-ci">
-                  <ci.icon aria-hidden="true" />
-                  {ci.said}
-                </span>
-              )}
-              {repo.uncommitted > 0 && <span>{repo.uncommitted} uncommitted</span>}
-            </span>
-          )}
-        </span>
-      </RowLabel>
-      <RowTrail>
-        <span className="rvp-trail ui-text-meta">
-          {repo.clone?.kind === "not-cloned" && (
-            <>
-              <span>Not cloned on this machine</span>
-              <Button size="sm" variant="secondary" onPress={() => act.clone(repo.name)}>
-                Clone
-              </Button>
-            </>
-          )}
-          {repo.clone?.kind === "cloning" && (
-            <span className="rvp-ci">
-              <LoaderCircle aria-hidden="true" />
-              Cloning · {repo.clone.percent}%
-            </span>
-          )}
-          {repo.clone?.kind === "failed" && <span>Clone failed, in Needs you</span>}
-          {!repo.clone &&
-            (rows.length ? (
-              <span>
-                {gbSaid(sum(rows))}
-                {goes > 0 ? ` · ${gbSaid(goes)} can go` : ""}
-              </span>
-            ) : (
-              <span>No branch folders yet</span>
-            ))}
-          <More label={`More for ${repo.name}`}>
-            <RepoMenu repo={repo} act={act} />
-          </More>
-        </span>
-      </RowTrail>
-    </ListRow>
+    <span className="rvp-repo-line">
+      <FolderGit2 aria-hidden="true" className="rvp-quiet-icon" />
+      <span className="ui-text-strong">{repo.name}</span>
+      <span className="rvp-facts ui-text-meta">
+        {!repo.clone && repo.branch !== "main" && <span className="rvp-branch">{repo.branch}</span>}
+        {!repo.clone && repo.behind > 0 && <span>{repo.behind} behind</span>}
+        {!repo.clone && ci && (
+          <span className="rvp-ci">
+            <ci.icon aria-hidden="true" />
+            {ci.said}
+          </span>
+        )}
+        {!repo.clone && repo.uncommitted > 0 && <span>{repo.uncommitted} uncommitted</span>}
+        {repo.clone?.kind === "not-cloned" && (
+          <>
+            <span>not cloned on this machine</span>
+            <Button size="sm" variant="quiet-link" onPress={() => act.clone(repo.name)}>
+              Clone
+            </Button>
+          </>
+        )}
+        {repo.clone?.kind === "cloning" && <span>cloning · {repo.clone.percent}%</span>}
+        {repo.clone?.kind === "failed" && <span>clone failed, in Needs you</span>}
+      </span>
+      {!repo.clone && (
+        <MenuTrigger>
+          <IconButton
+            size="sm"
+            variant="ghost"
+            aria-label={`More for ${repo.name}`}
+            icon={<Ellipsis />}
+          />
+          <RepoMenu repo={repo} act={act} />
+        </MenuTrigger>
+      )}
+    </span>
   );
 }
 
@@ -468,37 +455,6 @@ function RepoMenu({ repo, act }: { repo: RepoHead; act: Act }) {
         <MenuWords said="Copy path" />
       </MenuItem>
     </Menu>
-  );
-}
-
-/** **A failed clone, in Needs you** (ruling 2): it counts on the badge. */
-function CloneFailedRow({ repo, ctx }: { repo: RepoHead; ctx: ViewCtx }) {
-  const why = repo.clone?.kind === "failed" ? repo.clone.why : "";
-  return (
-    <ListRow id={`clone:${repo.name}`} textValue={`Cloning ${repo.name} failed`} isDisabled>
-      <RowLead>
-        <span className="rvp-mark" data-tone="needs" role="img" aria-label="Clone failed">
-          <CircleX aria-hidden="true" />
-        </span>
-      </RowLead>
-      <RowLabel className="rvp-label">
-        <CutWords text={`Cloning ${repo.name} failed`} />
-        {ctx.layout === "beside" && <span className="rvp-beside">{why}</span>}
-      </RowLabel>
-      <RowTrail>
-        <span className="rvp-trail ui-text-meta">
-          <Button size="sm" variant="secondary" onPress={() => ctx.act.clone(repo.name)}>
-            Clone again
-          </Button>
-          <span className="rvp-more-room" />
-        </span>
-      </RowTrail>
-      {ctx.layout === "under" && (
-        <RowBelow clamp={1} className="rvp-reason">
-          {why}
-        </RowBelow>
-      )}
-    </ListRow>
   );
 }
 
@@ -537,8 +493,6 @@ function RemovedRow({ line, act }: { line: RemovedLine; act: Act }) {
 
 /* ───────────────────────────── the view ───────────────────────────── */
 
-export type ReasonLayout = "under" | "beside";
-
 /** Everything a row's part may do. */
 interface Act {
   did: Did;
@@ -551,44 +505,13 @@ interface Act {
 interface ViewCtx {
   data: ReposData;
   act: Act;
-  layout: ReasonLayout;
 }
 
-type FoldKey = "needs" | "removed" | `${string}:${RepoGroup}`;
-
-/** A group's fold as it starts, before the person folds it (critique item 2, the brief's rule). */
-function startsFolded(group: RepoGroup, rows: FolderRow[]) {
-  if (group === "finished") return !rows.some((r) => r.removeFailed);
-  if (group === "dormant") return true;
-  return rows.length > FOLDS_PAST;
-}
-
-/** **Folds remembered per workspace**: only what the person changed, kept in this browser. */
-function useFolds(workspace: string, remember: boolean) {
-  const key = `rvp-folds:${workspace}`;
-  const [folds, setFolds] = useState<Record<string, boolean>>(() => {
-    if (!remember) return {};
-    try {
-      return JSON.parse(window.localStorage.getItem(key) ?? "{}") as Record<string, boolean>;
-    } catch {
-      return {};
-    }
-  });
-  const set = useCallback(
-    (id: FoldKey, folded: boolean) =>
-      setFolds((was) => {
-        const now = { ...was, [id]: folded };
-        if (remember)
-          try {
-            window.localStorage.setItem(key, JSON.stringify(now));
-          } catch {
-            // A private window keeps nothing: the folds still hold for this visit.
-          }
-        return now;
-      }),
-    [key, remember],
-  );
-  return [folds, set] as const;
+/** The confirm lists the view can ask. */
+interface Ask {
+  clear: (rows: FolderRow[]) => void;
+  putAway: (rows: FolderRow[]) => void;
+  canGo: () => void;
 }
 
 /** What a confirm list asks: what goes, what stays and why, and what pressing it does. */
@@ -622,17 +545,15 @@ const REMOVING_MS = 900;
  */
 export function ReposView({
   data: given,
-  layout,
   did,
   remember = false,
   everythingFolded = false,
 }: {
   data: ReposData;
-  layout: ReasonLayout;
   did: Did;
   /** Keep the folds for the workspace, in this browser. */
   remember?: boolean;
-  /** Every group starts folded, Needs you too: the view at rest. */
+  /** Every group starts folded: the view at rest. */
   everythingFolded?: boolean;
 }) {
   const [rows, setRows] = useState(given.rows);
@@ -640,10 +561,12 @@ export function ReposView({
   const [repos, setRepos] = useState(given.repos);
   const [sweep, setSweep] = useState<Sweep>(given.sweep);
   const [largest, setLargest] = useState(false);
+  const [filter, setFilter] = useState<Filter>("all");
   const [selected, setSelected] = useState<Selection>(new Set());
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
   const [folds, setFold] = useFolds(given.workspace, remember);
+  const { view, compact } = useCompact();
   const data: ReposData = { ...given, rows, removed, repos, sweep };
   const timers = useRef<number[]>([]);
   useEffect(() => () => timers.current.forEach((t) => window.clearTimeout(t)), []);
@@ -743,7 +666,7 @@ export function ReposView({
   };
 
   /** The confirm lists (#5212): what goes, what stays and why. */
-  const ask = {
+  const ask: Ask = {
     clear: (these: FolderRow[]) => {
       const goes = clearable(these);
       setConfirm({
@@ -789,110 +712,150 @@ export function ReposView({
   const needs = rows.filter((r) => NEEDS_YOU.has(r.state)).sort(byUrgency);
   const failedClones = repos.filter((r) => r.clone?.kind === "failed");
   const needsN = needsCount(data);
-  const isFolded = (id: FoldKey, starts: boolean) => folds[id] ?? (everythingFolded || starts);
-  const shownIds: string[] = [];
-  const order = (g: RepoGroup) =>
-    g === "finished" || g === "dormant" || largest ? largestFirst : newestFirst;
-  const tipOff = (id: string) => hovered !== null && hovered !== id;
-  const ctx: ViewCtx = { data, act, layout };
-
+  const working = rows
+    .filter(
+      (r) =>
+        groupOf(r.state) !== "needs" &&
+        groupOf(r.state) !== "finished" &&
+        groupOf(r.state) !== "dormant",
+    )
+    .sort(
+      largest
+        ? largestFirst
+        : (a, b) => (WORK_ORDER[a.state] ?? 3) - (WORK_ORDER[b.state] ?? 3) || newestFirst(a, b),
+    );
+  const finished = rows.filter((r) => r.state === "landed").sort(largestFirst);
+  const dormant = rows.filter((r) => r.state === "dormant").sort(largestFirst);
   const today = removed.filter((l) => l.day === "Today");
   const earlier = removed.filter((l) => l.day !== "Today");
-  const removedFolded = isFolded("removed", true);
+  const tipOff = (id: string) => hovered !== null && hovered !== id;
+  const ctx: ViewCtx = { data, act };
+  const shownIds: string[] = [];
+  const rowOf = (row: FolderRow) => {
+    shownIds.push(row.id);
+    return <FolderRowView key={row.id} row={row} ctx={ctx} tipOff={tipOff(row.id)} />;
+  };
+  /** A group folded behind its one line past 8 rows (instruction 7), remembered per workspace. */
+  const run = (id: RunKey, items: FolderRow[], says: (n: number) => string, mark: ReactNode) => {
+    const folded = folds[id] ?? (everythingFolded || items.length > FOLDS_PAST);
+    if (!folded) shownIds.push(...items.map((r) => r.id));
+    return (
+      <ListRun
+        key={id}
+        id={id}
+        items={items}
+        folded={folded}
+        onFoldedChange={(f) => setFold(id, f)}
+        says={says}
+        mark={mark}
+      >
+        {(row) => <FolderRowView key={row.id} row={row} ctx={ctx} tipOff={tipOff(row.id)} />}
+      </ListRun>
+    );
+  };
 
-  const sections: ReactNode[] = [];
-  if (needs.length || failedClones.length)
-    sections.push(
-      <ListFoldSection
-        key="needs"
-        id="needs"
-        title="Needs you"
-        folded={isFolded("needs", false)}
-        onFoldedChange={(f) => setFold("needs", f)}
-        end={<RoundCount count={needsN} at="inline" said={`${needsN} need you`} />}
+  const needsSection = (needs.length > 0 || failedClones.length > 0) && (
+    <ListRowSection
+      key="needs"
+      id="needs"
+      aria-label="Needs you"
+      title={
+        <span className="rvp-needs-head">
+          Needs you <RoundCount count={needsN} at="inline" said={`${needsN} need you`} />
+        </span>
+      }
+    >
+      {failedClones.map((repo) => (
+        <CloneFailedRow key={repo.name} repo={repo} act={act} />
+      ))}
+      {needs.map(rowOf)}
+    </ListRowSection>
+  );
+
+  let body: ReactNode;
+  if (filter === "removed")
+    body = [
+      ...today.map((line) => <RemovedRow key={line.id} line={line} act={act} />),
+      <ListRun
+        key="earlier"
+        id="removed-earlier"
+        items={earlier}
+        says={(n) => `${n} earlier this week`}
+        mark={<Undo2 aria-hidden="true" className="rvp-quiet-icon" />}
       >
-        {failedClones.map((repo) => (
-          <CloneFailedRow key={repo.name} repo={repo} ctx={ctx} />
-        ))}
-        {needs.map((row) => {
-          shownIds.push(row.id);
-          return <FolderRowView key={row.id} row={row} ctx={ctx} tipOff={tipOff(row.id)} />;
-        })}
-      </ListFoldSection>,
-    );
-  for (const repo of repos) {
-    const own = rows.filter((r) => r.repo === repo.name);
-    sections.push(<RepoRow key={`repo:${repo.name}`} repo={repo} rows={own} ctx={ctx} />);
-    for (const { id: group, title } of REPO_GROUPS) {
-      const these = own.filter((r) => groupOf(r.state) === group).sort(order(group));
-      if (!these.length) continue;
-      const key: FoldKey = `${repo.name}:${group}`;
-      const folded = isFolded(key, startsFolded(group, these));
-      if (!folded) shownIds.push(...these.map((r) => r.id));
-      sections.push(
-        <ListFoldSection
-          key={key}
-          id={key}
-          title={title}
-          count={these.length}
-          folded={folded}
-          onFoldedChange={(f) => setFold(key, f)}
-          end={groupAction(group, these, ask)}
-        >
-          {these.map((row) => (
-            <FolderRowView key={row.id} row={row} ctx={ctx} tipOff={tipOff(row.id)} />
-          ))}
-        </ListFoldSection>,
-      );
-    }
-  }
-  if (removed.length)
-    sections.push(
-      <ListFoldSection
-        key="removed"
-        id="removed"
-        title="Removed today"
-        count={today.length}
-        folded={removedFolded}
-        onFoldedChange={(f) => setFold("removed", f)}
-      >
-        {today.map((line) => (
-          <RemovedRow key={line.id} line={line} act={act} />
-        ))}
-        <ListRun
-          id="removed-earlier"
-          items={earlier}
-          says={(n) => `${n} earlier this week`}
-          mark={<Undo2 aria-hidden="true" className="rvp-quiet-icon" />}
-        >
-          {(line) => <RemovedRow key={line.id} line={line} act={act} />}
-        </ListRun>
-      </ListFoldSection>,
-    );
+        {(line) => <RemovedRow key={line.id} line={line} act={act} />}
+      </ListRun>,
+    ];
+  else if (filter === "needs") body = needsSection;
+  else if (filter === "finished") body = finished.map(rowOf);
+  else if (filter === "dormant") body = dormant.map(rowOf);
+  else
+    body = [
+      needsSection,
+      working.length > 0 &&
+        run(
+          "working",
+          working,
+          (n) => `${n} working`,
+          <CircleDot aria-hidden="true" className="rvp-quiet-icon" />,
+        ),
+      finished.length > 0 &&
+        run(
+          "finished",
+          finished,
+          (n) => `${n} finished · ${gbSaid(sum(finished))}`,
+          <CircleCheck aria-hidden="true" className="rvp-quiet-icon" />,
+        ),
+      dormant.length > 0 &&
+        run(
+          "dormant",
+          dormant,
+          (n) => `${n} dormant · ${gbSaid(sum(dormant))}`,
+          <Moon aria-hidden="true" className="rvp-quiet-icon" />,
+        ),
+    ];
 
   const chosen = selected === "all" ? new Set(shownIds) : new Set([...selected].map(String));
   const chosenRows = rows.filter((r) => chosen.has(r.id));
 
-  const openRemoved = () => {
-    setFold("removed", false);
-    requestAnimationFrame(() => {
-      const row = document.querySelector<HTMLElement>('[data-fold="removed:fold"]');
-      row?.scrollIntoView({ block: "start" });
-      row?.focus();
-    });
-  };
-
   if (repos.length === 0) return <NoRepos did={did} />;
   return (
-    <div className="rvp-view">
-      <Totals
-        data={data}
-        largest={largest}
-        onLargest={setLargest}
-        onSweep={setSweep}
-        onRemoved={removed.length ? openRemoved : undefined}
-        today={today.length}
-      />
+    <div className="rvp-view" ref={view} data-compact={compact || undefined}>
+      <div className="rvp-heads">
+        {repos.map((repo) => (
+          <RepoLine key={repo.name} repo={repo} act={act} />
+        ))}
+        <span className="rvp-spacer" />
+        <span
+          className="rvp-free ui-text-meta"
+          data-tone={underPressure(data) ? "needs" : undefined}
+        >
+          {gbSaid(data.freeGb)} free
+        </span>
+        {removed.length > 0 && (
+          <ToggleButton
+            size="sm"
+            variant="ghost"
+            isSelected={filter === "removed"}
+            onChange={(on) => setFilter(on ? "removed" : "all")}
+          >
+            {today.length ? `${today.length} removed today` : `${removed.length} removed`}
+          </ToggleButton>
+        )}
+        <ViewOptions sweep={sweep} onSweep={setSweep} largest={largest} onLargest={setLargest} />
+      </div>
+      {rows.length + failedClones.length > 0 && (
+        <Tiles
+          compact={compact}
+          filter={filter}
+          onFilter={setFilter}
+          needs={needsN}
+          finished={finished}
+          dormant={dormant}
+          all={rows}
+          ask={ask}
+        />
+      )}
       <Notices data={data} ask={ask} remove={remove} onSweep={setSweep} />
       <div
         className="rvp-list"
@@ -904,7 +867,7 @@ export function ReposView({
         onPointerLeave={() => setHovered(null)}
       >
         <List
-          aria-label="Repos and their branch folders"
+          aria-label="Branch folders"
           size="sm"
           selectionMode="multiple"
           selectionBehavior="replace"
@@ -913,11 +876,10 @@ export function ReposView({
           onAction={(key) => {
             const row = rows.find((r) => r.id === String(key));
             if (row) did(`Open “${nameOf(row)}” in the narrowed file list`);
-            else did(`Open ${String(key).replace(/^repo:/, "")}'s files`);
           }}
-          empty={<p className="rvp-none ui-text-secondary">No branch folders.</p>}
+          empty={<p className="rvp-none ui-text-secondary">{EMPTY_SAID[filter]}</p>}
         >
-          {sections}
+          {body}
         </List>
       </div>
       {/* One chosen is just the row the person is on, as in Files: the bar is for many. */}
@@ -935,101 +897,246 @@ export function ReposView({
   );
 }
 
-/** **A group's smart action**, on its name's row; the header says the count, the button the GB. */
-function groupAction(
-  group: RepoGroup,
-  rows: FolderRow[],
-  ask: { clear: (r: FolderRow[]) => void; putAway: (r: FolderRow[]) => void },
-) {
-  if (group === "finished") {
-    const goes = clearable(rows);
-    if (!goes.length) return undefined;
-    return (
-      <Button size="sm" variant="ghost" onPress={() => ask.clear(rows)}>
-        Clear {gbSaid(sum(goes))}
-      </Button>
-    );
-  }
-  if (group === "dormant")
-    return (
-      <Button size="sm" variant="ghost" onPress={() => ask.putAway(rows)}>
-        Put away {gbSaid(sum(rows))}
-        <span className="rvp-wide"> · branches kept</span>
-      </Button>
-    );
-  return undefined;
+/** Working's order: a chat in it, then a pull request, then idle. */
+const WORK_ORDER: Record<string, number> = {
+  live: 0,
+  "pr-open": 1,
+  idle: 2,
+};
+
+const EMPTY_SAID: Record<Filter, string> = {
+  all: "No branch folders. Chats cut one as they start.",
+  needs: "Nothing needs you.",
+  finished: "No finished folders.",
+  dormant: "No dormant folders.",
+  removed: "Nothing removed this week.",
+};
+
+type Filter = "needs" | "finished" | "dormant" | "all" | "removed";
+type RunKey = "working" | "finished" | "dormant";
+
+/** **Short of room**: the Panel's left half at its default 30% (260 px), where the tiles
+ *  collapse into one strip of chips so at least four rows show (instruction 7). */
+function useCompact() {
+  const view = useRef<HTMLDivElement>(null);
+  const [compact, setCompact] = useState(false);
+  useLayoutEffect(() => {
+    const room = view.current?.parentElement;
+    if (!room) return;
+    const read = () => {
+      const h = room.clientHeight;
+      setCompact(h > 0 && h < 340);
+    };
+    read();
+    if (typeof ResizeObserver !== "function") return;
+    const watch = new ResizeObserver(read);
+    watch.observe(room);
+    return () => watch.disconnect();
+  }, []);
+  return { view, compact };
 }
 
-/** **The one workspace total** (from C), with Removed today as a quiet link and the view's menu. */
-function Totals({
-  data,
+/** **Folds remembered per workspace**: only what the person changed, kept in this browser. */
+function useFolds(workspace: string, remember: boolean) {
+  const key = `rvp-folds:${workspace}`;
+  const [folds, setFolds] = useState<Record<string, boolean>>(() => {
+    if (!remember) return {};
+    try {
+      return JSON.parse(window.localStorage.getItem(key) ?? "{}") as Record<string, boolean>;
+    } catch {
+      return {};
+    }
+  });
+  const set = useCallback(
+    (id: RunKey, folded: boolean) =>
+      setFolds((was) => {
+        const now = { ...was, [id]: folded };
+        if (remember)
+          try {
+            window.localStorage.setItem(key, JSON.stringify(now));
+          } catch {
+            // A private window keeps nothing: the folds still hold for this visit.
+          }
+        return now;
+      }),
+    [key, remember],
+  );
+  return [folds, set] as const;
+}
+
+/**
+ * **The tiles**: four filters of the one list, the chosen one marked with a tick as well as its
+ * pressed look, Everything the way back. Finished and Dormant show their bulk action on hover
+ * or focus. Short of room they are one strip of chips, and the action of the chip under the
+ * pointer or the keyboard (else the chosen one's) stands at the strip's end.
+ */
+function Tiles({
+  compact,
+  filter,
+  onFilter,
+  needs,
+  finished,
+  dormant,
+  all,
+  ask,
+}: {
+  compact: boolean;
+  filter: Filter;
+  onFilter: (f: Filter) => void;
+  needs: number;
+  finished: FolderRow[];
+  dormant: FolderRow[];
+  all: FolderRow[];
+  ask: Ask;
+}) {
+  const goes = clearable(finished);
+  const tiles: {
+    id: Filter;
+    big: string;
+    small: string;
+    chip: string;
+    action?: { label: string; onPress: () => void };
+  }[] = [
+    { id: "needs", big: String(needs), small: "need you", chip: `${needs} need you` },
+    {
+      id: "finished",
+      big: String(finished.length),
+      small: `finished · ${gbSaid(sum(finished))}`,
+      chip: `${finished.length} finished · ${gbSaid(sum(finished))}`,
+      action: goes.length
+        ? {
+            label: `Clear ${goes.length} · ${gbSaid(sum(goes))}`,
+            onPress: () => ask.clear(finished),
+          }
+        : undefined,
+    },
+    {
+      id: "dormant",
+      big: String(dormant.length),
+      small: `dormant · ${gbSaid(sum(dormant))}`,
+      chip: `${dormant.length} dormant · ${gbSaid(sum(dormant))}`,
+      action: dormant.length
+        ? {
+            label: `Put away ${dormant.length} · ${gbSaid(sum(dormant))}`,
+            onPress: () => ask.putAway(dormant),
+          }
+        : undefined,
+    },
+    {
+      id: "all",
+      big: "Everything",
+      small: `${gbSaid(sum(all))} in ${all.length} folders`,
+      chip: `Everything · ${gbSaid(sum(all))}`,
+    },
+  ];
+  const [pointed, setPointed] = useState<Filter | null>(null);
+  const pick = (id: Filter) => onFilter(filter === id && id !== "all" ? "all" : id);
+  const slot = tiles.find((t) => t.id === (pointed ?? filter))?.action;
+  return (
+    <div
+      className="rvp-tiles"
+      data-compact={compact || undefined}
+      role="group"
+      aria-label="Show"
+      onPointerLeave={() => setPointed(null)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setPointed(null);
+      }}
+    >
+      {tiles.map((t) => {
+        const on = filter === t.id;
+        return (
+          <div
+            key={t.id}
+            className="rvp-tile"
+            data-selected={on || undefined}
+            onPointerEnter={() => setPointed(t.id)}
+            onFocus={() => setPointed(t.id)}
+          >
+            <ToggleButton
+              size={compact ? "sm" : "lg"}
+              isSelected={on}
+              onChange={() => pick(t.id)}
+              className="rvp-tile-button"
+              data-tone={t.id === "needs" && needs > 0 ? "needs" : undefined}
+            >
+              {on && <Check aria-hidden="true" className="rvp-check" />}
+              {compact ? (
+                <span>{t.chip}</span>
+              ) : (
+                <>
+                  <span className="rvp-big">{t.big}</span>
+                  <span className="rvp-small">{t.small}</span>
+                </>
+              )}
+            </ToggleButton>
+            {!compact && (
+              <span className="rvp-tile-action">
+                {t.action && (
+                  <Button size="sm" variant="ghost" onPress={t.action.onPress}>
+                    {t.action.label}
+                  </Button>
+                )}
+              </span>
+            )}
+          </div>
+        );
+      })}
+      {compact && (
+        <span className="rvp-slot">
+          {slot && (
+            <Button size="sm" variant="ghost" onPress={slot.onPress}>
+              {slot.label}
+            </Button>
+          )}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** **The view's options**: the per-project sweep switch (#8001) and largest first. */
+function ViewOptions({
+  sweep,
+  onSweep,
   largest,
   onLargest,
-  onSweep,
-  onRemoved,
-  today,
 }: {
-  data: ReposData;
+  sweep: Sweep;
+  onSweep: (s: Sweep) => void;
   largest: boolean;
   onLargest: (on: boolean) => void;
-  onSweep: (sweep: Sweep) => void;
-  onRemoved?: () => void;
-  today: number;
 }) {
-  const goes = sum(canGo(data.rows));
-  const pressure = underPressure(data);
   const keys = new Set<string>([
-    ...(data.sweep !== "off" ? ["sweep"] : []),
+    ...(sweep !== "off" ? ["sweep"] : []),
     ...(largest ? ["largest"] : []),
   ]);
   return (
-    <div className="rvp-totals ui-text-meta">
-      <span>
-        {data.rows.length > 0 && (
-          <>
-            {gbSaid(sum(data.rows))} in {data.rows.length} folders
-            {goes > 0 ? ` · ${gbSaid(goes)} can go` : ""} ·{" "}
-          </>
-        )}
-        <span className="rvp-free" data-tone={pressure ? "needs" : undefined}>
-          {gbSaid(data.freeGb)} free
-        </span>
-      </span>
-      {onRemoved && (
-        <Button size="sm" variant="quiet-link" onPress={onRemoved}>
-          {today ? `${today} removed today` : "Removed earlier"}
-        </Button>
-      )}
-      <span className="rvp-spacer" />
-      <MenuTrigger>
-        <IconButton size="sm" variant="ghost" aria-label="Repos view options" icon={<Ellipsis />} />
-        <Menu
-          aria-label="Repos view options"
-          selectionMode="multiple"
-          selectedKeys={keys}
-          onSelectionChange={(next) => {
-            const on =
-              next === "all" ? new Set(["sweep", "largest"]) : new Set([...next].map(String));
-            onLargest(on.has("largest"));
-            const sweepOn = on.has("sweep");
-            if (sweepOn !== (data.sweep !== "off")) onSweep(sweepOn ? "on" : "off");
-          }}
-        >
-          <MenuItem id="sweep" textValue="Remove finished folders by themselves">
-            <MenuWords
-              said="Remove finished folders by themselves"
-              under="This project: a landed folder no chat holds goes within 30 min"
-            />
-          </MenuItem>
-          <MenuItem id="largest" textValue="Largest first">
-            <MenuWords
-              said="Largest first"
-              under="In every group; Finished and Dormant always are"
-            />
-          </MenuItem>
-        </Menu>
-      </MenuTrigger>
-    </div>
+    <MenuTrigger>
+      <IconButton size="sm" variant="ghost" aria-label="Repos view options" icon={<Ellipsis />} />
+      <Menu
+        aria-label="Repos view options"
+        selectionMode="multiple"
+        selectedKeys={keys}
+        onSelectionChange={(next) => {
+          const on =
+            next === "all" ? new Set(["sweep", "largest"]) : new Set([...next].map(String));
+          onLargest(on.has("largest"));
+          const sweepOn = on.has("sweep");
+          if (sweepOn !== (sweep !== "off")) onSweep(sweepOn ? "on" : "off");
+        }}
+      >
+        <MenuItem id="sweep" textValue="Remove finished folders by themselves">
+          <MenuWords
+            said="Remove finished folders by themselves"
+            under="This project: a landed folder no chat holds goes within 30 min"
+          />
+        </MenuItem>
+        <MenuItem id="largest" textValue="Largest first">
+          <MenuWords said="Largest first" under="In Working; Finished and Dormant always are" />
+        </MenuItem>
+      </Menu>
+    </MenuTrigger>
   );
 }
 
@@ -1316,12 +1423,6 @@ function useDid() {
   return { log, did };
 }
 
-export const VARIANTS = [
-  { key: "A1", name: "Reason under", layout: "under" },
-  { key: "A2", name: "Reason beside", layout: "beside" },
-] as const;
-export type VariantKey = (typeof VARIANTS)[number]["key"];
-
 export const FRAMES = {
   panel: { name: "Panel, left half (default 30%)", inline: 760, block: 260 },
   tall: { name: "Panel raised to 55%", inline: 760, block: 470 },
@@ -1329,55 +1430,20 @@ export const FRAMES = {
 } as const;
 export type FrameKey = keyof typeof FRAMES;
 
-const readVariant = (): VariantKey =>
-  new URLSearchParams(window.location.search).get("variant") === "A2" ? "A2" : "A1";
-
-/** **The prototype**: the frame, the view, the log and the floating bar. */
+/** **The prototype**: the frame, the view, the log and the floating bar of frames. */
 export function ReposViewPrototype({
   data,
-  initial,
   frame: initialFrame = "panel",
   remember = false,
   everythingFolded = false,
 }: {
   data: ReposData;
-  initial?: VariantKey;
   frame?: FrameKey;
   remember?: boolean;
   everythingFolded?: boolean;
 }) {
-  const [variant, setVariant] = useState<VariantKey>(() => initial ?? readVariant());
   const [frame, setFrame] = useState<FrameKey>(initialFrame);
   const { log, did } = useDid();
-  const at = VARIANTS.findIndex((v) => v.key === variant);
-  const go = useCallback(
-    (step: number) => {
-      const next = VARIANTS[(at + step + VARIANTS.length) % VARIANTS.length].key;
-      setVariant(next);
-      const url = new URL(window.location.href);
-      url.searchParams.set("variant", next);
-      window.history.replaceState(null, "", url);
-    },
-    [at],
-  );
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-      const t = event.target as HTMLElement | null;
-      // Arrows inside a field, a list, a menu or a toolbar are theirs.
-      if (
-        t?.closest(
-          'input, textarea, [contenteditable], [role="grid"], [role="treegrid"], [role="listbox"], [role="toolbar"], [role="menu"], [role="dialog"]',
-        )
-      )
-        return;
-      event.preventDefault();
-      go(event.key === "ArrowLeft" ? -1 : 1);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [go]);
-  const { name, layout } = VARIANTS[at];
   const size = FRAMES[frame];
   return (
     <div className="rvp-stage">
@@ -1387,8 +1453,8 @@ export function ReposViewPrototype({
           <Panel variant={frame === "sidebar" ? "side" : "bottom"}>
             <div className="rvp-scroll" role="region" aria-label="Repos" tabIndex={-1}>
               <ReposView
+                key={frame}
                 data={data}
-                layout={layout}
                 did={did}
                 remember={remember}
                 everythingFolded={everythingFolded}
@@ -1404,24 +1470,8 @@ export function ReposViewPrototype({
           <div>What would reach git or a chat is said here; the rest happens in memory.</div>
         )}
       </div>
-      <div className="rvp-switcher" role="group" aria-label="Prototype variants">
-        <IconButton
-          size="sm"
-          aria-label="Previous variant"
-          tooltip="←"
-          icon={<ChevronLeft />}
-          onPress={() => go(-1)}
-        />
-        <span className="rvp-switcher-label">
-          {variant} ({name})
-        </span>
-        <IconButton
-          size="sm"
-          aria-label="Next variant"
-          tooltip="→"
-          icon={<ChevronRight />}
-          onPress={() => go(1)}
-        />
+      <div className="rvp-switcher" role="group" aria-label="Prototype frame">
+        <span className="rvp-switcher-label">C (Triage)</span>
         <span className="rvp-switcher-sep" />
         {(Object.keys(FRAMES) as FrameKey[]).map((k) => (
           <ToggleButton

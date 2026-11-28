@@ -131,12 +131,6 @@ export interface ListFoldSectionProps extends Folding {
   tone?: "waiting";
   /** The name is data (a file's, a day's), drawn as it is written; else purlis's own label. */
   named?: boolean;
-  /**
-   * **What its name's row holds at its end** (PROTOTYPE #7997, the Repos view's smart action,
-   * never merged): a button of the family, which → reaches once the section is open (→ on a
-   * folded one unfolds it first) and ← leaves.
-   */
-  end?: ReactNode;
   children: ReactNode;
 }
 
@@ -150,7 +144,6 @@ export function ListFoldSection({
   count,
   tone,
   named = false,
-  end,
   folded,
   defaultFolded = false,
   onFoldedChange,
@@ -179,11 +172,6 @@ export function ListFoldSection({
         {count !== undefined && (
           <span data-scope="list" data-part="count" data-count="" aria-hidden="true">
             {count}
-          </span>
-        )}
-        {end !== undefined && (
-          <span data-scope="list" data-part="trail">
-            {end}
           </span>
         )}
       </FoldRow>
