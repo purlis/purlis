@@ -85,13 +85,12 @@ npm run e2e:relaunch          # in app/, with the app already built with the `e2
 CI also runs clippy on the app crate (`--workspace`), after creating an empty `app/dist` so it
 compiles without a frontend build.
 
-A unit test only the `e2e` build compiles (`#[cfg(feature = "e2e")]`) has a name starting
-`the_scenario_build_`, which a test in `lib.rs` holds it to, because that prefix is how CI picks
-it (#7872); a gated module that holds tests is named in the CI step whole, held to it by the
-same test:
+A unit test only the `e2e` build compiles (`#[cfg(feature = "e2e")]`, or a module gated so) runs
+in CI too (#7872): the `forgeroute` job lists the app's lib tests with and without the feature
+and runs, with it on, the ones only the `e2e` build has. To run them yourself:
 
 ```bash
-cargo test -p purlis-app --lib --features e2e -- the_scenario_build_ ipc::tests:: e2eforge::
+cargo test -p purlis-app --lib --features e2e -- poolfollow::tests::the_scenario_build_offers_the_image_its_run_names
 ```
 
 On Linux, CI also holds the built app's cold start to the spec's 2 s limit on the desktops

@@ -938,7 +938,7 @@ jobs:
   # a red run, not a green one. `rust (fmt, clippy, test)` requires the Linux run; the macOS one
   # (where the socket path limit is 104 bytes) is `forgeroute-macos`, below. The train's landing
   # pull request deletes both with the switch. The Linux job also runs the app's tests that only
-  # the `e2e` build compiles (#7872, its last step), so that step moves elsewhere then.
+  # the `e2e` build compiles (#7872, its last step): that step moves to another job then.
   forgeroute:
     name: forge route tests (ubuntu-24.04)
     needs: changes
@@ -965,17 +965,29 @@ jobs:
       - name: The forgeroute tests
         run: tools/no-orphans.sh --reap -- cargo nextest run --locked -p purlis-app --lib --profile ci --no-tests fail -E 'test(/^forgeroute::/)'
       # **The app's tests only the `e2e` build compiles** (#7872). Every other run of the app's
-      # tests leaves the feature off, so a `#[cfg(feature = "e2e")]` test (the scenario seams of
-      # `poolfollow`, `chatevents` and `opener`) compiled nowhere and could rot. It runs here
-      # because this job has just built the app's lib tests: only the app itself and the WebDriver
-      # plugins the feature adds are compiled again, where `lint` is over its budget and `rust-app`
-      # has no build of its own. Picked by name, so the whole suite is not run twice: every gated
-      # test's name starts `the_scenario_build_` (a test in `lib.rs` holds them to it), a gated
-      # module that holds tests is named whole (`e2eforge::`, held to it by the same test), and
-      # `ipc::tests::` read the `e2e` build's extra commands. Each name must pick a test that ran
-      # (`tools/tests-ran.sh`), so a rename turns this red.
+      # tests leaves the feature off, so a test or module gated on it (the scenario seams of
+      # `poolfollow`, `chatevents` and `opener`, and `e2eforge`) compiled nowhere and could rot.
+      # It runs here because this job has just built the app's lib tests: only the app itself and
+      # the WebDriver plugins the feature adds are compiled again, where `lint` is over its budget
+      # and `rust-app` has no build of its own. Not the whole suite, which would run twice: libtest
+      # lists the tests of both builds, and the ones only the `e2e` build has are run, however
+      # their gate is spelt, with no name or list to keep. `ipc::tests::` too, which run in both
+      # builds but read the `e2e` build's extra commands there. An empty difference is red (the
+      # listing broke, or nothing is gated any more and this step can go), and so is a name that
+      # picks no test that ran (`tools/tests-ran.sh`).
       - name: The app's tests under the e2e feature
-        run: "tools/tests-ran.sh -- tools/no-orphans.sh --reap -- cargo test --locked -p purlis-app --lib --features e2e -- the_scenario_build_ ipc::tests:: e2eforge::"
+        run: |
+          cargo test --locked -p purlis-app --lib -- --list --format terse | sort > "$RUNNER_TEMP/plain.txt"
+          cargo test --locked -p purlis-app --lib --features e2e -- --list --format terse | sort > "$RUNNER_TEMP/e2e.txt"
+          comm -13 "$RUNNER_TEMP/plain.txt" "$RUNNER_TEMP/e2e.txt" | sed -n 's/: test$//p' > "$RUNNER_TEMP/only.txt"
+          only=()
+          while IFS= read -r name; do only+=("$name"); done < "$RUNNER_TEMP/only.txt"
+          if [ "${#only[@]}" -eq 0 ]; then
+            echo "::error::the e2e build lists no test the plain build lacks; was the listing broken, or is nothing gated on e2e any more?"
+            exit 1
+          fi
+          printf 'only the e2e build has: %s\n' "${only[@]}"
+          tools/tests-ran.sh -- tools/no-orphans.sh --reap -- cargo test --locked -p purlis-app --lib --features e2e -- "${only[@]}" ipc::tests::
   # The same tests on macOS, where a unix socket's path may hold 104 bytes and the per-user
   # temporary directory is long. Like `browser-engine-macos`, on a pull request that is not a
   # draft and in the merge queue, never on a push (a draft runs no macOS job, 2026-11-02).
