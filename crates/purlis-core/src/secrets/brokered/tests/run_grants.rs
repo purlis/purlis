@@ -4705,8 +4705,22 @@ fn the_shells_of_8047_are_offered_no_run_grant() {
 #[test]
 fn the_interpreters_of_8047_are_offered_no_run_grant() {
     for name in [
-        "ipython", "ipython3", "jupyter", "bpython", "ptpython", "ptipython", "pry", "octave",
-        "sage", "maxima", "swipl", "gforth", "pike", "regina", "hyc", "hy2py",
+        "ipython",
+        "ipython3",
+        "jupyter",
+        "bpython",
+        "ptpython",
+        "ptipython",
+        "pry",
+        "octave",
+        "sage",
+        "maxima",
+        "swipl",
+        "gforth",
+        "pike",
+        "regina",
+        "hyc",
+        "hy2py",
     ] {
         refused_as_running_others(name);
     }
