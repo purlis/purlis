@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795902684180,
+  "lastUpdate": 1795903623897,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -59766,6 +59766,48 @@ window.BENCHMARK_DATA = {
             "value": 101.1135695,
             "unit": "ms",
             "extra": "median of 5 runs: 100.639, 101.098, 101.114, 102.015, 103.030 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "7b8920d0ae96feb33d8ad80e24419f3794d02588",
+          "message": "Step log: a Start named only by its own work: first dial alone, while it runs, across a re-link (#7927) (#8059)\n\n* Step log: a kept link names its Start on its first dial alone, and only while that Start runs (#7927)\n\nEvery redial of a link that never came up named the Start, and so did a\nfirst dial after the Start was cancelled. A Start now carries whether it\nstill runs, as a step's frame does, and a kept link's first dial alone\nis made inside it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HMCQB9T300J5ZYR7GVGXT9\nPurlis-Persona: steward\n\n* Step log: a view first drawn over a link made again names its Start (#7927)\n\nThe Start each program was started for lived on the link it was started\nover, so a pane that attached over a link made again since (the window's\nlink to its host made again) drew a view_first_frame with no start. The\nConnection now keeps one map that every link it opens shares.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HMCQB9T300J5ZYR7GVGXT9\nPurlis-Persona: steward\n\n* Changelog: a remote start's step lines name the Start only for its own work (#7927)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HMCQB9T300J5ZYR7GVGXT9\nPurlis-Persona: steward\n\n* Step log: review fixes for #7927\n\n- A step begun for a Start names it inside itself for as long as it\n  runs, so a first dial ended after a Cancel and its handshake agree.\n- The Starts a link keeps are read and changed under the hold its move\n  to the connection's map takes, so none lands in a map let go of.\n- A host's Starts go with it; the cap of 1024 is a backstop.\n- ForStart::told is ForStart::lasting; the kept-link test reads lines\n  through one helper.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HMCQB9T300J5ZYR7GVGXT9\nPurlis-Persona: steward\n\n* Step log: the Connection keeps its Starts past the link that started them (#7927)\n\nReview fixes for #8059:\n- MOST_STARTS_KEPT is sorted with the named limits on a runner's path (Internal tuning).\n- A link that ends with its host lets no Start go: a link made again to a host that still runs\n  the chat draws its first view as part of its Start. Tested by ending the first link first.\n- A program's end is kept under the Starts' hold, so a start answered as it ends keeps no Start.\n- Starts is a newtype holding the cap; the lock order is documented; test setup is shared.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HMCQB9T300J5ZYR7GVGXT9\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-28T21:25:42Z",
+          "tree_id": "1e48b8d6fe2759d613e1fec5fe6c83361b951d94",
+          "url": "https://github.com/purlis/purlis/commit/7b8920d0ae96feb33d8ad80e24419f3794d02588"
+        },
+        "date": 1795903617227,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5636505,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.558, 0.560, 0.564, 0.585, 0.590 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.350001499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.272, 16.341, 16.350, 16.376, 16.414 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.619921,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.967, 101.369, 101.620, 102.597, 103.732 ms"
           }
         ]
       }
