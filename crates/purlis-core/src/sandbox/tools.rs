@@ -3331,6 +3331,43 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     "lissp",
     "ion",
     "oil",
+    // The editors #8047 names with a shell or an eval, refused whole on what each is for, as `vim`,
+    // `emacs` and `kak` are: `emacsclient`'s `--eval` runs Lisp in the Emacs it reaches, and no
+    // form of it reaches the `emacs` row; `nvi` and `elvis` run a shell command by `:!` and the ex
+    // commands their `-c` names; `zile`, `qemacs`, `jove`, `uemacs` and `xemacs` run one by their
+    // own commands (`shell-command`), and `xemacs`'s `-eval` runs Lisp; `ne` pipes a block through
+    // one by its `Through`; `dte` runs one by commands of its own and runs the dte commands its
+    // `-c` names; JOE's other names, `jmacs`, `jstar`, `jpico` and `rjoe`, are refused today only
+    // where each is a link to `joe`; `kakoune` and `xjed` are other names of `kak` and `jed`;
+    // `mle`'s `-x` runs a script of its own; Plan 9's `acme` and `sam` run the commands their text
+    // names; `textadept`'s `-e` runs Lua, and `lite` and `pragtical` run plugins in Lua; and the
+    // Neovim front-ends `vimr` and `goneovim` start `nvim`. `acme`, `sam`, `lite` and `ne` are
+    // common words or short rows; what each costs is in ADR 0112's amendment for #8047. `lite`
+    // reaches `lite-xl` by its first part, which keeps a row of its own (a unit test pins it).
+    "emacsclient",
+    "nvi",
+    "elvis",
+    "zile",
+    "qemacs",
+    "ne",
+    "dte",
+    "jmacs",
+    "jstar",
+    "jpico",
+    "rjoe",
+    "kakoune",
+    "xjed",
+    "jove",
+    "mle",
+    "uemacs",
+    "xemacs",
+    "acme",
+    "sam",
+    "textadept",
+    "lite",
+    "pragtical",
+    "vimr",
+    "goneovim",
     // Kept offered, Allow once on the exact command alone (#5799, D-5619-7): `ssh`, `scp`,
     // `sftp`, `rsync`, `kubectl`, `psql`, `zip` and `wget` are the usual reason a chat is handed a
     // key at all. Only their forms that name a command, or a file that can, are refused

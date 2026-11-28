@@ -4594,3 +4594,41 @@ fn the_interpreters_and_shells_of_8037_are_offered_no_run_grant() {
         refused_as_running_others(name);
     }
 }
+
+/// The editors #8047 names that run a shell command, a form they are handed or a script of their
+/// own language, or start an editor that does: `emacsclient`, whose `--eval` runs Lisp in the
+/// Emacs it reaches, `nvi`, `elvis`, `zile`, `qemacs`, `ne`, `dte`, JOE's other names `jmacs`,
+/// `jstar`, `jpico` and `rjoe`, `kakoune` and `xjed`, the other names of `kak` and `jed`, `jove`,
+/// `mle`, `uemacs`, `xemacs`, Plan 9's `acme` and `sam`, `textadept`, `lite` and `pragtical`,
+/// which run plugins in Lua, and the Neovim front-ends `vimr` and `goneovim`.
+#[test]
+fn the_editors_with_a_shell_or_an_eval_of_8047_are_offered_no_run_grant() {
+    for name in [
+        "emacsclient",
+        "nvi",
+        "elvis",
+        "zile",
+        "qemacs",
+        "ne",
+        "dte",
+        "jmacs",
+        "jstar",
+        "jpico",
+        "rjoe",
+        "kakoune",
+        "xjed",
+        "jove",
+        "mle",
+        "uemacs",
+        "xemacs",
+        "acme",
+        "sam",
+        "textadept",
+        "lite",
+        "pragtical",
+        "vimr",
+        "goneovim",
+    ] {
+        refused_as_running_others(name);
+    }
+}
