@@ -4632,3 +4632,38 @@ fn the_editors_with_a_shell_or_an_eval_of_8047_are_offered_no_run_grant() {
         refused_as_running_others(name);
     }
 }
+
+/// The editors #8047 names that have an integrated terminal, tasks or build systems, or
+/// extensions that run as they open a folder, and the package managers that run a package's
+/// install scripts: `kate`, `geany`, `ecode`, the VS Code forks `cursor`, `windsurf`, `positron`,
+/// `void`, `trae` and `kiro` and the server `openvscode-server`, JetBrains' `idea` and `fleet`,
+/// Panic's `nova`, `bbedit`, TextMate's `mate`, Zed's CLI by Arch's name `zeditor`, Sublime
+/// Text's `sublime_text` and `sublime`, `atom` and its `apm`, and Pulsar's `ppm`.
+#[test]
+fn the_editors_with_a_terminal_tasks_or_extensions_of_8047_are_offered_no_run_grant() {
+    for name in [
+        "kate",
+        "geany",
+        "ecode",
+        "cursor",
+        "windsurf",
+        "positron",
+        "void",
+        "trae",
+        "kiro",
+        "openvscode-server",
+        "idea",
+        "fleet",
+        "nova",
+        "bbedit",
+        "mate",
+        "zeditor",
+        "sublime_text",
+        "sublime",
+        "atom",
+        "apm",
+        "ppm",
+    ] {
+        refused_as_running_others(name);
+    }
+}

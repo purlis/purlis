@@ -3368,6 +3368,39 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     "pragtical",
     "vimr",
     "goneovim",
+    // The editors #8047 names with an integrated terminal, tasks or build systems, or extensions
+    // that run as they open a folder, refused whole on what each is for, as `code` and `subl` are:
+    // `kate`, `geany` and `ecode`; the VS Code forks `cursor`, `windsurf`, `positron`, `void`,
+    // `trae` and `kiro`, and `openvscode-server`, which serves VS Code with its terminal in a
+    // browser; JetBrains' `idea` and `fleet`; Panic's `nova`; `bbedit`, whose `#!` menu runs the
+    // script it is editing; TextMate's `mate`, whose bundles run shell commands; Zed's CLI by
+    // Arch's name, `zeditor`; Sublime Text's `sublime_text` and `sublime`; and `atom`. And the
+    // package managers of `atom` and `pulsar`, `apm` and `ppm`, which run a package's install
+    // scripts. `cursor`, `idea`, `fleet`, `nova`, `mate`, `void` and `atom` are common words, and
+    // `apm` and `ppm` short rows; what each costs is in ADR 0112's amendment for #8047. `mate`
+    // reaches MATE's `mate-terminal` by its first part, which keeps a row of its own (a unit test
+    // pins it).
+    "kate",
+    "geany",
+    "ecode",
+    "cursor",
+    "windsurf",
+    "positron",
+    "void",
+    "trae",
+    "kiro",
+    "openvscode-server",
+    "idea",
+    "fleet",
+    "nova",
+    "bbedit",
+    "mate",
+    "zeditor",
+    "sublime_text",
+    "sublime",
+    "atom",
+    "apm",
+    "ppm",
     // Kept offered, Allow once on the exact command alone (#5799, D-5619-7): `ssh`, `scp`,
     // `sftp`, `rsync`, `kubectl`, `psql`, `zip` and `wget` are the usual reason a chat is handed a
     // key at all. Only their forms that name a command, or a file that can, are refused
