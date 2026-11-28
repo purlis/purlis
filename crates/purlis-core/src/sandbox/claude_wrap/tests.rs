@@ -883,7 +883,13 @@ fn a_stale_lock_that_cannot_be_taken_out_fails_the_keep_within_its_wait() {
 
     let why = kept.expect_err("the keep fails");
     assert!(why.contains("could not be taken out"), "{why}");
-    assert!(why.contains("Keep the profile again"), "{why}");
+    assert!(
+        why.ends_with(&format!(
+            "Remove {}, then keep the profile again",
+            lock.display()
+        )),
+        "{why}"
+    );
     assert_eq!(std::fs::read_to_string(&state).expect("it reads"), planted);
 }
 
@@ -907,7 +913,8 @@ fn a_second_purlis_taker_never_takes_over_the_lock_purlis_holds() {
 
     let why = second
         .err()
-        .expect("the second waits for the first, past its wait");
+        .expect("the second waits for the first, past its wait")
+        .why;
     assert!(why.contains("stayed locked for 0.3 s"), "{why}");
     assert!(lock.is_dir(), "the first's lock stays");
     drop(first);
@@ -949,9 +956,77 @@ fn a_chat_purlis_cannot_ready_under_the_state_files_lock_is_refused_in_words() {
 
     let why = readied.expect_err("the start is refused");
     assert!(why.starts_with("purlis did not start the chat: "), "{why}");
-    assert!(why.contains("Start the chat again"), "{why}");
+    assert!(
+        why.ends_with(&format!(
+            "Remove {}, then start the chat again.",
+            claude_wrap::purlis_lock_of(&state).display()
+        )),
+        "{why}"
+    );
     assert_eq!(
         std::fs::read_to_string(&state).expect("it reads"),
         r#"{"numStartups":4}"#
     );
+}
+
+/// **A chat whose state file stays locked past the wait is not started, in words** (#7947), and
+/// is told to start again in a few seconds: here another purlis taker holds the lock.
+#[test]
+fn a_chat_whose_state_file_stays_locked_is_refused_in_words() {
+    let place = place(FULL, true);
+    let home = place.home.join("work");
+    std::fs::create_dir_all(&home).expect("a folder");
+    let state = home.join(claude_wrap::STATE_FILE);
+    std::fs::write(&state, r#"{"numStartups":4}"#).expect("its state");
+    let held = claude_wrap::StateLock::take(&state, std::time::Duration::from_millis(200))
+        .expect("another taker holds it");
+    let wrap = wrap_of(&started(&place, &home));
+
+    let readied = claude_wrap::prepare_within(
+        &wrap,
+        place.plane.path(),
+        std::time::Duration::from_millis(200),
+    );
+
+    let why = readied.expect_err("the start is refused");
+    assert_eq!(
+        why,
+        format!(
+            "purlis did not start the chat: {} stayed locked for 0.2 s, so it could not mark the \
+             chat's folder trusted in Claude Code's state file. Start the chat again in a few \
+             seconds.",
+            state.display()
+        )
+    );
+    assert_eq!(
+        std::fs::read_to_string(&state).expect("it reads"),
+        r#"{"numStartups":4}"#
+    );
+    drop(held);
+}
+
+/// **purlis's own lock file is opened as the crate's other lock files are, never through a
+/// link** (#7947), and a keep that finds one there says which path to remove.
+#[test]
+fn purlis_s_own_lock_file_is_never_opened_through_a_link() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let (state, lock, planted) = a_state_file_to_keep(dir.path());
+    let ours = claude_wrap::purlis_lock_of(&state);
+    let elsewhere = dir.path().join("elsewhere");
+    std::os::unix::fs::symlink(&elsewhere, &ours).expect("a link");
+
+    let kept =
+        claude_wrap::keep_mcp_servers_within(&state, None, std::time::Duration::from_millis(200));
+
+    let why = kept.expect_err("the keep fails");
+    assert!(
+        why.ends_with(&format!(
+            "Remove {}, then keep the profile again",
+            ours.display()
+        )),
+        "{why}"
+    );
+    assert!(!elsewhere.exists(), "nothing is made through the link");
+    assert_eq!(std::fs::read_to_string(&state).expect("it reads"), planted);
+    assert!(!lock.exists());
 }

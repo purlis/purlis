@@ -408,6 +408,15 @@ fn written_in(home: &Path) -> String {
 ///   is not started, in words: without the marks it would stop at Claude Code's first-run
 ///   questions.
 pub fn prepare(wrap: &Wrap, cwd: &Path) -> Result<(), String> {
+    prepare_within(wrap, cwd, STATE_LOCK_WAIT)
+}
+
+/// [`prepare`], waiting at most `wait` for Claude Code's lock on the state file.
+pub(crate) fn prepare_within(
+    wrap: &Wrap,
+    cwd: &Path,
+    wait: std::time::Duration,
+) -> Result<(), String> {
     let Some(home) = &wrap.home else {
         return Ok(());
     };
@@ -424,7 +433,7 @@ pub fn prepare(wrap: &Wrap, cwd: &Path) -> Result<(), String> {
     }
     let state = wrap.state.clone().unwrap_or_else(|| home.join(STATE_FILE));
     let folder = super::real(cwd).display().to_string();
-    rewritten_under_lock(&state, STATE_LOCK_WAIT, |found| {
+    rewritten_under_lock(&state, wait, |found| {
         let mut doc = match found {
             Found::Doc(doc) => doc,
             Found::Absent => serde_json::json!({}),
@@ -440,11 +449,12 @@ pub fn prepare(wrap: &Wrap, cwd: &Path) -> Result<(), String> {
         doc["projects"][&folder]["hasTrustDialogAccepted"] = true.into();
         Some(doc)
     })
-    .map_err(|why| {
+    .map_err(|not| {
         format!(
-            "purlis did not start the chat: {why}, and without the marks purlis writes there \
-             Claude Code would stop at its first-run questions. Start the chat again in a few \
-             seconds"
+            "purlis did not start the chat: {}, so it could not mark the chat's folder trusted in \
+             Claude Code's state file. {}.",
+            not.why,
+            not.remedy("start the chat")
         )
     })
 }
@@ -541,10 +551,12 @@ pub(crate) fn keep_mcp_servers_within(
         }
         changed.then_some(doc)
     })
-    .map_err(|why| {
+    .map_err(|not| {
         format!(
             "purlis kept the profile on this runner, but could not reset Claude Code's state \
-             file there: {why}. Keep the profile again in a few seconds"
+             file there: {}. {}",
+            not.why,
+            not.remedy("keep the profile")
         )
     })
 }
@@ -566,7 +578,7 @@ fn rewritten_under_lock(
     state: &Path,
     wait: std::time::Duration,
     edit: impl FnOnce(Found) -> Option<serde_json::Value>,
-) -> Result<(), String> {
+) -> Result<(), NotTaken> {
     if state.parent().is_some_and(|folder| !folder.is_dir()) {
         return Ok(());
     }
@@ -605,6 +617,64 @@ pub(crate) const STATE_LOCK_STALE: std::time::Duration = std::time::Duration::fr
 /// How often a keep looks again at a lock that is held.
 const STATE_LOCK_POLL: std::time::Duration = std::time::Duration::from_millis(20);
 
+/// **Why the lock on the state file was not taken** ([`StateLock::take`]), in words that follow
+/// a colon, and what lets the next try take it.
+#[derive(Debug)]
+pub(super) struct NotTaken {
+    pub(super) why: String,
+    remedy: Remedy,
+}
+
+/// What lets the next try take the lock.
+#[derive(Debug)]
+enum Remedy {
+    /// Its holder lets go: try again in a few seconds.
+    Wait,
+    /// What stands where the lock goes stays there until it is removed.
+    Remove(PathBuf),
+    /// The folder the lock goes in does not let purlis write it.
+    Write(PathBuf),
+}
+
+impl NotTaken {
+    fn held(why: String) -> Self {
+        Self {
+            why,
+            remedy: Remedy::Wait,
+        }
+    }
+
+    fn in_the_way(why: String, path: PathBuf) -> Self {
+        Self {
+            why,
+            remedy: Remedy::Remove(path),
+        }
+    }
+
+    /// What to do before `doing` again, as a sentence with no final stop: "Keep the profile
+    /// again in a few seconds", "Remove <path>, then keep the profile again".
+    pub(super) fn remedy(&self, doing: &str) -> String {
+        match &self.remedy {
+            Remedy::Wait => {
+                let mut chars = doing.chars();
+                let first = chars.next().map(|c| c.to_uppercase().to_string());
+                format!(
+                    "{}{} again in a few seconds",
+                    first.unwrap_or_default(),
+                    chars.as_str()
+                )
+            }
+            Remedy::Remove(path) => format!("Remove {}, then {doing} again", path.display()),
+            Remedy::Write(folder) => {
+                format!(
+                    "Let purlis write to {}, then {doing} again",
+                    folder.display()
+                )
+            }
+        }
+    }
+}
+
 /// **Claude Code's own lock on its state file, held by purlis** (#7947): the folder
 /// `<state>.lock`, made with `mkdir`, which Claude Code 2.1.332 makes the same way before each
 /// save of the file and reads the file again under. Made, the lock is purlis's until it is
@@ -614,8 +684,9 @@ const STATE_LOCK_POLL: std::time::Duration = std::time::Duration::from_millis(20
 ///
 /// No crate speaks this protocol, which is `proper-lockfile`'s, so it is written here: a folder
 /// made, looked at, and taken out again. Before it purlis takes its own lock, an exclusive
-/// `flock` on `<state>.purlis-lock` ([`purlis_lock_of`]), so that no two takers in purlis, in one
-/// process or two, find the folder stale at once and take each other's.
+/// `flock` on `<state>.purlis-lock` ([`purlis_lock_of`]), taken as the crate's other lock files
+/// are ([`crate::filelock::beside_as`]), so that no two takers in purlis, in one process or two,
+/// find the folder stale at once and take each other's.
 ///
 /// A panic in purlis aborts the process, so a lock held then is not let go: it is stale, and
 /// taken over, [`STATE_LOCK_STALE`] later.
@@ -623,7 +694,7 @@ pub(super) struct StateLock {
     path: PathBuf,
     /// The folder as purlis made it, its inode and when it was touched.
     made: Option<(u64, std::time::SystemTime)>,
-    _ours: std::fs::File,
+    _ours: crate::filelock::Held,
 }
 
 /// **The folder that is the lock on the state file `state`**: `<state>.lock`, beside it, where
@@ -656,7 +727,7 @@ fn identity(path: &Path) -> Option<(u64, std::time::SystemTime)> {
 
 impl StateLock {
     /// The lock on `state`, made within `wait`, or why not.
-    pub(super) fn take(state: &Path, wait: std::time::Duration) -> Result<StateLock, String> {
+    pub(super) fn take(state: &Path, wait: std::time::Duration) -> Result<StateLock, NotTaken> {
         let until = std::time::Instant::now() + wait;
         let held_for = || {
             format!(
@@ -665,31 +736,23 @@ impl StateLock {
                 wait.as_secs_f32()
             )
         };
-        let ours = purlis_lock_of(state);
-        let ours = {
-            let mut open = std::fs::OpenOptions::new();
-            open.create(true).truncate(false).write(true);
-            #[cfg(unix)]
-            std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
-            open.open(&ours)
-                .map_err(|error| format!("{} could not be opened: {error}", ours.display()))?
-        };
-        loop {
-            match ours.try_lock() {
-                Ok(()) => break,
-                Err(std::fs::TryLockError::WouldBlock) => {}
-                Err(std::fs::TryLockError::Error(error)) => {
-                    return Err(format!(
-                        "{} could not be locked: {error}",
-                        purlis_lock_of(state).display()
-                    ));
-                }
+        let ours = crate::filelock::beside_as(
+            state,
+            ".purlis-lock",
+            wait,
+            "purlis's lock on Claude Code's state file",
+        )
+        .map_err(|error| {
+            let ours = purlis_lock_of(state);
+            if error.kind() == std::io::ErrorKind::TimedOut {
+                NotTaken::held(held_for())
+            } else {
+                NotTaken::in_the_way(
+                    format!("{} could not be locked: {error}", ours.display()),
+                    ours,
+                )
             }
-            if std::time::Instant::now() >= until {
-                return Err(held_for());
-            }
-            std::thread::sleep(STATE_LOCK_POLL);
-        }
+        })?;
         let path = state_lock_of(state);
         loop {
             match std::fs::create_dir(&path) {
@@ -702,7 +765,12 @@ impl StateLock {
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
                 Err(error) => {
-                    return Err(format!("{} could not be made: {error}", path.display()));
+                    return Err(NotTaken {
+                        why: format!("{} could not be made: {error}", path.display()),
+                        remedy: Remedy::Write(
+                            state.parent().map(Path::to_path_buf).unwrap_or_default(),
+                        ),
+                    });
                 }
             }
             let stale = std::fs::symlink_metadata(&path)
@@ -724,11 +792,14 @@ impl StateLock {
             }
             if std::time::Instant::now() >= until {
                 return Err(match not_taken_out {
-                    Some(error) => format!(
-                        "{} was left long ago and could not be taken out: {error}",
-                        path.display()
+                    Some(error) => NotTaken::in_the_way(
+                        format!(
+                            "{} was left long ago and could not be taken out: {error}",
+                            path.display()
+                        ),
+                        path,
                     ),
-                    None => held_for(),
+                    None => NotTaken::held(held_for()),
                 });
             }
             std::thread::sleep(STATE_LOCK_POLL);
@@ -736,6 +807,9 @@ impl StateLock {
     }
 }
 
+/// The folder goes only while it is still the one purlis made. Between that look and the
+/// `rmdir` another holder could take it over and make its own, but only once purlis's own lock
+/// has already turned stale, past [`STATE_LOCK_STALE`], which one read and one write never reach.
 impl Drop for StateLock {
     fn drop(&mut self) {
         if self.made.is_some() && identity(&self.path) == self.made {
