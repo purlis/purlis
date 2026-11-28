@@ -650,5 +650,8 @@ fn a_start_told_to_a_step_is_named_however_long_the_step_runs() {
         line_of(&out, "view_first_frame").contains(&format!("start: {id}")),
         "{out}"
     );
-    assert!(line_of(&out, "link_dial").contains(&format!("start: {id}")), "{out}");
+    assert!(
+        line_of(&out, "link_dial").contains(&format!("start: {id}")),
+        "{out}"
+    );
 }

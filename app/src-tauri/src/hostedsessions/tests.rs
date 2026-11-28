@@ -4583,6 +4583,77 @@ fn a_view_drawn_after_its_start_has_returned_names_that_start() {
 }
 
 #[test]
+fn a_view_first_drawn_on_a_link_made_again_names_the_start_that_made_its_chat() {
+    // #7927: the window's link to its host is made again between a chat's start and its pane's
+    // first attach, so the project is held on a link of its own anew; the host still runs the
+    // chat, and its `view_first_frame` still names the Start that made it.
+    use purlis_session_protocol::steps::{StartId, starting};
+    let logged = Logged::default();
+    let runtime = {
+        let logged = logged.clone();
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .on_thread_start(move || {
+                // Held for the thread's life: the runtime's threads log to this test alone.
+                std::mem::forget(tracing::subscriber::set_default(logged.clone()));
+            })
+            .build()
+            .unwrap()
+    };
+    let _logs_here = tracing::subscriber::set_default(logged.clone());
+    let runs = StandIns::default();
+    let hosting = Hosting::running_with(
+        crate::sessionhost::Composes::as_the_tests_ship(),
+        runs.clone(),
+    );
+    let (connection, _first) = in_memory(hosting.clone(), &runtime);
+    let (_dir, root) = a_project();
+    let sessions = HostedSessions::new(Arc::clone(&connection), &root);
+    let start = StartId::mint();
+    let id = {
+        let _held = starting(start.clone());
+        sessions.open(None, &a_shell("true"), &|_| {}).unwrap()
+    };
+    runs.last().writes(b"ready> ");
+    let started_on = connection.of_project(&root, PATIENCE).unwrap().id();
+
+    let again = Arc::new(
+        runtime
+            .block_on(a_link_to(hosting.clone(), || {}))
+            .expect("the window speaks to the host again"),
+    );
+    let handle = runtime.handle().clone();
+    let dial: Dial = Arc::new(move |within, naming| {
+        open_within(&handle, within, a_named_link_to(hosting.clone(), naming))
+    });
+    connection.ready(again, dial);
+    let (sink, seen) = a_pane();
+    sessions.watch(id, sink).expect("a view opens");
+
+    assert_ne!(
+        connection.of_project(&root, PATIENCE).unwrap().id(),
+        started_on,
+        "the project is held on a link made again"
+    );
+    until("the screen is drawn", || {
+        seen.lock().unwrap().contains("ready> ")
+    });
+    let first_frame = || {
+        logged
+            .0
+            .lock()
+            .unwrap()
+            .lines()
+            .find(|line| line.contains("step view_first_frame"))
+            .map(str::to_owned)
+    };
+    until("the first frame is logged", || first_frame().is_some());
+    let line = first_frame().unwrap();
+    assert!(line.contains(&format!("start: {start}")), "{line}");
+}
+
+#[test]
 fn a_start_outside_any_start_names_none() {
     let asked = with_this_threads_start(StartProgram::of(
         "01J9PRJCT00000000000000000",

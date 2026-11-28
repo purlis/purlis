@@ -69,7 +69,9 @@ impl Connector for NotAtFirst {
     fn connect(&self) -> futures::future::BoxFuture<'static, std::io::Result<Self::Io>> {
         let refused = self
             .refusals
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(1))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+                left.checked_sub(1)
+            })
             .is_ok();
         if refused {
             Box::pin(async { Err(std::io::Error::other("host B is not there yet")) })

@@ -25,7 +25,10 @@
 //! - **Always**: `step`, `outcome`, `ms`. **Where known**: `pool` (the pool's alias), `parent`,
 //!   a typed `cause` ([`Cause`], on a step that was not done), `attempt`, and `start`, the id the
 //!   window's Start made ([`StartId`]), which goes over the link to the runner in the start it
-//!   asks for, so the host's `harness_spawn` line there carries it too.
+//!   asks for, so the host's `harness_spawn` line there carries it too. A step names the Start
+//!   only while that Start runs (#7927): work it hands on that runs after it ends, a kept link's
+//!   redial among them, names none; a step told its Start ([`Step::of_start`]) names it however
+//!   late it ends.
 //! - **Never** a host, a user, a path, a `docker` argument or a token. A pool's alias is written
 //!   only where it has the shape of a pool's name (lower-case letters, digits and dashes), and a
 //!   start's id only where it has the shape of one, so a value of any other shape, handed in by

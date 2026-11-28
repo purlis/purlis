@@ -408,6 +408,10 @@ pub struct Connection {
     dial: Mutex<Option<Dial>>,
     /// The link each project root is held on, by the root (#2178).
     projects: Mutex<HashMap<PathBuf, Arc<HostLink>>>,
+    /// The Start each program started over a link of this connection was started for, until a
+    /// view of it is first drawn (#7864): one for every link it opens, so a project held on a
+    /// link made again draws its chats' first views as part of the Starts that made them (#7927).
+    starts: Starts,
     /// The links each project root was held on until their runner began to drain (#4248): each
     /// still carries what was started over it, until its runner is kept no more.
     left_on_draining: Mutex<HashMap<PathBuf, Vec<Arc<HostLink>>>>,
@@ -893,6 +897,7 @@ impl Connection {
                 dial(within, naming).map_err(|why| no_host(&why))?
             }
         });
+        link.keeps_starts_in(&self.starts);
         if let Some(why) = &link.unnamed {
             tracing::warn!(
                 "purlis: the session host did not take the window's name for the link of {}: \
@@ -1452,7 +1457,24 @@ struct Shared {
     /// **The Start each program was started for** (#7864), by its id, until a view of it is
     /// first drawn: a pane attaches after the start that made it has returned, so its
     /// `view_first_frame` is told its Start here, and only the first view drawn of it is.
-    starts: Mutex<HashMap<String, purlis_session_protocol::steps::StartId>>,
+    /// Shared by every link its [`Connection`] opens (#7927), so a pane that attaches over a link
+    /// made again since its start still names it.
+    starts: Mutex<Starts>,
+}
+
+/// The Start each program was started for, by its id, until a view of it is first drawn
+/// ([`Shared::starts`]).
+type Starts = Arc<Mutex<HashMap<String, purlis_session_protocol::steps::StartId>>>;
+
+/// The most Starts kept for programs no view has drawn yet: a program whose host went before it
+/// was drawn leaves its Start behind, and is drawn by nothing.
+const MOST_STARTS_KEPT: usize = 1024;
+
+impl Shared {
+    /// The Starts of the programs on this link ([`Shared::starts`]).
+    fn starts(&self) -> Starts {
+        Arc::clone(&lock(&self.starts))
+    }
 }
 
 /// **The skill lines a link to a pool's runner read** (#4219): the newest
@@ -1873,6 +1895,19 @@ impl HostLink {
         })
     }
 
+    /// **This link keeps the Start of each program started over it in `starts`** (#7927), with
+    /// those it kept so far: what every link of one [`Connection`] shares, so a view first drawn
+    /// over another link of it than the one its program was started over names its Start.
+    fn keeps_starts_in(&self, starts: &Starts) {
+        let mut own = lock(&self.shared.starts);
+        if Arc::ptr_eq(&own, starts) {
+            return;
+        }
+        let kept = std::mem::take(&mut *lock(&own));
+        lock(starts).extend(kept);
+        *own = Arc::clone(starts);
+    }
+
     /// This link, moving no bundle past `most` bytes: what a test makes a large one with.
     #[cfg(test)]
     pub(crate) fn holding_bundles_to(mut self, most: u64) -> HostLink {
@@ -2219,8 +2254,12 @@ impl HostLink {
         }
         if let (Ok(Answer::ProgramStarted { program, .. }), Some(named)) = (&answer, named) {
             // One that ended before its answer came is drawn by nothing: kept, it would stay.
-            let mut starts = lock(&self.shared.starts);
+            let starts = self.shared.starts();
+            let mut starts = lock(&starts);
             if !lock(&self.shared.unclaimed_ends).contains_key(program) {
+                if starts.len() >= MOST_STARTS_KEPT {
+                    starts.clear();
+                }
                 starts.insert(program.clone(), named);
             }
         }
@@ -2230,7 +2269,7 @@ impl HostLink {
     /// The Start `program` was started for, taken (#7864): the first view drawn of it names it,
     /// and none after does.
     fn start_of(&self, program: &str) -> Option<purlis_session_protocol::steps::StartId> {
-        lock(&self.shared.starts).remove(program)
+        lock(&self.shared.starts()).remove(program)
     }
 
     /// Send `command` and do not wait for its answer: what it refuses is logged.
@@ -3380,7 +3419,7 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
             }) => lines.hear(&shared, project, heard, line, pathless),
             Told::Pushed(Pushed::Ended { program, exit, .. }) => {
                 // Never viewed, its Start is drawn by nothing now.
-                lock(&shared.starts).remove(&program);
+                lock(&shared.starts()).remove(&program);
                 let tell = lock(&shared.ends).remove(&program);
                 match tell {
                     Some(tell) => tell(Ending::Exited(exit)),
