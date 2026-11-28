@@ -3483,6 +3483,184 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     // runs the scripts of the diskimage-builder elements it is handed.
     "virt-v2v-in-place",
     "virt-dib",
+    // JetBrains' other IDEs #8055 names, refused whole on what each is for, as `idea` is: each has
+    // a terminal, run configurations and plugins that run as it opens a project. `pycharm`,
+    // `goland`, `clion`, `rider`, `rustrover`, `datagrip`, `webstorm` and Android Studio's
+    // `studio`; and, from #8055's comment, PyCharm's command `charm`, DataSpell's `dataspell`,
+    // Aqua's `aqua` and `gateway`, which starts an IDE's backend on a remote host. `studio`,
+    // `rider`, `charm`, `aqua` and `gateway` are common words; what each costs is in ADR 0112's
+    // amendment for #8055.
+    "pycharm",
+    "goland",
+    "clion",
+    "rider",
+    "rustrover",
+    "datagrip",
+    "webstorm",
+    "studio",
+    "charm",
+    "dataspell",
+    "aqua",
+    "gateway",
+    // The editors #8055 and its comment name, refused whole on what each is for, as `vim`, `code`
+    // and `subl` are: `vscodium`, the name Flatpak and the AUR give VSCodium, which no form of the
+    // `codium` row reaches; the agent IDEs `antigravity`, `qoder` and `pearai`, which are VS Code
+    // forks with its terminal and extensions; LunarVim's `lvim` and the Neovim front-ends `fvim`
+    // and `nvui`, which start `nvim`; vim's `evim`, `vimx`, `eview` and `rvim`, refused before this
+    // row only where each is a link to `vim` (`rvim`, vim's restricted mode, is refused on the
+    // conservative side); `vile` and `xvile`, which run a shell command by `:!` and filter through
+    // one; `lem`, which runs Common Lisp; `howl`, which runs Lua and MoonScript; qemacs's own
+    // binary `qe`, which runs a shell command by its `shell-command`, as `qemacs` does; `amp`, on
+    // #8055's reading of its documentation and on the conservative side; and the IDEs `spyder`,
+    // `thonny` and `rstudio`, each with a console that runs the code it is handed. `lem`, `amp`
+    // and `howl` are common words, and `qe` a short row; what each costs is in ADR 0112's
+    // amendment for #8055.
+    "vscodium",
+    "antigravity",
+    "qoder",
+    "pearai",
+    "lvim",
+    "fvim",
+    "nvui",
+    "evim",
+    "vimx",
+    "eview",
+    "rvim",
+    "vile",
+    "xvile",
+    "lem",
+    "amp",
+    "howl",
+    "qe",
+    "spyder",
+    "thonny",
+    "rstudio",
+    // The notebook runners #8055 names, refused whole on what each is for, as `jupyter` is:
+    // `papermill` runs every cell of the notebook it is handed, `voila` serves one with a kernel
+    // that runs its cells, and `marimo` runs its notebooks, as apps among them.
+    "papermill",
+    "voila",
+    "marimo",
+    // The query consoles #8055's comment names, refused whole on what each is for, as `sqlite3` is:
+    // each runs a shell command or the code it is handed. `duckdb` runs one by its `.shell` and
+    // `.system`, in the SQL its `-c`, `-f` and `-init` name; Hive's `beeline` runs one by its
+    // `!sh` and `hive` by its `!`; Pig's `pig` runs one by its Grunt shell's `sh`, and the script
+    // it is handed; and Spark's `spark-shell`, `pyspark` and `sparkR` (lowercased here, as every
+    // row is) are Scala, Python and R consoles. And, beyond #8055's comment, Spark's
+    // `spark-submit`, which runs the application it is handed. `hive` and `pig` are common words;
+    // what each costs is in ADR 0112's amendment for #8055.
+    "duckdb",
+    "beeline",
+    "hive",
+    "pig",
+    "spark-shell",
+    "spark-submit",
+    "pyspark",
+    "sparkr",
+    // The file managers #8055 and its comment name, refused whole on what each is for, as `mc` and
+    // `ranger` are: Midnight Commander's `mcview` and `mcdiff`, which no form of the `mc` row
+    // reaches, as the forms split a name only at a `-`, and which start Midnight Commander with
+    // its subshell and user menu; `xplr`, which runs Lua and the shell commands its keys name;
+    // `broot`, whose `--conf` names the files of the verbs it runs, shell commands among them,
+    // and whose `--cmd` runs verbs (by its `--help`, on the machine that did this); `joshuto`,
+    // `clifm`, `fff`, `far2l` and superfile's `spf`, each of which runs a shell command or opens
+    // a file with the program its settings name. `fff` and `spf` are short rows; what each costs
+    // is in ADR 0112's amendment for #8055.
+    "mcview",
+    "mcdiff",
+    "xplr",
+    "broot",
+    "joshuto",
+    "clifm",
+    "fff",
+    "far2l",
+    "spf",
+    // The shells #8055 and its comment name, refused on this list and not on REFUSED_NAMES, as
+    // #8047's are: each runs the script or the command it is handed. `sash`, the stand-alone
+    // shell, `brush`, `mrsh`, `oh`, Clojure's `closh`, Racket's `rash`, and `xs`. `oh` and `xs`
+    // are two-letter rows, and `brush` and `rash` common words; what each costs is in ADR 0112's
+    // amendment for #8055.
+    "sash",
+    "brush",
+    "mrsh",
+    "oh",
+    "closh",
+    "rash",
+    "xs",
+    // plan9port's programs #8055's comment names, refused whole on what each is for, as Plan 9's
+    // `acme` and `sam` are: `9` runs the command it is handed with plan9port's programs first on
+    // its search path, as `env` runs one; `9term` is a terminal that runs a shell; and `win` runs
+    // a shell in an `acme` window. `9` is a one-letter row and `win` a common word; what each
+    // costs is in ADR 0112's amendment for #8055.
+    "9",
+    "9term",
+    "win",
+    // The interpreters #8055 and its comment name, refused on this list and not on REFUSED_NAMES,
+    // as #8047's are: each runs the code or the script it is handed. `rexx`, Regina's and ooRexx's
+    // other name; Raku's `raku` and `rakudo`, its virtual machine `moar` and its compiler `nqp`;
+    // Python's `idle`, whose `-c` runs the command it is handed and whose `-r` runs a script
+    // (`main`, in `idlelib/pyshell.py` of the Python 3.14 on the machine that did this), and
+    // `idle3`, which the `idle` row reaches as its version and which keeps a row of its own (a unit
+    // test pins it); bpython's debugger `bpdb`; Maxima's front-ends `xmaxima` and `rmaxima`; the
+    // JavaScript runtimes `gjs`, `seed`, `cjs`, txiki.js by its name `txiki` and by its program
+    // `tjs`, beyond #8055's list, and `llrt`; `luvit`, which runs Lua; and Mono's `csharp`. `seed`
+    // and `idle` are common words, and `tjs` a short row; what each costs is in ADR 0112's
+    // amendment for #8055.
+    "rexx",
+    "raku",
+    "rakudo",
+    "moar",
+    "nqp",
+    "idle",
+    "idle3",
+    "bpdb",
+    "xmaxima",
+    "rmaxima",
+    "gjs",
+    "seed",
+    "cjs",
+    "luvit",
+    "txiki",
+    "tjs",
+    "llrt",
+    "csharp",
+    // The array languages, Prologs and Forth #8055's comment names, refused on this list and not
+    // on REFUSED_NAMES, as #8047's `swipl` and `gforth` are: each runs the code or the script it
+    // is handed. GNU APL by its name `gnu-apl` and by its program `apl`, beyond #8055's comment,
+    // which reaches `gnu-apl` by its last part and which keeps that row (a unit test pins it);
+    // `dyalog`; J's `jconsole`, also the name of Java's JMX console, whose `-pluginpath` loads
+    // Java code; `bqn` and `cbqn`; kdb+'s `q`; `gprolog`, `yap`, `scryer-prolog`, and Trealla by
+    // its name `trealla` and by its program `tpl`, beyond #8055's comment; and `pforth`. `q` is a
+    // one-letter row, `yap` a common word, and `apl` and `tpl` short rows; what each costs is in
+    // ADR 0112's amendment for #8055.
+    "gnu-apl",
+    "apl",
+    "dyalog",
+    "jconsole",
+    "bqn",
+    "cbqn",
+    "q",
+    "gprolog",
+    "yap",
+    "scryer-prolog",
+    "trealla",
+    "tpl",
+    "pforth",
+    // The maths systems #8055's comment names, refused on this list and not on REFUSED_NAMES, as
+    // #8047's `octave` and `maxima` are: each runs the code or the script it is handed, and a
+    // shell command by its own. PARI/GP's `gp`, `gap`, Macaulay2's `M2` (lowercased here, as every
+    // row is), `wolframscript`, `matlab`, and `gnuplot`, whose `system` and `!` run a shell
+    // command. And `dc`, whose `!` runs the rest of its line as a shell command in GNU's dc, by its
+    // manual; macOS's dc (Gavin Howard's 7.0.3 on the machine that did this) refuses the `!` and
+    // loses its Allow with the row. `gp` and `dc` are two-letter rows, `gap` and `m2` short rows;
+    // what each costs is in ADR 0112's amendment for #8055.
+    "gp",
+    "gap",
+    "m2",
+    "wolframscript",
+    "matlab",
+    "gnuplot",
+    "dc",
     // Kept offered, Allow once on the exact command alone (#5799, D-5619-7): `ssh`, `scp`,
     // `sftp`, `rsync`, `kubectl`, `psql`, `zip` and `wget` are the usual reason a chat is handed a
     // key at all. Only their forms that name a command, or a file that can, are refused
