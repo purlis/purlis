@@ -3586,6 +3586,14 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     "closh",
     "rash",
     "xs",
+    // plan9port's programs #8055's comment names, refused whole on what each is for, as Plan 9's
+    // `acme` and `sam` are: `9` runs the command it is handed with plan9port's programs first on
+    // its search path, as `env` runs one; `9term` is a terminal that runs a shell; and `win` runs
+    // a shell in an `acme` window. `9` is a one-letter row and `win` a common word; what each
+    // costs is in ADR 0112's amendment for #8055.
+    "9",
+    "9term",
+    "win",
     // Kept offered, Allow once on the exact command alone (#5799, D-5619-7): `ssh`, `scp`,
     // `sftp`, `rsync`, `kubectl`, `psql`, `zip` and `wget` are the usual reason a chat is handed a
     // key at all. Only their forms that name a command, or a file that can, are refused

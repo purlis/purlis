@@ -4867,3 +4867,12 @@ fn the_shells_of_8055_are_offered_no_run_grant() {
         refused_as_running_others(name);
     }
 }
+
+/// plan9port's programs #8055's comment names: `9`, which runs the command it is handed, `9term`,
+/// a terminal that runs a shell, and `win`, which runs one in an `acme` window.
+#[test]
+fn plan9ports_programs_of_8055_are_offered_no_run_grant() {
+    for name in ["9", "9term", "win"] {
+        refused_as_running_others(name);
+    }
+}
