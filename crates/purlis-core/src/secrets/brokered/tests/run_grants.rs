@@ -4680,6 +4680,13 @@ fn the_file_managers_of_8047_are_offered_no_run_grant() {
     }
 }
 
+/// ranger's opener `rifle`, beyond #8047's list: its `-w` runs the program it names, and its
+/// `-c` names the file of commands it runs on the files it is handed.
+#[test]
+fn rangers_opener_rifle_is_offered_no_run_grant() {
+    refused_as_running_others("rifle");
+}
+
 /// The shells #8047 names, each of which runs the script or the command it is handed: Oils'
 /// current names `ysh` and `oils-for-unix`, `hilbish`, `ngs`, `loksh`, `posh` and `scsh`.
 #[test]
@@ -4750,11 +4757,4 @@ fn the_guest_tools_of_8047_are_offered_no_run_grant() {
     for name in ["virt-v2v-in-place", "virt-dib"] {
         refused_as_running_others(name);
     }
-}
-
-/// ranger's opener `rifle`, beyond #8047's list: its `-w` runs the program it names, and its
-/// `-c` names the file of commands it runs on the files it is handed.
-#[test]
-fn rangers_opener_rifle_is_offered_no_run_grant() {
-    refused_as_running_others("rifle");
 }

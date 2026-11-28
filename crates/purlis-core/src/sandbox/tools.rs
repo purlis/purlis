@@ -3341,9 +3341,10 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     // where each is a link to `joe`; `kakoune` and `xjed` are other names of `kak` and `jed`;
     // `mle`'s `-x` runs a script of its own; Plan 9's `acme` and `sam` run the commands their text
     // names; `textadept`'s `-e` runs Lua, and `lite` and `pragtical` run plugins in Lua; and the
-    // Neovim front-ends `vimr` and `goneovim` start `nvim`. `acme`, `sam`, `lite` and `ne` are
-    // common words or short rows; what each costs is in ADR 0112's amendment for #8047. `lite`
-    // reaches `lite-xl` by its first part, which keeps a row of its own (a unit test pins it).
+    // Neovim front-ends `vimr` and `goneovim` start `nvim`. `acme`, `sam` and `lite` are common
+    // words, and `ne`, `dte`, `mle` and `nvi` short rows; what each costs is in ADR 0112's
+    // amendment for #8047. `lite` reaches `lite-xl` by its first part, which keeps a row of its own
+    // (a unit test pins it).
     "emacsclient",
     "nvi",
     "elvis",
@@ -3444,11 +3445,11 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     // the `ipython` row reaches as its version and keeps a row of its own (a unit test pins it);
     // `jupyter`, which runs a kernel's code and the `jupyter-<command>` it finds on the search
     // path, and whose row reaches every `jupyter-<command>` by its first part; `bpython`,
-    // `ptpython` and `ptipython`; Ruby's `pry`; `octave` and `sage`, whose `-c` and `--eval` run
-    // code; `maxima`; SWI-Prolog's `swipl`; `gforth`; `pike`; `regina`, a Rexx interpreter; and
-    // Hy's compilers `hyc` and `hy2py`, whose macros run as they compile (#8038 refuses `hy`).
-    // `pike`, `sage` and `pry` are common words or short rows; what each costs is in ADR 0112's
-    // amendment for #8047.
+    // `ptpython` and `ptipython`; Ruby's `pry`; `octave`, whose `--eval` runs code; `sage`, whose
+    // `-c` does; `maxima`; SWI-Prolog's `swipl`; `gforth`; `pike`; `regina`, a Rexx interpreter;
+    // and Hy's compilers `hyc` and `hy2py`, whose macros run as they compile (#8038 refuses `hy`).
+    // `ipython` and `jupyter` are common programs, `pike`, `sage` and `pry` common words, and `hyc`
+    // a short row; what each costs is in ADR 0112's amendment for #8047.
     "ipython",
     "ipython3",
     "jupyter",

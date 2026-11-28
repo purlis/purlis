@@ -27,10 +27,10 @@ The machine that did this has 1,750 program names on its search path (`/usr/bin`
   yazi an action to run, `shell` among them, and `ya pkg` fetches plugins. `ya` is not on #8047's
   list and is refused beside `yazi` (delegated: recommended path).
 
-#8047's brief says that Midnight Commander is on this machine. It is not: there is no `mc` or
-`mcedit` on the search path or in Homebrew's Cellar. None of `ipython`, `jupyter`, `bpython` or
-`ptpython` is installed as a Python package either (checked in Homebrew's `site-packages` for
-Python 3.12, 3.13 and 3.14, the user's 3.9 site, and the Command Line Tools' 3.9). And macOS ships
+Midnight Commander is not on this machine: there is no `mc` or `mcedit` on the search path or in
+Homebrew's Cellar. None of `ipython`, `jupyter`, `bpython` or `ptpython` is installed as a Python
+package either (checked in Homebrew's `site-packages` for Python 3.12, 3.13 and 3.14, a Python 3.9
+user site, and the Command Line Tools' 3.9). And macOS ships
 none of #8047's names. Every other upstream source was out of reach: from the sandbox that did
 this, `gh` reaches only `purlis/purlis`, and a plain fetch of any other host is refused. So every
 other name is refused whole, on `NOT_FOR_A_RUN_GRANT`, because of what the tool is for as its manual
@@ -46,8 +46,8 @@ offered. None was refused already by another row's form.
 
 ## A refusal of the whole tool, not a row of `command_flags`
 
-#8047's brief asks for a narrower `command_flags` row wherever source in reach proves one. Only
-`ranger` and `rifle` were in reach, and neither gets one (delegated: recommended path):
+A narrower `command_flags` row is preferred to a whole refusal wherever source in reach proves
+one. Only `ranger` and `rifle` were in reach, and neither gets one (delegated: recommended path):
 
 - **`ranger`**: a row refusing `-r`, `--confdir` and `--cmd` could be written from the source
   above. What it would leave offered is `--version`, `--copy-config`, `--list-tagged-files` and
