@@ -85,12 +85,13 @@ npm run e2e:relaunch          # in app/, with the app already built with the `e2
 CI also runs clippy on the app crate (`--workspace`), after creating an empty `app/dist` so it
 compiles without a frontend build.
 
-A unit test only the `e2e` build compiles (`#[cfg(feature = "e2e")]`, or a module gated so) runs
-in CI too (#7872): the `forgeroute` job lists the app's lib tests with and without the feature
-and runs, with it on, the ones only the `e2e` build has. To run them yourself:
+CI also runs the app's whole lib suite with the `e2e` feature on, in a job of its own
+(`rust-app-e2e`, #7872). That covers a test only the `e2e` build compiles
+(`#[cfg(feature = "e2e")]`, or a module gated so), and a test of code whose `e2e` branch
+differs. To run it yourself:
 
 ```bash
-cargo test -p purlis-app --lib --features e2e -- poolfollow::tests::the_scenario_build_offers_the_image_its_run_names
+cargo test -p purlis-app --lib --features e2e
 ```
 
 On Linux, CI also holds the built app's cold start to the spec's 2 s limit on the desktops
