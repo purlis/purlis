@@ -1,0 +1,426 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { Profiler } from "react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { commands } from "./bindings";
+import { LANES, WRITERS, keepTheirOrder } from "./commandOrder";
+import { WAITS_BY_DESIGN, watchTheAnswers } from "./answerWatch";
+import { READS, askRead, followTheLanes, useHeld, useRead, wroteThrough } from "./reads";
+
+/** Every answer the window times, so a test can count how many asks were timed. */
+const timings = vi.hoisted(() => [] as string[]);
+vi.mock("./slowLog", async (original) => ({
+  ...(await original<typeof import("./slowLog")>()),
+  answered: (command: string) => timings.push(command),
+}));
+
+/**
+ * **The window's one store of the core's reads** (`reads.ts`, FS-W4a, #7912): one ask per key
+ * per moment, asked again by the core's events, newest wins, an equal answer draws nothing,
+ * errors are not kept, a change's state writes through, and the lanes stay under it.
+ */
+
+beforeAll(() => {
+  // As `main.tsx` wires them: the lanes, the timing, then the store's following of the lanes.
+  keepTheirOrder();
+  watchTheAnswers();
+  followTheLanes();
+});
+afterEach(() => {
+  cleanup();
+  clearMocks();
+  timings.length = 0;
+});
+
+const tick = () => new Promise((settled) => setTimeout(settled, 0));
+
+/** A core that answers each command only when the test says, and says what was sent. */
+function aCoreAnsweringWhenTold() {
+  const sent: { cmd: string; args: unknown }[] = [];
+  const waiting: { cmd: string; answer: (said: unknown) => void; fail: (why: string) => void }[] =
+    [];
+  mockIPC(
+    (cmd, args) =>
+      new Promise((answer, fail) => {
+        sent.push({ cmd, args });
+        waiting.push({ cmd, answer, fail });
+      }),
+  );
+  /** Answers every command `cmd` sent so far, and not yet answered, with `said`. */
+  const release = (cmd: string, said: unknown = null) => {
+    for (const one of waiting.filter((w) => w.cmd === cmd)) {
+      waiting.splice(waiting.indexOf(one), 1);
+      one.answer(said);
+    }
+  };
+  /** Answers the oldest command `cmd` sent, and not yet answered, with `said`. */
+  const releaseOldest = (cmd: string, said: unknown = null) => {
+    const one = waiting.find((w) => w.cmd === cmd);
+    if (one === undefined) throw new Error(`no ${cmd} waiting`);
+    waiting.splice(waiting.indexOf(one), 1);
+    one.answer(said);
+  };
+  /** Refuses the oldest command `cmd` sent, and not yet answered, with the core's `why`. */
+  const refuseOldest = (cmd: string, why: string) => {
+    const one = waiting.find((w) => w.cmd === cmd);
+    if (one === undefined) throw new Error(`no ${cmd} waiting`);
+    waiting.splice(waiting.indexOf(one), 1);
+    one.fail(why);
+  };
+  const count = (cmd: string) => sent.filter((one) => one.cmd === cmd).length;
+  return { sent, release, releaseOldest, refuseOldest, count };
+}
+
+/** A sandbox notice's read, drawn as its offer. */
+function Offer({ plane = "/p", again }: { plane?: string; again?: number }) {
+  const state = useRead(READS.sandboxState(plane), again);
+  return <p data-testid="offer">{state === undefined ? "unread" : String(state?.offer)}</p>;
+}
+
+describe("an identical read already in flight", () => {
+  it("is asked of the core once for seventeen asks in one tick, and all seventeen get its answer", async () => {
+    const core = aCoreAnsweringWhenTold();
+    const asks = Array.from({ length: 17 }, () => askRead(READS.signingWaiting("/p")));
+    await tick();
+    expect(core.count("signing_waiting")).toBe(1);
+
+    const waiting = [{ forge: "GitHub" }];
+    core.release("signing_waiting", waiting);
+    const answers = await Promise.all(asks);
+    expect(answers).toHaveLength(17);
+    for (const one of answers) expect(one).toEqual({ status: "ok", data: waiting });
+  });
+
+  it("is timed once, as the one ask the core was sent", async () => {
+    const core = aCoreAnsweringWhenTold();
+    const asks = Array.from({ length: 17 }, () => askRead(READS.signingWaiting("/p")));
+    await tick();
+    core.release("signing_waiting", []);
+    await Promise.all(asks);
+    expect(timings.filter((one) => one === "signingWaiting")).toHaveLength(1);
+  });
+
+  it("is not shared with the same read of another project or another chat", async () => {
+    const core = aCoreAnsweringWhenTold();
+    void askRead(READS.chatSkills("/p", 1));
+    void askRead(READS.chatSkills("/p", 2));
+    void askRead(READS.chatSkills("/q", 1));
+    void askRead(READS.chatSkills("/p", 1));
+    await tick();
+    expect(core.sent.filter((one) => one.cmd === "chat_skills").map((one) => one.args)).toEqual([
+      { plane: "/p", session: 1 },
+      { plane: "/p", session: 2 },
+      { plane: "/q", session: 1 },
+    ]);
+  });
+
+  it("shares its error too, and the next ask after it asks again", async () => {
+    const core = aCoreAnsweringWhenTold();
+    const answers = Promise.all([
+      askRead(READS.skillDrafts("/p")),
+      askRead(READS.skillDrafts("/p")),
+    ]);
+    await tick();
+    core.refuseOldest("skill_drafts", "the plane is gone");
+    for (const one of await answers)
+      expect(one).toEqual({ status: "error", error: "the plane is gone" });
+    void askRead(READS.skillDrafts("/p"));
+    await tick();
+    expect(core.count("skill_drafts")).toBe(2);
+  });
+});
+
+describe("a read asked after the one in flight answered", () => {
+  it("asks the core afresh: nothing is kept past the answer", async () => {
+    const core = aCoreAnsweringWhenTold();
+    const first = askRead(READS.signingWaiting("/p"));
+    await tick();
+    core.release("signing_waiting", []);
+    await first;
+    void askRead(READS.signingWaiting("/p"));
+    await tick();
+    expect(core.count("signing_waiting")).toBe(2);
+  });
+});
+
+describe("a read in a lane", () => {
+  it("asked after a change in its lane does not share the read asked before the change", async () => {
+    const core = aCoreAnsweringWhenTold();
+    const before = askRead(READS.personaGrantsHeld("/p", 1));
+    await tick();
+    const change = commands.allowPersonaGrants("/p", 1);
+    const after = askRead(READS.personaGrantsHeld("/p", 1));
+    core.release("persona_grants_held", null);
+    await tick();
+    core.release("allow_persona_grants", true);
+    await change;
+    await tick();
+    expect(core.count("persona_grants_held")).toBe(2);
+    core.release("persona_grants_held", { from: 2 });
+    expect(await after).toEqual({ status: "ok", data: { from: 2 } });
+    // The read before the change is answered by the read after it: newest wins.
+    expect(await before).toEqual({ status: "ok", data: { from: 2 } });
+  });
+
+  it("asked after a change in the same tick as the read before it is sent behind the change", async () => {
+    const core = aCoreAnsweringWhenTold();
+    void askRead(READS.sandboxState("/p"));
+    void commands.answerSandboxOffer("/p", true);
+    const after = askRead(READS.sandboxState("/p"));
+    await tick();
+    core.release("sandbox_state", { offer: true });
+    await tick();
+    core.release("answer_sandbox_offer", { offer: false });
+    await tick();
+    expect(core.count("sandbox_state")).toBe(2);
+    core.release("sandbox_state", { offer: false });
+    expect(await after).toEqual({ status: "ok", data: { offer: false } });
+  });
+});
+
+describe("a read shared within one tick", () => {
+  // A change outside the lane — the settings changed on disk, a level confirmed, a chat started,
+  // another window — can land between two asks a tick apart, and the core's `state_once` answers
+  // no ask with a read that started before it (H15).
+  it.each([
+    ["sandboxState", () => askRead(READS.sandboxState("/p")), "sandbox_state"],
+    ["personaGrantsHeld", () => askRead(READS.personaGrantsHeld("/p", 1)), "persona_grants_held"],
+    [
+      "chatsOnOlderSandbox",
+      () => askRead(READS.chatsOnOlderSandbox("/p")),
+      "chats_on_older_sandbox",
+    ],
+  ] as const)(
+    "%s asked a tick after one still unanswered is sent again, and both get the newer answer",
+    async (_, ask, cmd) => {
+      const core = aCoreAnsweringWhenTold();
+      const first = ask();
+      await tick();
+      const second = ask();
+      await tick();
+      expect(core.count(cmd)).toBe(2);
+      core.releaseOldest(cmd, { read: 1 });
+      core.releaseOldest(cmd, { read: 2 });
+      expect(await second).toEqual({ status: "ok", data: { read: 2 } });
+      expect(await first).toEqual({ status: "ok", data: { read: 2 } });
+    },
+  );
+
+  it("is asked again for a reader that mounts a tick after the read began, and not for one in the same tick", async () => {
+    const core = aCoreAnsweringWhenTold();
+    render(
+      <>
+        <Offer />
+        <Offer />
+        <Offer />
+      </>,
+    );
+    await tick();
+    expect(core.count("sandbox_state")).toBe(1);
+    render(<Offer />);
+    await tick();
+    expect(core.count("sandbox_state")).toBe(2);
+    core.releaseOldest("sandbox_state", { offer: true });
+    core.releaseOldest("sandbox_state", { offer: false });
+    await waitFor(() =>
+      expect(screen.getAllByTestId("offer").map((one) => one.textContent)).toEqual([
+        "false",
+        "false",
+        "false",
+        "false",
+      ]),
+    );
+  });
+
+  it("is asked again, not joined, by an event that comes while its first read is in flight", async () => {
+    const core = aCoreAnsweringWhenTold();
+    render(<Offer />);
+    await tick();
+    expect(core.count("sandbox_state")).toBe(1);
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await tick();
+    expect(core.count("sandbox_state")).toBe(2);
+    core.releaseOldest("sandbox_state", { offer: true });
+    await tick();
+    // The read before the focus is dropped: what is drawn waits for the one after it.
+    expect(screen.getByTestId("offer")).toHaveTextContent("unread");
+    core.releaseOldest("sandbox_state", { offer: false });
+    await waitFor(() => expect(screen.getByTestId("offer")).toHaveTextContent("false"));
+  });
+});
+
+describe("a read drawn by several readers", () => {
+  it("is asked once for every reader at a focus", async () => {
+    const core = aCoreAnsweringWhenTold();
+    render(
+      <>
+        <Offer />
+        <Offer />
+        <Offer />
+        <Offer />
+      </>,
+    );
+    await tick();
+    core.release("sandbox_state", { offer: true });
+    await waitFor(() => expect(screen.getAllByTestId("offer")[3]).toHaveTextContent("true"));
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await tick();
+    expect(core.count("sandbox_state")).toBe(2);
+  });
+
+  it("draws nothing for an answer equal to the one it holds", async () => {
+    const core = aCoreAnsweringWhenTold();
+    const drawn = { count: 0 };
+    render(
+      <Profiler id="offer" onRender={() => (drawn.count += 1)}>
+        <Offer />
+      </Profiler>,
+    );
+    await tick();
+    core.release("sandbox_state", { offer: true, never: ["a"] });
+    await waitFor(() => expect(screen.getByTestId("offer")).toHaveTextContent("true"));
+    const before = drawn.count;
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await tick();
+    core.release("sandbox_state", { offer: true, never: ["a"] });
+    await tick();
+    await tick();
+    expect(drawn.count).toBe(before);
+  });
+
+  it("keeps what it held when a read is refused, and asks the core at the next ask", async () => {
+    const core = aCoreAnsweringWhenTold();
+    render(<Offer />);
+    await tick();
+    core.release("sandbox_state", { offer: true });
+    await waitFor(() => expect(screen.getByTestId("offer")).toHaveTextContent("true"));
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await tick();
+    core.refuseOldest("sandbox_state", "no such project");
+    await tick();
+    expect(screen.getByTestId("offer")).toHaveTextContent("true");
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await tick();
+    expect(core.count("sandbox_state")).toBe(3);
+  });
+
+  it("is asked again for a reason of one reader's own, for all of them", async () => {
+    const core = aCoreAnsweringWhenTold();
+    const { rerender } = render(
+      <>
+        <Offer again={0} />
+        <Offer />
+      </>,
+    );
+    await tick();
+    core.release("sandbox_state", { offer: true });
+    await tick();
+    rerender(
+      <>
+        <Offer again={1} />
+        <Offer />
+      </>,
+    );
+    await tick();
+    expect(core.count("sandbox_state")).toBe(2);
+    core.release("sandbox_state", { offer: false });
+    await waitFor(() =>
+      expect(screen.getAllByTestId("offer").map((one) => one.textContent)).toEqual([
+        "false",
+        "false",
+      ]),
+    );
+  });
+});
+
+describe("a change's returned state", () => {
+  it("is what every reader draws, over the read asked before the change", async () => {
+    // A project of its own: the reads the tests above leave unanswered hold the lane of theirs.
+    const plane = "/answered";
+    const core = aCoreAnsweringWhenTold();
+    render(
+      <>
+        <Offer plane={plane} />
+        <Offer plane={plane} />
+      </>,
+    );
+    await tick();
+    core.release("sandbox_state", { offer: true });
+    await waitFor(() => expect(screen.getAllByTestId("offer")[1]).toHaveTextContent("true"));
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await tick();
+    const answer = commands.answerSandboxOffer(plane, false);
+    await tick();
+    // The focus's read, in flight as the change was asked, is dropped and asked again behind
+    // the change, in its lane: its late answer draws nothing. The change waits for it to land.
+    core.releaseOldest("sandbox_state", { offer: "late" });
+    await tick();
+    expect(screen.getAllByTestId("offer")[0]).toHaveTextContent("true");
+    expect(core.count("sandbox_state")).toBe(2);
+    await vi.waitFor(() => expect(core.count("answer_sandbox_offer")).toBe(1));
+    core.release("answer_sandbox_offer", { offer: false });
+    const said = await answer;
+    if (said.status === "ok") act(() => wroteThrough(READS.sandboxState(plane), said.data));
+    await vi.waitFor(() => expect(core.count("sandbox_state")).toBe(3));
+    await waitFor(() =>
+      expect(screen.getAllByTestId("offer").map((one) => one.textContent)).toEqual([
+        "false",
+        "false",
+      ]),
+    );
+    core.release("sandbox_state", { offer: false });
+    await tick();
+    expect(screen.getAllByTestId("offer")[0]).toHaveTextContent("false");
+  });
+});
+
+describe("a read asked after another's answer", () => {
+  function Whys() {
+    const older = useRead(READS.chatsOnOlderSandbox("/p"));
+    const whys = useHeld(READS.chatsLevelWhy("/p"));
+    return <p data-testid="whys">{older === undefined ? "unread" : `${whys?.length ?? "none"}`}</p>;
+  }
+
+  it("is asked once each answer of the one before it lands, and never on its own", async () => {
+    const core = aCoreAnsweringWhenTold();
+    render(<Whys />);
+    await tick();
+    expect(core.count("chats_on_older_sandbox")).toBe(1);
+    expect(core.count("chats_level_why")).toBe(0);
+    core.release("chats_on_older_sandbox", null);
+    await tick();
+    expect(core.count("chats_level_why")).toBe(1);
+    core.release("chats_level_why", [{ session: 1, why: "held" }]);
+    await waitFor(() => expect(screen.getByTestId("whys")).toHaveTextContent("1"));
+  });
+});
+
+describe("a command that is not a read", () => {
+  it("is asked of the core every time, however alike: typing is never shared", async () => {
+    const core = aCoreAnsweringWhenTold();
+    void commands.sendInput("/p", 1, "a");
+    void commands.sendInput("/p", 1, "a");
+    await tick();
+    expect(core.count("send_input")).toBe(2);
+  });
+});
+
+describe("the reads the store holds", () => {
+  it("are each one the bindings have", () => {
+    const asks = commands as unknown as Record<string, unknown>;
+    for (const name of Object.keys(READS)) expect(typeof asks[name], name).toBe("function");
+  });
+
+  it("include none that is a lane's change, writes a lane's file or waits by design", () => {
+    const changes = new Set<string>(Object.values(LANES).flatMap((lane) => lane.changes));
+    const writers = new Set(Object.values(WRITERS).flatMap((files) => Object.values(files).flat()));
+    for (const name of Object.keys(READS)) {
+      expect(changes.has(name), name).toBe(false);
+      expect(writers.has(name), name).toBe(false);
+      expect(WAITS_BY_DESIGN.has(name), name).toBe(false);
+    }
+  });
+});
