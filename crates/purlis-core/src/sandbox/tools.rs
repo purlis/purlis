@@ -3574,6 +3574,18 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     "fff",
     "far2l",
     "spf",
+    // The shells #8055 and its comment name, refused on this list and not on REFUSED_NAMES, as
+    // #8047's are: each runs the script or the command it is handed. `sash`, the stand-alone
+    // shell, `brush`, `mrsh`, `oh`, Clojure's `closh`, Racket's `rash`, and `xs`. `oh` and `xs`
+    // are two-letter rows, and `brush` and `rash` common words; what each costs is in ADR 0112's
+    // amendment for #8055.
+    "sash",
+    "brush",
+    "mrsh",
+    "oh",
+    "closh",
+    "rash",
+    "xs",
     // Kept offered, Allow once on the exact command alone (#5799, D-5619-7): `ssh`, `scp`,
     // `sftp`, `rsync`, `kubectl`, `psql`, `zip` and `wget` are the usual reason a chat is handed a
     // key at all. Only their forms that name a command, or a file that can, are refused

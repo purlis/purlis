@@ -4858,3 +4858,12 @@ fn the_file_managers_of_8055_are_offered_no_run_grant() {
         refused_as_running_others(name);
     }
 }
+
+/// The shells #8055 and its comment name, each of which runs the script or the command it is
+/// handed: `sash`, `brush`, `mrsh`, `oh`, `closh`, `rash` and `xs`.
+#[test]
+fn the_shells_of_8055_are_offered_no_run_grant() {
+    for name in ["sash", "brush", "mrsh", "oh", "closh", "rash", "xs"] {
+        refused_as_running_others(name);
+    }
+}
