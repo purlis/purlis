@@ -3501,6 +3501,39 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     "dataspell",
     "aqua",
     "gateway",
+    // The editors #8055 and its comment name, refused whole on what each is for, as `vim`, `code`
+    // and `subl` are: `vscodium`, the name Flatpak and the AUR give VSCodium, which no form of the
+    // `codium` row reaches; the agent IDEs `antigravity`, `qoder` and `pearai`, which are VS Code
+    // forks with its terminal and extensions; LunarVim's `lvim` and the Neovim front-ends `fvim`
+    // and `nvui`, which start `nvim`; vim's `evim`, `vimx`, `eview` and `rvim`, refused before this
+    // row only where each is a link to `vim`, and `rvim`, vim's restricted mode, on the
+    // conservative side; `vile` and `xvile`, which run a shell command by `:!` and filter through
+    // one; `lem`, which runs Common Lisp; `howl`, which runs Lua and MoonScript; qemacs's own
+    // binary `qe`, which runs a shell command by its `shell-command`, as `qemacs` does; `amp`, on
+    // #8055's reading of its documentation and on the conservative side; and the IDEs `spyder`,
+    // `thonny` and `rstudio`, each with a console that runs the code it is handed. `lem`, `amp`
+    // and `howl` are common words, and `qe` a short row; what each costs is in ADR 0112's
+    // amendment for #8055.
+    "vscodium",
+    "antigravity",
+    "qoder",
+    "pearai",
+    "lvim",
+    "fvim",
+    "nvui",
+    "evim",
+    "vimx",
+    "eview",
+    "rvim",
+    "vile",
+    "xvile",
+    "lem",
+    "amp",
+    "howl",
+    "qe",
+    "spyder",
+    "thonny",
+    "rstudio",
     // Kept offered, Allow once on the exact command alone (#5799, D-5619-7): `ssh`, `scp`,
     // `sftp`, `rsync`, `kubectl`, `psql`, `zip` and `wget` are the usual reason a chat is handed a
     // key at all. Only their forms that name a command, or a file that can, are refused

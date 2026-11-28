@@ -4783,3 +4783,36 @@ fn the_jetbrains_ides_of_8055_are_offered_no_run_grant() {
         refused_as_running_others(name);
     }
 }
+
+/// The editors #8055 and its comment name, each of which runs a shell command, a plugin or the
+/// code it is handed, or starts an editor that does: `vscodium`, the agent IDEs `antigravity`,
+/// `qoder` and `pearai`, LunarVim's `lvim`, the Neovim front-ends `fvim` and `nvui`, vim's `evim`,
+/// `vimx`, `eview` and `rvim` by their own names, `vile` and `xvile`, `lem`, `amp`, `howl`,
+/// qemacs's `qe`, and the IDEs `spyder`, `thonny` and `rstudio`.
+#[test]
+fn the_editors_of_8055_are_offered_no_run_grant() {
+    for name in [
+        "vscodium",
+        "antigravity",
+        "qoder",
+        "pearai",
+        "lvim",
+        "fvim",
+        "nvui",
+        "evim",
+        "vimx",
+        "eview",
+        "rvim",
+        "vile",
+        "xvile",
+        "lem",
+        "amp",
+        "howl",
+        "qe",
+        "spyder",
+        "thonny",
+        "rstudio",
+    ] {
+        refused_as_running_others(name);
+    }
+}
