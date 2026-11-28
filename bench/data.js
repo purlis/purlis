@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795888733574,
+  "lastUpdate": 1795889074835,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -59472,6 +59472,48 @@ window.BENCHMARK_DATA = {
             "value": 101.7869125,
             "unit": "ms",
             "extra": "median of 5 runs: 101.595, 101.713, 101.787, 101.916, 101.937 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e215f74a88e8c4b60f33e73dad2f21c16080d7f0",
+          "message": "FS-W3: Notices and Updates content owns its state (#7911) (#8053)\n\nstanding, fromTheProject and quietTop are components (StandingNotices,\nFromTheProject, AsksQuiet), each element made once in PlaneView and held\non its props by useMemo, and the Inbox is memoised. StandingNotices reads\nthe dismissals and this machine's alerts from their stores itself. The\ndoctor's and stale repos' state, the chat Asks lists, the chats in no\npane, the extensions' views and the front chat's notes are held by value;\nStop and Ignore on an ask's row are stable.\n\nwindowDraws.cost: a settings plane-changed 3 -> 0 for each Inbox part, a\nworkspace switch 2 -> 1. A tab still draws each once, for the handlers made\nwith the tabs (goToAsking, leaveInbox, inboxUpdates, nameOf, showView),\nwhich stop moving with a tabs store (FS-W5, #7914). Red by mutation: the\nnotices handed a fresh fragment, Inbox not memoised, useDoctor's state a\nnew object.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HBPQS7K13ANMY2TTPKPB2M\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-28T17:21:25Z",
+          "tree_id": "7ea34754b4a3ea92ef8352ed646bd29b7e9b5deb",
+          "url": "https://github.com/purlis/purlis/commit/e215f74a88e8c4b60f33e73dad2f21c16080d7f0"
+        },
+        "date": 1795889065850,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.688277,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.675, 0.677, 0.688, 0.697, 0.707 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.467874000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.376, 16.460, 16.468, 16.615, 16.720 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.85095150000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.259, 101.378, 101.851, 102.052, 102.276 ms"
           }
         ]
       }
