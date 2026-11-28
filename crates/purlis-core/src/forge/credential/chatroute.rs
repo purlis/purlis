@@ -28,7 +28,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
 
 use super::SignedIn;
 use crate::forge::Kind;
@@ -37,6 +36,7 @@ use crate::forge::confirmed::{self, Admission, ConfirmedRepo, Serving};
 use crate::forge::proxy::{
     self, ChatId, Credential, CredentialError, CredentialRequest, CredentialSource, TokenKind,
 };
+use crate::forge::refresh::AfterRefusal;
 use crate::forge::route::HostScope;
 use crate::secrets::keyring::Secret;
 
@@ -218,12 +218,24 @@ impl CredentialSource for ChatRoute {
 
     /// The forge answered `401`: the account that serves `request` **now**, by every condition
     /// above, has its token forgotten and renewed once ([`SignedIn::renew_refused`]). A request
-    /// that no account serves any more renews nothing.
-    fn refused(&self, request: &CredentialRequest, refused: &[u8]) -> Option<Duration> {
+    /// that no account serves any more renews nothing, and is refused as the first would be.
+    fn refused(&self, request: &CredentialRequest, refused: &[u8]) -> proxy::CredentialRefused {
         let Ok(account) = self.account_for(request) else {
-            return Some(proxy::RENEWAL_RETRY);
+            return proxy::CredentialRefused::SignInAgain;
         };
-        self.signed_in
+        match self
+            .signed_in
             .renew_refused(&account.host, &account.id, refused, accounts::now())
+        {
+            AfterRefusal::Renewed => proxy::CredentialRefused::Renewed,
+            AfterRefusal::RetryIn(wait) => proxy::CredentialRefused::RetryIn(wait),
+            AfterRefusal::SignInAgain => {
+                tracing::info!(
+                    "purlis: a chat's forge request met a sign-in to {} that nothing renews",
+                    account.host
+                );
+                proxy::CredentialRefused::SignInAgain
+            }
+        }
     }
 }

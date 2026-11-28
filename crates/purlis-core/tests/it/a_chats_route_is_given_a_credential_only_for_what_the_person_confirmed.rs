@@ -62,7 +62,11 @@ impl CredentialSource for Shared {
         self.0.credential_for(request)
     }
 
-    fn refused(&self, request: &CredentialRequest, refused: &[u8]) -> Option<std::time::Duration> {
+    fn refused(
+        &self,
+        request: &CredentialRequest,
+        refused: &[u8],
+    ) -> purlis_core::forge::proxy::CredentialRefused {
         self.0.refused(request, refused)
     }
 }
@@ -995,7 +999,10 @@ fn a_token_the_forge_refused_is_renewed_once_for_the_account_that_serves_the_cha
         0,
         "hours left: nothing renewed yet"
     );
-    chat.proxy.credential_refused(&chat.chat, &refused);
+    assert_eq!(
+        chat.proxy.credential_refused(&chat.chat, &refused),
+        purlis_core::forge::proxy::CredentialRefused::Renewed
+    );
     assert_eq!(*renews.asked.lock().unwrap(), 1);
     let Outcome::Forward(next) = chat.reads("api.github.com", HELLO) else {
         panic!("the renewed token serves the chat");
@@ -1016,7 +1023,7 @@ fn a_token_the_forge_refused_is_renewed_once_for_the_account_that_serves_the_cha
 }
 
 #[test]
-fn a_refused_token_with_nothing_to_renew_it_with_asks_no_forge_and_stays_refused() {
+fn a_refused_token_with_nothing_to_renew_it_with_asks_no_forge_and_says_to_sign_in_again() {
     purlis_core::unsteered!();
     let scene = scene();
     // `Never` panics if a renewal is asked of it: these grants carry no refresh token.
@@ -1034,7 +1041,11 @@ fn a_refused_token_with_nothing_to_renew_it_with_asks_no_forge_and_stays_refused
     let Outcome::Forward(refused) = chat.reads("api.github.com", HELLO) else {
         panic!("the chat's own repo is served");
     };
-    chat.proxy.credential_refused(&chat.chat, &refused);
+    // Nothing will renew it, so the chat is refused as with no sign-in, never told to wait.
+    assert_eq!(
+        chat.proxy.credential_refused(&chat.chat, &refused),
+        purlis_core::forge::proxy::CredentialRefused::SignInAgain
+    );
     let Outcome::Forward(next) = chat.reads("api.github.com", HELLO) else {
         panic!("the token is still the account's");
     };

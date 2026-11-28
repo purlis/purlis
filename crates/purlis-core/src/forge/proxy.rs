@@ -161,12 +161,23 @@ pub trait CredentialSource: Send + Sync {
     /// The forge answered `401` to `refused`, the secret this source gave for `request`. A source
     /// that remembers its credential forgets it, and one that can renew it renews it **once**, so
     /// that the next [`Self::credential_for`] answers with a credential the forge takes (#8025).
-    /// It answers how long until it can try again where it could not renew, and `None` where it
-    /// renewed. A source that can do neither leaves this as it is: the proxy then sends nothing
-    /// more and tells the chat to try again after [`RENEWAL_RETRY`].
-    fn refused(&self, _request: &CredentialRequest, _refused: &[u8]) -> Option<Duration> {
-        Some(RENEWAL_RETRY)
+    /// A source that can do neither leaves this as it is: nothing will renew its credential, so
+    /// the proxy sends nothing more and the chat is refused as with no sign-in.
+    fn refused(&self, _request: &CredentialRequest, _refused: &[u8]) -> CredentialRefused {
+        CredentialRefused::SignInAgain
     }
+}
+
+/// What the credential's source made of the forge's `401` ([`CredentialSource::refused`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredentialRefused {
+    /// It holds another credential now: the request is decided again and sent once more.
+    Renewed,
+    /// It could not renew the credential now, and tries again after this: the chat is told to
+    /// wait ([`Refusal::CredentialRenewing`]).
+    RetryIn(Duration),
+    /// Nothing will renew it: the chat is refused as with no sign-in ([`Refusal::NoCredential`]).
+    SignInAgain,
 }
 
 /// How long a chat is told to wait when a credential's source gives no time of its own.
@@ -361,6 +372,16 @@ impl Forwarded {
             .flatten()
     }
 
+    /// What the answer to `other` may not hold, which the answer to this one may not hold either:
+    /// a request sent again after a `401` is read also for the credential that was refused.
+    pub(crate) fn also_never(&mut self, other: &Forwarded) {
+        for needle in &other.needles {
+            if !self.needles.contains(needle) {
+                self.needles.push(zeroize::Zeroizing::new(needle.to_vec()));
+            }
+        }
+    }
+
     /// Whether this request and `other` carry the same credential: a retry that would send the
     /// one the forge just refused is not sent.
     pub fn same_credential(&self, other: &Forwarded) -> bool {
@@ -500,15 +521,21 @@ impl ForgeProxy {
 
     /// The forge answered `401` to `forwarded`, a credentialed request of `chat`'s: its credential
     /// source is told, once, so that the next [`Self::handle`] of the request reads a renewed
-    /// credential (#8025). What the chat is told if it still cannot be sent is noted here.
-    pub fn credential_refused(&self, chat: &ChatId, forwarded: &Forwarded) {
+    /// credential (#8025). What the chat is told if it still cannot be sent is noted here. A
+    /// request that carried no credential has nothing to renew.
+    pub fn credential_refused(&self, chat: &ChatId, forwarded: &Forwarded) -> CredentialRefused {
         let (Some(Given { asked, .. }), Some(refused)) =
             (forwarded.given.as_deref(), forwarded.credential())
         else {
-            return;
+            return CredentialRefused::SignInAgain;
         };
-        let retry_in = self.credentials.refused(asked, refused);
-        self.note_renewing(chat, &asked.host, retry_in.unwrap_or(RENEWAL_RETRY));
+        let answer = self.credentials.refused(asked, refused);
+        let wait = match answer {
+            CredentialRefused::RetryIn(wait) => wait,
+            CredentialRefused::Renewed | CredentialRefused::SignInAgain => RENEWAL_RETRY,
+        };
+        self.note_renewing(chat, &asked.host, wait);
+        answer
     }
 
     /// `chat` is told that `host`'s credential is renewing, and to try again after `retry_in`.
@@ -741,9 +768,14 @@ impl ForgeProxy {
         }
     }
 
-    /// A chat ends: its sentinel stops working at once, and its policy goes. Its audit stays.
+    /// A chat ends: its sentinel stops working at once, and its policy goes, with any renewal it
+    /// was told to wait for. Its audit stays.
     pub fn retire(&self, chat: &ChatId) {
         self.policies
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(chat);
+        self.renewing
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(chat);
@@ -1015,7 +1047,10 @@ impl ForgeProxy {
                         Some(held) if held.account.is_some() && held.account == next.account => {}
                         Some(_) => outcome = Err(CredentialError::Unavailable),
                     },
-                    Err(why) => outcome = Err(why),
+                    // A repo that will not be served outweighs one whose credential is renewing:
+                    // waiting would not change its answer.
+                    Err(why) if outcome != Err(CredentialError::Unavailable) => outcome = Err(why),
+                    Err(_) => {}
                 }
             }
             outcome.and_then(|()| first.ok_or(CredentialError::Unavailable))
@@ -1386,5 +1421,40 @@ mod tests {
         let other = format!("x-access-token:{secret}x");
         let unrelated = data_encoding::BASE64.encode(other.replace("test", "tset").as_bytes());
         assert!(!found(&unrelated), "{unrelated}");
+    }
+
+    struct NoneToGive;
+
+    impl CredentialSource for NoneToGive {
+        fn credential_for(&self, _: &CredentialRequest) -> Result<Credential, CredentialError> {
+            Err(CredentialError::Unavailable)
+        }
+    }
+
+    /// The wait is said in whole seconds, rounded up, never fewer than one, and one is singular.
+    #[test]
+    fn a_renewal_wait_is_said_in_whole_seconds_and_one_second_is_singular() {
+        let said = |wait| said::renewing("github.com", wait);
+        assert!(said(Duration::ZERO).contains("Try again in 1 second;"));
+        assert!(said(Duration::from_millis(1500)).contains("Try again in 2 seconds;"));
+        assert!(said(Duration::from_secs(90)).contains("Try again in 90 seconds;"));
+    }
+
+    /// A chat that ends leaves no note of a renewal behind (#8025): what it was told to wait for
+    /// goes with its policy and sentinel.
+    #[test]
+    fn a_chat_that_ends_leaves_no_note_of_a_renewal_it_waited_for() {
+        let proxy = ForgeProxy::new(Box::new(NoneToGive), Box::new(policy::NoObjects));
+        let chat = ChatId::new("chat-1");
+        proxy.note_renewing(&chat, "github.com", Duration::from_secs(30));
+        assert!(proxy.renewing_said(&chat).contains("github.com"));
+        proxy.retire(&chat);
+        assert!(
+            proxy
+                .renewing
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty()
+        );
     }
 }

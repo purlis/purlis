@@ -309,7 +309,11 @@ impl Gate for ChatGate {
         self.route.credential_for(request)
     }
 
-    fn refused(&self, request: &CredentialRequest, refused: &[u8]) -> Option<std::time::Duration> {
+    fn refused(
+        &self,
+        request: &CredentialRequest,
+        refused: &[u8],
+    ) -> purlis_core::forge::proxy::CredentialRefused {
         self.route.refused(request, refused)
     }
 }

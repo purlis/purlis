@@ -257,13 +257,14 @@ pub trait Gate: Send + Sync {
     /// The credential for `request`, if every condition holds.
     fn credential(&self, request: &CredentialRequest) -> Result<Credential, CredentialError>;
     /// The forge answered `401` to `refused`, the credential given for `request`
-    /// ([`CredentialSource::refused`], #8025).
+    /// ([`CredentialSource::refused`], #8025). A gate that cannot renew it refuses as with no
+    /// sign-in.
     fn refused(
         &self,
         _request: &CredentialRequest,
         _refused: &[u8],
-    ) -> Option<std::time::Duration> {
-        Some(purlis_core::forge::proxy::RENEWAL_RETRY)
+    ) -> purlis_core::forge::proxy::CredentialRefused {
+        purlis_core::forge::proxy::CredentialRefused::SignInAgain
     }
 }
 
@@ -645,12 +646,17 @@ impl CredentialSource for ProjectCredentials {
         Err(CredentialError::Unavailable)
     }
 
-    /// Only the gate's account is renewed: the project's bound account (no gate) has nothing a
-    /// `401` could renew here, so the chat is told to try again.
-    fn refused(&self, request: &CredentialRequest, refused: &[u8]) -> Option<std::time::Duration> {
+    /// Only the gate's account is renewed here. Without a gate (the app always installs one), the
+    /// project's bound account is not reached from a `401`: the chat is refused as with no
+    /// sign-in, and nothing is sent again.
+    fn refused(
+        &self,
+        request: &CredentialRequest,
+        refused: &[u8],
+    ) -> purlis_core::forge::proxy::CredentialRefused {
         match &self.seams.gate {
             Some(gate) => gate.refused(request, refused),
-            None => Some(purlis_core::forge::proxy::RENEWAL_RETRY),
+            None => purlis_core::forge::proxy::CredentialRefused::SignInAgain,
         }
     }
 }

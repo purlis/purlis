@@ -28,8 +28,8 @@ use std::time::Instant;
 use url::Url;
 
 use super::super::{
-    BodyNeed, Class, Forwarded, GITLAB_COM, Inbound, Kind, Outcome, Refusal, RequestHead,
-    is_ci_storage_host, is_download_host, is_gitlab_ci_storage, malformed_because,
+    BodyNeed, Class, CredentialRefused, Forwarded, GITLAB_COM, Inbound, Kind, Outcome, Refusal,
+    RequestHead, is_ci_storage_host, is_download_host, is_gitlab_ci_storage, malformed_because,
 };
 use super::gitsay;
 use super::http::{
@@ -473,13 +473,17 @@ fn forward<W: Write>(
     let rh = chat.head;
     // The one copy of a body that goes upstream is moved, not cloned, except to send a
     // credentialed request again after a `401` (#8025): the chat's own body is kept for that,
-    // cloned only where it is what goes upstream, and only when it is small.
+    // cloned only where it is what goes upstream, and only when it is small. Of a larger one the
+    // start is kept, so a push's refusal still names its refs in git's own words.
     let (body, kept) = match forwarded.body.take() {
-        Some(canonical) => (canonical, forwarded.credentialed.then_some(chat_body)),
-        None if forwarded.credentialed && chat_body.len() <= MOST_RESENT => {
-            (chat_body.clone(), Some(chat_body))
+        Some(canonical) if forwarded.credentialed => (canonical, Kept::Whole(chat_body)),
+        Some(canonical) => (canonical, Kept::Nothing),
+        None if !forwarded.credentialed => (chat_body, Kept::Nothing),
+        None if chat_body.len() <= MOST_RESENT => (chat_body.clone(), Kept::Whole(chat_body)),
+        None => {
+            let start = chat_body[..MOST_WORDED].to_vec();
+            (chat_body, Kept::Start(start))
         }
-        None => (chat_body, None),
     };
     match send(w, rh, &forwarded, body) {
         Ok(response) if response.status == 401 && forwarded.credentialed => {
@@ -495,6 +499,20 @@ fn forward<W: Write>(
 /// A git fetch's or push's first request (the advertisement) has none, so a credential the forge
 /// refuses is met there; a larger body is answered with the refusal instead.
 const MOST_RESENT: usize = 1 << 20;
+
+/// Of a body too large to send again, the bytes kept to word its refusal: a push's commands come
+/// before its pack.
+const MOST_WORDED: usize = 64 << 10;
+
+/// What is kept of a credentialed request's body for a `401`.
+enum Kept {
+    /// The whole of it: the request can be sent again.
+    Whole(Vec<u8>),
+    /// Its start only: the refusal is worded from it, and nothing is sent again.
+    Start(Vec<u8>),
+    /// Nothing: the request carried no credential.
+    Nothing,
+}
 
 /// The chat's request as it was read: what the core decides again for a second send.
 struct ChatRequest<'a> {
@@ -525,23 +543,35 @@ fn could_not_reach<W: Write>(out: &mut W, e: &super::upstream::UpstreamError) ->
 }
 
 /// **The forge answered `401` to the person's credential** (#8025): the credential's source is
-/// told, renews it once where it can, and the request is decided afresh and sent **once more**,
-/// only with a credential that is not the one refused. A second `401`, a credential that did not
-/// change, or a body too large to send again is answered with [`Refusal::CredentialRenewing`]:
-/// what is renewing and when to try again, never a bare `401`, and never the request without a
-/// credential.
+/// told, and renews it once where it can. Only then is the request decided afresh and sent **once
+/// more**, and only with a credential that is not the one refused. A credential nothing will renew
+/// is refused as with no sign-in ([`Refusal::NoCredential`]). A second `401`, a renewal that
+/// cannot be made now, a credential that did not change, or a body too large to send again is
+/// answered with [`Refusal::CredentialRenewing`]: what is renewing and when to try again. Never a
+/// bare `401`, and never the request without a credential.
 fn again<W: Write>(
     w: &Wiring,
     out: &mut W,
     chat: &ChatRequest<'_>,
     refused: &Forwarded,
-    kept: Option<Vec<u8>>,
+    kept: Kept,
     side: &ChatSide<'_>,
 ) -> io::Result<()> {
     let rh = chat.head;
-    w.proxy.credential_refused(&w.chat, refused);
-    let Some(chat_body) = kept else {
-        return renewing(w, out, chat, &[]);
+    let renewed = w.proxy.credential_refused(&w.chat, refused);
+    let chat_body = match (renewed, kept) {
+        (CredentialRefused::SignInAgain, Kept::Whole(body) | Kept::Start(body)) => {
+            return refuse(w, out, chat, &body, Refusal::NoCredential);
+        }
+        (CredentialRefused::SignInAgain, Kept::Nothing) => {
+            return refuse(w, out, chat, &[], Refusal::NoCredential);
+        }
+        (CredentialRefused::RetryIn(_), Kept::Whole(body) | Kept::Start(body))
+        | (CredentialRefused::Renewed, Kept::Start(body)) => {
+            return refuse(w, out, chat, &body, Refusal::CredentialRenewing);
+        }
+        (_, Kept::Nothing) => return refuse(w, out, chat, &[], Refusal::CredentialRenewing),
+        (CredentialRefused::Renewed, Kept::Whole(body)) => body,
     };
     let inbound = Inbound {
         head: rh,
@@ -557,37 +587,40 @@ fn again<W: Write>(
         {
             next
         }
-        Outcome::Refused(refusal) if refusal != Refusal::CredentialRenewing => {
-            // As a first refusal is answered: the refusal's own sentence where it has one.
-            let said = w.proxy.refused_said(&w.chat, rh, chat.headers, refusal);
-            if git_refused(out, &rh.method, &rh.target, &chat_body, refusal, &said)? {
+        Outcome::Refused(refusal) => return refuse(w, out, chat, &chat_body, refusal),
+        // As a first held act is answered: what the person was asked.
+        Outcome::Held(held) => {
+            let said = Some(held.said.clone());
+            if git_refused(out, &rh.method, &rh.target, &chat_body, held.refusal, &said)? {
                 return Ok(());
             }
-            return refused_saying(out, refusal, said);
+            return write_answer(out, 403, &message(&held.said));
         }
-        _ => return renewing(w, out, chat, &chat_body),
+        _ => return refuse(w, out, chat, &chat_body, Refusal::CredentialRenewing),
     };
+    // The refused credential is still the person's: the second answer may not hold it either.
+    next.also_never(refused);
     let body = next.body.take().unwrap_or_else(|| chat_body.clone());
     match send(w, rh, &next, body) {
         Ok(response) if response.status == 401 => {
             drop(response);
-            renewing(w, out, chat, &chat_body)
+            refuse(w, out, chat, &chat_body, Refusal::CredentialRenewing)
         }
         Ok(response) => answer(w, out, rh, &next, response, side, false),
         Err(e) => could_not_reach(out, &e),
     }
 }
 
-/// [`Refusal::CredentialRenewing`], answered: in git's words to git, and `503` with the sentence
-/// to anything else.
-fn renewing<W: Write>(
+/// `refusal`, answered as a first refusal is: in git's words to git, and with the refusal's own
+/// sentence to anything else.
+fn refuse<W: Write>(
     w: &Wiring,
     out: &mut W,
     chat: &ChatRequest<'_>,
     body: &[u8],
+    refusal: Refusal,
 ) -> io::Result<()> {
     let rh = chat.head;
-    let refusal = Refusal::CredentialRenewing;
     let said = w.proxy.refused_said(&w.chat, rh, chat.headers, refusal);
     if git_refused(out, &rh.method, &rh.target, body, refusal, &said)? {
         return Ok(());
