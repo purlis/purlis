@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795891270785,
+  "lastUpdate": 1795892768481,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -59556,6 +59556,48 @@ window.BENCHMARK_DATA = {
             "value": 102.23543849999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.175, 101.080, 102.235, 102.288, 102.928 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "67d76b20234bd81f1c09f1b80751f290caa9de14",
+          "message": "Run grant: the editors, file managers, shells, interpreters, sharers and guest tools of #8047 refused (#8056)\n\n* Run grant: the editors with a shell or an eval of #8047 refused\n\nemacsclient, nvi, elvis, zile, qemacs, ne, dte, JOE's jmacs, jstar, jpico\nand rjoe, kakoune, xjed, jove, mle, uemacs, xemacs, Plan 9's acme and sam,\ntextadept, lite, pragtical and the Neovim front-ends vimr and goneovim go\non NOT_FOR_A_RUN_GRANT, with a run_grants test seen red first.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HEQ7HF98BFM42N4YGNMXF5\nPurlis-Persona: steward\n\n* Run grant: the editors with a terminal, tasks or extensions of #8047 refused\n\nkate, geany, ecode, the VS Code forks cursor, windsurf, positron, void, trae\nand kiro, openvscode-server, JetBrains' idea and fleet, Panic's nova,\nbbedit, TextMate's mate, zeditor, sublime_text, sublime, atom, and the\npackage managers apm and ppm go on NOT_FOR_A_RUN_GRANT, with a run_grants\ntest seen red first.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HEQ7HF98BFM42N4YGNMXF5\nPurlis-Persona: steward\n\n* Run grant: the file managers of #8047 refused\n\nMidnight Commander's mc and mcedit, ranger, nnn, lf, yazi and vifm, and\nyazi's own command line ya, go on NOT_FOR_A_RUN_GRANT, with a run_grants\ntest seen red first. ranger's load_settings imports its --confdir's\ncommands.py before it looks for a terminal (1.9.4, read on this Mac).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HEQ7HF98BFM42N4YGNMXF5\nPurlis-Persona: steward\n\n* Run grant: the shells of #8047 refused\n\nOils' ysh and oils-for-unix, hilbish, ngs, loksh, posh and scsh go on\nNOT_FOR_A_RUN_GRANT, with a run_grants test seen red first.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HEQ7HF98BFM42N4YGNMXF5\nPurlis-Persona: steward\n\n* Run grant: the interpreters of #8047 refused\n\nipython, ipython3, jupyter, bpython, ptpython, ptipython, pry, octave,\nsage, maxima, swipl, gforth, pike, regina, and Hy's hyc and hy2py go on\nNOT_FOR_A_RUN_GRANT, with a run_grants test seen red first.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HEQ7HF98BFM42N4YGNMXF5\nPurlis-Persona: steward\n\n* Run grant: the terminal sharers and recorders of #8047 refused\n\nshellinaboxd, xpra, svg-term, byzanz-record and ttystudio go on\nNOT_FOR_A_RUN_GRANT, with a run_grants test seen red first.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HEQ7HF98BFM42N4YGNMXF5\nPurlis-Persona: steward\n\n* Run grant: libguestfs's guest tools of #8047 refused\n\nvirt-v2v-in-place and virt-dib go on NOT_FOR_A_RUN_GRANT, with a\nrun_grants test seen red first.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HEQ7HF98BFM42N4YGNMXF5\nPurlis-Persona: steward\n\n* Run grant: ranger's opener rifle refused\n\nBeyond #8047's list and on this Mac: rifle's -w runs the program it names\nand its -c names the file of commands it runs (ranger 1.9.4's\nranger/ext/rifle.py). A run_grants test seen red first.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HEQ7HF98BFM42N4YGNMXF5\nPurlis-Persona: steward\n\n* Run grant: pin ipython3 and mate-terminal, which #8047's rows also reach\n\nipython3 is reached by the ipython row's unversioned form, and #7988's\nmate-terminal by TextMate's mate row's first part. Each keeps a row of its\nown; each pin was seen red with its row taken out.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HEQ7HF98BFM42N4YGNMXF5\nPurlis-Persona: steward\n\n* ADR 0112 amendment and Security fragment for #8047\n\nEach choice is recorded as delegated: recommended path: what was read in\nsource on this Mac (ranger 1.9.4 and rifle) and what was not, why no\ncommand_flags row, what each common word and short row costs (MinIO's mc,\nAWS's sam, acme.sh, OpenStack's nova, Rancher's fleet, MATE's mate-*), the\nthree reaches pinned, and the PATH probe.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HEQ7HF98BFM42N4YGNMXF5\nPurlis-Persona: steward\n\n* Run grant: #8047's interpreters test as rustfmt lays it out\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HEQ7HF98BFM42N4YGNMXF5\nPurlis-Persona: steward\n\n* Run grant: pin lite-xl, which #8047's lite row also reaches\n\n#8037's lite-xl is reached by the lite row's first part, and keeps a row\nof its own. The pin was seen red with its row taken out.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HEQ7HF98BFM42N4YGNMXF5\nPurlis-Persona: steward\n\n* Run grant: #8047's review: every short row named, the brief's words left out of the ADR\n\nThe editors' and interpreters' comments name every short row and common\nword the ADR weighs (dte, mle, nvi, hyc, ipython, jupyter), and say which of\noctave and sage takes -c and which --eval. The ADR no longer cites a brief\nthe issue does not hold. The rifle test sits beside the file managers'.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HEQ7HF98BFM42N4YGNMXF5\nPurlis-Persona: steward\n\n* Run grant: the review of #8056: sublime_text's forms, the collateral named, #8055 cited\n\nThe ADR no longer says sublime_text is reached only by its own forms, as\nname_forms splits at '-' alone. It names the collateral the review found:\nnova-manage and the rest, Elastic's apm-server and fleet-server,\nvoid-installer, telepathy's mc-tool and every <word>-lite. It cites #8055,\nnames #8037's rows as #8037's (#8049) throughout, and gives acme and sam a\nreason. In code, JOE's names no longer say 'today', rjoe is marked as\nrefused on the conservative side, the ipython comment reads straight, and\nya's exec is named. The fragment lists apm and ppm as package managers.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HEQ7HF98BFM42N4YGNMXF5\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-28T18:23:04Z",
+          "tree_id": "79f3dba0130479352d139551ae2a23a50256604f",
+          "url": "https://github.com/purlis/purlis/commit/67d76b20234bd81f1c09f1b80751f290caa9de14"
+        },
+        "date": 1795892758324,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6984225000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.693, 0.695, 0.698, 0.701, 0.715 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.621252,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.271, 16.578, 16.621, 16.660, 16.724 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.6452565,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.244, 101.601, 101.645, 102.337, 102.874 ms"
           }
         ]
       }
