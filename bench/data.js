@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795892768481,
+  "lastUpdate": 1795900115536,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -59598,6 +59598,48 @@ window.BENCHMARK_DATA = {
             "value": 101.6452565,
             "unit": "ms",
             "extra": "median of 5 runs: 101.244, 101.601, 101.645, 102.337, 102.874 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "787ff91df4d0a664a80ff2c9191b88bab971200f",
+          "message": "Forge route: a 401 to the person's credential renews it once and the request is sent once more (#8025) (#8061)\n\n* Forge route: a 401 to the person's credential renews it once and the request is sent once more (#8025)\n\nThe route passed the forge's 401 straight to git, and nothing told the\ncredential source, so this process kept sending its remembered copy of a\ntoken the forge had refused, for example after another process renewed it.\nA 401 to a credentialed request is now reported to the credential source.\nChatRoute and SignedIn forget the memo, and the Refresher, under its locks,\nreads the keyring afresh. It renews once only when the kept token is still\nthe refused one. The listener decides the request afresh and sends it once\nmore, only with a credential that differs from the refused one.\n\nA second 401, an unchanged credential, a renewal that cannot be made now,\nor a body over 1 MiB is answered with Refusal::CredentialRenewing, which\nsays the sign-in is renewing and how many seconds to wait. HTTP clients get\nit as a 503, and git as an ERR line. Nothing goes out unauthenticated, and\nno token is logged or printed.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8H0MFTDVX51NKQA9FS4KYW8\nPurlis-Persona: steward\n\n* Forge route: a refused token nothing renews says sign in again; forced renewals are spaced (#8025 self-review)\n\nThese are fixes from the self-review of the first commit, each with a red test.\n\n- A token nothing will renew (a token the person gave purlis, a grant with\n  no refresh token, or a grant the forge ended) is refused as NoCredential.\n  Before, the chat was told on every request that the sign-in is renewing.\n  CredentialSource::refused now answers Renewed, RetryIn(N) or SignInAgain,\n  and a source that cannot renew answers SignInAgain by default.\n- A 401 forces a renewal at most once per FORCED_GAP (60 s) for an account.\n- The answer to the request sent again is also scanned for the refused\n  token.\n- A push too large to send again keeps its first 64 KiB, so git is still\n  told in its own words which ref waits.\n- A request decided again into a held act is answered as a held act.\n- In a document that names several repos, a repo that will never be served\n  outweighs one that is renewing.\n- A retired chat loses its renewal note.\n- One second is said in the singular.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8H0MFTDVX51NKQA9FS4KYW8\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-28T20:16:14Z",
+          "tree_id": "d9c384f8576784372d847f4e97d091e27924a013",
+          "url": "https://github.com/purlis/purlis/commit/787ff91df4d0a664a80ff2c9191b88bab971200f"
+        },
+        "date": 1795900107282,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.699864,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.696, 0.698, 0.700, 0.707, 0.718 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.7296335,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.321, 16.717, 16.730, 16.739, 16.945 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.872162,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.797, 101.869, 101.872, 102.292, 102.971 ms"
           }
         ]
       }
