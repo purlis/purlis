@@ -3486,9 +3486,10 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     // JetBrains' other IDEs #8055 names, refused whole on what each is for, as `idea` is: each has
     // a terminal, run configurations and plugins that run as it opens a project. `pycharm`,
     // `goland`, `clion`, `rider`, `rustrover`, `datagrip`, `webstorm` and Android Studio's
-    // `studio`; and, from #8055's comment, the launchers `charm` (PyCharm's), `dataspell`, `aqua`
-    // and `gateway`, which starts an IDE's backend on a remote host. `studio`, `rider`, `charm`,
-    // `aqua` and `gateway` are common words; what each costs is in ADR 0112's amendment for #8055.
+    // `studio`; and, from #8055's comment, PyCharm's command `charm`, DataSpell's `dataspell`,
+    // Aqua's `aqua` and `gateway`, which starts an IDE's backend on a remote host. `studio`,
+    // `rider`, `charm`, `aqua` and `gateway` are common words; what each costs is in ADR 0112's
+    // amendment for #8055.
     "pycharm",
     "goland",
     "clion",

@@ -29,8 +29,9 @@ The machine that did this has 1,750 program names on its search path (`/usr/bin`
   runs the rest of a line after `!` as a shell command.
 - **`jconsole`**, in `/usr/bin`, is Apple's stub for Java's JMX console, not J's. Java's
   `jconsole`, by the JDK's manual, loads the plugins its `-pluginpath` names, which are Java code.
-- **`rvim`** is a link to `vim` there, and so refused before this by its link (#8037's
-  amendment).
+- **`rvim`** is a link to `vim` there, and so a run of it was refused before this by its link
+  (#8037's amendment). The PATH probe below judges a name alone, not where it leads, so it counts
+  `rvim` among the names newly refused.
 
 Every other upstream source was out of reach: from the sandbox that did this, `gh` reaches only
 `purlis/purlis`, and a plain fetch of any other host is refused. So every other name is refused
@@ -98,10 +99,11 @@ one, so taking the Allow away breaks no everyday use of these programs. What a r
 another program that shares the name.
 
 - **`studio`**, **`rider`**, **`charm`**, **`aqua`** and **`gateway`** (delegated: recommended
-  path: refused whole). JetBrains' launchers by these names start an IDE with a terminal, run
-  configurations and plugins. They are common words, and none is on the machine. charmbracelet's
+  path: refused whole). JetBrains' commands by these names start an IDE with a terminal, run
+  configurations and plugins: PyCharm by `charm`, and Android Studio, Rider, Aqua and Gateway by
+  their own names. They are common words, and none is on the machine. charmbracelet's
   `charm`, a command line for its key-value store and file store, shares a name with PyCharm's
-  launcher and loses its Allow. aquaproj's `aqua` shares one with JetBrains Aqua's, and it installs
+  command and loses its Allow. aquaproj's `aqua` shares one with JetBrains Aqua's, and it installs
   and runs the tools it is handed (`aqua exec`), so that reach costs nothing. By their first and
   last parts the rows reach every `studio-<word>`, `<word>-studio`, `<word>-gateway` and the rest:
   any program named for a studio or a gateway that way, an API gateway's command line among them,
@@ -151,6 +153,14 @@ another program that shares the name.
   `idle` row reaches `idle3`, which keeps a row of its own (a unit test pins it), and every
   versioned IDLE (`idle3.12`, `idle3.14`), each of which runs code. Debian's `idle-python3.11` is
   reached too, and was refused already by `REFUSED_PREFIXES`' `python`, by its last part.
+- **`sash`**, **`vile`**, **`voila`**, **`beeline`** and **`moar`** (delegated: recommended path:
+  refused whole). Common words. Each is the program the row comment names, and no other program of
+  these names was found; none is on the machine. Beeline is also a telecom brand, with no program
+  of that name known.
+- **`gjs`**, **`cjs`**, **`nqp`** and **`bqn`** (delegated: recommended path: refused whole).
+  Three-letter rows: GNOME's and Cinnamon's JavaScript, Raku's compiler and BQN. None is on the
+  machine. Each reaches its `<name>-<word>`, `<word>-<name>`, `g<name>`, `gnu<name>` and versioned
+  forms, as every short row does.
 - **`apl`**, **`tpl`** and **`tjs`** (delegated: recommended path: refused whole). Short rows,
   each the program of a project #8055 names (above). The `apl` row reaches `gnu-apl` by its last
   part, and `gnu-apl` keeps a row of its own (a unit test pins it). Other tools called `tpl`, for
@@ -175,7 +185,7 @@ Moving one to `REFUSED_NAMES` is its own decision.
 ## What is refused
 
 - **JetBrains' other IDEs**, as `idea` is: `pycharm`, `goland`, `clion`, `rider`, `rustrover`,
-  `datagrip`, `webstorm` and Android Studio's `studio`, and the launchers `charm`, `dataspell`,
+  `datagrip`, `webstorm` and Android Studio's `studio`, and PyCharm's command `charm`, `dataspell`,
   `aqua` and `gateway`, which starts an IDE's backend on a remote host.
 - **Editors**, as `vim`, `code` and `subl` are:
   - `vscodium`, the name Flatpak and the AUR give VSCodium. No form of it reaches the `codium` row.
@@ -183,7 +193,9 @@ Moving one to `REFUSED_NAMES` is its own decision.
     extensions.
   - LunarVim's `lvim` and the Neovim front-ends `fvim` and `nvui`, which start `nvim`.
   - vim's `evim`, `vimx`, `eview` and `rvim`, each refused before only where it is a link to
-    `vim`. `rvim` is vim's restricted mode, and it is refused on the conservative side.
+    `vim`. `rvim` is vim's restricted mode, which turns off its shell commands, and it is refused
+    on the conservative side all the same (delegated: recommended path), as #8047 refused JOE's
+    restricted `rjoe`: a restricted mode read in no source is not one to hand a key to.
   - `vile` and `xvile`, which run a shell command by `:!` and filter through one.
   - `lem`, which runs Common Lisp, `howl`, which runs Lua and MoonScript, `amp`, and qemacs's
     own program `qe`.

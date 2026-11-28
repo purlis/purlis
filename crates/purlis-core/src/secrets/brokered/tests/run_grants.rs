@@ -4762,8 +4762,8 @@ fn the_guest_tools_of_8047_are_offered_no_run_grant() {
 
 /// JetBrains' other IDEs #8055 names, each with a terminal, run configurations and plugins that
 /// run as it opens a project, as `idea`'s are: `pycharm`, `goland`, `clion`, `rider`,
-/// `rustrover`, `datagrip`, `webstorm` and Android Studio's `studio`, and the launchers its comment
-/// adds, `charm`, `dataspell`, `aqua` and `gateway`.
+/// `rustrover`, `datagrip`, `webstorm` and Android Studio's `studio`, and the ones its comment
+/// adds: PyCharm's command `charm`, `dataspell`, `aqua` and `gateway`.
 #[test]
 fn the_jetbrains_ides_of_8055_are_offered_no_run_grant() {
     for name in [
