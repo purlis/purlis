@@ -36,7 +36,7 @@ import { standingOf, waitingOnYou, type QuestionsHeld } from "./taskQuestions";
 import { machineChanged } from "./settings/thisMachine";
 import { MAIN, thisWindow } from "./windows";
 import { clearedHere, keptOutside, letGoHere } from "./notesClearedEverywhere";
-import { frontTabIs } from "./slowLog";
+import { frontTabIs, useMarkedOnChange } from "./slowLog";
 import { createPortal } from "react-dom";
 import {
   AsLastShown,
@@ -239,6 +239,8 @@ import { usePlaneUpdated } from "./PlaneUpdated";
 import { useHarnessCards } from "./harnessCards";
 import { useEditorTabs, type EditorTabOpened } from "./editorTab";
 import { Notice, NoticeInCentre, NoticeOf, type NoticesDot } from "./Notice";
+import { hibernateRefused, unsentHandedBack } from "./HibernatedNotice";
+import { NOT_HIBERNATED } from "./hibernationWords";
 import { useAskedControl } from "./windowControls";
 import { ReadOnlyLine, ReadOnlyMendable, ReadOnlySaid, useReadOnly } from "./ReadOnlyLine";
 import { LivesHere } from "./LivesHere";
@@ -493,7 +495,7 @@ import {
 
 /** Which window action a trouble line is about (NO-4): the picker's options, a shell, Needs
  *  you, or a browser (#2012). */
-type TroubleFrom = "start-options" | "shell" | "needs-you" | "browser";
+type TroubleFrom = "start-options" | "shell" | "needs-you" | "browser" | "links";
 
 /** **A chat ended on purpose in its pane** (#5019), as the window held it when it ended: its
  *  name, and the record a Smart close wrote, which is its way back. */
@@ -584,6 +586,7 @@ import { RunnerLinkDownNotice } from "./RunnerLinkDownNotice";
 import { ProjectExpectsNotice } from "./ProjectExpectsNotice";
 import { TeamSandboxOffNotice } from "./TeamSandboxOffNotice";
 import { ProjectPolicyNotice } from "./ProjectPolicyNotice";
+import { PrerequisiteDialog } from "./PrerequisiteDialog";
 import { PolicyWatchAnnounced } from "./PolicyWatchAnnounced";
 import { ProjectPresetsNotice } from "./ProjectPresetsNotice";
 import { PersonaHostsNotice } from "./PersonaHostsNotice";
@@ -803,7 +806,7 @@ import {
   whenAChatLogIsAsked,
 } from "./blockedMarkers";
 import { SeenRowsOf } from "./seenRows";
-import { listLinksOf } from "./paneLinksOpen";
+import { LINKS_UNLISTED, listLinksOf } from "./paneLinksOpen";
 
 /** Whether two lists of the right side's extension panels draw the same tabs. */
 const samePanels = (a: readonly PanelTab[], b: readonly PanelTab[]) =>
@@ -1157,6 +1160,8 @@ export const PlaneView = memo(function PlaneView({
   const inFrontTab = tabs.inFront === undefined ? undefined : tabs.byId[tabs.inFront];
   const frontTabName = inFrontTab === undefined ? undefined : tabNameOf(inFrontTab);
   useEffect(() => (inFront ? frontTabIs(frontTabName) : undefined), [inFront, frontTabName]);
+  // Another tab brought to the front of the window costs a frame: the stall log marks it.
+  useMarkedOnChange("tab-switch", inFront ? tabs.inFront : undefined);
   const signingOutIn = useSignOutTerminals(tabs, plane);
   // **A pane closed for good lets its band's memory go** (#3167): a pane's number is never
   // used again, so one gone from every tab is gone for good.
@@ -7796,6 +7801,11 @@ export const PlaneView = memo(function PlaneView({
             setRestartTrouble((was) => withoutKey(was, session));
             setRestartNotYet((was) => withoutKey(was, session));
             chatRestarted(session, chat);
+            // A hibernated chat woken: what its pane typed while it was hibernated is shown on
+            // the woken pane, unsent (SC-4d, #7633). `?? null`: it is absent where nothing was
+            // typed.
+            const unsent = done.data.unsent ?? null;
+            if (unsent !== null) unsentHandedBack(plane, chat.session, unsent);
             // What the new run's start found to say: that a chat which ran without the
             // sandbox runs in it again. `?? []`, as a start's notices are read.
             const notes = done.data.notices ?? [];
@@ -8190,6 +8200,50 @@ export const PlaneView = memo(function PlaneView({
   );
   /** Whether a chat has a Restart chat row: not a shell, which has no conversation. */
   const restartable = useCallback((session: number) => !shells.has(session), [shells]);
+  /** Whether a chat has a Hibernate row (#7630): where the core says it is offered, as
+   *  `session.rs`'s `KNOWS_HIBERNATE` does: a harness that resumes by id, on a host that can
+   *  hibernate it. Never a shell, a chat in this process, or one on an older host. A chat the
+   *  picker started is in the sidebar's rows only, so those are read too, as `glances` does. */
+  const rowOf = useCallback(
+    (session: number) =>
+      [
+        ...(sidebar ? [...sidebar.workspaces.flatMap((ws) => ws.chats), ...sidebar.unfiled] : []),
+        ...reopened,
+      ].find((one) => one.session === session),
+    [reopened, sidebar],
+  );
+  const hibernatable = useCallback(
+    (session: number) => rowOf(session)?.hibernates === true,
+    [rowOf],
+  );
+  /** Why a chat's Hibernate row is greyed (#7877): the core's typed reason, today a runner's
+   *  chat, whose link refuses the act, in the words a refusal says. */
+  const hibernateGreyed = useCallback(
+    (session: number) => {
+      const why = rowOf(session)?.hibernate_greyed;
+      return why == null ? undefined : NOT_HIBERNATED[why];
+    },
+    [rowOf],
+  );
+  /** Hibernates chat `session` by hand (#7630): where it may not be, the core says why as a
+   *  typed reason (#7632), and its words are said on the chat's pane; where the act could not be
+   *  done, the core's sentence is. */
+  const hibernateChat = useCallback(
+    (session: number) => {
+      void commands
+        // Own work is not asked about yet (SC-4i, #7638): a chat with some is refused.
+        .hibernateChat(plane, session, null)
+        .then((done) => {
+          if (done.status === "error") hibernateRefused(plane, session, done.error);
+          else if (done.data.outcome === "refused")
+            hibernateRefused(plane, session, NOT_HIBERNATED[done.data.why]);
+        })
+        .catch((err: unknown) =>
+          hibernateRefused(plane, session, `purlis could not hibernate the chat: ${String(err)}`),
+        );
+    },
+    [plane],
+  );
   /**
    * **Move to runner and Move here** (#2048): where each chat can move, by what the core said of
    * it as it started (its harness, the pool it runs on) and the pools this machine keeps. A
@@ -8464,6 +8518,16 @@ export const PlaneView = memo(function PlaneView({
         .chatsThatWouldNotStart(plane)
         .then((trouble) => {
           if (trouble.status === "ok") setWouldNotStart(trouble.data ?? []);
+        })
+        .catch(() => undefined);
+      // A chat put back from the session host is owed a restart as it comes back, after this
+      // view first read the list, where its program holds the old app's forge route (#7962).
+      void commands
+        .owedRestarts(plane)
+        .then((owed) => {
+          if (owed.status !== "ok" || !Array.isArray(owed.data)) return;
+          const core: readonly number[] = owed.data;
+          setOwedRestarts((was) => core.reduce((all, one) => withRestartOwed(all, one), was));
         })
         .catch(() => undefined);
     }).catch(() => undefined);
@@ -8972,13 +9036,18 @@ export const PlaneView = memo(function PlaneView({
       unlinkWorkItem,
       startFresh: askStartFresh,
       restartChat,
+      hibernateChat,
       moveChat,
       endChat,
       // A chat's Ask {persona}… and Use skill… open their dialogs: the one way in to each.
       askPersona: openAskPersona,
       useSkill: openUseSkill,
-      // The pane's own list (#6332): the pane drawing the chat says how to open it.
-      listLinks: (session) => void listLinksOf(plane, session),
+      // The pane's own list (#6332): the pane drawing the chat says how to open it. Where none
+      // has yet, the row says so rather than nothing (#6488).
+      listLinks: (session) => {
+        if (listLinksOf(plane, session)) succeeded("links");
+        else refusedBy("links", LINKS_UNLISTED);
+      },
       showChatSkills: (session) => askChatSkills(plane, session),
       openStudioChat: (session) => {
         const link = studioLinks[session];
@@ -9124,6 +9193,7 @@ export const PlaneView = memo(function PlaneView({
       toggleRegionSeen,
       moveSideView,
       restartChat,
+      hibernateChat,
       moveChat,
       endChat,
       linkWorkItem,
@@ -9154,6 +9224,8 @@ export const PlaneView = memo(function PlaneView({
       shellInFolder,
       startChatHere,
       plane,
+      refusedBy,
+      succeeded,
       focusWorkspace,
       ofWorkspace,
       ignoreNeedsYou,
@@ -10080,6 +10152,8 @@ export const PlaneView = memo(function PlaneView({
             planeUpdated: planeUpdates,
             sandboxOld,
             restartable,
+            hibernatable,
+            hibernateGreyed,
             movesTo,
             movesOnceAPoolIsSetUp: movesOnceSetUp,
             movesWith: movesWithChat,
@@ -10159,6 +10233,8 @@ export const PlaneView = memo(function PlaneView({
       planeUpdates,
       sandboxOld,
       restartable,
+      hibernatable,
+      hibernateGreyed,
       movesTo,
       movesOnceSetUp,
       movesWithChat,
@@ -12100,7 +12176,7 @@ export const PlaneView = memo(function PlaneView({
         onOpenPools={() => openSettingsAt({ group: "you.machine.pools" })}
       />
       {/* **The runner this project's chats run on was removed outside purlis** (#4149): said
-          once for the project, with Make the runner again. */}
+          once for the project, with Start again on this pool. */}
       <RunnerGoneNotice
         plane={plane}
         onOpenPools={() => openSettingsAt({ group: "you.machine.pools" })}
@@ -12129,6 +12205,12 @@ export const PlaneView = memo(function PlaneView({
       {/* **A loosening of the project's `[policy]`** (Q308a): reaches each person only on their
           one Accept; a value it could not read is said beside it, enforced meanwhile. */}
       <ProjectPolicyNotice plane={plane} />
+      {/* **What the project needs from you before its chats can work** (ADR 0130 §4): each open
+          prerequisite raised as an alert of the dialog family, one at a time. */}
+      <PrerequisiteDialog
+        plane={plane}
+        onOpenPolicy={() => openSettingsAt({ group: "project.policy" })}
+      />
       {/* **Blocks are off by default** (Q308a): the upgrade to `watch`, said once on this
           machine, in a project that names no policy. */}
       <PolicyWatchAnnounced plane={plane} />
@@ -12165,7 +12247,7 @@ export const PlaneView = memo(function PlaneView({
         dismissed={dismissed}
         dismiss={dismiss}
         settle={settleNotices}
-        onSignIn={() => openSettingsAt({ group: "project.forges" })}
+        onSignIn={() => openSettingsAt({ group: "you.accounts" })}
       />
       {savedNotice && (
         <Notice

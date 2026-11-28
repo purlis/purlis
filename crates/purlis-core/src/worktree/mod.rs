@@ -19,6 +19,7 @@ pub mod listing;
 pub mod name;
 pub mod pointer;
 pub mod porcelain;
+pub mod record;
 pub mod standing;
 
 use std::path::{Path, PathBuf};
@@ -243,6 +244,15 @@ pub enum Refusal {
          by hand: git -C <clone> config --replace-all branch.{branch}.charterBase <base>"
     )]
     BaseNotRecorded { branch: String, why: String },
+    /// The cut's own note of the branch could not be written (#7594): without it the app's git
+    /// would not act on the piece for a chat, so the cut fails rather than leave a piece nothing
+    /// can update.
+    #[error(
+        "'{branch}' was cut, but purlis could not note the branch it was cut for ({why}), so \
+         it would not update or push the folder for a chat. The branch folder is there; remove it \
+         and cut it again"
+    )]
+    BranchNotNoted { branch: String, why: String },
     /// A writing chat's cut whose base could not be recorded, taken back again
     /// ([`crate::chatpiece`]). `kept` is why the take-back failed, when it did, and then the
     /// folder and the branch are still there.
@@ -356,6 +366,10 @@ impl Refusal {
             Self::NoSuchPiece { ws, repo, piece } => {
                 format!("{repo} in workspace '{ws}' has no branch folder called '{piece}'.")
             }
+            Self::BranchNotNoted { branch, why } => format!(
+                "purlis cut branch '{branch}' but could not note the branch the folder was cut \
+                 for ({why}), so it would not update or push it for a chat."
+            ),
             Self::BaseNotRecorded { branch, why } => format!(
                 "purlis cut branch '{branch}' but could not record the branch it came from \
                  ({why}), so a merge would not know where to land it."
@@ -472,7 +486,9 @@ pub enum Note {
     /// base was behind it and left where it is, or had moved on from it (#3903).
     Fresh(String),
     /// No default branch of the remote could be read, or the clone has none of that name, so
-    /// the branch was cut from the clone's HEAD, as `purlis worktree add` does then (#3903).
+    /// the branch was cut from the clone's HEAD, as `purlis worktree add` does then (#3903). A
+    /// dispatch says it only of a clone with no remote: where it has one that does not answer,
+    /// its cut is refused instead (#7870).
     FromHead { repo: String },
 }
 
@@ -1000,6 +1016,13 @@ pub fn add_vetted(
             name: branch.clone(),
             err: created.err,
         });
+    }
+
+    // The branch this folder is cut for, in the app's own notes (#7594): the app's git holds
+    // `HEAD` to it, never to the folder's name, which `--branch` makes a different string. A
+    // piece without the note is noted from the branch it is on at its first use.
+    if let Err(why) = record::note_branch(plane, &path, &branch) {
+        return Err(Refusal::BranchNotNoted { branch, why });
     }
 
     // Recorded on the BRANCH, which `--branch` makes a different string from the piece, and

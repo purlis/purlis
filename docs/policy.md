@@ -48,6 +48,18 @@ a host you kept blocked, and your harness's ask and deny rules for a program, be
 guard that fails to answer refuses the call. Where the sandbox is on, a Bash guard that fails to
 answer refuses the call too, since it judges the sandbox's own rules (Q327).
 
+**`guards.merge` is honoured by the forge route as by the hook, once you opt in.** The route
+forwards a merge only where your committed `[policy]` names `guards.merge` itself, or a template
+other than the default `watch` (`open`); with no `[policy]`, or `watch` and no `guards.merge` key,
+it holds every merge for your press, though the hook runs `watch` as `log`. Under `log` or `off` a chat's
+merge through its own forge route (REST, GraphQL, auto-merge, the merge queue, GitLab's merge and
+merge when the pipeline succeeds, and so `gh pr merge` and `glab mr merge`) goes through, and
+`log` writes one line to the chat's enforcement log (the chat and the repo, never the request);
+under `enforce` it is still a held act the window asks you about. Only a repo your chat's own run
+recorded, a branch merge, a tag, a release, a ruleset and the repository's administration stay
+refused, an administrator's lock keeps the family enforced, and a policy purlis cannot read is
+`enforce` (ADR 0128, amended 2026-11-22).
+
 **The names of purlis's own sockets are held at every floor, whatever `ports` says.** A chat in
 the sandbox can neither move nor link `hooks.sock`, `slots.sock`, `purlisd*.sock`,
 `purlis-crash-*.sock`, the app's single-instance socket, or the folders holding purlis's server
@@ -78,7 +90,10 @@ unapproved, and then its chat's tab says so as it starts.
   **Would have blocked** count is every chat's enforcement log, and opens it: the newest lines,
   by rule, family, chat and the `host:port` a rule was about. A line that is not as purlis
   writes it (an unknown rule, a host that is no `host:port`, another chat's) is left out and
-  counted apart.
+  counted apart. A forge route refusal (#7779) is a line of `guards.forge` too, whatever the
+  family's mode: its rule names its kind and act (`forge.no-action`, `forge.no-action.<floor
+  act>`, `forge.not-allowed.<act>`), never its path, body or a number. A chat refused in a
+  loop is counted once a minute for each rule and `host:port`.
 - **Where this machine's acceptance does not hold**, every family is enforced: the pane head says
   `strict`, Settings says why and offers the Accept that seals it again, and nothing says
   `watch` is the default.

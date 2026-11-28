@@ -61,6 +61,7 @@ import {
   type MovedFrom,
   type Ran,
   RESTART_NOTE,
+  HIBERNATE_NOTE,
   MOVE_HERE_NOTE,
   MOVE_TO_RUNNER_NOTE,
   MOVE_ONCE_SET_UP_NOTE,
@@ -2931,9 +2932,10 @@ describe("the palette at fifty chats", () => {
     // Q308a (instruction 45): Policy's two rows and the enforcement log's one. 1490 since
     // #1349: GitLab access. 1491 since one login slice D: Ready for all users, a setting's row.
     // 1493 since one login (ADR 0128) slice G: Your organization's application and Account for each
-    // project, two settings rows of You › Accounts. 1495 since the M75 rows merged in: M75-37's
-    // Known gaps and M75-07a's Sealed answers and device id.
-    expect(offers).toHaveLength(1495);
+    // project, two settings rows of You › Accounts. 1496 since the M75 rows merged in (M75-37's
+    // Known gaps and M75-07a's Sealed answers and device id) beside #7408's Clones to confirm, a
+    // setting's row of You › Accounts.
+    expect(offers).toHaveLength(1496);
     // Fifty tabs of one chat each: the palette has their chats' Rename chat rows instead.
     expect(inPalette(offers).filter((row) => row.id.startsWith("tab.rename:"))).toHaveLength(0);
     expect(inPalette(offers).filter((row) => row.id.startsWith("tab.closeOthers:"))).toHaveLength(
@@ -3906,12 +3908,43 @@ describe("Restart chat on a chat (#1428)", () => {
     expect(row({})).toBeUndefined();
   });
 
-  it("is below the line in the chat's list, first, above Start fresh and End…", () => {
-    expect(menuOn({ on: "chat", session: 7 }).below.slice(0, 2)).toEqual([
+  it("is below the line in the chat's list, first, above Start fresh, Hibernate and End…", () => {
+    expect(menuOn({ on: "chat", session: 7 }).below.slice(0, 4)).toEqual([
       "chat.restart:7",
       "chat.fresh:7",
+      // The first of the ways to stop it, which `menuModel` folds under Stop ▸ (#7877).
+      "chat.hibernate:7",
+      "chat.stop:7",
     ]);
     expect(menuOn({ on: "chat", session: 7 }).below).toContain("chat.end:7");
+  });
+});
+
+describe("Hibernate chat on a chat (#7630, #7877)", () => {
+  const tabs = openTab(noTabs(), 7, "one");
+  const row = (over: Partial<Now>) =>
+    catalogued(catalogue(now({ tabs, ...over }))).get("chat.hibernate:7");
+  const ON_A_RUNNER = "Not hibernated: this chat runs on a runner, not on this machine.";
+
+  it("hibernates a chat the core offers it for", () => {
+    expect(row({ hibernatable: () => true })).toMatchObject({
+      title: "Hibernate chat one",
+      available: true,
+      note: HIBERNATE_NOTE,
+    });
+  });
+
+  it("is greyed with the core's reason on a chat that may never be hibernated where it runs", () => {
+    expect(row({ hibernateGreyed: () => ON_A_RUNNER })).toMatchObject({
+      title: "Hibernate chat one",
+      available: false,
+      reason: ON_A_RUNNER,
+      does: { verb: "nothing" },
+    });
+  });
+
+  it("has no row for a chat offered neither", () => {
+    expect(row({})).toBeUndefined();
   });
 });
 

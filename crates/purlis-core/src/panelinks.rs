@@ -21,22 +21,31 @@
 //!   and opens in the light editor at its line; one outside the chat's workspace asks first.
 //! - **A runner chat's file path** ([`RunnerFile`], #6387) is looked for on its runner, through
 //!   the adapter of that runner's kind ([`RunnerFiles`]), and opens read-only, read from there.
+//! - **An issue or pull request's number** ([`Kind::Issue`], [`IssueRef`], #6223): `#6223` or
+//!   `owner/repo#6223`, on the forge of the chat's folder's remote, opened as a web address is.
 //! - **A link a program marked** ([`Kind::Osc8`], #6218): its target, as the pane was handed it,
 //!   is read again here by its scheme's kind, and words that read as another address or path ask
 //!   first, showing both ([`Asking::Misleading`]).
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 
 mod asks;
 mod file;
+pub mod folder;
+mod issue;
 mod osc8;
 pub use asks::{Asks, Identity};
-pub use file::{FileAt, Home, HomeIs, LocalFile, NOT_OFFERED, Offers, ReadFrom, home_of};
+pub(crate) use file::guarded_folders;
+pub use file::{
+    FileAt, Home, HomeIs, LocalFile, NOT_OFFERED, Offers, OffersFiles, ReadFrom, UNCHECKED, home_of,
+};
+pub use issue::IssueRef;
 mod chat;
+mod ondesktop;
 pub mod onrunner;
-mod runner;
 pub use chat::{ChatAt, ChatNumber, Goes};
-pub use runner::{RunnerFile, RunnerFiles};
+pub use ondesktop::{RUNNER_KEPT, RUNNER_UNSURE, RunnerFile, RunnerFiles};
 
 /// **What the pane thinks a candidate is**: a hint that picks the kind that reads it, never
 /// trusted for more.
@@ -48,6 +57,9 @@ pub enum Kind {
     File,
     /// `chat 641`: a chat's number in the pane's project.
     Chat,
+    /// `#6223` or `owner/repo#6223`: an issue or a pull request on the forge of the chat's
+    /// folder's remote ([`IssueRef`], #6223).
+    Issue,
     /// A link a program marked itself (OSC 8): words, and the target it named for them, read by
     /// that target's scheme.
     Osc8,
@@ -61,6 +73,12 @@ pub struct Candidate {
     pub kind: Kind,
     pub text: String,
     pub target: Option<String>,
+    /// Whether the pane read the words across a line break the program wrote at the pane's
+    /// edge (#7819, ADR 0132): pieces of more than one row read as one. A web address read so
+    /// asks before it opens ([`Resolver::open`]), as the person ruled: the join is a guess about
+    /// what the program meant, and the ask shows the address whole. A line the terminal wrapped
+    /// is one line, and is not joined.
+    pub joined: bool,
 }
 
 impl Candidate {
@@ -89,10 +107,23 @@ impl Candidate {
 pub struct Pane {
     pub project: Option<PathBuf>,
     pub session: Option<u32>,
-    /// The folder the chat works in, which a relative path starts from.
+    /// The folder the chat started in: what its home is judged from ([`home_of`]), and where a
+    /// relative path starts while nothing says it moved.
     pub folder: Option<PathBuf>,
+    /// The folder the chat is in now, where its harness's hook or its program's OSC 7 said one
+    /// ([`folder::now_in`], #6367): where a relative path starts, and nothing else. Never what
+    /// its home is judged from, nor a folder a hover may look in for being the chat's.
+    pub now_in: Option<PathBuf>,
     /// Whose filesystem the chat's paths name.
     pub runs: Runs,
+}
+
+impl Pane {
+    /// **Where a relative path starts**: the folder the chat is in now, where something said
+    /// one, else the folder it started in.
+    pub fn starts_from(&self) -> Option<&std::path::Path> {
+        self.now_in.as_deref().or(self.folder.as_deref())
+    }
 }
 
 /// **Whose filesystem a pane's paths name**: this machine's; a runner's that purlis can read
@@ -217,9 +248,13 @@ pub struct Resolver {
 }
 
 impl Default for Resolver {
-    /// The kinds purlis links: web addresses and file paths.
+    /// The kinds purlis links: web addresses, issue and pull request numbers, and file paths.
     fn default() -> Self {
-        Self::with(vec![Box::new(WebAddress), Box::new(LocalFile::here())])
+        Self::with(vec![
+            Box::new(WebAddress),
+            Box::new(IssueRef::here()),
+            Box::new(LocalFile::here()),
+        ])
     }
 }
 
@@ -227,6 +262,18 @@ impl Resolver {
     /// A resolver of these kinds. A hint no kind answers is never a link.
     pub fn with(kinds: Vec<Box<dyn LinkKind>>) -> Self {
         Self { kinds }
+    }
+
+    /// **The kinds purlis links, a branch's files asked of `offers`** (#6357, #6489): web
+    /// addresses, issue and pull request numbers, and file paths whose branch's file is no link
+    /// where `offers` says the branch doesn't offer it, as the light editor would refuse it.
+    /// [`Resolver::default`] with that.
+    pub fn offering(offers: impl OffersFiles + 'static) -> Self {
+        Self::with(vec![
+            Box::new(WebAddress),
+            Box::new(IssueRef::here()),
+            Box::new(LocalFile::here().offered_by(offers)),
+        ])
     }
 
     /// This resolver with `kind` too: a kind that needs what only its caller knows, as the chat
@@ -242,6 +289,33 @@ impl Resolver {
             .iter()
             .find(|one| one.kind() == kind && one.serves(pane))
             .map(|one| &**one)
+    }
+
+    /// **`candidate` as it is read**: itself, but for a number's words that name a file. The
+    /// words of `owner/repo#N` before the `#` (`docs/guide.md#12`) are then a file candidate,
+    /// when the file kind finds that file on the disk. The window offers both readings of such
+    /// a word; the disk decides, never the words' shape, so `vercel/next.js#123` stays an issue
+    /// where no such file is.
+    fn as_read<'a>(&self, candidate: &'a Candidate, pane: &Pane) -> Cow<'a, Candidate> {
+        let file = (candidate.kind == Kind::Issue)
+            .then(|| candidate.text.split_once('#'))
+            .flatten()
+            .map(|(words, _)| words)
+            .filter(|words| words.contains('/'))
+            .filter(|words| {
+                self.kind_of(Kind::File, pane).is_some_and(|kind| {
+                    matches!(kind.resolve(words, pane), Resolved::Link(Target::File(_)))
+                })
+            });
+        match file {
+            Some(words) => Cow::Owned(Candidate {
+                kind: Kind::File,
+                text: words.to_owned(),
+                target: None,
+                joined: candidate.joined,
+            }),
+            None => Cow::Borrowed(candidate),
+        }
     }
 
     /// `candidate` read by the kind its hint picks, with that kind; what it is otherwise.
@@ -271,14 +345,19 @@ impl Resolver {
     }
 
     /// **What opening `target`, read from `candidate`, does**, by its kind; a marked link
-    /// whose words read as another target asks first ([`osc8::reconsidered`]).
+    /// whose words read as another target asks first ([`osc8::reconsidered`]), and so does a
+    /// web address the pane read across rows the program broke ([`joined_asks`]).
     fn opening(kind: &dyn LinkKind, target: Target, candidate: &Candidate, pane: &Pane) -> Opening {
+        if candidate.kind != Kind::Osc8 {
+            return joined_asks(kind.opening(target, &candidate.text, pane), candidate);
+        }
         let opening = kind.opening(target.clone(), &candidate.text, pane);
         osc8::reconsidered(opening, candidate, target, pane)
     }
 
     /// **What `candidate`, found in `pane`, is.**
     pub fn resolve(&self, candidate: &Candidate, pane: &Pane) -> Resolved {
+        let candidate = &*self.as_read(candidate, pane);
         match self.read(candidate, pane) {
             Ok((_, target)) => Resolved::Link(target),
             Err(other) => other,
@@ -288,6 +367,7 @@ impl Resolver {
     /// **What a hover over `candidate` shows**: what it is and what opening it does, resolved
     /// once.
     pub fn hover(&self, candidate: &Candidate, pane: &Pane) -> Hover {
+        let candidate = &*self.as_read(candidate, pane);
         match self.read(candidate, pane) {
             Ok((kind, target)) => Hover::Link {
                 opening: Box::new(Self::opening(kind, target.clone(), candidate, pane)),
@@ -308,6 +388,7 @@ impl Resolver {
         asks: &Asks,
         answer: Option<&str>,
     ) -> Opening {
+        let candidate = &*self.as_read(candidate, pane);
         let (kind, target) = match self.read(candidate, pane) {
             Ok(read) => read,
             Err(Resolved::NotALink(why)) => return Opening::Refused(why),
@@ -338,6 +419,24 @@ impl Resolver {
             },
             other => other,
         }
+    }
+}
+
+/// **`opening` for `candidate`, asking first where it would open a web address the pane read
+/// across rows the program broke at its edge** (#7930, ADR 0132): the join is a guess, which can
+/// change the address's host, so the person sees the address whole, as it was read, before it opens. A refusal,
+/// or an ask the kind already makes, stands as it is.
+fn joined_asks(opening: Opening, candidate: &Candidate) -> Opening {
+    match opening {
+        Opening::Open(target @ Target::Url(_)) if candidate.joined => Opening::Ask {
+            reason: "purlis read this address across rows the program broke at the pane's edge"
+                .into(),
+            shown: candidate.text.clone(),
+            target,
+            token: None,
+            about: Asking::Link,
+        },
+        other => other,
     }
 }
 
@@ -401,6 +500,7 @@ mod tests {
             kind: Kind::Url,
             text: text.to_owned(),
             target: None,
+            joined: false,
         }
     }
 
@@ -507,6 +607,61 @@ mod tests {
             let why = refused(links.open(&url(text), &here(), &Asks::default(), None));
             assert!(why.contains("name or a password"), "{text}: {why}");
         }
+    }
+
+    /// A web address the pane read across a line break the program wrote at its edge.
+    fn joined(text: &str) -> Candidate {
+        Candidate {
+            joined: true,
+            ..url(text)
+        }
+    }
+
+    #[test]
+    fn a_web_address_read_across_rows_asks_first_showing_it_whole() {
+        let links = Resolver::default();
+        let address = "https://github.com/purlis/purlis/pull/6148";
+        let asks = Asks::default();
+
+        let Opening::Ask {
+            shown,
+            target,
+            token,
+            about,
+            ..
+        } = links.open(&joined(address), &here(), &asks, None)
+        else {
+            panic!("expected an ask");
+        };
+        assert_eq!(shown, address);
+        assert_eq!(target, web(address));
+        assert_eq!(about, Asking::Link);
+        let token = token.expect("an ask is answered with a token");
+
+        assert_eq!(
+            links.open(&joined(address), &here(), &asks, Some(&token)),
+            Opening::Open(web(address))
+        );
+    }
+
+    #[test]
+    fn a_web_address_read_across_rows_says_on_its_hover_that_it_asks() {
+        let hover = Resolver::default().hover(&joined("https://purlis.dev/a"), &here());
+
+        let Hover::Link { opening, .. } = hover else {
+            panic!("expected a link, got {hover:?}");
+        };
+        assert!(matches!(*opening, Opening::Ask { .. }), "{opening:?}");
+    }
+
+    #[test]
+    fn a_web_address_read_across_rows_that_carries_a_name_is_still_refused() {
+        let text = ["https://", "me", "@purlis.dev/"].concat();
+
+        let why =
+            refused(Resolver::default().open(&joined(&text), &here(), &Asks::default(), None));
+
+        assert!(why.contains("name or a password"), "{why}");
     }
 
     /// A kind that always asks first: the seam's other answers, which later kinds give.

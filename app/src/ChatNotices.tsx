@@ -19,10 +19,12 @@ import { InputRefusedNotice } from "./InputRefusedNotice";
 import { SkillsMissingNotice } from "./SkillsMissingNotice";
 import { KnownGapsNotice } from "./KnownGapsNotice";
 import { DraftReadyNotice } from "./DraftReadyNotice";
+import { HibernateRefusedNotice, HibernatedNotice, UnsentNotice } from "./HibernatedNotice";
 import { HostLostNotice } from "./HostLostNotice";
 import { MoveNotice } from "./MoveNotice";
 import { TaskQuietNotice } from "./TaskQuietNotice";
 import { ModeDiffersNotice } from "./ModeDiffersNotice";
+import { SignInNeededNotice } from "./SignInNeededNotice";
 import { PersonaGrantsNotice } from "./PersonaGrantsNotice";
 import { DispatchGrantNotice } from "./DispatchGrantNotice";
 import { SigningRefusalNotice } from "./SigningRefusal";
@@ -474,11 +476,18 @@ export function ChatNotices({
       {/* The known gaps it started with (M75-37; proposed, review round 1, S5). */}
       <KnownGapsNotice plane={plane} session={session} />
       <HostLostNotice plane={plane} session={session} onRestart={onRestart} />
+      {/* A chat the person hibernated (#7630), and why one could not be. */}
+      <HibernatedNotice plane={plane} session={session} onResume={onRestart} />
+      <HibernateRefusedNotice plane={plane} session={session} />
+      {/* What its pane typed while it was hibernated, handed back unsent (SC-4d, #7633). */}
+      <UnsentNotice plane={plane} session={session} />
       {/* Its move to or from a pool's runner (#2048). */}
       <MoveNotice plane={plane} session={session} />
       <TaskQuietNotice plane={plane} session={session} />
       {/* A mode purlis didn't set that its Claude Code reported (R-243): a standing fault. */}
       <ModeDiffersNotice session={session} />
+      {/* A forge sign-in its route found missing or ended (ADR 0128, #7290). */}
+      <SignInNeededNotice plane={plane} session={session} />
       {/* An extension's offer of its view about this chat (#4769): one quiet note. */}
       <ChatOffers session={session} pane={pane} />
       {restartSaid?.trouble !== undefined && (

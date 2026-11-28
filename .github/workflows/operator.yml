@@ -119,10 +119,15 @@ on:
   # breaks the runner image the kind run builds, is reported though nothing here changed.
   schedule:
     - cron: "17 3 * * *"
+  # The merge queue's run, on the paths of the filter above (`workflow-scope`, #7420).
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 concurrency:
-  group: operator-${{ github.event_name == 'schedule' && 'nightly' || github.ref }}
+  # On `main` each commit has a group of its own (as in `ci.yml`): a group's one pending run is
+  # cancelled by the next push, and this run is that commit's only record.
+  group: operator-${{ github.event_name == 'schedule' && 'nightly' || (github.ref == 'refs/heads/main' && github.sha) || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
@@ -133,8 +138,31 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
+  # A merge group carries no `paths`, so its run is scoped by this workflow's own filter
+  # (`workflow-scope`, #7420): the jobs below run in the queue only when the change meets it.
+  scope:
+    name: does the change need this
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The token stays: `change-base` fetches the group's base by its SHA.
+          fetch-depth: 2
+      - id: scope
+        uses: ./.github/actions/workflow-scope
+        with:
+          workflow: operator.yml
+
   checks:
     name: operator (fmt, clippy, test, chart, licences)
+    needs: scope
+    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.scope.outputs.run != 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -165,6 +193,8 @@ jobs:
 
   kind:
     name: operator on a kind cluster
+    needs: scope
+    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.scope.outputs.run != 'false') }}
     runs-on: ubuntu-24.04
     # It also builds and runs the desktop's side of a cluster runner from the root workspace, and
     # Pool setup's cluster path on a second, bare cluster (#4492): about 50 minutes on main before
@@ -197,16 +227,48 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
+      # **The runner image's apt layer, from the Actions cache** (#7781): a slow Ubuntu mirror ran
+      # the image's apt for 22 min and failed main on 2026-11-19. The layer depends only on the
+      # Dockerfile, its pinned base and gh's and glab's pinned packages, so a run where none of
+      # them moved takes it from the cache and runs no apt. It is built here around an empty
+      # binary and plugin, so the cache holds the base and that layer and never this run's
+      # binary; the build below, on the same builder, finds the layer built. Only this test image
+      # is cached: the image `runner-image.yml` publishes still takes the archive of its day. A
+      # failure here is not the job's: the build below runs apt itself.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        id: buildx
+        # Without it the image is built on Docker's own builder, as before (no cache).
+        continue-on-error: true
+        with:
+          use: false
+      - name: An empty context, for the apt layer
+        run: mkdir -p "$RUNNER_TEMP/apt-layer/plugin" && touch "$RUNNER_TEMP/apt-layer/purlis"
+      - name: The runner image's apt layer
+        if: steps.buildx.outputs.name != ''
+        continue-on-error: true
+        timeout-minutes: 15
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          context: ${{ runner.temp }}/apt-layer
+          file: runner-image/Dockerfile
+          provenance: false
+          outputs: type=cacheonly
+          cache-from: type=gha,scope=runner-image-apt-operator-${{ runner.arch }}
+          # Only main saves (#5858); every ref reads.
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,mode=min,scope=runner-image-apt-operator-{0},ignore-error=true', runner.arch) || '' }}
       # The runner image of this commit, from runner-image/Dockerfile, as `runner-image.yml`
       # builds it (the binary and purlis's plugin) but in a debug build: the operator is under
-      # test here, not the binary.
+      # test here, not the binary. Loaded into Docker, where kind.sh finds it.
       - name: The runner image
+        env:
+          BUILDER: ${{ steps.buildx.outputs.name }}
         run: |
           cargo build --locked -p purlis-cli
           mkdir -p "$RUNNER_TEMP/runner"
           cp target/debug/purlis "$RUNNER_TEMP/runner/purlis"
           cp -R app/src-tauri/plugin "$RUNNER_TEMP/runner/plugin"
-          docker build -t purlis-runner:e2e -f runner-image/Dockerfile "$RUNNER_TEMP/runner"
+          docker buildx build ${BUILDER:+--builder "$BUILDER"} --load -t purlis-runner:e2e -f runner-image/Dockerfile "$RUNNER_TEMP/runner"
       - name: The operator's image
         run: |
           cargo build --locked --manifest-path operator/Cargo.toml

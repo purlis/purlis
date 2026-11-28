@@ -9,6 +9,7 @@
 //! machine ([`purlis_core::enforcement::press`]). A chat can never accept it.
 
 use purlis_core::enforcement;
+use tauri::Manager;
 
 use crate::planes::{PlaneId, Planes};
 
@@ -180,6 +181,26 @@ fn orphaned_of(root: &std::path::Path) -> Vec<String> {
     purlis_core::policy::press::orphaned(root)
 }
 
+/// One pair said never to: the asking persona, and the persona it never dispatches to.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct NeverPair {
+    /// The persona that asks.
+    pub asking: String,
+    /// The persona it never dispatches to.
+    pub target: String,
+}
+
+/// **The never-dispatch list's pairs the window offers to keep after a new seal key** (#7714,
+/// H1 of #7734's round 3): what Keep these nevers ([`keep_project_nevers`]) seals, exactly.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct NeversToKeep {
+    /// The pairs the list's file holds now, in its order: none where it holds none, or is gone.
+    pub pairs: Vec<NeverPair>,
+    /// Their digest: what the press names, so a list that changed since it was shown keeps
+    /// nothing.
+    pub digest: String,
+}
+
 /// What the window says about the project's `[policy]` on this machine.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct PolicyState {
@@ -192,6 +213,28 @@ pub struct PolicyState {
     pub not_in_force: Vec<String>,
     /// Whether this machine keeps an acceptance whose seal does not hold, which counts as none.
     pub unsealed: bool,
+    /// Whether the seal's key on this machine is another program's, most likely an earlier
+    /// build's before an update (#7714): nothing holds, and the window offers Make a new key and
+    /// accept ([`accept_project_policy_with_new_key`]) in place of Accept.
+    pub key_foreign: bool,
+    /// Whether the acceptance does not hold because purlis made a new seal key on this machine
+    /// since it was sealed (#7714), never because something edited it: the window says so.
+    pub new_key: bool,
+    /// Whether purlis vouches that this project's never-dispatch list was anchored by a seal key
+    /// it has replaced since (#7714): it reads as unread until the person keeps the pairs shown
+    /// ([`keep_project_nevers`]). Accept never seals them.
+    pub nevers_new_key: bool,
+    /// The pairs Keep these nevers keeps, where `nevers_new_key` and the list's file reads.
+    pub nevers_to_keep: Option<NeversToKeep>,
+    /// Whether that list holds a name purlis cannot show faithfully (#7734's round 4): no pair
+    /// is offered to keep or to seal, and the window says so.
+    pub nevers_unshowable: bool,
+    /// Whether this project's never-dispatch list reads as unread because a list of a replaced
+    /// seal key that purlis cannot vouch for names it, and no keychain item can be named to
+    /// delete (#7852): the window offers Seal these nevers ([`seal_unvouched_project_nevers`]).
+    pub nevers_unvouched: bool,
+    /// The pairs Seal these nevers seals, where `nevers_unvouched` and the list's file reads.
+    pub nevers_to_seal: Option<NeversToKeep>,
     /// The digest of the committed text this was read from: what Accept names, so a press on a
     /// file that changed since it was shown accepts nothing.
     pub digest: String,
@@ -226,11 +269,43 @@ pub struct PolicyOverride {
     pub runs: String,
 }
 
+/// What the waiting row for the merge opt-in is named: the route changes, not the hook's mode.
+const MERGE_ROUTE_ROW: &str = "merges through the forge route";
+
+/// What the waiting row for lineage is named: a parent taking up its ended child's branch through
+/// the forge route (`[policy] lineage`).
+const LINEAGE_ROW: &str = "lineage through the forge route";
+
+/// What a waiting row for a protected branch the project dropped is named, before the branch.
+const PROTECTED_ROW: &str = "protected branch";
+
 /// The project's `[policy]` as the window says it: one [`enforcement::standing`], so the template,
 /// the families set apart, what waits and the digest Accept names are all of one read of the
 /// file. Only reads: the core alone resolves the policy, and nothing here keeps anything.
 fn state_of(root: &std::path::Path) -> PolicyState {
-    let standing = enforcement::standing(root);
+    state_of_standing(enforcement::standing(root), Some(root))
+}
+
+/// The pairs a nevers press shows, as the window is told them.
+fn nevers_shown(kept: purlis_core::dispatchnever::ToKeep) -> NeversToKeep {
+    NeversToKeep {
+        pairs: kept
+            .pairs
+            .into_iter()
+            .map(|(asking, target)| NeverPair { asking, target })
+            .collect(),
+        digest: kept.digest,
+    }
+}
+
+/// [`state_of`], of a read already made: what the prerequisite list hands on of the same read
+/// it found the prerequisite in (`crate::prerequisites`). The loosening press and the orphaned
+/// rules are read from the project at `root`; with none (the prerequisite modal's read) there is
+/// no press, so its Accept accepts the settings alone and the press still waits in the Notice.
+pub(crate) fn state_of_standing(
+    standing: enforcement::Standing,
+    root: Option<&std::path::Path>,
+) -> PolicyState {
     let overrides = enforcement::Family::ALL
         .into_iter()
         .filter_map(|family| {
@@ -242,17 +317,28 @@ fn state_of(root: &std::path::Path) -> PolicyState {
             })
         })
         .collect();
-    let (press, press_digest) = press_of(root).unzip();
+    let (press, press_digest) = root.and_then(press_of).unzip();
     PolicyState {
         press,
-        orphaned: orphaned_of(root),
+        orphaned: root.map(orphaned_of).unwrap_or_default(),
         waiting: standing
             .waiting
             .into_iter()
-            .map(|(family, accepted, committed)| PolicyWaiting {
-                family: family.key().to_owned(),
-                accepted: accepted.word().to_owned(),
-                committed: committed.word().to_owned(),
+            .map(|(family, accepted, committed)| {
+                // The merge opt-in's row has equal modes, because the hook already runs the
+                // mode (`watch` is `log`): what changes is the forge route, held until now.
+                if family == enforcement::Family::GuardsMerge && accepted == committed {
+                    return PolicyWaiting {
+                        family: MERGE_ROUTE_ROW.to_owned(),
+                        accepted: "held".to_owned(),
+                        committed: committed.word().to_owned(),
+                    };
+                }
+                PolicyWaiting {
+                    family: family.key().to_owned(),
+                    accepted: accepted.word().to_owned(),
+                    committed: committed.word().to_owned(),
+                }
             })
             // The sandbox waits by its level (the follow-up's item 1): `off`, `floor` or `full`.
             .chain(standing.level.map(|(accepted, committed)| PolicyWaiting {
@@ -267,6 +353,23 @@ fn state_of(root: &std::path::Path) -> PolicyState {
                 accepted: "denied".to_owned(),
                 committed: "lifted".to_owned(),
             }))
+            // Lineage the person accepted a denial of, that the project's file now allows, and a
+            // protected branch it no longer names, wait for the same press.
+            .chain(standing.lineage_waiting.then(|| PolicyWaiting {
+                family: LINEAGE_ROW.to_owned(),
+                accepted: "denied".to_owned(),
+                committed: "allowed".to_owned(),
+            }))
+            .chain(
+                standing
+                    .protection_lifted
+                    .into_iter()
+                    .map(|name| PolicyWaiting {
+                        family: format!("{PROTECTED_ROW} {name}"),
+                        accepted: "protected".to_owned(),
+                        committed: "lifted".to_owned(),
+                    }),
+            )
             .collect(),
         refused: standing.refused,
         not_in_force: standing
@@ -275,6 +378,13 @@ fn state_of(root: &std::path::Path) -> PolicyState {
             .map(|family| family.key().to_owned())
             .collect(),
         unsealed: standing.unsealed,
+        key_foreign: standing.key_foreign,
+        new_key: standing.new_key,
+        nevers_new_key: standing.nevers_new_key,
+        nevers_to_keep: standing.nevers_to_keep.map(nevers_shown),
+        nevers_unshowable: standing.nevers_unshowable,
+        nevers_unvouched: standing.nevers_unvouched,
+        nevers_to_seal: standing.nevers_to_seal.map(nevers_shown),
         // What Accept names is both reads: the old press's digest, and the new press's.
         digest: format!("{}+{}", standing.digest, press_digest.unwrap_or_default()),
         template: standing.said.template.word().to_owned(),
@@ -437,53 +547,243 @@ fn the_persons_press() -> purlis_core::secrets::answers::Press {
 /// **Your press: accept the project's `[policy]` as its committed file said it when it was
 /// shown** (`shown`, the state's digest), looser where it is looser, at once. Sealed on this
 /// machine by the app; refused where it cannot be sealed, or where the file changed since it was
-/// shown. The window's alone.
+/// shown. The window's alone. Made through the project's prerequisite list, which is evaluated
+/// again after it and tells every window (ADR 0130 §2).
 #[tauri::command]
 #[specta::specta]
 pub async fn accept_project_policy(
+    app: tauri::AppHandle,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     shown: String,
 ) -> Result<PolicyState, String> {
     let held = planes.held(&plane)?;
-    let root = held.root().to_path_buf();
+    let (root, kept) = (held.root().to_path_buf(), held.prerequisites());
     let state = crate::off_the_window(READING_POLICY, move || {
-        let kept = |why: std::io::Error| {
-            format!("purlis could not keep your acceptance on this machine: {why}")
-        };
-        // The digest is both reads (`state_of`): the settings' and the press's.
-        let (settings, shown_press) = shown.split_once('+').unwrap_or((&shown, ""));
-        // Both are checked before either is kept, so a press on a project that changed since it
-        // was shown accepts neither.
-        if enforcement::digest_of(&root) != settings {
-            return Err(kept(std::io::Error::other(
-                "the project's policy changed since it was shown, so nothing was accepted; look \
-                 at it again",
-            )));
-        }
-        let press_kept = !shown_press.is_empty();
-        if press_kept {
-            purlis_core::policy::press::accept(&root, &the_persons_press(), shown_press)
-                .map_err(kept)?;
-        }
-        // The second half can fail after the first was kept: said as it is, never as nothing kept.
-        enforcement::press(&root, settings).map_err(|why| {
-            if press_kept {
-                format!(
-                    "purlis kept your acceptance of the project's rules and limits, but could not \
-                     keep the rest of it on this machine: {why}. Accept again to finish."
-                )
-            } else {
-                kept(why)
-            }
-        })?;
-        Ok(state_of(&root))
+        pressed(&root, &kept, &shown, || {
+            every_other_list(&app.state::<Planes>(), &plane)
+        })
     })
     .await?;
     // A press moves what the chats' sandboxes were compiled under (M75-23): the window asks
     // again which are out of date.
     held.rows_changed();
     Ok(state)
+}
+
+/// [`accept_project_policy`] on the project at `root`, whose list `kept` holds, off the window's
+/// thread; then the list of each project `others` lists is evaluated again ([`evaluate_each`]).
+pub(crate) fn pressed(
+    root: &std::path::Path,
+    kept: &purlis_core::prerequisites::Kept,
+    shown: &str,
+    others: impl FnOnce() -> Others,
+) -> Result<PolicyState, String> {
+    let pressed = both_kept(root, shown, false, |settings| kept.accept(root, settings));
+    evaluate_each(others());
+    pressed?;
+    Ok(state_of(root))
+}
+
+/// **Both halves of an Accept** (M75-15): `shown` is both reads (`state_of`), the settings'
+/// digest and the loosening press's, joined by `+`. Both are checked before either is kept, so a
+/// press on a project that changed since it was shown accepts neither; then the press is accepted
+/// and the settings kept by `settings`, the prerequisite list's own press. Where that press makes
+/// a new seal key (`key_first`), it goes first, so the loosening press is kept under the new key.
+/// A digest with no `+` (the prerequisite modal's) is the settings' alone.
+fn both_kept(
+    root: &std::path::Path,
+    shown: &str,
+    key_first: bool,
+    settings: impl FnOnce(&str) -> std::io::Result<purlis_core::prerequisites::List>,
+) -> Result<(), String> {
+    let kept = |why: std::io::Error| {
+        format!("purlis could not keep your acceptance on this machine: {why}")
+    };
+    let (said, shown_press) = shown.split_once('+').unwrap_or((shown, ""));
+    if enforcement::digest_of(root) != said {
+        return Err(kept(std::io::Error::other(
+            "the project's policy changed since it was shown, so nothing was accepted; look at \
+             it again",
+        )));
+    }
+    let accept_press =
+        || purlis_core::policy::press::accept(root, &the_persons_press(), shown_press);
+    if key_first {
+        settings(said).map_err(kept)?;
+        if !shown_press.is_empty() {
+            accept_press().map_err(|why| {
+                format!(
+                    "purlis made a new key and kept your acceptance of the project's settings, \
+                     but could not keep its rules and limits on this machine: {why}. Accept \
+                     again to finish."
+                )
+            })?;
+        }
+        return Ok(());
+    }
+    let press_kept = !shown_press.is_empty();
+    if press_kept {
+        accept_press().map_err(kept)?;
+    }
+    // The second half can fail after the first was kept: said as it is, never as nothing kept.
+    settings(said).map(|_| ()).map_err(|why| {
+        if press_kept {
+            format!(
+                "purlis kept your acceptance of the project's rules and limits, but could not \
+                 keep the rest of it on this machine: {why}. Accept again to finish."
+            )
+        } else {
+            kept(why)
+        }
+    })
+}
+
+/// The list of each project of `others` evaluated again: after any Accept, which may make the
+/// seal's key, read it again where it was another program's (#7073), or replace it (#7714),
+/// whatever the press came to. `others` is listed once the press, and any Keychain prompt it
+/// waited on, is done, so a project opened meanwhile is among them.
+fn evaluate_each(others: Others) {
+    for (other, list) in others {
+        list.evaluate(&other);
+    }
+}
+
+/// **Your press where the seal's key is another program's: make a new key and accept the
+/// project's `[policy]` as it was shown** (#7714), on the project `plane` names, never the one in
+/// front when it lands. The old `purlis-seal` items are replaced, which macOS may ask you to
+/// allow; the digest is checked again once its prompt returns; then a new key seals this
+/// project's acceptance. Every other project accepted on this machine then needs accepting
+/// again, and each one's list is evaluated again. The window's alone. The window draws it in the
+/// prerequisite modal (#7719).
+#[tauri::command]
+#[specta::specta]
+pub async fn accept_project_policy_with_new_key(
+    app: tauri::AppHandle,
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    shown: String,
+) -> Result<PolicyState, String> {
+    let held = planes.held(&plane)?;
+    let (root, kept) = (held.root().to_path_buf(), held.prerequisites());
+    let state = crate::off_the_window(READING_POLICY, move || {
+        new_key_pressed(&root, &kept, &shown, || {
+            every_other_list(&app.state::<Planes>(), &plane)
+        })
+    })
+    .await?;
+    // A press moves what the chats' sandboxes were compiled under (M75-23): the window asks
+    // again which are out of date.
+    held.rows_changed();
+    Ok(state)
+}
+
+/// Each held project but one, by its root, with the list the app holds for it.
+pub(crate) type Others = Vec<(
+    std::path::PathBuf,
+    std::sync::Arc<purlis_core::prerequisites::Kept>,
+)>;
+
+/// Each held project but `plane`, by its root, with the list the app holds for it.
+pub(crate) fn every_other_list(planes: &Planes, plane: &PlaneId) -> Others {
+    planes
+        .open_now()
+        .into_iter()
+        .filter(|other| other != plane)
+        .filter_map(|other| planes.held(&other).ok())
+        .map(|held| (held.root().to_path_buf(), held.prerequisites()))
+        .collect()
+}
+
+/// [`accept_project_policy_with_new_key`] on the project at `root`, whose list `kept` holds, off
+/// the window's thread; then the list of each project `others` lists is evaluated again, since
+/// a new seal key breaks every acceptance the old one sealed ([`evaluate_each`]).
+fn new_key_pressed(
+    root: &std::path::Path,
+    kept: &purlis_core::prerequisites::Kept,
+    shown: &str,
+    others: impl FnOnce() -> Others,
+) -> Result<PolicyState, String> {
+    let pressed = both_kept(root, shown, true, |settings| {
+        kept.accept_with_new_key(root, settings)
+    });
+    evaluate_each(others());
+    pressed?;
+    Ok(state_of(root))
+}
+
+/// **Your press: keep the never-dispatch pairs the window showed, sealed with the new seal key**
+/// (#7714, H1 of #7734's round 3), on the project `plane` names. Its own press, never a part of
+/// Accept: `shown` is the digest of the pairs shown ([`NeversToKeep`]), so a list that changed
+/// since keeps nothing. The window's alone.
+#[tauri::command]
+#[specta::specta]
+pub async fn keep_project_nevers(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    shown: String,
+) -> Result<PolicyState, String> {
+    let root = planes.held(&plane)?.root().to_path_buf();
+    crate::off_the_window(READING_POLICY, move || nevers_kept(&root, &shown)).await
+}
+
+/// [`keep_project_nevers`] on the project at `root`, off the window's thread.
+fn nevers_kept(root: &std::path::Path, shown: &str) -> Result<PolicyState, String> {
+    purlis_core::dispatchnever::keep_shown_after_a_new_key(root, shown)
+        .map_err(|why| format!("purlis could not keep your never-dispatch list: {why}"))?;
+    Ok(state_of(root))
+}
+
+/// **Your press: seal the never-dispatch pairs the window showed, where purlis cannot vouch for
+/// the list that keeps them unread, and clear this project's dispatch grants** (#7852, the
+/// person's ruling of 2026-11-27), on the project `plane` names. `shown` is the digest of the
+/// pairs shown, so a list that changed since seals nothing. Every grant on this machine goes, the
+/// grants made for one chat included, so every dispatch across personas asks again until you
+/// grant it. The window's alone: it says purlis cannot vouch the list is whole.
+#[tauri::command]
+#[specta::specta]
+pub async fn seal_unvouched_project_nevers(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    shown: String,
+) -> Result<PolicyState, String> {
+    let held = planes.held(&plane)?;
+    crate::off_the_window(READING_POLICY, move || {
+        nevers_sealed(held.root(), &shown, held.dispatch_grants())
+    })
+    .await
+}
+
+/// [`seal_unvouched_project_nevers`] on the project at `root`, whose grants made for one chat
+/// `store` holds, off the window's thread. Those go once the core's checks pass, with its
+/// file's grants and **before the seal** (#7952's round 2): no moment has the nevers read while
+/// a grant made for one chat still counts.
+fn nevers_sealed(
+    root: &std::path::Path,
+    shown: &str,
+    store: &crate::dispatchgrants::Store,
+) -> Result<PolicyState, String> {
+    nevers_sealed_by(
+        root,
+        shown,
+        store,
+        purlis_core::dispatchnever::seal_shown_unvouched,
+    )
+}
+
+/// The core's sealing press, with what it clears beside its file's grants.
+type Sealer = fn(&std::path::Path, &str, &dyn Fn()) -> std::io::Result<()>;
+
+/// [`nevers_sealed`], by `seal`: the core's press, or a test's.
+fn nevers_sealed_by(
+    root: &std::path::Path,
+    shown: &str,
+    store: &crate::dispatchgrants::Store,
+    seal: Sealer,
+) -> Result<PolicyState, String> {
+    seal(root, shown, &|| store.clear_grants())
+        .map_err(|why| format!("purlis could not seal your never-dispatch list: {why}"))?;
+    Ok(state_of(root))
 }
 
 #[cfg(test)]
@@ -520,6 +820,145 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn the_new_key_press_is_the_windows_alone_as_accept_is() {
+        // #7714: making a new seal key replaces what every plane's seal rests on, so no chat
+        // reaches it through a link, as no chat reaches Accept.
+        for press in [
+            "accept_project_policy",
+            "accept_project_policy_with_new_key",
+            "keep_project_nevers",
+            "seal_unvouched_project_nevers",
+        ] {
+            assert!(purlis_session_protocol::ui::window_only(press), "{press}");
+            assert!(
+                !purlis_session_protocol::ui::served_on_a_link(press),
+                "{press}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_new_key_press_reads_the_project_it_names_and_no_other() {
+        // #7714, ruling 6: the press is bound to its own project. What another project shows is
+        // never accepted on this one.
+        let (one, other) = (
+            plane("[policy]\ntemplate = \"open\"\n"),
+            plane("[policy]\ntemplate = \"team\"\n"),
+        );
+        let planes = Planes::telling(std::sync::Arc::new(|_| {}), crate::Shipped::default(), None);
+        let (first, second) = (planes.open(one.path()), planes.open(other.path()));
+        let held = planes.held(&first).expect("held");
+        let (root, kept) = (held.root().to_path_buf(), held.prerequisites());
+        let others = || every_other_list(&planes, &first);
+        let shown_there = state_of(planes.held(&second).expect("held").root()).digest;
+        let why =
+            new_key_pressed(&root, &kept, &shown_there, others).expect_err("nothing accepted");
+        assert!(why.contains("changed since it was shown"), "{why}");
+        // What this project shows passes, and is then refused only because a test is not the
+        // app, which alone seals.
+        let why = new_key_pressed(&root, &kept, &state_of(&root).digest, others)
+            .expect_err("not the app");
+        assert!(!why.contains("changed since it was shown"), "{why}");
+    }
+
+    /// Each list told of `planes`' projects since the last take.
+    type Heard = std::sync::Arc<std::sync::Mutex<Vec<crate::prerequisites::Prerequisites>>>;
+
+    /// **`press` on the first of three held projects evaluates the other two again** (#7885's
+    /// review, F3 and F4): their folders are not watched, so a change to them is heard by
+    /// nothing but the press.
+    fn every_other_project_is_evaluated_again_after(
+        press: impl FnOnce(
+            &std::path::Path,
+            &purlis_core::prerequisites::Kept,
+            &str,
+            &dyn Fn() -> Others,
+        ),
+    ) {
+        const WATCH: &str = "[policy]\ntemplate = \"watch\"\n";
+        let dirs = [
+            plane("[policy]\ntemplate = \"open\"\n"),
+            plane(WATCH),
+            plane(WATCH),
+        ];
+        let refused: Vec<_> = dirs
+            .iter()
+            .map(|dir| std::fs::canonicalize(dir.path()).expect("real"))
+            .collect();
+        for dir in &refused[1..] {
+            crate::watchset::refuse::refuse(dir);
+        }
+        let heard = Heard::default();
+        let planes = Planes::telling(std::sync::Arc::new(|_| {}), crate::Shipped::default(), None)
+            .telling_prerequisites({
+                let heard = std::sync::Arc::clone(&heard);
+                std::sync::Arc::new(move |told| heard.lock().expect("heard").push(told))
+            });
+        let ids: Vec<PlaneId> = dirs.iter().map(|dir| planes.open(dir.path())).collect();
+        let by = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while heard.lock().expect("heard").len() < ids.len() {
+            assert!(std::time::Instant::now() < by, "never: each open's list");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        heard.lock().expect("heard").clear();
+        for dir in &dirs[1..] {
+            std::fs::write(
+                dir.path().join("charter.toml"),
+                "[policy]\ntemplate = \"open\"\n",
+            )
+            .expect("loosened");
+        }
+        let held = planes.held(&ids[0]).expect("held");
+        let (root, kept) = (held.root().to_path_buf(), held.prerequisites());
+        press(&root, &kept, &state_of(&root).digest, &|| {
+            every_other_list(&planes, &ids[0])
+        });
+        let told: Vec<PlaneId> = std::mem::take(&mut *heard.lock().expect("heard"))
+            .into_iter()
+            .filter(|told| !told.list.is_empty())
+            .map(|told| told.plane)
+            .collect();
+        for dir in &refused[1..] {
+            crate::watchset::refuse::allow(dir);
+        }
+        for other in &ids[1..] {
+            assert!(
+                told.contains(other),
+                "{other:?} not evaluated again: {told:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_new_key_press_evaluates_every_other_held_project_again() {
+        // #7714: a new key breaks every acceptance the old one sealed, whatever the press came
+        // to (a test is not the app, so here it comes to a refusal).
+        every_other_project_is_evaluated_again_after(|root, kept, shown, others| {
+            let _ = new_key_pressed(root, kept, shown, others);
+        });
+    }
+
+    #[test]
+    fn an_accept_evaluates_every_other_held_project_again() {
+        // An Accept may make the seal's key, or read it again where it was another program's
+        // (#7073): every other project's list may move with it.
+        every_other_project_is_evaluated_again_after(|root, kept, shown, others| {
+            let _ = pressed(root, kept, shown, others);
+        });
+    }
+
+    #[test]
+    fn keeping_the_nevers_where_no_new_key_listed_them_keeps_nothing() {
+        // H2 of #7734's round 3: the press seals only a list purlis vouches a new key left
+        // unread, so a project no new key listed shows nothing to keep and keeps nothing.
+        let dir = plane("[policy]\ntemplate = \"open\"\n");
+        assert_eq!(state_of(dir.path()).nevers_to_keep, None);
+        let none = purlis_core::dispatchnever::digest_of_pairs(&[]);
+        let why = nevers_kept(dir.path(), &none).expect_err("nothing kept");
+        assert!(why.contains("kept nothing"), "{why}");
     }
 
     #[test]
@@ -671,6 +1110,51 @@ mod tests {
         });
         let sessions: Vec<Option<u32>> = log.lines.iter().map(|line| line.session).collect();
         assert_eq!(sessions, [Some(12), None]);
+    }
+
+    #[test]
+    fn seal_these_nevers_clears_the_grants_made_for_one_chat_before_the_seal() {
+        // #7952's round 2, L1: the core hands the press the grants the app holds in memory to
+        // clear once its checks pass, before it seals, so no moment has the nevers read while a
+        // grant made for one chat still counts.
+        fn sealer(_: &std::path::Path, _: &str, clear_also: &dyn Fn()) -> std::io::Result<()> {
+            clear_also();
+            Ok(())
+        }
+        let dir = plane("");
+        let store = crate::dispatchgrants::Store::default();
+        store.a_grant_for_one_chat_for_this_test("chat-1", "steward", "ops");
+        nevers_sealed_by(dir.path(), "shown", &store, sealer).expect("sealed");
+        assert!(!store.holds_a_grant_for_this_test());
+    }
+
+    #[test]
+    fn a_seal_refused_before_the_clear_keeps_the_grants_made_for_one_chat() {
+        // #7952's round 2: a press the core refuses before it clears leaves the store as it was,
+        // and the person is told what was refused.
+        fn sealer(_: &std::path::Path, _: &str, _: &dyn Fn()) -> std::io::Result<()> {
+            Err(std::io::Error::other("the list changed since it was shown"))
+        }
+        let dir = plane("");
+        let store = crate::dispatchgrants::Store::default();
+        store.a_grant_for_one_chat_for_this_test("chat-1", "steward", "ops");
+        let why = nevers_sealed_by(dir.path(), "shown", &store, sealer).expect_err("refused");
+        assert!(why.contains("changed since it was shown"), "{why}");
+        assert!(store.holds_a_grant_for_this_test());
+    }
+
+    #[test]
+    fn the_seal_press_hands_the_core_the_store_to_clear() {
+        // #7952's round 2, L3: `nevers_sealed` is the core's press with the store's clear, never
+        // a press that seals and forgets the grants held in memory. Outside the app the core
+        // refuses before any clear, so the store keeps its grant: this pins the wiring, the
+        // core's own tests pin the order.
+        let dir = plane("");
+        let store = crate::dispatchgrants::Store::default();
+        store.a_grant_for_one_chat_for_this_test("chat-1", "steward", "ops");
+        let why = nevers_sealed(dir.path(), "shown", &store).expect_err("not the app");
+        assert!(why.contains("only purlis's window can seal"), "{why}");
+        assert!(store.holds_a_grant_for_this_test());
     }
 
     #[test]

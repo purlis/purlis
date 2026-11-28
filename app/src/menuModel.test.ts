@@ -29,6 +29,7 @@ import {
   type EntryDrawn,
   type MenuDrawn,
 } from "./menuModel";
+import { menuRowKey } from "./keys/registry";
 import { memoryKey } from "./memories";
 import { SAID, SUBMENU, WARNS } from "./menuWords";
 import { terminalGroup, terminalRows } from "./terminalRows";
@@ -539,13 +540,32 @@ describe("a chat's list (#4753)", () => {
       rows.filter((row) => row.keys !== undefined).map((row) => [row.said, row.keys]),
     );
 
-    // Move…'s key picks the chat up from its row or its pane (#4764).
+    // Move…'s key picks the chat up from its row or its pane (#4764). Its Links in this pane…
+    // says none: its tab is behind, where ⇧⌘L reaches no terminal (#6488).
     expect(keys).toEqual({
       "Rename chat…": "F2",
       "Move…": expect.stringMatching(/^(⌘⇧M|Ctrl\+Shift\+M)$/),
-      // The list of its pane's links, the registry's `pane.links` (#6332).
-      "Links in this pane…": expect.stringMatching(/^(⇧⌘L|Ctrl\+Shift\+L)$/),
     });
+  });
+
+  it("draws ⇧⌘L only on the focused pane's Links row: the key opens the focused terminal's list (#6488)", () => {
+    // Chat 12 split beside chat 9 in the tab in front, and focused; chat 7's tab is behind.
+    const split = world({ tabs: splitFocusedPane(world().tabs, "row", 12) }).offers;
+    const linksKey = (session: number) => {
+      const row = rowsOf(menuOf({ on: "chat", session }, split)).find(
+        (one) => one.said === "Links in this pane…",
+      );
+      if (row === undefined) throw new Error(`no Links row on chat ${session}'s list`);
+      return row.keys;
+    };
+
+    // The list's own key, the registry's `pane.links` (#6332).
+    expect(linksKey(12)).toMatch(/^(⇧⌘L|Ctrl\+Shift\+L)$/);
+    expect(linksKey(9)).toBeUndefined();
+    expect(linksKey(7)).toBeUndefined();
+    // The registry draws it on no chat's row: only the catalogue knows which pane has focus.
+    expect(menuRowKey("chat.links:12", true)).toBeUndefined();
+    expect(menuRowKey("chat.links:12", false)).toBeUndefined();
   });
 
   it("says Restart waits for the turn while its chat is mid-turn, and names no chat doing it", () => {
@@ -555,6 +575,38 @@ describe("a chat's list (#4753)", () => {
 
     expect(restart?.midTurn).toBe("Restart when this turn ends");
     expect(restart?.danger).toBe(false);
+  });
+
+  it("draws Hibernate as the first way to stop a chat, under Stop, in no danger colour (#7877)", () => {
+    const menu = menuOf({ on: "chat", session: 7 }, world({ hibernatable: () => true }).offers);
+    const top = menu.groups.flatMap((group) => group.entries);
+    const stop = top.find((entry) => entry.kind === "sub" && entry.key === "stop");
+    if (stop?.kind !== "sub") throw new Error("no Stop ▸");
+
+    expect(rowsOf(stop).map((row) => row.said)).toEqual([
+      SAID.hibernate,
+      "Stop",
+      "Stop and everything below it",
+      "Stop all tasks",
+    ]);
+    expect(rowsOf(stop)[0].danger).toBe(false);
+    expect(rowsOf(stop)[0].warns).toBeUndefined();
+    // It takes no row of its own: the list is no longer for it.
+    expect(top.length).toBe(
+      menuOf({ on: "chat", session: 7 }, offers).groups.flatMap((g) => g.entries).length,
+    );
+  });
+
+  it("keeps Hibernate a row after Restart on a task, which has no Stop ▸ to hold it (#7877)", () => {
+    const menu = menuOf({ on: "chat", session: 11 }, world({ hibernatable: () => true }).offers);
+    const top = menu.groups.flatMap((group) => group.entries);
+
+    expect(top.some((entry) => entry.kind === "sub" && entry.key === "stop")).toBe(false);
+    const run = menu.groups.find((group) =>
+      group.entries.some((entry) => entry.kind === "row" && entry.said === SAID.restart),
+    );
+    const said = run?.entries.map((entry) => (entry.kind === "row" ? entry.said : entry.key));
+    expect(said?.indexOf(SAID.hibernate)).toBeGreaterThan(said?.indexOf(SAID.restart) ?? -1);
   });
 
   it("greys Start fresh with its reason until the instructions change, then colours it", () => {

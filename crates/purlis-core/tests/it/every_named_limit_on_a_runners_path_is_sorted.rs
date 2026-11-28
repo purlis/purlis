@@ -217,6 +217,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     ),
     (
         "crates/host/src/relay.rs",
+        "LATE_START_TRIES",
+        Internal,
+        "how purlis waits or looks",
+    ),
+    (
+        "crates/host/src/relay.rs",
         "PARKED_FOR",
         Internal,
         "how purlis waits or looks",
@@ -316,6 +322,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "CARRIED_WITHIN",
         Candidate,
         "depends on the setup: for the person",
+    ),
+    (
+        "crates/purlis-core/src/dockerpool.rs",
+        "PIN_SAID_FOR",
+        Security,
+        "how long the pin check's docker info stands for the daemon in the container check (#7862)",
     ),
     (
         "crates/purlis-core/src/dockerpool.rs",

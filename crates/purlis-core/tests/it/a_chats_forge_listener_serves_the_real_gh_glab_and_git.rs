@@ -109,9 +109,26 @@ impl Forge {
                 Reply::new(404, "application/json", br#"{"message":"Not Found"}"#.to_vec())
             }
             ("POST", "api.github.com/graphql") => self.json(&graphql_answer(&body)),
+            ("PUT", "api.github.com/repos/acme/app/pulls/1/merge") => {
+                self.json(r#"{"merged":true,"sha":"abc","message":"Pull Request successfully merged"}"#)
+            }
+            ("PUT", "gitlab.com/api/v4/projects/group%2Fproj/merge_requests/1/merge") => {
+                self.json(r#"{"iid":1,"state":"merged"}"#)
+            }
             ("GET", "gitlab.com/api/v4/user") => self.json(r#"{"id":1,"username":"tanuki"}"#),
             ("GET", p) if p.starts_with("gitlab.com/api/v4/projects/group%2Fproj/merge_requests") => {
                 self.json("[]")
+            }
+            // What `glab ci` reads and retries.
+            ("GET", "gitlab.com/api/v4/projects/group%2Fproj/pipelines") => self.json(
+                r#"[{"id":9,"iid":3,"project_id":42,"status":"failed","ref":"main","sha":"abc","web_url":"https://gitlab.com/group/proj/-/pipelines/9"}]"#,
+            ),
+            ("GET", "gitlab.com/api/v4/projects/group%2Fproj/jobs/5") => self.json(JOB),
+            ("GET", "gitlab.com/api/v4/projects/group%2Fproj/jobs/5/trace") => {
+                Reply::new(200, "text/plain", b"Running with the runner\nJOBLOGLINE\n".to_vec())
+            }
+            ("POST", "gitlab.com/api/v4/projects/group%2Fproj/pipelines/9/retry") => {
+                self.json(r#"{"id":9,"project_id":42,"status":"pending","ref":"main"}"#)
             }
             ("GET", "gitlab.com/api/v4/projects/group%2Fproj") => self.json(
                 r#"{"id":42,"name":"proj","path_with_namespace":"group/proj","default_branch":"main"}"#,
@@ -138,6 +155,9 @@ impl Forge {
         }
     }
 }
+
+/// A finished job, as GitLab answers one.
+const JOB: &str = r#"{"id":5,"name":"build","stage":"test","status":"success","ref":"main","web_url":"https://gitlab.com/group/proj/-/jobs/5","pipeline":{"id":9,"project_id":42,"status":"success","ref":"main"}}"#;
 
 struct Reply {
     status: u16,
@@ -355,6 +375,11 @@ fn app_relay(door: std::net::SocketAddr, world: &World, pin: Arc<dyn Pin>) -> Do
 
 /// [`setup`], its listeners checking every push with `gate`.
 fn setup_with(gate: Option<Arc<dyn PushGate>>) -> Setup {
+    setup_in(gate, World::new())
+}
+
+/// [`setup_with`], on `world`.
+fn setup_in(gate: Option<Arc<dyn PushGate>>, world: World) -> Setup {
     let dir = tempfile::Builder::new()
         .prefix("fp")
         .tempdir_in("/tmp")
@@ -364,7 +389,7 @@ fn setup_with(gate: Option<Arc<dyn PushGate>>) -> Setup {
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     }
     let forge = make_forge(dir.path());
-    let mut world = World::new();
+    let mut world = world;
     world.wiring.upstream = forge.clone();
     let seen = Arc::new(Seen::default());
     world.wiring.observe = Some(seen.clone());
@@ -712,6 +737,42 @@ fn glab_reaches_the_forge_through_connect_and_the_chats_own_authority() {
 }
 
 #[test]
+fn glab_lists_pipelines_reads_a_job_log_and_retries_a_pipeline_through_the_route() {
+    purlis_core::unsteered!();
+    // `tool` fails a run that sets `PURLIS_PROXY_REAL_CLIENTS` (CI does) when `glab` is missing.
+    if !tool("glab") {
+        return;
+    }
+    let s = setup();
+    let (ok, text) = s.glab(&["ci", "list", "-R", "group/proj"]);
+    assert!(ok, "glab ci list: {text}");
+    let (ok, text) = s.glab(&["ci", "trace", "5", "-R", "group/proj"]);
+    assert!(ok && text.contains("JOBLOGLINE"), "glab ci trace: {text}");
+    let (ok, text) = s.glab(&[
+        "api",
+        "-X",
+        "POST",
+        "projects/group%2Fproj/pipelines/9/retry",
+    ]);
+    assert!(ok, "glab api pipeline retry: {text}");
+    assert!(
+        s.forge_was_sent("pipelines/9/retry"),
+        "the retry did not reach the forge"
+    );
+    // Nothing a tool sent was refused, and the forge saw the real token only.
+    s.assert_clean();
+    assert!(s.forge_saw_the_real_token());
+    // A job's retry can start a manual job at once, so it is not carried: `glab ci retry` fails
+    // and the forge never hears of it.
+    let (ok, text) = s.glab(&["ci", "retry", "5", "-R", "group/proj"]);
+    assert!(!ok, "glab ci retry of a job succeeded: {text}");
+    assert!(
+        !s.forge_was_sent("jobs/5/retry"),
+        "a job retry reached the forge"
+    );
+}
+
+#[test]
 fn gh_and_glab_are_refused_another_repo_a_merge_and_the_token() {
     purlis_core::unsteered!();
     let have_gh = tool("gh");
@@ -779,6 +840,26 @@ fn gh_and_glab_are_refused_another_repo_a_merge_and_the_token() {
                 ],
                 "/merge",
             ),
+            (
+                "another project's job log, by its numeric id",
+                vec!["api", "projects/43/jobs/5/trace"],
+                "projects/43",
+            ),
+            (
+                "a manual job's play",
+                vec!["api", "-X", "POST", "projects/group%2Fproj/jobs/5/play"],
+                "/play",
+            ),
+            (
+                "a protected branch's removal",
+                vec![
+                    "api",
+                    "-X",
+                    "DELETE",
+                    "projects/group%2Fproj/protected_branches/main",
+                ],
+                "protected_branches",
+            ),
         ] {
             let before = s.refusals();
             let (ok, text) = s.glab(&args);
@@ -791,6 +872,61 @@ fn gh_and_glab_are_refused_another_repo_a_merge_and_the_token() {
             assert!(!text.contains(REAL), "{text}");
         }
     }
+}
+
+/// `guards.merge` = `log`: the same merges the test above sees refused go through, each recorded
+/// once for the chat and the repo, and what stays refused is still refused.
+#[test]
+fn gh_and_glab_merge_where_guards_merge_is_log_and_are_still_refused_another_repo_and_the_token() {
+    purlis_core::unsteered!();
+    let have_gh = tool("gh");
+    let have_glab = tool("glab");
+    if !have_gh && !have_glab {
+        return;
+    }
+    let lines: Arc<Mutex<Vec<String>>> = Arc::default();
+    let kept = lines.clone();
+    let stance = purlis_core::forge::mergestance::PolicyMergeStance::reading(
+        || purlis_core::enforcement::Mode::Log,
+        move |_, said| kept.lock().unwrap().push(said.to_owned()),
+    );
+    let s = setup_in(None, World::with_merge_stance(Arc::new(stance)));
+    if have_gh {
+        let (ok, text) = s.gh(&["api", "-X", "PUT", "repos/acme/app/pulls/1/merge"]);
+        assert!(ok, "gh, a merge under log: {text}");
+        assert!(s.forge_was_sent("pulls/1/merge"), "the merge was not sent");
+        // Another repo, and the token, stay out of reach.
+        let before = s.refusals();
+        let (ok, text) = s.gh(&["api", "-X", "PUT", "repos/acme/other/pulls/1/merge"]);
+        assert!(!ok && s.refusals() > before, "another repo's merge: {text}");
+        assert!(!s.forge_was_sent("acme/other"));
+        let (_, text) = s.gh(&["auth", "token"]);
+        assert!(
+            !text.contains(REAL),
+            "gh auth token showed the token: {text}"
+        );
+    }
+    if have_glab {
+        let (ok, text) = s.glab(&[
+            "api",
+            "-X",
+            "PUT",
+            "projects/group%2Fproj/merge_requests/1/merge",
+        ]);
+        assert!(
+            !text.contains("purlis refused"),
+            "glab, a merge under log: {text}"
+        );
+        assert!(s.forge_was_sent("merge_requests/1/merge"), "{ok} {text}");
+    }
+    let expected = usize::from(have_gh) + usize::from(have_glab);
+    let lines = lines.lock().unwrap();
+    assert_eq!(lines.len(), expected, "one line for each merge: {lines:?}");
+    assert!(
+        lines
+            .iter()
+            .all(|said| said.ends_with("acme/app") || said.ends_with("group/proj"))
+    );
 }
 
 #[test]
@@ -844,6 +980,11 @@ fn git_clones_fetches_and_pushes_a_branch_it_made_but_not_the_default_branch() {
     ] {
         let (ok, text) = s.git(&work, &args);
         assert!(!ok, "git {args:?} was allowed: {text}");
+        // Git says why, in its own output, and not "RPC failed; HTTP 403".
+        assert!(
+            text.contains("[remote rejected]") && !text.contains("RPC failed"),
+            "git {args:?}: {text}"
+        );
     }
     let posts = s
         .forge
@@ -939,6 +1080,16 @@ fn the_apps_own_git_for_a_chat_pushes_through_the_listener_and_a_held_push_reach
         .count();
     let held = push("ci-workflow");
     assert!(!held.ok(), "a held push was sent");
+    // Git prints purlis's reason, not "RPC failed; HTTP 403" (#7486).
+    assert!(
+        held.err.contains("[remote rejected]")
+            && held
+                .err
+                .contains("Held: Ask 1, a CI-file push in acme/app.")
+            && !held.err.contains("RPC failed"),
+        "{}",
+        held.err
+    );
     let after = s
         .forge
         .seen
@@ -948,6 +1099,287 @@ fn the_apps_own_git_for_a_chat_pushes_through_the_listener_and_a_held_push_reach
         .filter(|r| r.method == "POST")
         .count();
     assert_eq!(before, after, "a held push reached the forge");
+}
+
+/// #7693: a command a chat runs itself (`purlis change push`) reads the chat's route out of the
+/// environment the chat was given, and its git pushes through the chat's own proxy, trusting the
+/// chat's own authority, as the chat's git does: it is not refused as "unable to get local issuer
+/// certificate", and the forge is sent the real token, never the sentinel.
+#[test]
+fn a_chats_own_route_read_from_its_environment_pushes_through_the_listener_trusting_its_authority()
+{
+    purlis_core::unsteered!();
+    if !tool("git") {
+        return;
+    }
+    use purlis_core::forgewire::{ForgeKind, Repo, Route, SecretString, apply, compose_at};
+    use purlis_core::worktree::git::{Isolated, isolated, run_network};
+    let s = setup();
+    let work = s.dir.path().join("clone");
+    let (ok, text) = s.git(
+        s.dir.path(),
+        &[
+            "clone",
+            "https://github.com/acme/app.git",
+            work.to_str().unwrap(),
+        ],
+    );
+    assert!(ok, "{text}");
+    std::fs::write(work.join("a.txt"), "a\n").unwrap();
+    git_ok(&work, &["add", "-A"]);
+    git_ok(&work, &["commit", "-q", "-m", "a"]);
+
+    // The chat's environment, as the app wires it for the chat's route; the test's sentinel
+    // helper stands in for purlis's own binary, as `production_route` has it.
+    let helper = sentinel_helper(&s);
+    let route = Route {
+        egress_url: format!("http://127.0.0.1:{}", s.port()),
+        gh_socket: s.dir.path().join("unused.sock"),
+        ca_cert: s.ca_file.clone(),
+        sentinel: SecretString::from(s.world.sentinel.expose().to_owned()),
+        helper_exe: PathBuf::from("/nonexistent/purlis"),
+        repos: vec![Repo::new("github.com", "acme", "app", ForgeKind::GitHub).unwrap()],
+    };
+    let wiring = compose_at(&route, &s.dir.path().join("wire")).expect("the chat's wiring");
+    let env = apply(Vec::new(), &wiring);
+    let lookup = |name: &str| {
+        env.iter()
+            .rev()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.clone())
+    };
+    let read = purlis_core::forgewire::this_chats_git_route(&lookup, &helper)
+        .expect("the chat's environment holds a route")
+        .expect("a route git can use");
+    let pushed = isolated(&Isolated::default().through_route(read), || {
+        run_network(
+            &work,
+            Some("!'/nonexistent/gh' auth git-credential"),
+            &["push", "origin", "HEAD:refs/heads/from-the-chats-command"],
+        )
+    })
+    .expect("git ran");
+    assert!(pushed.ok(), "{}", pushed.err);
+    assert!(
+        s.forge_saw_the_real_token(),
+        "the forge was not sent the real token"
+    );
+}
+
+/// A gate that refuses a push of a branch named `later-…` as it refuses one whose base is not
+/// readable yet, and holds one named `ci-…`: either verdict, for any ref of the push, refuses the
+/// whole push.
+struct RefusesAndHolds;
+
+impl PushGate for RefusesAndHolds {
+    fn check(&self, _: &purlis_core::forge::proxy::ChatId, push: &PushRead) -> PushVerdict {
+        for update in &push.updates {
+            if update.name.starts_with("refs/heads/later-") {
+                return PushVerdict::Refuse(
+                    "purlis did not send this push: its base is not read yet, which is temporary; try again in a minute."
+                        .to_owned(),
+                );
+            }
+            if update.name.starts_with("refs/heads/ci-") {
+                return PushVerdict::Held(
+                    "purlis holds this push: it changes CI files and waits in Asks.".to_owned(),
+                );
+            }
+        }
+        PushVerdict::Forward
+    }
+}
+
+#[test]
+fn a_push_the_gate_refuses_or_holds_says_why_in_gits_own_output_for_each_ref_and_exits_non_zero() {
+    purlis_core::unsteered!();
+    if !tool("git") {
+        return;
+    }
+    use purlis_core::worktree::git::{Isolated, isolated, run_network};
+    let s = setup_with(Some(Arc::new(RefusesAndHolds)));
+    let work = s.dir.path().join("clone");
+    let (ok, text) = s.git(
+        s.dir.path(),
+        &[
+            "clone",
+            "https://github.com/acme/app.git",
+            work.to_str().unwrap(),
+        ],
+    );
+    assert!(ok, "{text}");
+    std::fs::write(work.join("a.txt"), "a\n").unwrap();
+    git_ok(&work, &["add", "-A"]);
+    git_ok(&work, &["commit", "-q", "-m", "a"]);
+    let route = production_route(&s, s.app_port(), &s.ca_file);
+    let isolation = Isolated::default().through_route(route);
+    // Every protocol git speaks to a server here: v0 (what a push uses by default) and v2.
+    for version in ["0", "2"] {
+        let config = format!("protocol.version={version}");
+        let push = |refs: &[&str]| {
+            let mut args = vec!["-c", config.as_str(), "push", "origin"];
+            args.extend(refs);
+            isolated(&isolation, || {
+                run_network(&work, Some("!'/nonexistent/gh' auth git-credential"), &args)
+            })
+            .expect("git ran")
+        };
+        let refused = push(&["HEAD:refs/heads/later-one"]);
+        assert!(!refused.ok(), "v{version}: a refused push was sent");
+        assert!(
+            refused.err.contains("[remote rejected]")
+                && refused
+                    .err
+                    .contains("which is temporary; try again in a minute")
+                && !refused.err.contains("RPC failed")
+                && !refused.err.contains("Everything up-to-date"),
+            "v{version}: {}",
+            refused.err
+        );
+        let held = push(&["HEAD:refs/heads/ci-one"]);
+        assert!(!held.ok(), "v{version}: a held push was sent");
+        assert!(
+            held.err.contains("[remote rejected]")
+                && held.err.contains("waits in Asks")
+                && !held.err.contains("RPC failed"),
+            "v{version}: {}",
+            held.err
+        );
+        // Two refs at once: git names each of them.
+        let both = push(&["HEAD:refs/heads/later-two", "HEAD:refs/heads/later-three"]);
+        assert!(!both.ok(), "v{version}: a refused push was sent");
+        assert!(
+            both.err.contains("later-two") && both.err.contains("later-three"),
+            "v{version}: {}",
+            both.err
+        );
+    }
+}
+
+/// Bytes no compression makes smaller, so a commit holding them makes a pack at least as big.
+fn incompressible(len: usize) -> Vec<u8> {
+    let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+    (0..len)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state.to_le_bytes()[0]
+        })
+        .collect()
+}
+
+#[test]
+fn a_held_push_of_an_explicit_sha_to_a_branch_says_why_whatever_its_size() {
+    purlis_core::unsteered!();
+    if !tool("git") {
+        return;
+    }
+    use crate::support::forge_listener::{ACME_APP_ID, PROJECT_ID};
+    use purlis_core::forge::createdbranches::{self, CreatedBranch};
+    use purlis_core::worktree::git::{Isolated, isolated, run_network};
+    let config = tempfile::tempdir().unwrap();
+    let s = setup_in(
+        Some(Arc::new(RefusesAndHolds)),
+        World::recording_to(config.path().to_owned()),
+    );
+    // The pull request's branch is on the forge already, so `<sha>:ci-pr` names it, and the chat
+    // made it: its record has the tip the push starts from, so the push reaches the gate's hold
+    // and not the refusal of a branch the chat does not own.
+    git_ok(&s.forge.bare, &["branch", "ci-pr", "main"]);
+    let base = {
+        let out = purlis_core::forklock::output(
+            Command::new("git")
+                .args(["rev-parse", "refs/heads/ci-pr"])
+                .current_dir(&s.forge.bare),
+        )
+        .unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    createdbranches::record(
+        config.path(),
+        PROJECT_ID,
+        "chat-listener",
+        &[CreatedBranch {
+            host: "github.com".to_owned(),
+            repo: "acme/app".to_owned(),
+            repo_id: Some(ACME_APP_ID),
+            branch: "ci-pr".to_owned(),
+            tip: base.clone(),
+            fast_forward_only: false,
+        }],
+    )
+    .unwrap();
+    let work = s.dir.path().join("clone");
+    let (ok, text) = s.git(
+        s.dir.path(),
+        &[
+            "clone",
+            "https://github.com/acme/app.git",
+            work.to_str().unwrap(),
+        ],
+    );
+    assert!(ok, "{text}");
+    std::fs::create_dir_all(work.join(".github/workflows")).unwrap();
+    std::fs::write(work.join(".github/workflows/ci.yml"), "on: push\n").unwrap();
+    // A pack larger than git's post buffer is announced by a probe request (a lone flush packet)
+    // before the push itself is sent.
+    std::fs::write(work.join("big.bin"), incompressible(300 * 1024)).unwrap();
+    git_ok(&work, &["add", "-A"]);
+    git_ok(&work, &["commit", "-q", "-m", "ci"]);
+    let sha = {
+        let out = purlis_core::forklock::output(
+            Command::new("git")
+                .args(["rev-parse", "HEAD"])
+                .current_dir(&work),
+        )
+        .unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    let route = production_route(&s, s.app_port(), &s.ca_file);
+    let isolation = Isolated::default().through_route(route);
+    for version in ["0", "2"] {
+        let config = format!("protocol.version={version}");
+        for buffer in ["1m", "64k"] {
+            let buffer = format!("http.postBuffer={buffer}");
+            for refspec in [format!("{sha}:ci-pr"), format!("{sha}:refs/heads/ci-pr")] {
+                let args = [
+                    "-c",
+                    config.as_str(),
+                    "-c",
+                    buffer.as_str(),
+                    "push",
+                    "origin",
+                    refspec.as_str(),
+                ];
+                let held = isolated(&isolation, || {
+                    run_network(&work, Some("!'/nonexistent/gh' auth git-credential"), &args)
+                })
+                .expect("git ran");
+                let case = format!("v{version}, {buffer}, {refspec}");
+                assert!(!held.ok(), "{case}: a held push was sent");
+                assert!(
+                    held.err.contains("[remote rejected]")
+                        && held.err.contains("waits in Asks")
+                        && !held.err.contains("hung up")
+                        && !held.err.contains("Everything up-to-date"),
+                    "{case}: {}",
+                    held.err
+                );
+            }
+        }
+    }
+    let tip = purlis_core::forklock::output(
+        Command::new("git")
+            .args(["rev-parse", "refs/heads/ci-pr"])
+            .current_dir(&s.forge.bare),
+    )
+    .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&tip.stdout).trim(),
+        base,
+        "the held push reached the forge"
+    );
 }
 
 /// A pin on `github.com`, as policy would set it.
@@ -1123,8 +1555,23 @@ fn production_route(
     proxy_port: u16,
     ca: &Path,
 ) -> purlis_core::worktree::git::NetworkRoute {
-    use purlis_core::forge::gitcredential::SENTINEL_ENV;
     use purlis_core::forgewire::{ForgeKind, Repo, Route, SecretString, git_network};
+    let helper = sentinel_helper(s);
+    let route = Route {
+        egress_url: format!("http://127.0.0.1:{proxy_port}"),
+        gh_socket: s.dir.path().join("unused.sock"),
+        ca_cert: ca.to_path_buf(),
+        sentinel: SecretString::from(s.world.sentinel.expose().to_owned()),
+        helper_exe: helper,
+        repos: vec![Repo::new("github.com", "acme", "app", ForgeKind::GitHub).unwrap()],
+    };
+    git_network(&route).expect("production's route for the app's git")
+}
+
+/// The test's credential helper, in place of purlis's binary: a script that answers the sentinel
+/// from the variable the route passes.
+fn sentinel_helper(s: &Setup) -> PathBuf {
+    use purlis_core::forge::gitcredential::SENTINEL_ENV;
     let helper = s.dir.path().join("sentinel-helper.sh");
     if !helper.exists() {
         std::fs::write(
@@ -1140,15 +1587,7 @@ fn production_route(
             std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
     }
-    let route = Route {
-        egress_url: format!("http://127.0.0.1:{proxy_port}"),
-        gh_socket: s.dir.path().join("unused.sock"),
-        ca_cert: ca.to_path_buf(),
-        sentinel: SecretString::from(s.world.sentinel.expose().to_owned()),
-        helper_exe: helper,
-        repos: vec![Repo::new("github.com", "acme", "app", ForgeKind::GitHub).unwrap()],
-    };
-    git_network(&route).expect("production's route for the app's git")
+    helper
 }
 
 /// The route of the chat's own git stand-in (the test-support relay).

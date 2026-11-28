@@ -1571,6 +1571,9 @@ fn the_variables_a_session_must_not_inherit_are_the_ones_that_name_a_harness() {
     assert!(NOT_INHERITED.contains(&crate::noterminal::RELAUNCHED_ENV));
     // Nor the launcher's chat's id, which its harness's figure is kept under.
     assert!(NOT_INHERITED.contains(&CHAT_ID_ENV));
+    // Nor a shell tab's mark (#7694): an app started from a shell tab hands no chat the
+    // person's terminal.
+    assert!(NOT_INHERITED.contains(&crate::shellguard::SHELL_TAB_ENV));
     // charter's own two are set per session, after these are removed, so they are not
     // here — removing them would remove what the app just put in.
     assert!(!NOT_INHERITED.contains(&SOCKET_ENV));
@@ -2890,7 +2893,8 @@ fn an_app_at(path: &std::path::Path, within: &std::path::Path) -> (Reading, Chat
                 | Ask::Decide(_)
                 | Ask::Why(_)
                 | Ask::PersonWhy(_)
-                | Ask::RemoteRefs(_) => Answer::No {
+                | Ask::RemoteRefs(_)
+                | Ask::Prerequisites(_) => Answer::No {
                     why: "not here".to_owned(),
                 },
             }
@@ -5857,4 +5861,43 @@ fn checking_a_credential_never_makes_the_plane_a_key() {
     ask.credential = Some("0".repeat(64));
     assert!(!ask.is_signed_for(&plane));
     assert!(!crate::secrets::fingerprint::key_path(&plane).exists());
+}
+
+#[test]
+fn the_folder_a_claude_code_chat_works_in_rides_its_reports_and_is_never_kept() {
+    // #6367: where a relative path in its pane starts. Read by its own harness's adapter only.
+    let payload = |cwd: &str| {
+        serde_json::json!({
+            "session_id": "11111111-2222-4333-8444-555555555555",
+            "cwd": cwd,
+        })
+        .to_string()
+    };
+    let on = |harness: &str| {
+        env_of(&[
+            (SOCKET_ENV, "/tmp/s.sock"),
+            (CHAT_ENV, "7"),
+            (HARNESS_ENV, harness),
+        ])
+    };
+    let report = Report::read(Event::Stop, &payload("/work/app"), &on("claude-code")).expect("one");
+    assert_eq!(
+        report.detail.folder,
+        Some(std::path::PathBuf::from("/work/app"))
+    );
+    let back: Report =
+        serde_json::from_str(&serde_json::to_string(&report).expect("json")).expect("reads");
+    assert_eq!(back.detail.folder, report.detail.folder);
+    assert_eq!(report.at_rest().detail.folder, None);
+    // A relative or odd cwd is none, and so is one a harness whose word is not read names.
+    let relative = Report::read(Event::Stop, &payload("app"), &on("claude-code")).expect("one");
+    assert_eq!(relative.detail.folder, None);
+    for other in ["codex", "opencode"] {
+        let report = Report::read(Event::Stop, &payload("/work/app"), &on(other)).expect("one");
+        assert_eq!(report.detail.folder, None, "{other}");
+    }
+    assert!(
+        !serde_json::to_string(&relative).unwrap().contains("folder"),
+        "a report that names no folder writes the line it always wrote"
+    );
 }

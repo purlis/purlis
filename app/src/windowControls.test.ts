@@ -110,6 +110,10 @@ const UNLINKED: Readonly<Record<string, string>> = {
   // list matches; its reader is the chat that calls the tool.
   "crates/purlis-core/src/chattools.rs: Chats tree has them": CHAT,
   "crates/purlis-core/src/chattools.rs: Update": CHAT,
+  // The core says what Seal these nevers does (#7852) where it also names where it stands,
+  // Settings › Project › Policy; a Go to waits on the policy Notice taking one.
+  "crates/purlis-core/src/dispatchnever.rs: Seal these nevers":
+    "names Settings › Project › Policy as where the press stands; its Go to waits on that Notice (#7852)",
   "crates/purlis-core/src/dispatchplace.rs: Discard": CHAT,
   "crates/purlis-core/src/dispatchplace.rs: Merge": CHAT,
   "crates/purlis-core/src/doctor/clones.rs: Trust these clones": TRUST_THESE,
@@ -128,6 +132,9 @@ const UNLINKED: Readonly<Record<string, string>> = {
   "crates/purlis-core/src/forge/readiness.rs: Save": ELSEWHERE,
   "crates/purlis-core/src/forge/readiness.rs: Save application": ELSEWHERE,
   "crates/purlis-core/src/forge/readiness.rs: Save changes": ELSEWHERE,
+  // A chat's `purlis save --pull` in a project that saves through a pull request (#6846); the
+  // refusal also raises the person's Inbox row, as the chat's refused update does.
+  "crates/purlis-core/src/gitbroker.rs: Update": CHAT,
   // A merge refused for want of a press asked once more, or for a ruleset that changed, is shown
   // on the merge row and its pane, beside the Merge it names (Q269).
   "crates/purlis-core/src/mergehold.rs: Merge": BESIDE,

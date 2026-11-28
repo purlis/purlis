@@ -83,6 +83,10 @@ pub fn pretooluse(payload: &str, now: Option<&str>) -> crate::hooks::Answered {
     // absent field are all the empty string, and the arms are still asked.
     let command = text(&data["tool_input"]["command"]);
     let cwd = text(&data["cwd"]);
+    SEVERAL_COMMANDS.store(
+        is_several_commands(&command),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     let agent_id = data["agent_id"].as_str().map(str::to_owned);
     let permission_mode = data["permission_mode"].as_str().map(str::to_owned);
     // Which harness this session runs under: A7 reads it to decide whether an `agent_id` on the
@@ -142,7 +146,9 @@ pub fn pretooluse(payload: &str, now: Option<&str>) -> crate::hooks::Answered {
     // project's `[policy]`, made stricter by what the project says now.
     let policy = purlis_core::enforcement::in_force(&root);
     let chat = purlis_core::enforcement::this_chat();
-    let judged = toolgate::judged(&call, plane.as_ref(), &|family| policy.mode(family));
+    // A refusal an unaccepted policy causes names it, and this machine's window (ADR 0130 §7).
+    let on = purlis_core::enforcement::AcceptedOn::ThisMachine;
+    let judged = toolgate::judged_under(&call, plane.as_ref(), &policy, on);
     for logged in &judged.logged {
         if let Some(family) = logged.arm.and_then(toolgate::Arm::family) {
             log_verdict(&root, chat.as_deref(), family, logged);
@@ -162,6 +168,7 @@ pub fn pretooluse(payload: &str, now: Option<&str>) -> crate::hooks::Answered {
             reason: purlis_core::policy::selfchange::RULE.to_owned(),
             shape: None,
             denial: held.said(),
+            unaccepted: None,
         }));
     }
     // The merge hold (R-114, R-115), judged by the project policy (M75 slice 04): in a chat the
@@ -187,7 +194,11 @@ pub fn pretooluse(payload: &str, now: Option<&str>) -> crate::hooks::Answered {
         && let Some(verdict) = held_branch_folder(Path::new(&found.root), &command, &cwd)
     {
         if git == Mode::Enforce {
-            return crate::hooks::Answered::of(Answer::Deny(verdict));
+            return crate::hooks::Answered::of(Answer::Deny(verdict.caused_by(
+                &policy,
+                Family::GuardsGit,
+                on,
+            )));
         }
         log_verdict(&root, chat.as_deref(), Family::GuardsGit, &verdict);
     }
@@ -312,6 +323,7 @@ fn judged_merge(command: &str, cwd: &str) -> Option<MergeJudged> {
                 reason: mergehold::REASON.to_owned(),
                 shape: None,
                 denial: mergehold::held_by(&decision),
+                unaccepted: None,
             }))
         }
         Outcome::Allow => None,
@@ -332,6 +344,7 @@ fn refused(reason: &str, denial: String) -> MergeJudged {
         reason: reason.to_owned(),
         shape: None,
         denial,
+        unaccepted: None,
     })
 }
 
@@ -426,6 +439,7 @@ fn judged_without_a_chat(
             reason: reason.to_owned(),
             shape: None,
             denial,
+            unaccepted: None,
         }))
     };
     let (action, kind, id) = mergehold::policy_request(held);
@@ -530,19 +544,24 @@ fn held_merge(
     use purlis_core::hookwire::{Answer, Ask, MergeAsk, NOTHING_ANSWERS, UNKNOWN_LINE};
     use purlis_core::mergehold::{self, AppSaid, Held};
     let answer = match held {
-        Held::Request(request) => crate::brokered::asked(
-            |chat| {
-                Ask::Merge(MergeAsk {
-                    chat,
-                    request: request.clone(),
-                    cwd: cwd.to_owned(),
-                })
-            },
-            A_MERGE_IS_TAKEN_WITHIN,
-        )
-        .ok()
-        .and_then(Result::ok),
-        Held::Unreadable | Held::Land => None,
+        Held::Request(request) => {
+            // From here until the app answers, a hook that runs out of time is a merge waiting
+            // for the person, and says so (#7542).
+            waiting_on_a_merge(Some(mergehold::waiting(request)));
+            let asked = crate::brokered::asked(
+                |chat| {
+                    Ask::Merge(MergeAsk {
+                        chat,
+                        request: request.clone(),
+                        cwd: cwd.to_owned(),
+                    })
+                },
+                A_MERGE_IS_TAKEN_WITHIN,
+            );
+            waiting_on_a_merge(None);
+            asked.ok().and_then(Result::ok)
+        }
+        Held::Unreadable | Held::Land | Held::AutoMerge => None,
     };
     let app = match &answer {
         Some(Answer::MergeHeld { said }) => AppSaid::Held(said),
@@ -568,6 +587,7 @@ fn held_merge(
             )),
             mergehold::held_by(decision)
         ),
+        unaccepted: None,
     }
 }
 
@@ -628,6 +648,7 @@ fn held_branch_folder(root: &Path, command: &str, cwd: &str) -> Option<toolgate:
             reason: purlis_core::piececlaim::REASON.to_owned(),
             denial: purlis_core::branchgit::unplaced_said(&sub),
             shape: Some(sub),
+            unaccepted: None,
         });
     }
     for write in writes.found {
@@ -663,6 +684,7 @@ fn held_branch_folder(root: &Path, command: &str, cwd: &str) -> Option<toolgate:
                 reason: purlis_core::piececlaim::REASON.to_owned(),
                 shape: Some(write.sub),
                 denial: why.clone(),
+                unaccepted: None,
             });
         }
         if let crate::gitask::Forwarded::Said { code, lines } = forwarded
@@ -683,6 +705,7 @@ fn held_branch_folder(root: &Path, command: &str, cwd: &str) -> Option<toolgate:
                 reason: purlis_core::piececlaim::REASON.to_owned(),
                 shape: Some(write.sub),
                 denial: why.join(" "),
+                unaccepted: None,
             });
         }
     }
@@ -771,6 +794,83 @@ fn budget(word: &str) -> Duration {
     }
 }
 
+/// What the hook knows, for the sentence it ends with if it runs out of time: the process-wide
+/// facts the panic hook reads, because the thread that ran out of time is not the one holding them.
+static MERGE_WAIT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+static SEVERAL_COMMANDS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Records that the hook is waiting for the app to take a merge, with the sentence to refuse
+/// with if its time runs out first; `None` once the app has answered.
+fn waiting_on_a_merge(refusal: Option<String>) {
+    if let Ok(mut wait) = MERGE_WAIT.lock() {
+        *wait = refusal;
+    }
+}
+
+/// Whether `command` is more than one program call: a list, a pipeline, a substitution or a
+/// redirection. Only the advice a timeout gives depends on it, never a verdict.
+fn is_several_commands(command: &str) -> bool {
+    command.contains([';', '&', '|', '\n', '`', '<', '>', '(', ')'])
+}
+
+/// **The sentence of a hook that ran out of time** (#6962, #7542): a merge waiting for the person
+/// is held, not slow, so it says so and never advises a retry or a split. Other lines blame the
+/// time limit, and advise splitting only a line that is several commands.
+fn out_of_time_said() -> String {
+    if let Ok(wait) = MERGE_WAIT.try_lock()
+        && let Some(refusal) = wait.as_ref()
+    {
+        return format!("purlis guard: {refusal}");
+    }
+    let advice = if SEVERAL_COMMANDS.load(std::sync::atomic::Ordering::Relaxed) {
+        "Try it again; if it runs out of time again, run its commands one at a time."
+    } else {
+        "Try it again when the machine is less busy: this is one command, so there is nothing to \
+         split."
+    };
+    format!(
+        "purlis guard: this tool call is refused because purlis could not check it in time: \
+         the check ran out of its time limit, which a busy machine can cause, and nothing ran. \
+         {advice}"
+    )
+}
+
+/// Whether `payload` is a Bash call of purlis's own `report` command and nothing else: **the one
+/// call the guard lets through without asking the host or the network anything**, so a chat can
+/// report the fault of the guard itself (#7542). It is strict, and anything it does not read
+/// whole fails closed to the full guard: `purlis`, then `report`, then words of plain characters
+/// separated by blanks. A quote, `$`, `;`, `&`, `|`, a redirection, a substitution, a glob or a
+/// newline is a line that does more, or that purlis cannot read at a glance.
+pub(crate) fn is_purlis_report(payload: &str) -> bool {
+    let Ok(data) = serde_json::from_str::<serde_json::Value>(payload) else {
+        return false;
+    };
+    let Some(command) = data["tool_input"]["command"].as_str() else {
+        return false;
+    };
+    let plain = |word: &str| {
+        !word.is_empty()
+            && word
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._/:=@+,-".contains(&b))
+    };
+    // Exactly one space between words, none before or after: a spelling the consent rule
+    // `purlis report *--yes*` (A7b) and a person's own rules read the same way. A report that is
+    // filed (`--yes`, `-y`) or that reads a file (`--from-file`, `--stdin`) is not on the fast
+    // path: it goes through the whole guard, its consent arms included.
+    let words: Vec<&str> = command.split(' ').collect();
+    words.len() >= 2
+        && words[0] == "purlis"
+        && words[1] == "report"
+        && words.iter().all(|word| plain(word))
+        && !words.iter().any(|word| {
+            *word == "-y"
+                || word.starts_with("--yes")
+                || word.starts_with("--from-file")
+                || word.starts_with("--stdin")
+        })
+}
+
 /// The hook ran out of its budget: refused, by the panic hook ([`refuse_on_a_crash`]), which
 /// ends the process with the sentence that says so.
 pub(crate) fn out_of_time() -> ! {
@@ -839,16 +939,8 @@ pub(crate) fn refuse_on_a_crash(tell_the_host: fn(&str, bool)) {
         let mut err = std::io::stderr().lock();
         let unanswered = info.payload().downcast_ref::<&str>() == Some(&UNANSWERED);
         if unanswered {
-            // The time limit's own words (#6962): a short line on a busy machine runs out of
-            // time too, so this never blames the line's length or nesting, whose caps say so
-            // themselves (`guardcaps::refusal`).
-            let _ = writeln!(
-                err,
-                "purlis guard: this tool call is refused because purlis could not check it in \
-                 time: the check ran out of its time limit, which a busy machine can cause, and \
-                 nothing ran. Try it again; if it runs out of time again, split it into smaller \
-                 commands."
-            );
+            // The time limit's own words (#6962), or a merge's waiting for the person (#7542).
+            let _ = writeln!(err, "{}", out_of_time_said());
         } else {
             let _ = writeln!(
                 err,
@@ -1015,5 +1107,104 @@ mod budget_tests {
             assert_eq!(verdict.reason, purlis_core::mergehold::REASON_UNDECIDED);
             assert!(verdict.denial.contains("no answer"), "{}", verdict.denial);
         }
+    }
+
+    /// The two tests that set the process-wide facts of a timeout take turns.
+    static TAKE_TURNS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn a_payload(command: &str) -> String {
+        serde_json::json!({"tool_name": "Bash", "tool_input": {"command": command}}).to_string()
+    }
+
+    #[test]
+    fn purlis_report_takes_the_fast_path() {
+        for command in [
+            "purlis report bug",
+            "purlis report bug --title no-answer-in-time",
+        ] {
+            assert!(is_purlis_report(&a_payload(command)), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_look_alike_of_purlis_report_does_not_take_the_fast_path() {
+        for command in [
+            "purlis report; gh pr merge 1",
+            "purlis report && gh pr merge 1",
+            "purlis report | sh",
+            "purlis report $(gh pr merge 1)",
+            "purlis report `id`",
+            "purlis report bug > ~/.ssh/x",
+            "purlis report 'bug'",
+            "purlis report\ngh pr merge 1",
+            "purlis reports",
+            "purlis reportx bug",
+            "xpurlis report",
+            "./purlis report",
+            "env purlis report",
+            "gh pr merge 1 # purlis report",
+            "purlis dispatch report",
+            "purlis",
+            "",
+            // Filed or read from a file: the consent arms (A7b, A7c) must read them.
+            "purlis report bug --yes d41d8cd9",
+            "purlis report bug --yes=d41d8cd9",
+            "purlis report bug -y d41d8cd9",
+            "purlis report bug --from-file /etc/hosts",
+            "purlis report bug --stdin",
+            // Spellings a person's `purlis report *` rule may not read the same way.
+            "purlis  report bug",
+            "purlis\treport bug",
+            " purlis report bug",
+            "purlis report bug ",
+        ] {
+            assert!(!is_purlis_report(&a_payload(command)), "{command:?}");
+        }
+        assert!(!is_purlis_report("not json"));
+        assert!(!is_purlis_report("{}"));
+    }
+
+    /// A merge the hook was still waiting on for the person is held, not timed out: its sentence
+    /// says so and advises neither a retry nor a split. The state is process-wide, so one test
+    /// sets and clears it.
+    #[test]
+    fn a_merge_waiting_for_the_person_never_reads_as_a_timeout() {
+        let _turn = TAKE_TURNS.lock().unwrap_or_else(|e| e.into_inner());
+        use purlis_core::mergehold::{Held, held};
+        let Some(Held::Request(request)) = held("gh pr merge 12") else {
+            panic!("a merge of one request");
+        };
+        waiting_on_a_merge(Some(purlis_core::mergehold::waiting(&request)));
+        let said = out_of_time_said();
+        waiting_on_a_merge(None);
+        // It cannot know the app took it, so it says so and points at Asks (Q239: a hold is
+        // said only where the app confirms it).
+        assert!(said.contains("could not confirm"), "{said}");
+        assert!(said.contains("Asks"), "{said}");
+        assert!(said.contains("12"), "{said}");
+        assert!(said.contains("Nothing was merged"), "{said}");
+        for blamed in ["busy machine", "split", "time limit", "Try it again"] {
+            assert!(!said.contains(blamed), "{blamed}: {said}");
+        }
+    }
+
+    /// A real timeout keeps its sentence, and advises splitting only a line of several commands.
+    #[test]
+    fn a_real_timeout_advises_splitting_only_several_commands() {
+        let _turn = TAKE_TURNS.lock().unwrap_or_else(|e| e.into_inner());
+        waiting_on_a_merge(None);
+        SEVERAL_COMMANDS.store(false, std::sync::atomic::Ordering::Relaxed);
+        let one = out_of_time_said();
+        assert!(one.contains("could not check it in time"), "{one}");
+        assert!(one.contains("nothing to split"), "{one}");
+        assert!(!one.contains("smaller"), "{one}");
+        assert!(is_several_commands("a && b"));
+        assert!(is_several_commands("a | b"));
+        assert!(!is_several_commands("glab mr merge 4 --yes"));
+        SEVERAL_COMMANDS.store(true, std::sync::atomic::Ordering::Relaxed);
+        let several = out_of_time_said();
+        SEVERAL_COMMANDS.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert!(several.contains("could not check it in time"), "{several}");
+        assert!(several.contains("one at a time"), "{several}");
     }
 }

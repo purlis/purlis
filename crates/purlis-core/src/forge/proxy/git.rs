@@ -113,6 +113,10 @@ pub(crate) struct RefCommand {
     /// The new id is all zeros: the ref is removed.
     pub(crate) delete: bool,
     pub(crate) name: String,
+    /// The old id: the commit the client says the ref is at (all zeros for a create).
+    pub(crate) old_id: String,
+    /// The new id: the commit the ref is moved to (all zeros for a delete).
+    pub(crate) new_id: String,
 }
 
 /// A push's command list.
@@ -121,6 +125,13 @@ pub(crate) struct PushCommands {
     pub(crate) commands: Vec<RefCommand>,
     /// The client asked for push options (a capability), which a forge reads as commands.
     pub(crate) push_options: bool,
+}
+
+/// **git's probe** (#7878): the body git sends ahead of a push larger than its `http.postBuffer`,
+/// one flush packet and nothing else, to learn the push will be taken before it streams it. It
+/// names no ref and holds no object, so it moves nothing.
+pub(crate) fn is_probe(body: &[u8]) -> bool {
+    body == b"0000"
 }
 
 /// The ref commands a `git-receive-pack` request asks for, from the pkt-lines of its command list
@@ -173,6 +184,8 @@ pub(crate) fn pushed_commands(body: &[u8]) -> Result<PushCommands, PushError> {
             create: old.bytes().all(|b| b == b'0'),
             delete: new.bytes().all(|b| b == b'0'),
             name: name.to_string(),
+            old_id: old.to_string(),
+            new_id: new.to_string(),
         });
     }
     if commands.is_empty() {

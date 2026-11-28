@@ -2484,6 +2484,7 @@ fn a_task_whose_program_ends_with_its_session_host_is_not_failed_and_its_pane_sa
             left_in: crate::hostlost::LeftIn::Failed,
             resumable: true,
             with_the_runner: false,
+            pool_forgotten: false,
         }),
         "failed: it never said its turn ended; it has its conversation to resume"
     );
@@ -2601,6 +2602,7 @@ fn a_chat_that_ended_with_a_gone_runner_is_not_resumable() {
             left_in: crate::hostlost::LeftIn::Hibernated,
             resumable: false,
             with_the_runner: true,
+            pool_forgotten: false,
         })
     );
 }
@@ -2629,6 +2631,7 @@ fn a_chat_idle_when_its_session_host_ends_is_hibernated_and_resume_starts_it_on_
             left_in: crate::hostlost::LeftIn::Hibernated,
             resumable: true,
             with_the_runner: false,
+            pool_forgotten: false,
         })
     );
     held.chats().ask_restart(steward).expect("Resume asks");
@@ -3312,6 +3315,7 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             Ask::RemoteRefs(_) => 29,
             Ask::Why(_) => 30,
             Ask::PersonWhy(_) => 31,
+            Ask::Prerequisites(_) => 32,
         }
     }
     let asks = vec![
@@ -3468,6 +3472,7 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             request: purlis_core::mergehold::Request {
                 repo: None,
                 number: 12,
+                act: Default::default(),
             },
             cwd: "/nowhere".to_owned(),
         }),
@@ -3526,10 +3531,12 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             policy: None,
             credential: None,
         }),
+        // What the asking chat's project needs from the person (ADR 0130 §2): a read.
+        Ask::Prerequisites(purlis_core::hookwire::PrerequisitesAsk { chat }),
     ];
     let mut kinds: Vec<usize> = asks.iter().map(kind).collect();
     kinds.dedup();
-    assert_eq!(kinds, (0..=31).collect::<Vec<_>>(), "one of every kind");
+    assert_eq!(kinds, (0..=32).collect::<Vec<_>>(), "one of every kind");
     asks
 }
 
@@ -12612,6 +12619,10 @@ mod needed_you_at_the_hook;
 /// No block is ever the source of an ask: Asks holds asks only (R-171, R-240, #6417).
 mod blocks_are_never_asks;
 
+/// A held CI-file push from a dispatched task reaches the person's Asks, and only their press
+/// pushes it (#7685).
+mod held_ci_pushes;
+
 /// **A task another chat dispatches starts where its asking chat runs** (#2003, D-2003-7): the
 /// window's answer to the dispatch (`task_dispatched`) starts it through the seam every chat
 /// starts through, so in a project whose chats run in the session host, the host runs it. Who
@@ -16028,6 +16039,50 @@ fn a_policy_log_line_is_kept_only_for_an_open_chat_a_known_rule_and_a_host_and_p
     assert!(
         enforcement::read_log(&plane.root, enforcement::UNKNOWN_CHAT).is_empty(),
         "nothing is written for an unidentified caller"
+    );
+}
+
+/// ADR 0130 §2: a chat's `purlis` asks the app for its project's prerequisites and never computes
+/// them: the socket answers with the list the app holds for the window, the same payload its
+/// event carries.
+#[test]
+fn the_socket_answers_a_chats_ask_for_its_prerequisites_with_the_list_the_window_holds() {
+    use purlis_core::hookwire::PrerequisitesAsk;
+    let plane = Plane::new();
+    std::fs::write(
+        plane.root.join(purlis_core::plane::MANIFEST),
+        "[policy]\ntemplate = \"open\"\n",
+    )
+    .expect("looser than watch");
+    let host = Pretend::default();
+    let planes = planes_on(&host);
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    // The socket checked the line's token before this: the chat is the app's own.
+    let asking = 1;
+    let held_list = held.prerequisites().current(&plane.root);
+    assert!(
+        !held_list.is_empty(),
+        "nothing kept, looser than watch: Waiting"
+    );
+    let answered = answer(
+        &held,
+        &id,
+        &Tickets::default(),
+        1,
+        Ask::Prerequisites(PrerequisitesAsk { chat: asking }),
+        &nobody,
+    );
+    let Answer::Prerequisites { data } = answered else {
+        panic!("not the list: {answered:?}");
+    };
+    let window = crate::prerequisites::Prerequisites::of(id.clone(), &held_list);
+    assert_eq!(data, serde_json::to_value(&window).expect("JSON"));
+    assert_eq!(data["list"][0]["kind"], "policy", "{data}");
+    assert_eq!(
+        data["list"][0]["reasons"],
+        serde_json::json!(["waiting"]),
+        "{data}"
     );
 }
 

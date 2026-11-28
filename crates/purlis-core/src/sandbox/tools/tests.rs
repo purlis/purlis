@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use super::super::policy::Locks;
 use super::{
     FIRST_ON_PATH, Handed, Ready, Tool, caution, first_on_path, general_purpose, guard_forges,
-    keyed, loads_code, refused_name, refused_program, resolve_beside, shim,
+    keyed, loads_code, refused_name, refused_program, resolve_beside, shim, without_guard,
 };
 
 const HERE: &str = "sandbox.personas.devops";
@@ -1910,10 +1910,222 @@ fn a_program_is_an_init_script_only_where_it_or_a_link_on_the_way_sits_in_init_d
 #[test]
 fn a_guarded_glab_says_to_sign_in_and_names_no_token_flow() {
     let said = crate::sandbox::tools::undeclared_glab_said("dev", Some("gitlab.com"));
-    assert!(said.contains("Settings › Forges"), "{said}");
+    assert!(said.contains("Settings › Accounts"), "{said}");
+    assert!(!said.contains("Settings › Forges"), "{said}");
+    assert!(!said.contains("never uses the person's own"), "{said}");
     assert!(!said.contains("gitlab access"), "{said}");
     assert_eq!(
         crate::sandbox::tools::declared_glab_not_running_said("dev"),
         said
     );
+}
+
+/// **`without_guard` takes out the one guard it is asked for** (ADR 0128): a persona with ready
+/// tools keeps them and goes back to its own folder, a guard of another name stays, a tool the
+/// persona declares but has not had allowed loses its guard too (the sign-in replaces the tokens
+/// that tool would have run with), the persona's own tool is left alone, and
+/// nothing is returned only where nothing is left to arm or to say.
+#[test]
+fn without_guard_takes_out_the_one_guard_and_names_the_folder_by_what_is_left() {
+    let root = outside_temp("without-guard-root");
+    let system = outside_temp("without-guard-system");
+    program(&system, "kubectl");
+    let resolved = |tools: &[Tool]| {
+        resolve(
+            &root,
+            "devops",
+            tools,
+            &Locks::none(),
+            std::slice::from_ref(&system),
+            &[],
+        )
+    };
+    let names = |one: &super::Resolved| -> Vec<String> {
+        one.ready
+            .iter()
+            .map(|ready| ready.tool.name.clone())
+            .collect()
+    };
+    // Ready tools and a guard: the guard goes, the tools stay, and the folder is the persona's.
+    let plain = resolved(&[kubectl()]).expect("tools");
+    let guarded = guard_forges(Some(plain.clone()), &root, "devops", &[], &[]).expect("tools");
+    assert_ne!(
+        guarded.folder, plain.folder,
+        "a guard has a folder of its own"
+    );
+    let open = without_guard(guarded.clone(), &root, "glab").expect("kubectl is left");
+    assert!(open.guards.is_empty(), "{:?}", open.guards);
+    assert_eq!(names(&open), ["kubectl"]);
+    assert_eq!(open.folder, plain.folder, "not a refusing/<digest> folder");
+    assert!(!open.only_refuses);
+    // A guard of another name stays, and nothing changes.
+    assert_eq!(without_guard(guarded.clone(), &root, "gh"), Some(guarded));
+    // A program the persona declares but that is not ready loses it too: the route runs it.
+    let waiting = guard_forges(
+        resolved(&[kubectl()]),
+        &root,
+        "devops",
+        &[],
+        &["glab".to_owned()],
+    )
+    .expect("tools");
+    assert_eq!(waiting.guards.len(), 1);
+    let open = without_guard(waiting, &root, "glab").expect("kubectl is left");
+    assert!(open.guards.is_empty(), "{:?}", open.guards);
+    // The persona's own ready tool of that name has no guard to take: it is left as it is.
+    let mut own = plain.clone();
+    own.ready[0].tool.name = "glab".to_owned();
+    let own = guard_forges(Some(own), &root, "devops", &[], &[]).expect("tools");
+    assert!(own.guards.is_empty());
+    assert_eq!(without_guard(own.clone(), &root, "glab"), Some(own));
+    // A guard and nothing else: nothing is left.
+    let only = guard_forges(None, &root, "devops", &[], &[]).expect("a guard");
+    assert!(only.only_refuses);
+    assert_eq!(without_guard(only.clone(), &root, "glab"), None);
+    // But tools left out or absent still say they run nothing when armed, so they are kept.
+    let mut left = only.clone();
+    left.left = vec!["kubectl is left out".to_owned()];
+    let kept = without_guard(left, &root, "glab").expect("a left tool is kept");
+    assert!(kept.guards.is_empty());
+    assert_eq!(kept.left, ["kubectl is left out"]);
+    assert!(kept.only_refuses);
+    let mut absent = only;
+    absent.absent = vec!["psql".to_owned()];
+    assert!(without_guard(absent, &root, "glab").is_some());
+    let _ = std::fs::remove_dir_all(root);
+    let _ = std::fs::remove_dir_all(system);
+}
+
+/// OpenRC's `supervise-daemon` runs the program it is named (round 3 of #7828's review). Its first
+/// part reaches the `supervise` row as well, but a give-back of the forms (#7825) must not give it
+/// back, so it is refused by a row of its own.
+#[test]
+fn supervise_daemon_is_refused_by_a_row_of_its_own_and_not_only_by_its_first_part() {
+    assert!(super::NOT_FOR_A_RUN_GRANT.contains(&"supervise-daemon"));
+}
+
+/// `find-repos-of-install`, of dnf-plugins-core, loads plugins as `dnf` does (round 6 of #7828's
+/// review). Its first part reaches the `find` row as well, but by chance, so it is refused by a
+/// row of its own, which a give-back of the forms (#7825) must not take with it.
+#[test]
+fn find_repos_of_install_is_refused_by_a_row_of_its_own_and_not_only_by_its_first_part() {
+    assert!(super::NOT_FOR_A_RUN_GRANT.contains(&"find-repos-of-install"));
+}
+
+/// `deb-systemd-invoke` has `systemctl` act on the unit it is named (round 4 of #7828's review).
+/// Its last part reaches the `invoke` row, Python's task runner's, but by chance, so it is
+/// refused by a row of its own (round 12).
+#[test]
+fn deb_systemd_invoke_is_refused_by_a_row_of_its_own_and_not_only_by_its_last_part() {
+    assert!(super::NOT_FOR_A_RUN_GRANT.contains(&"deb-systemd-invoke"));
+}
+
+/// Rows that were there before #7828 and that a row it added now reaches by a form of their name
+/// as well (round 8 of its review): `systemd` reaches the `systemd-<name>` and `<name>-systemd`
+/// programs, and `supervise`, `svscan`, `setuidgid` and `softlimit` reach their `s6-` twins. Their
+/// `run_grants` tests pass through either row, so a give-back of the forms (#7825) must not take
+/// them with it: each keeps a row of its own.
+#[test]
+fn the_rows_a_new_rows_form_also_reaches_are_each_kept_as_a_row_of_their_own() {
+    for name in [
+        "systemd-run",
+        "systemd-cat",
+        "systemd-inhibit",
+        "systemd-socket-activate",
+        "systemd-notify",
+        "systemd-dissect",
+        "garb-systemd",
+        "mysql-systemd",
+        "s6-supervise",
+        "s6-svscan",
+        "s6-setuidgid",
+        "s6-softlimit",
+    ] {
+        assert!(super::NOT_FOR_A_RUN_GRANT.contains(&name), "{name}");
+    }
+}
+
+/// s6's `s6-envuidgid`, `s6-fghack` and `s6-setlock` run the program after them, and `s6-rc-init`
+/// hands a running s6 the service folders of a compiled database a chat may have written, as
+/// `s6-rc-update` does (round 13 of #7828's review). Daemontools' `envuidgid`, `fghack` and
+/// `setlock` rows and the `init` row reach them by their last part, but only by chance, from
+/// another family, so each is refused by a row of its own.
+#[test]
+fn the_s6_programs_other_families_rows_reach_by_chance_each_have_a_row_of_their_own() {
+    for name in ["s6-envuidgid", "s6-fghack", "s6-setlock", "s6-rc-init"] {
+        assert!(super::NOT_FOR_A_RUN_GRANT.contains(&name), "{name}");
+    }
+}
+
+/// The programs of other families that the new `init` and `telinit` rows reach by their last part,
+/// only by chance (round 14 of #7828's review): `cloud-init` runs the `bootcmd` and `runcmd` of the
+/// file it is handed, Yelp's `dumb-init` and LXC's `lxc-init` run the command after them, and s6's
+/// `s6-linux-init`, its stage 1, runs the `rc.init` of the folder its `-c` names; its
+/// `s6-linux-init-telinit` is kept with it on the conservative side. Each is refused by a row of
+/// its own.
+#[test]
+fn the_programs_the_init_rows_reach_by_chance_each_have_a_row_of_their_own() {
+    for name in [
+        "cloud-init",
+        "dumb-init",
+        "lxc-init",
+        "s6-linux-init",
+        "s6-linux-init-telinit",
+    ] {
+        assert!(super::NOT_FOR_A_RUN_GRANT.contains(&name), "{name}");
+    }
+}
+
+/// Programs of other families that a new row reaches by a form only by chance (round 20 of
+/// #7828's review): Raku's `prove6` runs the test files it is pointed at and reaches `prove`
+/// without its version; `fakeroot-ng`, a project of its own, runs the command after it and
+/// reaches `fakeroot` by its first part; and `grunt-init` runs a template's code and reaches
+/// `init` by its last part. Each is refused by a row of its own.
+#[test]
+fn the_programs_the_prove_fakeroot_and_init_rows_reach_by_chance_each_have_a_row_of_their_own() {
+    for name in ["prove6", "fakeroot-ng", "grunt-init"] {
+        assert!(super::NOT_FOR_A_RUN_GRANT.contains(&name), "{name}");
+    }
+}
+
+/// Programs #7833 names that are refused today only because another family's row meets a form
+/// of their name by chance (rounds 13, 14, 16 and 19 of #7828's review): REFUSED_NAMES' `rc`
+/// reaches s6's `s6-rc`, `update-rc.d`, `invoke-rc.d` and OpenRC's `rc-service` and `rc-status`;
+/// the `service` row reaches daemontools' `update-service`; the `envdir`, `setsid` and
+/// `svscanboot` rows reach `s6-envdir`, `s6-setsid` and `s6-svscanboot`; and the `node` prefix
+/// reaches `nodemon`. Each runs or starts what it is handed, so a give-back of the forms (#7825)
+/// must not take it with it: each is refused by a row of its own.
+#[test]
+fn the_7833_programs_other_families_rows_reach_by_chance_each_have_a_row_of_their_own() {
+    for name in [
+        "s6-rc",
+        "update-rc.d",
+        "invoke-rc.d",
+        "rc-service",
+        "rc-status",
+        "update-service",
+        "s6-envdir",
+        "s6-setsid",
+        "s6-svscanboot",
+        "nodemon",
+    ] {
+        assert!(super::NOT_FOR_A_RUN_GRANT.contains(&name), "{name}");
+    }
+}
+
+/// Rows that were there before #7833 and that a row it added now reaches by a form of their name
+/// as well: ucspi-tcp's `tcpserver` and `tcpclient` reach s6-networking's `s6-tcpserver` and
+/// `s6-tcpclient` by their last part, and libslack's `daemon` reaches `start-stop-daemon` and
+/// OpenRC's `supervise-daemon`. Their `run_grants` tests pass through either row, so a give-back
+/// of the forms (#7825) must not take them with it: each keeps a row of its own.
+#[test]
+fn the_rows_a_7833_rows_form_also_reaches_are_each_kept_as_a_row_of_their_own() {
+    for name in [
+        "s6-tcpserver",
+        "s6-tcpclient",
+        "start-stop-daemon",
+        "supervise-daemon",
+    ] {
+        assert!(super::NOT_FOR_A_RUN_GRANT.contains(&name), "{name}");
+    }
 }

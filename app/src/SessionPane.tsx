@@ -77,7 +77,7 @@ import { watchForNoEcho } from "./noEcho";
 import { watchWrites } from "./stuckWrites";
 import { keepAltScreenToRows } from "./altScreenRows";
 import { useProjectShown } from "./projectShown";
-import { eventHandled, viewOpening } from "./slowLog";
+import { eventHandled, useMarkedOnMount, viewOpening } from "./slowLog";
 import { FIRST_PAGE, keepInView, pageHistory } from "./historyPages";
 
 /** A full reset (RIS): what a pane is written before the screen of a view opened again. */
@@ -142,6 +142,8 @@ export function SessionPane({
   /** **The chat's program has ended** (#4756): its last screen stays, and takes no input. */
   readOnly?: boolean;
 }) {
+  // A pane's mount costs a frame: the stall log marks it (`slowLog.ts`, #7891).
+  useMarkedOnMount("pane-mount");
   const holder = useRef<HTMLDivElement>(null);
   const terminal = useRef<Terminal | undefined>(undefined);
   /** The terminal and its view this pane draws now, while it draws one. */
@@ -180,6 +182,8 @@ export function SessionPane({
     colour: () => linkColour(inForce()),
     // *Links in this pane…* (#6220) reads the screen of the terminal this pane draws now.
     onScreen: () => shownLive.current?.links.onScreen() ?? Promise.resolve([]),
+    // Where its program says it is now (OSC 7, #6367), which its relative paths start from.
+    folder: () => shownLive.current?.links.folder() ?? null,
     onChat,
   });
   /** Says something in the pane, in the terminal's own hand, while it is up. */
@@ -247,7 +251,7 @@ export function SessionPane({
       if (link === undefined) return;
       if (id === "terminal.openLink") {
         // A chat's card stands at the link: the menu has gone with its row (#6442).
-        if (linkHands !== undefined) void openLink(link.candidate, linkHands, null, link.place);
+        if (linkHands !== undefined) void openLink(link.candidate, linkHands, link.place);
         return;
       }
       const out = navigator.clipboard as ClipboardOut | undefined;

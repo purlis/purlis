@@ -168,6 +168,13 @@ pub enum PoolLink {
     OperatorKeyChanged,
     /// It did not answer, and why.
     Down { why: String },
+    /// **Its machine answers, but refuses** (#7187, Refused): its sign-in, Docker or forwarding
+    /// fails, and why. purlis stopped trying on its own; Check pool says what changed.
+    Refused { why: String },
+    /// **Its machine presents another host key, CA or engine than the pinned one** (#7187, Host
+    /// key changed), and why, as a link says it: a security stop, never tried again on its own;
+    /// the person says it is all right in the pool's settings.
+    HostKeyChanged { why: String },
     /// It suspended itself, a day without a link (#2051): its container is stopped, its home
     /// kept, and the window's next chat there starts it again. A check never wakes it.
     Suspended,
@@ -556,8 +563,14 @@ pub fn add_on(machine: &Machine, pool: &Pool) -> Result<PoolRow, String> {
 pub enum PoolRemoval {
     /// It is gone, or what of it stays is said in `left`.
     Removed { left: Option<String> },
-    /// Its machine, `host`, doesn't answer, `why`: nothing was removed, and nothing was sent.
+    /// Its machine, `host`, doesn't answer, or presents another key or engine, `why`: nothing
+    /// was removed, and nothing was sent. Such a machine is never contacted (#7187, Unreachable,
+    /// Host key changed).
     Unreachable { why: String, host: String },
+    /// Its machine, `host`, answers and refuses, `why` (#7187, Refused): nothing was removed.
+    /// Remove, which cleans the machine, stays offered beside Forget it here, and goes on where
+    /// it is asked again.
+    Refused { why: String, host: String },
 }
 
 /// **Removes the pool `name`**: this desktop is taken out of its runner's peers over a link of
@@ -570,7 +583,8 @@ pub enum PoolRemoval {
 /// `discarding` names the held runners whose conversations the person was asked about, and agreed
 /// to discard with the pool (#4860): a runner held now that it does not name removes nothing.
 /// A pool on another machine that doesn't answer is removed not at all: the answer says so, and
-/// the window offers to forget it here.
+/// the window offers to forget it here. One that answers and refuses is offered Remove as well,
+/// which goes on where `despite_its_check` says it was asked again (#7187).
 #[tauri::command]
 #[specta::specta]
 pub async fn remove_docker_pool(
@@ -579,6 +593,7 @@ pub async fn remove_docker_pool(
     name: String,
     elsewhere: bool,
     discarding: Vec<String>,
+    despite_its_check: bool,
 ) -> Result<PoolRemoval, String> {
     #[cfg(unix)]
     {
@@ -604,7 +619,7 @@ pub async fn remove_docker_pool(
                     });
                 }
                 let machine = Machine::here(&config)?;
-                if let Some(unreachable) = unreachable_of(&machine, &name) {
+                if let Some(unreachable) = unreachable_of(&machine, &name, despite_its_check) {
                     return Ok(unreachable);
                 }
                 as_the_person_was_told(&machine, &name, elsewhere)?;
@@ -612,7 +627,7 @@ pub async fn remove_docker_pool(
                 remove_on(&machine, &name, &discarding)
             };
             if let Some(host) = tauri::Manager::try_state::<crate::sessionhost::SessionHost>(&app) {
-                links_end_once_gone(&host.connection(), &config, &name);
+                links_end_once_gone(&host.connection(), &config, &name, false);
             }
             // A removed pool keeps no login opt-in, which is kept on disk now (#7190): a store
             // that could not take one out is said with what stays, and it no longer applies.
@@ -632,7 +647,7 @@ pub async fn remove_docker_pool(
     }
     #[cfg(not(unix))]
     {
-        let _ = (app, planes, name, elsewhere, discarding);
+        let _ = (app, planes, name, elsewhere, discarding, despite_its_check);
         Err(NOT_HERE.to_owned())
     }
 }
@@ -653,8 +668,15 @@ pub async fn forget_docker_pool(
         let held = planes.every_held();
         crate::off_the_window("forgetting a pool", move || {
             let config = config_root()?;
-            let left = forgotten_here(&config, &name)?;
-            Ok(gone_from_here(&app, &held, &config, &name, &left))
+            let host = tauri::Manager::try_state::<crate::sessionhost::SessionHost>(&app)
+                .map(|host| host.connection());
+            forget_on(
+                &config,
+                &name,
+                &held,
+                crate::browsers::browsers(&app).as_deref(),
+                host.as_deref(),
+            )
         })
         .await
     }
@@ -665,10 +687,29 @@ pub async fn forget_docker_pool(
     }
 }
 
+/// **[`forget_docker_pool`] under `config`, as the window does it**: pool `name` forgotten here,
+/// and let go of by the window, its `browsers` first and then `connection`'s links to it. What
+/// stays, as the window says it; `None` where nothing does. The behaviour suite forgets a pool
+/// through here (#7816).
+#[cfg(unix)]
+pub(crate) fn forget_on(
+    config: &std::path::Path,
+    name: &str,
+    held: &[std::sync::Arc<crate::planes::Held>],
+    browsers: Result<&crate::browsers::WindowBrowsers, &String>,
+    connection: Option<&crate::hostedsessions::Connection>,
+) -> Result<Option<String>, String> {
+    let left = forgotten_here(config, name)?;
+    Ok(let_go_here(held, browsers, connection, config, name, &left))
+}
+
 /// [`forget_docker_pool`] under `config`, before the window lets go of the pool: forgotten, and
 /// [`let_go_of`]. What stays on its machine, as the core says it.
 #[cfg(unix)]
-fn forgotten_here(config: &std::path::Path, name: &str) -> Result<String, String> {
+fn forgotten_here(
+    config: &std::path::Path,
+    name: &str,
+) -> Result<Vec<purlis_core::pools::LeftThere>, String> {
     let left = purlis_core::pools::forget_untrusted(config, name)
         .map_err(|why| refused_said(&why.to_string()))?;
     let_go_of(config, name);
@@ -693,25 +734,71 @@ fn gone_from_here(
     held: &[std::sync::Arc<crate::planes::Held>],
     config: &std::path::Path,
     name: &str,
-    left: &str,
+    left: &[purlis_core::pools::LeftThere],
+) -> Option<String> {
+    let host = tauri::Manager::try_state::<crate::sessionhost::SessionHost>(app)
+        .map(|host| host.connection());
+    let_go_here(
+        held,
+        crate::browsers::browsers(app).as_deref(),
+        host.as_deref(),
+        config,
+        name,
+        left,
+    )
+}
+
+/// [`gone_from_here`], given the window's `browsers` and the `connection` to its host.
+#[cfg(unix)]
+fn let_go_here(
+    held: &[std::sync::Arc<crate::planes::Held>],
+    browsers: Result<&crate::browsers::WindowBrowsers, &String>,
+    connection: Option<&crate::hostedsessions::Connection>,
+    config: &std::path::Path,
+    name: &str,
+    left: &[purlis_core::pools::LeftThere],
 ) -> Option<String> {
     let logins_kept = crate::chatbrowsers::forget_pool_logins_in(held, name).err();
     // Its browsers first, while their links stand: each is stopped on its machine where that
     // answers, and one it did not answer for is listed as left there (#7187 item 6).
-    let browsers_left = match crate::browsers::browsers(app) {
+    let browsers_left = match browsers {
         Ok(browsers) => crate::browsers::left_on_the_machine(browsers.end_on_forgotten(name).left),
         Err(why) => {
             tracing::warn!("purlis: the browsers on forgotten pool {name} were not ended: {why}");
             None
         }
     };
-    if let Some(host) = tauri::Manager::try_state::<crate::sessionhost::SessionHost>(app) {
-        links_end_once_gone(&host.connection(), config, name);
+    if let Some(connection) = connection {
+        links_end_once_gone(connection, config, name, true);
     }
-    let said = (!left.is_empty()).then(|| crate::devices::shown_safely(left));
     // What stays, said together: a login opt-in the store could not take out is one of them.
-    said_together([said, browsers_left, logins_kept])
+    said_together([stays_said(left), browsers_left, logins_kept])
 }
+
+/// **What stays on the machine of a pool forgotten here, as the window says it** (#7873); `None`
+/// where nothing does. Each part from elsewhere (the machine's name, the runner's, its container
+/// and volume) is shown safely on its own, up to [`MOST_PART_SHOWN`]
+/// ([`crate::devices::shown_safely_within`]), and the sentence is made of the parts so shown: it
+/// is never cut as a whole, and no part purlis keeps is long enough to be cut, so the machine's
+/// name and the commands that remove what stays there are always whole in it.
+fn stays_said(left: &[purlis_core::pools::LeftThere]) -> Option<String> {
+    let safe = |text: &str| crate::devices::shown_safely_within(text, MOST_PART_SHOWN);
+    let shown: Vec<purlis_core::pools::LeftThere> = left
+        .iter()
+        .map(|one| purlis_core::pools::LeftThere {
+            runner: safe(&one.runner),
+            container: safe(&one.container),
+            volume: safe(&one.volume),
+            host: safe(&one.host),
+        })
+        .collect();
+    (!shown.is_empty()).then(|| purlis_core::pools::LeftThere::all_said(&shown))
+}
+
+/// The most characters of one part of Forget's answer the window is shown ([`stays_said`]): a
+/// machine's name, the longest part, is at most 253 characters, as a route holds it (a DNS name's
+/// limit); a container's id is 64, and a runner's name and its volume's fewer than this.
+const MOST_PART_SHOWN: usize = 253;
 
 /// What stays after a pool is removed or forgotten, said as one: each line there is, one after
 /// the other; none where there is none.
@@ -725,24 +812,35 @@ fn said_together(lines: impl IntoIterator<Item = Option<String>>) -> Option<Stri
 /// **Remove of pool `name` where its machine doesn't answer**: nothing is removed, and the window
 /// offers to forget it here. `None` for a pool on this machine, or one whose machine answers.
 #[cfg(unix)]
-fn unreachable_of(machine: &Machine, name: &str) -> Option<PoolRemoval> {
+fn unreachable_of(machine: &Machine, name: &str, despite_its_check: bool) -> Option<PoolRemoval> {
     let pools = purlis_core::runners::pools(&machine.config).ok()?;
     let pool = pools.iter().find(|pool| pool.name() == name)?;
     let host = pool.remote_engine()?.host().to_owned();
     let finding = purlis_core::sshroute::pool::docker_of(&machine.docker, pool).err()?;
-    unreachable_said(&host, &finding)
+    let said = unreachable_said(&host, &finding);
+    // Asked again by the person after it said the machine answers: Remove goes on as it did
+    // before (#7122, #7139). A machine that does not answer is never gone on to.
+    if despite_its_check && matches!(said, PoolRemoval::Refused { .. }) {
+        return None;
+    }
+    Some(said)
 }
 
-/// [`unreachable_of`], once the machine `host` was found: only one that can't be reached.
+/// [`unreachable_of`], once the machine `host` was found: whatever it found, for Remove can
+/// reach nothing of a pool that is not reachable, whether the machine doesn't answer, refuses
+/// the sign-in, Docker or forwarding, or presents another key or engine (#7187: Forget works in
+/// every state).
 #[cfg(unix)]
-fn unreachable_said(
-    host: &str,
-    finding: &purlis_core::sshroute::connect::Finding,
-) -> Option<PoolRemoval> {
-    purlis_core::poolsetup::connecting::unreachable(finding).then(|| PoolRemoval::Unreachable {
-        why: crate::devices::shown_safely(&purlis_core::poolsetup::connect_said(finding)),
-        host: host.to_owned(),
-    })
+fn unreachable_said(host: &str, finding: &purlis_core::sshroute::connect::Finding) -> PoolRemoval {
+    let why = crate::devices::shown_safely(&purlis_core::poolsetup::connect_said(finding));
+    let host = host.to_owned();
+    // Refused is a machine that answers and says no: not one that is silent, and not one whose
+    // key or engine changed, which nothing is sent to.
+    if finding.remote_state() == purlis_core::sshroute::connect::RemoteState::Refused {
+        PoolRemoval::Refused { why, host }
+    } else {
+        PoolRemoval::Unreachable { why, host }
+    }
 }
 
 /// Refused, with nothing done, where what Remove would do to pool `name` is no longer what the
@@ -787,6 +885,7 @@ fn links_end_once_gone(
     connection: &crate::hostedsessions::Connection,
     config: &std::path::Path,
     name: &str,
+    forgotten: bool,
 ) {
     let read = purlis_core::runners::pools(config)
         .map(|pools| pools.iter().any(|pool| pool.name() == name))
@@ -796,7 +895,7 @@ fn links_end_once_gone(
         });
     match read {
         Ok(true) => {}
-        Ok(false) => connection.pool_removed(name),
+        Ok(false) => connection.pool_removed(name, forgotten),
         Err(why) => {
             tracing::warn!("purlis: what this machine keeps of its pools was not read: {why}");
             connection.links_to_pool_end(name);

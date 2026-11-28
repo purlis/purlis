@@ -27,7 +27,10 @@
 //! - The setting is read from the **plane root's committed file** alone. The local file can only
 //!   tighten it ([`Settings::read`]).
 //! - It is **resolved once, at a chat's start** ([`at_start`]), and handed to the chat's hooks in
-//!   [`ENV`], which the app sets after anything a profile set.
+//!   [`ENV`], which the app sets after anything a profile set. The app's forge route is held to the
+//!   same rule for `guards.merge` ([`crate::forge::mergestance`]): it reads the policy live, for
+//!   the chat (never looser than its dispatch chain) and never looser than the chat started, so a
+//!   tightening reaches an open chat at once and a loosening press with its next start.
 //! - What a start resolves is never looser than what **this person last accepted**
 //!   ([`crate::sandbox::local::policy_accepted`], in their config home, which no sandboxed chat
 //!   writes). A tightening is accepted as the start reads it; a loosening waits for the person's
@@ -51,7 +54,7 @@
 //!
 //! [ADR 0125]: ../../../docs/adr/0125-blocks-are-off-by-default-and-opt-in-per-family.md
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// The table of the committed settings file that holds these keys.
@@ -59,10 +62,54 @@ pub const TABLE: &str = "policy";
 
 /// The key naming the template.
 pub const TEMPLATE_KEY: &str = "template";
+/// The `[policy]` key for lineage, a parent chat taking up its ended child's cut branch through
+/// the forge route: `"allow"` (the default, nothing set) or `"deny"`, the strict value.
+pub const LINEAGE_KEY: &str = "lineage";
 
 /// The variable a chat's hooks read what their chat started with from ([`Resolved::spelled`]).
 /// Set by the app at the launch, after anything a profile set, and never inherited.
 pub const ENV: &str = "PURLIS_POLICY";
+
+/// **Where this machine's acceptance of a project's `[policy]` lives, as a refusal names it**
+/// (ADR 0130 §7, §8): acceptance is per machine, so a chat started on another machine (a runner's
+/// or a pool's, #7722) is told which machine's window accepts it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcceptedOn<'a> {
+    /// The machine this chat runs on.
+    ThisMachine,
+    /// Another machine, by the name the person knows it by.
+    Machine(&'a str),
+}
+
+impl AcceptedOn<'_> {
+    /// "on this machine", or "on <machine>".
+    fn on(self) -> String {
+        match self {
+            Self::ThisMachine => "on this machine".to_owned(),
+            Self::Machine(name) => format!("on {name}"),
+        }
+    }
+
+    /// The window that accepts it: purlis's own, on that machine.
+    fn window(self) -> String {
+        match self {
+            Self::ThisMachine => "purlis's window".to_owned(),
+            Self::Machine(name) => format!("purlis's window on {name}"),
+        }
+    }
+}
+
+/// **Why a refusal an unaccepted policy causes was made, and the way out** (ADR 0130 §7): the
+/// policy is not accepted where it lives (`on`), and only that window accepts it. Never "set the
+/// family to `log`": loosening the family the policy holds changes nothing until it is accepted.
+/// A clause to follow "because "; the caller says what was refused.
+pub fn unaccepted_said(on: AcceptedOn<'_>) -> String {
+    format!(
+        "this project's policy isn't accepted {}. A person accepts it in {}; a chat cannot.",
+        on.on(),
+        on.window()
+    )
+}
 
 /// One family of purlis's refusals (Q308, from the #6970 inventory).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -521,9 +568,33 @@ pub struct Settings {
     /// and lifted, the way a family is. A file that does not read denies every dispatch across
     /// personas ([`crate::dispatchgrant::Denied::all`]).
     pub denies: crate::dispatchgrant::Denied,
+    /// **Whether the project denies lineage** (`[policy] lineage = "deny"`, [`LINEAGE_KEY`]): a
+    /// parent chat taking up its ended child's cut branch through the forge route. An allowance
+    /// whose strict value is the denial, so **`false` is what a file that says nothing means**,
+    /// and a value purlis cannot read, a file that is not TOML and a `HEAD` git could not read all
+    /// deny it ([`Self::from_text`], [`Self::read`]).
+    pub lineage_denied: bool,
+    /// **The branches the project's committed `[risk] protected_branches` names** (names, or
+    /// patterns with `*`): what the forge route refuses every chat push to. Read from the same
+    /// committed text as the rest, so a list edited in the working tree and not committed is no
+    /// list; an unread file adds none, which [`Resolved`]'s accepted floor then keeps.
+    pub protected: Vec<String>,
 }
 
 impl Settings {
+    /// **Whether the committed `[policy]` itself lets merges through the forge route** (the
+    /// person's ruling of 2026-11-22): it names `guards.merge` by key, or a template other than
+    /// the default `watch`. A project with no `[policy]`, or on `watch` with no `guards.merge`,
+    /// runs the guard as `log` for the hook by the template's default, and the route holds its
+    /// merges. Not enough alone: [`Resolved::merges_opted_in`] needs the person's press too.
+    pub fn merges_opted_in(&self) -> bool {
+        // A file that did not read, or holds a value that did not, is `strict` and opts in to nothing.
+        !self.unread
+            && self.refused.is_empty()
+            && (self.overrides.contains_key(&Family::GuardsMerge)
+                || (self.template_said && self.template != Template::Watch))
+    }
+
     /// What `text`, a settings file, says; the default where it is `None`, holds no `[policy]`,
     /// or is not TOML (that file's own reader says why).
     pub fn from_text(text: Option<&str>) -> Self {
@@ -545,6 +616,7 @@ impl Settings {
             said.template = Template::Strict;
             said.template_said = true;
             said.overrides.clear();
+            said.lineage_denied = true;
         }
         // A `log` a family does not take is that family enforced, and said (the review of
         // #7105): read, so never the whole policy strict.
@@ -563,18 +635,22 @@ impl Settings {
                     "the project's settings file is not TOML, so every family is enforced"
                         .to_owned(),
                 ],
+                lineage_denied: true,
                 ..Self::default()
             };
         };
         let sandbox = SandboxLevel::of_sandbox_mode(&top);
+        let protected = crate::askrisk::protected_in(&top);
         let Some(table) = top.get(TABLE).cloned() else {
             return Self {
                 sandbox,
+                protected,
                 ..Self::default()
             };
         };
         let mut said = Self {
             sandbox,
+            protected,
             ..Self::default()
         };
         let Some(table) = table.as_table() else {
@@ -583,6 +659,7 @@ impl Settings {
             said.refused.push(format!(
                 "[{TABLE}] is not a table, so every family is enforced"
             ));
+            said.lineage_denied = true;
             return said;
         };
         for (key, value) in table {
@@ -595,6 +672,18 @@ impl Settings {
                         said.refused.push(format!(
                             "{TABLE}.{TEMPLATE_KEY} is not open, watch, hold, team or strict, so \
                              every family it does not override is enforced"
+                        ));
+                    }
+                }
+            } else if key == LINEAGE_KEY {
+                // An allowance: `deny` is the tightening, and anything else is read as it.
+                match value.as_str() {
+                    Some("allow") => {}
+                    Some("deny") => said.lineage_denied = true,
+                    _ => {
+                        said.lineage_denied = true;
+                        said.refused.push(format!(
+                            "{TABLE}.{LINEAGE_KEY} is not allow or deny, so lineage is denied"
                         ));
                     }
                 }
@@ -715,6 +804,9 @@ impl Settings {
                             unread: true,
                             taken: Vec::new(),
                             denies: crate::dispatchgrant::Denied::all(),
+                            // As unread as a `HEAD` that does not read (below): no lineage.
+                            lineage_denied: true,
+                            protected: Vec::new(),
                         },
                     },
                 }
@@ -735,11 +827,18 @@ impl Settings {
                 unread: true,
                 taken: Vec::new(),
                 denies: crate::dispatchgrant::Denied::all(),
+                lineage_denied: true,
+                protected: Vec::new(),
             },
         };
         let local = Self::from_text(layer_text(root, Which::Local).text());
         // The local file can add a deny, never take one away.
         project.denies = project.denies.with(&local.denies);
+        // And a denial of lineage; never one taken away. The protected branches are the committed
+        // file's alone, as `[risk]` is.
+        project.lineage_denied |= local.lineage_denied;
+        project.protected.sort();
+        project.protected.dedup();
         for family in Family::ALL {
             // Only what the local file says: a family it is silent on is the project's.
             let mine = local
@@ -1101,7 +1200,14 @@ pub fn digest_of(root: &Path) -> String {
 fn digest(resolved: &Resolved) -> String {
     use sha2::Digest;
     // The denies are part of what is accepted, so of what is digested (the review of #7113).
-    let text = format!("{}\n{}", resolved.spelled(), resolved.denies.spelled());
+    let text = format!(
+        "{}\n{}\nmerges={}\nlineage={}\nprotected={}",
+        resolved.spelled(),
+        resolved.denies.spelled(),
+        resolved.merges,
+        resolved.lineage,
+        resolved.protected_spelled()
+    );
     crate::extension::hex(&sha2::Sha256::digest(text.as_bytes()))
 }
 
@@ -1110,10 +1216,22 @@ const DENIES_KEPT: &str = "dispatch.denies";
 
 /// The key the template is spelled and kept under, at the level `off` only: no family's key.
 const TEMPLATE_KEPT: &str = "template";
+/// The key an acceptance keeps a denial of lineage under ([`Resolved::lineage`]), kept only where
+/// lineage was denied: an acceptance with none (from before the key existed) reads as allowed,
+/// the default.
+const LINEAGE_KEPT: &str = "lineage";
+
+/// The key an acceptance keeps the protected branches it accepted under
+/// ([`Resolved::protected_branches`]), one per line (a branch name has no control character).
+const PROTECTED_KEPT: &str = "risk.protected_branches";
+
+/// The key an acceptance keeps the merge opt-in under ([`Resolved::merges_opted_in`]), kept only
+/// where it was accepted: an acceptance from before it existed has none, which reads as not opted in.
+const MERGES_KEPT: &str = "guards.merge.opted_in";
 
 /// How every family runs for one chat: what [`at_start`] resolved, the sandbox's level, and the
 /// dispatch denies.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Resolved {
     modes: BTreeMap<Family, Mode>,
     /// The project's sandbox level ([`SandboxLevel`]); the `sandbox` family's mode follows it and
@@ -1125,7 +1243,46 @@ pub struct Resolved {
     template: Template,
     /// The dispatch denies (`[dispatch.denies]`, ticket T1.1-73).
     denies: crate::dispatchgrant::Denied,
+    /// **Whether the project opted in to merges through the forge route** ([`Settings::merges_opted_in`]).
+    /// Part of what a person accepts: turning it on is a loosening that waits for the press,
+    /// though `guards.merge` itself may read `log` either way (the default `watch` runs it as
+    /// `log`). Taking it away is a tightening, at once. An acceptance kept before this existed
+    /// reads as not opted in.
+    merges: bool,
+    /// **Whether a parent may take up its ended child's cut branch through the forge route**
+    /// (`[policy] lineage`, [`Settings::lineage_denied`]): an allowance, on by default, whose
+    /// strict value is the denial. Denying it is a tightening that holds at once and is kept;
+    /// allowing it again is a loosening that waits for the press. Unlike a family, it is not
+    /// carried to a hook ([`Self::spelled`]): only the app's route asks it.
+    lineage: bool,
+    /// **The protected branches the project's committed file named** ([`Settings::protected`]),
+    /// as this person accepted them: never fewer ([`Self::stricter`]), and a name the project
+    /// drops waits for the press ([`Self::protection_lifted`]).
+    protected: BTreeSet<String>,
+    /// **The families enforced only because this machine's acceptance is Broken or Waiting**
+    /// (ADR 0130 §7): enforced here, where the project's committed file under this machine's
+    /// locks would not enforce them. What a refusal names as its cause ([`Self::unaccepted`]).
+    /// A cause, not a mode: it never changes how a family runs, and equality ignores it.
+    unaccepted: BTreeSet<Family>,
+    /// **The dispatch denies held only because the acceptance is Broken or Waiting**: in
+    /// [`Self::denies`], and not in what the committed file denies.
+    unaccepted_denies: crate::dispatchgrant::Denied,
 }
+
+/// Equal where they run the same: the cause of an enforced family ([`Resolved::unaccepted`]) is
+/// what a refusal says, not how anything runs, so a policy kept as accepted compares as it runs.
+impl PartialEq for Resolved {
+    fn eq(&self, other: &Self) -> bool {
+        self.modes == other.modes
+            && self.level == other.level
+            && self.denies == other.denies
+            && self.merges == other.merges
+            && self.lineage == other.lineage
+            && self.protected == other.protected
+    }
+}
+
+impl Eq for Resolved {}
 
 impl Resolved {
     /// Every family at `mode`, the sandbox off where `mode` is and at the floor otherwise: what a
@@ -1145,6 +1302,7 @@ impl Resolved {
             level,
             template,
             crate::dispatchgrant::Denied::default(),
+            false,
         )
     }
 
@@ -1153,6 +1311,7 @@ impl Resolved {
     pub fn strict() -> Self {
         Self {
             denies: crate::dispatchgrant::Denied::all(),
+            lineage: false,
             ..Self::all(Mode::Enforce)
         }
     }
@@ -1164,6 +1323,7 @@ impl Resolved {
         level: SandboxLevel,
         template: Template,
         denies: crate::dispatchgrant::Denied,
+        merges: bool,
     ) -> Self {
         modes.insert(Family::Sandbox, mode_of_level_under(level, template));
         // The template matters only at the level `off`, so it is kept only there: two resolved
@@ -1178,6 +1338,11 @@ impl Resolved {
             level,
             template,
             denies,
+            merges,
+            lineage: true,
+            protected: BTreeSet::new(),
+            unaccepted: BTreeSet::new(),
+            unaccepted_denies: crate::dispatchgrant::Denied::default(),
         }
     }
 
@@ -1189,17 +1354,29 @@ impl Resolved {
         if locks.enforcement_floor(Family::Sandbox).is_some() {
             level = level.max(SandboxLevel::Floor);
         }
+        let modes: BTreeMap<Family, Mode> = Family::ALL
+            .into_iter()
+            .map(|family| (family, under(settings, locks, family)))
+            .collect();
+        // The opt-in counts only where it loosens the route: a `guards.merge` that resolves to
+        // `enforce` (a `hold`, `team` or `strict` template, a lock, or the key itself) holds
+        // merges in the hook and the route alike, so there is nothing to wait for.
+        let merges = settings.merges_opted_in()
+            && modes
+                .get(&Family::GuardsMerge)
+                .is_some_and(|mode| *mode < Mode::Enforce);
         // What the hooks do with the `read` and `write` forbids follows the level and the
         // template (M75-11): `log` at the level `off` under any template but `open`.
-        Self::of_modes(
-            Family::ALL
-                .into_iter()
-                .map(|family| (family, under(settings, locks, family)))
-                .collect(),
+        let mut resolved = Self::of_modes(
+            modes,
             level,
             settings.template,
             settings.denies.clone(),
-        )
+            merges,
+        );
+        resolved.lineage = !settings.lineage_denied && !locks.forbids_lineage();
+        resolved.protected = settings.protected.iter().cloned().collect();
+        resolved
     }
 
     /// **How a chat runs, with `chain` the strictest policy along the chain that dispatched it**
@@ -1231,10 +1408,18 @@ impl Resolved {
         &self.denies
     }
 
+    /// **Whether merges through the forge route are opted in and accepted**: the project's
+    /// committed `[policy]` names `guards.merge` or a template other than `watch`
+    /// ([`Settings::merges_opted_in`]), and the person pressed Accept for it. In [`in_force`] it
+    /// is both at once.
+    pub fn merges_opted_in(&self) -> bool {
+        self.merges
+    }
+
     /// The stricter of `self` and `other`, family by family, the stricter level, and every deny
     /// of either.
     pub fn stricter(&self, other: &Self) -> Self {
-        Self::of_modes(
+        let mut stricter = Self::of_modes(
             Family::ALL
                 .into_iter()
                 .map(|family| (family, self.mode(family).max(other.mode(family))))
@@ -1247,18 +1432,151 @@ impl Resolved {
                 self.template
             },
             self.denies.with(&other.denies),
-        )
+            self.merges && other.merges,
+        );
+        // An allowance holds only where both allow it; a protection where either has it.
+        stricter.lineage = self.lineage && other.lineage;
+        stricter.protected = self.protected.union(&other.protected).cloned().collect();
+        // **A cause is said only where acceptance is the reason for this chat** (ADR 0130 §7): a
+        // family one side enforces with no cause (the start's [`ENV`], the chain's policy, which
+        // carry none) is enforced on its own merits, and the press would not lift its refusal.
+        let own_merits = |side: &Self, family: Family| {
+            side.mode(family) == Mode::Enforce && !side.unaccepted(family)
+        };
+        stricter.unaccepted = self
+            .unaccepted
+            .union(&other.unaccepted)
+            .copied()
+            .filter(|family| !own_merits(self, *family) && !own_merits(other, *family))
+            .collect();
+        stricter.unaccepted_denies = self.unaccepted_denies.with(&other.unaccepted_denies);
+        stricter
+    }
+
+    /// **The policy in force where `accepted` is what this machine accepted and `committed` what
+    /// the project's file says under its locks**: their stricter, with each family it enforces
+    /// that `committed` alone would not marked as held by the unaccepted policy (ADR 0130 §7).
+    /// Under a held acceptance with nothing waiting, `committed` is never looser, and nothing
+    /// is marked.
+    fn accepting(committed: &Self, accepted: &Self) -> Self {
+        let mut resolved = committed.stricter(accepted);
+        resolved.unaccepted = Family::ALL
+            .into_iter()
+            .filter(|family| {
+                resolved.mode(*family) == Mode::Enforce && committed.mode(*family) < Mode::Enforce
+            })
+            .collect();
+        resolved.unaccepted_denies = crate::dispatchgrant::Denied::parse(
+            &resolved.denies.without(&committed.denies).join("|"),
+        );
+        resolved
+    }
+
+    /// **Whether `family` is enforced only because this machine's acceptance of the project's
+    /// policy is Broken or Waiting** (ADR 0130 §7): its refusal names the unaccepted policy, and
+    /// never tells the person to set the family to `log`. False for a family enforced on its own
+    /// merits: by the committed file, its template, or an administrator's lock.
+    pub fn unaccepted(&self, family: Family) -> bool {
+        self.unaccepted.contains(&family)
+    }
+
+    /// The keys of [`Self::unaccepted`]'s families, as the app's Policy answer carries them
+    /// ([`crate::hookwire::Answer::Policy`]).
+    pub fn unaccepted_keys(&self) -> Vec<String> {
+        self.unaccepted
+            .iter()
+            .map(|family| family.key().to_owned())
+            .collect()
+    }
+
+    /// **This, with the families `keys` names marked as held by the unaccepted policy**: what a
+    /// hook reads off the app's Policy answer. A key it does not know, or a family this does not
+    /// enforce, marks nothing: a cause changes the words of a refusal, never whether it is made.
+    #[must_use]
+    pub fn with_unaccepted(mut self, keys: &[String]) -> Self {
+        self.unaccepted = keys
+            .iter()
+            .filter_map(|key| Family::of_key(key))
+            .filter(|family| self.mode(*family) == Mode::Enforce)
+            .collect();
+        self
+    }
+
+    /// **The dispatch denies held only because the acceptance is Broken or Waiting**: what the
+    /// committed file does not deny ([`crate::dispatchgrant::Deny::Unaccepted`]).
+    pub fn unaccepted_denies(&self) -> &crate::dispatchgrant::Denied {
+        &self.unaccepted_denies
+    }
+
+    /// **Whether lineage is allowed**: the project does not deny it, no administrator's lock holds
+    /// it off, and what this person accepted does not deny it.
+    pub fn lineage(&self) -> bool {
+        self.lineage
+    }
+
+    /// Whether `self` allows lineage where `accepted` denies it: what a loosening press would
+    /// accept.
+    pub fn lineage_looser_than(&self, accepted: &Self) -> bool {
+        self.lineage && !accepted.lineage
+    }
+
+    /// **The protected branches**, names or patterns with `*`: what the committed file names and
+    /// this person accepted, never fewer than either.
+    pub fn protected_branches(&self) -> Vec<String> {
+        self.protected.iter().cloned().collect()
+    }
+
+    /// **Whether `self` is looser than `accepted` anywhere**: a family's mode, the merge
+    /// opt-in, the sandbox's level, a deny lifted, lineage allowed or a protected branch lifted.
+    /// What a loosening press would accept; a tightening alone is none.
+    pub fn loosens(&self, accepted: &Self) -> bool {
+        !self.looser_than(accepted).is_empty()
+            || self.level_looser_than(accepted).is_some()
+            || !self.lifts(accepted).is_empty()
+            || self.lineage_looser_than(accepted)
+            || !self.protection_lifted(accepted).is_empty()
+    }
+
+    /// The protected branches `accepted` holds and `self` does not: what a press would lift.
+    pub fn protection_lifted(&self, accepted: &Self) -> Vec<String> {
+        accepted
+            .protected
+            .difference(&self.protected)
+            .cloned()
+            .collect()
+    }
+
+    fn protected_spelled(&self) -> String {
+        self.protected
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     /// The families `self` runs looser than `accepted`, each with both modes: what a loosening
     /// press would accept. The sandbox is [`Self::level_looser_than`]'s.
     pub fn looser_than(&self, accepted: &Self) -> Vec<(Family, Mode, Mode)> {
-        Family::ALL
+        let mut looser: Vec<(Family, Mode, Mode)> = Family::ALL
             .into_iter()
             .filter(|family| *family != Family::Sandbox)
             .filter(|family| self.mode(*family) < accepted.mode(*family))
             .map(|family| (family, accepted.mode(family), self.mode(family)))
-            .collect()
+            .collect();
+        // The merge opt-in is a loosening of the route, which holds every merge until it is
+        // accepted, even where the hook's mode reads the same (`watch` is `log`). Its row has
+        // equal modes (the hook's, accepted and now): no real loosening has, so the window
+        // says it as "merges through the forge route" (`policypress`).
+        if self.merges
+            && !accepted.merges
+            && !looser
+                .iter()
+                .any(|(family, _, _)| *family == Family::GuardsMerge)
+        {
+            let mode = self.mode(Family::GuardsMerge);
+            looser.push((Family::GuardsMerge, mode, mode));
+        }
+        looser
     }
 
     /// The accepted level and this one, where this one is looser: what a loosening press would
@@ -1327,6 +1645,11 @@ impl Resolved {
             level,
             template,
             crate::dispatchgrant::Denied::default(),
+            // The spelling says nothing of the opt-in, so it never takes it away from what it
+            // is joined with ([`Self::stricter`]); [`Self::of_kept`] reads it from the record.
+            // Safe only because the route always joins this with a committed-and-accepted
+            // `Resolved` (`for_chat`, `in_force`): a `true` that stood alone would open merges.
+            true,
         )
     }
 
@@ -1351,6 +1674,15 @@ impl Resolved {
         if !self.denies.is_empty() {
             kept.insert(DENIES_KEPT.to_owned(), self.denies.spelled());
         }
+        if self.merges {
+            kept.insert(MERGES_KEPT.to_owned(), "true".to_owned());
+        }
+        if !self.lineage {
+            kept.insert(LINEAGE_KEPT.to_owned(), "denied".to_owned());
+        }
+        if !self.protected.is_empty() {
+            kept.insert(PROTECTED_KEPT.to_owned(), self.protected_spelled());
+        }
         kept
     }
 
@@ -1358,7 +1690,10 @@ impl Resolved {
         let mut resolved = Self::parse(
             &kept
                 .iter()
-                .filter(|(key, _)| key.as_str() != DENIES_KEPT)
+                .filter(|(key, _)| {
+                    ![DENIES_KEPT, MERGES_KEPT, LINEAGE_KEPT, PROTECTED_KEPT]
+                        .contains(&key.as_str())
+                })
                 .map(|(family, mode)| format!("{family}={mode}"))
                 .collect::<Vec<_>>()
                 .join(","),
@@ -1366,13 +1701,45 @@ impl Resolved {
         if let Some(denies) = kept.get(DENIES_KEPT) {
             resolved.denies = crate::dispatchgrant::Denied::parse(denies);
         }
+        // Fail closed: only an acceptance that says so is opted in.
+        resolved.merges = kept.get(MERGES_KEPT).is_some_and(|said| said == "true");
+        // Any word under the key denies: only its absence allows.
+        resolved.lineage = !kept.contains_key(LINEAGE_KEPT);
+        resolved.protected = kept
+            .get(PROTECTED_KEPT)
+            .map(|spelled| {
+                spelled
+                    .lines()
+                    .filter(|line| !line.is_empty())
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
         resolved
+    }
+
+    #[cfg(test)]
+    pub(crate) fn as_kept_for_test(&self) -> BTreeMap<String, String> {
+        self.as_kept()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn of_kept_for_test(kept: &BTreeMap<String, String>) -> Self {
+        Self::of_kept(kept)
     }
 
     /// This, at `level` where that is looser or stricter: what the team's answer to its off
     /// makes of an acceptance ([`accepted`]).
+    /// Only the level and the mode it gives the sandbox move: the merge opt-in, lineage, the
+    /// protected branches and what is unaccepted stay as they were.
     fn at_level(self, level: SandboxLevel) -> Self {
-        Self::of_modes(self.modes, level, self.template, self.denies)
+        Self {
+            lineage: self.lineage,
+            protected: self.protected,
+            unaccepted: self.unaccepted,
+            unaccepted_denies: self.unaccepted_denies,
+            ..Self::of_modes(self.modes, level, self.template, self.denies, self.merges)
+        }
     }
 }
 
@@ -1397,6 +1764,22 @@ pub fn committed(root: &Path) -> Resolved {
     )
 }
 
+/// [`committed`] for settings text, as a test names it.
+#[cfg(test)]
+pub(crate) fn committed_for_test(text: &str) -> Resolved {
+    Resolved::of(
+        &Settings::from_text(Some(text)),
+        &crate::sandbox::policy::Locks::none(),
+    )
+}
+
+/// The policy in force where the project says `committed` and this person `accepted` what they
+/// did, each family the acceptance alone enforces marked as unaccepted, as a test names it.
+#[cfg(test)]
+pub(crate) fn in_force_for_test(committed: &Resolved, accepted: &Resolved) -> Resolved {
+    Resolved::accepting(committed, accepted)
+}
+
 /// **What this person last accepted** for the project at `root`: the shipped default, `watch`,
 /// where nothing was ever kept (the upgrade announces it once); **`strict`** where one was kept
 /// and what is here now is not it (the review of #6992): removed, edited, an older copy put back,
@@ -1408,12 +1791,22 @@ pub fn committed(root: &Path) -> Resolved {
 /// committed and still says, and Keep it on for me never below the floor. A broken acceptance is
 /// never loosened by it, and runs the full sandbox.
 pub fn accepted(root: &Path) -> Resolved {
+    accepted_of(root, crate::sandbox::local::policy_accepted_record(root))
+}
+
+/// **What the shipped default accepts** ([`accepted`] where nothing was ever kept): `watch`,
+/// with no lock of this machine's. What a committed policy is weighed against where nothing
+/// was kept, and where what was kept is broken (ADR 0130 §3).
+pub fn shipped() -> Resolved {
+    Resolved::of(&Settings::default(), &crate::sandbox::policy::Locks::none())
+}
+
+/// [`accepted`] for the project at `root`, of the acceptance `record` read for it once.
+fn accepted_of(root: &Path, record: crate::sandbox::local::PolicyAccepted) -> Resolved {
     use crate::sandbox::local::PolicyAccepted;
-    let kept = match crate::sandbox::local::policy_accepted_record(root) {
+    let kept = match record {
         PolicyAccepted::Held(kept) => Resolved::of_kept(&kept),
-        PolicyAccepted::Never => {
-            Resolved::of(&Settings::default(), &crate::sandbox::policy::Locks::none())
-        }
+        PolicyAccepted::Never => shipped(),
         // Every family enforced, and the full sandbox: never the floor, which would loosen a
         // full sandbox that was kept (the review of #7105).
         PolicyAccepted::Broken => return broken_accepted(),
@@ -1458,11 +1851,73 @@ pub fn at_start(root: &Path) -> Resolved {
 /// and **kept as accepted wherever it is stricter**, so a tightening holds until the person
 /// presses to loosen it, through a rolled-back `HEAD` or a broken file alike. Best effort: an
 /// acceptance that cannot be kept changes nothing this answers.
+///
+/// Resolved once per plane for one answer ([`resolved_once`]), never longer.
 fn resolved_in_the_app(root: &Path) -> Resolved {
+    if let Some(kept) =
+        RESOLVED_ONCE.with_borrow(|kept| kept.as_ref().and_then(|kept| kept.get(root).cloned()))
+    {
+        return kept;
+    }
+    let resolved = resolve_in_the_app(root);
+    RESOLVED_ONCE.with_borrow_mut(|kept| {
+        if let Some(kept) = kept {
+            kept.insert(root.to_path_buf(), resolved.clone());
+        }
+    });
+    resolved
+}
+
+/// Each project's policy as one answer resolved it in the app, by the plane; `None` outside one
+/// ([`resolved_once`]).
+type ResolvedOnce = Option<std::collections::HashMap<PathBuf, Resolved>>;
+
+thread_local! {
+    static RESOLVED_ONCE: std::cell::RefCell<ResolvedOnce> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// **`work`, with each project's policy resolved once** (H20): every [`in_force`] (and every
+/// other reader of [`resolved_in_the_app`]) in it gets what the first resolution found. A
+/// resolution runs git twice, reads the locks and verifies the sealed acceptance; the new-chat
+/// picker asked it once per persona, 44 s at 38 personas on a loaded Mac.
+///
+/// **For one answer, never longer**, as [`crate::personas::read_once`] (which opens it) is: the
+/// project's committed policy and the person's acceptance change, so what was resolved is
+/// dropped when `work` returns. The same strictness: a `HEAD` git could not read is strict for
+/// the whole answer and kept for none, and a tightening is kept as accepted by the first
+/// resolution, as it was before. A press in it is never answered from before the press
+/// ([`press`]).
+pub fn resolved_once<T>(work: impl FnOnce() -> T) -> T {
+    /// Drops what was resolved when the outermost answer ends, however it ends.
+    struct Answering(bool);
+    impl Drop for Answering {
+        fn drop(&mut self) {
+            if self.0 {
+                RESOLVED_ONCE.with_borrow_mut(|kept| *kept = None);
+            }
+        }
+    }
+    let _answering = Answering(RESOLVED_ONCE.with_borrow_mut(|kept| {
+        let outermost = kept.is_none();
+        if outermost {
+            *kept = Some(std::collections::HashMap::new());
+        }
+        outermost
+    }));
+    work()
+}
+
+/// [`resolved_in_the_app`], resolved now.
+fn resolve_in_the_app(root: &Path) -> Resolved {
+    #[cfg(test)]
+    RESOLUTIONS.with(|count| count.set(count.get() + 1));
     let accepted = accepted(root);
     let settings = Settings::read(root);
-    let resolved =
-        Resolved::of(&settings, &crate::sandbox::policy::Locks::of(root)).stricter(&accepted);
+    let resolved = Resolved::accepting(
+        &Resolved::of(&settings, &crate::sandbox::policy::Locks::of(root)),
+        &accepted,
+    );
     // A `HEAD` git could not read is strict for now and never kept (#7073): a git that timed out
     // once is no tightening the project made, and would need a press to undo.
     if resolved != accepted
@@ -1496,12 +1951,14 @@ pub fn level_waiting(root: &Path) -> Option<(SandboxLevel, SandboxLevel)> {
 pub fn press(root: &Path, shown: &str) -> std::io::Result<()> {
     let now = committed(root);
     if digest(&now) != shown {
-        return Err(std::io::Error::other(
-            "the project's policy changed since it was shown, so nothing was accepted; look at \
-             it again",
-        ));
+        return Err(changed_since_shown());
     }
     crate::sandbox::local::accept_policy(root, now.as_kept())?;
+    RESOLVED_ONCE.with_borrow_mut(|kept| {
+        if let Some(kept) = kept {
+            kept.remove(root);
+        }
+    });
     // One press for the level (the follow-up's item 1): where it accepts the team's off, the
     // team's own ask is answered with it, so nobody is asked twice.
     if now.level() == SandboxLevel::Off
@@ -1511,6 +1968,31 @@ pub fn press(root: &Path, shown: &str) -> std::io::Result<()> {
         crate::sandbox::local::answer_team_off(root, answer)?;
     }
     Ok(())
+}
+
+/// **The person's press where the seal's key is another program's: make a new key and accept**
+/// (#7714), the window's alone, on the plane it names. A view already stale asks nothing of
+/// macOS. Then the old items are replaced and a new key made
+/// ([`crate::sandbox::local::renew_seal_key`]), which macOS may ask the person to allow, and
+/// **the digest is checked again after that prompt returns**: a file that changed while it was
+/// open accepts nothing, with the new key kept. Then this plane's acceptance is sealed from what
+/// the person was shown, as [`press`] seals it. Every other plane whose acceptance was sealed
+/// with the old key reads as broken because of the new key ([`Standing::new_key`]), never as
+/// never accepted. Where the key is the app's own, nothing is replaced and it is [`press`].
+pub fn press_with_new_key(root: &Path, shown: &str) -> std::io::Result<()> {
+    if digest(&committed(root)) != shown {
+        return Err(changed_since_shown());
+    }
+    crate::sandbox::local::renew_seal_key()?;
+    press(root, shown)
+}
+
+/// What a press says where the project's file changed since it was shown.
+fn changed_since_shown() -> std::io::Error {
+    std::io::Error::other(
+        "the project's policy changed since it was shown, so nothing was accepted; look at it \
+         again",
+    )
 }
 
 /// **What the window says about the project's `[policy]` on this machine** (Q308a, Q308b).
@@ -1530,10 +2012,57 @@ pub struct Standing {
     /// holds, as [`crate::dispatchgrant::Denied::spelled`] spells one: still denied until the
     /// press, which would lift it (the review of #7113).
     pub lifted: Vec<String>,
+    /// Whether the project now allows lineage where this person accepted a denial of it: what the
+    /// press would lift.
+    pub lineage_waiting: bool,
+    /// Each protected branch this person accepted that the project's committed file no longer
+    /// names: still protected until the press, which would lift it.
+    pub protection_lifted: Vec<String>,
     /// What the project's `[policy]` holds that purlis could not read, each enforced.
     pub refused: Vec<String>,
     /// Whether an acceptance is kept here whose seal does not hold: it counts as none.
     pub unsealed: bool,
+    /// **Whether this machine's acceptance is Broken** ([`crate::sandbox::local::PolicyAccepted`]),
+    /// of the same read of the record as everything else here: then [`Self::runs`] is strict
+    /// mode, and what waits is weighed against it.
+    pub broken: bool,
+    /// **Whether nothing was ever kept here** ([`crate::sandbox::local::PolicyAccepted::Never`]),
+    /// of the same read of the record: then what waits is weighed against the shipped `watch`,
+    /// and the window says the chats keep that default until the press (ADR 0130 §4).
+    pub nothing_kept: bool,
+    /// **Whether the committed policy is looser than the shipped `watch`** anywhere
+    /// ([`Resolved::loosens`] against [`shipped`]), from the same read of `HEAD`: under Broken,
+    /// what alone says the policy is Waiting too, with no read of the record that does not hold
+    /// (ADR 0130 §3).
+    pub loosens_the_shipped: bool,
+    /// Whether the seal's key on this machine is another program's (#7714), whoever made it:
+    /// what happens after an update macOS treats as a different app. Then nothing holds, and
+    /// the press is [`press_with_new_key`].
+    pub key_foreign: bool,
+    /// Whether this plane's acceptance broke because purlis replaced its seal key on this
+    /// machine since it was sealed (#7714), never because something edited it
+    /// ([`crate::sandbox::local::broken_by_a_new_key`]): enforced as broken all the same.
+    pub new_key: bool,
+    /// Whether purlis vouches that this plane's nevers were anchored by a seal key it has
+    /// replaced since (#7714, F3 of #7734's review; H2 of its round 3), and not sealed again:
+    /// they read as unread until the person keeps the pairs the window shows
+    /// ([`crate::dispatchnever::keep_shown_after_a_new_key`]). Accept never seals them.
+    pub nevers_new_key: bool,
+    /// The pairs that press keeps, and the digest it names (H1 of #7734's round 3): where
+    /// `nevers_new_key` and the file reads.
+    pub nevers_to_keep: Option<crate::dispatchnever::ToKeep>,
+    /// Whether that list holds a name purlis cannot show faithfully (M1 of #7734's round 4):
+    /// then no pair is offered to keep or to seal, and the window says why
+    /// ([`crate::dispatchnever::holds_a_name_it_cannot_show`]).
+    pub nevers_unshowable: bool,
+    /// Whether this plane's nevers stay unread on a list of a replaced seal key that purlis
+    /// cannot vouch for, and no keychain item can be named to delete (#7852): the window offers
+    /// Seal these nevers ([`crate::dispatchnever::seal_shown_unvouched`]), which also clears the
+    /// project's dispatch grants on this machine.
+    pub nevers_unvouched: bool,
+    /// The pairs Seal these nevers seals, and the digest it names: where `nevers_unvouched` and
+    /// the file reads.
+    pub nevers_to_seal: Option<crate::dispatchnever::ToKeep>,
     /// The digest of the committed text this was read from, which the press must name.
     pub digest: String,
     /// What the project's `[policy]` says, from the same read: its template and the families
@@ -1544,6 +2073,18 @@ pub struct Standing {
     pub runs: Resolved,
     /// Each family an administrator's lock holds enforced on this machine.
     pub locked: Vec<Family>,
+}
+
+impl Standing {
+    /// **Whether anything waits for the press**: a family, the sandbox's level, a deny, lineage
+    /// or a protected branch the project now runs looser than this person accepted.
+    pub fn waits(&self) -> bool {
+        !self.waiting.is_empty()
+            || self.level.is_some()
+            || !self.lifted.is_empty()
+            || self.lineage_waiting
+            || !self.protection_lifted.is_empty()
+    }
 }
 
 /// The families that mean nothing at `level` ([`Standing::not_in_force`]): `network`, `ports`
@@ -1563,14 +2104,30 @@ pub fn standing(root: &Path) -> Standing {
     let settings = Settings::read(root);
     let locks = crate::sandbox::policy::Locks::of(root);
     let now = Resolved::of(&settings, &locks);
-    let accepted = accepted(root);
+    let record = crate::sandbox::local::policy_accepted_record(root);
+    let broken = record == crate::sandbox::local::PolicyAccepted::Broken;
+    let nothing_kept = record == crate::sandbox::local::PolicyAccepted::Never;
+    let accepted = accepted_of(root, record);
     Standing {
+        broken,
+        nothing_kept,
+        loosens_the_shipped: now.loosens(&shipped()),
         waiting: now.looser_than(&accepted),
         level: now.level_looser_than(&accepted),
         not_in_force: not_in_force_at(now.level()),
         lifted: now.lifts(&accepted),
+        lineage_waiting: now.lineage_looser_than(&accepted),
+        protection_lifted: now.protection_lifted(&accepted),
         refused: settings.refused.clone(),
-        unsealed: crate::sandbox::local::policy_unsealed(root),
+        // Of the same read of the record: `policy_unsealed` is whether it is Broken.
+        unsealed: broken,
+        key_foreign: crate::secrets::seal::key_is_foreign(),
+        new_key: crate::sandbox::local::broken_by_a_new_key(root),
+        nevers_new_key: crate::dispatchnever::vouched_for_a_new_key(root),
+        nevers_to_keep: crate::dispatchnever::to_keep_after_a_new_key(root),
+        nevers_unshowable: crate::dispatchnever::holds_a_name_it_cannot_show(root),
+        nevers_unvouched: crate::dispatchnever::unvouched_for_a_new_key(root),
+        nevers_to_seal: crate::dispatchnever::to_seal_unvouched(root),
         digest: digest(&now),
         runs: now.stricter(&accepted),
         locked: Family::ALL
@@ -1587,6 +2144,13 @@ thread_local! {
     static IN_THE_APP: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// A test's stand-in for what the app answered this process ([`answered_by_the_app`]).
     static ANSWERED: std::cell::RefCell<Option<Resolved>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread has resolved a project's policy in the app (git, the locks
+    /// and the sealed acceptance), for a test of an answer that resolves it once.
+    pub(crate) static RESOLUTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// **A test's process is not the app** (or is again) for this thread.
@@ -1718,10 +2282,59 @@ pub fn sandbox_level(root: &Path, file: impl FnOnce() -> SandboxLevel) -> Sandbo
 /// - **Anywhere else**: the committed file's at `HEAD`, as unreadable as strictly. No other
 ///   process judges a dispatch for a chat.
 pub fn denies_in_force(root: &Path) -> crate::dispatchgrant::Denied {
+    denies_in_force_and_unaccepted(root).0
+}
+
+/// [`denies_in_force`], and of those the denies held only because this machine's acceptance is
+/// Broken or Waiting ([`Resolved::unaccepted_denies`]), from the same read. None anywhere but
+/// in the app, which alone verifies the acceptance.
+pub fn denies_in_force_and_unaccepted(
+    root: &Path,
+) -> (crate::dispatchgrant::Denied, crate::dispatchgrant::Denied) {
     if in_the_app() {
-        resolved_in_the_app(root).denies
+        let resolved = resolved_in_the_app(root);
+        (resolved.denies, resolved.unaccepted_denies)
     } else {
-        Settings::read(root).denies
+        (
+            Settings::read(root).denies,
+            crate::dispatchgrant::Denied::default(),
+        )
+    }
+}
+
+/// **Whether a parent chat may take up its ended child's cut branch through the forge route, for
+/// the project at `root`** (`[policy] lineage`, [`LINEAGE_KEY`]), an allowance whose strict value
+/// is the denial:
+///
+/// - **In the app**: [`in_force`]'s, so from the committed file at `HEAD`, never the working
+///   tree's, and never looser than this person accepted. A denial the project adds, or an
+///   administrator's lock (`sandbox.lineage: false`), holds at once; allowing it again waits for
+///   the press ([`press`]). A value that does not read, a file that is not TOML and a `HEAD` git
+///   cannot read all deny it.
+/// - **Anywhere else**: the committed file's at `HEAD` and the locks, as unreadable as strictly.
+///   Only the app's route asks.
+pub fn lineage_in_force(root: &Path) -> bool {
+    if in_the_app() {
+        resolved_in_the_app(root).lineage
+    } else {
+        !Settings::read(root).lineage_denied
+            && !crate::sandbox::policy::Locks::of(root).forbids_lineage()
+    }
+}
+
+/// **The protected branches in force for the project at `root`** (`[risk] protected_branches`,
+/// names or patterns with `*`), read as `[policy]` is:
+///
+/// - **In the app**: the committed file's at `HEAD`, never the working tree's, **and never fewer
+///   than this person accepted**, so a chat that edits the file without committing it, or breaks
+///   it, loses nothing. A name the project drops waits for the press ([`press`]); one it adds
+///   holds at once.
+/// - **Anywhere else**: the committed file's at `HEAD`, with no accepted copy to floor it.
+pub fn protected_branches_in_force(root: &Path) -> Vec<String> {
+    if in_the_app() {
+        resolved_in_the_app(root).protected_branches()
+    } else {
+        Settings::read(root).protected
     }
 }
 
@@ -1810,6 +2423,32 @@ pub const RULE_MERGE_HOLD: &str = "merge-hold";
 pub const RULE_BRANCH_FOLDER: &str = "branch-folder";
 /// The rule id of `forge_milestones`' bound to the chat's own workspace (`guards.forge`).
 pub const RULE_FORGE_WORKSPACE: &str = "forge.milestones.workspace";
+/// The rule ids of a forge route refusal (#7779; ADR 0128, amended 2026-11-27, §10), by its kind
+/// and act: a request purlis doesn't carry, a floor act (also no action), and a known act the
+/// policy doesn't allow. Each is counted under "Would have blocked".
+pub const RULE_FORGE_REFUSALS: &[&str] = &[
+    RULE_FORGE_NO_ACTION,
+    RULE_FORGE_ADMINISTRATION,
+    RULE_FORGE_RULE,
+    RULE_FORGE_APPROVAL,
+    RULE_FORGE_MERGE,
+    RULE_FORGE_RELEASE_OR_TAG,
+    RULE_FORGE_FORK,
+];
+/// A forge request purlis doesn't carry.
+pub const RULE_FORGE_NO_ACTION: &str = "forge.no-action";
+/// A floor act: the repo's administration.
+pub const RULE_FORGE_ADMINISTRATION: &str = "forge.no-action.administration";
+/// A floor act: a rule over the repo (a ruleset or a branch protection).
+pub const RULE_FORGE_RULE: &str = "forge.no-action.rule";
+/// A floor act: an approval or a review.
+pub const RULE_FORGE_APPROVAL: &str = "forge.no-action.approval";
+/// A known act the policy doesn't allow: a merge.
+pub const RULE_FORGE_MERGE: &str = "forge.not-allowed.merge";
+/// A known act the policy doesn't allow: a release or a tag.
+pub const RULE_FORGE_RELEASE_OR_TAG: &str = "forge.not-allowed.release-or-tag";
+/// A known act the policy doesn't allow: a fork.
+pub const RULE_FORGE_FORK: &str = "forge.not-allowed.fork";
 /// The rule id of a dispatched chat on a profile that switches the prompts off (`mode`).
 pub const RULE_ASKS_NOBODY: &str = "dispatch.prompts-off";
 /// The rule id of a persona's deny-list its harness cannot carry (`tools`).
@@ -1844,6 +2483,7 @@ pub fn known_rule(family: Family, rule: &str) -> bool {
         RULE_MERGE_HOLD => Some(Family::GuardsMerge),
         RULE_BRANCH_FOLDER => Some(Family::GuardsGit),
         RULE_FORGE_WORKSPACE => Some(Family::GuardsForge),
+        _ if RULE_FORGE_REFUSALS.contains(&rule) => Some(Family::GuardsForge),
         RULE_ASKS_NOBODY => Some(Family::HarnessMode),
         RULE_DENY_LIST => Some(Family::Tools),
         RULE_PROFILE_APPROVAL | RULE_DECLARATION_APPROVAL => Some(Family::Trust),
@@ -2062,3 +2702,6 @@ pub fn this_chat() -> Option<String> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod unaccepted_tests;

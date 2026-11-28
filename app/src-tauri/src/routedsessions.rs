@@ -48,7 +48,7 @@ use chatskept::KeptPlaces;
 use chatskept::{ChatsKept, OnThisMachine};
 
 use crate::host::{
-    Composed, Ends, Named, Opening, Readiness, Reconnecting, SessionHost, Sink, Watching,
+    Composed, Ends, Named, Opening, Readiness, Reconnecting, SessionHost, Sink, Watching, Whole,
 };
 
 /// Which pool a chat of a workspace runs on, with what its start chose (#4536), as this machine's
@@ -118,7 +118,8 @@ struct Shared {
     /// The chats that stayed on a draining runner, and how they are found in `left`.
     stayed: Mutex<HashMap<u32, u64>>,
     /// Held while a pool's host is replaced for a start: two starts make one host between them.
-    replacing: Mutex<()>,
+    /// One lock per pool (#7862, T6 Q7), so a start on one pool never waits on another's.
+    replacing: Mutex<BTreeMap<String, Arc<Mutex<()>>>>,
     /// How many hosts were made, which names each one.
     made: AtomicU64,
     /// Which made host each pool's now is.
@@ -361,7 +362,8 @@ impl RoutedSessions {
     /// **The host a new chat on `pool` starts on** (#4248): one whose runner drains now stays with
     /// its chats, and a host of its own is made for the pool's runner now.
     fn pool_for_a_start(&self, pool: &str) -> Result<Arc<dyn SessionHost>, String> {
-        let _one_at_a_time = lock(&self.shared.replacing);
+        let replacing = replacing_of(&self.shared, pool);
+        let _one_at_a_time = lock(&replacing);
         let host = self.pool(pool)?;
         if !host.stays_on_a_draining_runner() {
             return Ok(host);
@@ -390,7 +392,8 @@ impl RoutedSessions {
     /// the first time. `None` where this window moved the project off a draining runner itself: a
     /// link of its own to that runner holds what it started, and a second would be refused its name.
     fn asking(&self, pool: &str, runner: &str) -> Option<NumberedHost> {
-        let _one_at_a_time = lock(&self.shared.replacing);
+        let replacing = replacing_of(&self.shared, pool);
+        let _one_at_a_time = lock(&replacing);
         if let Some((made, host)) = lock(&self.shared.asked).get(runner) {
             return Some((*made, Arc::clone(host)));
         }
@@ -554,6 +557,11 @@ fn host_of(shared: &Shared, id: u32) -> Option<Arc<dyn SessionHost>> {
     }
     let pool = lock(&shared.chats).get(&id).cloned()?;
     lock(&shared.pools).get(&pool).cloned()
+}
+
+/// **Pool `pool`'s replacing lock** ([`Shared::replacing`]), made the first time.
+fn replacing_of(shared: &Shared, pool: &str) -> Arc<Mutex<()>> {
+    Arc::clone(lock(&shared.replacing).entry(pool.to_owned()).or_default())
 }
 
 fn pool_of(
@@ -804,7 +812,8 @@ fn fetch_back_pool(
             continue;
         }
         let asked = {
-            let _one_at_a_time = lock(&shared.replacing);
+            let replacing = replacing_of(shared, pool);
+            let _one_at_a_time = lock(&replacing);
             asked_through(shared, to_a_pool, pool, &named)
         };
         match asked {
@@ -957,6 +966,19 @@ impl SessionHost for RoutedSessions {
         }
     }
 
+    fn watch_whole(
+        &self,
+        id: u32,
+        sink: Sink,
+        history: u32,
+        whole: Whole,
+    ) -> Result<Watching, String> {
+        match self.host_of(id) {
+            Some(host) => host.watch_whole(id, sink, history, whole),
+            None => self.here.watch_whole(id, sink, history, whole),
+        }
+    }
+
     fn drawn(&self, id: u32, view: u32, pieces: u32) -> Result<(), String> {
         match self.host_of(id) {
             Some(host) => host.drawn(id, view, pieces),
@@ -1027,6 +1049,25 @@ impl SessionHost for RoutedSessions {
             Some(host) => host.hold(id, still),
             None => self.here.hold(id, still),
         }
+    }
+
+    fn can_hibernate(&self, id: u32) -> bool {
+        match self.host_of(id) {
+            Some(host) => host.can_hibernate(id),
+            None => self.here.can_hibernate(id),
+        }
+    }
+
+    fn hibernate(&self, id: u32) -> Result<(), String> {
+        match self.host_of(id) {
+            Some(host) => host.hibernate(id),
+            None => self.here.hibernate(id),
+        }
+    }
+
+    /// Only this machine's chats are hibernated (a runner's chats are out of SC-4's scope).
+    fn asleep(&self, id: u32) {
+        self.here.asleep(id);
     }
 
     /// Told on every host; a runner chat's end also fetches its workspace's branches back.
@@ -1146,6 +1187,7 @@ impl SessionHost for RoutedSessions {
                         pool,
                         why: down.why,
                         since: down.since,
+                        state: down.state,
                     })
             })
             .collect();
@@ -1175,6 +1217,13 @@ impl SessionHost for RoutedSessions {
         match self.host_of(id) {
             Some(host) => host.lost_with_its_runner(id),
             None => self.here.lost_with_its_runner(id),
+        }
+    }
+
+    fn lost_with_its_pool_forgotten(&self, id: u32) -> bool {
+        match self.host_of(id) {
+            Some(host) => host.lost_with_its_pool_forgotten(id),
+            None => self.here.lost_with_its_pool_forgotten(id),
         }
     }
 
@@ -1386,12 +1435,6 @@ impl SessionHost for RoutedSessions {
     }
 
     /// Asked of the host of the pool it runs on, where there is one already: never made for it.
-    fn reads_files_on_runner(&self, id: u32) -> bool {
-        self.host_of(id)
-            .is_some_and(|host| host.reads_files_on_runner(id))
-    }
-
-    /// As [`Self::reads_files_on_runner`].
     fn runner_files_of(&self, id: u32) -> Option<crate::runnerfiles::ReadsOnRunner> {
         self.host_of(id)?.runner_files_of(id)
     }
@@ -1515,10 +1558,10 @@ impl SessionHost for RoutedSessions {
 
     /// Of the host that said it runs the chat ([`Self::left_running_in`] keeps a pool's), else of
     /// this machine's (#6504).
-    fn watch_left(&self, number: u32, sink: Sink) -> Result<Watching, String> {
+    fn watch_left(&self, number: u32, sink: Sink, whole: Whole) -> Result<Watching, String> {
         match self.host_of(number) {
-            Some(host) => host.watch_left(number, sink),
-            None => self.here.watch_left(number, sink),
+            Some(host) => host.watch_left(number, sink, whole),
+            None => self.here.watch_left(number, sink, whole),
         }
     }
 

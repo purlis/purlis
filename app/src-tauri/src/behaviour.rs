@@ -5,10 +5,9 @@
 //! run (spec #1974, #1998). It is the gate each later step of moving chats into the session
 //! host passes: a behaviour is added here once, and every target runs it.
 //!
-//! **The targets are the two ways the start-time switch runs a chat** (`crate::hostedsessions`):
-//! in the window's own process ([`crate::sessions::Sessions`]), and in a session host the window
-//! speaks the session protocol to ([`crate::hostedsessions::HostedSessions`]). The host is a
-//! real host process (`in_a_host_process`, #2170): the window's own binary, started and
+//! **Every target is a session host**, the one place a chat runs (#2005, ADR 0068, Ruled 3):
+//! one the window speaks the session protocol to ([`crate::hostedsessions::HostedSessions`]).
+//! The host is a real host process (`in_a_host_process`, #2170): the window's own binary, started and
 //! connected to by the window's own code ([`crate::sessionhost::SessionHost`]), spoken to over
 //! its socket, with real terminals. It runs on Linux, where each test gives its host a socket
 //! and a config home of its own; the host's code over an in-memory link (`in_the_host`) runs
@@ -16,8 +15,8 @@
 //! host over the link between hosts ([`through_a_link`], #2042). Each behaviour speaks only what
 //! the window speaks to any of them, [`SessionHost`], and checks only what the window can
 //! observe: what its pane draws, what it is told, what ends. A test ends the host process it
-//! started. When the in-app path is deleted (#2005), its target goes with it, and the host's
-//! stay; Docker and a cluster join as targets of their own (spec #2041).
+//! started. The window's own process was a target until #2005 deleted that path; Docker and a
+//! cluster join as targets of their own (spec #2041).
 //!
 //! **The chat's program is the repo's fake harness** (`crates/fake-harness`), or a shell where a
 //! behaviour needs the terminal itself (its size, its line discipline) or runs `purlis hook` as
@@ -25,20 +24,17 @@
 //! first run on CI.
 //!
 //! **Each target has a project, and the window's own hooks for it** (#2000): the board and the
-//! asks the window draws Needs you and its asks from. In the window's own process the window
-//! binds the project's hook socket and issues each chat its token; in the session host, the
-//! host does both and hands each line it admits on to the window. A behaviour checks only what
-//! the window is told either way.
+//! asks the window draws Needs you and its asks from. The host binds the project's hook socket,
+//! issues each chat its token, and hands each line it admits on to the window. A behaviour
+//! checks only what the window is told.
 //!
 //! **The kill switch is each target's** (#2001): the window's own switch, kept in a config home
-//! of the test's, which in the host's target holds the host's switch too, as the app's does
-//! when chats run in the host. What the host itself does with it, across its restart and for
+//! of the test's, which holds the host's switch too, as the app's does. What the host itself does with it, across its restart and for
 //! links that are not the window's, is the host's own tests'
 //! (`crates/host/tests/it/the_kill_switch_is_held_by_the_host.rs`).
 //!
-//! **The event log has one writer on each target** (#2003): the window, holding it in a data
-//! home of the test's, or the host, holding it there while the window hands it each write and
-//! never opens it.
+//! **The event log has one writer on each target** (#2003): the host, holding it in a data home
+//! of the test's while the window hands it each write and never opens it.
 //!
 //! **To add a behaviour:** write `fn the_behaviour(target: &Target)`, and name it in the
 //! [`on_every_target!`] list at the bottom.
@@ -61,7 +57,7 @@ use crate::hooks::{Hooks, Moved};
 use crate::host::{Opening, SessionHost, Sink};
 use crate::hostedsessions::{Connection, HostLink, HostedSessions};
 use crate::killswitch::KillSwitch;
-use crate::sessions::{ENDED, Sessions};
+use crate::sessions::ENDED;
 
 const SIZE: Size = Size {
     columns: 80,
@@ -270,36 +266,7 @@ fn an_event_log(dir: &Path) -> std::io::Result<purlis_core::eventlog::Recorder> 
 /// The device every target's event log is written for.
 const DEVICE: &str = "01J9ZZDEVICE0000000000000";
 
-/// A chat in the window's own process: the switch set to `0`, the way back until #2005.
-pub(crate) fn in_the_window() -> Target {
-    let (project, root) = a_project();
-    let (hooks, moved) = hooks_of(&root, false);
-    let config = tempfile::tempdir().expect("a config home");
-    let data = tempfile::tempdir().expect("a data home");
-    hooks.record_into(crate::hooks::Events::here(
-        an_event_log(data.path()).expect("the event log"),
-    ));
-    let switch = KillSwitch::kept_in(Some(config.path().to_path_buf()));
-    let mut sessions = Sessions::reporting_to(hooks.reporting());
-    sessions.stopped_by(Arc::clone(&switch));
-    Target {
-        sessions: Box::new(sessions),
-        hooks,
-        moved,
-        root,
-        switch,
-        inherited: std::env::vars_os().collect(),
-        savers_here: 1,
-        log: data.path().to_path_buf(),
-        host: None,
-        kill_the_host: None,
-        runner: None,
-        saved_by: None,
-        _keeps: vec![Box::new(project), Box::new(config), Box::new(data)],
-    }
-}
-
-/// A chat in the session host: the default. The host's own code, serving the session protocol
+/// A chat in the session host. The host's own code, serving the session protocol
 /// over an in-memory link, its programs each in a real terminal, composed as the window's binary
 /// composes them, and its projects saved as the window's binary saves them.
 pub(crate) fn in_the_host() -> Target {
@@ -394,6 +361,7 @@ const DOCKER_POOL_IMAGE: &str = "DOCKER_POOL_TEST_IMAGE";
 /// so an image that went missing never passes as nothing run.
 const PARITY: &str = "PURLIS_PARITY";
 
+pub(crate) mod fault_suite;
 #[path = "behaviour/tests/fresh_runner.rs"]
 mod fresh_runner;
 #[path = "behaviour/tests/on_a_cluster_pool.rs"]
@@ -403,7 +371,7 @@ mod pool_setup;
 mod pool_setup_try;
 mod remote_logins;
 mod runs_on_order;
-mod ssh_reconnect;
+pub(crate) mod ssh_reconnect;
 
 /// **A chat on a Docker pool's runner** (#2045, spec #2041): a pool added on this machine as
 /// the window adds one ([`a_pool_on`]). The window speaks to its own host, which relays to the
@@ -741,10 +709,15 @@ fn a_pool_of(
     .expect("a pool")
     .on(remote);
     crate::dockerpools::add_on(machine, &pool).expect("the pool is added and its runner paired");
+    let made = purlis_core::runners::runner_for(&machine.config, &name)
+        .expect("its runner is kept")
+        .made;
     let removes = RemovesThePool {
         config: machine.config.clone(),
         docker: machine.for_pool(&name).expect("the pool's engine").docker,
         name: name.clone(),
+        container: made.container.as_str().to_owned(),
+        volume: made.runner.volume(),
     };
     (name, removes)
 }
@@ -783,10 +756,81 @@ struct RemovesThePool {
     config: PathBuf,
     docker: purlis_core::dockerpool::Docker,
     name: String,
+    /// Its runner's container and home volume, as it was made: what a pool the test forgot
+    /// leaves on its machine (#7187), removed there by name.
+    container: String,
+    volume: String,
+}
+
+/// Whether pool `name` is known to be forgotten: the pools `listed` under its config were read
+/// and it is not one of them. A list that could not be read says nothing, so it is not.
+fn known_forgotten<E>(listed: Result<Vec<String>, E>, name: &str) -> bool {
+    listed.is_ok_and(|names| !names.iter().any(|listed| listed == name))
+}
+
+#[test]
+fn a_pool_is_taken_as_forgotten_only_when_its_list_was_read_without_it() {
+    let read = |names: &[&str]| Ok::<_, ()>(names.iter().map(|&n| n.to_owned()).collect());
+    assert!(known_forgotten(read(&["other"]), "pool"));
+    assert!(!known_forgotten(read(&["other", "pool"]), "pool"));
+    assert!(!known_forgotten(
+        Err::<Vec<String>, _>("unreadable"),
+        "pool"
+    ));
+}
+
+impl RemovesThePool {
+    /// **A pool the test forgot here leaves its runner on its machine** (#7187): its container
+    /// and home volume are removed there by name, through the engine the pool was reached on.
+    /// `false` where the pool is still kept, for [`purlis_core::pools::remove_discarding`], and
+    /// where its config could not be read, so the normal removal and its diagnostics still run.
+    fn removed_as_forgotten(&self) -> bool {
+        let listed = purlis_core::runners::pools(&self.config).map(|pools| {
+            pools
+                .iter()
+                .map(|pool| pool.name().to_owned())
+                .collect::<Vec<_>>()
+        });
+        if !known_forgotten(listed, &self.name) {
+            return false;
+        }
+        let (container, volume) = (self.container.as_str(), self.volume.as_str());
+        for args in [
+            &["rm", "--force", container][..],
+            &["volume", "rm", "--force", volume][..],
+        ] {
+            let ran = self
+                .docker
+                .command()
+                .map_err(|why| why.to_string())
+                .and_then(|mut command| {
+                    purlis_core::forklock::output(command.args(args)).map_err(|why| why.to_string())
+                });
+            let said = match ran {
+                Ok(out) if out.status.success() => continue,
+                Ok(out) => String::from_utf8_lossy(&out.stderr).into_owned(),
+                Err(why) => why,
+            };
+            let said = format!(
+                "forgotten pool {}'s runner was not removed from its machine ({}): {said}",
+                self.name,
+                args.join(" ")
+            );
+            if std::thread::panicking() {
+                tracing::warn!("{said}");
+            } else {
+                panic!("{said}");
+            }
+        }
+        true
+    }
 }
 
 impl Drop for RemovesThePool {
     fn drop(&mut self) {
+        if self.removed_as_forgotten() {
+            return;
+        }
         // A behaviour that failed on the runner is read with what its host said.
         if std::thread::panicking()
             && let Ok(kept) = purlis_core::runners::runner_for(&self.config, &self.name)
@@ -1180,6 +1224,26 @@ impl OnTheRunner {
         HostStopped { runner: self, pid }
     }
 
+    /// The runner's data home: the first of its name's spellings, newest first, that is a folder
+    /// under its user's data directory, as the data home's ladder picks it (`datahome::in_base`).
+    /// Its host begins it as it starts (`datahome::begin_a_runners`), so it is there before any
+    /// browser has run on the runner, whose `browsers/` folder is made only by the first.
+    fn data_home(&self) -> PathBuf {
+        let spellings: Vec<&str> = purlis_core::names::DATA_HOME.spellings().collect();
+        let found = self.prints(&format!(
+            "for name in {}; do [ -d \"$HOME/.local/share/$name\" ] && \
+             {{ printf %s \"$HOME/.local/share/$name\"; break; }}; done; true",
+            spellings.join(" ")
+        ));
+        let found = found.trim();
+        assert!(
+            !found.is_empty(),
+            "the runner's host has begun its data home, as one of {spellings:?} under \
+             ~/.local/share"
+        );
+        PathBuf::from(found)
+    }
+
     /// Whether the process `pid` of the runner's container is there.
     fn has(&self, pid: u32) -> bool {
         let proc = format!("/proc/{pid}");
@@ -1198,20 +1262,13 @@ impl OnTheRunner {
     /// in with no key, its harness the program `program` is on this machine. A Codex profile is
     /// one for sandboxed chats only, its folder where purlis makes such a profile's (#2037), and
     /// an opencode profile one purlis made there, with its data folder beside its config folder:
-    /// under the runner's data home, in use once its first browser has started.
+    /// under the runner's data home, which its host begins as it starts, before any browser.
     fn signs_in_as(&self, harness: &str, name: &str, program: &Path) {
         use purlis_core::profilestore::{Folders, MachineProfile};
         let made_here = matches!(harness, "codex" | "opencode");
         let folder = if made_here {
-            let browsers = self.prints(&format!(
-                "ls -d \"$HOME\"/.local/share/*/{} | head -n 1",
-                purlis_core::datahome::BROWSERS
-            ));
-            let data = Path::new(browsers.trim())
-                .parent()
-                .expect("the runner's data home, where its browsers are")
-                .to_path_buf();
-            data.join(purlis_core::profilestore::DIR)
+            self.data_home()
+                .join(purlis_core::profilestore::DIR)
                 .join(name)
                 .join(purlis_core::profilestore::CONFIG)
         } else {
@@ -2324,13 +2381,11 @@ fn a_file_a_runner_chat_printed_is_read_on_its_runner(target: &Target) {
     Pane::on(target, id).shows("wrote the file");
 
     if target.runner.is_none() {
-        assert!(!target.sessions.reads_files_on_runner(id));
         assert!(target.sessions.runner_files_of(id).is_none());
         target.sessions.close(id).expect("it closes");
         std::fs::remove_file(&printed).expect("the file the chat wrote here");
         return;
     }
-    assert!(target.sessions.reads_files_on_runner(id));
     let reads = target
         .sessions
         .runner_files_of(id)
@@ -3447,73 +3502,6 @@ fn twenty_live_chats_reattach_after_the_window_is_killed_and_started_again() {
     first.ended_by_the_quit();
 }
 
-/// **The way back after a crash** (#2004): a window running its chats in the session host is
-/// killed outright, and the host keeps a chat for the grace period. The window started again
-/// with its chats in its own process (`PURLIS_CHATS_IN_THE_HOST=0`) ends that host as a quit
-/// before it puts any chat back: by the time its gate lets the chats back, the chat the host
-/// kept has ended, so its conversation never has two programs at once. Then it starts a host of
-/// its own. A host process's target only. The test ends every host it started.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_window_flipped_back_after_a_crash_ends_the_chats_the_host_kept_before_it_puts_any_back() {
-    let home = tempfile::tempdir().expect("the host's home");
-    let HostHome {
-        place, inherited, ..
-    } = a_host_home(home.path());
-    let (_project, root) = a_project();
-    let marks = tempfile::tempdir().expect("a folder for the chat's process");
-    let pid_file = marks.path().join("pid");
-    let starts = {
-        let inherited = inherited.clone();
-        move || {
-            let mut command = crate::sessionhost::command(&purlis_app());
-            command.env_clear().envs(inherited.iter().cloned());
-            Ok(command)
-        }
-    };
-    let first = KilledWindow::start(&place, &root, starts.clone());
-    let script = format!("echo $$ > '{}'; exec sleep 600", pid_file.display());
-    first
-        .sessions
-        .open(None, &a_shell(&script), &|_| {})
-        .expect("the chat starts in the host");
-    until("the chat to say its process", || {
-        std::fs::read_to_string(&pid_file).is_ok_and(|said| said.ends_with('\n'))
-    });
-    let pid: i32 = std::fs::read_to_string(&pid_file)
-        .expect("its process")
-        .trim()
-        .parse()
-        .expect("a pid");
-    let first = first.killed();
-    // Running, and not a zombie waiting for its parent.
-    let alive = |pid: i32| {
-        std::fs::read_to_string(format!("/proc/{pid}/stat"))
-            .is_ok_and(|stat| stat.split_whitespace().nth(2) != Some("Z"))
-    };
-    assert!(
-        alive(pid),
-        "the host keeps the chat while no window is there"
-    );
-
-    let back = Ends(crate::sessionhost::SessionHost::default());
-    back.0.ending_a_host_it_finds();
-    purlis_core::hostsocket::make_the_folder(&place.socket).expect("the socket's folder");
-    back.0.start_at(place, starts);
-    let gate = back.0.before_chats_are_put_back(PATIENCE);
-
-    assert_eq!(gate(), Ok(()), "the window may put its chats back");
-    assert!(
-        !alive(pid),
-        "the chat the host kept still runs as the window puts chats back"
-    );
-    first.ended_by_the_quit();
-    back.0
-        .connection()
-        .wait(PATIENCE)
-        .expect("a host of the window's own serves");
-}
-
 /// **A change written while the window is gone is committed by the host process** (#2287,
 /// #2002): a window started on a real git plane has the host save it, and is killed outright
 /// (its links and the host's standard input gone, with no quit). A file then written in the
@@ -3773,18 +3761,29 @@ fn a_host_killed_outright_brings_twenty_chats_back_within_thirty_seconds() {
         Pane::on(&target, id).shows(&format!("CHAT-{n}-READY"));
         id
     }));
+    let host = target.host.as_ref().expect("the host's target");
+    // The link the killed host was served on. The chats are told they ended when the host's
+    // process goes, and the supervisor still answers that link as ready until it has seen it
+    // close, so "the host serves" is a different link than this one: a chat started on the
+    // old one is refused with "the link is closed" (#7442).
+    let old = host
+        .wait(Duration::from_secs(10))
+        .expect("the host serves before it is killed");
     let killed = Instant::now();
 
     (target.kill_the_host.as_ref().expect("a host process"))();
 
     let within = Duration::from_secs(30);
-    let host = target.host.as_ref().expect("the host's target");
-    while !(ends.lock().expect("the ends").len() == CHATS && host.wait(Duration::ZERO).is_ok()) {
+    let serves_anew = || {
+        host.wait(Duration::ZERO)
+            .is_ok_and(|link| !std::sync::Arc::ptr_eq(&link, &old))
+    };
+    while !(ends.lock().expect("the ends").len() == CHATS && serves_anew()) {
         assert!(
             killed.elapsed() < within,
-            "after {within:?}, {} of {CHATS} chats were told they ended, and the host serves: {}",
+            "after {within:?}, {} of {CHATS} chats were told they ended, and a new host serves: {}",
             ends.lock().expect("the ends").len(),
-            host.wait(Duration::ZERO).is_ok()
+            serves_anew()
         );
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -3906,7 +3905,7 @@ fn the_event_log_has_one_writer_and_each_hook_line_is_written_once(target: &Targ
 fn a_turn_is_recorded_by_its_hooks_and_its_diff_is_what_it_edited() {
     use purlis_core::files::{self, Branch};
     const CHAT: &str = "01J9CHAT0000000000000000TN";
-    let target = in_the_window();
+    let target = in_the_host();
     let folder = target.root.join("workspaces/ws/app");
     std::fs::create_dir_all(&folder).expect("the repo's folder");
     let git = |args: &[&str]| {
@@ -4131,18 +4130,13 @@ fn a_chat_ending_with_the_window_gone_still_writes_its_record_and_its_dispatch_r
 }
 
 /// Each behaviour, as a test of its own on every target. Each group after `not yet through a
-/// link` runs on the window's and the host's targets, and through a link and in a Docker pool
+/// link` runs on the host's own targets, and through a link and in a Docker pool
 /// (whose runner is reached through a link) waits for what its reason names (#2042). Each
 /// group after `not yet in a Docker pool` runs on every target but a Docker pool's, which waits
 /// for what its reason names (#2045).
 macro_rules! on_every_target {
     (@one $behaviour:ident, through_a_link: [$($link:meta)*], in_a_docker_pool: [$($docker:meta)*]) => {
         mod $behaviour {
-            #[test]
-            fn in_the_window() {
-                super::$behaviour(&super::in_the_window());
-            }
-
             #[test]
             fn in_the_host() {
                 super::$behaviour(&super::in_the_host());
@@ -4218,13 +4212,165 @@ on_every_target!(
     a_hook_refuses_a_listener_that_is_not_its_chats_ancestor,
     a_sandboxed_chats_proxy_carries_what_it_lists_and_refuses_the_rest,
     a_port_withdrawn_while_a_chat_runs_is_carried_no_longer,
-    an_ask_raised_by_a_chats_proxy_is_answered_from_the_window;
+    an_ask_raised_by_a_chats_proxy_is_answered_from_the_window,
+    a_hibernated_chats_kept_screen_is_its_newest_lines_within_a_mebibyte,
+    a_hibernated_chats_kept_screen_is_an_open_alternate_screen_alone,
+    a_hibernated_program_that_ignores_its_signals_is_killed_and_the_act_completes;
     not yet through a link ("an opt-out is asked again on the device a chat moves to, ADR 0078 §4"):
     an_opt_out_of_a_chat_the_host_composes_is_in_its_event_log_before_it_starts;
     not yet through a link ("the window's re-arm and its shell while stopped cross a link in #2220"):
     stop_all_ends_every_chat_and_none_starts_until_the_window_re_arms,
     while_stopped_the_operators_shell_opens;
 );
+
+/// Whether chat `id` of `target` can be hibernated: only a host that can is offered Hibernate
+/// (#7630), and only it pages a view's history; the window's own process does neither, and a
+/// runner, through a link or in a Docker pool, refuses the act from its link (#7877). Where it
+/// cannot, the chat is closed and the skip of `case` is said, so a target that
+/// stopped hibernating is seen rather than passing silently.
+fn hibernates_here(target: &Target, id: u32, case: &str) -> bool {
+    if target.sessions.can_hibernate(id) {
+        return true;
+    }
+    // Written to stderr by name, past the test harness's capture, so the skip shows in a run.
+    let _ = std::io::Write::write_fmt(
+        &mut std::io::stderr(),
+        format_args!("skipped: this target cannot hibernate a chat, so {case} is not tried\n"),
+    );
+    target.sessions.close(id).expect("it closes");
+    false
+}
+
+/// **A hibernated chat's kept screen is its newest lines, within a mebibyte** (SC-4b, #7631;
+/// spec #1391, D3): a shell prints thousands of lines, every cell its own colour, so what its
+/// terminal draws is many times 1 MiB; the screen is taken as the app takes it as it hibernates a
+/// chat (`hibernation::keep_screen`), through the view each target serves, with fewer lines of
+/// history until it fits. What is kept is at most 1 MiB, and drawn into a blank terminal it shows
+/// what the chat's own screen showed last, with lines of history above it, each whole.
+fn a_hibernated_chats_kept_screen_is_its_newest_lines_within_a_mebibyte(target: &Target) {
+    let id = target
+        .sessions
+        .open(
+            None,
+            &a_shell(
+                r#"awk 'BEGIN { for (i = 0; i < 4000; i++) { l = ""; for (j = 0; j < 60; j++) l = l sprintf("\033[3%dm%d", (i + j) % 8, j % 10); printf "%s\033[0m line %d\r\n", l, i } printf "PRINTED.\r\n" }'; read line"#,
+            ),
+            &|_| {},
+        )
+        .expect("it starts");
+    Pane::on(target, id).shows("PRINTED.");
+    if !hibernates_here(
+        target,
+        id,
+        "its kept screen (its newest lines within a mebibyte)",
+    ) {
+        return;
+    }
+    let whole = crate::skillgrade::screen_of(target.sessions.as_ref(), id).expect("its screen");
+    assert!(
+        whole.len() > purlis_core::hibernatedscreens::MOST_BYTES,
+        "the case is past the bound: {}",
+        whole.len()
+    );
+
+    let kept = purlis_core::hibernatedscreens::fitted(|history| {
+        crate::skillgrade::screen_within(target.sessions.as_ref(), id, history)
+    })
+    .expect("a screen is kept");
+
+    assert!(
+        kept.len() <= purlis_core::hibernatedscreens::MOST_BYTES,
+        "{}",
+        kept.len()
+    );
+    let mut blank = AlacrittyEngine::new(SIZE, 5_000);
+    blank.advance(kept.as_bytes());
+    let lines = blank.screen().lines;
+    assert!(lines.iter().any(|line| line == "PRINTED."), "{lines:?}");
+    assert!(
+        lines.iter().any(|line| line.ends_with(" line 3999")),
+        "{lines:?}"
+    );
+    assert!(blank.history() > 0, "lines of history are kept above it");
+    target.sessions.close(id).expect("it closes");
+}
+
+/// **While its alternate screen is open, a hibernated chat's kept screen is that screen alone**
+/// (SC-4b, #7631; the engine's limit): a shell prints lines, then opens the alternate screen
+/// and draws on it, as an editor does. What is kept draws the alternate screen into a blank
+/// terminal, and none of the lines behind it.
+fn a_hibernated_chats_kept_screen_is_an_open_alternate_screen_alone(target: &Target) {
+    let id = target
+        .sessions
+        .open(
+            None,
+            &a_shell(
+                r#"awk 'BEGIN { for (i = 0; i < 200; i++) printf "behind %d\r\n", i; printf "\033[?1049h\033[2J\033[HTHE EDITOR." }'; read line"#,
+            ),
+            &|_| {},
+        )
+        .expect("it starts");
+    Pane::on(target, id).shows("THE EDITOR.");
+    if !hibernates_here(
+        target,
+        id,
+        "its kept screen (an open alternate screen alone)",
+    ) {
+        return;
+    }
+
+    let kept = purlis_core::hibernatedscreens::fitted(|history| {
+        crate::skillgrade::screen_within(target.sessions.as_ref(), id, history)
+    })
+    .expect("a screen is kept");
+
+    let mut blank = AlacrittyEngine::new(SIZE, 5_000);
+    blank.advance(kept.as_bytes());
+    assert_eq!(
+        blank.screen().lines.first().map(String::as_str),
+        Some("THE EDITOR.")
+    );
+    assert!(!kept.contains("behind "), "none of what is behind it");
+    target.sessions.close(id).expect("it closes");
+}
+
+/// **A hibernated program that ignores its signals is killed after the bound, and the act
+/// completes** (SC-4d, #7633; spec #1391, *The act, and its latch*, step 4): a shell that ignores
+/// an interrupt, a hangup and a terminate, as a harness that will not leave does, is ended as a
+/// hibernation; the host answers within the bound, its program is gone, and the host has let go
+/// of the chat, its engine dropped.
+fn a_hibernated_program_that_ignores_its_signals_is_killed_and_the_act_completes(target: &Target) {
+    let id = target
+        .sessions
+        .open(
+            None,
+            &a_shell(r#"trap '' INT HUP TERM; printf 'IGNORES.\r\n'; while :; do sleep 1; done"#),
+            &|_| {},
+        )
+        .expect("it starts");
+    Pane::on(target, id).shows("IGNORES.");
+    let pid = target.sessions.process_id(id).expect("it runs");
+    if !hibernates_here(target, id, "a program that ignores its signals") {
+        // Closed, it is hung up and then killed on a thread of its own; waited for, so the
+        // test's process does not end first and leave it running.
+        until("its program is gone", || !target.alive(pid));
+        return;
+    }
+    let asked = Instant::now();
+
+    target.sessions.hibernate(id).expect("the act completes");
+
+    assert!(
+        asked.elapsed() < Duration::from_secs(10),
+        "answered after {:?}",
+        asked.elapsed()
+    );
+    until("its program is gone", || !target.alive(pid));
+    assert!(
+        !target.sessions.running().contains(&id),
+        "the host let go of it"
+    );
+}
 
 /// **A sandboxed runner chat reaches neither its runner's browser engine nor its host** (#3338,
 /// spec #2041): on a Docker pool's runner, the chat, the session host and the browser engine

@@ -43,7 +43,8 @@ pub enum WorktreeCommand {
     /// repository's own hooks are not run. From a chat with no sandbox or a terminal, your own
     /// git does the same, with its hooks and signing; `[plane] refuse_unsandboxed_commit`
     /// refuses that instead. It only commits: it never amends, resets, rebases, merges or
-    /// pushes.
+    /// pushes. The commit holds exactly the paths you name: anything else already staged in
+    /// the folder stays staged and is not committed. `--all` commits every tracked change.
     Commit {
         /// The commit message. One that starts with `-` is the message too (#3927).
         #[arg(
@@ -59,7 +60,7 @@ pub enum WorktreeCommand {
         /// Never done. Taken only so that it is refused in a sentence.
         #[arg(long, hide = true)]
         amend: bool,
-        /// Paths to stage, relative to where you stand in the branch folder (or with `env -C
+        /// Paths to stage and commit, the only ones committed, relative to where you stand in the branch folder (or with `env -C
         /// <branch folder>`), or from a folder above it as `.worktrees/<repo>/<piece>/<path>`.
         #[arg(value_name = "PATH")]
         paths: Vec<String>,
@@ -105,6 +106,18 @@ pub enum WorktreeCommand {
         /// copy where purlis's own update rewrote the branch, and only then.
         #[arg(long)]
         force_with_lease: bool,
+    },
+    /// Record the branch a piece is on as the one it was cut for. A piece cut before purlis kept
+    /// that note, on a branch whose name is not the folder's (`--branch`), has none, and the
+    /// app's git then does not act on it for a chat. Run it once, from your own terminal or the
+    /// window's shell tab, after checking the folder is on the right branch: refused where another
+    /// folder has that branch, and in a chat.
+    Adopt {
+        repo: String,
+        piece: String,
+        /// The workspace (default: the active one).
+        #[arg(short = 'w', long = "workspace")]
+        workspace: Option<String>,
     },
     /// Declare the piece you are standing in finished. Run from inside it.
     Done,
@@ -286,6 +299,26 @@ pub fn run(here: &Here, command: WorktreeCommand) -> Result<u8, CliError> {
                 )
             })
         }),
+        WorktreeCommand::Adopt {
+            repo,
+            piece,
+            workspace,
+        } => {
+            let ws = here.active_workspace(workspace.as_deref())?;
+            // What the folder is on is trusted once: only the person says so, in a terminal of
+            // their own or the window's shell tab (#7694).
+            if crate::session::run_by_a_chat_in(&purlis_core::envvar::var) {
+                say(purlis_core::repocmd::Say::Fail(
+                    format!(
+                        "`purlis worktree adopt` records what {repo} \u{b7} {piece} is on as the \
+                         branch it was cut for, so only you do: run it from your own terminal"
+                    )
+                    .into(),
+                ));
+                return Ok(1);
+            }
+            piececmd::adopt(&root, &ws, &repo, &piece, &mut say)
+        }
         WorktreeCommand::Done => {
             piececmd::declare(&root, &here.cwd, Declaration::Done, &who, now, &mut say)
         }

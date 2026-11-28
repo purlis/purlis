@@ -2115,6 +2115,57 @@ fn chats_of(plane: &std::path::Path) -> Chats {
     )
 }
 
+/// **No chat starts outside the session host** (#2005, ADR 0068, Ruled 3): on what a plane's
+/// chats run on before the launch hands it the host, and on a platform with none, a start and a
+/// put back both start nothing, open no tab, and say why. A real program, so only the host can
+/// keep it from running.
+#[test]
+fn with_no_session_host_no_chat_starts_and_the_start_says_why() {
+    let plane = tempfile::tempdir().expect("a plane");
+    std::fs::write(plane.path().join(purlis_core::plane::MANIFEST), "").expect("a manifest");
+    let chats = Chats::on_host(
+        Box::new(|_| {}),
+        Box::new(crate::host::NoHost::default()),
+        plane.path().to_path_buf(),
+    );
+    let sleeper = a_chat_in(plane.path(), "/bin/sleep");
+
+    let refused = chats.start(&sleeper, SIZE).expect_err("not started");
+    let put_back = chats.put_back(
+        &Record {
+            chats: vec![sleeper.clone()],
+            ..Default::default()
+        },
+        SIZE,
+    );
+
+    assert!(refused.contains(crate::host::NO_SESSION_HOST), "{refused}");
+    assert!(put_back.is_empty(), "a chat was put back");
+    assert!(chats.in_order().is_empty(), "a chat was opened");
+}
+
+/// **The window's own way of running a chat is in no build that ships** (#2005): the in-process
+/// stand-in is compiled into test builds alone, and a shipped plane's chats run on
+/// [`crate::host::NoHost`] until the launch hands it the session host. The compiler holds the
+/// first: no shipped code can name a module a test build alone has.
+#[test]
+fn the_in_process_stand_in_is_compiled_only_into_a_test_build() {
+    let sessions = include_str!("../sessions.rs");
+    assert!(
+        sessions.contains(
+            "#[cfg(test)]\nmod in_this_process;\n#[cfg(test)]\npub use in_this_process::Sessions;"
+        ),
+        "the in-process stand-in is no longer test-only"
+    );
+    let planes = include_str!("../planes.rs");
+    assert!(
+        planes.contains(
+            "#[cfg(not(test))]\nfn no_host_yet() -> Hosting {\n    Arc::new(|_, _: &Path| Box::new(crate::host::NoHost::default()))\n}"
+        ),
+        "a shipped plane's chats run on something but the refusing host"
+    );
+}
+
 /// A chat on no profile whose program is `program`, standing in `plane`.
 fn a_chat_in(plane: &std::path::Path, program: &str) -> Chat {
     Chat {
@@ -8866,13 +8917,36 @@ fn a_chat_on_a_profile_never_gets_the_shims() {
 }
 
 #[test]
-fn a_shell_tab_in_an_app_with_no_shims_is_a_plain_shell() {
+fn a_shell_tab_in_an_app_with_no_shims_is_a_plain_shell_marked_as_the_persons_own() {
     let chats = Chats::new();
 
     let (args, env) = chats.shell_start(&chat("/bin/zsh", "shell", None), "/bin/zsh", vec![]);
 
     assert!(args.is_empty());
-    assert!(env.is_empty(), "{env:?}");
+    assert_eq!(
+        env,
+        [(
+            purlis_core::shellguard::SHELL_TAB_ENV.to_owned(),
+            "1".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn a_shell_tab_is_marked_as_the_persons_own_terminal() {
+    // #7694: a shell tab carries the chat marks a shell guard needs, so `purlis worktree adopt`
+    // run there took it for a chat. Its own mark says it is the person's.
+    let chats = armed_with_shims();
+
+    let (_, env) = chats.shell_start(&chat("/bin/sh", "shell", None), "/bin/sh", vec![]);
+
+    assert!(
+        env.contains(&(
+            purlis_core::shellguard::SHELL_TAB_ENV.to_owned(),
+            "1".to_owned()
+        )),
+        "{env:?}"
+    );
 }
 
 // --- the session host is a seam (FD-3) ------------------------------------------- //
@@ -11324,6 +11398,7 @@ fn a_notification_is_not_lost_to_a_stale_layout_while_the_window_is_in_the_backg
         window_in_front: false,
         inbox_open: false,
         chat_on_screen: chats.looks_at(3),
+        asks_off_its_pane: false,
     };
 
     assert!(
@@ -11560,6 +11635,7 @@ fn a_task_pressed_into_a_pane_is_held_from_that_layout_and_the_chat_it_replaced_
         window_in_front: true,
         inbox_open: false,
         chat_on_screen,
+        asks_off_its_pane: false,
     };
     assert!(
         looking(chats.looks_at(task)).is_looking(),
@@ -12407,14 +12483,16 @@ mod moved_on {
                 .collect()
         }
 
+        /// Waits for `done`, polling, and returns the moment it is true. The deadline is only
+        /// how long a thread behind it may go unscheduled before the wait calls it stuck: two
+        /// seconds was missed on a runner starting thousands of test processes (#7555, #7562),
+        /// where a retry a moment later took under a tenth of one.
         pub fn until(&self, done: impl Fn(&Self) -> bool, what: &str) {
-            for _ in 0..400 {
-                if done(self) {
-                    return;
-                }
+            let deadline = std::time::Instant::now() + Duration::from_secs(30);
+            while !done(self) {
+                assert!(std::time::Instant::now() < deadline, "never: {what}");
                 std::thread::sleep(Duration::from_millis(5));
             }
-            panic!("never: {what}");
         }
 
         /// Gives what is in flight time to go wrong.
@@ -13723,4 +13801,42 @@ fn the_notice_says_one_pool_sentence_for_every_chat_where_pools_are_each_ones_on
         None
     );
     assert_eq!(PoolMoved::said_for_all(&[]), None);
+}
+
+/// #7685 review (F4): a held act is said to be shown to the person only where the window hears
+/// that the asks moved, so whether anyone heard is answered.
+#[test]
+fn asks_said_to_have_moved_answer_whether_anyone_heard() {
+    let project = tempfile::tempdir().expect("a project");
+    let chats = chats_of(project.path());
+    assert!(!chats.told_asks_moved(), "nobody listens yet");
+
+    chats.tell_asks_moved_to(Arc::new(|| {}));
+
+    assert!(chats.told_asks_moved());
+}
+
+#[test]
+fn the_folder_a_chats_own_harness_reports_is_where_its_relative_paths_start() {
+    // #6367: kept from the chat's own harness's report, never a nested one's. Forgotten as the
+    // chat starts again or closes, beside its model.
+    let (chats, _wrote) = recorded();
+    let session = 7;
+    let report = |conversation: &str, folder: &str| purlis_core::hookwire::Report {
+        event: purlis_core::state::Event::Stop,
+        detail: purlis_core::state::Detail {
+            folder: Some(PathBuf::from(folder)),
+            ..purlis_core::state::Detail::default()
+        },
+        ..session_start(session, conversation, "claude-opus-4-1")
+    };
+    assert_eq!(chats.folder_now(session), None, "nothing said yet");
+
+    chats.heard_folder(&report(ID, "/work/app"), Some(ID));
+    assert_eq!(chats.folder_now(session), Some(PathBuf::from("/work/app")));
+    chats.heard_folder(&report(OTHER, "/elsewhere"), Some(ID));
+    assert_eq!(chats.folder_now(session), Some(PathBuf::from("/work/app")));
+    chats.heard_folder(&report(ID, "/work/app/src"), None);
+    assert_eq!(chats.folder_now(session), Some(PathBuf::from("/work/app")));
+    assert_eq!(chats.folder_now(8), None, "another chat's");
 }

@@ -259,6 +259,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     // window draws, and read back. A link has no native window of its own here.
     "draw_native_window",
     "native_window_drawn",
+    // The device's RAM class stood in for the machine's in a scenario test (SC-4f, #7635): the
+    // `e2e` build only, and no chat's to set.
+    "ram_class_stand_in",
     // Whether the open project's forge would let everyone else sign in (one login, slice D):
     // read over the person's own forge sign-in, which no chat has (ADR D5, D10.1), and shown
     // in their Settings. A link is refused it, so a chat never reads the person's forge
@@ -347,6 +350,7 @@ pub const WINDOW_ONLY: &[&str] = &[
     "forge_project_accounts",
     "forge_choose_project_account",
     "forge_trust_clone_repo",
+    "forge_unconfirmed_clones",
     "forge_ci_permission_start",
     "forge_ci_permission_wait",
     "forge_ci_permission_cancel",
@@ -506,6 +510,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     // Dismiss on a chat's Notice that its program ended with its session host (#2007): the
     // person's answer.
     "put_away_lost_chat",
+    // Hibernate on a chat's row (SC-4a, #7630): the person's own act on a chat, which no chat
+    // does for them. Its Resume is Restart chat's, which wakes a hibernated chat.
+    "hibernate_chat",
     // Put away on the Inbox's Notice of a chat's undelivered messages (#3958): the person's
     // answer that they have read it.
     "put_away_left_messages",
@@ -610,6 +617,16 @@ pub const WINDOW_ONLY: &[&str] = &[
     // The person's press accepting a loosening of the project's `[policy]` (Q308a): theirs
     // alone, so no chat loosens its own enforcement through a link.
     "accept_project_policy",
+    // Make a new key and accept (#7714): it replaces the seal key every project's acceptance on
+    // this machine rests on, so it is the person's press alone, as Accept is (drawn by #7719).
+    "accept_project_policy_with_new_key",
+    // Keep these nevers (#7714, H1 of #7734's round 3): it seals the never-dispatch pairs the
+    // window showed with the new seal key, so it is the person's press alone, as Accept is.
+    "keep_project_nevers",
+    // Seal these nevers (#7852): it seals the never-dispatch pairs the window showed where purlis
+    // cannot vouch for the list, and clears the project's dispatch grants, so it is the person's
+    // press alone, as Accept is.
+    "seal_unvouched_project_nevers",
     // Remove on the Allowed list (#1927): the person's standing answers are taken back in
     // their own window.
     "revoke_sandbox_grant",
@@ -626,6 +643,11 @@ pub const WINDOW_ONLY: &[&str] = &[
     // Grant commands (#1927): a consent given, answered or taken back.
     "allow_refused_vault",
     "keep_vault_blocked",
+    // Let a chat push a branch it has no record of (ADR 0128, amended 2026-11-23): Allow records
+    // the chat as the branch's owner, so it is the person's press in the window alone, and Keep
+    // blocked is its answer.
+    "allow_chat_push",
+    "keep_chat_push_blocked",
     "put_away_refused_vault",
     "allow_persona_grants",
     "confirm_sandbox_host",
@@ -1094,6 +1116,15 @@ pub const WINDOW_ONLY: &[&str] = &[
     "pool_setup_stop_waiting",
     // Get help (#4497): it starts a chat as the person.
     "pool_setup_get_help",
+    // Train B's presses (#7191, #7192), each the person's own in their window: Forget the pool an
+    // add refused (removes the kept refusal), Try now (retries every failing forward and reads
+    // the pools again), Trust and create (trusts the key the person saw and makes the pool), and
+    // keeping the folder of a kubeconfig's credential plugin (adds it to the commands purlis
+    // runs for the cluster).
+    "pool_setup_forget_refused",
+    "pool_setup_try_now",
+    "pool_setup_trust_and_create",
+    "pool_setup_plugin_folder",
     "add_docker_pool",
     "remove_docker_pool",
     // Forget it here, offered where Remove found the pool's machine doesn't answer: the person's
@@ -1321,6 +1352,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     // served to anything else.
     "chat_by_number",
     "chat_screen",
+    // A hibernated chat's kept screen (SC-4b, #7631): what it showed is the person's to read
+    // in its pane, served to nothing else, as a task's kept screen is.
+    "hibernated_chat_screen",
     // The closed chats the Chats list's filter finds (#6484): their titles are the person's, and
     // only the window's list looks among them. Its row opens its chat by its ULID (#6685's
     // review), the window's as `chat_by_number` is.
@@ -1540,6 +1574,9 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     // The runners a re-arm re-arms with this machine (#2051): a read, as whether it is stopped.
     // The project's `[policy]` as it stands for you (Q308): a read; Accept stays the window's.
     "project_policy_state",
+    // What the project needs from you before its chats can work (ADR 0130 §8): a read, so a
+    // linked page shows the modal; its Accepts stay the window's.
+    "project_prerequisites",
     // What the project's `[policy]` let through and logged (Q308a): a read of rule ids,
     // families, chat numbers and the host:port a rule was about, never a command, a path or a
     // value.
@@ -1567,6 +1604,10 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     "chat_log",
     // A chat whose program ended with its session host (#2007): what its pane says.
     "chat_lost_with_the_host",
+    // Whether a chat is hibernated by the person (SC-4a, #7630): what its row and pane say.
+    "chat_hibernated",
+    // The chats hibernated by the person (SC-4a, #7630): what the rows read as the window opens.
+    "hibernated_chats",
     "chat_moves",
     "chat_network",
     "chat_order",

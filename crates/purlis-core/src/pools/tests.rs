@@ -281,7 +281,9 @@ fn a_chat_is_kept_only_on_a_pool_this_machine_keeps_and_goes_with_its_end() {
 }
 
 /// **A draining runner's work is owed while a project may still have some of it to fetch**
-/// (#5393), and a chat kept on the pool's next runner holds nothing back.
+/// (#5393), and a chat kept on the pool's next runner holds nothing back. Nor does a record that
+/// can't say which runner it is on: only the runner can say whether that chat runs there, so the
+/// drain asks it, and a record read here never holds every older runner of the pool for ever.
 #[test]
 fn work_is_owed_from_a_draining_runner_until_its_fetch_and_a_chat_on_the_next_runner_owes_none() {
     let config = tempfile::tempdir().unwrap();
@@ -323,7 +325,10 @@ fn work_is_owed_from_a_draining_runner_until_its_fetch_and_a_chat_on_the_next_ru
         store.keep_chat_on_pool(plane, 3, chat(None));
     })
     .unwrap();
-    assert_eq!(owed(), [plane], "a record that can't say counts for each");
+    assert!(
+        owed().is_empty(),
+        "a record that can't say is the runner's to answer, not owed here"
+    );
 
     crate::machine::update(config.path(), |store| store.leave_chat_on_pool(plane, 3)).unwrap();
     assert_eq!(owed(), [plane], "its chat ended, and its fetch has not run");
@@ -333,6 +338,45 @@ fn work_is_owed_from_a_draining_runner_until_its_fetch_and_a_chat_on_the_next_ru
     })
     .unwrap();
     assert!(owed().is_empty(), "its fetch ran");
+}
+
+/// **A chat whose record names no runner is listed for a runner too old to say what it holds**
+/// (2026-11-26): only those of the pool, and none once the chat has left it.
+#[test]
+fn a_chat_recorded_with_no_runner_is_listed_for_its_pool_alone() {
+    let config = tempfile::tempdir().unwrap();
+    let plane = std::path::Path::new("/planes/a");
+    let chat = |pool: &str, runner: Option<&str>| crate::machine::ChatOnPool {
+        pool: pool.to_owned(),
+        workspace: "ide".to_owned(),
+        runner: runner.map(str::to_owned),
+    };
+    let listed = || -> Vec<std::path::PathBuf> {
+        chats_of_no_recorded_runner(config.path(), "first")
+            .unwrap()
+            .into_iter()
+            .map(|owing| owing.plane)
+            .collect()
+    };
+    crate::machine::update(config.path(), |store| {
+        store.remember(plane, 1);
+        store.keep_chat_on_pool(plane, 1, chat("first", Some("first-old")));
+        store.keep_chat_on_pool(plane, 2, chat("second", None));
+    })
+    .unwrap();
+    assert!(
+        listed().is_empty(),
+        "each record names its runner or another pool"
+    );
+
+    crate::machine::update(config.path(), |store| {
+        store.keep_chat_on_pool(plane, 3, chat("first", None));
+    })
+    .unwrap();
+    assert_eq!(listed(), [plane]);
+
+    crate::machine::update(config.path(), |store| store.forget_chat_on_pool(plane, 3)).unwrap();
+    assert!(listed().is_empty(), "its chat left the pool");
 }
 
 /// A chat started again on another of its pool's runners has left work on the one it was on.
@@ -5347,7 +5391,7 @@ fn a_pool_on_a_machine_no_longer_trusted_is_forgotten_here_and_nothing_is_sent_t
     on_another_machine(config.path());
     std::fs::write(fake.file_path("log"), "").unwrap();
 
-    let left = forget_untrusted(config.path(), "first").unwrap();
+    let left = LeftThere::all_said(&forget_untrusted(config.path(), "first").unwrap());
 
     assert_eq!(fake.file("log"), "", "nothing was run");
     assert!(left.contains("build-box"), "{left}");
@@ -5379,7 +5423,7 @@ fn a_pool_forgotten_here_says_its_machine_still_lists_this_one_as_its_runners_pe
     a_pool_added(config.path(), &fake, &desktop());
     on_another_machine(config.path());
 
-    let left = forget_untrusted(config.path(), "first").unwrap();
+    let left = LeftThere::all_said(&forget_untrusted(config.path(), "first").unwrap());
 
     assert!(
         left.contains("build-box still lists this machine as the runner's peer"),
@@ -5422,9 +5466,11 @@ fn a_pool_whose_key_changed_is_forgotten_from_what_was_found_even_once_its_machi
     // build-box answers nothing now: no name of it resolves, and no Docker is handed in to reach.
     std::fs::write(fake.file_path("log"), "").unwrap();
 
-    let left = forget_where_untrusted(config.path(), "first", true, &[key_changed_of("first")])
-        .expect("a change was found of it")
-        .unwrap();
+    let left = LeftThere::all_said(
+        &forget_where_untrusted(config.path(), "first", true, &[key_changed_of("first")])
+            .expect("a change was found of it")
+            .unwrap(),
+    );
 
     assert_eq!(fake.file("log"), "", "nothing was run");
     assert!(

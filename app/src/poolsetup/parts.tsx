@@ -6,6 +6,7 @@
  * what that does, Options, See what this does, and a line of what happened. Drawn from the kit, so
  * a later step only says what it says.
  */
+import { tookWords } from "./took";
 import { useEffect, useRef, type ReactNode } from "react";
 import { Loader2 } from "lucide-react";
 import { Badge } from "../ui/badge/Badge";
@@ -51,6 +52,7 @@ export function Action({
   main,
   onMain,
   busy,
+  pressing,
   icon,
   reserve,
   children,
@@ -60,7 +62,13 @@ export function Action({
   /** Every word the main button can say, so changing them moves nothing beside it. */
   reserve?: readonly string[];
   onMain?: () => void;
+  /** Unavailable: natively disabled, out of the tab sequence. */
   busy?: boolean;
+  /**
+   * Its own press is running: unavailable by hand (`aria-disabled`), so the button keeps the
+   * focus it was pressed with (#3522). WebKit takes the focus from a natively disabled one.
+   */
+  pressing?: boolean;
   icon?: ReactNode;
   /** What stands beside it: Skip for now. */
   children?: ReactNode;
@@ -75,7 +83,8 @@ export function Action({
               variant="primary"
               onPress={onMain}
               isDisabled={busy}
-              aria-busy={busy}
+              aria-disabled={pressing || undefined}
+              aria-busy={busy || pressing}
               icon={icon}
             >
               {reserve ? <Reserved texts={reserve}>{main}</Reserved> : main}
@@ -187,5 +196,24 @@ export function Say({
         )}
       </NoticeMessage>
     </NoticeBox>
+  );
+}
+
+/** **How long a check took**, once it was done (#7191): nothing where it wasn't timed. */
+export function Took({ ms }: { ms: number | null | undefined }) {
+  const words = tookWords(ms);
+  if (words === undefined) return null;
+  return <span className="pool-setup-took">{words}</span>;
+}
+
+/**
+ * **What a check past thirty seconds is waiting on, and why** (#7191), in the core's own words, so
+ * a slow line never reads as a stuck one.
+ */
+export function WaitingOn({ text }: { text: string }) {
+  return (
+    <span className="pool-setup-waiting-on">
+      <strong>Waiting on:</strong> {text}
+    </span>
   );
 }

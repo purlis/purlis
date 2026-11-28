@@ -1319,10 +1319,14 @@ pub fn policy_accepted_record(root: &Path) -> PolicyAccepted {
         // nothing verifies and the keyring's marker alone says whether one was kept (#7153): a
         // record taken away then is broken, never the shipped default, so no accepted deny is
         // dropped.
+        // A plane whose acceptance was sealed with a key purlis has replaced since is never
+        // read as never accepted (#7714): its anchor went with the old key. The list counts
+        // here whether or not it holds, since it can only keep a plane broken.
         (None, None, None)
-            if crate::secrets::seal::can_seal()
-                || no_keyring_at(root)
-                || !crate::secrets::seal::kept_exists(POLICY_KIND, &clone) =>
+            if !crate::secrets::seal::replaced().lists(&[POLICY_KIND], &clone)
+                && (crate::secrets::seal::can_seal()
+                    || no_keyring_at(root)
+                    || !crate::secrets::seal::kept_exists(POLICY_KIND, &clone)) =>
         {
             PolicyAccepted::Never
         }
@@ -1393,6 +1397,35 @@ pub(crate) fn mark_sealed(anchor: &str) -> io::Result<()> {
     std::fs::write(&marker, b"")
 }
 
+/// **Whether the plane at `root` had its acceptance sealed with a seal key purlis has replaced
+/// since** (#7714), and has not been accepted again: the kept fact that its acceptance broke
+/// because purlis replaced its key, never because something edited its record. Only where the
+/// keyring's list holds under the key of now ([`crate::secrets::seal::Replaced::holds_for`]): a
+/// list that does not hold, or that another program made, gives no plane these words. The
+/// person's next acceptance takes the plane off the list, so a record edited after that reads as
+/// edited again. Enforced as broken all the same.
+///
+/// What this does not catch: a record of such a plane edited before it is accepted again, which
+/// no key here can tell from one sealed with the old key, which is gone.
+pub fn broken_by_a_new_key(root: &Path) -> bool {
+    !crate::secrets::seal::key_is_foreign()
+        && crate::secrets::seal::replaced().vouches(&[POLICY_KIND], &anchor_key(root))
+        && policy_accepted_record(root) == PolicyAccepted::Broken
+}
+
+/// **The seal's key replaced where it is another program's** (#7714): the window's press, before
+/// it accepts. Every plane whose acceptance or nevers the keyring anchors is kept on the list of
+/// planes the old key anchored before any anchor goes, so each reads as broken because of the
+/// new key, and none as never accepted or as no nevers (#7734's review, F2 and F3); then every
+/// item under the seal's service is replaced and a new key made
+/// ([`crate::secrets::seal::renew_key`]), which macOS may ask the person to allow. `Ok(false)`
+/// where the key is the app's own, and nothing is replaced. A press refused or cut short is safe
+/// to press again: the old key goes last.
+pub fn renew_seal_key() -> io::Result<bool> {
+    let [live, whole] = crate::dispatchnever::ANCHOR_KINDS;
+    crate::secrets::seal::renew_key(&[POLICY_KIND, live, whole]).map_err(io::Error::other)
+}
+
 /// [`mark_sealed`] where a seal has just been read and verified with the key, so a plane sealed
 /// before markers existed gets its own at its first verified read (#7164). Best effort: a read
 /// that cannot write one (a sandboxed chat's) is not refused, and the next verified read tries
@@ -1443,7 +1476,7 @@ pub fn accept_policy(
 ) -> io::Result<()> {
     // The key read again where it was not the app's own (#7073): one another program made, which
     // the person has deleted since, or a keyring that answers now. Where it is still another
-    // program's, the sentence says how to recover.
+    // program's, the sentence offers the press that replaces it (#7714).
     crate::secrets::seal::ready_to_seal().map_err(io::Error::other)?;
     let clone = anchor_key(root);
     let counter = read(root).policy_counter + 1;
@@ -1465,7 +1498,13 @@ pub fn accept_policy(
         held.policy_accepted = Some(accepted);
         held.policy_seal = Some(seal);
         held.policy_counter = counter;
-    })
+    })?;
+    // Sealed with the key of now: a record that does not hold from here on is said as edited
+    // (#7714). Best effort, as the acceptance is kept already.
+    if let Err(why) = crate::secrets::seal::unlist_replaced(&[POLICY_KIND], &clone) {
+        tracing::warn!("purlis: the plane was not taken off the list of the old seal key ({why})");
+    }
+    Ok(())
 }
 
 /// The upstream commit purlis's own fetch of the project at `root` found, where one was kept.
@@ -2590,6 +2629,47 @@ pub fn revoke_dispatch(root: &Path, asking: &str, target: &str) -> io::Result<bo
         was = held.dispatch_mine.len() != before;
     })?;
     Ok(was)
+}
+
+/// **Every dispatch grant this machine holds for the project at `root`, cleared** (#7852): your
+/// grants, a pair, "any persona" or one limited to a workspace; this machine's yes to each of the
+/// project's grants; and what was set aside to give back. Then every dispatch across personas asks
+/// the person until they grant it again. The project's committed file is never touched, so a
+/// teammate keeps its grants and this machine is told of them as new; what you declined and said
+/// never to stays, since each only refuses.
+///
+/// **Their seals go with them, whatever the file holds** (#7952's round 2): in the app the sealed
+/// set is always written again, empty, at a counter one past the last and anchored so. A seal a
+/// program hid before the press (its entry taken out, the live list and counter left) is never
+/// one that counts once put back: the live list it was on is gone. Refused, with nothing
+/// written, where the app cannot seal.
+pub fn clear_dispatch_grants(root: &Path) -> io::Result<()> {
+    let file = path(root);
+    if file.as_os_str().is_empty() {
+        return Err(io::Error::other(
+            "this machine has no config home to keep it in",
+        ));
+    }
+    let anchor = anchor_key(root);
+    let seals = crate::secrets::sealed_set::decides();
+    if seals && crate::secrets::seal::can_seal() {
+        mark_sealed(&anchor)?;
+    }
+    write_new(&file, |held| {
+        held.dispatch_mine.clear();
+        held.dispatch_any.clear();
+        held.dispatch_mine_in.clear();
+        held.dispatch_seen = Some(Vec::new());
+        held.dispatch_any_seen.clear();
+        held.dispatch_seen_in.clear();
+        held.dispatch_dormant.clear();
+        held.dispatch_accepted_aside.clear();
+        if seals {
+            held.dispatch_sealed
+                .rewrite(DISPATCH_STORE, &anchor, |_, _| false, &[])?;
+        }
+        Ok(())
+    })
 }
 
 /// The project's dispatch grants as this machine last told the person of them; `None` before

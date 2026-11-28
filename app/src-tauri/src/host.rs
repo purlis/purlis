@@ -3,10 +3,9 @@
 
 //! What the app asks of whatever runs its sessions and hears their hooks: the session host.
 //!
-//! Today the host is in the app's own process: [`crate::sessions::Sessions`] runs the
-//! sessions, and [`crate::hooks::Hooks`] holds the board their hooks report to. ADR 0068
-//! (accepted 2026-09-30) moves both into `charterd`, behind a socket. These two traits are that
-//! seam, drawn first in place with nothing moved and nothing changed. The app reaches a session
+//! The host is the session host, a process of its own behind a socket (ADR 0068): every chat
+//! runs in it (#2005), and [`crate::hooks::Hooks`] holds the board their hooks report to. These
+//! two traits are that seam, drawn first in place, when the host was the app's own process. The app reaches a session
 //! only through [`SessionHost`], and a chat's hook state only through [`ChatBoard`].
 //!
 //! - [`SessionHost`] starts a session, writes to it, resizes it, opens and closes views of it,
@@ -262,6 +261,10 @@ pub const NOT_COMPOSED_HERE: &str =
 /// the way (#4745). It is called on the view's own thread, one batch at a time.
 pub type Sink = Box<dyn FnMut(Vec<u8>) + Send>;
 
+/// Told once a view's snapshot has all been handed to its [`Sink`] (SC-4b, #7631): what a screen
+/// taken to be kept waits on, so a look a slow link cut short is never taken as the screen.
+pub type Whole = Box<dyn FnOnce() + Send>;
+
 /// What a fresh runner's end is told once its work came back or did not (#4569): what did not, in
 /// sentences. It answers whether the runner went.
 pub type FreshDone = Box<dyn FnOnce(Vec<String>) -> bool + Send>;
@@ -425,16 +428,9 @@ pub trait SessionHost: Send + Sync {
         ))
     }
 
-    /// **Whether the window can read chat `id`'s files on the runner it runs on** (#6387): a
-    /// Docker pool's runner of session protocol 1.90 or later, on a link open now. False for a
-    /// chat here, and on every other kind of runner, which has no adapter yet.
-    fn reads_files_on_runner(&self, id: u32) -> bool {
-        let _ = id;
-        false
-    }
-
-    /// **Chat `id`'s files on its runner, as a pane's file links read them** (#6387): none where
-    /// [`Self::reads_files_on_runner`] is false.
+    /// **Chat `id`'s files on its runner, as a pane's file links read them** (#6387,
+    /// #6949): a runner the window reads files on, over a link open now of a session protocol
+    /// version that reads them there (`runnerfiles::reads_files_over`). None for a chat here.
     fn runner_files_of(&self, id: u32) -> Option<crate::runnerfiles::ReadsOnRunner> {
         let _ = id;
         None
@@ -594,6 +590,18 @@ pub trait SessionHost: Send + Sync {
         self.watch_within(id, sink, history)
     }
 
+    /// [`Self::watch_within`], `whole` told once every byte of the view's snapshot has been
+    /// handed to `sink`, and before anything after it (SC-4b, #7631): how a screen taken to be
+    /// kept knows it has all of it, however slowly its link carries it. Never told where the
+    /// view ends first. `u32::MAX` for `history` is all of it, as [`Self::watch`] draws.
+    fn watch_whole(
+        &self,
+        id: u32,
+        sink: Sink,
+        history: u32,
+        whole: Whole,
+    ) -> Result<Watching, String>;
+
     /// The pane drawing view `view` of session `id` has drawn `pieces` more of what its sink
     /// was handed, in the order it was handed them (#4733). Nothing where nothing paces a view.
     fn drawn(&self, id: u32, view: u32, pieces: u32) -> Result<(), String> {
@@ -637,10 +645,41 @@ pub trait SessionHost: Send + Sync {
     /// note them, or the program's start did not ask its strays to end with it.
     fn note_strays(&self, _id: u32) {}
 
+    /// Returns once every [`SessionHost::note_strays`] asked so far has been listed (#7431).
+    /// Tests only: the note is on a thread of its own, and a sleep is a guess at its length.
+    #[cfg(test)]
+    fn notes_have_settled(&self) {}
+
     /// **Holds session `id`'s program still, its whole process group, or lets it go on** (ADR
     /// 0076 §4, #6015): what a chat paused at its budget or in a loop is, until the person
     /// answers. Nothing where the host cannot hold it: the chat is asked about all the same.
     fn hold(&self, _id: u32, _still: bool) {}
+
+    /// **Whether this host can end chat `id`'s program as a hibernation** (#7630): what
+    /// decides whether its row offers Hibernate. False for a host that runs its chats in this
+    /// process, and for one before protocol 1.96.
+    fn can_hibernate(&self, id: u32) -> bool {
+        let _ = id;
+        false
+    }
+
+    /// **Ends chat `id`'s program as a hibernation** (SC-4a, #7630): the host stops it, drops its
+    /// engine and forgets it, and tells its end as the host's own lowest act, so it writes no
+    /// `run.ended`. Answered once it has ended. Refused, in a sentence, for a host that cannot:
+    /// one before protocol 1.96, or one that runs its chats in this process.
+    fn hibernate(&self, id: u32) -> Result<(), String> {
+        Err(format!(
+            "purlis did not hibernate chat {id}: the host it runs in cannot do that."
+        ))
+    }
+
+    /// **Holds chat `id` as hibernated with no program** (SC-4e, #7634): a restart put it back
+    /// hibernated, and started nothing, so its wake or its End closes it here as one the host
+    /// let go of as it hibernated ([`Self::hibernate`]), and asks nothing of the host. Nothing
+    /// for a host that never hibernates.
+    fn asleep(&self, id: u32) {
+        let _ = id;
+    }
 
     /// Calls `tell` as each session's program ends, with the id and how it ended.
     ///
@@ -712,6 +751,14 @@ pub trait SessionHost: Send + Sync {
     /// (#4350), whose home its conversation went with. Never, where chats run in the window's own
     /// process.
     fn lost_with_its_runner(&self, id: u32) -> bool {
+        let _ = id;
+        false
+    }
+
+    /// Whether the host session `id`'s program ended with was a pool forgotten on this machine
+    /// (#7187, Pool forgotten): its runner may be there still, but is no longer reached from
+    /// here. Never, where chats run in the window's own process.
+    fn lost_with_its_pool_forgotten(&self, id: u32) -> bool {
         let _ = id;
         false
     }
@@ -931,8 +978,9 @@ pub trait SessionHost: Send + Sync {
     /// (#6504), as [`Self::watch`] opens one of a session this window runs: what a launch reads
     /// a finished task's screen through before [`Self::close_what_was_not_reattached`] ends it.
     /// A host that outlives no window has none.
-    fn watch_left(&self, number: u32, sink: Sink) -> Result<Watching, String> {
-        let _ = sink;
+    /// `whole` is told as [`Self::watch_whole`] tells it.
+    fn watch_left(&self, number: u32, sink: Sink, whole: Whole) -> Result<Watching, String> {
+        let _ = (sink, whole);
         Err(format!("chat {number} was not left in the session host"))
     }
 
@@ -1086,7 +1134,9 @@ pub(crate) mod pretend {
     use purlis_core::engine::Size;
     use purlis_core::session::Exit;
 
-    use super::{Ends, NOT_COMPOSED_HERE, Named, Opening, Readiness, SessionHost, Sink, Watching};
+    use super::{
+        Ends, NOT_COMPOSED_HERE, Named, Opening, Readiness, SessionHost, Sink, Watching, Whole,
+    };
 
     /// Deals numbers, remembers what it was asked to run, and ends a session when a test says
     /// its program ended. A clone is the same host, so a test keeps one after handing one over.
@@ -1158,6 +1208,16 @@ pub(crate) mod pretend {
         screens: Mutex<Vec<(u32, String)>>,
         /// The chats reattached, in order.
         reattached: Mutex<Vec<u32>>,
+        /// The chats it let go of as hibernated (#7630), until each is closed.
+        hibernated: Mutex<Vec<u32>>,
+        /// Why a hibernation fails, while a test says one does, and whether its program has
+        /// ended by then ([`Pretend::hibernates_none`], [`Pretend::hibernates_unanswered`]).
+        hibernate_fails: Mutex<Option<(String, bool)>>,
+        /// What happens while a hibernation takes its chat's screen, once ([`Pretend::at_the_screen`]).
+        at_the_screen: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+        /// What happens once a hibernation is asked of the host, before its program ends, once
+        /// ([`Pretend::as_it_hibernates`]).
+        as_it_hibernates: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         /// The chats left running that nothing reattached, closed.
         closed_left: Mutex<Vec<u32>>,
         /// The browsers left from before this window ([`Pretend::leaves_a_browser`], #2025).
@@ -1453,6 +1513,36 @@ pub(crate) mod pretend {
             lock(&self.seen.openings).clone()
         }
 
+        /// Fails every hibernation from now with `why`, before any program ends; `None`
+        /// hibernates them again (#7630).
+        pub fn hibernates_none(&self, why: Option<&str>) {
+            *lock(&self.seen.hibernate_fails) = why.map(|why| (why.to_owned(), false));
+        }
+
+        /// Ends the program of every hibernation from now, then fails to answer with `why`: a
+        /// link that went down after the host had acted (#7630).
+        pub fn hibernates_unanswered(&self, why: &str) {
+            *lock(&self.seen.hibernate_fails) = Some((why.to_owned(), true));
+        }
+
+        /// **`then` happens while the next view of a chat is drawn**, once (SC-4d, #7633): what
+        /// arrives while a hibernation takes the chat's screen, its step 3, as a harness slow to
+        /// be ready gives it time to.
+        pub fn at_the_screen(&self, then: impl FnOnce() + Send + 'static) {
+            *lock(&self.seen.at_the_screen) = Some(Box::new(then));
+        }
+
+        /// **`then` happens as the next hibernation reaches the host**, before its program ends,
+        /// once (SC-4d, #7633): what arrives after the act's intent, its step 4.
+        pub fn as_it_hibernates(&self, then: impl FnOnce() + Send + 'static) {
+            *lock(&self.seen.as_it_hibernates) = Some(Box::new(then));
+        }
+
+        /// The chats it let go of as hibernated and has not closed (#7630).
+        pub fn hibernated(&self) -> Vec<u32> {
+            lock(&self.seen.hibernated).clone()
+        }
+
         /// Refuses every start from now with `why`, as a host with no pseudo-terminal to give
         /// does; `None` starts them again.
         pub fn refuses(&self, why: Option<&str>) {
@@ -1521,6 +1611,13 @@ pub(crate) mod pretend {
         /// Says its sessions report on `socket`.
         pub fn reporting_on(&self, socket: std::path::PathBuf) {
             *lock(&self.seen.socket) = Some(socket);
+        }
+
+        /// Session `id`'s program exits by itself with `exit`: it is no longer running, and
+        /// whoever asked is told (SC-4d, #7633).
+        pub fn program_exits(&self, id: u32, exit: Exit) {
+            lock(&self.seen.running).retain(|running| *running != id);
+            self.program_ends(id, exit);
         }
 
         /// Session `id`'s program ends with `exit`, and whoever asked is told.
@@ -1813,12 +1910,36 @@ pub(crate) mod pretend {
                 older: 0,
             })
         }
+        // It hands its screen within the watch, so it is whole as the watch returns.
+        fn watch_whole(
+            &self,
+            id: u32,
+            sink: Sink,
+            _history: u32,
+            whole: Whole,
+        ) -> Result<Watching, String> {
+            let watching = self.watch(id, sink)?;
+            let then = lock(&self.seen.at_the_screen).take();
+            if let Some(then) = then {
+                then();
+            }
+            whole();
+            Ok(watching)
+        }
         fn unwatch(&self, id: u32, view: u32) -> Result<(), String> {
             self.here(id)?;
             self.reached(format!("unwatched {id} {view}"));
             Ok(())
         }
         fn close(&self, id: u32) -> Result<(), String> {
+            // A hibernated chat was let go of as it hibernated: it closes here, as a real
+            // host's window closes it (#7630).
+            let mut hibernated = lock(&self.seen.hibernated);
+            if hibernated.contains(&id) {
+                hibernated.retain(|one| *one != id);
+                return Ok(());
+            }
+            drop(hibernated);
             self.here(id)?;
             lock(&self.seen.running).retain(|one| *one != id);
             Ok(())
@@ -1847,6 +1968,35 @@ pub(crate) mod pretend {
         fn hold(&self, id: u32, still: bool) {
             let said = if still { "held" } else { "let go" };
             lock(&self.seen.terminal).push(format!("{said} {id}"));
+        }
+        fn can_hibernate(&self, _id: u32) -> bool {
+            true
+        }
+        /// As a real host: its program ends, and its end is heard, before the host answers.
+        fn hibernate(&self, id: u32) -> Result<(), String> {
+            let then = lock(&self.seen.as_it_hibernates).take();
+            if let Some(then) = then {
+                then();
+            }
+            self.here(id)?;
+            let fails = lock(&self.seen.hibernate_fails).clone();
+            if let Some((why, false)) = fails {
+                return Err(why);
+            }
+            lock(&self.seen.terminal).push(format!("hibernated {id}"));
+            lock(&self.seen.running).retain(|running| *running != id);
+            lock(&self.seen.hibernated).push(id);
+            let tell = lock(&self.seen.ends).clone();
+            if let Some(tell) = tell {
+                tell(id, Exit::Signal("Terminated".to_owned()));
+            }
+            match fails {
+                Some((why, _)) => Err(why),
+                None => Ok(()),
+            }
+        }
+        fn asleep(&self, id: u32) {
+            lock(&self.seen.hibernated).push(id);
         }
         fn stopped_by(&mut self, switch: Arc<crate::killswitch::KillSwitch>) {
             *lock(&self.seen.switch) = Some(switch);
@@ -1957,7 +2107,12 @@ pub(crate) mod pretend {
             lock(&self.seen.left).retain(|(one, _)| !numbers.contains(one));
             lock(&self.seen.closed_left).extend_from_slice(numbers);
         }
-        fn watch_left(&self, number: u32, mut sink: Sink) -> Result<Watching, String> {
+        fn watch_left(
+            &self,
+            number: u32,
+            mut sink: Sink,
+            whole: Whole,
+        ) -> Result<Watching, String> {
             if !self.left_running(number) {
                 return Err(format!("chat {number} is not left running"));
             }
@@ -1969,6 +2124,8 @@ pub(crate) mod pretend {
             if let Some(screen) = shown {
                 sink(screen.into_bytes());
             }
+            // Its screen is handed within the watch.
+            whole();
             Ok(Watching {
                 view: 1,
                 size: Size {
@@ -2000,3 +2157,85 @@ pub(crate) mod pretend {
 
 #[cfg(test)]
 mod tests;
+
+/// Why a chat is refused where no session host runs it (#2005): no chat runs outside the session
+/// host, and there is no fallback to the window's own process (ADR 0068, Ruled 3).
+pub const NO_SESSION_HOST: &str = "chats run only in purlis's session host, and purlis runs \
+     none on this system, so nothing was started.";
+
+/// **Where no session host runs a plane's chats** (#2005): every start is refused, saying why,
+/// and nothing runs. What a plane's chats run on until the launch hands its planes the session
+/// host (`where_chats_run`), and on a platform that has none.
+#[derive(Default)]
+pub struct NoHost {
+    dealt: std::sync::atomic::AtomicU32,
+}
+
+impl NoHost {
+    fn none(id: u32) -> String {
+        format!("no chat {id} runs here: {NO_SESSION_HOST}")
+    }
+}
+
+impl SessionHost for NoHost {
+    fn open(&self, _: Option<u32>, _: &Opening, _: &dyn Fn(u32)) -> Result<u32, String> {
+        Err(NO_SESSION_HOST.to_owned())
+    }
+
+    fn input(&self, id: u32, _: &[u8]) -> Result<(), String> {
+        Err(Self::none(id))
+    }
+
+    fn resize(&self, id: u32, _: Size) -> Result<(), String> {
+        Err(Self::none(id))
+    }
+
+    fn watch(&self, id: u32, _: Sink) -> Result<Watching, String> {
+        Err(Self::none(id))
+    }
+
+    fn watch_whole(&self, id: u32, _: Sink, _: u32, _: Whole) -> Result<Watching, String> {
+        Err(Self::none(id))
+    }
+
+    fn unwatch(&self, id: u32, _: u32) -> Result<(), String> {
+        Err(Self::none(id))
+    }
+
+    fn close(&self, id: u32) -> Result<(), String> {
+        Err(Self::none(id))
+    }
+
+    fn end_all(&self) {}
+
+    fn stop_every_program(&self) -> usize {
+        0
+    }
+
+    fn stopped_by(&mut self, _: Arc<crate::killswitch::KillSwitch>) {}
+
+    fn when_one_ends(&self, _: Ends) {}
+
+    fn running(&self) -> Vec<u32> {
+        Vec::new()
+    }
+
+    fn readiness(&self, id: u32) -> Result<Readiness, String> {
+        Err(Self::none(id))
+    }
+
+    fn deal(&self) -> u32 {
+        self.dealt
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1
+    }
+
+    fn dealt(&self) -> u32 {
+        self.dealt.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn already_dealt(&self, dealt: u32) {
+        self.dealt
+            .fetch_max(dealt, std::sync::atomic::Ordering::Relaxed);
+    }
+}

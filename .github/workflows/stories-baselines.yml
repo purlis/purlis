@@ -39,6 +39,10 @@ name: stories-baselines
 # (or `gh pr update-branch`). `node tools/story-baselines-pull.mjs <pull request>` takes the same
 # artifact into a checkout instead, for a push of the person's own, which starts every check.
 #
+# **The label is for people.** A chat never puts it on: it takes a pull request's pictures with
+# `tools/story-baselines-pull.mjs`, which fetches through `gh api` and so works from a sandboxed
+# chat, and pushes them as its own commit (the person's ruling on #7879, 2026-11-27).
+#
 # **Main missing baselines.** Two pull requests can merge close together: one adds a story, the
 # other adds an appearance. Then main has no picture of the new story in the new appearance, and
 # every pull request's `stories` check fails on it. A push to main draws nothing. Open a pull
@@ -114,7 +118,7 @@ jobs:
           while :; do
             run=$(gh api -X GET "repos/$GH_REPO/actions/workflows/stories.yml/runs" \
               -f head_sha="$HEAD_SHA" -f per_page=20 \
-              --jq '[.workflow_runs[] | select(.head_sha == env.HEAD_SHA and .event == "pull_request" and .head_repository.full_name == env.GH_REPO)] | sort_by([.run_number, .run_attempt]) | last // empty | "\(.id) \(.status) \(.conclusion)"')
+              --jq '[.workflow_runs[] | select(.head_sha == env.HEAD_SHA and .event == "pull_request" and .conclusion != "skipped" and .head_repository.full_name == env.GH_REPO)] | sort_by([.run_number, .run_attempt]) | last // empty | "\(.id) \(.status) \(.conclusion)"')
             if [ -z "$run" ]; then
               echo "::error::no stories run has tested $HEAD_SHA: push again, or start one with gh workflow run stories.yml --ref $HEAD_REF"
               exit 1

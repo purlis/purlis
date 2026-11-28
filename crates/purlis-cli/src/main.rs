@@ -2744,7 +2744,14 @@ fn hook(name: &str, now: Option<&str>) -> ExitCode {
             let Some(text) = payload_within(budget.left()) else {
                 guard::out_of_time()
             };
-            let answered = guard::decided_within(&budget, || decide(&text));
+            // purlis's own `report`, and nothing that only looks like it, is let through with
+            // no ask of the host or the network, so the guard cannot block the report of its
+            // own fault (#7542). Anything else is judged in full.
+            let answered = if guarded && guard::is_purlis_report(&text) {
+                hooks::Answered::of(purlis_core::toolhooks::Answer::Nothing)
+            } else {
+                guard::decided_within(&budget, || decide(&text))
+            };
             (text, answered)
         } else {
             let text = payload();

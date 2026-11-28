@@ -74,6 +74,7 @@ import { SentReports } from "../settings/SentReports";
 import { startAddingAPool } from "../pools";
 import { ReplaceRunner } from "../settings/PoolLimits";
 import { DiscardHeldRunner, RemovePool } from "../settings/pools";
+import { ForgetPoolDialog } from "../poolsetup/ForgetPool";
 import { LetRunnerGo } from "../KeptRunnerNotice";
 import { StartOverAsk } from "../AgentIdentityFlow";
 import { RemoveIdentity } from "../AgentIdentityTab";
@@ -1262,6 +1263,21 @@ const DIALOGS: Opened[] = [
     open: async () => render(<RemovePool name="builds" onRemove={nothing} onCancel={nothing} />),
   },
   {
+    name: "forgetting a pool in Pool setup, where the machine answers (#7191)",
+    file: "poolsetup/ForgetPool.tsx",
+    open: async () =>
+      render(
+        <ForgetPoolDialog
+          pool="builds"
+          where="lab"
+          canRemove
+          onForget={nothing}
+          onRemove={nothing}
+          onCancel={nothing}
+        />,
+      ),
+  },
+  {
     name: "discarding a held runner's conversations",
     file: "settings/pools.tsx",
     open: async () =>
@@ -1643,6 +1659,7 @@ const DIALOGS: Opened[] = [
               reason: "purlis will not open an address that carries a name or a password",
             },
             candidate: { kind: "url", text: "https://purlis.dev/account" },
+            place: { left: 0, top: 0, width: 0, height: 0 },
           }}
           onClose={nothing}
           onConfirm={nothing}
@@ -1665,6 +1682,7 @@ const DIALOGS: Opened[] = [
               about: { about: "link" },
             },
             candidate: { kind: "url", text: "docs.purlis.dev/setup" },
+            place: { left: 0, top: 0, width: 0, height: 0 },
           }}
           onClose={nothing}
           onConfirm={nothing}
@@ -1680,6 +1698,7 @@ const DIALOGS: Opened[] = [
           links={[
             {
               candidate: { kind: "url", text: "https://purlis.dev/setup" },
+              place: { left: 0, top: 0, width: 0, height: 0 },
               seen: {
                 kind: "url",
                 target: "https://purlis.dev/setup",
@@ -1690,6 +1709,7 @@ const DIALOGS: Opened[] = [
             },
             {
               candidate: { kind: "url", text: "ftp://purlis.dev/old" },
+              place: { left: 0, top: 0, width: 0, height: 0 },
               seen: {
                 kind: "url",
                 target: "ftp://purlis.dev/old",

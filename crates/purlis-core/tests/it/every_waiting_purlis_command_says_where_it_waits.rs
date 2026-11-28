@@ -102,7 +102,8 @@ fn hook_socket_waits(ask: &Ask) -> HookWait {
         | Ask::Decide(_)
         | Ask::Why(_)
         | Ask::PersonWhy(_)
-        | Ask::RemoteRefs(_) => HookWait::NotOnThePerson,
+        | Ask::RemoteRefs(_)
+        | Ask::Prerequisites(_) => HookWait::NotOnThePerson,
     }
 }
 

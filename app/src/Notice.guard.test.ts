@@ -587,6 +587,8 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "Pool setup's progress, said politely as it goes (#4480): reading what this machine has " +
       "and rechecking by itself. Nothing to do about either, so no way out.",
   },
+  // The prerequisite modal's refusal of Accept (#7719): the Keychain's, or a digest that moved.
+  "PrerequisiteDialog.tsx": { count: 1, why: ACTION },
   "poolsetup/GetHelp.tsx": {
     count: 1,
     why:
@@ -730,6 +732,12 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     count: 2,
     why: READING + ": Reading the vaults…; and Open vault's filter that matches no vault (#2910)",
   },
+  "ui/dialog/RaisedAlert.tsx": {
+    count: 1,
+    why:
+      "an alert the app raises, saying that what it asks changed while it was open, or that a " +
+      "press came before it settled (#7728): its own answers are the way out",
+  },
   "ui/dialog/Dialog.tsx": {
     count: 3,
     why:
@@ -828,12 +836,12 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "device code on the clipboard (#4045), beside the button",
   },
   "settings/oneLogin.tsx": {
-    count: 3,
+    count: 4,
     why:
       ACTION +
       ". The Accounts group's one-login rows (ADR 0128): what Use this application, Copy a request " +
-      "and Remove just did, and a refusal said in the dialog that asked, beside the press that " +
-      "retries it",
+      "and Remove just did, what Confirm is asking the forge, then its answer, and a refusal said " +
+      "in the dialog that asked, beside the press that retries it",
   },
   "settings/accounts.tsx": {
     count: 2,
@@ -1100,6 +1108,16 @@ describe("the window's standing lines", () => {
     const drawn = sources()
       .flatMap(({ text }) => tags(text, (tag) => tag === "Notice"))
       .filter(({ attrs }) => /cause=\{`mode-differs:/.test(attrs));
+    expect(drawn).toHaveLength(1);
+    expect(drawn[0].attrs).toMatch(/\b(?:fixes|link|onDismiss)=/);
+  });
+
+  it("include the forge-sign-in-needed Notice, with its way out", () => {
+    // ADR 0128 (#7290): a forge sign-in a chat's route found missing or ended is a standing
+    // fault, drawn as a Notice with its cause key and a way out, never as a line by hand.
+    const drawn = sources()
+      .flatMap(({ text }) => tags(text, (tag) => tag === "Notice"))
+      .filter(({ attrs }) => /cause=\{`forge-sign-in-needed:/.test(attrs));
     expect(drawn).toHaveLength(1);
     expect(drawn[0].attrs).toMatch(/\b(?:fixes|link|onDismiss)=/);
   });

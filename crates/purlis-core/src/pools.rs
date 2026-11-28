@@ -227,7 +227,7 @@ pub fn forget_where_untrusted(
     name: &str,
     elsewhere: bool,
     found: &[crate::poolsetup::pinchange::PinChange],
-) -> Option<Result<String, Refused>> {
+) -> Option<Result<Vec<LeftThere>, Refused>> {
     if !found.iter().any(|change| change.pool == name) {
         return None;
     }
@@ -245,7 +245,7 @@ pub fn forget_where_untrusted(
 /// containers and homes stay there, and this machine stays listed as their peer in those homes.
 /// What stays, and the commands that remove it on that machine, are answered. Refused for a pool
 /// on this machine.
-pub fn forget_untrusted(config_root: &Path, name: &str) -> Result<String, Refused> {
+pub fn forget_untrusted(config_root: &Path, name: &str) -> Result<Vec<LeftThere>, Refused> {
     let locked = runners::lock(config_root);
     let pool = runners::pools(config_root)?
         .into_iter()
@@ -268,16 +268,12 @@ pub fn forget_untrusted(config_root: &Path, name: &str) -> Result<String, Refuse
     let mut left = Vec::new();
     for kept in &of_it {
         runners::forget_locked(config_root, kept.name(), &locked)?;
-        let (id, volume) = (kept.made.container.as_str(), kept.made.runner.volume());
-        // The runner keeps its peers in its home, so this machine is listed there until the
-        // volume goes.
-        left.push(format!(
-            "Runner {}'s container {id} and its home volume {volume} stay on {host}, with \
-             everything chats left in them, and {host} still lists this machine as the runner's \
-             peer. To remove them, run this on {host}: docker container rm --force {id} && \
-             docker volume rm --force {volume}",
-            kept.name()
-        ));
+        left.push(LeftThere {
+            runner: kept.name().to_owned(),
+            container: kept.made.container.as_str().to_owned(),
+            volume: kept.made.runner.volume(),
+            host: host.clone(),
+        });
     }
     runners::forget_pool_locked(config_root, name, &locked)?;
     crate::machine::update(config_root, |store| {
@@ -291,7 +287,51 @@ pub fn forget_untrusted(config_root: &Path, name: &str) -> Result<String, Refuse
              be set back to this machine: {why}"
         ))
     })?;
-    Ok(left.join(" "))
+    Ok(left)
+}
+
+/// **What a pool forgotten here leaves on its machine, of one of its runners** (#6270, #7873):
+/// the runner's container and home volume, and the machine that holds them. Kept apart, not as
+/// one sentence, so whoever shows it makes each part safe on its own and never cuts the machine's
+/// name, or the commands, out of the whole ([`LeftThere::said`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftThere {
+    /// The runner's name.
+    pub runner: String,
+    /// Its container's id.
+    pub container: String,
+    /// Its home volume.
+    pub volume: String,
+    /// The machine that holds them, as its pool reaches it.
+    pub host: String,
+}
+
+impl LeftThere {
+    /// What stays, and the commands that remove it on its machine, as the window says it.
+    pub fn said(&self) -> String {
+        let LeftThere {
+            runner,
+            container,
+            volume,
+            host,
+        } = self;
+        // The runner keeps its peers in its home, so this machine is listed there until the
+        // volume goes.
+        format!(
+            "Runner {runner}'s container {container} and its home volume {volume} stay on \
+             {host}, with everything chats left in them, and {host} still lists this machine as \
+             the runner's peer. To remove them, run this on {host}: docker container rm --force \
+             {container} && docker volume rm --force {volume}"
+        )
+    }
+
+    /// What every runner of `left` leaves on its machine, said one after the other.
+    pub fn all_said(left: &[LeftThere]) -> String {
+        left.iter()
+            .map(LeftThere::said)
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
 }
 
 /// `runner a`, or `runners a, b and c`, for a sentence the window shows.
@@ -468,7 +508,8 @@ pub fn keep_chat_on_pool(
 }
 
 /// **Keeps where chat `number` runs, as a restart found it** (#4683, #5393): on one of the pool's
-/// runners, and the record can't say which, so it counts for each of them.
+/// runners, and the record can't say which, so a draining one is held by it only while it says it
+/// runs a chat ([`work_owed_from`]).
 pub fn keep_chat_found_on_pool(
     config_root: &Path,
     plane: &Path,
@@ -494,8 +535,12 @@ pub fn keep_chat_found_on_pool(
 }
 
 /// **The projects whose work on the draining runner `runner` of `pool` may not have come back**
-/// (#5393), by their folders: each that still owes a fetch from the pool, or keeps a chat that may
-/// be on that runner. A chat kept on the pool's next runner holds nothing back. Why, where the
+/// (#5393), by their folders: each that still owes a fetch from the pool, or keeps a chat recorded
+/// on that runner. A chat kept on the pool's next runner holds nothing back, and nor does one
+/// whose record can't say which runner it is on (one a restart found, or kept before records named
+/// one): whether it runs on this runner is the runner's own to say, and the drain asks it
+/// (`chats_on`). Counted here, such a record held every older runner of the pool for as long as
+/// its chat lived, and each look linked to all of them (2026-11-26). Why, where the
 /// records can't be read, which says nothing of what is owed. Each comes with when it was last
 /// opened, which the Pools group says beside it (#5461).
 pub fn work_owed_from(config_root: &Path, pool: &str, runner: &str) -> Result<Vec<Owing>, String> {
@@ -509,9 +554,37 @@ pub fn work_owed_from(config_root: &Path, pool: &str, runner: &str) -> Result<Ve
         .iter()
         .filter(|recent| {
             recent.branches_to_fetch.contains_key(pool)
-                || recent.chats_on_pools.values().any(|chat| {
-                    chat.pool == pool && chat.runner.as_deref().is_none_or(|on| on == runner)
-                })
+                || recent
+                    .chats_on_pools
+                    .values()
+                    .any(|chat| chat.pool == pool && chat.runner.as_deref() == Some(runner))
+        })
+        .map(|recent| Owing {
+            plane: recent.plane.clone(),
+            opened: recent.opened,
+        })
+        .collect())
+}
+
+/// **The projects that keep a chat on `pool` whose record can't say which runner it is on**, by
+/// their folders: what a draining runner of the pool may hold that [`work_owed_from`] does not
+/// count. A runner that lists what it holds says whether that chat's work is on it; one too old to
+/// list (before 1.69) can't, so its drain counts these against it (2026-11-26). Why, where the
+/// records can't be read.
+pub fn chats_of_no_recorded_runner(config_root: &Path, pool: &str) -> Result<Vec<Owing>, String> {
+    let loaded = crate::machine::read(config_root);
+    if let Some(why) = loaded.unreadable {
+        return Err(why);
+    }
+    Ok(loaded
+        .store
+        .recents
+        .iter()
+        .filter(|recent| {
+            recent
+                .chats_on_pools
+                .values()
+                .any(|chat| chat.pool == pool && chat.runner.is_none())
         })
         .map(|recent| Owing {
             plane: recent.plane.clone(),
