@@ -22,9 +22,9 @@
 //! only this pool's link goes and the job's other tests run beside it. Run by the remote parity
 //! job; elsewhere each runs nothing.
 
-use super::ssh_reconnect::{the_link_drops, until};
+use super::ssh_reconnect::the_link_drops;
 use super::*;
-use crate::browsers::{BrowserViewRole, WindowBrowsers};
+use crate::browsers::WindowBrowsers;
 use crate::reconnecting::Reconnection;
 use purlis_core::eventlog::browsing::{Closer, Said};
 
@@ -122,83 +122,11 @@ fn engines_on(runner: &OnTheRunner) -> usize {
         .expect("a count")
 }
 
-/// What a view of `program` was told of its link, in order, and how many frames it drew.
-struct Viewed {
-    told: Arc<Mutex<Vec<(Instant, Reconnection)>>>,
-    frames: Arc<Mutex<Vec<Instant>>>,
-    /// When it was opened.
-    since: Instant,
-    /// Whether it was told it ended for good: an empty frame.
-    ended: Arc<std::sync::atomic::AtomicBool>,
-    watching: crate::browsers::BrowserWatching,
-}
-
-impl Viewed {
-    fn told_since(&self, since: Instant) -> Vec<Reconnection> {
-        self.told
-            .lock()
-            .expect("what was told")
-            .iter()
-            .filter(|(at, _)| *at >= since)
-            .map(|(_, said)| *said)
-            .collect()
-    }
-
-    fn ended(&self) -> bool {
-        self.ended.load(std::sync::atomic::Ordering::SeqCst)
-    }
-
-    fn drew_since(&self, since: Instant) -> bool {
-        self.frames
-            .lock()
-            .expect("the frames")
-            .iter()
-            .any(|at| *at >= since)
-    }
-}
-
-/// A focused view of `program`, as the window draws one.
-fn a_view_of(browsers: &WindowBrowsers, program: &str) -> Viewed {
-    let told: Arc<Mutex<Vec<(Instant, Reconnection)>>> = Arc::default();
-    let frames: Arc<Mutex<Vec<Instant>>> = Arc::default();
-    let ended: Arc<std::sync::atomic::AtomicBool> = Arc::default();
-    let (telling, drawing, ending) = (Arc::clone(&told), Arc::clone(&frames), Arc::clone(&ended));
-    let watching = browsers
-        .watch(
-            program,
-            BrowserViewRole::Focused,
-            Box::new(move |_aim, image| {
-                if image.is_empty() {
-                    ending.store(true, std::sync::atomic::Ordering::SeqCst);
-                } else {
-                    drawing.lock().expect("the frames").push(Instant::now());
-                }
-            }),
-            Box::new(|_| {}),
-            Box::new(|_| {}),
-            Arc::new(move |said| {
-                telling
-                    .lock()
-                    .expect("what was told")
-                    .push((Instant::now(), said));
-            }),
-        )
-        .expect("the browser is viewed");
-    Viewed {
-        since: Instant::now(),
-        told,
-        frames,
-        ended,
-        watching,
-    }
-}
-
 /// **Case 7: a pool forgotten during a chat ends it as Pool forgotten, and Forget lists what is
 /// left on the machine** (#7187, CONTEXT.md *Pool forgotten*): the chat ends within the quiet
 /// limit, as Pool forgotten and not with its runner, and Forget's answer names the runner's
-/// container and home volume that stay on the pool's machine, and the machine. Asserted on the
-/// core's words before the window cuts them: the window's are cut at 200 characters, before the
-/// machine's name (#7873).
+/// container and home volume that stay on the pool's machine, and the machine, as the window
+/// shows it.
 mod a_pool_forgotten_during_a_chat_ends_it_as_pool_forgotten_and_lists_what_is_left_on_the_machine {
     use super::*;
 
@@ -219,24 +147,20 @@ mod a_pool_forgotten_during_a_chat_ends_it_as_pool_forgotten_and_lists_what_is_l
             .expect("the pool is on another machine");
 
         let began = Instant::now();
-        let forgotten = crate::dockerpools::forget_on(
+        let left = crate::dockerpools::forget_on(
             &machine.config,
             &pool,
             &[],
             Err(&"no browser in this case".to_owned()),
             target.host.as_deref(),
         )
-        .expect("Forget works on a pool in any state");
-        assert!(
-            forgotten.said.is_some(),
-            "the window says what stays on the machine"
-        );
-        let left = forgotten.left;
+        .expect("Forget works on a pool in any state")
+        .expect("the window says what stays on the machine");
 
         let forgot = began.elapsed();
         assert!(forgot <= QUIET_LIMIT, "Forget took {forgot:?}");
         // Told within the quiet limit of the press, Forget's own time counted in it.
-        until(
+        until_within(
             QUIET_LIMIT - forgot,
             "the chat ends as Pool forgotten within the quiet limit",
             || target.sessions.lost_with_its_pool_forgotten(id),
@@ -249,6 +173,15 @@ mod a_pool_forgotten_during_a_chat_ends_it_as_pool_forgotten_and_lists_what_is_l
         for named in [made.container.as_str(), volume.as_str(), host.as_str()] {
             assert!(left.contains(named), "Forget's list names {named}: {left}");
         }
+        // The commands that remove what stays are whole in what the window shows (#7873).
+        let commands = format!(
+            "docker container rm --force {} && docker volume rm --force {volume}",
+            made.container.as_str()
+        );
+        assert!(
+            left.contains(&commands),
+            "Forget's list says {commands}: {left}"
+        );
     }
 }
 
@@ -266,13 +199,12 @@ mod b1_a_browsers_link_drops_and_returns_the_view_says_why_and_the_page_comes_ba
         let (browsers, _said) = the_windows_browsers(&target);
         let program = a_browser_on_the_runner(&target, &browsers);
         let view = a_view_of(&browsers, &program);
-        let began = Instant::now();
-        until(START_LIMIT, "the browser draws its page", || {
-            view.drew_since(began)
+        until_within(START_LIMIT, "the browser draws its page", || {
+            view.drew_a_frame()
         });
 
         let dropped = the_link_drops(&target);
-        until(
+        until_within(
             QUIET_LIMIT,
             "the view says the link is down within the quiet limit",
             || {
@@ -280,13 +212,14 @@ mod b1_a_browsers_link_drops_and_returns_the_view_says_why_and_the_page_comes_ba
                     .contains(&Reconnection::Reconnecting)
             },
         );
-        until(START_LIMIT, "the view is back by itself", || {
+        until_within(START_LIMIT, "the view is back by itself", || {
             view.told_since(dropped)
                 .ends_with(&[Reconnection::Reconnected])
         });
-        let back = Instant::now();
-        until(START_LIMIT, "the same browser draws again", || {
-            view.drew_since(back)
+        // Counted from when the view was told it is back: the frame that told it may be the
+        // only one (#7955).
+        until_within(START_LIMIT, "the same browser draws again", || {
+            view.drew_again()
         });
         assert_eq!(
             browsers.pool_of(&program).as_deref(),
@@ -313,7 +246,7 @@ mod b2_a_takeover_during_a_drop_keeps_control_or_the_view_says_why {
         assert!(!view.watching.person_drives, "the agent drives it first");
 
         let dropped = the_link_drops(&target);
-        until(QUIET_LIMIT, "the view says the link is down", || {
+        until_within(QUIET_LIMIT, "the view says the link is down", || {
             view.told_since(dropped)
                 .contains(&Reconnection::Reconnecting)
         });
@@ -324,7 +257,7 @@ mod b2_a_takeover_during_a_drop_keeps_control_or_the_view_says_why {
                 "control was not taken, and no reason was said"
             );
         }
-        until(START_LIMIT, "the view is back by itself", || {
+        until_within(START_LIMIT, "the view is back by itself", || {
             view.told_since(dropped)
                 .ends_with(&[Reconnection::Reconnected])
         });
@@ -370,8 +303,7 @@ mod b3_a_pool_forgotten_with_a_browser_open_ends_it_as_pool_forgotten {
             Ok(&browsers),
             target.host.as_deref(),
         )
-        .expect("Forget works on a pool in any state")
-        .said;
+        .expect("Forget works on a pool in any state");
 
         let one_left = crate::browsers::left_on_the_machine(1).expect("said of one");
         assert!(
@@ -379,19 +311,19 @@ mod b3_a_pool_forgotten_with_a_browser_open_ends_it_as_pool_forgotten {
             "the browser was stopped on its machine, so none is listed as left: {left:?}"
         );
         // Its view is told it ended, and is not left dimmed as though the link might come back.
-        until(QUIET_LIMIT, "the browser's view is told it ended", || {
+        until_within(QUIET_LIMIT, "the browser's view is told it ended", || {
             view.ended()
         });
         assert_ne!(
-            view.told_since(view.since).last(),
+            view.told_since_opened().last(),
             Some(&Reconnection::Reconnecting),
             "a forgotten pool's browser is ended, not reconnecting"
         );
         assert_eq!(browsers.pool_of(&program), None, "forgotten with its pool");
-        until(ENDED_WITHIN, "its engine ends on the runner", || {
+        until_within(ENDED_WITHIN, "its engine ends on the runner", || {
             engines_on(runner) == 0
         });
-        until(QUIET_LIMIT, "the chat ends as Pool forgotten", || {
+        until_within(QUIET_LIMIT, "the chat ends as Pool forgotten", || {
             target.sessions.lost_with_its_pool_forgotten(id)
         });
         let ends: Vec<Said> = said

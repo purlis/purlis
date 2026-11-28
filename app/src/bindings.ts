@@ -647,6 +647,10 @@ export const commands = {
 	 *  the sent list Settings › You › Reports shows. Empty on a machine with no config home.
 	 */
 	reportsSent: () => typedError<SentReport[], string>(__TAURI_INVOKE("reports_sent")),
+	/**  Whether the detailed remote log is on, and until when. */
+	detailedRemoteLog: () => __TAURI_INVOKE<DetailedRemoteLog>("detailed_remote_log"),
+	/**  Turns the detailed remote log on, for an hour from now, or off now. */
+	setDetailedRemoteLog: (on: boolean) => __TAURI_INVOKE<DetailedRemoteLog>("set_detailed_remote_log", { on }),
 	/**
 	 *  **The bytes each kind of report sends**, made by the core's own envelope builders from a
 	 *  sample panic and a sample draft (`purlis_core::report::samples`), so what the window shows
@@ -793,6 +797,15 @@ export const commands = {
 	 */
 	keepProjectNevers: (plane: PlaneId, shown: string) => typedError<PolicyState, string>(__TAURI_INVOKE("keep_project_nevers", { plane, shown })),
 	/**
+	 *  **Your press: seal the never-dispatch pairs the window showed, where purlis cannot vouch for
+	 *  the list that keeps them unread, and clear this project's dispatch grants** (#7852, the
+	 *  person's ruling of 2026-11-27), on the project `plane` names. `shown` is the digest of the
+	 *  pairs shown, so a list that changed since seals nothing. Every grant on this machine goes, the
+	 *  grants made for one chat included, so every dispatch across personas asks again until you
+	 *  grant it. The window's alone: it says purlis cannot vouch the list is whole.
+	 */
+	sealUnvouchedProjectNevers: (plane: PlaneId, shown: string) => typedError<PolicyState, string>(__TAURI_INVOKE("seal_unvouched_project_nevers", { plane, shown })),
+	/**
 	 *  **What the project's `[policy]` let through and logged** (Q308a: the "would have blocked"
 	 *  count, which opens the log): every chat's lines, newest first. A read, off the window's
 	 *  thread.
@@ -803,6 +816,14 @@ export const commands = {
 	 *  asks. Evaluated first where it never was. Off the window's thread.
 	 */
 	projectPrerequisites: (plane: PlaneId) => typedError<Prerequisites, string>(__TAURI_INVOKE("project_prerequisites", { plane })),
+	/**
+	 *  **The answer that grants nothing**: "Work in strict mode" under Broken, "Keep my current
+	 *  rules" under Waiting (ADR 0130 §6). Kept in the app's memory for this run, against what was
+	 *  `shown`, and never written anywhere; the entry then reads deferred, a start the person made
+	 *  in the project and held on it starts, under the policy in force, and every window is told the
+	 *  new list. It grants nothing, so a linked page may give it too; Accept stays the window's.
+	 */
+	deferProjectPrerequisite: (plane: PlaneId, shown: ShownPrerequisite) => typedError<Prerequisites, string>(__TAURI_INVOKE("defer_project_prerequisite", { plane, shown })),
 	/**
 	 *  Whether chat `session` holds the asking chat's persona grants instead of its own, and whose
 	 *  (#1362): `null` for a chat that holds its own.
@@ -6312,6 +6333,10 @@ export const POOL_MINTS_WITHOUT_ASKING = "pool-mints-without-asking" as const;
 
 export const POOL_PIN_CHANGED = "pool-pin-changed" as const;
 
+export const POOL_SIGN_IN_NEXT_WITHIN_SECS = 60 as const;
+
+export const POOL_SIGN_IN_PAGE_WITHIN_SECS = 180 as const;
+
 export const PREREQUISITES_CHANGED = "prerequisites-changed" as const;
 
 export const PROJECT_READY = "project-ready" as const;
@@ -8011,8 +8036,8 @@ export type By =
 /**  The person did, from its row. */
 "operator" | 
 /**
- *  The app did, by itself, for a rested chat: read back from the record at a restart
- *  (SC-4e, #7634).
+ *  The app did, by itself, for a rested chat while the device was over its hot target
+ *  (SC-4g, #7636), or read back from the record at a restart (SC-4e, #7634).
  */
 "idle" | 
 /**
@@ -8629,6 +8654,13 @@ export type ChatRestart = {
 	notices: string[],
 	not_yet: string | null,
 	/**
+	 *  **Asked again at the chat's next pause** (#7950): the restart, at a pause, waited on the
+	 *  person's answer to what the project needs, while the chat ran on and could start a turn,
+	 *  so it was not made. Still owed, and the window asks for it again once the chat is at a
+	 *  pause, which may be now.
+	 */
+	ask_again: boolean,
+	/**
 	 *  **What its pane typed while it was hibernated, which no program read** (SC-4d, #7633):
 	 *  handed back with the woken run, for its pane to show unsent. Never typed into it: its
 	 *  delivery is SC-4j's (#7639). None where nothing was typed, or the chat was not woken.
@@ -9243,6 +9275,12 @@ export type DeletesCutShort = {
 	unsettled: string[],
 };
 
+/**  What the switch says, as the window reads it. */
+export type DetailedRemoteLog = {
+	/**  When it turns itself off, in RFC 3339, while it is on; `null` while it is off. */
+	until: string | null,
+};
+
 /**  What Diagnostics says of the device's RAM class (ADR 0082 §3). */
 export type DeviceClass = 
 /**  The machine's memory is still being read. */
@@ -9287,7 +9325,8 @@ export type DiagnosticsHere = {
 	open: number,
 	/**
 	 *  The open chats whose run has a process (the glossary's **hot chat**): `starting`,
-	 *  `working`, `input-required` or `paused`. A queued or hibernated run is open, not hot.
+	 *  `working`, `input-required` or `paused`, on this device. A queued or hibernated run is
+	 *  open, not hot, and so is a runner's or a pool's chat, whose program runs elsewhere.
 	 */
 	hot: number,
 	/**  The device's RAM class and its hot target. */
@@ -14956,9 +14995,17 @@ export type PolicyState = {
 	nevers_to_keep: NeversToKeep | null,
 	/**
 	 *  Whether that list holds a name purlis cannot show faithfully (#7734's round 4): no pair
-	 *  is offered to keep, and the window says so.
+	 *  is offered to keep or to seal, and the window says so.
 	 */
 	nevers_unshowable: boolean,
+	/**
+	 *  Whether this project's never-dispatch list reads as unread because a list of a replaced
+	 *  seal key that purlis cannot vouch for names it, and no keychain item can be named to
+	 *  delete (#7852): the window offers Seal these nevers ([`seal_unvouched_project_nevers`]).
+	 */
+	nevers_unvouched: boolean,
+	/**  The pairs Seal these nevers seals, where `nevers_unvouched` and the list's file reads. */
+	nevers_to_seal: NeversToKeep | null,
 	/**
 	 *  The digest of the committed text this was read from: what Accept names, so a press on a
 	 *  file that changed since it was shown accepts nothing.
@@ -19129,6 +19176,15 @@ export type ShownPage = {
 	 */
 	downloads: DownloadListed[],
 };
+
+/**
+ *  **What the window showed when the person gave the answer that grants nothing**: the entry as
+ *  it was drawn, so the answer is kept against what the person saw, never against what is there
+ *  by the time it lands.
+ */
+export type ShownPrerequisite = 
+/**  The policy prerequisite, with the digest and the reasons it was shown with. */
+{ kind: "policy"; digest: string; reasons: PolicyReason[] };
 
 /**
  *  **What attaching would send**, shown to the person before anything goes, and handed back

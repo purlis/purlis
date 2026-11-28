@@ -360,6 +360,28 @@ fn under_the_cli_only_charters_warnings_reach_the_terminal() {
 }
 
 #[test]
+fn under_the_cli_a_refused_step_stays_off_the_terminal_and_a_service_still_writes_it() {
+    // #7864: a refused step is a warning in the log, but a command's terminal is its answer
+    // (ADR 0046), so the step contract's lines never join it. A runner's journal keeps them.
+    let line = "purlis: step link_dial refused after 2210 ms (pool: lab, cause: refused)";
+    let screen = Screen::default();
+    let seen = screen.clone();
+    tracing::subscriber::with_default(terminal_only(move || seen.clone()), || {
+        tracing::warn!(target: "purlis::step", "{line}");
+    });
+    assert_eq!(screen.said(), "");
+
+    let journal = Screen::default();
+    let seen = journal.clone();
+    let (subscriber, widening) = terminal_widening(move || seen.clone());
+    tracing::subscriber::with_default(subscriber, || {
+        widening.reload(what_a_log_keeps()).unwrap();
+        tracing::warn!(target: "purlis::step", "{line}");
+    });
+    assert_eq!(journal.said(), format!("{line}\n"));
+}
+
+#[test]
 fn an_event_that_spells_a_secret_through_its_escapes_is_redacted() {
     let tail = &crate::secretshape::escaped::token()[1..];
     for event in [
@@ -372,4 +394,55 @@ fn an_event_that_spells_a_secret_through_its_escapes_is_redacted() {
         let said = redacted(&event);
         assert!(said.starts_with("[redacted: "), "{said}");
     }
+}
+
+#[test]
+fn a_named_timeout_that_expires_says_which_and_after_how_long() {
+    // FS-M1a (#7893): a 30 s wait in the slow log could be git's read or the host's answer.
+    let dir = tempfile::tempdir().unwrap();
+    let screen = Screen::default();
+    let seen = screen.clone();
+    tracing::subscriber::with_default(
+        subscriber_to(Some(daily_file(dir.path()).unwrap()), move || seen.clone()),
+        || {
+            expired(
+                "the session host's answer",
+                std::time::Duration::from_secs(30),
+            )
+        },
+    );
+    assert_eq!(
+        screen.said(),
+        "purlis: a timeout expired: the session host's answer, after 30000 ms timeout=\"the \
+         session host's answer\" after_ms=30000\n"
+    );
+}
+
+#[test]
+fn an_event_inside_an_answer_span_prints_unchanged_in_the_log_and_on_standard_error() {
+    // FS-M1a (#7893): the fmt layers never prefix an event with the answer span around it.
+    let dir = tempfile::tempdir().unwrap();
+    let screen = Screen::default();
+    let seen = screen.clone();
+    tracing::subscriber::with_default(
+        subscriber_to(Some(daily_file(dir.path()).unwrap()), move || seen.clone()),
+        || {
+            let span = tracing::info_span!(
+                "answer",
+                command = "list_chats",
+                class = "read",
+                queued_ms = 3_u64
+            );
+            let _inside = span.enter();
+            tracing::warn!("purlis: said inside an answer");
+        },
+    );
+    assert_eq!(screen.said(), "purlis: said inside an answer\n");
+    let line = logged(dir.path());
+    assert!(
+        line.trim_end()
+            .ends_with("WARN purlis_core::applog::tests: purlis: said inside an answer"),
+        "{line}"
+    );
+    assert!(!line.contains("answer{"), "{line}");
 }
