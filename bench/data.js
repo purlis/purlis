@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795903623897,
+  "lastUpdate": 1795905106864,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -59808,6 +59808,48 @@ window.BENCHMARK_DATA = {
             "value": 101.619921,
             "unit": "ms",
             "extra": "median of 5 runs: 100.967, 101.369, 101.620, 102.597, 103.732 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "48f7dd4033ee54cebe57cda13d80ea1d603610c3",
+          "message": "CI: benchmarks writers merge same-set points; self-hosted Mac steps as composite actions (#8041, #8012) (#8093)\n\n* Benchmarks follow-ups: same-set points merged, one budget file per run, ADR amendments split (#8041)\n\nFollow-ups from #8040's review.\n\n- S1: the ADR 0123 amendment of 2026-11-28 keeps what #7983 pinned; #8009's ruling (the fixture\n  gate is one step, not one per fixture) is its own amendment file, and the note on ADR 0068's\n  runner machines is under docs/adr/0068/, as CLAUDE.md's amendment rule asks.\n- S2: two writers of one data set (two stress.yml legs of overlapping runs, or two runs of one\n  record job) no longer lose a point. tools/benchmarks-push.sh's rebase merges `<dir>/data.js`\n  with tools/benchmarks-data-merge.mjs, a git merge driver named through git's environment: it\n  keeps both sides' points, each name's in the order they were taken, and the later lastUpdate.\n  A clash it cannot settle is still one ::error naming the file. benchmarks-push.test.mjs runs\n  three writers of stress/data.js against a real local remote, and all three land.\n  budget-run.yml's comment no longer says the race is settled where it was not.\n- S3: budget-record refuses a run that brought both budget/series.json and\n  budget/evidence.json, with one ::error, before either action fetches; budget-series.mjs writes\n  one file by construction.\n- A rebase that fails without a clash is an ::error too.\n- The token reaches git through GIT_CONFIG_* in its environment, not a -c header in its\n  arguments, in the script and in budget-record's \"branch made once\" step.\n- release-workflow.test.mjs reads jobs with tools/workflow-jobs.mjs.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HXR8Z8XMQ3MKKNGFSRKVFT\nPurlis-Persona: steward\n\n* CI: a Mac build's job homes, paint check and sccache written once, as composite actions (#8012)\n\n#8012 item 2. The steps a Mac build on a persistent runner needs were copied into release.yml,\noutcome-bars.yml and budget-run.yml (sccache into ci.yml's scenario steps too), so a fix such as\n#7943's sccache MODE had to land three times.\n\n- `.github/actions/job-home`: Cargo's, rustup's, npm's, XDG's and the temporary folder under\n  `$RUNNER_TEMP/job-home`. Used by release.yml's build, outcome-bars.yml and budget-run.yml.\n- `.github/actions/mac-paint-check`: the check that a self-hosted Mac's window can be painted,\n  given the runbook section to name. Used by outcome-bars.yml and budget-run.yml.\n- `.github/actions/sccache`: sccache's download and its start, writing the Actions cache on main\n  alone, with an `arrived` output for the notice of its hits. Used by ci.yml's scenario steps\n  (and so by outcome-bars.yml's word-for-word copy) and by budget-run.yml.\n- Three actions, not one: the homes go before the toolchain, sccache after rust-cache, and the\n  release build takes no cache at all, so one action at one place could not keep each job's\n  order.\n- Each use keeps its step's name and its `if: runner.environment == 'self-hosted'`, so the\n  guards that find steps by name still find them. tools/self-hosted-mac-actions.test.mjs holds\n  that each action's commands appear nowhere else and which jobs use it. The tests that read the\n  homes' contents read the action. release-manifest's pinned and main-only-cache guards already\n  follow a local action, and both were seen to fail on a mutated copy.\n- The paint check runs after the light checkout that brings its action, not before the\n  workspace is emptied: a locked Mac still fails before the build. The light checkout and the\n  emptying before it stay in each workflow, since the action is not on disk until then.\n- Expanded, every job runs the same commands as before, apart from that move, `shell: bash` on\n  \"Compile through sccache\" (it was the default `bash -e`, and the script has no pipe), and the\n  hits notice reading `steps.sccache.outputs.arrived`.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HXR8Z8XMQ3MKKNGFSRKVFT\nPurlis-Persona: steward",
+          "timestamp": "2026-11-28T21:53:59Z",
+          "tree_id": "372311c984a5ada2137463c23093ef59f2a75da8",
+          "url": "https://github.com/purlis/purlis/commit/48f7dd4033ee54cebe57cda13d80ea1d603610c3"
+        },
+        "date": 1795905099106,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.549536,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.546, 0.546, 0.550, 0.563, 0.581 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.282534499999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.268, 16.271, 16.283, 16.292, 16.428 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.94976349999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.809, 100.852, 100.950, 101.130, 102.896 ms"
           }
         ]
       }
