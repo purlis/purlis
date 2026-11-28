@@ -262,6 +262,10 @@
   }
 }
 
+.rvp-tip-name {
+  display: block;
+  font-weight: var(--font-weight-strong);
+}
 .rvp-tip {
   display: block;
   max-inline-size: 24rem;

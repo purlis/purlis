@@ -118,28 +118,35 @@ describe("Repos view prototype", () => {
     expect(screen.getByText("4 things need you")).toBeTruthy();
   });
 
-  it("chooses Files-style, with ⌘A, and Esc chooses none", async () => {
+  it("holds one choice for the view: a click narrows, Space chooses, ⌘A in its group, Esc once", async () => {
     const user = userEvent.setup();
     render(<all.TheView />);
-    const first = within(theList())
+    const needs = within(theList())
       .getAllByRole("row")
-      .find((r) => r.hasAttribute("data-needs"));
-    if (!first) throw new Error("no needs-you row");
-    await user.click(first);
+      .filter((r) => r.hasAttribute("data-needs"));
+    // Nothing chosen: a click narrows.
+    await user.click(needs[0]);
+    expect(screen.getByTestId("rvp-log").textContent).toMatch(/narrowed file list/);
     expect(screen.queryByRole("toolbar", { name: "Chosen folders" })).toBeNull();
-    await user.keyboard("{Shift>}{ArrowDown}{/Shift}");
+    // Space chooses; once anything is chosen, a click chooses too, in any group.
+    await user.keyboard(" ");
+    expect(screen.getByRole("toolbar", { name: "Chosen folders" }).textContent).toMatch(/1 chosen/);
+    const finished = within(theList())
+      .getAllByRole("row")
+      .find((r) => /Held by/.test(r.textContent ?? ""));
+    if (!finished) throw new Error("no held finished row");
+    await user.click(finished);
     expect(screen.getByRole("toolbar", { name: "Chosen folders" }).textContent).toMatch(/2 chosen/);
-    // ⌘A on a Mac; jsdom is no Mac, so React Aria hears Ctrl+A there.
+    // Enter on a row narrows, whatever is chosen.
+    await user.keyboard("{Enter}");
+    expect(screen.getByTestId("rvp-log").textContent).toMatch(/Open “.*” in the narrowed/);
+    // ⌘A (Ctrl+A off a Mac, as jsdom is) chooses the needs-you group, not the view.
+    needs[1].focus();
     await user.keyboard("{Control>}a{/Control}");
-    await waitFor(() =>
-      expect(screen.getByRole("toolbar", { name: "Chosen folders" }).textContent).toMatch(
-        /([3-9]|\d\d+) chosen/,
-      ),
-    );
+    expect(screen.getByRole("toolbar", { name: "Chosen folders" }).textContent).toMatch(/3 chosen/);
+    // A name drawn whole keeps its hint for the pointer: one Esc chooses none.
     await user.keyboard("{Escape}");
-    await waitFor(() =>
-      expect(screen.queryByRole("toolbar", { name: "Chosen folders" })).toBeNull(),
-    );
+    expect(screen.queryByRole("toolbar", { name: "Chosen folders" })).toBeNull();
   });
 
   it("asks with a list before Remove, keeps held folders, and Restore brings one back", async () => {

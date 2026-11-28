@@ -207,7 +207,11 @@ function KeyboardAttends({ on, attend }: { on: boolean; attend: Attend }) {
  * on it, and while the keyboard is on it, then again as the line's size or words change, until
  * both have gone. Drawing a list measures no line, so it forces no layout before its frame.
  */
-export function useListRowTip(tip: Tip | undefined): {
+export function useListRowTip(
+  tip: Tip | undefined,
+  /** The row's own `tip` shows to the pointer alone (`tipToPointer` on `ListRow`). */
+  pointerOnly = false,
+): {
   tipped: RowTipped;
   hold: (content: ReactNode) => ReactNode;
 } {
@@ -263,7 +267,11 @@ export function useListRowTip(tip: Tip | undefined): {
       watching.current = null;
     };
   }, [attended, watch]);
-  const tipped = useRowTip(own ? tip : cut, false, own || !lined ? undefined : attend);
+  const tipped = useRowTip(
+    own ? tip : cut,
+    own && pointerOnly,
+    own || !lined ? undefined : attend,
+  );
   return {
     tipped,
     hold: (content) => <RowCutWords.Provider value={told}>{content}</RowCutWords.Provider>,

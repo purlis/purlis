@@ -644,6 +644,12 @@ export interface ListRowProps<T extends object> extends Omit<
   /** What it says that its words do not, beside it: under the pointer, and while the keyboard
    *  is on it (the shared tooltip, `RowTip.tsx`). */
   tip?: Tip;
+  /**
+   * **Its `tip` shows to the pointer alone**, never on the keyboard, as a tree's row's may
+   * (`Tree.tsx`): a hint a reader already hears with the row, so the row's first Esc is never
+   * spent on it (D13.5, #7997).
+   */
+  tipToPointer?: boolean;
   /** A place for the row in its list: never a look. */
   className?: string;
   style?: CSSProperties;
@@ -658,12 +664,13 @@ export function ListRow<T extends object>({
   variant = "row",
   menu,
   tip,
+  tipToPointer = false,
   children,
   ...rest
 }: ListRowProps<T>) {
   const size = useContext(ListSize);
   const own = useRowMenu(menu);
-  const { tipped, hold } = useListRowTip(tip);
+  const { tipped, hold } = useListRowTip(tip, tipToPointer);
   const { heard, describedBy } = useRowHeard();
   const render = useMemo(() => rowElement({ heard: describedBy }), [describedBy]);
   return (

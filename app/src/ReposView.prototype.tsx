@@ -60,7 +60,6 @@ import { ListFoldSection, ListRun } from "./ui/list/Fold";
 import { RowBelow, RowLabel, RowLead, RowTrail } from "./ui/list/Row";
 import { Menu, MenuItem, MenuSeparator, MenuTrigger, MenuWords } from "./ui/menu/Menu";
 import { RoundCount } from "./ui/badge/Badge";
-import { Tooltip } from "./ui/tooltip/Tooltip";
 import { EmptyState } from "./ui/empty-state/EmptyState";
 import { Dialog } from "./ui/dialog/Dialog";
 import { Notice } from "./Notice";
@@ -78,6 +77,7 @@ import {
   daysOf,
   folders,
   gbSaid,
+  groupOf,
   largestFirst,
   nameOf,
   needsAction,
@@ -107,7 +107,16 @@ import {
  * reader hears it whole. It takes no room of its own (`.rvp-name`), so the row never wraps to
  * make room for it: the name gives way, the trail stays on line one.
  */
-export function CutWords({ text, suffix }: { text: string; suffix?: ReactNode }) {
+export function CutWords({
+  text,
+  suffix,
+  onCut,
+}: {
+  text: string;
+  suffix?: ReactNode;
+  /** Hears whether the name is cut, so its row can say it whole in its hint. */
+  onCut?: (cut: boolean) => void;
+}) {
   const box = useRef<HTMLSpanElement>(null);
   const probe = useRef<HTMLSpanElement>(null);
   const after = useRef<HTMLSpanElement>(null);
@@ -122,7 +131,11 @@ export function CutWords({ text, suffix }: { text: string; suffix?: ReactNode })
         p.textContent = s;
         return p.offsetWidth <= avail;
       };
-      if (fits(text)) return setShown(text);
+      if (fits(text)) {
+        onCut?.(false);
+        return setShown(text);
+      }
+      onCut?.(true);
       const words = text.split(" ");
       let lo = 1;
       let hi = words.length - 1;
@@ -141,7 +154,7 @@ export function CutWords({ text, suffix }: { text: string; suffix?: ReactNode })
     const watch = new ResizeObserver(fit);
     watch.observe(room);
     return () => watch.disconnect();
-  }, [text]);
+  }, [text, onCut]);
   return (
     <span className="rvp-name" ref={box}>
       <span className="sr-only">{text}</span>
@@ -170,11 +183,7 @@ function factsOf(row: FolderRow) {
   ].filter(Boolean);
 }
 
-/**
- * **A row's one status mark**: its word is its name. Under the pointer it shows the facts the
- * row has no room for, beside the mark, clear of the row's words; never on keyboard focus, where
- * a reader hears them with the row (`.sr-only` in its label).
- */
+/** **A row's one status mark**: its word is its name. */
 function Mark({ row }: { row: FolderRow }) {
   const { icon: Icon, tone, word } = STATES[row.state];
   const failed = row.removeFailed !== undefined;
@@ -192,9 +201,7 @@ function Mark({ row }: { row: FolderRow }) {
       {failed ? <TriangleAlert aria-hidden="true" /> : <Icon aria-hidden="true" />}
     </span>
   );
-  return (
-    <Tooltip tip={<span className="rvp-tip">{factsOf(row).join(" · ")}</span>}>{drawn}</Tooltip>
-  );
+  return drawn;
 }
 
 /** What one folder offers: its needs-you action first, then what applies to it. */
@@ -319,10 +326,21 @@ function FolderRowView({ row, ctx }: { row: FolderRow; ctx: ViewCtx }) {
   const primary = needsAction(row);
   const below = secondLine(row, data.sweep);
   const words = trailWords(row);
+  // **Its hint**: the facts it has no room for, and its whole name where the name is cut. Where
+  // the name is drawn whole the hint is the pointer's alone: a reader hears those facts with the
+  // row, and Esc on it chooses none in one press (D13.5).
+  const [cut, setCut] = useState(false);
   return (
     <ListRow
       id={row.id}
       textValue={nameOf(row)}
+      tip={
+        <span className="rvp-tip">
+          {cut && <span className="rvp-tip-name">{nameOf(row)}</span>}
+          {factsOf(row).join(" · ")}
+        </span>
+      }
+      tipToPointer={!cut}
       menu={row.removing ? undefined : () => <FolderMenu row={row} act={act} />}
       data-needs={NEEDS_YOU.has(row.state) || undefined}
     >
@@ -335,6 +353,7 @@ function FolderRowView({ row, ctx }: { row: FolderRow; ctx: ViewCtx }) {
           suffix={
             row.pr !== undefined ? <span className="ui-text-meta">#{row.pr}</span> : undefined
           }
+          onCut={setCut}
         />
         <span className="sr-only">. {factsOf(row).join(", ")}</span>
       </RowLabel>
@@ -1057,12 +1076,35 @@ export function ReposView({
           </Notice>
         ))}
       <Notices data={data} ask={ask} />
-      <div className="rvp-list">
+      <div
+        className="rvp-list"
+        onKeyDownCapture={(event) => {
+          // **⌘A stays in its group** (D13.4): the rows drawn in the group of the row the
+          // keyboard is on, never the whole view's.
+          if (event.key.toLowerCase() !== "a" || !(event.metaKey || event.ctrlKey)) return;
+          const row = (event.target as HTMLElement).closest('[role="row"]');
+          const on = rows.find((r) => r.id === row?.getAttribute("data-key"));
+          event.preventDefault();
+          event.stopPropagation();
+          if (!on) return;
+          const group = groupOf(on.state);
+          setSelected(
+            new Set(
+              shownIds.filter((id) => {
+                const r = rows.find((x) => x.id === id);
+                return r !== undefined && groupOf(r.state) === group;
+              }),
+            ),
+          );
+        }}
+      >
         <List
           aria-label="Branch folders"
           size="sm"
           selectionMode="multiple"
-          selectionBehavior="replace"
+          // **One choice for the whole view** (D13.4): a click narrows until something is
+          // chosen, then chooses, in every group; Enter always narrows; Space chooses.
+          selectionBehavior="toggle"
           selectedKeys={selected}
           onSelectionChange={(keys) =>
             // Only a folder is chosen: a removed line, a failed clone, a fold's line never are.
@@ -1081,8 +1123,7 @@ export function ReposView({
           {body}
         </List>
       </div>
-      {/* One chosen is just the row the person is on, as in Files: the bar is for many. */}
-      {chosenRows.length > 1 && (
+      {chosenRows.length > 0 && (
         <SelectionBar
           rows={chosenRows}
           onClear={() => setSelected(new Set())}
