@@ -36,6 +36,9 @@ afterEach(() => {
 });
 
 const tick = () => new Promise((settled) => setTimeout(settled, 0));
+/** Past the window's next paint, and what is asked after it (`afterPaint`, `projectShown.tsx`). */
+const painted = () =>
+  act(() => new Promise<void>((settled) => requestAnimationFrame(() => setTimeout(settled, 0))));
 
 /** A core that answers each command only when the test says, and says what was sent. */
 function aCoreAnsweringWhenTold() {
@@ -241,7 +244,7 @@ describe("a read shared within one tick", () => {
     await tick();
     expect(core.count("sandbox_state")).toBe(1);
     act(() => void window.dispatchEvent(new Event("focus")));
-    await tick();
+    await painted();
     expect(core.count("sandbox_state")).toBe(2);
     core.releaseOldest("sandbox_state", { offer: true });
     await tick();
@@ -267,11 +270,36 @@ describe("a read drawn by several readers", () => {
     core.release("sandbox_state", { offer: true });
     await waitFor(() => expect(screen.getAllByTestId("offer")[3]).toHaveTextContent("true"));
     act(() => void window.dispatchEvent(new Event("focus")));
-    await tick();
+    await painted();
     expect(core.count("sandbox_state")).toBe(2);
   });
 
-  it("draws nothing for an answer equal to the one it holds", async () => {
+  it("is asked once for reasons heard a tick apart before the window is painted", async () => {
+    // As the window comes back: the settings changed on disk while it was away are told after a
+    // paint, and a chat started meanwhile reaches a notice a commit later.
+    const core = aCoreAnsweringWhenTold();
+    const { rerender } = render(
+      <>
+        <Offer again={0} />
+        <Offer />
+      </>,
+    );
+    await tick();
+    core.release("sandbox_state", { offer: true });
+    await waitFor(() => expect(screen.getAllByTestId("offer")[1]).toHaveTextContent("true"));
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await tick();
+    rerender(
+      <>
+        <Offer again={1} />
+        <Offer />
+      </>,
+    );
+    await painted();
+    expect(core.count("sandbox_state")).toBe(2);
+  });
+
+    it("draws nothing for an answer equal to the one it holds", async () => {
     const core = aCoreAnsweringWhenTold();
     const drawn = { count: 0 };
     render(
@@ -284,7 +312,7 @@ describe("a read drawn by several readers", () => {
     await waitFor(() => expect(screen.getByTestId("offer")).toHaveTextContent("true"));
     const before = drawn.count;
     act(() => void window.dispatchEvent(new Event("focus")));
-    await tick();
+    await painted();
     core.release("sandbox_state", { offer: true, never: ["a"] });
     await tick();
     await tick();
@@ -298,12 +326,12 @@ describe("a read drawn by several readers", () => {
     core.release("sandbox_state", { offer: true });
     await waitFor(() => expect(screen.getByTestId("offer")).toHaveTextContent("true"));
     act(() => void window.dispatchEvent(new Event("focus")));
-    await tick();
+    await painted();
     core.refuseOldest("sandbox_state", "no such project");
     await tick();
     expect(screen.getByTestId("offer")).toHaveTextContent("true");
     act(() => void window.dispatchEvent(new Event("focus")));
-    await tick();
+    await painted();
     expect(core.count("sandbox_state")).toBe(3);
   });
 
@@ -324,7 +352,7 @@ describe("a read drawn by several readers", () => {
         <Offer />
       </>,
     );
-    await tick();
+    await painted();
     expect(core.count("sandbox_state")).toBe(2);
     core.release("sandbox_state", { offer: false });
     await waitFor(() =>
@@ -351,7 +379,7 @@ describe("a change's returned state", () => {
     core.release("sandbox_state", { offer: true });
     await waitFor(() => expect(screen.getAllByTestId("offer")[1]).toHaveTextContent("true"));
     act(() => void window.dispatchEvent(new Event("focus")));
-    await tick();
+    await painted();
     const answer = commands.answerSandboxOffer(plane, false);
     await tick();
     // The focus's read, in flight as the change was asked, is dropped and asked again behind

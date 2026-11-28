@@ -18,7 +18,7 @@ import { commands, type PlaneId } from "./bindings";
 import { LANES } from "./commandOrder";
 import { listen, untilStopped } from "./here";
 import { followPlaneChanged, SETTINGS, type Interest } from "./planeChanged";
-import { useShownAndPainted } from "./projectShown";
+import { afterPaint, useShownAndPainted } from "./projectShown";
 
 /**
  * **The window's one store of the core's reads** (FS-W4a, #7912, epic #7889): TanStack Query
@@ -191,13 +191,35 @@ type ReadOptions<T, K extends QueryKey> = UseQueryOptions<T, Error, T, K> & {
   queryKey: DataTag<K, T, Error>;
 };
 
+/** The keys asked again for a reason since the last paint, each asked once after the next. */
+const owed = new Map<string, Query>();
+let owing: (() => void) | undefined;
+
 /**
- * **Asks `query` of the core again**: the read in flight, if any, is dropped and a new one is
- * sent for whoever reads it now. Not where its read was sent in this tick already, which started
- * after whatever moved in it: one ask per key per moment. `atOnce` asks even then, for a change
- * asked since.
+ * **Asks `query` of the core again, once the window is next painted**: every reason to ask it
+ * before then (the settings changed on disk, a chat started, the window come back) is the one
+ * ask, which starts after all of them, so no reader is handed a read from before a reason it
+ * asked for. Asked again as a project's view is caught up after a paint (`projectShown.tsx`),
+ * so a reason heard as the window comes back shares the ask of the others heard with it.
+ * `atOnce` asks now, for a change asked in the read's lane (`followTheLanes`).
  */
 function askAgain(query: Query, atOnce = false): void {
+  if (atOnce) return askNow(query, true);
+  owed.set(query.queryHash, query);
+  owing ??= afterPaint(() => {
+    owing = undefined;
+    const now = [...owed.values()];
+    owed.clear();
+    for (const one of now) askNow(one);
+  });
+}
+
+/**
+ * Asks `query` now: the read in flight, if any, is dropped and a new one is sent for whoever
+ * reads it. Not where its read was sent in this tick already, which started after whatever moved
+ * in it, unless `atOnce`.
+ */
+function askNow(query: Query, atOnce = false): void {
   if (!atOnce && sentThisTick.has(query.queryHash)) return;
   // A read in flight is waited for, by a reader or by `askRead`: the one after it answers them.
   const waited = query.state.fetchStatus !== "idle";
@@ -252,14 +274,15 @@ reads.getQueryCache().subscribe((event) => {
     following.delete(query);
   } else if (event.type === "observerAdded") {
     // A reader that asks, come while a read it may not share is in flight, asks again for
-    // everyone. One that only holds what is read (`useHeld`) asks nothing.
+    // everyone, now, as its own mount asks. One that only holds what is read (`useHeld`) asks
+    // nothing.
     if (
       event.observer.options.enabled !== false &&
       query.meta?.sharing === "withinOneTick" &&
       query.state.fetchStatus !== "idle" &&
       !sentThisTick.has(query.queryHash)
     )
-      askAgain(query);
+      askNow(query);
   } else if (
     event.type === "updated" &&
     ((event.action.type === "success" && event.action.manual !== true) ||
@@ -389,6 +412,9 @@ export function followTheLanes(): void {
 
 /** Forgets every read: a test's window is a new one. */
 export function forgetTheReads(): void {
+  owing?.();
+  owing = undefined;
+  owed.clear();
   reads.clear();
   sentThisTick.clear();
 }
