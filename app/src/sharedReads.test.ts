@@ -130,6 +130,26 @@ describe("a read in a lane", () => {
     core.release("persona_grants_held", { from: 2 });
     expect(await after).toEqual({ status: "ok", data: { from: 2 } });
   });
+
+  it("is the sandbox's state, asked once by every notice at once, and afresh after an offer's answer", async () => {
+    const core = aCoreAnsweringWhenTold();
+    const atFocus = Array.from({ length: 4 }, () => commands.sandboxState("/p"));
+    await tick();
+    expect(core.count("sandbox_state")).toBe(1);
+
+    const answer = commands.answerSandboxOffer("/p", true);
+    const afterAnswer = commands.sandboxState("/p");
+    core.release("sandbox_state", { offer: true });
+    for (const one of await Promise.all(atFocus))
+      expect(one).toEqual({ status: "ok", data: { offer: true } });
+    await tick();
+    core.release("answer_sandbox_offer", { offer: false });
+    expect(await answer).toEqual({ status: "ok", data: { offer: false } });
+    await tick();
+    expect(core.count("sandbox_state")).toBe(2);
+    core.release("sandbox_state", { offer: false });
+    expect(await afterAnswer).toEqual({ status: "ok", data: { offer: false } });
+  });
 });
 
 describe("a command that is not a read", () => {

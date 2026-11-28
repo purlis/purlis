@@ -33,6 +33,8 @@ export const SHARED_READS: ReadonlySet<keyof typeof commands> = new Set<keyof ty
   "chatSkillsMissing",
   "tasksSharingAFolder",
   "personaGrantsHeld",
+  // Asked by each sandbox notice at a focus and at a settings change, four at once (FS-W0).
+  "sandboxState",
   "skillDrafts",
 ]);
 

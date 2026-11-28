@@ -12,8 +12,12 @@ import { keepTheirOrder } from "./commandOrder";
 import { panes } from "./countedPane.testkit";
 import { countReactsCommits } from "./reactCommits.testkit";
 import { stripNamed } from "./test-strips";
+import { shareTheReads } from "./sharedReads";
 
+// As `main.tsx` wires them: the lanes, then the sharing outermost, so a read asked by several
+// parts at once is counted as the one ask the core is sent.
 keepTheirOrder();
+shareTheReads();
 
 /**
  * **What the window listens for, and what it asks the core for the things that happen to it
@@ -123,17 +127,20 @@ type Measured = {
 
 /**
  * **What the window holds and asks now: the baseline** (2026-11-28, on main at 15eab6a312; the
- * listeners, a pane given a chat and a chat started lowered by W1, #7909).
+ * listeners, a pane given a chat and a chat started lowered by W1, #7909; `sandbox_state` by
+ * W0, #7908). Measured as `main.tsx` wires the window, the reads of `SHARED_READS` shared.
  *
  * - **Listeners:** 75, one for each of 75 events: the window's one listener per event
  *   (`here.ts`, W1). Before it, 219: `plane-changed` was held 24 times, `chat-events` 7,
  *   `asks-changed` 5, and two events once for each chat open and once more (51 each at 50
  *   chats).
- * - **A focus:** 16 asks, among them the asks, the saving rows, the alerts and the sandbox's
- *   standing, `sandbox_state` four times.
- * - **`plane-changed`:** each kind reads what holds its answer. `settings` costs 19 asks
- *   (`sandbox_state` four times, `extensions_on` twice); `git` 5, the last 4.5 s after it; a
- *   change the core could not place 32, every reader's. Nothing on screen holds `rootPanels`.
+ * - **A focus:** 13 asks, among them the asks, the saving rows, the alerts and the sandbox's
+ *   standing, `sandbox_state` once. Before W0, 16: four sandbox notices each asked it at once,
+ *   now one ask they share (`sharedReads.ts`).
+ * - **`plane-changed`:** each kind reads what holds its answer. `settings` costs 16 asks
+ *   (`extensions_on` twice; `sandbox_state` once, four times before W0); `git` 5, the last
+ *   4.5 s after it; a change the core could not place 29, every reader's (32 before W0).
+ *   Nothing on screen holds `rootPanels`.
  * - **A turn's end:** off screen, a chat of the workspace not in front, 4 asks: the finishes once
  *   (`finishRows.ts`), the asks, the signings and the window's word to the others. On screen, the
  *   chat in the pane, 6: the same four and the gauge twice, at once and a moment later
@@ -143,9 +150,11 @@ type Measured = {
  *   notices' own, the slow log's trivial per-chat reads (`chat_hibernated` twice), and the gauge
  *   twice. Before W1, 33: each notice's ten listens and ten unlistens too, which the window's
  *   one listener per event keeps through the notices' remount.
- * - **A chat started** from a split: 40 asks, the picker's reads, the start, and two panes'
+ * - **A chat started** from a split: 39 asks, the picker's reads, the start, and two panes'
  *   notices, the new chat's and the first chat's, which the split mounts again beside it. Before
- *   W1, 70: the 30 more were the notices' 20 listens and 10 unlistens.
+ *   W1, 70: the 30 more were the notices' 20 listens and 10 unlistens. The two panes'
+ *   `signing_waiting`, shared since H6, is one ask: counted twice until W0 measured the window
+ *   with its reads shared.
  */
 const BASELINE: Omit<Measured, "listensOnLoad"> = {
   listeners: {
@@ -236,7 +245,7 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     plane_fetch: 1,
     plane_saving: 1,
     project_policy_state: 1,
-    sandbox_state: 4,
+    sandbox_state: 1,
     stale_clones: 1,
     workspace_saving: 1,
   },
@@ -275,7 +284,7 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
       project_policy_state: 1,
       project_read_only: 1,
       project_theme_drawn: 1,
-      sandbox_state: 4,
+      sandbox_state: 1,
       theme_in_force: 1,
     },
     git: {
@@ -312,7 +321,7 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
       project_policy_state: 1,
       project_read_only: 1,
       project_theme_drawn: 1,
-      sandbox_state: 4,
+      sandbox_state: 1,
       stale_clones: 1,
       theme_in_force: 1,
       workspace_panels: 1,
@@ -363,7 +372,7 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     pool_setup_in_the_picker: 1,
     project_settings: 1,
     rules_made: 1,
-    signing_waiting: 2,
+    signing_waiting: 1,
     start_chat: 1,
     start_details: 1,
     start_options_first: 1,
