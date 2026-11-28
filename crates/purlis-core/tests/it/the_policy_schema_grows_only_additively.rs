@@ -260,3 +260,13 @@ fn an_actions_permit_required_class_never_changes_within_version_one() {
         "permit-required",
     );
 }
+
+#[test]
+fn a_snapshot_the_check_reads_no_action_or_entity_type_from_fails_closed() {
+    purlis_core::unsteered!();
+    let problems = growth::problems("", policy::SCHEMA);
+    assert!(
+        problems.iter().any(|p| p.contains("no action")),
+        "an empty snapshot is never a pass: {problems:?}"
+    );
+}

@@ -36,6 +36,17 @@ pub fn problems(snapshot: &str, built: &str) -> Vec<String> {
     let mut problems = Vec::new();
     let types = |json: &Value| object(&json["entityTypes"]).clone();
     let (old_types, new_types) = (types(&old), types(&new));
+    let actions = |json: &Value| object(&json["actions"]).clone();
+    let (old_actions, new_actions) = (actions(&old), actions(&new));
+    // A snapshot read as empty (an empty file, or a form this reader does not know) would hold
+    // the built schema to nothing: never a pass.
+    if old_types.is_empty() || old_actions.is_empty() {
+        problems.push(
+            "the snapshot names no action or no entity type: the check has nothing to hold the \
+             built schema to"
+                .to_owned(),
+        );
+    }
     for (name, was) in &old_types {
         let Some(now) = new_types.get(name) else {
             problems.push(format!(
@@ -60,8 +71,6 @@ pub fn problems(snapshot: &str, built: &str) -> Vec<String> {
             &mut problems,
         );
     }
-    let actions = |json: &Value| object(&json["actions"]).clone();
-    let (old_actions, new_actions) = (actions(&old), actions(&new));
     for (name, was) in &old_actions {
         let Some(now) = new_actions.get(name) else {
             problems.push(format!(
@@ -143,7 +152,6 @@ fn class_word(class: Option<&str>) -> String {
 /// rule may write (annotations, `required`) left out.
 fn resolved(schema: &Value, ty: &Value) -> Value {
     let common = |name: &str| schema["commonTypes"].get(name).cloned();
-    let mut ty = ty.clone();
     // A name the text form left open (`EntityOrCommon`) or a common type named directly.
     let named = match ty["type"].as_str() {
         Some("EntityOrCommon") => ty["name"].as_str().map(str::to_owned),
@@ -157,9 +165,11 @@ fn resolved(schema: &Value, ty: &Value) -> Value {
         }
         _ => None,
     };
+    // A common type may itself name another; Cedar refuses a cycle, so this ends.
     if let Some(found) = named.as_deref().and_then(common) {
-        ty = found;
+        return resolved(schema, &found);
     }
+    let mut ty = ty.clone();
     let Some(fields) = ty.as_object_mut() else {
         return ty;
     };
