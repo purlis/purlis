@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795900909018,
+  "lastUpdate": 1795901136188,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -59682,6 +59682,48 @@ window.BENCHMARK_DATA = {
             "value": 101.6948805,
             "unit": "ms",
             "extra": "median of 5 runs: 101.185, 101.185, 101.695, 102.217, 102.375 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d69084d6b10e497203e3097e6cfa57420c2c48ed",
+          "message": "Profile keep: take Claude Code's state-file lock around the rewrite (#7947) (#8046)\n\n* Profile keep: take Claude Code's state-file lock around the rewrite (#7947)\n\nA keep on a pool's runner now makes Claude Code's own <state>.lock folder\nbefore it reads and rewrites the state file, waits up to 3 s for one held,\ntakes over one untouched for 10 s (proper-lockfile's stale mark), and fails\nin words past the wait.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8H63DCNFT7C1MP25RZR9QAG\nPurlis-Persona: steward\n\n* State-file lock: readying a chat takes it too; a lock failure keeps the rest of the keep (#7947)\n\nOn a runner Claude Code's own saves of .claude.json are refused, so the writer\na keep races is mostly purlis readying a chat (prepare); it now takes the same\nlock. A keep whose state file stays locked still clears what was loaded and not\nsent, and says what it could not do. No lock is taken where nothing would be\nwritten. One function names the lock's folder.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8H63DCNFT7C1MP25RZR9QAG\nPurlis-Persona: steward\n\n* State-file lock: wait past the stale mark, so a lock left by a stopped holder is taken over (#7947)\n\nClaude Code 2.1.332 sometimes exits with its .claude.json.lock still there\n(one run of 'claude auth status' in three on a new config folder). The pool\njourney's chat started within 10 s of the standing probe, found that lock\nfresh, gave up after 3 s and started without its trust mark. The wait is now\nthe stale mark and 2 s, so only a holder still touching its lock outlasts it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8H63DCNFT7C1MP25RZR9QAG\nPurlis-Persona: steward\n\n* Move claude_wrap_tests.rs to claude_wrap/tests.rs (#7947)\n\nMove only: the module's tests now sit under it, and their super:: paths\nname crate::sandbox:: instead.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8H63DCNFT7C1MP25RZR9QAG\nPurlis-Persona: steward\n\n* State-file lock: bounded stale takeover, purlis's takers in turn, a refused start in words (#7947)\n\nFrom the review of #8046:\n- A stale <state>.lock purlis cannot take out (a file, a folder holding\n  something, no permission) no longer spins: the wait is kept on that path\n  too, and its end gives the remove_dir error.\n- purlis's own takers hold an exclusive flock on <state>.purlis-lock first,\n  so two that find the lock stale at once never take each other's; its\n  tier is in docs/plane-format.md.\n- A chat that cannot be readied under the lock is not started, in words,\n  where it was only logged; the lock's errors read as sentences of their\n  own.\n- Letting go takes the folder out only while its inode and mtime are still\n  the ones purlis made.\n- prepare and the keep share one locked read-parse-replace.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8H63DCNFT7C1MP25RZR9QAG\nPurlis-Persona: steward\n\n* State-file lock: reuse filelock and nofollow, and say what to do for each refusal (#7947)\n\nFrom the re-review of #8046:\n- purlis's own lock file is taken with filelock::beside_as and held as a\n  filelock::Held, reusing filelock and nofollow as elsewhere in the crate.\n  beside_as is beside with a suffix of its own, since <state>.lock is\n  Claude Code's folder.\n- A refusal says what lets the next try succeed: a few seconds for a lock\n  that is held, the path to remove for one that stays in the way, the\n  folder purlis must be able to write for a lock it cannot make. The chat\n  start's sentence says purlis could not mark the chat's folder trusted in\n  Claude Code's state file, and ends with a stop.\n- Drop's doc names the window between its look and the rmdir.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8H63DCNFT7C1MP25RZR9QAG\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-28T20:39:01Z",
+          "tree_id": "5dc8364397df40e7c9714a9b93ec41fecd4db1d0",
+          "url": "https://github.com/purlis/purlis/commit/d69084d6b10e497203e3097e6cfa57420c2c48ed"
+        },
+        "date": 1795901126747,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.352949,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.337, 0.342, 0.353, 0.354, 0.354 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.422379,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.335, 16.338, 16.422, 16.496, 16.716 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.789737,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.437, 100.716, 101.790, 102.348, 102.497 ms"
           }
         ]
       }
