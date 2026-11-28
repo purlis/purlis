@@ -3622,6 +3622,27 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     "tjs",
     "llrt",
     "csharp",
+    // The array languages, Prologs and Forth #8055's comment names, refused on this list and not
+    // on REFUSED_NAMES, as #8047's `swipl` and `gforth` are: each runs the code or the script it
+    // is handed. GNU APL by its name `gnu-apl` and its program `apl`, which reaches `gnu-apl` by
+    // its last part and which keeps that row (a unit test pins it); `dyalog`; J's `jconsole`, also
+    // the name of Java's JMX console, whose `-pluginpath` loads Java code; `bqn` and `cbqn`; kdb+'s
+    // `q`; `gprolog`, `yap`, `scryer-prolog`, and Trealla by its name `trealla` and its program
+    // `tpl`; and `pforth`. `q` is a one-letter row, `yap` a common word, and `apl` and `tpl` short
+    // rows; what each costs is in ADR 0112's amendment for #8055.
+    "gnu-apl",
+    "apl",
+    "dyalog",
+    "jconsole",
+    "bqn",
+    "cbqn",
+    "q",
+    "gprolog",
+    "yap",
+    "scryer-prolog",
+    "trealla",
+    "tpl",
+    "pforth",
     // Kept offered, Allow once on the exact command alone (#5799, D-5619-7): `ssh`, `scp`,
     // `sftp`, `rsync`, `kubectl`, `psql`, `zip` and `wget` are the usual reason a chat is handed a
     // key at all. Only their forms that name a command, or a file that can, are refused

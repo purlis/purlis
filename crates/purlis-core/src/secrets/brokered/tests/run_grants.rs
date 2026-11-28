@@ -4890,3 +4890,28 @@ fn the_interpreters_of_8055_are_offered_no_run_grant() {
         refused_as_running_others(name);
     }
 }
+
+/// The array languages, Prologs and Forth #8055's comment names, each of which runs the code or
+/// the script it is handed: GNU APL as `gnu-apl` and `apl`, `dyalog`, J's `jconsole`, `bqn` and
+/// `cbqn`, kdb+'s `q`, `gprolog`, `yap`, `scryer-prolog`, Trealla as `trealla` and `tpl`, and
+/// `pforth`.
+#[test]
+fn the_array_languages_prologs_and_forth_of_8055_are_offered_no_run_grant() {
+    for name in [
+        "gnu-apl",
+        "apl",
+        "dyalog",
+        "jconsole",
+        "bqn",
+        "cbqn",
+        "q",
+        "gprolog",
+        "yap",
+        "scryer-prolog",
+        "trealla",
+        "tpl",
+        "pforth",
+    ] {
+        refused_as_running_others(name);
+    }
+}
