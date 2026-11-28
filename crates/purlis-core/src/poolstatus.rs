@@ -18,7 +18,7 @@
 use std::time::Duration;
 
 use purlis_session_protocol::hostlink::Status;
-use purlis_session_protocol::steps::{Cause, Name};
+use purlis_session_protocol::steps::{Cause, Name, OUTCOMES};
 use serde::{Deserialize, Serialize};
 
 /// **A pool's state**, as the status bar names it: the five ruled on #7191, and those a kept
@@ -68,8 +68,9 @@ impl State {
 pub struct StepTime {
     /// The step's name, as its log line says it.
     pub step: String,
-    /// `done`, `refused`, `cancelled` or `gave_up`.
+    /// `done`, `refused`, `cancelled` or `gave_up` ([`OUTCOMES`]).
     pub outcome: String,
+    /// How long it took, in milliseconds.
     pub ms: u64,
 }
 
@@ -77,7 +78,9 @@ pub struct StepTime {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Standing {
+    /// The pool's own name: never its host.
     pub pool: String,
+    /// Where its link stands.
     pub state: State,
     /// Why the last try failed, as its step line's `cause` says it.
     pub cause: Option<String>,
@@ -90,9 +93,6 @@ pub struct Standing {
     /// The round trip the link's last answered ping measured.
     pub rtt_ms: Option<u64>,
 }
-
-/// The outcomes a step line says.
-const OUTCOMES: [&str; 4] = ["done", "refused", "cancelled", "gave_up"];
 
 fn ms(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)

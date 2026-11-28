@@ -151,6 +151,13 @@ pub struct Status {
 }
 
 impl Status {
+    /// **Whether the link stopped trying on its own** ([`Down::ends_its_links`]): down, for a
+    /// cause, with no next try. Its status is the last word on it after the link has ended.
+    #[must_use]
+    pub fn stopped(&self) -> bool {
+        !self.up && self.cause.is_some() && self.next_try.is_none()
+    }
+
     /// How long until the next try, from now, where one is due.
     #[must_use]
     pub fn next_try_in(&self) -> Option<Duration> {
@@ -272,7 +279,7 @@ pub fn keep_linked<C: Connector>(
             let attempt = tries.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
             let times = crate::steps::Times::default();
             // The dial's steps, said once its own line is: a renewal's too.
-            let told = |cause: Option<crate::steps::Cause>| {
+            let say_dialed = |cause: Option<crate::steps::Cause>| {
                 if let Ok(mut last) = last_cause.lock() {
                     *last = cause;
                 }
@@ -316,7 +323,7 @@ pub fn keep_linked<C: Connector>(
                     let cause = cause_of(&down, crate::steps::Cause::Unreachable);
                     step.found(cause);
                     drop(step);
-                    told(Some(cause));
+                    say_dialed(Some(cause));
                     return Err(down);
                 }
             };
@@ -339,13 +346,13 @@ pub fn keep_linked<C: Connector>(
                     tries.store(0, std::sync::atomic::Ordering::Relaxed);
                     came_up.store(true, std::sync::atomic::Ordering::Relaxed);
                     step.done();
-                    told(None);
+                    say_dialed(None);
                 }
                 Err(down) => {
                     let cause = cause_of(down, handshake_cause);
                     step.found(cause);
                     drop(step);
-                    told(Some(cause));
+                    say_dialed(Some(cause));
                 }
             }
             linked
@@ -372,6 +379,8 @@ pub fn keep_linked<C: Connector>(
                     tokio::select! {
                         () = tokio::time::sleep(pause) => {}
                         () = woken.notified() => {}
+                        // Let go of during the pause: nothing more is said of it.
+                        () = tell.closed() => return,
                     }
                     pause = (pause * 2).min(MOST_PAUSE);
                     continue;
@@ -404,11 +413,11 @@ pub fn keep_linked<C: Connector>(
                 ends.retire.abort();
                 return;
             };
-            // It dials again at once.
+            // It dials again at once: connecting, not failing.
             report.send_modify(|status| {
                 status.up = false;
-                status.cause = Some(crate::steps::Cause::Ended);
-                status.next_try = Some(Instant::now());
+                status.cause = None;
+                status.next_try = None;
                 status.rtt = None;
             });
             if tell.send(Linked::Down(Down::because(why))).await.is_err() {

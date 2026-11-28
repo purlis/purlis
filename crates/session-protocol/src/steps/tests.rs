@@ -617,3 +617,36 @@ fn a_context_for_later_work_names_no_start() {
     });
     assert!(!line_of(&out, "link_dial").contains("start"), "{out}");
 }
+
+#[test]
+fn every_outcome_a_line_writes_is_one_a_reader_checks_against() {
+    let written: Vec<&str> = [
+        Outcome::Done,
+        Outcome::Refused,
+        Outcome::Cancelled,
+        Outcome::GaveUp,
+    ]
+    .into_iter()
+    .map(Outcome::word)
+    .collect();
+    assert_eq!(written, OUTCOMES);
+}
+
+#[test]
+fn a_timed_step_keeps_its_time_and_its_childrens_but_no_docker_calls() {
+    let times = Times::default();
+    {
+        let outer = begin(Name::LinkDial).timed(&times);
+        outer.inside(|| {
+            begin(Name::LinkCheck).done();
+            begin_debug("docker_inspect").done();
+        });
+        outer.done();
+    }
+    let kept: Vec<_> = times
+        .taken()
+        .into_iter()
+        .map(|took| (took.step, took.outcome))
+        .collect();
+    assert_eq!(kept, [("link_check", "done"), ("link_dial", "done")]);
+}

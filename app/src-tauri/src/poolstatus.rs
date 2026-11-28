@@ -17,33 +17,64 @@ use purlis_core::poolstatus::Standing;
 use purlis_session_protocol::hostlink;
 use tokio::sync::watch;
 
+/// What is kept of one pool's links.
+#[derive(Default)]
+struct OfPool {
+    /// Each link kept now, by its status, as long as it is kept.
+    links: Vec<watch::Receiver<hostlink::Status>>,
+    /// The last word of a link that stopped trying on its own ([`hostlink::Status::stopped`]):
+    /// refused, a changed host key, a runner gone. Its link has ended, and what it said is still
+    /// where the pool stands until another link to it says otherwise.
+    stopped: Option<hostlink::Status>,
+}
+
+impl OfPool {
+    /// Lets go of the links that ended, keeping the last word of one that stopped.
+    fn tidy(&mut self) {
+        let mut stopped = None;
+        self.links.retain(|one| {
+            let kept = one.has_changed().is_ok();
+            if !kept && one.borrow().stopped() {
+                stopped = Some(one.borrow().clone());
+            }
+            kept
+        });
+        if stopped.is_some() {
+            self.stopped = stopped;
+        }
+    }
+}
+
 /// The links kept now, by pool: each one's status, as long as its link is kept.
 #[derive(Default)]
-pub struct Kept(Mutex<BTreeMap<String, Vec<watch::Receiver<hostlink::Status>>>>);
+pub struct Kept(Mutex<BTreeMap<String, OfPool>>);
 
 impl Kept {
     /// **`links`, kept for pool `pool`**: its status is read until it is let go of.
     pub fn keeping(&self, pool: &str, links: &hostlink::Links) {
         if let Ok(mut kept) = self.0.lock() {
             let of_pool = kept.entry(pool.to_owned()).or_default();
-            of_pool.retain(|one| one.has_changed().is_ok());
-            of_pool.push(links.status());
+            of_pool.tidy();
+            of_pool.links.push(links.status());
         }
     }
 
     /// **Where pool `pool`'s link stands**: a link that is up where one is, else the latest kept,
-    /// else none. `None` for a name no pool could have.
+    /// else the last word of one that stopped, else none. `None` for a name no pool could have.
     pub fn standing(&self, pool: &str) -> Option<Standing> {
         let status = self.0.lock().ok().and_then(|mut kept| {
             let of_pool = kept.get_mut(pool)?;
-            // A link let go of says nothing more.
-            of_pool.retain(|one| one.has_changed().is_ok());
-            let now: Vec<hostlink::Status> =
-                of_pool.iter().map(|one| one.borrow().clone()).collect();
+            of_pool.tidy();
+            let now: Vec<hostlink::Status> = of_pool
+                .links
+                .iter()
+                .map(|one| one.borrow().clone())
+                .collect();
             now.iter()
                 .find(|one| one.up)
                 .or_else(|| now.last())
                 .cloned()
+                .or_else(|| of_pool.stopped.clone())
         });
         Standing::of(pool, status.as_ref())
     }
@@ -58,10 +89,13 @@ pub fn kept() -> &'static Kept {
 /// **The answer to a status ask of pool `pool`**, for a pool this machine keeps under `config`:
 /// refused, in words, for any other name, before anything is read.
 pub fn answer(config: &Path, kept: &Kept, pool: &str) -> Result<Standing, String> {
-    let named = purlis_core::runners::pool_names(config).map_err(|why| why.to_string())?;
+    // Never the refusal's own words: they name the file, and this answer goes to a chat.
+    let named = purlis_core::runners::pool_names(config).map_err(|_| {
+        "this machine's pools could not be read. Pool setup in the window says why.".to_owned()
+    })?;
     if !named.iter().any(|one| one == pool) {
         return Err(format!(
-            "this machine has no pool named '{}'",
+            "this machine has no pool named '{}'. Pool setup in the window lists its pools.",
             purlis_core::shown::short(pool)
         ));
     }

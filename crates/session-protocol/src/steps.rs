@@ -309,6 +309,10 @@ macro_rules! at_level {
     };
 }
 
+/// **Every word a written line's `outcome` may be** (#7865): what a reader of a step's time, such
+/// as `purlis pool status`, checks one it was sent against.
+pub const OUTCOMES: [&str; 4] = ["done", "refused", "cancelled", "gave_up"];
+
 /// How a step ended, as its line says it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Outcome {
