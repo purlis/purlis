@@ -247,10 +247,23 @@ function unquote(token) {
   return token.replace(/^"(.*)"$/s, "$1").replace(/^'(.*)'$/s, "$1");
 }
 
+/**
+ * The one feature a plain cargo build may ask for, spelled `--features tauri/custom-protocol`:
+ * what Tauri's own build adds, so the macOS `build` job's first pass (#7851) resolves what Tauri's
+ * run resolves and leaves it nothing of purlis-core's to compile. It is read into the build and
+ * handed to `cargo tree`, so the check sees what that pass resolves.
+ */
+const TAURI_OWN_FEATURE = "tauri/custom-protocol";
+
 /** Reads Cargo's arguments after `build` into `into`; returns an error or null. */
-function cargoArgs(tokens, into) {
+function cargoArgs(tokens, into, { tauriOwnFeature = false } = {}) {
   for (let i = 0; i < tokens.length; i++) {
     const [flag, inline] = splitFlag(tokens[i], CARGO_FLAGS);
+    if (tauriOwnFeature && tokens[i] === "--features" && unquote(tokens[i + 1] ?? "") === TAURI_OWN_FEATURE && !into.features) {
+      into.features = [TAURI_OWN_FEATURE];
+      i++;
+      continue;
+    }
     if (CARGO_FEATURE_FLAGS.includes(flag)) return `a feature flag (${tokens[i]}) on a release build`;
     if (!CARGO_FLAGS.has(flag)) return `\`${tokens[i]}\` is not a flag this check reads`;
     if (!CARGO_FLAGS.get(flag)) continue;
@@ -402,7 +415,7 @@ export function builds(workflow) {
     const into = { manifest: "Cargo.toml", packages: [] };
     // `cargo run`'s arguments after `--` are its program's, not the build's.
     const own = RUNS.includes(sub) ? ownArgs(tokens.slice(at + 1)) : tokens.slice(at + 1);
-    const error = cargoArgs(own, into);
+    const error = cargoArgs(own, into, { tauriOwnFeature: BUILDS.includes(sub) });
     if (error) found.push({ line, error });
     else if (into.manifest === "Cargo.toml" && into.packages.length === 0) {
       found.push({ line, error: "a build of the root workspace with no `-p` builds its default members: name the packages" });
@@ -536,10 +549,10 @@ function cargo(args) {
   return execFileSync("cargo", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 }
 
-function tree({ manifest, packages, crate, edges }) {
+function tree({ manifest, packages, features = [], crate, edges }) {
   return cargo([
     "tree", "--locked", "--manifest-path", manifest, "--prefix", "depth", "--target", "all",
-    "-e", edges, "-i", crate, ...packages.flatMap((p) => ["-p", p]),
+    "-e", edges, "-i", crate, ...packages.flatMap((p) => ["-p", p]), ...features.flatMap((f) => ["--features", f]),
   ]);
 }
 
@@ -608,7 +621,7 @@ function main() {
           console.log(`${label}: its lock has no ${test.crate}`);
           continue;
         }
-        const found = enablers(tree({ manifest: build.manifest, packages, crate: test.crate, edges: "normal,build,features" }), test);
+        const found = enablers(tree({ manifest: build.manifest, packages, features: build.features, crate: test.crate, edges: "normal,build,features" }), test);
         const lines = annotations({ found, test, build: label, manifests, root: process.cwd() });
         if (lines.length === 0) console.log(`${label}: no ${test.crate}/${test.feature}`);
         errors.push(...lines);

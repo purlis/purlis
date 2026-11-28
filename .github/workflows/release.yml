@@ -823,15 +823,26 @@ jobs:
             echo "artifact=$artifact"
           } >> "$GITHUB_OUTPUT"
 
-      # **Every crate is compiled once, by Tauri's own cargo run** (R1, #7380). The app, the
+      # **Every crate is compiled once, by one feature set** (R1, #7380). The app, the
       # `purlis` binary the app's hooks run, its `charter` alias and the built-in extensions are
       # one `tauri build --no-bundle -- -p purlis-app -p purlis-cli -p persona-statistics`, so one
-      # feature set is resolved for all of them. Two cargo runs resolved two (26 crates differed,
-      # `proc-macro2`, `serde`, `tokio` and `url` among them), and the second recompiled most of
-      # what the first had built: 32 minutes, then 86, on a macOS runner. Tauri's own `build`
-      # also adds `tauri/custom-protocol`, tracks `TAURI_CONFIG` in `tauri-build` and
-      # `tauri-utils`, and sets `MACOSX_DEPLOYMENT_TARGET` for `cc`, so any cargo run beside it
-      # is a second compile. Nothing here runs cargo but that one command.
+      # feature set is resolved for all of them. Two cargo runs that resolved two (26 crates
+      # differed, `proc-macro2`, `serde`, `tokio` and `url` among them) made the second recompile
+      # most of what the first had built: 32 minutes, then 86, on a macOS runner. Tauri's own
+      # `build` adds `tauri/custom-protocol`, tracks `TAURI_CONFIG` in `tauri-build` and
+      # `tauri-utils`, and sets `MACOSX_DEPLOYMENT_TARGET` for `cc`.
+      #
+      # **On macOS that run is the second of two passes** (#7851, R8 #7500). The first, a step of
+      # its own before it, asks for the same packages and the same feature (`tauri/custom-protocol`)
+      # and builds every binary but the app's, so it resolves the same units the second does and
+      # leaves out only the app's lib and bin and the crates only they need: Tauri and its
+      # plugins, specta. `cargo build --unit-graph` said so on 2026-11-28, every unit of the first
+      # pass in the second with the same features and profile. With nothing else compiling beside
+      # it, the app lib's front end fell from 1,721 s to 243 s on a 3-core runner, the build's
+      # median from 87.4 to 73.3 minutes, and peak swap from 2.5 to 1.4 GB. The step after the
+      # second pass warns when that pass compiled purlis-core again, which means the two passes
+      # no longer resolve the same features. Linux, with more memory and no measured gain, keeps
+      # the one run.
       #
       # The `purlis` binary is shipped INSIDE the bundle. The app looks for it beside its own
       # executable and deliberately ignores PATH (`charter_binary()` in app/src-tauri/src/lib.rs):
@@ -918,20 +929,58 @@ jobs:
         working-directory: app
         run: npm run build
 
-      # **The one cargo run.** No `--debug`, and the profile is named: `-- --profile` is handed
-      # to Cargo. No `--features e2e`: that feature puts a WebDriver server inside the app and
-      # belongs in no build anyone is given. `--no-bundle` stops after linking; `--locked` is the
-      # lockfile the CLI's old run was held to. `CARGO_TERM_VERBOSE` makes cargo print each
-      # compile, so a crate built twice is a line anyone can count in this log (R1's evidence).
+      # **macOS's first pass** (#7851): everything the second pass compiles but the app's lib and
+      # bin, with the same packages, profile, feature and environment, so the second finds it
+      # built. `cargo auditable`, as `tools/auditable-cargo` says it for Tauri, and run from the
+      # repository root, which reads the same `.cargo/config.toml` as Tauri's run from `app/`.
+      - name: Compile everything but the app's lib first, on macOS
+        if: runner.os == 'macOS'
+        env:
+          # The same address as the second pass: purlis-core's `option_env!` reads it, so a
+          # first pass without it would leave purlis-core for the second to compile again.
+          PURLIS_REPORT_INTAKE_DSN: ${{ secrets.PURLIS_REPORT_INTAKE_DSN }}
+          CARGO_TERM_VERBOSE: "true"
+        run: cargo auditable build --profile "$PROFILE" --locked -p purlis-app -p purlis-cli -p persona-statistics --features tauri/custom-protocol --bin purlis --bin charter --bin persona-statistics
+
+      # **Tauri's cargo run**, the only one on Linux and the second pass on macOS. No `--debug`,
+      # and the profile is named: `-- --profile` is handed to Cargo. No `--features e2e`: that
+      # feature puts a WebDriver server inside the app and belongs in no build anyone is given.
+      # `--no-bundle` stops after linking; `--locked` is the lockfile the CLI's old run was held
+      # to. `CARGO_TERM_VERBOSE` makes cargo print each compile, so a crate built twice is a line
+      # anyone can count in this log (R1's evidence), and the log is kept for the step after.
       - name: Compile the app, the purlis binary and the built-in extensions
         working-directory: app
+        shell: bash
         env:
           # The Report intake's address (#5687, ADR 0118), read by purlis-core's `option_env!` as it
           # compiles. Empty where the secret is not set, which is no address: the build succeeds
           # and sends nothing.
           PURLIS_REPORT_INTAKE_DSN: ${{ secrets.PURLIS_REPORT_INTAKE_DSN }}
           CARGO_TERM_VERBOSE: "true"
-        run: npx tauri build --no-bundle --config src-tauri/tauri.compile.conf.json --runner "$GITHUB_WORKSPACE/tools/auditable-cargo" -- --profile "$PROFILE" --locked -p purlis-app -p purlis-cli -p persona-statistics
+        run: |
+          set -euo pipefail
+          exec > >(tee "$RUNNER_TEMP/tauri-build.log") 2>&1
+          npx tauri build --no-bundle --config src-tauri/tauri.compile.conf.json --runner "$GITHUB_WORKSPACE/tools/auditable-cargo" -- --profile "$PROFILE" --locked -p purlis-app -p purlis-cli -p persona-statistics
+
+      # What #7851 is for, said where it is read: the second pass found purlis-core built. A
+      # warning and not a failure, because the build is as correct either way and only slower;
+      # the summary names how many crates the second pass compiled.
+      - name: The second pass compiled none of the first's crates, on macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # `CARGO_TERM_COLOR` is `always`, so the colour codes go first (perl: macOS's sed reads no `\x1b`).
+          perl -pe 's/\e\[[0-9;]*m//g' "$RUNNER_TEMP/tauri-build.log" > "$RUNNER_TEMP/tauri-build.plain.log"
+          log="$RUNNER_TEMP/tauri-build.plain.log"
+          compiled=$(grep -cE '^ *Compiling ' "$log" || true)
+          if grep -qE '^ *Compiling purlis-core ' "$log"; then
+            echo "::warning::the second pass compiled purlis-core again: the first pass no longer resolves the features Tauri's run does (#7851), and this build lost its head start"
+            echo "**Two-pass build:** the second pass compiled purlis-core again ($compiled crates in all). See #7851." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "the second pass compiled $compiled crates, purlis-core not among them"
+            echo "**Two-pass build:** the second pass found purlis-core built and compiled $compiled crates (#7851)." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       # `purlis` is the command line; `charter` is its alias for the rename's window, a small
       # program that runs the `purlis` beside it (RN-3). Both ship, each as a file of its own.

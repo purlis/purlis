@@ -608,12 +608,38 @@ test("every compile of a build takes the Report intake's address from the releas
   // `option_env!` reads it when purlis-core compiles: the one cargo run, Tauri's (R1, #7380).
   // With the secret absent it is empty, which is no address, so nothing is sent. The bundling
   // steps compile nothing, so they are not given it.
-  for (const name of ["Compile the app, the purlis binary and the built-in extensions"]) {
+  for (const name of ["Compile everything but the app's lib first, on macOS", "Compile the app, the purlis binary and the built-in extensions"]) {
     assert.ok(
       step(build, name).includes("PURLIS_REPORT_INTAKE_DSN: ${{ secrets.PURLIS_REPORT_INTAKE_DSN }}"),
       `${name} builds without the intake's address`,
     );
   }
+});
+
+// #7851 (R8 #7500): on macOS everything but the app's lib compiles first, so the app lib's front
+// end has the runner to itself. The first pass asks for what Tauri's run asks for, and the step
+// after Tauri's run says whether it compiled purlis-core again.
+test("on macOS a first pass compiles all but the app's lib before Tauri's run, and the run after is checked (#7851)", () => {
+  const build = job("build");
+  const names = build.map((line) => line.trim()).filter((line) => line.startsWith("- name: ")).map((line) => line.slice(8));
+  const first = "Compile everything but the app's lib first, on macOS";
+  const second = "Compile the app, the purlis binary and the built-in extensions";
+  const checked = "The second pass compiled none of the first's crates, on macOS";
+  assert.deepEqual(names.slice(names.indexOf(first), names.indexOf(first) + 3), [first, second, checked]);
+  assert.ok(names.indexOf("The front end the app embeds") < names.indexOf(first));
+
+  const pass = step(build, first);
+  assert.ok(pass.includes("if: runner.os == 'macOS'"));
+  assert.ok(pass.includes(
+    'run: cargo auditable build --profile "$PROFILE" --locked -p purlis-app -p purlis-cli -p persona-statistics --features tauri/custom-protocol --bin purlis --bin charter --bin persona-statistics',
+  ));
+  // The second pass's packages and profile are the first's.
+  const run = step(build, second);
+  assert.ok(run.includes('exec > >(tee "$RUNNER_TEMP/tauri-build.log") 2>&1'));
+  assert.ok(run.some((line) => line.endsWith('-- --profile "$PROFILE" --locked -p purlis-app -p purlis-cli -p persona-statistics')));
+  const check = step(build, checked);
+  assert.ok(check.includes("if: runner.os == 'macOS'"));
+  assert.ok(check.some((line) => line.includes("'^ *Compiling purlis-core '")));
 });
 
 // The runner binaries (#723): two are `build`'s own binaries, the third a keyless job's, and the
