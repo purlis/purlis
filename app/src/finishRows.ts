@@ -304,18 +304,26 @@ const endsOf = (states: ChatStates): Map<number, number | undefined> =>
 
 const NONE: readonly FinishedTurn[] = [];
 
+/** **What was last asked of a chat's finishes**: at which of its ends, by which read. */
+type AskedOf = { end: number | undefined; read: number };
+
 /**
  * **The finishes of every chat of `plane` the window knows of** (R-178), as the core counts
  * them (`finished_turns`): asked again only when a chat's turn ends (it moves to an end it was
  * not at), never on a poll and never on a move within a turn. **It listens to the chats outside
- * React**, so a move redraws nothing here (`MovedRenders`): only an answer that differs from the
- * last one does. **The read waits for the next task**, so a project that comes forward paints
+ * React**, so a move redraws nothing here (`MovedRenders`): only an answer that changes what is
+ * shown does. **The read waits for the next task**, so a project that comes forward paints
  * before it is asked, and the ends of one burst are one read. An answer for another project, or
  * one that is no list (an older build), is none.
  *
- * **Only the newest answer is kept** (Q263): each read is numbered, and one that answers after
- * a later read has answered is dropped. **A read that failed is asked again when a turn next
- * ends**, whichever chat's.
+ * **A read names only the chats whose finishes may have changed** (C3, #7903): each chat whose
+ * turn ended since it was last asked, by the end it is at, and each chat not asked yet. What is
+ * held of each other chat stands, since a chat's finishes change only as its turn ends; what is
+ * shown is every chat's, in the order the window knows them, as one read of them all answers.
+ *
+ * **Only the newest answer is kept, chat by chat** (Q263): each read is numbered, and its answer
+ * for a chat is dropped once a later read has answered for that chat. **A read that failed is
+ * asked again when a turn next ends**, whichever chat's, for every chat it named.
  */
 export function useFinishedTurns(plane: PlaneId, chats: Chats): readonly FinishedTurn[] {
   const { store } = chats;
@@ -324,35 +332,67 @@ export function useFinishedTurns(plane: PlaneId, chats: Chats): readonly Finishe
     let live = true;
     /** Each chat's end as last seen; a chat first seen at an end is a turn that ended. */
     let seen = new Map<number, number | undefined>();
+    /** What was last asked of each chat; a chat not here is asked at the next read. */
+    const asked = new Map<number, AskedOf>();
+    /** Each chat's finishes as last answered, and the number of the read that answered them. */
+    const answered = new Map<number, { read: number; turns: readonly FinishedTurn[] }>();
     let said = "";
     /** The read waiting for the next task, if one is. */
     let pending: ReturnType<typeof setTimeout> | undefined;
-    /** The number of the last read sent, and of the newest one that has answered. */
+    /** The number of the last read sent. */
     let sent = 0;
-    let answered = 0;
+    /** Whether `session`, at its end `end`, is to be asked again. */
+    const due = (session: number, end: number | undefined) => {
+      const last = asked.get(session);
+      return last === undefined || (end !== undefined && last.end !== end);
+    };
+    /** Every chat's finishes as held, in the order the window knows the chats. */
+    const show = () => {
+      const turns = [...seen.keys()].flatMap((session) => answered.get(session)?.turns ?? []);
+      const now = JSON.stringify(turns);
+      if (now === said) return;
+      said = now;
+      setHeld({ plane, turns });
+    };
     const read = () => {
       pending = undefined;
       if (!live) return;
-      const sessions = [...seen.keys()];
+      const sessions = [...seen].filter(([session, end]) => due(session, end));
       if (sessions.length === 0) return;
       const which = ++sent;
+      for (const [session, end] of sessions) asked.set(session, { end, read: which });
+      /** The chats of this read not asked again since, asked again when a turn next ends. */
+      const failed = () => {
+        for (const [session] of sessions)
+          if (asked.get(session)?.read === which) asked.delete(session);
+      };
       void commands
-        .finishedTurns(plane, sessions)
+        .finishedTurns(
+          plane,
+          sessions.map(([session]) => session),
+        )
         .then((answer) => {
-          if (!live || which < answered) return;
-          if (answer.status !== "ok" || !Array.isArray(answer.data)) return;
-          answered = which;
-          const now = JSON.stringify(answer.data);
-          if (now === said) return;
-          said = now;
-          setHeld({ plane, turns: answer.data });
+          if (!live) return;
+          if (answer.status !== "ok") return failed();
+          const data: readonly FinishedTurn[] = Array.isArray(answer.data) ? answer.data : NONE;
+          for (const [session] of sessions) {
+            if ((answered.get(session)?.read ?? 0) > which) continue;
+            const turns = data.filter((turn) => turn.session === session);
+            answered.set(session, { read: which, turns });
+          }
+          show();
         })
-        .catch(() => undefined);
+        .catch(() => {
+          if (live) failed();
+        });
     };
     const look = () => {
       const now = endsOf(store.statesFor(chats.plane));
       const ended = [...now].some(([session, at]) => at !== undefined && seen.get(session) !== at);
       seen = now;
+      // A chat the window no longer knows of is let go of: known again, it is asked again.
+      for (const session of [...asked.keys()]) if (!now.has(session)) asked.delete(session);
+      for (const session of [...answered.keys()]) if (!now.has(session)) answered.delete(session);
       if (ended && pending === undefined) pending = setTimeout(read, 0);
     };
     look();
