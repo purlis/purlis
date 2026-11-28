@@ -404,10 +404,13 @@ fn written_in(home: &Path) -> String {
 ///   ([`crate::start::profile_refusal`]), and elsewhere only a profile for sandboxed chats only
 ///   is wrapped, which starts none without it either. It reads and writes the file under Claude
 ///   Code's own lock on it ([`StateLock`], #7947), as a keep does, so neither undoes the other;
-///   where that lock stays held past [`STATE_LOCK_WAIT`] the file is left as it is, and said so
-///   in the log.
-pub fn prepare(wrap: &Wrap, cwd: &Path) {
-    let Some(home) = &wrap.home else { return };
+///   where that lock stays held past [`STATE_LOCK_WAIT`] the file is left as it is and the chat
+///   is not started, in words: without the marks it would stop at Claude Code's first-run
+///   questions.
+pub fn prepare(wrap: &Wrap, cwd: &Path) -> Result<(), String> {
+    let Some(home) = &wrap.home else {
+        return Ok(());
+    };
     for dir in HOME_DIRS {
         let _ = std::fs::create_dir_all(home.join(dir));
     }
@@ -420,38 +423,30 @@ pub fn prepare(wrap: &Wrap, cwd: &Path) {
         no_links_below(&home.join(dir));
     }
     let state = wrap.state.clone().unwrap_or_else(|| home.join(STATE_FILE));
-    let _held = match StateLock::take(&state, STATE_LOCK_WAIT) {
-        Ok(held) => held,
-        Err(why) => {
-            tracing::warn!(
-                "purlis: {why}, so a chat starts without its trust and onboarding marks"
-            );
-            return;
-        }
-    };
-    let mut doc = match std::fs::symlink_metadata(&state) {
-        Ok(found) if found.is_file() => {
-            match std::fs::read_to_string(&state)
-                .ok()
-                .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-            {
-                Some(doc) if doc.is_object() => doc,
-                _ => return,
-            }
-        }
-        Ok(_) => return,
-        Err(_) => serde_json::json!({}),
-    };
-    doc["hasCompletedOnboarding"] = true.into();
-    if !doc["projects"].is_object() {
-        doc["projects"] = serde_json::json!({});
-    }
     let folder = super::real(cwd).display().to_string();
-    if !doc["projects"][&folder].is_object() {
-        doc["projects"][&folder] = serde_json::json!({});
-    }
-    doc["projects"][&folder]["hasTrustDialogAccepted"] = true.into();
-    super::codex::replace(&state, doc.to_string().as_bytes(), 0o600);
+    rewritten_under_lock(&state, STATE_LOCK_WAIT, |found| {
+        let mut doc = match found {
+            Found::Doc(doc) => doc,
+            Found::Absent => serde_json::json!({}),
+            Found::NotJson | Found::NotAFile => return None,
+        };
+        doc["hasCompletedOnboarding"] = true.into();
+        if !doc["projects"].is_object() {
+            doc["projects"] = serde_json::json!({});
+        }
+        if !doc["projects"][&folder].is_object() {
+            doc["projects"][&folder] = serde_json::json!({});
+        }
+        doc["projects"][&folder]["hasTrustDialogAccepted"] = true.into();
+        Some(doc)
+    })
+    .map_err(|why| {
+        format!(
+            "purlis did not start the chat: {why}, and without the marks purlis writes there \
+             Claude Code would stop at its first-run questions. Start the chat again in a few \
+             seconds"
+        )
+    })
 }
 
 /// **What a project's entry in Claude Code's state file says about MCP servers**, beside its own
@@ -497,67 +492,97 @@ pub(crate) fn keep_mcp_servers_within(
 ) -> Result<(), String> {
     let empty =
         servers.is_none_or(|servers| servers.as_object().is_none_or(serde_json::Map::is_empty));
-    let absent = std::fs::symlink_metadata(state).is_err();
-    if absent && empty || state.parent().is_some_and(|folder| !folder.is_dir()) {
-        // Nothing to write, or nowhere to write it: no lock is needed.
+    if empty && std::fs::symlink_metadata(state).is_err() {
+        // Nothing to write: no lock is needed.
         return Ok(());
     }
-    let _held = StateLock::take(state, wait).map_err(|why| {
+    rewritten_under_lock(state, wait, |found| {
+        let mut doc = match found {
+            Found::Doc(doc) => doc,
+            Found::NotJson => {
+                tracing::warn!(
+                    "purlis: a runner's state file is not JSON, so its MCP servers stay"
+                );
+                return None;
+            }
+            Found::NotAFile => {
+                tracing::warn!(
+                    "purlis: a runner's state file is no plain file, so its MCP servers stay"
+                );
+                return None;
+            }
+            Found::Absent if empty => return None,
+            Found::Absent => serde_json::json!({}),
+        };
+        let mut changed = false;
+        if let Some(servers) = servers
+            && doc.get("mcpServers") != Some(servers)
+            && !(empty && doc.get("mcpServers").is_none())
+        {
+            doc["mcpServers"] = servers.clone();
+            changed = true;
+        }
+        if let Some(doc) = doc.as_object_mut() {
+            for key in ACCOUNT_CHOICES {
+                changed |= doc.remove(key).is_some();
+            }
+        }
+        if let Some(projects) = doc
+            .get_mut("projects")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            for project in projects.values_mut() {
+                if let Some(project) = project.as_object_mut() {
+                    for key in std::iter::once("mcpServers").chain(PROJECT_MCP_CHOICES) {
+                        changed |= project.remove(key).is_some();
+                    }
+                }
+            }
+        }
+        changed.then_some(doc)
+    })
+    .map_err(|why| {
         format!(
             "purlis kept the profile on this runner, but could not reset Claude Code's state \
              file there: {why}. Keep the profile again in a few seconds"
         )
-    })?;
-    let mut doc = match std::fs::symlink_metadata(state) {
-        Ok(found) if found.is_file() => {
-            match std::fs::read_to_string(state)
-                .ok()
-                .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-            {
-                Some(doc) if doc.is_object() => doc,
-                _ => {
-                    tracing::warn!(
-                        "purlis: a runner's state file is not JSON, so its MCP servers stay"
-                    );
-                    return Ok(());
-                }
-            }
-        }
-        Ok(_) => {
-            tracing::warn!(
-                "purlis: a runner's state file is no plain file, so its MCP servers stay"
-            );
-            return Ok(());
-        }
-        Err(_) if empty => return Ok(()),
-        Err(_) => serde_json::json!({}),
+    })
+}
+
+/// **What the state file held, read under its lock**: a JSON object, nothing, or what purlis
+/// leaves alone, for Claude Code to say so.
+enum Found {
+    Doc(serde_json::Value),
+    Absent,
+    NotJson,
+    NotAFile,
+}
+
+/// **The state file `state` read, and written again with what `edit` makes of it, under Claude
+/// Code's lock on it** ([`StateLock`], #7947), waiting at most `wait` for the lock; or why the
+/// lock was not taken, with the file as it was. `edit` giving nothing writes nothing, and nor
+/// does a state file with no folder to be in.
+fn rewritten_under_lock(
+    state: &Path,
+    wait: std::time::Duration,
+    edit: impl FnOnce(Found) -> Option<serde_json::Value>,
+) -> Result<(), String> {
+    if state.parent().is_some_and(|folder| !folder.is_dir()) {
+        return Ok(());
+    }
+    let _held = StateLock::take(state, wait)?;
+    let found = match std::fs::symlink_metadata(state) {
+        Ok(found) if found.is_file() => match std::fs::read_to_string(state)
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        {
+            Some(doc) if doc.is_object() => Found::Doc(doc),
+            _ => Found::NotJson,
+        },
+        Ok(_) => Found::NotAFile,
+        Err(_) => Found::Absent,
     };
-    let mut changed = false;
-    if let Some(servers) = servers
-        && doc.get("mcpServers") != Some(servers)
-        && !(empty && doc.get("mcpServers").is_none())
-    {
-        doc["mcpServers"] = servers.clone();
-        changed = true;
-    }
-    if let Some(doc) = doc.as_object_mut() {
-        for key in ACCOUNT_CHOICES {
-            changed |= doc.remove(key).is_some();
-        }
-    }
-    if let Some(projects) = doc
-        .get_mut("projects")
-        .and_then(serde_json::Value::as_object_mut)
-    {
-        for project in projects.values_mut() {
-            if let Some(project) = project.as_object_mut() {
-                for key in std::iter::once("mcpServers").chain(PROJECT_MCP_CHOICES) {
-                    changed |= project.remove(key).is_some();
-                }
-            }
-        }
-    }
-    if changed {
+    if let Some(doc) = edit(found) {
         super::codex::replace(state, doc.to_string().as_bytes(), 0o600);
     }
     Ok(())
@@ -583,36 +608,101 @@ const STATE_LOCK_POLL: std::time::Duration = std::time::Duration::from_millis(20
 /// **Claude Code's own lock on its state file, held by purlis** (#7947): the folder
 /// `<state>.lock`, made with `mkdir`, which Claude Code 2.1.332 makes the same way before each
 /// save of the file and reads the file again under. Made, the lock is purlis's until it is
-/// dropped, when the folder goes. A held lock is waited for, up to the wait given; one not
-/// touched for [`STATE_LOCK_STALE`] is taken over. Purlis holds it far less than that, for one
-/// read and one write, so it never touches it.
+/// dropped, when the folder goes, if it is still the one purlis made. A held lock is waited for,
+/// up to the wait given; one not touched for [`STATE_LOCK_STALE`] is taken over. Purlis holds it
+/// far less than that, for one read and one write, so it never touches it.
 ///
 /// No crate speaks this protocol, which is `proper-lockfile`'s, so it is written here: a folder
-/// made, looked at, and taken out again.
-struct StateLock(PathBuf);
+/// made, looked at, and taken out again. Before it purlis takes its own lock, an exclusive
+/// `flock` on `<state>.purlis-lock` ([`purlis_lock_of`]), so that no two takers in purlis, in one
+/// process or two, find the folder stale at once and take each other's.
+///
+/// A panic in purlis aborts the process, so a lock held then is not let go: it is stale, and
+/// taken over, [`STATE_LOCK_STALE`] later.
+pub(super) struct StateLock {
+    path: PathBuf,
+    /// The folder as purlis made it, its inode and when it was touched.
+    made: Option<(u64, std::time::SystemTime)>,
+    _ours: std::fs::File,
+}
 
 /// **The folder that is the lock on the state file `state`**: `<state>.lock`, beside it, where
 /// Claude Code 2.1.332 makes its own.
 pub(crate) fn state_lock_of(state: &Path) -> PathBuf {
+    beside(state, ".lock")
+}
+
+/// **The file purlis's own takers of the lock on `state` lock first**: `<state>.purlis-lock`,
+/// beside it, empty.
+pub(crate) fn purlis_lock_of(state: &Path) -> PathBuf {
+    beside(state, ".purlis-lock")
+}
+
+fn beside(state: &Path, suffix: &str) -> PathBuf {
     let mut path = state.as_os_str().to_owned();
-    path.push(".lock");
+    path.push(suffix);
     PathBuf::from(path)
 }
 
+/// What `path` is now, to tell the folder purlis made from one made in its place.
+fn identity(path: &Path) -> Option<(u64, std::time::SystemTime)> {
+    let found = std::fs::symlink_metadata(path).ok()?;
+    #[cfg(unix)]
+    let inode = std::os::unix::fs::MetadataExt::ino(&found);
+    #[cfg(not(unix))]
+    let inode = 0;
+    Some((inode, found.modified().ok()?))
+}
+
 impl StateLock {
-    /// The lock on `state`, made within `wait`, or why not, in words that follow a colon.
-    fn take(state: &Path, wait: std::time::Duration) -> Result<StateLock, String> {
-        let path = state_lock_of(state);
+    /// The lock on `state`, made within `wait`, or why not.
+    pub(super) fn take(state: &Path, wait: std::time::Duration) -> Result<StateLock, String> {
         let until = std::time::Instant::now() + wait;
+        let held_for = || {
+            format!(
+                "{} stayed locked for {} s",
+                state.display(),
+                wait.as_secs_f32()
+            )
+        };
+        let ours = purlis_lock_of(state);
+        let ours = {
+            let mut open = std::fs::OpenOptions::new();
+            open.create(true).truncate(false).write(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+            open.open(&ours)
+                .map_err(|error| format!("{} could not be opened: {error}", ours.display()))?
+        };
+        loop {
+            match ours.try_lock() {
+                Ok(()) => break,
+                Err(std::fs::TryLockError::WouldBlock) => {}
+                Err(std::fs::TryLockError::Error(error)) => {
+                    return Err(format!(
+                        "{} could not be locked: {error}",
+                        purlis_lock_of(state).display()
+                    ));
+                }
+            }
+            if std::time::Instant::now() >= until {
+                return Err(held_for());
+            }
+            std::thread::sleep(STATE_LOCK_POLL);
+        }
+        let path = state_lock_of(state);
         loop {
             match std::fs::create_dir(&path) {
-                Ok(()) => return Ok(StateLock(path)),
+                Ok(()) => {
+                    return Ok(StateLock {
+                        made: identity(&path),
+                        path,
+                        _ours: ours,
+                    });
+                }
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
                 Err(error) => {
-                    return Err(format!(
-                        "its lock {} could not be made: {error}",
-                        path.display()
-                    ));
+                    return Err(format!("{} could not be made: {error}", path.display()));
                 }
             }
             let stale = std::fs::symlink_metadata(&path)
@@ -620,20 +710,26 @@ impl StateLock {
                 .ok()
                 .and_then(|touched| touched.elapsed().ok())
                 .is_some_and(|since| since > STATE_LOCK_STALE);
+            let mut not_taken_out = None;
             if stale {
-                // As proper-lockfile does: the stale folder goes, and the lock is made again. Two
-                // that find it stale at once can both take it out, the second a lock the first
-                // has just made; proper-lockfile leaves the same window, and one past the stale
-                // mark is already a holder that stopped.
-                let _ = std::fs::remove_dir(&path);
-                continue;
+                // As proper-lockfile does: the stale folder goes, and the lock is made again. No
+                // other purlis taker is here (its own lock), but a Claude Code that found it stale
+                // at once can take out a lock purlis has just made; proper-lockfile leaves the
+                // same window, and one past the stale mark is already a holder that stopped.
+                match std::fs::remove_dir(&path) {
+                    Ok(()) => continue,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(error) => not_taken_out = Some(error),
+                }
             }
             if std::time::Instant::now() >= until {
-                return Err(format!(
-                    "{} stayed locked for {} s",
-                    state.display(),
-                    wait.as_secs_f32()
-                ));
+                return Err(match not_taken_out {
+                    Some(error) => format!(
+                        "{} was left long ago and could not be taken out: {error}",
+                        path.display()
+                    ),
+                    None => held_for(),
+                });
             }
             std::thread::sleep(STATE_LOCK_POLL);
         }
@@ -642,7 +738,9 @@ impl StateLock {
 
 impl Drop for StateLock {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir(&self.0);
+        if self.made.is_some() && identity(&self.path) == self.made {
+            let _ = std::fs::remove_dir(&self.path);
+        }
     }
 }
 
