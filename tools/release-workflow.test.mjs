@@ -765,9 +765,12 @@ test("a persistent runner's build starts clean, keeps nothing of the last one, a
   for (const s of [wipe, homes]) assert.match(s, /if: runner\.environment == 'self-hosted'/);
   assert.match(keychain, /if: steps\.ci\.outputs\.green == 'true' && always\(\) && runner\.environment == 'self-hosted' && runner\.os == 'macOS'/);
   assert.match(keychain, /security delete-keychain/);
-  assert.match(homes, /CARGO_HOME=/);
-  assert.match(homes, /RUSTUP_HOME=/);
-  assert.match(homes, /TMPDIR=/);
+  // The homes are `.github/actions/job-home`'s, written once for the three jobs that use them (#8012).
+  assert.match(homes, /uses: \.\/\.github\/actions\/job-home$/m);
+  const action = readFileSync(new URL("../.github/actions/job-home/action.yml", import.meta.url), "utf8");
+  assert.match(action, /CARGO_HOME=/);
+  assert.match(action, /RUSTUP_HOME=/);
+  assert.match(action, /TMPDIR=/);
   // The workspace is emptied before the checkout, the homes are set before the toolchain installs,
   // and the keychain goes last.
   const order = (s) => build.join("\n").indexOf(s);
