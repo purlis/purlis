@@ -86,6 +86,9 @@ pub(crate) fn reason_for(refusal: Refusal) -> &'static str {
         Refusal::NoCredential => {
             "purlis: no sign-in for this repo; sign in under Settings › You › Accounts"
         }
+        Refusal::CredentialRenewing => {
+            "purlis: its sign-in to this forge is renewing, so nothing was sent; try again in a minute"
+        }
         Refusal::Pinned => "purlis: an administrator turned this forge off for chats",
         // As `Refusal::advice` says it (#7878).
         Refusal::UnknownChat | Refusal::WrongSentinel | Refusal::Locked => {
