@@ -25,51 +25,129 @@
 
 .rvp-frame > [data-scope="panel"] {
   min-block-size: 0;
+  min-inline-size: 0;
 }
 
+/* The one scroller: nothing in it scrolls sideways (critique bug 6). */
 .rvp-scroll {
   block-size: 100%;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   outline: none;
 }
 
 .rvp-view {
-  display: grid;
-  align-content: start;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-3) var(--space-4);
+  min-block-size: 100%;
   min-inline-size: 0;
+  padding: var(--space-1) var(--space-2) 0;
+  box-sizing: border-box;
 }
 
-/* ── shared ── */
-
-.rvp-mid {
-  display: flex;
+.rvp-list {
   min-inline-size: 0;
+  flex: 1;
+}
+
+/* ── the one workspace total ── */
+
+.rvp-totals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  padding-inline: var(--space-3) 0;
+  font-variant-numeric: tabular-nums;
+}
+.rvp-free[data-tone="needs"] {
+  color: var(--text-primary);
+  font-weight: var(--font-weight-strong);
+}
+.rvp-spacer {
+  flex: 1;
+}
+.rvp-line {
+  margin: 0;
+  padding-inline: var(--space-3);
+}
+
+/* ── a row ── */
+
+/* The label takes the room the row gives it, whatever its words, so its words are measured
+   against that room (`CutWords`). */
+.rvp-label {
+  flex: 1 1 0%;
+  min-inline-size: 0;
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+
+.rvp-name {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow: hidden;
   white-space: nowrap;
 }
-.rvp-mid-head {
+.rvp-label:has(.rvp-beside) .rvp-name {
+  flex: 0 1 auto;
+  max-inline-size: 60%;
+}
+.rvp-cut {
   overflow: hidden;
   text-overflow: ellipsis;
   min-inline-size: 0;
 }
-.rvp-mid-tail {
+.rvp-suffix {
   flex: none;
+}
+.rvp-probe {
+  position: absolute;
+  visibility: hidden;
+  white-space: nowrap;
+  inset-inline-start: 0;
+  pointer-events: none;
+}
+
+/* A2: the needs-you reason on the row's one line, after its name, giving way first. */
+.rvp-beside {
+  flex: 1 1 0%;
+  min-inline-size: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+}
+
+.rvp-reason {
+  color: var(--text-secondary);
+  padding-inline-start: calc(var(--space-7) + var(--space-1));
 }
 
 .rvp-mark {
   display: inline-flex;
   color: var(--text-muted);
 }
-.rvp-mark > svg {
+.rvp-mark > svg,
+.rvp-quiet-icon {
   inline-size: 0.95rem;
   block-size: 0.95rem;
 }
-.rvp-mark[data-tone="failed"] {
-  color: var(--state-failed);
+.rvp-quiet-icon {
+  color: var(--text-muted);
 }
-.rvp-mark[data-tone="waiting"] {
-  color: var(--state-waiting);
+/* The one needs-you colour: the badge's. */
+.rvp-mark[data-tone="needs"] {
+  color: var(--needs-you-base);
 }
 .rvp-mark[data-tone="success"] {
   color: var(--state-success);
@@ -77,10 +155,10 @@
 .rvp-mark[data-tone="accent"] {
   color: var(--accent-base);
 }
-
 .rvp-tip {
   display: grid;
   gap: var(--space-1);
+  max-inline-size: 28rem;
 }
 .rvp-tip code {
   font-family: var(--font-mono);
@@ -91,208 +169,193 @@
 .rvp-trail {
   display: inline-flex;
   gap: var(--space-4);
-  align-items: baseline;
+  align-items: center;
   white-space: nowrap;
 }
-.rvp-owner {
-  max-inline-size: 9rem;
+.rvp-holder {
+  max-inline-size: 14rem;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.rvp-holder[data-tone="needs"] {
+  color: var(--text-primary);
+}
 .rvp-num,
-.rvp-age {
+.rvp-age,
+.rvp-behind {
   font-variant-numeric: tabular-nums;
   text-align: end;
 }
 .rvp-num {
   min-inline-size: 3.6rem;
 }
+/* A size worth finding is in the body's colour (critique item 16). */
+.rvp-num[data-big] {
+  color: var(--text-primary);
+}
 .rvp-age {
-  min-inline-size: 1.8rem;
+  min-inline-size: 5.5rem;
 }
 
+/* **The row's ⋯** stands on every row and is seen on the one under the pointer or the
+   keyboard; it keeps its room, so nothing moves as it shows. */
+.rvp-more,
+.rvp-more-room {
+  display: inline-flex;
+  inline-size: var(--size-chrome);
+  justify-content: center;
+}
+.rvp-more {
+  opacity: 0;
+}
+[role="row"]:is([data-hovered], [data-focused], [data-focus-visible], :focus-within) .rvp-more,
+[role="row"][data-selected] .rvp-more,
+.rvp-more:has([aria-expanded="true"]) {
+  opacity: 1;
+}
+
+/* ── a repo's own row, and the headers: they stay in sight as the list scrolls ── */
+
+.rvp-list [data-repo] {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background: var(--surface-base);
+  margin-block-start: var(--space-3);
+}
+.rvp-list [data-part="header"][data-fold] {
+  position: sticky;
+  inset-block-start: var(--size-chrome);
+  z-index: 1;
+  background: var(--surface-base);
+}
+.rvp-list [data-fold="needs:fold"],
+.rvp-list [data-fold="removed:fold"] {
+  inset-block-start: 0;
+  z-index: 3;
+}
+/* Every group of a repo is drawn under its repo's row. */
+.rvp-list
+  [data-part="section"]:not([aria-label="Needs you"], [aria-label="Removed today"])
+  [data-part="header"][data-fold] {
+  padding-inline-start: var(--space-6);
+}
+.rvp-repo-words {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-4);
+  min-inline-size: 0;
+}
 .rvp-facts {
   display: inline-flex;
-  gap: var(--space-4);
-  align-items: center;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
+  flex-wrap: wrap;
+  gap: 0 var(--space-3);
 }
 .rvp-branch {
   font-family: var(--font-mono);
 }
-
-.rvp-repo-icon {
-  inline-size: 1rem;
-  block-size: 1rem;
-  color: var(--text-muted);
-  flex: none;
+.rvp-ci {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
 }
-
-.rvp-disk {
-  margin-inline-start: auto;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
+.rvp-ci > svg {
+  inline-size: 0.85rem;
+  block-size: 0.85rem;
 }
 
 .rvp-none {
   margin: var(--space-2) var(--space-3);
 }
 
-.rvp-spacer {
-  flex: 1;
+/* ── the selection bar: at the frame's foot while folders are chosen ── */
+
+.rvp-selbar {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  margin-inline: calc(var(--space-2) * -1);
+  background: var(--surface-overlay);
+  border-block-start: var(--separator-width) solid var(--border-subtle);
+}
+.rvp-selcount {
+  margin-inline-end: auto;
+  font-variant-numeric: tabular-nums;
 }
 
-.rvp-removed {
+/* ── the confirm list ── */
+
+.rvp-repo-tag {
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+}
+
+.rvp-confirm {
+  display: grid;
+  gap: var(--space-2);
+}
+.rvp-confirm h3 {
+  margin: var(--space-2) 0 0;
+}
+.rvp-confirm-list {
   margin: 0;
-  padding: 0 var(--space-3) var(--space-2) calc(var(--space-7) + var(--space-2));
+  padding: 0;
   list-style: none;
   display: grid;
   gap: var(--space-1);
+  max-block-size: 14rem;
+  overflow-y: auto;
 }
-.rvp-removed li {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
-  gap: var(--space-4);
-  align-items: baseline;
-}
-
-/* ── A ── */
-
-.rvp-repo {
-  display: grid;
-  gap: var(--space-1);
-  min-inline-size: 0;
-}
-.rvp-repo + .rvp-repo {
-  margin-block-start: var(--space-4);
-  padding-block-start: var(--space-3);
-  border-block-start: var(--separator-width) solid var(--border-subtle);
-}
-.rvp-repo-head {
+.rvp-confirm-list li {
   display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  padding: var(--space-2) var(--space-3);
-  min-inline-size: 0;
-  flex-wrap: wrap;
-  row-gap: var(--space-1);
-}
-.rvp-group-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-.rvp-group-head[data-tone="waiting"] .rvp-count {
-  color: var(--state-waiting);
-}
-.rvp-count {
-  margin-inline-start: var(--space-3);
-  color: var(--text-muted);
-  font-weight: var(--font-weight-regular);
-  font-variant-numeric: tabular-nums;
-}
-.rvp-group-head > :last-child:not(:first-child) {
-  margin-inline-start: auto;
-}
-
-/* ── B ── */
-
-.rvp-b-heads {
-  display: grid;
-  gap: var(--space-2);
-}
-.rvp-b-head {
-  display: grid;
-  grid-template-columns: auto auto 1fr minmax(8rem, 15rem);
-  align-items: center;
-  gap: var(--space-4);
-  padding-inline: var(--space-3);
-}
-.rvp-b-name {
-  white-space: nowrap;
-}
-.rvp-b-meter {
-  min-inline-size: 0;
-}
-.rvp-b-disk {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
   justify-content: space-between;
-  padding-inline: var(--space-3);
-}
-.rvp-free[data-tone="waiting"] {
-  color: var(--state-waiting);
-  font-weight: var(--font-weight-strong);
-}
-.rvp-b-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  align-items: center;
-  padding-inline: var(--space-2);
-}
-.rvp-b-cellname {
-  display: flex;
-  gap: var(--space-3);
-  align-items: center;
-  min-inline-size: 0;
-}
-
-/* ── C ── */
-
-.rvp-c-repos {
-  display: grid;
-  gap: var(--space-1);
-}
-.rvp-c-repo {
-  display: flex;
-  align-items: center;
   gap: var(--space-4);
-  padding-inline: var(--space-3);
-  min-inline-size: 0;
-  flex-wrap: wrap;
-}
-.rvp-c-tiles {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
-  gap: var(--space-3);
-  padding-inline: var(--space-2);
-}
-.rvp-c-tile {
-  block-size: auto;
-  min-block-size: 2.75rem;
-  justify-content: start;
-}
-.rvp-c-big {
-  font-size: var(--font-size-lg);
-  font-weight: var(--font-weight-strong);
-  font-variant-numeric: tabular-nums;
-  margin-inline-end: var(--space-3);
-}
-.rvp-c-small {
-  color: var(--text-secondary);
-  font-weight: var(--font-weight-regular);
-}
-.rvp-c-tile[data-tone="waiting"] .rvp-c-big {
-  color: var(--state-waiting);
-}
-.rvp-c-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding-inline: var(--space-3);
-  min-block-size: var(--size-control);
 }
 
-/* ── the Repos icon, amber under disk pressure (a family tone to add if this wins) ── */
+/* ── narrow (the sidebar, 300 px): the name takes the row; size stays; holder and age go ── */
+
+@container (max-width: 480px) {
+  .rvp-holder,
+  .rvp-age,
+  .rvp-behind,
+  .rvp-wide,
+  .rvp-beside {
+    display: none;
+  }
+  .rvp-trail {
+    gap: var(--space-2);
+  }
+  .rvp-num {
+    min-inline-size: 3rem;
+  }
+  .rvp-list
+    [data-part="section"]:not([aria-label="Needs you"], [aria-label="Removed today"])
+    [data-part="header"][data-fold] {
+    padding-inline-start: var(--space-4);
+  }
+}
+
+/* ── the Repos icon: under disk pressure, a mark of its own shape (never colour alone) ── */
 
 .rvp-repos-icon {
+  position: relative;
   display: inline-flex;
 }
-.rvp-repos-icon[data-pressure] {
+.rvp-pressure-mark {
+  position: absolute;
+  inset-block-end: -0.3rem;
+  inset-inline-start: -0.35rem;
+  inline-size: 0.7rem;
+  block-size: 0.7rem;
   color: var(--state-waiting);
+  background: var(--surface-deep);
+  border-radius: var(--radius-full);
 }
 
 /* ── the log and the floating switcher: not part of the design ── */

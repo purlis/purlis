@@ -3,25 +3,33 @@
 **Question:** what does the one Repos view, which replaces Repos and Changes, look like and
 read like at a glance, with 150+ branch folders across two repos?
 
-**Open it:** `cd app && npm ci && npm run storybook`, then
-http://localhost:6006/?path=/story/prototypes-repos-view-7997--a-grouped-list.
-← and → (or the floating bar) switch variants A, B and C in every story. The bar's
-Panel / Tall / Sidebar buttons switch the frame size: the Panel's left half at its default 30%
-height, raised to 55%, or moved to the left sidebar. Actions are stubs: what each would do is
-written under the frame.
+**Round 2:** variant A (the grouped list) won. From C it takes the reason line under needs-you
+rows, one workspace total and Removed today as a quiet link; from B, only sort by size. B and C
+are gone. It is built on the Fable critique's 21 changes
+(`work/repos-view/reviews/proto-1/7997-critique.md`) and the rulings on its three open questions:
 
-- **A, grouped list:** a header per repo, then foldable groups (Needs you, Working, Finished,
-  Dormant, Removed today). Each smart action sits on its group's header. Rows are title first.
-- **B, ledger:** a strip per repo with a disk bar, a workspace disk line with Removed today as
-  a popover, state chips, and one sortable table.
-- **C, triage:** tiles (need you · finished GB · dormant GB · total) that filter one list of
-  two-line rows, needs you first. Removed today is a toggle in the list's bar.
+1. Needs you is listed once, at the top, for the whole workspace, each row with its repo; each
+   repo's own groups follow.
+2. A failed clone counts on the badge and sits in Needs you. A repo that is merely not cloned here
+   does not.
+3. Unwired is needs-you only where the plane carries a layer the folder lacks; otherwise it is not
+   shown at all.
 
-**Proposed needs-you states** (only these count on the Repos icon's badge): a conflict with
-main, a failed check, a merge waiting for your press, behind main with uncommitted work and no
-chat, and unwired (only when the plane carries a layer the folder lacks). Under disk pressure
-the icon turns amber.
+**Open it:** `cd app && npm run storybook`, then
+http://localhost:6006/?path=/story/prototypes-repos-view-7997--the-view.
+The floating bar (or ← and → outside the list) switches the one sub-choice still open: the
+needs-you reason **under** the name (A1) or **beside** it (A2). Its Panel, Tall and Sidebar
+buttons switch the frame. What would reach git or a chat is written under the frame; the rest
+happens in memory: choosing (click, ⌘/⇧-click, arrows, Space, ⌘A) and the selection bar, the
+confirm list before Clear and Put away, Restore, the first sweep's question, Try again, Merge.
 
-Data: `ReposView.prototype.fixture.ts` holds the real folder names under `.worktrees/purlis`
-with their real ages, plus 38 real branch names standing in as the second repo's. Titles,
-states and sizes are made up and scaled to the map's numbers.
+**The view:** the workspace total (GB, what can go, free disk, "N removed today"); Needs you;
+then per repo its own row (only what is worth saying, sticky) and its groups: Chats working,
+Waiting on a pull request, Idle (with days until dormant), Finished (each row says why it is
+still here) and Dormant. A working group starts folded past 8 rows; folds are remembered per
+workspace. One grid: the arrows cross groups, → and ← fold them, → reaches a group's action.
+
+Data: `ReposView.prototype.fixture.ts` holds the real folder and branch names under
+`.worktrees/purlis`, plus real branch names standing in as the second repo's. Titles are real
+purlis commit subjects matched to the branch's words; states, holders, ages and sizes are made up
+and scaled to the map's numbers. The stories derive the sweep's Removed log from the fixture.
