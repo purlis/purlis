@@ -4,6 +4,7 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import process from "node:process";
 import { browser } from "@wdio/globals";
 import { built, declareAProfile } from "../harness.js";
 import {
@@ -14,11 +15,19 @@ import {
   frameTime,
   heldTo,
   lateAnswers,
+  longestFrames,
+  readTimes,
   switchPlan,
+  type Watched,
 } from "../feltRows.js";
 import { nextLoad } from "../load.js";
-import { LOGS } from "../processes.js";
-import { aProjectOfItsOwn, closeTheProjectsOfItsOwn, openFromTheStrip } from "../switching.js";
+import { LOGS, running } from "../processes.js";
+import {
+  aProjectOfItsOwn,
+  closeTheProjectsOfItsOwn,
+  inFront as projectInFront,
+  openFromTheStrip,
+} from "../switching.js";
 import {
   closeEverything,
   corpus,
@@ -48,6 +57,16 @@ const SAMPLES = P95_SAMPLES;
 const KEYS_AFTER_A_SWITCH = 3;
 /** Personas in the project the dialog is opened in: the symptom grew with them (L14). */
 const PERSONAS = 200;
+/** The plane-changed bursts (L16): how many, and the todos each lands or takes away at once. */
+const PLANE_BURSTS = 20;
+const TODOS_A_BURST = 10;
+/** Settings changes (L16): each one rewrites the project's `charter.toml`. */
+const SETTINGS_CHANGES = 10;
+/**
+ * Between two of the plane's writes: past the watcher's 250 ms quiet and its 1 s longest burst
+ * (`planewatch.rs`), so each write reaches the window as a `plane-changed` of its own.
+ */
+const BETWEEN_WRITES_MS = 1500;
 
 /**
  * **The five rows for what the operator feels** (#4744; L11 to L15 of the spec's budgets of
@@ -63,10 +82,21 @@ const PERSONAS = 200;
  *   the window's own slow log (`slow.jsonl`, #4725). The bench's own setup (fifty chats started,
  *   a project opened) is left out, and a window that never wrote its log does not meet it.
  *
+ * And **the day's other moments** (FS-G3, #7896), as evidence beside them:
+ *
+ * - **L16**, the longest frame of each phase against the person's 100 ms: L11's, L12's, and the
+ *   three of its own, with the chats still streaming: the chats started for L12 (chat starts),
+ *   todos landing in a workspace and taken away again (plane-changed bursts), and the project's
+ *   `charter.toml` rewritten (a settings change);
+ * - **L17**, each command's p50 and p99 from the core's own histogram (FS-M1a), as its summary
+ *   row in `slow.jsonl`. The core writes the row as the app quits, so the bench quits the app
+ *   last, by the window's Quit, and reads it then.
+ *
  * Each row is recorded with `met` and the spec fails after recording them when one is missed,
  * as `projects.bench.ts` does: `tools/bench.mjs` prints each `met` or `MISSED`
  * (`tools/window-verdicts.mjs`) and keeps its exit status (ADR 0086: a release absolute miss is
- * a bug filed before the release notes).
+ * a bug filed before the release notes). L16 and L17 are evidence only (ADR 0086, amended
+ * 2026-11-27): each is reported within or missed, with a warning for a miss, and never fails it.
  */
 describe("what the operator feels, with fifty chats busy", () => {
   const results: Record<string, unknown> = {};
@@ -76,8 +106,12 @@ describe("what the operator feels, with fifty chats busy", () => {
 
   it("holds frames, switches, echo, the new-chat dialog and every answer to their rows", async () => {
     await browser.setWindowSize(1600, 1000);
+    const began = Date.now();
     const logWritten = await theSlowLogIsWritten();
     const phases: Phase[] = [];
+    const watched: Watched[] = [];
+    const home = await projectInFront();
+    if (home === null) throw new Error("no project is in front to write the plane's changes into");
 
     // L11: twenty agents streaming behind an idle chat.
     nextLoad(["--corpus", corpus, "--loops", "1000000", "--interval-ms", "4"]);
@@ -90,8 +124,10 @@ describe("what the operator feels, with fifty chats busy", () => {
     let from = Date.now();
     await watchFrames();
     await sleep(10_000);
-    results["L11 frames, 20 streaming behind"] = frameTime((await frames()).gapsMs);
+    const l11 = (await frames()).gapsMs;
+    results["L11 frames, 20 streaming behind"] = frameTime(l11);
     phases.push({ name: "L11", from, to: Date.now() });
+    watched.push({ phase: "L11", gapsMs: l11 });
 
     // L12 and L13: switching to a chat that has just taken a burst while hidden and is not kept,
     // and typing in it at once, the rest streaming.
@@ -115,12 +151,15 @@ describe("what the operator feels, with fifty chats busy", () => {
       targets.push({ tab: (await openTab()).tab, done });
     }
     nextLoad(["--corpus", corpus, "--loops", "1000000", "--interval-ms", "4"]);
+    await watchFrames();
     while (streaming.length < BUSY - TARGETS - 1) streaming.push((await openTab()).tab);
+    watched.push({ phase: "chat starts", gapsMs: (await frames()).gapsMs });
     const plan = switchPlan(SAMPLES, TARGETS, streaming.length);
     const asked = new Set<number>();
     const switches: number[] = [];
     const echoes: number[] = [];
     from = Date.now();
+    await watchFrames();
     for (const step of plan) {
       const target = targets[step.target];
       // Its burst, asked for while it is in front: the first line typed starts it, `burst` again.
@@ -148,9 +187,18 @@ describe("what the operator feels, with fifty chats busy", () => {
       echoes.push(...keys.samples_ms);
     }
     phases.push({ name: "L12 and L13", from, to: Date.now() });
+    watched.push({ phase: "L12 and L13", gapsMs: (await frames()).gapsMs });
     const bursts = { burstLoops: plan.map((step) => step.loops), streaming: streaming.length };
     results["L12 switch at 50 busy"] = { ...heldTo(ROWS.switchAtFiftyBusy, switches), ...bursts };
     results["L13 echo after a switch"] = { ...heldTo(ROWS.echoAfterASwitch, echoes), ...bursts };
+
+    // L16's own phases, the chats still streaming: the plane changing under the window.
+    await watchFrames();
+    await planeChangedBursts(home);
+    watched.push({ phase: "plane-changed bursts", gapsMs: (await frames()).gapsMs });
+    await watchFrames();
+    await settingsChanges(home);
+    watched.push({ phase: "a settings change", gapsMs: (await frames()).gapsMs });
 
     // L14: the new-chat dialog, in a project of many personas, the rest still streaming.
     const many = aProjectOfItsOwn(100, (plane) => {
@@ -175,8 +223,20 @@ describe("what the operator feels, with fifty chats busy", () => {
     };
 
     await closeEverything();
+    results["L16 longest frame per phase"] = longestFrames(watched);
+
+    // L17: the core's answers, from the summary it writes as the app quits.
+    await quitTheApp();
+    results["L17 window reads"] = readTimes(
+      existsSync(SLOW_LOG) ? readFileSync(SLOW_LOG, "utf8") : undefined,
+      began,
+    );
+
     const missed = Object.entries(results)
-      .filter(([, row]) => !(row as { met: boolean }).met)
+      .filter(([, row]) => {
+        const held = row as { met: boolean; evidence?: true };
+        return held.evidence !== true && !held.met;
+      })
       .map(([name]) => name);
     if (missed.length > 0) throw new Error(`missed: ${missed.join(", ")}`);
   });
@@ -250,4 +310,68 @@ async function closeTheDialog(): Promise<void> {
     async () => browser.execute(() => document.querySelector('[role="dialog"]') === null),
     { timeout: 10_000, timeoutMsg: "the new-chat dialog never shut on Escape" },
   );
+}
+
+/**
+ * **Plane-changed bursts** (L16): {@link TODOS_A_BURST} todos land in a workspace of `plane` at
+ * once, as a `git pull` lands them, and the next burst takes them away again, each burst its
+ * own `plane-changed` ({@link BETWEEN_WRITES_MS}). The window reads its sidebar and panels again
+ * on each, as it does when agents write the plane.
+ */
+async function planeChangedBursts(plane: string): Promise<void> {
+  const todos = join(plane, "workspaces", "alpha", "todos");
+  mkdirSync(todos, { recursive: true });
+  const named = Array.from({ length: TODOS_A_BURST }, (_, n) =>
+    join(todos, `20261129-000000-felt-burst-${n}.md`),
+  );
+  for (let burst = 0; burst < PLANE_BURSTS; burst++) {
+    for (const [n, todo] of named.entries()) {
+      if (burst % 2 === 0) {
+        writeFileSync(
+          todo,
+          `# Felt burst ${n}\n\n_2026-11-29 00:00 · persistent_\n\nFelt burst ${n}\n`,
+        );
+      } else {
+        rmSync(todo, { force: true });
+      }
+    }
+    await sleep(BETWEEN_WRITES_MS);
+  }
+}
+
+/**
+ * **A settings change** (L16), {@link SETTINGS_CHANGES} times: the project's `charter.toml`
+ * written again, a comment line in turn added and taken away, so each write is the change every
+ * reader of the project's settings reads again for, and nothing the project has on moves. The
+ * file is left as it was found.
+ */
+async function settingsChanges(plane: string): Promise<void> {
+  const settings = join(plane, "charter.toml");
+  const was = readFileSync(settings, "utf8");
+  try {
+    for (let change = 0; change < SETTINGS_CHANGES; change++) {
+      writeFileSync(settings, change % 2 === 0 ? `${was}# felt.bench: a settings change\n` : was);
+      await sleep(BETWEEN_WRITES_MS);
+    }
+  } finally {
+    writeFileSync(settings, was);
+  }
+}
+
+/**
+ * Quits the app by the window's own Quit (`quit`, `app.exit(0)`), and waits until its window's
+ * process is gone: only a quit writes the core's last answer summary (FS-M1a's `at_exit`), and
+ * the driver's end of the session kills the app, which writes none. Asked a moment after the
+ * call returns, so the driver has its answer before the window goes.
+ */
+async function quitTheApp(): Promise<void> {
+  await browser.execute(() => {
+    setTimeout(() => void window.__TAURI__.core.invoke("quit"), 100);
+  });
+  const app = built(process.platform === "win32" ? "purlis-app.exe" : "purlis-app");
+  await browser.waitUntil(async () => running(app).length === 0, {
+    timeout: 60_000,
+    interval: 250,
+    timeoutMsg: "the app never quit",
+  });
 }

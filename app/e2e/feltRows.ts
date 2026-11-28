@@ -10,6 +10,8 @@
  * way). Each limit is the one an existing row already holds the same thing to, named beside it.
  */
 
+import type { SlowMoment } from "../src/bindings.ts";
+
 /** A row held to a time at the p95 of its samples. */
 export type Row = { id: string; budgetMs: number };
 
@@ -173,4 +175,128 @@ export function lateAnswers(
       });
   }
   return { met: answers.length === 0, logWritten: true, answers, stalls };
+}
+
+/**
+ * L16: a frame this long is a freeze by the person's target (#7889, FS-G3 #7896): stricter than
+ * L11's {@link STALL_MS}, which stays the row of record (ADR 0086, amended 2026-11-27).
+ */
+export const FREEZE_MS = 100;
+
+/** The gaps between the frames of one phase, as `watchFrames` and `frames` took them. */
+export type Watched = { phase: string; gapsMs: readonly number[] };
+
+/** A phase's longest frame against {@link FREEZE_MS}. */
+export type LongestFrame = { phase: string; frames: number; longestMs: number; met: boolean };
+
+/**
+ * **L16, the longest frame of each phase** (#7896): evidence only, so a miss is reported and the
+ * run never fails for it. A phase met has drawn frames and none of {@link FREEZE_MS} or longer;
+ * one that drew none measured nothing, and is not met.
+ */
+export function longestFrames(watched: readonly Watched[]): {
+  evidence: true;
+  budgetMs: number;
+  met: boolean;
+  phases: LongestFrame[];
+} {
+  const phases = watched.map(({ phase, gapsMs }) => {
+    const longestMs = gapsMs.reduce((longest, gap) => Math.max(longest, gap), 0);
+    return {
+      phase,
+      frames: gapsMs.length,
+      longestMs,
+      met: gapsMs.length > 0 && longestMs < FREEZE_MS,
+    };
+  });
+  return {
+    evidence: true,
+    budgetMs: FREEZE_MS,
+    met: phases.every((one) => one.met),
+    phases,
+  };
+}
+
+/** L17: what each command's reads are held to (#7889): its p50 and p99 stay under these. */
+export const READ_BUDGET = { p50Ms: 50, p99Ms: 200 } as const;
+
+/** A summary row of the core's answers, as the slow log holds it (FS-M1a, #7893). */
+type AnswerSummary = Extract<SlowMoment, { kind: "answer_summary" }>;
+
+/** One command's answers over a summary, held to {@link READ_BUDGET}. */
+export type CommandReads = {
+  command: string;
+  class: string;
+  n: number;
+  p50Ms: number;
+  p99Ms: number;
+  met: boolean;
+};
+
+/** What one summary row says, from `since` to `at` (ms since the epoch). */
+export type Summary = { since: number; at: number; commands: CommandReads[] };
+
+function anAnswerSummary(line: string): AnswerSummary | undefined {
+  let moment: unknown;
+  try {
+    moment = JSON.parse(line);
+  } catch {
+    // A line cut short by a write in progress, or the empty one after the last newline.
+    return undefined;
+  }
+  if (typeof moment !== "object" || moment === null) return undefined;
+  const { kind, at, since, commands } = moment as Record<string, unknown>;
+  if (kind !== "answer_summary" || typeof at !== "number" || typeof since !== "number")
+    return undefined;
+  if (!Array.isArray(commands)) return undefined;
+  return moment as AnswerSummary;
+}
+
+/**
+ * **L17, window reads** (#7896): each command's p50 and p99 from the core's own histogram, the
+ * summary rows FS-M1a writes to `slow.jsonl` once an hour and as the app quits. Evidence only:
+ * a miss is reported and the run never fails for it.
+ *
+ * The histogram counts every answer from the app's launch or its last hourly row to the quit,
+ * the bench's setup with them; it is never cut at a phase, so a row reads the whole run.
+ *
+ * @param log the slow log's text after the app has quit, or `undefined` where none was written.
+ * @param since when the bench began (ms since the epoch): a row written before it is another
+ *   run's. No row at all is not met: the run measured no read (ADR 0086, amended 2026-11-27).
+ */
+export function readTimes(
+  log: string | undefined,
+  since: number,
+): {
+  evidence: true;
+  budget: typeof READ_BUDGET;
+  summaryWritten: boolean;
+  met: boolean;
+  summaries: Summary[];
+} {
+  const summaries: Summary[] = [];
+  for (const line of log?.split("\n") ?? []) {
+    const row = anAnswerSummary(line);
+    if (row === undefined || row.at === null || row.at < since) continue;
+    summaries.push({
+      since: row.since ?? 0,
+      at: row.at,
+      commands: row.commands.map((spread) => ({
+        command: spread.command,
+        class: spread.class,
+        n: spread.n,
+        p50Ms: spread.p50_ms,
+        p99Ms: spread.p99_ms,
+        met: spread.p50_ms < READ_BUDGET.p50Ms && spread.p99_ms < READ_BUDGET.p99Ms,
+      })),
+    });
+  }
+  const summaryWritten = summaries.length > 0;
+  return {
+    evidence: true,
+    budget: READ_BUDGET,
+    summaryWritten,
+    met: summaryWritten && summaries.every(({ commands }) => commands.every(({ met }) => met)),
+    summaries,
+  };
 }

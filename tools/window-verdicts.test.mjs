@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { windowVerdicts } from "./window-verdicts.mjs";
+import { evidenceMissed, windowVerdicts } from "./window-verdicts.mjs";
 
 test("a row that carries `met` prints met or MISSED with its p95 and budget", () => {
   const lines = windowVerdicts({
@@ -47,4 +47,77 @@ test("rows without a verdict, skipped specs and an empty run print nothing", () 
     [],
   );
   assert.deepEqual(windowVerdicts(undefined), []);
+});
+
+test("an evidence row says within or missed, evidence only, and never MISSED", () => {
+  const lines = windowVerdicts({
+    dom: {
+      felt: {
+        "L16 longest frame per phase": {
+          evidence: true,
+          budgetMs: 100,
+          met: false,
+          phases: [
+            { phase: "L11", frames: 601, longestMs: 48.2, met: true },
+            { phase: "plane-changed bursts", frames: 1800, longestMs: 140, met: false },
+          ],
+        },
+        "L17 window reads": {
+          evidence: true,
+          budget: { p50Ms: 50, p99Ms: 200 },
+          summaryWritten: true,
+          met: true,
+          summaries: [
+            {
+              since: 1000,
+              at: 9000,
+              commands: [
+                { command: "sandbox_state", class: "git", n: 133, p50Ms: 30, p99Ms: 120, met: true },
+              ],
+            },
+          ],
+        },
+      },
+    },
+  });
+  assert.deepEqual(lines, [
+    "dom felt › L16 longest frame per phase: missed, evidence only (under 100 ms)",
+    "  L11: longest frame 48 ms of 601",
+    "  plane-changed bursts: longest frame 140 ms of 1800, missed",
+    "dom felt › L17 window reads: within, evidence only (p50 under 50 ms, p99 under 200 ms)",
+    "  sandbox_state (git): p50 30 ms, p99 120 ms of 133",
+  ]);
+});
+
+test("a read row with no summary says the run measured no read", () => {
+  const lines = windowVerdicts({
+    webgl: {
+      felt: {
+        "L17 window reads": {
+          evidence: true,
+          budget: { p50Ms: 50, p99Ms: 200 },
+          summaryWritten: false,
+          met: false,
+          summaries: [],
+        },
+      },
+    },
+  });
+  assert.deepEqual(lines, [
+    "webgl felt › L17 window reads: missed, evidence only (p50 under 50 ms, p99 under 200 ms)",
+    "  no answer summary was written, so no read was measured",
+  ]);
+});
+
+test("the evidence rows missed are named apart, for the run's warnings", () => {
+  const missed = evidenceMissed({
+    dom: {
+      felt: {
+        "L12 switch at 50 busy": { budgetMs: 100, met: false, p95: 130 },
+        "L16 longest frame per phase": { evidence: true, budgetMs: 100, met: false, phases: [] },
+        "L17 window reads": { evidence: true, met: true, summaries: [] },
+      },
+    },
+  });
+  assert.deepEqual(missed, ["dom felt › L16 longest frame per phase"]);
 });

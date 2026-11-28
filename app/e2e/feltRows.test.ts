@@ -5,13 +5,17 @@ import { describe, expect, it } from "vitest";
 import {
   BURSTS,
   FRAME_P95_MS,
+  FREEZE_MS,
   KEPT,
+  READ_BUDGET,
   burstOf,
   P95_SAMPLES,
   ROWS,
   frameTime,
   heldTo,
   lateAnswers,
+  longestFrames,
+  readTimes,
   switchPlan,
 } from "./feltRows.js";
 
@@ -152,5 +156,104 @@ describe("lateAnswers", () => {
       answers: [],
       stalls: 0,
     });
+  });
+});
+
+describe("longestFrames", () => {
+  const smooth = Array.from({ length: 600 }, () => 16.7);
+
+  it("holds each phase's longest frame under 100 ms, the person's freeze target", () => {
+    expect(FREEZE_MS).toBe(100);
+    const read = longestFrames([
+      { phase: "L11", gapsMs: [...smooth, 99.9] },
+      { phase: "plane-changed bursts", gapsMs: [...smooth, 140, 33] },
+    ]);
+    expect(read.phases).toEqual([
+      { phase: "L11", frames: 601, longestMs: 99.9, met: true },
+      { phase: "plane-changed bursts", frames: 602, longestMs: 140, met: false },
+    ]);
+    expect(read.met).toBe(false);
+  });
+
+  it("counts a frame of exactly 100 ms as a freeze", () => {
+    expect(longestFrames([{ phase: "a settings change", gapsMs: [...smooth, 100] }]).met).toBe(
+      false,
+    );
+  });
+
+  it("is met only when every phase is, and is evidence that never fails the run", () => {
+    const read = longestFrames([
+      { phase: "L11", gapsMs: smooth },
+      { phase: "chat starts", gapsMs: smooth },
+    ]);
+    expect(read).toMatchObject({ evidence: true, budgetMs: 100, met: true });
+  });
+
+  it("is missed by a phase that drew no frame, which measured nothing", () => {
+    expect(longestFrames([{ phase: "chat starts", gapsMs: [] }]).phases).toEqual([
+      { phase: "chat starts", frames: 0, longestMs: 0, met: false },
+    ]);
+  });
+});
+
+describe("readTimes", () => {
+  /** A summary line as the core writes it at the app's quit, built by hand. */
+  function summary(at: number, since: number, commands: unknown[]): string {
+    return JSON.stringify({ kind: "answer_summary", at, since, commands });
+  }
+  const spread = (command: string, p50_ms: number, p99_ms: number, n = 40) => ({
+    command,
+    class: "model",
+    n,
+    p50_ms,
+    p99_ms,
+  });
+
+  it("holds each command's p50 under 50 ms and p99 under 200 ms, from the core's summary", () => {
+    expect(READ_BUDGET).toEqual({ p50Ms: 50, p99Ms: 200 });
+    const log = [
+      '{"kind":"answer","command":"startChat","ms":1250,"at":6000,"hot":3}',
+      summary(9000, 1000, [spread("chats_hibernated", 4, 30), spread("sandbox_state", 49, 199)]),
+      "",
+    ].join("\n");
+    const read = readTimes(log, 5000);
+    expect(read.summaryWritten).toBe(true);
+    expect(read.summaries).toEqual([
+      {
+        since: 1000,
+        at: 9000,
+        commands: [
+          { command: "chats_hibernated", class: "model", n: 40, p50Ms: 4, p99Ms: 30, met: true },
+          { command: "sandbox_state", class: "model", n: 40, p50Ms: 49, p99Ms: 199, met: true },
+        ],
+      },
+    ]);
+    expect(read).toMatchObject({ evidence: true, met: true });
+  });
+
+  it("is missed by a command whose p50 reaches 50 ms or whose p99 reaches 200 ms", () => {
+    const p50 = readTimes(summary(9000, 1000, [spread("worktree_states", 50, 60)]), 5000);
+    expect(p50.met).toBe(false);
+    expect(p50.summaries[0].commands[0].met).toBe(false);
+    const p99 = readTimes(summary(9000, 1000, [spread("asks_waiting", 10, 200)]), 5000);
+    expect(p99.met).toBe(false);
+  });
+
+  it("reads only the summaries this run wrote, an hour's each, and skips a line cut short", () => {
+    const log = [
+      summary(4000, 0, [spread("old_answer", 900, 2000)]),
+      summary(7000, 4000, [spread("sandbox_state", 10, 20)]),
+      '{"kind":"answer_summ',
+      summary(9000, 7000, [spread("sandbox_state", 12, 22)]),
+    ].join("\n");
+    const read = readTimes(log, 5000);
+    expect(read.summaries.map(({ at }) => at)).toEqual([7000, 9000]);
+    expect(read.met).toBe(true);
+  });
+
+  it("is missed where no summary was written, or no log: the run measured no read", () => {
+    const none = readTimes('{"kind":"stall","ms":340,"at":6000,"hot":1}\n', 5000);
+    expect(none).toMatchObject({ summaryWritten: false, met: false, summaries: [] });
+    expect(readTimes(undefined, 5000)).toMatchObject({ summaryWritten: false, met: false });
   });
 });
