@@ -4596,11 +4596,12 @@ fn the_interpreters_and_shells_of_8037_are_offered_no_run_grant() {
 }
 
 /// The editors #8047 names that run a shell command, a form they are handed or a script of their
-/// own language, or start an editor that does: `emacsclient`, whose `--eval` runs Lisp in the
-/// Emacs it reaches, `nvi`, `elvis`, `zile`, `qemacs`, `ne`, `dte`, JOE's other names `jmacs`,
-/// `jstar`, `jpico` and `rjoe`, `kakoune` and `xjed`, the other names of `kak` and `jed`, `jove`,
-/// `mle`, `uemacs`, `xemacs`, Plan 9's `acme` and `sam`, `textadept`, `lite` and `pragtical`,
-/// which run plugins in Lua, and the Neovim front-ends `vimr` and `goneovim`.
+/// own language, or start an editor that does: `emacsclient`, whose `--eval` runs Lisp in the Emacs
+/// it reaches, `nvi`, `elvis`, `zile`, `qemacs`, `ne`, `dte`, JOE's other names `jmacs`, `jstar`,
+/// `jpico` and `rjoe` (JOE's restricted mode, refused on the conservative side), `kakoune` and
+/// `xjed`, the other names of `kak` and `jed`, `jove`, `mle`, `uemacs`, `xemacs`, Plan 9's `acme`
+/// and `sam`, `textadept`, `lite` and `pragtical`, which run plugins in Lua, and the Neovim
+/// front-ends `vimr` and `goneovim`.
 #[test]
 fn the_editors_with_a_shell_or_an_eval_of_8047_are_offered_no_run_grant() {
     for name in [
@@ -4668,11 +4669,11 @@ fn the_editors_with_a_terminal_tasks_or_extensions_of_8047_are_offered_no_run_gr
     }
 }
 
-/// The file managers #8047 names, each of which runs a shell command, a plugin or a command
-/// file it is handed: Midnight Commander's `mc` and its editor `mcedit`, `ranger`, whose
-/// `--confdir` names the folder whose `commands.py` it imports before it looks for a terminal,
-/// `nnn`, `lf`, `yazi` and `vifm`; and yazi's own command line `ya`, whose `emit` hands a
-/// running yazi an action to run, its `shell` among them.
+/// The file managers #8047 names, each of which runs a shell command, a plugin or a command file it
+/// is handed: Midnight Commander's `mc` and its editor `mcedit`, `ranger`, whose `--confdir` names
+/// the folder whose `commands.py` it imports before it looks for a terminal, `nnn`, `lf`, `yazi`
+/// and `vifm`; and yazi's own command line `ya`, whose `emit` and `exec` hand a running yazi an
+/// action to run, its `shell` among them.
 #[test]
 fn the_file_managers_of_8047_are_offered_no_run_grant() {
     for name in ["mc", "mcedit", "ranger", "nnn", "lf", "yazi", "vifm", "ya"] {

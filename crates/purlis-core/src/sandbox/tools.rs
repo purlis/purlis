@@ -3337,14 +3337,15 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     // commands their `-c` names; `zile`, `qemacs`, `jove`, `uemacs` and `xemacs` run one by their
     // own commands (`shell-command`), and `xemacs`'s `-eval` runs Lisp; `ne` pipes a block through
     // one by its `Through`; `dte` runs one by commands of its own and runs the dte commands its
-    // `-c` names; JOE's other names, `jmacs`, `jstar`, `jpico` and `rjoe`, are refused today only
-    // where each is a link to `joe`; `kakoune` and `xjed` are other names of `kak` and `jed`;
-    // `mle`'s `-x` runs a script of its own; Plan 9's `acme` and `sam` run the commands their text
-    // names; `textadept`'s `-e` runs Lua, and `lite` and `pragtical` run plugins in Lua; and the
-    // Neovim front-ends `vimr` and `goneovim` start `nvim`. `acme`, `sam` and `lite` are common
-    // words, and `ne`, `dte`, `mle` and `nvi` short rows; what each costs is in ADR 0112's
-    // amendment for #8047. `lite` reaches `lite-xl` by its first part, which keeps a row of its own
-    // (a unit test pins it).
+    // `-c` names; JOE's other names, `jmacs`, `jstar`, `jpico` and `rjoe`, were refused before this
+    // row only where each is a link to `joe`, and `rjoe`, JOE's restricted mode, is refused on the
+    // conservative side; `kakoune` and `xjed` are other names of `kak` and `jed`; `mle`'s `-x` runs
+    // a script of its own; Plan 9's `acme` and `sam` run the commands their text names;
+    // `textadept`'s `-e` runs Lua, and `lite` and `pragtical` run plugins in Lua; and the Neovim
+    // front-ends `vimr` and `goneovim` start `nvim`. `acme`, `sam` and `lite` are common words, and
+    // `ne`, `dte`, `mle` and `nvi` short rows; what each costs is in ADR 0112's amendment for
+    // #8047. `lite` reaches `lite-xl` by its first part, which keeps a row of its own (a unit test
+    // pins it).
     "emacsclient",
     "nvi",
     "elvis",
@@ -3407,13 +3408,13 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     // `--confdir` names the folder whose `commands.py` and plugins it imports, and it imports them
     // before it looks for a terminal, so it runs Python with no stdin (`load_settings`, in
     // `ranger/core/main.py` of the 1.9.4 on the machine that did this), and its `--cmd` runs a
-    // ranger command, `shell` among them; `nnn` runs plugins and a shell; `lf`'s `-command` runs
-    // an lf command, a shell command among them, and its `-remote` hands one to a running lf;
-    // `yazi` runs Lua plugins and a shell command by its `shell`; and `vifm` runs one by `:!` and
-    // the commands its `-c` names. And yazi's own command line `ya`, beyond #8047's list: its
-    // `emit` and `emit-to` hand a running yazi an action to run, its `shell` among them, and its
-    // `pkg` fetches plugins, by its `--help` on that machine. `mc` is also MinIO's client, and
-    // `lf` and `ya` are short rows; what each costs is in ADR 0112's amendment for #8047.
+    // ranger command, `shell` among them; `nnn` runs plugins and a shell; `lf`'s `-command` runs an
+    // lf command, a shell command among them, and its `-remote` hands one to a running lf; `yazi`
+    // runs Lua plugins and a shell command by its `shell`; and `vifm` runs one by `:!` and the
+    // commands its `-c` names. And yazi's own command line `ya`, beyond #8047's list: its `emit`,
+    // `emit-to` and `exec` hand a running yazi an action to run, its `shell` among them, and its
+    // `pkg` fetches plugins, by its `--help` on that machine. `mc` is also MinIO's client, and `lf`
+    // and `ya` are short rows; what each costs is in ADR 0112's amendment for #8047.
     "mc",
     "mcedit",
     "ranger",
@@ -3441,9 +3442,9 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     "posh",
     "scsh",
     // The interpreters #8047's comment names, refused on this list and not on REFUSED_NAMES, as
-    // #8037's are: each runs the code or the script it is handed. `ipython` and `ipython3`, which
-    // the `ipython` row reaches as its version and keeps a row of its own (a unit test pins it);
-    // `jupyter`, which runs a kernel's code and the `jupyter-<command>` it finds on the search
+    // #8037's are: each runs the code or the script it is handed. `ipython`, and `ipython3`, which
+    // the `ipython` row reaches as its version and which keeps a row of its own (a unit test pins
+    // it); `jupyter`, which runs a kernel's code and the `jupyter-<command>` it finds on the search
     // path, and whose row reaches every `jupyter-<command>` by its first part; `bpython`,
     // `ptpython` and `ptipython`; Ruby's `pry`; `octave`, whose `--eval` runs code; `sage`, whose
     // `-c` does; `maxima`; SWI-Prolog's `swipl`; `gforth`; `pike`; `regina`, a Rexx interpreter;

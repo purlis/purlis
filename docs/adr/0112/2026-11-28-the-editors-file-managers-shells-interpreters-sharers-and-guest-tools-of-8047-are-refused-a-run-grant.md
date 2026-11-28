@@ -4,7 +4,8 @@ Decided under the operator's standing order to take the recommended path (#8047)
 as delegated decisions (delegated: recommended path). It follows *the editors, terminal sharers and
 recorders, guest's converter and interpreters of #8037 are refused a Run grant* (2026-11-28,
 #8049), whose closing filed these families as #8047, and whose review added the names in #8047's
-comment. Each comparison below names a row that was on `main` before either, or one of #8049's.
+comment. Each comparison below names a row that was on `main` before either, or one of #8037's
+(#8049).
 
 ## What was read in source, and what was not
 
@@ -30,18 +31,17 @@ The machine that did this has 1,750 program names on its search path (`/usr/bin`
 Midnight Commander is not on this machine: there is no `mc` or `mcedit` on the search path or in
 Homebrew's Cellar. None of `ipython`, `jupyter`, `bpython` or `ptpython` is installed as a Python
 package either (checked in Homebrew's `site-packages` for Python 3.12, 3.13 and 3.14, a Python 3.9
-user site, and the Command Line Tools' 3.9). And macOS ships
-none of #8047's names. Every other upstream source was out of reach: from the sandbox that did
-this, `gh` reaches only `purlis/purlis`, and a plain fetch of any other host is refused. So every
-other name is refused whole, on `NOT_FOR_A_RUN_GRANT`, because of what the tool is for as its manual
-describes it, not because of a line of its source. That is the conservative side (delegated:
-recommended path). A refusal only takes away an Allow on a run's notice, and a persona can still
-declare any of these tools in a reviewed line. Reading each in source, to cite its lines or give an
-Allow back, is #7825.
+user site, and the Command Line Tools' 3.9). And macOS ships none of #8047's names. Every other
+upstream source was out of reach: from the sandbox that did this, `gh` reaches only `purlis/purlis`,
+and a plain fetch of any other host is refused. So every other name is refused whole, on
+`NOT_FOR_A_RUN_GRANT`, because of what the tool is for as its manual describes it, not because of a
+line of its source. That is the conservative side (delegated: recommended path). A refusal only
+takes away an Allow on a run's notice, and a persona can still declare any of these tools in a
+reviewed line. Reading each in source, to cite its lines or give an Allow back, is #7825.
 
 Before any row went in, a probe of `not_for_a_run_grant` checked every name #8047 and its comment
-list, 82 in all. The probe was a unit test over `name_forms`, `NOT_FOR_A_RUN_GRANT`,
-`REFUSED_NAMES` and `REFUSED_PREFIXES`, run with #8049's rows applied. Every one of the 82 was still
+list, 82 in all. The probe was a unit test over `name_forms`, `NOT_FOR_A_RUN_GRANT`, `REFUSED_NAMES`
+and `REFUSED_PREFIXES`, run with #8037's rows (#8049) applied. Every one of the 82 was still
 offered. None was refused already by another row's form.
 
 ## A refusal of the whole tool, not a row of `command_flags`
@@ -85,7 +85,7 @@ another program that shares the name.
   only match a name, so it cannot tell the two programs apart. A persona that wants MinIO's client
   declares it as a tool, in a reviewed line. Giving it back by where it is found is #7825's to
   decide. The row's forms reach `mc-<word>`, `<word>-mc` and `gmc`, GNOME's old Midnight
-  Commander.
+  Commander, and telepathy's `mc-tool` with them.
 - **`sam`** (delegated: recommended path: refused whole). Plan 9's `sam` runs the commands its text
   names. AWS's Serverless Application Model command line is also called `sam`, and it is handed
   keys often. It runs code too: `sam build` runs the project's build, and `sam local invoke` runs a
@@ -96,26 +96,31 @@ another program that shares the name.
   `--post-hook` and `--renew-hook` name, so refusing it costs nothing a refusal should not.
 - **`nova`** (delegated: recommended path: refused whole). Panic's Nova has tasks, a terminal and
   extensions. OpenStack's deprecated `nova` command line, superseded by `openstack`, shares the
-  name and loses its Allow. Neither is on the machine.
+  name and loses its Allow, as do its `nova-manage`, `nova-status` and `nova-compute` by the
+  row's first part. Neither is on the machine.
 - **`fleet`** (delegated: recommended path: refused whole). JetBrains' Fleet has a terminal and run
-  configurations. Rancher's Fleet command line shares the name and loses its Allow. Neither is on
-  the machine.
+  configurations. Rancher's Fleet command line shares the name and loses its Allow, and so does
+  Elastic's `fleet-server`, often handed Elasticsearch's credentials, by the row's first part.
+  Neither is on the machine.
 - **`mate`** (delegated: recommended path: refused whole). TextMate's `mate` opens a project whose
   bundles run shell commands. By its first part, the row also reaches every `mate-<word>` of the
   MATE desktop, among them `mate-terminal`, a row of #7988's that keeps its own (a unit test pins
   it). None is on the machine.
 - **`idea`**, **`cursor`**, **`void`** and **`atom`** (delegated: recommended path: refused whole).
   These are common words. No other program of these names was found, and none is on the machine.
+  By its first part the `void` row also reaches Void Linux's `void-installer`, which loses its
+  Allow.
   JetBrains' `idea`, the VS Code forks Cursor and Void, and Atom each have a terminal, tasks or
   packages that run code. The `cursor` row also reaches `cursor-agent`, Cursor's agent command
   line, which runs shell commands, so that reach costs nothing.
 - **`apm`** and **`ppm`** (delegated: recommended path: refused whole). Atom's and Pulsar's package
   managers run a package's install scripts. `apm` is also Linux's old power-management tool, and
-  `ppm` ActiveState's Perl package manager. Both lose their Allow. netpbm's `ppmto<format>` tools
-  are not reached, because the forms split a name only at a `-`.
+  `ppm` ActiveState's Perl package manager. Both lose their Allow, and so does Elastic's
+  `apm-server`, often handed Elasticsearch's credentials, by the `apm` row's first part. netpbm's
+  `ppmto<format>` tools are not reached, because the forms split a name only at a `-`.
 - **`lite`** (delegated: recommended path: refused whole). rxi's editor runs plugins in Lua. By its
-  first part the row reaches `lite-xl`, a row of #8049's that keeps its own (a unit test pins it),
-  and every other `lite-<word>`.
+  first part the row reaches `lite-xl`, a row of #8037's (#8049) that keeps its own (a unit test
+  pins it), every other `lite-<word>`, and every `<word>-lite`.
 - **`ne`**, **`lf`**, **`ya`**, **`ngs`**, **`dte`**, **`mle`**, **`nvi`** and **`hyc`**
   (delegated: recommended path: refused whole). These are short rows. Only `ya` is on the machine,
   and it is yazi's own. Each row reaches its `<name>-<word>`, `<word>-<name>`, `g<name>`,
@@ -163,7 +168,7 @@ decision.
     refused on the conservative side.
   - `kakoune` and `xjed`, other names of `kak` and `jed`.
   - `mle`, whose `-x` runs a script of its own.
-  - Plan 9's `acme` and `sam`.
+  - Plan 9's `acme` and `sam`, which run the commands their text names.
   - `textadept`, whose `-e` runs Lua, and `lite` and `pragtical`, which run plugins in Lua.
   - The Neovim front-ends `vimr` and `goneovim`, which start `nvim`.
 - **Editors with an integrated terminal, tasks or extensions**, as `code` and `subl` are: `kate`,
@@ -176,7 +181,7 @@ decision.
   (whose `-command` runs an lf command and whose `-remote` hands one to a running lf), `yazi` and
   `vifm`. Beyond #8047's list, also yazi's `ya` and ranger's `rifle`, read above.
 - **Shells**: Oils' current names `ysh` and `oils-for-unix` (its `osh` is refused already, and
-  #8049 refuses `oil`), `hilbish`, `ngs`, OpenBSD's ksh as `loksh`, Debian's `posh`, and the
+  #8037 refuses `oil`, #8049), `hilbish`, `ngs`, OpenBSD's ksh as `loksh`, Debian's `posh`, and the
   Scheme shell `scsh`.
 - **Interpreters**: `ipython` and `ipython3`, `jupyter`, `bpython`, `ptpython`, `ptipython`, Ruby's
   `pry`, `octave` and `sage`, `maxima`, SWI-Prolog's `swipl`, `gforth`, `pike`, the Rexx interpreter
@@ -194,19 +199,18 @@ decision.
 ## Left offered
 
 No program #8047 or its comment names is left offered. Programs of the same kinds that #8047 does
-not name stay offered until they are checked. They are filed in a new M61 issue, named in this
-amendment's pull request.
+not name stay offered until they are checked. They are filed as #8055.
 
 ## A chance reach, by a row of its own
 
-As the amendments before this one ruled, a row that another row reaches by a form keeps a row of
-its own and a unit test, so a give-back of the forms (#7825) does not take it with them. A probe of
-`name_forms` over every row, with #8049's applied, found three such reaches. Each is pinned in
-`sandbox::tools::tests`:
+As the amendments before this one ruled, a row that another row reaches by a form keeps a row of its
+own and a unit test, so a give-back of the forms (#7825) does not take it with them. A probe of
+`name_forms` over every row, with #8037's (#8049) applied, found three such reaches. Each is pinned
+in `sandbox::tools::tests`:
 
 - `ipython3`, a new row, is reached by the new `ipython` row as its version.
 - `mate-terminal`, #7988's, is reached by the new `mate` row by its first part, only by chance.
-- `lite-xl`, #8049's, is reached by the new `lite` row by its first part.
+- `lite-xl`, #8037's (#8049), is reached by the new `lite` row by its first part.
 
 No other new row reaches a row that was there before, no row that was there before reaches a new
 one, and no other new row reaches another new one.
@@ -220,9 +224,10 @@ found four newly refused: `ranger`, `rifle`, `yazi` and `ya`. Each is a row itse
 reached by a form, so #7825 has nothing from this machine to add. Elsewhere, the common words and
 short rows weighed above cost the most, as do the names that are two programs: MinIO's `mc`, AWS's
 `sam`, OpenStack's `nova`, Rancher's `fleet`, Linux's `apm` and ActiveState's `ppm`. A row with a
-dash or an underscore in it (`oils-for-unix`, `openvscode-server`, `svg-term`, `byzanz-record`,
-`virt-v2v-in-place`, `virt-dib`, `sublime_text`) is reached only by its own name, its stem before a
-`.`, its versions, and its name with a `g` or `gnu` in front.
+dash in it (`oils-for-unix`, `openvscode-server`, `svg-term`, `byzanz-record`, `virt-v2v-in-place`,
+`virt-dib`) is reached only by its own name, its stem before a `.`, its versions, and its name
+with a `g` or `gnu` in front. The forms split a name only at a `-`, so `sublime_text` is reached
+as a one-word row is, by `sublime_text-<word>` and `<word>-sublime_text` among the rest.
 
 Which of these to give back, and how to do it without giving back the ones that run code, is part
 of #7825.
