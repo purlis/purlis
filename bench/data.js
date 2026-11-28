@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795901136188,
+  "lastUpdate": 1795902684180,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -59724,6 +59724,48 @@ window.BENCHMARK_DATA = {
             "value": 101.789737,
             "unit": "ms",
             "extra": "median of 5 runs: 100.437, 100.716, 101.790, 102.348, 102.497 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a0b3e57de1bbd8ef5e30adce11112c82959e3687",
+          "message": "FS-M1b (2/4): more answers under their own names, and a name gate (#7897) (#8071)\n\n121 calls of the unnamed door in 17 files (the skill studio's and skill\nsets' commands, a branch's files, ask rules, policy press, the chat log and\na task's dispatch and finish) now go through crate::answer with their\ncommand's name. undo_rule's two answers are both told under undo_rule.\nThe ratchet's ceiling goes 312 -> 191.\n\nA name gate in costs.rs: an answer's name inside a command's body is that\ncommand's, and anywhere else a registered command. Seen red with a\nmisspelled name, a neighbour's name and a helper's made-up one.\n\nworkspace_remove's door call moves from its one-caller helper into its\nbody, so it is classed Unmeasured, as workspace_create is, and its span no\nlonger says uncounted. No behaviour change.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HQY9XTF7YPDZRFVAKK0PS6\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-28T21:00:26Z",
+          "tree_id": "4950db40e08481b4b10e632462572781b8d70338",
+          "url": "https://github.com/purlis/purlis/commit/a0b3e57de1bbd8ef5e30adce11112c82959e3687"
+        },
+        "date": 1795902672071,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.563208,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.556, 0.560, 0.563, 0.570, 0.583 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.146738,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.121, 16.130, 16.147, 16.283, 16.310 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.1135695,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.639, 101.098, 101.114, 102.015, 103.030 ms"
           }
         ]
       }
