@@ -1048,6 +1048,43 @@ fn the_door_is_the_one_off_the_window_and_no_counted_command_reaches_a_raw_hand_
     );
 }
 
+/// The calls of the unnamed door the app still ships (FS-M1b, #7897): each answers as
+/// `unnamed`, so the slow log cannot say which command it was. Only ever lowered.
+const UNNAMED_DOOR_CEILING: usize = 312;
+
+#[test]
+fn no_more_answers_go_through_the_unnamed_door_than_its_ceiling() {
+    // A call is `off_the_window(` on a line the compiler reads, outside the wrapper's own
+    // definition, in the files the app ships (`sources` leaves the tests' out).
+    let calls: Vec<String> = sources()
+        .iter()
+        .flat_map(|(file, lines)| {
+            lines.iter().enumerate().flat_map(move |(at, line)| {
+                let found = if is_comment(line) || line.contains("fn off_the_window") {
+                    0
+                } else {
+                    line.matches("off_the_window(").count()
+                };
+                std::iter::repeat_n(format!("{}:{}", file.display(), at + 1), found)
+            })
+        })
+        .collect();
+    assert!(
+        calls.len() <= UNNAMED_DOOR_CEILING,
+        "{} calls of `off_the_window`, above its ceiling of {UNNAMED_DOOR_CEILING}: write a new \
+         one `crate::answer(\"<command>\", …)` with its command's name\n{}",
+        calls.len(),
+        calls.join("\n")
+    );
+    assert!(
+        calls.len() == UNNAMED_DOOR_CEILING,
+        "{} calls of `off_the_window` are left, under its ceiling of {UNNAMED_DOOR_CEILING}: \
+         lower `UNNAMED_DOOR_CEILING` to {0}, and at 0 delete the wrapper, `UNNAMED` and this \
+         test",
+        calls.len()
+    );
+}
+
 /// A project with its manifest and nothing else: a chat starts in it without a sandbox.
 fn a_bare_project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("a temp dir");

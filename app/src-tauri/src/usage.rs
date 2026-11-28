@@ -115,7 +115,7 @@ pub async fn chat_usage(
         return Ok(None);
     };
     let root = held.root().to_path_buf();
-    crate::off_the_window("reading a chat's usage", move || {
+    crate::answer("chat_usage", "reading a chat's usage", move || {
         Ok(of(&root, &conversation))
     })
     .await

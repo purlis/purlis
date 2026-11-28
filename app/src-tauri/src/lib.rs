@@ -799,7 +799,7 @@ fn open_planes(planes: tauri::State<'_, Planes>) -> Vec<PlaneId> {
 async fn close_plane(app: tauri::AppHandle, plane: PlaneId) -> Result<(), String> {
     // Off the window's thread (#1949): its record is written and its chats are ended. The close
     // holds the project's turn throughout, so an open of it waits until it has let go.
-    off_the_window("letting go of the project", move || {
+    crate::answer("close_plane", "letting go of the project", move || {
         use tauri::Manager as _;
         let root = app
             .state::<Planes>()
@@ -1144,7 +1144,10 @@ async fn plane_sidebar(
     // Resolved here, so a plane that is not open refuses here; the blocking half carries the
     // plane's own handle, which outlives the registry's lock.
     let held = planes.held(&plane)?;
-    off_the_window("reading the sidebar", move || sidebar_of(&held)).await
+    crate::answer("plane_sidebar", "reading the sidebar", move || {
+        sidebar_of(&held)
+    })
+    .await
 }
 
 /// Runs `read` on a blocking thread, so a command that walks the plane's files never holds the
@@ -1313,9 +1316,11 @@ async fn workspace_panels(
     workspace: String,
 ) -> Result<panels::Panels, String> {
     let held = planes.held(&plane)?;
-    off_the_window("reading the workspace's panels", move || {
-        panels::served(&held, &workspace)
-    })
+    crate::answer(
+        "workspace_panels",
+        "reading the workspace's panels",
+        move || panels::served(&held, &workspace),
+    )
     .await
 }
 
@@ -1329,9 +1334,11 @@ async fn plane_root_panels(
     plane: PlaneId,
 ) -> Result<panels::PlaneRootPanels, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    off_the_window("reading the project's sessions", move || {
-        Ok(panels::plane_root(&root))
-    })
+    crate::answer(
+        "plane_root_panels",
+        "reading the project's sessions",
+        move || Ok(panels::plane_root(&root)),
+    )
     .await
 }
 
@@ -1346,7 +1353,7 @@ async fn session_record(
     path: String,
 ) -> Result<Option<panels::SessionRecordView>, String> {
     let held = planes.held(&plane)?;
-    off_the_window("reading the session record", move || {
+    crate::answer("session_record", "reading the session record", move || {
         // Its chat, where it is open here: the record's tab opens its Chat log (R-226).
         let mut view =
             panels::session_record(held.root(), &path, &|id| held.chats().session_of_id(id))?;
@@ -1382,7 +1389,7 @@ async fn resume_session(
     rows: u16,
 ) -> Result<OpenChat, String> {
     let held = planes.held(&plane)?;
-    off_the_window(STARTING_A_CHAT, move || {
+    crate::answer("resume_session", STARTING_A_CHAT, move || {
         // A session the person resumes is a chat they start: it waits while a prerequisite is
         // open (ADR 0130 §5).
         prerequisites::hold_a_start(&held, &purlis_core::sandbox::Made::Resume)?;
@@ -1440,7 +1447,7 @@ async fn reopen_finished_task(
     rows: u16,
 ) -> Result<OpenChat, String> {
     let held = planes.held(&plane)?;
-    off_the_window(STARTING_A_CHAT, move || {
+    crate::answer("reopen_finished_task", STARTING_A_CHAT, move || {
         let session = finished::reopen(&held, &id, Size { columns, rows })?;
         held.chats()
             .open_now()
@@ -1466,7 +1473,7 @@ async fn reopen_closed_chat(
     rows: u16,
 ) -> Result<OpenChat, String> {
     let held = planes.held(&plane)?;
-    off_the_window(STARTING_A_CHAT, move || {
+    crate::answer("reopen_closed_chat", STARTING_A_CHAT, move || {
         reopened_closed(&held, &chat, Size { columns, rows })
     })
     .await
@@ -1493,7 +1500,7 @@ async fn resume_ended_chat(
     rows: u16,
 ) -> Result<OpenChat, String> {
     let held = planes.held(&plane)?;
-    off_the_window(STARTING_A_CHAT, move || {
+    crate::answer("resume_ended_chat", STARTING_A_CHAT, move || {
         resumed_ended(&held, session, Size { columns, rows })
     })
     .await
@@ -2079,7 +2086,7 @@ async fn approve_profile(
     shown: String,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    off_the_window("approving the profile", move || {
+    crate::answer("approve_profile", "approving the profile", move || {
         let root = held.root();
         // Read through the LAUNCH read, so a profile in a file git would carry cannot be
         // approved into existence — the approval would be recorded and the launch would still
@@ -2401,7 +2408,7 @@ async fn open_session(
     // so its very first hook lands somewhere. Registering it here would be too late.
     let chats = planes.held(&plane)?;
     let size = Size { columns, rows };
-    off_the_window(STARTING_A_CHAT, move || {
+    crate::answer("open_session", STARTING_A_CHAT, move || {
         // **The operator's own shell — no program named — is the one start the kill switch
         // lets through** (OV-1, ADR 0071). A program named here is anything at all, a harness
         // included, so it is refused while agents are stopped like every other chat.
@@ -2448,7 +2455,7 @@ async fn open_one_job_shell(
     let chat = unprofiled(None, Vec::new(), cwd.map(PathBuf::from), name);
     let held = planes.held(&plane)?;
     let size = Size { columns, rows };
-    off_the_window(STARTING_A_CHAT, move || {
+    crate::answer("open_one_job_shell", STARTING_A_CHAT, move || {
         held.chats().start_one_job(&chat, size)
     })
     .await
@@ -2472,7 +2479,7 @@ async fn open_shell_in_branch(
     rows: u16,
 ) -> Result<u32, String> {
     let held = planes.held(&plane)?;
-    off_the_window(STARTING_A_CHAT, move || {
+    crate::answer("open_shell_in_branch", STARTING_A_CHAT, move || {
         let cwd = piecefiles::shell_folder(
             held.root(),
             piecefiles::branch(&workspace, &repo, &piece),
@@ -2578,7 +2585,10 @@ async fn opened_chats(
     plane: PlaneId,
 ) -> Result<Vec<OpenChat>, String> {
     let held = planes.held(&plane)?;
-    off_the_window("listing the open chats", move || Ok(opened_chats_of(&held))).await
+    crate::answer("opened_chats", "listing the open chats", move || {
+        Ok(opened_chats_of(&held))
+    })
+    .await
 }
 
 /// [`opened_chats`] of the plane `held`.
@@ -2767,14 +2777,18 @@ async fn what_a_restart_ends(
     session: u32,
 ) -> Result<Option<RestartEnds>, String> {
     let held = planes.held(&plane)?;
-    off_the_window(READING_WHAT_A_RESTART_ENDS, move || {
-        Ok(held
-            .chats()
-            .sessions()
-            .process_id(session)
-            .and_then(purlis_core::restartends::of)
-            .map(RestartEnds::from))
-    })
+    crate::answer(
+        "what_a_restart_ends",
+        READING_WHAT_A_RESTART_ENDS,
+        move || {
+            Ok(held
+                .chats()
+                .sessions()
+                .process_id(session)
+                .and_then(purlis_core::restartends::of)
+                .map(RestartEnds::from))
+        },
+    )
     .await
 }
 
@@ -3079,9 +3093,11 @@ async fn chats_plane_updated(
     plane: PlaneId,
 ) -> Result<Vec<planes::PlaneUpdated>, String> {
     let held = planes.held(&plane)?;
-    off_the_window("reading which chats run on older instructions", move || {
-        Ok(held.plane_updated())
-    })
+    crate::answer(
+        "chats_plane_updated",
+        "reading which chats run on older instructions",
+        move || Ok(held.plane_updated()),
+    )
     .await
 }
 
@@ -3132,7 +3148,7 @@ async fn plane_pins(planes: tauri::State<'_, Planes>, plane: PlaneId) -> Result<
     let remembered = planes.remembered_later();
     // Off the window's thread (#1949): this machine's store and the project's workspaces are
     // read from the disk.
-    off_the_window("reading your pins", move || {
+    crate::answer("plane_pins", "reading your pins", move || {
         Ok(pins_in(&remembered().store, &root))
     })
     .await
@@ -3194,7 +3210,10 @@ async fn pin_project(
 ) -> Result<(), String> {
     let root = planes.held(&plane)?.root().to_path_buf();
     let store = planes.machine_store();
-    off_the_window(WRITING_PINS, move || store.pin(&root, None, pinned)).await
+    crate::answer("pin_project", WRITING_PINS, move || {
+        store.pin(&root, None, pinned)
+    })
+    .await
 }
 
 /// What the commands that write this machine's store name their work, off the window's thread
@@ -3212,7 +3231,7 @@ async fn pin_workspace(
 ) -> Result<(), String> {
     let root = planes.held(&plane)?.root().to_path_buf();
     let store = planes.machine_store();
-    off_the_window(WRITING_PINS, move || {
+    crate::answer("pin_workspace", WRITING_PINS, move || {
         store.pin(&root, Some(&workspace), pinned)
     })
     .await
@@ -3230,7 +3249,7 @@ async fn arrange_workspace_pins(
 ) -> Result<(), String> {
     let root = planes.held(&plane)?.root().to_path_buf();
     let store = planes.machine_store();
-    off_the_window(WRITING_PINS, move || {
+    crate::answer("arrange_workspace_pins", WRITING_PINS, move || {
         store.arrange_workspaces(&root, &workspaces)
     })
     .await
@@ -3567,7 +3586,7 @@ async fn watch_session(
     history: Option<u32>,
 ) -> Result<Watching, String> {
     let held = planes.held(&plane)?;
-    off_the_window("opening a view of a chat", move || {
+    crate::answer("watch_session", "opening a view of a chat", move || {
         let newline = held.chats().newline(session);
         let watching = held.watch_in_turn(
             session,
