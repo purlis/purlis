@@ -1089,7 +1089,12 @@ pub(crate) async fn dispatches(
     plane: crate::planes::PlaneId,
 ) -> Result<Dispatches, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading the project's dispatches", move || Ok(rows(&held))).await
+    crate::answer(
+        "dispatches",
+        "reading the project's dispatches",
+        move || Ok(rows(&held)),
+    )
+    .await
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1443,9 +1448,11 @@ pub(crate) async fn dispatch_worktree_loss(
     id: String,
 ) -> Result<WorktreeLoss, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading what the branch's folder holds", move || {
-        loss_of(&held, &id)
-    })
+    crate::answer(
+        "dispatch_worktree_loss",
+        "reading what the branch's folder holds",
+        move || loss_of(&held, &id),
+    )
     .await
 }
 
@@ -1463,9 +1470,11 @@ pub(crate) async fn dispatch_worktree_discard(
     seen: WorktreeLoss,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("discarding the branch's folder", move || {
-        discard(&held, &id, &seen)
-    })
+    crate::answer(
+        "dispatch_worktree_discard",
+        "discarding the branch's folder",
+        move || discard(&held, &id, &seen),
+    )
     .await
 }
 

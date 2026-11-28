@@ -859,7 +859,10 @@ pub(crate) async fn finished_tasks(
     plane: crate::planes::PlaneId,
 ) -> Result<Vec<FinishedTask>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading the finished tasks", move || Ok(listed(&held))).await
+    crate::answer("finished_tasks", "reading the finished tasks", move || {
+        Ok(listed(&held))
+    })
+    .await
 }
 
 /// **Clear finished** (#1485): takes the rows of the finished tasks `ids` off their chat's
@@ -873,9 +876,11 @@ pub(crate) async fn clear_finished_tasks(
     ids: Vec<String>,
 ) -> Result<u32, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("clearing the finished tasks", move || {
-        Ok(clear(&held, &ids))
-    })
+    crate::answer(
+        "clear_finished_tasks",
+        "clearing the finished tasks",
+        move || Ok(clear(&held, &ids)),
+    )
     .await
 }
 
