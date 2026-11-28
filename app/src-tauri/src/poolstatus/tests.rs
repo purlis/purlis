@@ -148,3 +148,106 @@ async fn a_pool_whose_link_stopped_on_a_refusal_still_says_refused_once_the_link
     assert_eq!(standing.state, State::Refused, "{standing:?}");
     assert_eq!(standing.next_try_in_ms, None, "{standing:?}");
 }
+
+/// A link's status, as the window would read it, and the end that says it.
+fn a_status(
+    said: hostlink::Status,
+) -> (
+    tokio::sync::watch::Sender<hostlink::Status>,
+    tokio::sync::watch::Receiver<hostlink::Status>,
+) {
+    tokio::sync::watch::channel(said)
+}
+
+fn stopped_refused() -> hostlink::Status {
+    hostlink::Status {
+        up: false,
+        attempt: 1,
+        cause: Some(purlis_session_protocol::steps::Cause::Refused),
+        next_try: None,
+        last_dial: Vec::new(),
+        rtt: None,
+    }
+}
+
+#[test]
+fn a_refusal_is_forgotten_once_a_later_link_comes_up_and_is_let_go_of() {
+    let config = a_pool();
+    let kept = Kept::default();
+    let (refused, read) = a_status(stopped_refused());
+    kept.keeping_status("builds", read);
+    drop(refused);
+    assert_eq!(
+        answer(config.path(), &kept, "builds").map(|s| s.state),
+        Ok(State::Refused)
+    );
+
+    let (good, read) = a_status(hostlink::Status {
+        up: true,
+        ..hostlink::Status::default()
+    });
+    kept.keeping_status("builds", read);
+    assert_eq!(
+        answer(config.path(), &kept, "builds").map(|s| s.state),
+        Ok(State::Linked)
+    );
+    // The link ends as a kept link does once it is let go of: down, and not stopped.
+    good.send_replace(hostlink::Status::default());
+    drop(good);
+
+    assert_eq!(
+        answer(config.path(), &kept, "builds").map(|s| s.state),
+        Ok(State::NotLinked)
+    );
+}
+
+#[test]
+fn a_refusal_is_forgotten_once_a_later_link_ends_without_stopping() {
+    let config = a_pool();
+    let kept = Kept::default();
+    let (refused, read) = a_status(stopped_refused());
+    kept.keeping_status("builds", read);
+    drop(refused);
+    let (trying, read) = a_status(hostlink::Status::default());
+    kept.keeping_status("builds", read);
+    drop(trying);
+
+    assert_eq!(
+        answer(config.path(), &kept, "builds").map(|s| s.state),
+        Ok(State::NotLinked)
+    );
+}
+
+#[test]
+fn a_pool_removed_and_made_again_under_its_name_has_no_word_of_the_old_ones_links() {
+    let config = a_pool();
+    let kept = Kept::default();
+    let (refused, read) = a_status(stopped_refused());
+    kept.keeping_status("builds", read);
+    drop(refused);
+
+    kept.forget("builds");
+
+    assert_eq!(
+        answer(config.path(), &kept, "builds").map(|s| s.state),
+        Ok(State::NotLinked)
+    );
+}
+
+#[test]
+fn the_window_line_says_a_pools_standing_or_refuses_in_words() {
+    let config = a_pool();
+    let kept = Kept::default();
+
+    let standing = super::said(config.path(), &kept, "builds");
+    let refused = super::said(config.path(), &kept, "nowhere");
+
+    assert!(
+        matches!(&standing, purlis_core::windowline::Said::PoolStatus(s) if s.state == State::NotLinked),
+        "{standing:?}"
+    );
+    assert!(
+        matches!(&refused, purlis_core::windowline::Said::Refused { why } if why.contains("no pool named 'nowhere'")),
+        "{refused:?}"
+    );
+}

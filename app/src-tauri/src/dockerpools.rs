@@ -895,7 +895,10 @@ fn links_end_once_gone(
         });
     match read {
         Ok(true) => {}
-        Ok(false) => connection.pool_removed(name, forgotten),
+        Ok(false) => {
+            crate::poolstatus::kept().forget(name);
+            connection.pool_removed(name, forgotten);
+        }
         Err(why) => {
             tracing::warn!("purlis: what this machine keeps of its pools was not read: {why}");
             connection.links_to_pool_end(name);

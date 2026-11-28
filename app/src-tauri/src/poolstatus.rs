@@ -29,18 +29,23 @@ struct OfPool {
 }
 
 impl OfPool {
-    /// Lets go of the links that ended, keeping the last word of one that stopped.
+    /// Lets go of the links that ended. The last word of one that stopped is kept, until a later
+    /// link comes up or ends without stopping: then that is where the pool stands.
     fn tidy(&mut self) {
-        let mut stopped = None;
+        let mut ended = None;
         self.links.retain(|one| {
             let kept = one.has_changed().is_ok();
-            if !kept && one.borrow().stopped() {
-                stopped = Some(one.borrow().clone());
+            if !kept {
+                let last = one.borrow().clone();
+                ended = Some(last.stopped().then_some(last));
             }
             kept
         });
-        if stopped.is_some() {
-            self.stopped = stopped;
+        if let Some(word) = ended {
+            self.stopped = word;
+        }
+        if self.links.iter().any(|one| one.borrow().up) {
+            self.stopped = None;
         }
     }
 }
@@ -52,10 +57,23 @@ pub struct Kept(Mutex<BTreeMap<String, OfPool>>);
 impl Kept {
     /// **`links`, kept for pool `pool`**: its status is read until it is let go of.
     pub fn keeping(&self, pool: &str, links: &hostlink::Links) {
+        self.keeping_status(pool, links.status());
+    }
+
+    /// [`Kept::keeping`], given the link's status alone.
+    fn keeping_status(&self, pool: &str, status: watch::Receiver<hostlink::Status>) {
         if let Ok(mut kept) = self.0.lock() {
             let of_pool = kept.entry(pool.to_owned()).or_default();
             of_pool.tidy();
-            of_pool.links.push(links.status());
+            of_pool.links.push(status);
+        }
+    }
+
+    /// **Forgets pool `pool`**, removed from this machine: a pool made again under its name starts
+    /// with no word of the old one's links.
+    pub fn forget(&self, pool: &str) {
+        if let Ok(mut kept) = self.0.lock() {
+            kept.remove(pool);
         }
     }
 
@@ -100,7 +118,16 @@ pub fn answer(config: &Path, kept: &Kept, pool: &str) -> Result<Standing, String
         ));
     }
     kept.standing(pool)
-        .ok_or_else(|| "that is not a pool's name".to_owned())
+        .ok_or_else(|| purlis_core::poolstatus::NOT_A_POOL_NAME.to_owned())
+}
+
+/// **What the window line says to `purlis pool status` in the person's own terminal**: the
+/// answer of [`answer`], or its refusal.
+pub fn said(config: &Path, kept: &Kept, pool: &str) -> purlis_core::windowline::Said {
+    match answer(config, kept, pool) {
+        Ok(standing) => purlis_core::windowline::Said::PoolStatus(Box::new(standing)),
+        Err(why) => purlis_core::windowline::Said::Refused { why },
+    }
 }
 
 #[cfg(test)]

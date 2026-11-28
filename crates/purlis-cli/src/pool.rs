@@ -433,16 +433,11 @@ fn writes_a_pool(command: &PoolCommand) -> bool {
 /// How long the app may take to say where a pool's link stands: it reads what it holds.
 const A_STATUS_IS_SAID_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Refused where `name` could name no pool, before anything is asked.
-fn a_pool_name(name: &str) -> Result<(), String> {
-    runners::usable_pool_name(name)
-}
-
 /// **Where pool `name`'s link stands, as the app that started this chat says** (#7865): over the
 /// chat's hook socket, which is all a chat reaches. What comes back is shown only checked.
 fn status_in_a_chat(name: &str) -> Result<purlis_core::poolstatus::Standing, String> {
     use purlis_core::hookwire::{Answer, Ask, PoolStatusAsk};
-    a_pool_name(name)?;
+    runners::usable_pool_name(name)?;
     let asked = crate::brokered::asked(
         |chat| {
             Ask::PoolStatus(PoolStatusAsk {
@@ -474,7 +469,7 @@ fn status_in_a_chat(name: &str) -> Result<purlis_core::poolstatus::Standing, Str
 #[cfg(unix)]
 fn status_from_the_window(name: &str) -> Result<purlis_core::poolstatus::Standing, String> {
     use purlis_core::windowline::{self, Answered, Said};
-    a_pool_name(name)?;
+    runners::usable_pool_name(name)?;
     let asked = windowline::Asked::PoolStatus {
         pool: name.to_owned(),
     };
@@ -489,7 +484,7 @@ fn status_from_the_window(name: &str) -> Result<purlis_core::poolstatus::Standin
                 "No purlis window is running here, and only the window keeps a pool's link.",
             );
             purlis_core::poolstatus::Standing::of(name, None)
-                .ok_or_else(|| "that is not a pool's name".to_owned())
+                .ok_or_else(|| purlis_core::poolstatus::NOT_A_POOL_NAME.to_owned())
         }
         Answered::NoAnswer => Err(
             "the purlis window did not say in time where the pool stands. Pool setup in the \
@@ -502,7 +497,7 @@ fn status_from_the_window(name: &str) -> Result<purlis_core::poolstatus::Standin
 /// No window line reaches the window on this system.
 #[cfg(not(unix))]
 fn status_from_the_window(name: &str) -> Result<purlis_core::poolstatus::Standing, String> {
-    a_pool_name(name)?;
+    runners::usable_pool_name(name)?;
     Err(
         "only the purlis window keeps a pool's link, and this command cannot reach it on this \
          system. Pool setup in the window shows it."

@@ -94,6 +94,10 @@ pub struct Standing {
     pub rtt_ms: Option<u64>,
 }
 
+/// **The refusal of a status ask of a name no pool could have**, the same from the window and the
+/// command.
+pub const NOT_A_POOL_NAME: &str = "that is not a pool's name";
+
 fn ms(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }

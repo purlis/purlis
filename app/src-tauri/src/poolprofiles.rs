@@ -601,10 +601,7 @@ pub fn listen_for_the_command_line() {
             // `purlis pool status` in the person's own terminal (#7865): read from the links this
             // window keeps.
             if let purlis_core::windowline::Asked::PoolStatus { pool } = &asked {
-                return match crate::poolstatus::answer(&config, crate::poolstatus::kept(), pool) {
-                    Ok(standing) => purlis_core::windowline::Said::PoolStatus(Box::new(standing)),
-                    Err(why) => purlis_core::windowline::Said::Refused { why },
-                };
+                return crate::poolstatus::said(&config, crate::poolstatus::kept(), pool);
             }
             // The project the command runs in, whose Asks lists its confirmation (#6000).
             let project = asked.project().map(std::path::Path::to_path_buf);

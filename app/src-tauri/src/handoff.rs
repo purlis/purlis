@@ -384,7 +384,7 @@ pub fn answer(
         Ask::Prerequisites(_) => prerequisites_answer(held, plane),
         // Where a pool's link stands (#7865, ruling Q8): read from the links this window keeps,
         // typed words and numbers only. No ticket, for the record's reason: it reads.
-        Ask::PoolStatus(asked) => pool_status_answer(&asked.pool),
+        Ask::PoolStatus(asked) => pool_status_answer(held, &asked.pool),
         // A brokered git action (#1335): no ticket, for the record's reason — the line names
         // only the chat whose token it carries, and what it asks is checked against the app's
         // record of that chat.
@@ -1800,8 +1800,10 @@ fn policy_answer(held: &Held, chat: u32) -> Answer {
 }
 
 /// **Where pool `pool`'s link stands, as this window keeps it** ([`Ask::PoolStatus`], #7865).
-fn pool_status_answer(pool: &str) -> Answer {
-    let Some(config) = purlis_core::machine::config_root() else {
+/// Read from the store this window keeps its pools in ([`crate::chats::Chats::pools_in`]),
+/// never one found again here.
+fn pool_status_answer(held: &Held, pool: &str) -> Answer {
+    let Some(config) = held.chats().pools_in() else {
         return no("this machine has no config home, so it keeps no pool".to_owned());
     };
     match crate::poolstatus::answer(&config, crate::poolstatus::kept(), pool) {
