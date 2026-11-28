@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795900115536,
+  "lastUpdate": 1795900909018,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -59640,6 +59640,48 @@ window.BENCHMARK_DATA = {
             "value": 101.872162,
             "unit": "ms",
             "extra": "median of 5 runs: 101.797, 101.869, 101.872, 102.292, 102.971 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b3e38c6b1bdebab9b5398d668c9dbb5fa10cddcb",
+          "message": "Run grant: the IDEs, editors, notebook runners, query consoles, file managers, shells and interpreters of #8055 refused (#8064)\n\n* Run grant: JetBrains' other IDEs of #8055 refused\n\npycharm, goland, clion, rider, rustrover, datagrip, webstorm and Android\nStudio's studio, and the launchers charm, dataspell, aqua and gateway,\neach start an IDE with a terminal, run configurations and plugins that\nrun as it opens a project. Refused whole, as idea is: source out of\nreach. run_grants test seen red first.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HPC09A567V14XN918EDXMR\nPurlis-Persona: steward\n\n* Run grant: the editors of #8055 refused\n\nvscodium (which no form of the codium row reaches), the agent IDEs\nantigravity, qoder and pearai, LunarVim's lvim, the Neovim front-ends\nfvim and nvui, vim's evim, vimx, eview and rvim by their own names, vile\nand xvile, lem, amp, howl, qemacs's qe, and the IDEs spyder, thonny and\nrstudio run a shell command, a plugin or the code they are handed, or\nstart an editor that does. Refused whole, as vim and code are: source\nout of reach. run_grants test seen red first.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HPC09A567V14XN918EDXMR\nPurlis-Persona: steward\n\n* Run grant: the notebook runners of #8055 refused\n\npapermill runs every cell of the notebook it is handed, voila serves one\nwith a kernel, and marimo runs its notebooks. Refused whole, as jupyter\nis: source out of reach. run_grants test seen red first.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HPC09A567V14XN918EDXMR\nPurlis-Persona: steward\n\n* Run grant: the query consoles of #8055 refused\n\nduckdb runs a shell command by .shell and .system, in every SQL it is\nhanded; Hive's beeline and hive by !sh and !; Pig's pig by sh; and\nSpark's spark-shell, pyspark and sparkR are Scala, Python and R\nconsoles. spark-submit, beyond the list, runs the application it is\nhanded. Refused whole, as sqlite3 is: no source in reach proves a\nnarrower row. run_grants test seen red first.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HPC09A567V14XN918EDXMR\nPurlis-Persona: steward\n\n* Run grant: the file managers of #8055 refused\n\nMidnight Commander's mcview and mcdiff (no form of the mc row reaches\nthem), xplr, broot (whose --conf names the files of the verbs it runs,\nby its --help on this Mac), joshuto, clifm, fff, far2l and superfile's\nspf run a shell command or open a file with a program. Refused whole,\nas mc and ranger are. run_grants test seen red first.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HPC09A567V14XN918EDXMR\nPurlis-Persona: steward\n\n* Run grant: the shells of #8055 refused\n\nsash, brush, mrsh, oh, closh, rash and xs run the script or the command\nthey are handed. Refused on NOT_FOR_A_RUN_GRANT, as #8047's shells are.\nrun_grants test seen red first.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HPC09A567V14XN918EDXMR\nPurlis-Persona: steward\n\n* Run grant: plan9port's 9, 9term and win of #8055 refused\n\n9 runs the command it is handed, as env does, 9term is a terminal that\nruns a shell, and win runs one in an acme window. Refused whole, as\nacme and sam are. run_grants test seen red first.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HPC09A567V14XN918EDXMR\nPurlis-Persona: steward\n\n* Run grant: the interpreters of #8055 refused\n\nrexx, raku, rakudo, moar, nqp, Python's idle and idle3 (whose -c and -r\nrun code, read in idlelib/pyshell.py on this Mac), bpdb, xmaxima,\nrmaxima, the JavaScript runtimes gjs, seed, cjs, txiki (and its tjs) and\nllrt, luvit and Mono's csharp run the code they are handed. Refused on\nNOT_FOR_A_RUN_GRANT, as #8047's interpreters are. run_grants test seen\nred first.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HPC09A567V14XN918EDXMR\nPurlis-Persona: steward\n\n* Run grant: the array languages, Prologs and Forth of #8055 refused\n\nGNU APL (gnu-apl and its apl), dyalog, J's jconsole, bqn, cbqn, kdb+'s\nq, gprolog, yap, scryer-prolog, Trealla (trealla and its tpl) and pforth\nrun the code they are handed. Refused on NOT_FOR_A_RUN_GRANT, as swipl\nand gforth are. run_grants test seen red first.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HPC09A567V14XN918EDXMR\nPurlis-Persona: steward\n\n* Run grant: the maths systems of #8055 refused\n\nPARI/GP's gp, gap, Macaulay2's M2, wolframscript, matlab and gnuplot run\nthe code they are handed and a shell command by their own; GNU's dc runs\none by !. macOS's dc refuses the ! and loses its Allow with the row.\nRefused on NOT_FOR_A_RUN_GRANT, as octave and maxima are. run_grants\ntest seen red first.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HPC09A567V14XN918EDXMR\nPurlis-Persona: steward\n\n* Run grant: pin idle3 and gnu-apl, which #8055's idle and apl rows also reach\n\nidle3 is reached by the idle row as its version, and gnu-apl by the apl\nrow by its last part. Each keeps a row of its own, so a give-back of the\nforms (#7825) does not take it with them. Each pin was seen red with its\nrow taken out.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HPC09A567V14XN918EDXMR\nPurlis-Persona: steward\n\n* ADR 0112 amendment and Security fragment for #8055\n\nThe families of #8055 refused whole or on NOT_FOR_A_RUN_GRANT\n(delegated: recommended path): source out of reach but for IDLE, read\nin idlelib/pyshell.py, and broot, dc and jconsole judged on this Mac.\nNo command_flags row: IDLE's would leave only its windows, and no\nsource proves one for duckdb or the Hive and Spark consoles. The common\nwords and short rows are weighed one by one. On this Mac's PATH, seven\nnames are newly refused, each a row or IDLE by its version. The leads\nleft are filed as #8060, and the series ends here.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HPC09A567V14XN918EDXMR\nPurlis-Persona: steward\n\n* Run grant: the review of #8055: what each row reaches and costs, said once and alike\n\nThe 9 row's forms take off a version after a - or a _, gdc costs\nnothing as gcc is refused already, and Debian's idle-python3.11 was\nrefused before by the python prefix. tjs, apl and tpl say they are\nbeyond the list in their comments, as spark-submit does; rvim is named\nonce; the duckdb and broot tests name .system and --cmd as the rows do;\nthe plan9port test is named as its siblings are; the fragment splits\nthe interpreters as the code does; and the ADR names what the studio\nand gateway forms cost.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HPC09A567V14XN918EDXMR\nPurlis-Persona: steward\n\n* Run grant: the review of #8064: every short row weighed, rvim's choice said, no launchers\n\nsash, vile, voila, beeline and moar, and gjs, cjs, nqp and bqn are\nweighed with the other common words and short rows. The ADR says the\nPATH probe judges a name and not its link, so rvim counts as newly\nrefused, and marks refusing vim's restricted mode as its own choice.\ncharm, dataspell, aqua and gateway are commands, not launchers. The\nfragment drops a task no row runs, and says a row ending in a digit is\nnot reached as <word>-<name>.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HPC09A567V14XN918EDXMR\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-28T20:24:18Z",
+          "tree_id": "c80d938779382344b9748c52a7f6cd9b3bd7db2c",
+          "url": "https://github.com/purlis/purlis/commit/b3e38c6b1bdebab9b5398d668c9dbb5fa10cddcb"
+        },
+        "date": 1795900900373,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.33526849999999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.324, 0.330, 0.335, 0.335, 0.336 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.362351500000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.098, 16.191, 16.362, 16.578, 16.814 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.6948805,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.185, 101.185, 101.695, 102.217, 102.375 ms"
           }
         ]
       }
