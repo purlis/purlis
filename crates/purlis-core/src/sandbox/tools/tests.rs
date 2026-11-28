@@ -2179,3 +2179,11 @@ fn ipython3_which_the_ipython_row_also_reaches_is_kept_as_a_row_of_its_own() {
 fn mate_terminal_which_the_mate_row_also_reaches_is_kept_as_a_row_of_its_own() {
     assert!(super::NOT_FOR_A_RUN_GRANT.contains(&"mate-terminal"));
 }
+
+/// `lite-xl`, a row of #8037's, is reached as well by #8047's `lite` row, by its first part. Its
+/// `run_grants` test passes through either row, so a give-back of the forms (#7825) must not
+/// take it with them: it keeps a row of its own.
+#[test]
+fn lite_xl_which_the_lite_row_also_reaches_is_kept_as_a_row_of_its_own() {
+    assert!(super::NOT_FOR_A_RUN_GRANT.contains(&"lite-xl"));
+}
