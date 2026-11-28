@@ -14,6 +14,7 @@ import {
 } from "react";
 import { commands, type SlowMoment } from "./bindings";
 import { thisWindow } from "./here";
+import type { Write } from "./paneWrites";
 
 /**
  * **A slow moment the person felt is written down, so it can be read afterwards** (#4725).
@@ -32,8 +33,9 @@ import { thisWindow } from "./here";
  *   it ({@link watchForStalls}), with how many chats were hot, the tab in front, and whether
  *   a view of a chat was being opened, and **what the window's thread did in that frame**
  *   (felt speed round 4, H9; #7891), so its causes can be told apart: `render_ms`, what React's
- *   renders of the measured regions took of the gap, and the top {@link TOP} of each: `react`,
- *   each region rendered ({@link Measured}) by its own time, with the time of the regions in it
+ *   renders of the measured regions took of the gap, `terminal_ms`, what the terminals took to
+ *   parse what they were written ({@link timedTerminalWrites}, #7899), and the top {@link TOP}
+ *   of each: `react`, each region rendered ({@link Measured}) by its own time, with the time of the regions in it
  *   and its commits; `events`, the core's events handled, each once, and `listeners`, the calls
  *   of the window's listeners they made ({@link listenerCalled}); `answers`, the commands whose
  *   answers were handled; and `marks`, what happened that costs a frame ({@link marked}).
@@ -127,8 +129,84 @@ function top(tally: Map<string, number>): { name: string; n: number }[] {
     .map(([name, n]) => ({ name, n: Math.round(n) }));
 }
 
+/** What the terminals took to parse what they were written since the last frame, in ms. */
+let terminalMs = 0;
+
 function startFrameAgain(): void {
   for (const tally of Object.values(sinceLastFrame)) tally.clear();
+  terminalMs = 0;
+  // A frame was drawn since: what a terminal parses next is timed from its own start, never
+  // from the last terminal's end, with the drawing between.
+  parseFrom = undefined;
+}
+
+/**
+ * When the window's thread last did something else this log names: a React commit, a listener's
+ * call, an event or an answer handled. A terminal's parse is timed from no earlier, so none of
+ * that is ever counted as the terminal's.
+ */
+let namedWorkAt = -Infinity;
+
+/**
+ * Work this log names has just run on the window's thread, or is running: a listener's calls
+ * end with it (`here.ts`), so what they took is never a terminal's parse ({@link
+ * timedTerminalWrites}).
+ */
+export function namedWork(): void {
+  namedWorkAt = performance.now();
+}
+
+/**
+ * When the terminal parsing now began, as near as the thread can tell: when the timer asked for
+ * before the frame's first write ran, or when the terminal before it finished. `undefined` once a
+ * frame is drawn, until the next write asks again.
+ */
+let parseFrom: number | undefined;
+
+/** Whether the timer that says when the terminals start parsing is asked for and yet to run. */
+let startAsked = false;
+
+/**
+ * **What a terminal takes to parse what it is written, timed for the stall it falls in** (FS-W9,
+ * #7899): `write`, a pane's own write to its terminal, with each write's parse added to the
+ * frame's `terminal_ms`. The half of a stall that is not React's render was named by nothing,
+ * and a terminal's parse is the part of it the window can time itself (#7889).
+ *
+ * xterm parses a write in a task of its own, a timer it asks for as it is written, unless the
+ * person has just typed, when it parses at once; it calls the write's callback the moment that
+ * write is parsed. Its task starts after the frame it was written in is drawn, and nothing
+ * public says when. So the first write of a frame first asks for a timer of its own: asked for
+ * first, it runs first, just before the terminals' (timers asked for alike run in the order
+ * asked), and says when they start. Each terminal after it starts as the one before it ends.
+ * A parse is timed from the latest of those and the last work this log names otherwise
+ * ({@link namedWork}): a React commit or a listener run between two terminals' tasks is not
+ * the second terminal's. One timer per frame that writes, and nothing in a frame that does not.
+ *
+ * What a write's own callback then does is the pane's, not the terminal's, and not counted. A
+ * terminal's drawing is in a frame of its own, as layout and paint are: a timeline of the webview
+ * names those (`tools/stall-causes.mjs`).
+ */
+export function timedTerminalWrites(write: Write): Write {
+  return (bytes, parsed) => {
+    if (!startAsked) {
+      startAsked = true;
+      setTimeout(() => {
+        startAsked = false;
+        parseFrom = performance.now();
+      });
+    }
+    const handed = performance.now();
+    let writing = true;
+    write(bytes, () => {
+      // Parsed at once, as it was written: from the moment it was handed over.
+      const from = Math.max(writing ? handed : (parseFrom ?? Infinity), namedWorkAt);
+      const now = performance.now();
+      if (now > from) terminalMs += now - from;
+      parsed?.();
+      parseFrom = performance.now();
+    });
+    writing = false;
+  };
 }
 
 function region(name: string): Region {
@@ -150,6 +228,7 @@ const InRegion = createContext<string | undefined>(undefined);
  * holds its child's, and its own is what is left: PlaneView's body apart from the side views.
  */
 function committed(id: string, parent: string | undefined, took: number): void {
+  namedWork();
   const one = region(id);
   one.ms += took;
   one.own += took;
@@ -205,6 +284,7 @@ type SlowStall = Extract<SlowMoment, { kind: "stall" }>;
  * as a listener's call, for the frame it is handled in. What a terminal's piece of output is.
  */
 export function eventHandled(name: string): void {
+  namedWork();
   add(sinceLastFrame.events, name, 1);
   add(sinceLastFrame.listeners, name, 1);
 }
@@ -220,6 +300,7 @@ const heardThisTask = new Set<string>();
  * then sees each event once, however many listeners it calls.
  */
 export function listenerCalled(name: string): void {
+  namedWork();
   add(sinceLastFrame.listeners, name, 1);
   if (heardThisTask.has(name)) return;
   if (heardThisTask.size === 0) queueMicrotask(() => heardThisTask.clear());
@@ -252,6 +333,20 @@ export function useMarkedOnChange(name: string, value: unknown): void {
   }, [name, value]);
 }
 
+/** What each stall's stamp in a timeline of the webview starts with (`tools/stall-causes.mjs`). */
+export const STAMP = "purlis stall";
+
+/**
+ * **A stall is stamped into a timeline of the webview being recorded, labelled with its `at`**
+ * (FS-W9, #7899): Web Inspector's Timelines name the layout and the collector the window cannot
+ * see, and the stamp says where in the recording the slow log's stall is, so the two are read
+ * together (`tools/stall-causes.mjs`). Only a stall is stamped, and nothing when no recording is
+ * made: the call does nothing then.
+ */
+function stamp(at: number): void {
+  console.timeStamp?.(`${STAMP} ${at}`);
+}
+
 function write(moment: SlowMoment): void {
   // A log that cannot be written is let go: it is a record, never a reason to stop the window.
   void commands.recordSlow(moment).catch(() => {});
@@ -259,6 +354,7 @@ function write(moment: SlowMoment): void {
 
 /** `command` took `ms` to answer: written down when that is {@link SLOW_MS} or longer. */
 export function answered(command: string, ms: number, askedAt: number): void {
+  namedWork();
   add(sinceLastFrame.answers, command, 1);
   if (ms < SLOW_MS) return;
   write({ kind: "answer", command, ms: Math.round(ms), at: askedAt, hot: hotChats() });
@@ -347,16 +443,19 @@ export function watchForStalls(
     if (page.visibilityState !== "visible") last = undefined;
     else {
       if (last !== undefined && time - last >= STALL_MS) {
+        const at = Date.now();
+        stamp(at);
         write({
           kind: "stall",
           ms: Math.round(time - last),
-          at: Date.now(),
+          at,
           window: label,
           hot: hotChats(),
           front: front?.name ?? null,
           opening: opening > 0,
           dark: unanswered < STALL_MS,
           ...rendered(),
+          terminal_ms: Math.round(terminalMs),
           events: top(sinceLastFrame.events),
           listeners: top(sinceLastFrame.listeners),
           answers: top(sinceLastFrame.answers),

@@ -16,6 +16,7 @@ import {
   lateAnswers,
   switchPlan,
 } from "../feltRows.js";
+import { stallCauses } from "../../../tools/stall-causes.mjs";
 import { nextLoad } from "../load.js";
 import { LOGS } from "../processes.js";
 import { aProjectOfItsOwn, closeTheProjectsOfItsOwn, openFromTheStrip } from "../switching.js";
@@ -169,14 +170,19 @@ describe("what the operator feels, with fifty chats busy", () => {
     await closeTheProjectsOfItsOwn();
 
     // L15: every answer while a row was measured, read off the window's slow log.
-    results["L15 no late answers"] = {
-      ...lateAnswers(logWritten ? readFileSync(SLOW_LOG, "utf8") : undefined, phases),
-      phases,
-    };
+    const log = logWritten ? readFileSync(SLOW_LOG, "utf8") : undefined;
+    results["L15 no late answers"] = { ...lateAnswers(log, phases), phases };
+    // FS-W9 (#7899): each stall of L11's streaming and L12's switches named to its cause, from
+    // the log alone. Evidence, never a verdict: it carries no `met`. A Web Inspector timeline
+    // recorded over the same run is read beside it with `node tools/stall-causes.mjs`.
+    results["W9 stall causes"] =
+      log === undefined
+        ? { logWritten: false }
+        : stallCauses(log, { phases: phases.filter(({ name }) => name !== "L14") });
 
     await closeEverything();
     const missed = Object.entries(results)
-      .filter(([, row]) => !(row as { met: boolean }).met)
+      .filter(([, row]) => (row as { met?: boolean }).met === false)
       .map(([name]) => name);
     if (missed.length > 0) throw new Error(`missed: ${missed.join(", ")}`);
   });

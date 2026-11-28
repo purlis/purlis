@@ -8,7 +8,14 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { commands, type SlowMoment } from "./bindings";
 import { timed } from "./answerWatch";
 import { listen } from "./here";
-import { Measured, marked, useMarkedOnChange, useMarkedOnMount, watchForStalls } from "./slowLog";
+import {
+  Measured,
+  marked,
+  timedTerminalWrites,
+  useMarkedOnChange,
+  useMarkedOnMount,
+  watchForStalls,
+} from "./slowLog";
 
 /**
  * **A stall names what the window's thread was doing in it** (felt speed round 4, H9; #7891), so
@@ -29,6 +36,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 /** Holds the thread for `ms` of real time, as a slow component does. */
@@ -333,6 +341,160 @@ describe("a stall's events and answers", () => {
     window.stop();
 
     expect(stall().answers.map((one) => one.name)).toEqual(["a", "b", "c", "d", "e"]);
+  });
+});
+
+/** Waits `ms` of real time, the thread free: a timer's task runs in it. */
+function elapse(ms: number): Promise<void> {
+  return new Promise((done) => setTimeout(done, ms));
+}
+
+/**
+ * A terminal as xterm is one: what it is written is parsed in a task of its own, a timer asked
+ * for as it is written, the write's callback called the moment it is parsed. `before`, when
+ * given, is a task asked for first, that runs ahead of the parse.
+ */
+function aTerminal(parseMs: number, before?: () => void) {
+  return timedTerminalWrites((_bytes, parsed) => {
+    if (before) setTimeout(before);
+    setTimeout(() => {
+      busy(parseMs);
+      parsed?.();
+    });
+  });
+}
+
+describe("a stall's terminals", () => {
+  const bytes = new Uint8Array([0x41]);
+
+  it("say how long they took to parse what they were written in that frame", async () => {
+    const window = frames();
+    window.at(performance.now());
+    aTerminal(120)(bytes);
+    aTerminal(100)(bytes);
+    await elapse(300);
+    window.at(performance.now());
+    window.stop();
+
+    const { terminal_ms } = stall();
+    expect(terminal_ms).toBeGreaterThanOrEqual(215);
+    expect(terminal_ms).toBeLessThan(300);
+  });
+
+  it("do not count what the frame did after it wrote to them, before they began to parse: its drawing", async () => {
+    const window = frames();
+    window.at(performance.now());
+    aTerminal(100)(bytes);
+    busy(250);
+    await elapse(200);
+    window.at(performance.now());
+    window.stop();
+
+    const { terminal_ms } = stall();
+    expect(terminal_ms).toBeGreaterThanOrEqual(95);
+    expect(terminal_ms).toBeLessThan(200);
+  });
+
+  it("do not count a listener's work run between their tasks", async () => {
+    mockIPC(() => null, { shouldMockEvents: true });
+    const stop = await listen("plane-changed", () => busy(250));
+    const window = frames();
+    window.at(performance.now());
+    aTerminal(100, () => void emit("plane-changed", {}))(bytes);
+    await elapse(450);
+    window.at(performance.now());
+    window.stop();
+    stop();
+    clearMocks();
+
+    const { terminal_ms } = stall();
+    expect(terminal_ms).toBeGreaterThanOrEqual(95);
+    expect(terminal_ms).toBeLessThan(200);
+  });
+
+  it("count a write parsed at once, as xterm parses the first after a key is typed", () => {
+    const window = frames();
+    window.at(performance.now());
+    timedTerminalWrites((_bytes, parsed) => {
+      busy(220);
+      parsed?.();
+    })(bytes);
+    window.at(performance.now());
+    window.stop();
+
+    const { terminal_ms } = stall();
+    expect(terminal_ms).toBeGreaterThanOrEqual(215);
+    expect(terminal_ms).toBeLessThan(300);
+  });
+
+  it("do not count what a write's own callback does once it is parsed, in its terminal or the next", async () => {
+    const window = frames();
+    window.at(performance.now());
+    aTerminal(50)(bytes, () => busy(250));
+    aTerminal(50)(bytes);
+    await elapse(450);
+    window.at(performance.now());
+    window.stop();
+
+    const { terminal_ms } = stall();
+    expect(terminal_ms).toBeGreaterThanOrEqual(95);
+    expect(terminal_ms).toBeLessThan(200);
+  });
+
+  it("do not count a parse they go on with after a frame is drawn, whose start nothing says", async () => {
+    const window = frames();
+    window.at(performance.now());
+    timedTerminalWrites((_bytes, parsed) => {
+      setTimeout(() => {
+        busy(10);
+        parsed?.();
+      });
+      // xterm goes on with what it was written in a later task, after a frame, when it is more
+      // than it parses in one.
+      setTimeout(() => {
+        busy(10);
+        parsed?.();
+      }, 150);
+    })(bytes);
+    await elapse(50);
+    window.at(performance.now());
+    await elapse(250);
+    window.at(performance.now());
+    window.stop();
+
+    expect(stall().terminal_ms).toBe(0);
+  });
+
+  it("count nothing in a frame that wrote nothing to them, and still call each write's callback", async () => {
+    const window = frames();
+    let told = 0;
+    window.at(performance.now());
+    aTerminal(10)(bytes, () => (told += 1));
+    await elapse(50);
+    window.at(performance.now());
+    const quiet = performance.now();
+    busy(250);
+    window.at(quiet + 250);
+    window.stop();
+
+    expect(told).toBe(1);
+    expect(stall().terminal_ms).toBe(0);
+  });
+});
+
+describe("a stall's stamp", () => {
+  it("is put in a timeline of the webview with the stall's time, once for each stall and for nothing else", () => {
+    // Node's console has no `timeStamp`: the webview's has, while its timeline is recorded.
+    const stamped = vi.fn();
+    vi.stubGlobal("console", { ...console, timeStamp: stamped });
+    const window = frames();
+    window.at(1_000);
+    window.at(1_016);
+    window.at(1_300);
+    window.at(1_316);
+    window.stop();
+
+    expect(stamped.mock.calls).toEqual([[`purlis stall ${stall().at}`]]);
   });
 });
 

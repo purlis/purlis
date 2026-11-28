@@ -22,8 +22,9 @@ use std::path::PathBuf;
 
 use workflow::{release_jobs, run_lines};
 
-/// The features that make a build a test build.
-const TEST_ONLY: [&str; 3] = ["fenced", "e2e", "test-support"];
+/// The features that make a build a test build, and `inspect`, the app's Web Inspector for a
+/// build measured on the operator's machine (FS-W9, #7899), which uses a private API on macOS.
+const TEST_ONLY: [&str; 4] = ["fenced", "e2e", "test-support", "inspect"];
 
 fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
