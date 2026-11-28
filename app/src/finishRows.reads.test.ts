@@ -430,3 +430,111 @@ describe("the finish rows' reads, at their edges (C3 review, SF4)", () => {
     await waitFor(() => expect(result.current).toEqual([finish(1, 2), finish(2, 2), finish(3, 3)]));
   });
 });
+
+/** Chats `sessions`, each in the state at the time `moves` says. */
+const statesIn = (moves: Record<number, [string, number]>): ChatStates => ({
+  ...nothingKnown,
+  bySession: Object.fromEntries(
+    Object.entries(moves).map(([session, [state]]) => [session, state]),
+  ) as ChatStates["bySession"],
+  movedAt: Object.fromEntries(Object.entries(moves).map(([session, [, at]]) => [session, at])),
+});
+
+/** The reads of `read` that named chat `session`. */
+const naming = (read: { mock: { calls: [unknown, readonly number[]][] } }, session: number) =>
+  read.mock.calls.filter(([, sessions]) => sessions.includes(session)).length;
+
+describe("an end that logs no finish costs a bounded number of reads (C3 review 2, B1)", () => {
+  /** Lets chat 2 end at `at`, logging its finish, and waits for its read. */
+  const otherEnds = async (
+    read: { mock: { calls: unknown[] } },
+    log: FinishedTurn[],
+    move: (next: ChatStates) => void,
+    one: [string, number],
+    at: number,
+  ) => {
+    const calls = read.mock.calls.length;
+    move(statesIn({ 1: one, 2: ["running", at - 1] }));
+    log.push(finish(2, at));
+    move(statesIn({ 1: one, 2: ["done", at] }));
+    await waitFor(() => expect(read.mock.calls.length).toBe(calls + 1));
+  };
+
+  it("names a chat that exits cleanly once, never at a later read", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const log: FinishedTurn[] = [finish(1, 1), finish(2, 1)];
+      const read = vi
+        .spyOn(commands, "finishedTurns")
+        .mockImplementation(async (_plane, sessions) => answerOf(log, sessions));
+      const { chats, move } = chatsOf(statesIn({ 1: ["waiting", 1], 2: ["done", 1] }));
+      renderHook(() => useFinishedTurns(PLANE, chats));
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+      // It exits cleanly: waiting to done, a new end the log writes no finish for.
+      move(statesIn({ 1: ["done", 2], 2: ["done", 1] }));
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(READ_AGAIN_MS * 3);
+      });
+      for (const at of [10, 20, 30]) await otherEnds(read, log, move, ["done", 2], at);
+      expect(naming(read, 1)).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("names a chat that asks mid-turn at most twice more, then never again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const log: FinishedTurn[] = [finish(1, 1), finish(2, 1)];
+      const read = vi
+        .spyOn(commands, "finishedTurns")
+        .mockImplementation(async (_plane, sessions) => answerOf(log, sessions));
+      const { chats, move } = chatsOf(statesIn({ 1: ["done", 1], 2: ["done", 1] }));
+      renderHook(() => useFinishedTurns(PLANE, chats));
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+      // Its turn runs, and it asks the person mid-turn: an end the log writes no finish for.
+      move(statesIn({ 1: ["running", 2], 2: ["done", 1] }));
+      move(statesIn({ 1: ["waiting", 3], 2: ["done", 1] }));
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(READ_AGAIN_MS * 3);
+      });
+      expect(read).toHaveBeenCalledTimes(3);
+      for (const at of [10, 20, 30]) await otherEnds(read, log, move, ["waiting", 3], at);
+      // At its end, the timed read again, and the next read; none after.
+      expect(naming(read, 1)).toBe(1 + 3);
+      expect(read.mock.calls.slice(-2).map(([, sessions]) => sessions)).toEqual([[2], [2]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks a chat again a moment later though another chat's read came first (SF2)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const log: FinishedTurn[] = [finish(1, 1), finish(2, 1)];
+      const read = vi
+        .spyOn(commands, "finishedTurns")
+        .mockImplementation(async (_plane, sessions) => answerOf(log, sessions));
+      const { chats, move } = chatsOf(statesIn({ 1: ["done", 1], 2: ["done", 1] }));
+      const { result } = renderHook(() => useFinishedTurns(PLANE, chats));
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+      // Chat 1 ends, and its read comes before the line that ended its turn.
+      move(statesIn({ 1: ["running", 2], 2: ["done", 1] }));
+      move(statesIn({ 1: ["done", 3], 2: ["done", 1] }));
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+      // Before its read again is due, chat 2 ends, and that read comes before the line too.
+      await otherEnds(read, log, move, ["done", 3], 10);
+      expect(read.mock.calls[2][1]).toEqual([1, 2]);
+      log.push(finish(1, 3));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(READ_AGAIN_MS);
+      });
+      await waitFor(() => expect(result.current).toEqual(finishesOf(log, [1, 2])));
+      expect(read.mock.calls[3][1]).toEqual([1]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

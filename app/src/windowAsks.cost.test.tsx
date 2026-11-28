@@ -136,11 +136,13 @@ type Measured = {
  * - **`plane-changed`:** each kind reads what holds its answer. `settings` costs 19 asks
  *   (`sandbox_state` four times, `extensions_on` twice); `git` 5, the last 4.5 s after it; a
  *   change the core could not place 32, every reader's. Nothing on screen holds `rootPanels`.
- * - **A turn's end:** off screen, a chat of the workspace not in front, 4 asks: the finishes once
- *   (`finishRows.ts`), the asks, the signings and the window's word to the others. On screen, the
- *   chat in the pane, 6: the same four and the gauge twice, at once and a moment later
- *   (`ChatGauge.tsx`). The finishes read names only the chat that ended (C3, #7903); before it,
- *   every chat the window knew of, 50 at 50 chats.
+ * - **A turn's end:** off screen, a chat of the workspace not in front, 5 asks: the finishes once
+ *   (`finishRows.ts`), its new finish row kept in the Inbox (`note_inbox_updates`), the asks, the
+ *   signings and the window's word to the others. On screen, the chat in the pane, 7: the same
+ *   five and the gauge twice, at once and a moment later (`ChatGauge.tsx`). The finishes read
+ *   names only the chat that ended (C3, #7903); before it, every chat the window knew of, 50 at
+ *   50 chats. The core answers each read with the named chats' finishes, a new one for the chat
+ *   that ended, so a read the window took for short would show here as the chat named again.
  * - **A pane given another chat** (a press on its tab): 13 asks. The terminal is kept and the
  *   chat's notices are mounted anew, by the chat (`ChatNotices`, #1486): the reads of the
  *   notices' own, the slow log's trivial per-chat reads (`chat_hibernated` twice), and the gauge
@@ -325,6 +327,7 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
   turnEndOffScreen: {
     asks_waiting: 1,
     finished_turns: 1,
+    note_inbox_updates: 1,
     signing_waiting: 1,
     "plugin:event|emit window-said": 1,
   },
@@ -335,6 +338,7 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     asks_waiting: 1,
     chat_usage: 2,
     finished_turns: 1,
+    note_inbox_updates: 1,
     signing_waiting: 1,
     "plugin:event|emit window-said": 1,
   },
@@ -411,18 +415,35 @@ async function askedAll(asked: Asked[], after: number): Promise<void> {
 /** What a window holding `chats` chats listens for, and asks for each of its moments. */
 async function asksFor(chats: number): Promise<Measured> {
   const plane = rootOf(0);
-  const { asked, listeners, planeChanged, chatMoved } = await aWindow({
-    projects: 1,
-    chats,
-    workspaces: WORKSPACES,
-  });
+  /** The turns each chat has ended, as the event log holds them: one finish each. */
+  const ends = new Map<number, number[]>();
+  const { asked, listeners, planeChanged, chatMoved } = await aWindow(
+    { projects: 1, chats, workspaces: WORKSPACES },
+    {
+      // What `finished_turns` answers: each named chat's finishes, so a read that comes back
+      // with none new for the chat that ended is one the window asks again (`finishRows.ts`).
+      finished_turns: ({ sessions }) =>
+        (sessions as number[]).flatMap((session) =>
+          (ends.get(session) ?? []).map((at) => ({
+            session,
+            key: `turn-${session}-${at}`,
+            at,
+            failed: false,
+            blocked: 0,
+            blocks: [],
+          })),
+        ),
+    },
+  );
   const tabs = within(stripNamed("Tabs")).getAllByRole("tab");
   // The load is there: a tab for each chat of the workspace in front, and one pane on screen.
   expect(tabs).toHaveLength(chats / WORKSPACES);
   expect(screen.getAllByTestId("pane")).toHaveLength(1);
   expect(tabs[1]).toHaveAttribute("aria-selected", "false");
   // Session 2 is in the workspace not in front, a background chat; session 1 is the pane's.
-  const move = (session: number, state: string, at: number) =>
+  const move = (session: number, state: string, at: number) => {
+    // The host writes the line that ended the turn as the window is told of it.
+    if (state === "done") ends.set(session, [...(ends.get(session) ?? []), at]);
     chatMoved({
       plane,
       session,
@@ -434,6 +455,7 @@ async function asksFor(chats: number): Promise<Measured> {
       reports: [],
       refusals: [],
     });
+  };
   // The window knows each chat's state, as it does once the core has told it them: every other
   // chat at the end of its turn, as most of a window's are, so the window has read their finishes
   // once as it heard them. Sessions 1 and 2 are heard of once before, working, so what is counted
