@@ -10514,6 +10514,84 @@ fn two_projects_rest_their_chats_each_by_its_own_time_over_one_device_wide_count
 }
 
 #[test]
+fn a_project_turned_off_after_its_chat_was_chosen_lets_the_pass_take_another_project_s() {
+    use crate::autohibernate::Read;
+    const MINUTE: std::time::Duration = std::time::Duration::from_secs(60);
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let clock = crate::autohibernate::HeldClock::new();
+    let (planes, _logs, turned_off) = gated_on(&host, dir.path(), &clock, 1);
+    let other = a_plane(&dir.path().join("other"));
+    crate::sandboxing::no_sandbox_here_for_tests(&other);
+    let still_on = planes.held(&planes.open(&other)).expect("it is held");
+    let chosen = a_claude_chat_resting(&turned_off, dir.path(), "chosen");
+    nothing_on_screen(&turned_off);
+    clock.advance(MINUTE);
+    let next = a_claude_chat_resting_in(&still_on, &other, "next");
+    nothing_on_screen(&still_on);
+    assert!(
+        matches!(planes.gate().read(), Read::Armed(_)),
+        "both clocks start"
+    );
+    clock.advance(crate::autohibernate::AFTER + MINUTE);
+
+    // The read chose `chosen`, and its project was turned off before the act took it.
+    turned_off
+        .set_rests_for("off")
+        .expect("Settings turns it off");
+    let turns = turned_off.board().glance(chosen).turns;
+    let chat = (turned_off.plane_id().clone(), chosen);
+    assert_eq!(
+        planes.gate().refused(
+            chat.clone(),
+            turns,
+            &crate::hibernation::Refused::Said(crate::hibernation::OFF_HERE.to_owned())
+        ),
+        Read::Refused(chat),
+        "the pass goes on"
+    );
+    assert_eq!(
+        planes.gate().read(),
+        Read::Hibernated((still_on.plane_id().clone(), next)),
+        "the next read skips the project turned off and takes another's chat"
+    );
+    assert_eq!(turned_off.hibernated().of(chosen), None);
+}
+
+#[test]
+fn changing_the_setting_through_settings_re_arms_the_gate_s_thread_by_its_poke() {
+    use crate::autohibernate::{AFTER, Clock};
+    const MINUTE: std::time::Duration = std::time::Duration::from_secs(60);
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let clock = crate::autohibernate::HeldClock::new();
+    let (planes, _logs, held) = gated_on(&host, dir.path(), &clock, 1);
+    a_claude_chat_resting(&held, dir.path(), "first");
+    a_claude_chat_resting(&held, dir.path(), "second");
+    nothing_on_screen(&held);
+    let start = clock.now();
+    let _thread = planes.gate().start().expect("its thread starts");
+    let until = |armed: Option<std::time::Instant>, what: &str| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while planes.gate().armed() != armed {
+            assert!(std::time::Instant::now() < deadline, "{what}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    until(
+        Some(start + AFTER),
+        "its first pass never armed the default",
+    );
+
+    held.set_rests_for("1h").expect("Settings sets it");
+
+    until(
+        Some(start + 60 * MINUTE),
+        "the thread never read the new setting: nothing poked it",
+    );
+}
+
+#[test]
 fn changing_the_setting_arms_the_deadline_anew() {
     use crate::autohibernate::{AFTER, Clock, Read};
     const MINUTE: std::time::Duration = std::time::Duration::from_secs(60);

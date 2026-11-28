@@ -15,7 +15,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::settings::{LayerText, Refusal, Which};
-use crate::spelledtime::{UP_TO_HOURS, spelled};
+use crate::spelledtime::{MINUTES_OR_HOURS, spelled};
 
 /// The setting's table, in this machine's `charter.local.toml`.
 pub const TABLE: &str = "chats";
@@ -39,7 +39,7 @@ pub fn read(text: &str) -> Result<Option<Duration>, String> {
         return Ok(None);
     }
     let shown = crate::shown::short(text);
-    match crate::spelledtime::read(text, UP_TO_HOURS) {
+    match crate::spelledtime::read(text, MINUTES_OR_HOURS) {
         Some(after) if after >= FLOOR => Ok(Some(after)),
         Some(_) => Err(format!(
             "{shown} is under 10 minutes, the least it may be. Set 10m or more, or off."
@@ -54,7 +54,7 @@ pub fn read(text: &str) -> Result<Option<Duration>, String> {
 /// **The setting as the files spell it**: `off`, or the time in its largest whole unit.
 pub fn spelled_as(after: Option<Duration>) -> String {
     after
-        .and_then(|after| spelled(after, UP_TO_HOURS))
+        .and_then(|after| spelled(after, MINUTES_OR_HOURS))
         .unwrap_or_else(|| OFF.to_owned())
 }
 
@@ -165,20 +165,26 @@ pub fn set(root: &Path, text: &str) -> Result<Option<Duration>, String> {
 }
 
 /// **One project's setting, as a reader that asks often keeps it**: read from the project's
-/// local file again only once that file's modified time is not what it was, so a hand edit is
-/// read at the next ask and an ask costs a `stat`, never a parse or a git check. The app's gate
-/// of automatic hibernation asks at every read, which a keystroke can cause.
+/// local file again only once that file's modified time or length is not what it was, so a
+/// hand edit is read at the next ask and an ask costs a `stat`, never a parse or a git check.
+/// The app's gate of automatic hibernation asks at every read, which a keystroke can cause.
+///
+/// Only the local file is watched: a `.gitignore` change that makes the file read (or not)
+/// takes effect at the file's next write or the app's next start.
 #[derive(Debug, Default)]
 pub struct Kept {
-    /// The file's modified time when it was last read (`None`: no file), and what it said.
-    read: std::sync::Mutex<Option<(Option<std::time::SystemTime>, Option<Duration>)>>,
+    /// The file's stamp when it was last read (`None`: no file), and what it said.
+    read: std::sync::Mutex<Option<(Option<Stamp>, Option<Duration>)>>,
 }
+
+/// A file's modified time and length: what [`Kept`] compares to know it changed.
+type Stamp = (std::time::SystemTime, u64);
 
 impl Kept {
     /// What the project at `root` says now ([`of`]).
     pub fn at(&self, root: &Path) -> Option<Duration> {
         let stamp = std::fs::metadata(Which::Local.path(root))
-            .and_then(|meta| meta.modified())
+            .and_then(|meta| Ok((meta.modified()?, meta.len())))
             .ok();
         let mut read = self
             .read

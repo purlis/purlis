@@ -1087,9 +1087,15 @@ impl Held {
     /// force then. The gate reads it again at once, so its one deadline is armed anew.
     pub fn set_rests_for(&self, text: &str) -> Result<Option<std::time::Duration>, String> {
         let set = purlis_core::hibernateafter::set(&self.root, text);
+        self.local_settings_written();
+        set
+    }
+
+    /// **This machine's settings file of the project was just written** (SC-4h, #7637): its
+    /// `[chats] hibernate_after` is read again at the gate's next read, which a poke starts.
+    pub fn local_settings_written(&self) {
         self.rests_for.forget();
         self.gate.poke();
-        set
     }
 
     /// **What is on screen may have changed** (SC-4g, #7636): the looked-at clock is told the

@@ -64,14 +64,16 @@ async function theBox(canvas: ReturnType<typeof within>) {
 }
 
 /**
- * **At the default**: Tab reaches the box, which reads 30m; a time typed and Enter sets it. The
+ * **At the default**: the keyboard on the box, which reads 30m; a time typed and Enter sets it. The
  * picture is the row at rest.
  */
 export const AtTheDefault: Story = {
   play: async ({ canvas, userEvent }) => {
     const box = await theBox(canvas);
     await expect(box).toHaveValue("30m");
-    await userEvent.tab();
+    // The page's filter comes first in its Tab order: the keyboard is put on the box, as the
+    // other settings stories put it on theirs.
+    box.focus();
     await untilFocused(() => box, "the box");
     expectFocusInSight();
     await userEvent.clear(box);

@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { commands, type PlaneId } from "../bindings";
 import { Field } from "./components";
 import type { LiveSetting } from "./groups";
@@ -32,6 +32,7 @@ export function hibernateAfterSetting(plane: PlaneId): LiveSetting {
       const [read, setRead] = useState<string>();
       const [typed, setTyped] = useState("");
       const [refused, setRefused] = useState<string>();
+      const sending = useRef(false);
       useEffect(() => {
         let live = true;
         void commands
@@ -51,9 +52,17 @@ export function hibernateAfterSetting(plane: PlaneId): LiveSetting {
         };
       }, []);
       const commit = () => {
-        if (read === undefined || typed.trim() === read) return;
+        if (read === undefined || sending.current) return;
+        if (typed.trim() === read) {
+          setRefused(undefined);
+          return;
+        }
+        sending.current = true;
         void commands
           .setHibernateAfter(plane, typed)
+          .finally(() => {
+            sending.current = false;
+          })
           .then((said) => {
             if (said.status === "ok") {
               setRead(said.data);

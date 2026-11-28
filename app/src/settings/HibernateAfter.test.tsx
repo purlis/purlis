@@ -99,6 +99,44 @@ describe("the Hibernate after row", () => {
     expect(core.state.after).toBe("30m");
   });
 
+  it("takes the refusal away once the box is put back to what the core reads", async () => {
+    const core = aCore("30m");
+    render(<Row />);
+    const box = await theBox();
+    await userEvent.clear(box);
+    await userEvent.type(box, "5m");
+    await userEvent.tab();
+    expect(await screen.findByText(UNDER)).toBeVisible();
+    await userEvent.clear(box);
+    await userEvent.type(box, "30m");
+    await userEvent.tab();
+    await waitFor(() => expect(screen.queryByText(UNDER)).not.toBeInTheDocument());
+    expect(core.set).toEqual([{ plane: PLANE, after: "5m" }]);
+  });
+
+  it("sends a time once when Enter is pressed and the box is left before the core answers", async () => {
+    const set: unknown[] = [];
+    let answer: (after: string) => void = () => undefined;
+    mockIPC((cmd, args) => {
+      if (cmd === "hibernate_after") return "30m";
+      if (cmd === "set_hibernate_after") {
+        set.push(args);
+        return new Promise<string>((resolve) => {
+          answer = resolve;
+        });
+      }
+      throw new Error(`unexpected ${cmd}`);
+    });
+    render(<Row />);
+    const box = await theBox();
+    await userEvent.clear(box);
+    await userEvent.type(box, "45m{Enter}");
+    await userEvent.tab();
+    answer("45m");
+    await waitFor(() => expect(box).toHaveValue("45m"));
+    expect(set).toEqual([{ plane: PLANE, after: "45m" }]);
+  });
+
   it("sends nothing when the box is left as it was", async () => {
     const core = aCore("30m");
     render(<Row />);

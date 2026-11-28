@@ -42,7 +42,6 @@ fn forty_five_minutes_and_two_hours_are_read() {
         Ok(Some(10 * MINUTE)),
         "the floor itself is allowed"
     );
-    assert_eq!(read("600s"), Ok(Some(10 * MINUTE)));
     let (_dir, root) = project();
     local(&root, "[chats]\nhibernate_after = \"2h\"\n");
     assert_eq!(of(&root), Some(120 * MINUTE));
@@ -58,7 +57,7 @@ fn off_is_read_as_nothing_hibernated() {
 
 #[test]
 fn a_value_under_ten_minutes_is_refused_with_the_sentence() {
-    for under in ["9m", "599s", "1s"] {
+    for under in ["9m", "1m"] {
         assert_eq!(
             read(under),
             Err(format!(
@@ -70,7 +69,9 @@ fn a_value_under_ten_minutes_is_refused_with_the_sentence() {
 
 #[test]
 fn a_value_of_another_shape_is_refused_and_says_what_to_write() {
-    for word in ["soon", "", "30", "1.5h", "-30m", "Off", "30 m"] {
+    for word in [
+        "soon", "", "30", "1.5h", "-30m", "Off", "30 m", "600s", "1d",
+    ] {
         let why = read(word).unwrap_err();
         assert!(
             why.ends_with("such as 45m or 2h, or off."),
@@ -159,15 +160,22 @@ fn a_kept_read_reads_a_hand_edit_once_the_file_changed() {
     );
     let file = root.join(Which::Local.file_at(&root));
     let stamp = std::fs::metadata(&file).unwrap().modified().unwrap();
-    local(&root, "[chats]\nhibernate_after = \"2h\"\n");
-    // The same modified time: what was read stands until it is forgotten.
-    std::fs::File::options()
-        .write(true)
-        .open(&file)
-        .unwrap()
-        .set_modified(stamp)
-        .unwrap();
+    let back_to = |stamp| {
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+    };
+    // The same length and modified time: what was read stands until it is forgotten.
+    local(&root, "[chats]\nhibernate_after = \"45m\"\n");
+    back_to(stamp);
     assert_eq!(kept.at(&root), None);
     kept.forget();
-    assert_eq!(kept.at(&root), Some(120 * MINUTE));
+    assert_eq!(kept.at(&root), Some(45 * MINUTE));
+    // The same modified time and another length: it is read again.
+    local(&root, "[chats]\nhibernate_after = \"2h\"\n");
+    back_to(stamp);
+    assert_eq!(kept.at(&root), Some(120 * MINUTE), "the length changed");
 }

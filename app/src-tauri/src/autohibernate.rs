@@ -573,7 +573,9 @@ impl Gate {
     }
 
     /// **The act refused `chat`**, which had begun `turns` turns as it was tried, for `why`. At
-    /// the target, or with the app quitting, the pass ends. Any other refusal passes it over for
+    /// the target, or with the app quitting, the pass ends. Its project turned `off` since the
+    /// read ([`crate::hibernation::OFF_HERE`]) keeps nothing, and the pass reads again, which
+    /// skips that project. Any other refusal passes it over for
     /// the rest of the pass, and the next goes. One the chat's facts gave
     /// ([`crate::hibernation::Refused::Not`]) is not kept: the facts are read again at every
     /// read, and pick it only once they allow it. One the act could not do
@@ -590,12 +592,17 @@ impl Gate {
             "purlis: chat {} was not hibernated by itself ({why:?})",
             chat.1
         );
-        if let Refused::Said(said) = why
-            && (said == crate::hibernation::AT_THE_TARGET
-                || said == crate::hibernation::OFF_HERE
-                || said == crate::planes::QUIT_AS_IT_HIBERNATED)
-        {
-            return Read::Nothing;
+        if let Refused::Said(said) = why {
+            if said == crate::hibernation::AT_THE_TARGET
+                || said == crate::planes::QUIT_AS_IT_HIBERNATED
+            {
+                return Read::Nothing;
+            }
+            // Its project was turned off since the read chose it: the next read gives none of
+            // that project's chats, and arms or takes another's. Nothing is kept of it.
+            if said == crate::hibernation::OFF_HERE {
+                return Read::Refused(chat);
+            }
         }
         lock(&self.passed_over).insert(chat.clone());
         if let Refused::Said(_) = why {
