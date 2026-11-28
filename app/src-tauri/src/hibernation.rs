@@ -206,8 +206,8 @@ struct Held {
 pub const MOST_UNSENT_BYTES: usize = 64 * 1024;
 
 /// Why what the pane typed into a hibernated chat, or into a woken run not yet ready, was not
-/// kept: it holds [`MOST_UNSENT_BYTES`] already. Said after "purlis could not send this chat what you typed,
-/// or anything after it:".
+/// kept: it holds [`MOST_UNSENT_BYTES`] already. Said after "purlis could not send this chat
+/// what you typed, or anything after it:".
 pub const HOLDS_NO_MORE: &str =
     "it already holds 64 KiB of what you typed, which it reads once it is ready";
 
@@ -246,8 +246,6 @@ pub struct Hibernated {
     /// the same wake ([`crate::planes::Held::wake`]) is answered this run, and a key a pane
     /// still showing the hibernated run sends goes to it.
     woken_as: Mutex<HashMap<u32, u32>>,
-    /// What woken runs never read, handed back to the person ([`Self::hand_back`]).
-    returned: Mutex<Vec<HandedBack>>,
 }
 
 /// **What a woken chat's pane typed that its woken run never read** (SC-4j, #7639), handed back
@@ -259,7 +257,7 @@ pub struct HandedBack {
     /// Why it was not sent, as a sentence.
     pub why: String,
     /// The sessions whose pane may show it: the woken run's, and the hibernated run's it woke
-    /// from, where that is known. It is handed over once, to whichever asks first, so the
+    /// from, where that is known. It rides the window's event ([`Changed::handed_back`]), and the
     /// window keeps it under each: the pane that swaps to the woken run still shows it.
     pub sessions: Vec<u32>,
 }
@@ -444,7 +442,12 @@ impl Hibernated {
             };
         }
         if let Some(woken) = woken {
-            return Typed::Woken(woken);
+            // The hibernated run's pane answers for a program long gone, never the woken one.
+            return if answering {
+                Typed::Dropped
+            } else {
+                Typed::Woken(woken)
+            };
         }
         let mut all = self.held();
         let Some(held) = all.get_mut(&session).filter(|held| held.intended) else {
@@ -562,9 +565,9 @@ impl Hibernated {
 
     /// It was ended another way, or is closed. **A woken run that ends before it is heard from**
     /// (SC-4j, #7639) never read what its pane held: that is handed back to the person
-    /// ([`Self::hand_back`], [`WOKEN_RUN_ENDED`]), and this answers true, for the window to be
+    /// ([`Self::hand_back`], [`WOKEN_RUN_ENDED`]), and this answers it, for the window to be
     /// told.
-    pub fn forget(&self, session: u32) -> bool {
+    pub fn forget(&self, session: u32) -> Option<HandedBack> {
         self.held().remove(&session);
         let handed = self.ended_unheard(session);
         // The hibernated run is closed in its woken run's place as it wakes: what it woke as is
@@ -594,12 +597,10 @@ impl Hibernated {
     }
 
     /// **Run `session`'s program ended**: where it is a woken run not yet heard from, what its
-    /// pane held is handed back to the person ([`Self::hand_back`], [`WOKEN_RUN_ENDED`]). True
-    /// where it was, for the window to be told.
-    pub fn ended_unheard(&self, session: u32) -> bool {
-        let Some(bytes) = self.delivering().remove(&session) else {
-            return false;
-        };
+    /// pane held is handed back to the person ([`Self::hand_back`], [`WOKEN_RUN_ENDED`]), for
+    /// the window to be told.
+    pub fn ended_unheard(&self, session: u32) -> Option<HandedBack> {
+        let bytes = self.delivering().remove(&session)?;
         let hibernating = self.held().get(&session).is_some_and(|held| held.intended);
         let why = if hibernating {
             WOKEN_RUN_HIBERNATED
@@ -629,54 +630,28 @@ impl Hibernated {
 
     /// **What woken run `woken`'s pane held was never read** (SC-4j, #7639), for `why`: its run
     /// ended before it was heard from, or typing it in was refused. Handed back to the person,
-    /// unsent, on the woken run's pane and on the hibernated run's, whichever the window still
-    /// draws, until the window takes it ([`Self::take_handed_back`]), as a refused wake keeps it
-    /// on the band. False where it held nothing a person typed.
+    /// unsent, in the event the window is told ([`Changed::handed_back`]), on the woken run's
+    /// pane and on the hibernated run's, whichever the window still draws. The window keeps it
+    /// whether or not a pane of the chat is mounted, so nothing waits here to be taken. None
+    /// where it held nothing a person typed.
     ///
     /// Kept in memory only, as what a hibernated chat holds is: an app that quits between the
     /// wake and the woken run's first hook loses it.
-    pub fn hand_back(&self, woken: u32, bytes: Vec<u8>, why: &str) -> bool {
+    pub fn hand_back(&self, woken: u32, bytes: Vec<u8>, why: &str) -> Option<HandedBack> {
         let text = String::from_utf8_lossy(&bytes).into_owned();
         if text.trim().is_empty() {
-            return false;
+            return None;
         }
         let old = self
             .woken_as_now()
             .iter()
             .find(|(_, was)| **was == woken)
             .map(|(old, _)| *old);
-        let mut returned = self.returned();
-        returned.retain(|back| !back.sessions.contains(&woken));
-        returned.push(HandedBack {
+        Some(HandedBack {
             text,
             why: why.to_owned(),
             sessions: std::iter::once(woken).chain(old).collect(),
-        });
-        true
-    }
-
-    /// What was handed back to chat `session`'s pane, unsent, once: the window keeps it on the
-    /// pane of each session it names ([`HandedBack::sessions`]) until it is put away.
-    pub fn take_handed_back(&self, session: u32) -> Option<HandedBack> {
-        let mut returned = self.returned();
-        let at = returned
-            .iter()
-            .position(|back| back.sessions.contains(&session))?;
-        Some(returned.remove(at))
-    }
-
-    /// The sessions whose pane may show what was handed back to chat `session`'s, it among
-    /// them, for the window to tell each: empty where nothing was.
-    pub fn handed_back_to(&self, session: u32) -> Vec<u32> {
-        self.returned()
-            .iter()
-            .find(|back| back.sessions.contains(&session))
-            .map(|back| back.sessions.clone())
-            .unwrap_or_default()
-    }
-
-    fn returned(&self) -> std::sync::MutexGuard<'_, Vec<HandedBack>> {
-        self.returned.lock().unwrap_or_else(PoisonError::into_inner)
+        })
     }
 
     fn delivering(&self) -> std::sync::MutexGuard<'_, HashMap<u32, Vec<u8>>> {
@@ -916,19 +891,6 @@ pub fn chat_hibernated(
     }))
 }
 
-/// **What chat `session`'s pane typed that its woken run never read** (SC-4j, #7639), handed
-/// to the window once, which keeps it on the pane until it is put away. None where nothing was
-/// handed back.
-#[tauri::command]
-#[specta::specta]
-pub fn chat_unsent_handed_back(
-    planes: tauri::State<'_, Planes>,
-    plane: PlaneId,
-    session: u32,
-) -> Result<Option<HandedBack>, String> {
-    Ok(planes.held(&plane)?.hibernated().take_handed_back(session))
-}
-
 /// **What hibernated chat `session` showed as it was hibernated** (SC-4b, #7631): what its pane
 /// draws read-only with Resume. Null where it is not hibernated, has no id, or nothing was
 /// kept: a missing, corrupt or oversize file reads as none kept.
@@ -989,6 +951,7 @@ pub async fn hibernate_chat(
             session,
             hibernated: true,
             woken: None,
+            handed_back: None,
         },
     );
     Ok(Hibernation::Hibernated)
@@ -998,7 +961,8 @@ pub async fn hibernate_chat(
 /// (SC-4d, #7633).
 pub type Teller = std::sync::Arc<dyn Fn(Changed) + Send + Sync + 'static>;
 
-/// What the window is told when a chat is hibernated or woken, or its unsent text changes.
+/// What the window is told when a chat is hibernated or woken, or its unsent text changes: what
+/// [`CHANGED`] carries.
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct Changed {
     pub plane: PlaneId,
@@ -1011,6 +975,12 @@ pub struct Changed {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[specta(optional)]
     pub woken: Option<u32>,
+    /// **What its woken run never read, handed back to the person** (SC-4j, #7639), told in the
+    /// event itself, for each session it names: the window keeps it from a listener that is
+    /// always mounted, so it is not lost where no pane of the chat is. Absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub handed_back: Option<HandedBack>,
 }
 
 #[cfg(test)]
@@ -1143,8 +1113,7 @@ mod tests {
         );
         hibernated.awake(3, 7);
         assert!(hibernated.latch_and_intend(7, By::Operator));
-        assert!(hibernated.ended_unheard(7));
-        let back = hibernated.take_handed_back(3).expect("handed back");
+        let back = hibernated.ended_unheard(7).expect("handed back");
         assert_eq!(back.why, WOKEN_RUN_HIBERNATED);
         assert_eq!(back.sessions, vec![7, 3]);
     }

@@ -1113,6 +1113,7 @@ impl Held {
             session,
             hibernated: true,
             woken: None,
+            handed_back: None,
         });
     }
 
@@ -1581,6 +1582,7 @@ impl Held {
                 session,
                 hibernated: true,
                 woken: None,
+                handed_back: None,
             });
         }
         Reopening {
@@ -1906,8 +1908,8 @@ impl Held {
         }
         // A woken run that ends before it is heard from never read what its pane held: that is
         // handed back to the person (SC-4j, #7639).
-        if self.hibernated.forget(session) {
-            self.tell_handed_back(session);
+        if let Some(back) = self.hibernated.forget(session) {
+            self.tell_handed_back(back);
         }
         // Its id, read before it goes: its dispatch grant for "this chat" ends where its
         // sandbox grants do, when no session of the chat is left open (#1437, D-1348-1).
@@ -2264,6 +2266,7 @@ impl Held {
                     session,
                     hibernated: false,
                     woken: Some(woken),
+                    handed_back: None,
                 });
                 Some(woken)
             }
@@ -2275,6 +2278,7 @@ impl Held {
                     session,
                     hibernated: self.hibernated.of(session).is_some(),
                     woken: None,
+                    handed_back: None,
                 });
                 None
             }
@@ -2311,22 +2315,23 @@ impl Held {
             "purlis could not type it in: {}.",
             why.trim_end_matches('.')
         );
-        if self.hibernated.hand_back(woken, bytes, &why) {
-            self.tell_handed_back(woken);
+        if let Some(back) = self.hibernated.hand_back(woken, bytes, &why) {
+            self.tell_handed_back(back);
         }
     }
 
-    /// The window is told chat `session`'s pane was handed back what its woken run never read,
-    /// to read it there ([`crate::hibernation::chat_unsent_handed_back`]): told for the pane of
-    /// each session it names, the woken run's and the hibernated run's, whichever the window
-    /// still draws.
-    fn tell_handed_back(&self, session: u32) {
-        for session in self.hibernated.handed_back_to(session) {
+    /// The window is told what a woken run never read, `back`, in the event itself
+    /// ([`crate::hibernation::Changed::handed_back`]): told for the pane of each session it
+    /// names, the woken run's and the hibernated run's, whichever the window still draws, each
+    /// as hibernated as it is now.
+    fn tell_handed_back(&self, back: crate::hibernation::HandedBack) {
+        for &session in &back.sessions {
             (self.hibernation_told)(crate::hibernation::Changed {
                 plane: self.id.clone(),
                 session,
-                hibernated: false,
+                hibernated: self.hibernated.of(session).is_some(),
                 woken: None,
+                handed_back: Some(back.clone()),
             });
         }
     }
@@ -5953,10 +5958,10 @@ impl Planes {
                     typed.forget(session);
                     // **A woken run whose program ended before it was heard from** (SC-4j,
                     // #7639) never read what its pane held: that is handed back to the person.
-                    if hibernated.ended_unheard(session)
+                    if let Some(back) = hibernated.ended_unheard(session)
                         && let Some(held) = me.get().and_then(std::sync::Weak::upgrade)
                     {
-                        held.tell_handed_back(session);
+                        held.tell_handed_back(back);
                     }
                     // **Its runner went, after its program had ended with its host** (#4421):
                     // nothing ended now, so only this is new. No Resume now, and a task that

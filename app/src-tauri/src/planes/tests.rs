@@ -11164,14 +11164,22 @@ fn a_wait_on_a_hibernated_task_answers_at_once_that_it_is_hibernated() {
     assert_eq!(what, Waited::Hibernated { not_woken: None });
 }
 
+/// What the window was told, each change as it was told.
+type ToldLog = Arc<Mutex<Vec<Told>>>;
+
+/// What the window was told was handed back, by the session each event was told for.
+type HandedBackTold = Arc<Mutex<Vec<(u32, crate::hibernation::HandedBack)>>>;
+
 /// A project on the pretend host whose window is told each hibernation change, with the log of
-/// what it was told.
+/// what it was told and of what was handed back.
 fn hibernating_and_told(
     host: &Pretend,
     dir: &Path,
-) -> (Planes, PathBuf, Arc<Held>, Arc<Mutex<Vec<Told>>>) {
-    let told: Arc<Mutex<Vec<Told>>> = Arc::default();
+) -> (Planes, PathBuf, Arc<Held>, ToldLog, HandedBackTold) {
+    let told: ToldLog = Arc::default();
+    let handed: HandedBackTold = Arc::default();
     let telling = Arc::clone(&told);
+    let handing = Arc::clone(&handed);
     let (planes, logs, held) = hibernating_on_with(host, dir, |planes| {
         planes.telling_hibernation_changes(Arc::new(move |changed: crate::hibernation::Changed| {
             telling.lock().expect("the log").push((
@@ -11179,9 +11187,15 @@ fn hibernating_and_told(
                 changed.hibernated,
                 changed.woken,
             ));
+            if let Some(back) = changed.handed_back {
+                handing
+                    .lock()
+                    .expect("the log")
+                    .push((changed.session, back));
+            }
         }))
     });
-    (planes, logs, held, told)
+    (planes, logs, held, told, handed)
 }
 
 /// A chat hibernated by hand on `held`, typed `typed` in its pane, which wakes it: the run it
@@ -11268,6 +11282,15 @@ fn the_woken_programs_own_terminal_answer_before_its_first_hook_reaches_it_at_on
         [b"\x1b[1;1R".to_vec(), b"go on\r".to_vec()],
         "what was held follows, once"
     );
+
+    the_pane_sends(&held, session, b"\x1b[O");
+    held.lanes.in_turn(session, || {});
+    held.lanes.in_turn(woken, || {});
+    assert_eq!(
+        host.typed(woken),
+        [b"\x1b[1;1R".to_vec(), b"go on\r".to_vec()],
+        "once it has read it, the hibernated run's pane still answers for no one"
+    );
 }
 
 #[test]
@@ -11288,36 +11311,27 @@ fn a_backspace_typed_in_a_hibernated_pane_takes_back_the_character_held_before_i
 #[test]
 fn a_woken_run_that_ends_before_it_is_heard_from_hands_back_what_was_typed_with_why() {
     // SC-4j review, should-fix 2: the woken run's program ends before its first hook, so it
-    // never read what its pane held. That is handed back to the person, on the woken run's pane
-    // or the hibernated run's, once, with why, and the window is told to read it.
+    // never read what its pane held. That is handed back to the person, with why, in the event
+    // the window is told for the woken run's pane and the hibernated run's (SC-4j fix round 4,
+    // B1): the window keeps it whether or not either pane is mounted.
     let dir = tempfile::tempdir().expect("a directory");
     let host = Pretend::default();
-    let (_planes, _logs, held, told) = hibernating_and_told(&host, dir.path());
+    let (_planes, _logs, held, told, handed) = hibernating_and_told(&host, dir.path());
     let (session, woken) = woken_by_typing(&held, dir.path(), b"go on\r");
 
     host.program_ends(woken, purlis_core::session::Exit::Code(1));
 
     assert!(host.typed(woken).is_empty());
-    for pane in [woken, session] {
-        assert!(
-            told.lock().expect("the log").contains(&(pane, false, None)),
-            "the window was never told for chat {pane}'s pane: {:?}",
-            told.lock().expect("the log")
-        );
-    }
+    let back = crate::hibernation::HandedBack {
+        text: "go on\r".to_owned(),
+        why: crate::hibernation::WOKEN_RUN_ENDED.to_owned(),
+        sessions: vec![woken, session],
+    };
     assert_eq!(
-        held.hibernated().take_handed_back(session),
-        Some(crate::hibernation::HandedBack {
-            text: "go on\r".to_owned(),
-            why: crate::hibernation::WOKEN_RUN_ENDED.to_owned(),
-            sessions: vec![woken, session],
-        }),
-        "handed back where the hibernated run's pane still shows, naming the woken run's too"
-    );
-    assert_eq!(
-        held.hibernated().take_handed_back(woken),
-        None,
-        "handed back once"
+        *handed.lock().expect("the log"),
+        [(woken, back.clone()), (session, back)],
+        "told once for each pane, naming both: {:?}",
+        told.lock().expect("the log")
     );
 }
 
@@ -11327,24 +11341,52 @@ fn typing_in_what_a_woken_run_held_that_the_host_refuses_hands_it_back_with_why(
     // was refused. It is handed back to the person with the host's reason, never only logged.
     let dir = tempfile::tempdir().expect("a directory");
     let host = Pretend::default();
-    let (_planes, _logs, held, told) = hibernating_and_told(&host, dir.path());
-    let (_session, woken) = woken_by_typing(&held, dir.path(), b"go on\r");
+    let (_planes, _logs, held, _told, handed) = hibernating_and_told(&host, dir.path());
+    let (session, woken) = woken_by_typing(&held, dir.path(), b"go on\r");
     host.refuses_input(Some("its terminal went away"));
 
     heard_from_the_woken_run(&held, woken);
 
     assert!(host.typed(woken).is_empty());
-    assert!(
-        told.lock()
-            .expect("the log")
-            .contains(&(woken, false, None))
+    let handed = handed.lock().expect("the log");
+    assert_eq!(
+        handed.iter().map(|(pane, _)| *pane).collect::<Vec<_>>(),
+        [woken, session]
     );
-    let back = held
-        .hibernated()
-        .take_handed_back(woken)
-        .expect("it is handed back");
+    let back = &handed[0].1;
     assert_eq!(back.text, "go on\r");
     assert!(back.why.contains("its terminal went away"), "{}", back.why);
+}
+
+#[test]
+fn a_woken_run_hibernated_again_before_it_is_heard_from_hands_back_what_was_typed_to_both_panes() {
+    // SC-4j fix round 4, should-fix 2: woken by typing, then hibernated again before its first
+    // hook: the act's intent is recorded (an unheard run is not rested, so the act by hand
+    // refuses it; the app's own act, or one already latched, gets here) and its program ends.
+    // What its pane held is handed back with WOKEN_RUN_HIBERNATED, told for both panes.
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, _logs, held, _told, handed) = hibernating_and_told(&host, dir.path());
+    let (session, woken) = woken_by_typing(&held, dir.path(), b"go on\r");
+
+    assert!(
+        held.hibernated()
+            .latch_and_intend(woken, crate::hibernation::By::Operator)
+    );
+    host.program_ends(woken, purlis_core::session::Exit::Code(0));
+
+    assert!(host.typed(woken).is_empty());
+    let handed = handed.lock().expect("the log");
+    assert_eq!(
+        handed
+            .iter()
+            .map(|(pane, back)| (*pane, back.why.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (woken, crate::hibernation::WOKEN_RUN_HIBERNATED),
+            (session, crate::hibernation::WOKEN_RUN_HIBERNATED),
+        ]
+    );
 }
 
 #[cfg(unix)]

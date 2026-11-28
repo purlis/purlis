@@ -240,7 +240,7 @@ import { usePlaneUpdated } from "./PlaneUpdated";
 import { useHarnessCards } from "./harnessCards";
 import { useEditorTabs, type EditorTabOpened } from "./editorTab";
 import { Notice, NoticeInCentre, NoticeOf, type NoticesDot } from "./Notice";
-import { hibernateRefused, HIBERNATION_CHANGED } from "./HibernatedNotice";
+import { hibernateRefused, useHibernationChanges } from "./HibernatedNotice";
 import { NOT_HIBERNATED } from "./hibernationWords";
 import { useAskedControl } from "./windowControls";
 import { ReadOnlyLine, ReadOnlyMendable, ReadOnlySaid, useReadOnly } from "./ReadOnlyLine";
@@ -7842,43 +7842,19 @@ export const PlaneView = memo(function PlaneView({
   /**
    * **A hibernated chat the core woke on its own** (SC-4j, #7639): a message typed in its pane,
    * or a parent's tell. The window draws the run it woke as in its place, as after a Resume.
+   * The same listener keeps what a woken run never read, which the core hands back in its event
+   * ({@link useHibernationChanges}): mounted with the plane, so it is kept where no pane of the
+   * chat is.
    */
-  const redrawWoken = useRef<(session: number, woken: number) => void>(() => undefined);
-  useEffect(() => {
-    redrawWoken.current = (session: number, woken: number) => {
-      void commands
-        .openedChats(plane)
-        .then((open) => {
-          const chat = open.status === "ok" ? open.data.find((one) => one.session === woken) : null;
-          if (chat) chatRestarted(session, chat);
-        })
-        .catch(() => undefined);
-    };
-  }, [chatRestarted, plane]);
-  useEffect(() => {
-    let gone = false;
-    let stop: (() => void) | undefined;
-    void (async () => {
-      try {
-        const unlisten = await listen<{ plane: PlaneId; session: number; woken?: number }>(
-          HIBERNATION_CHANGED,
-          (event) => {
-            const told = event.payload;
-            if (gone || told.plane !== plane || told.woken === undefined) return;
-            redrawWoken.current(told.session, told.woken);
-          },
-        );
-        if (gone) unlisten();
-        else stop = unlisten;
-      } catch {
-        // No window to listen in.
-      }
-    })();
-    return () => {
-      gone = true;
-      stop?.();
-    };
-  }, [plane]);
+  useHibernationChanges(plane, (session, woken) => {
+    void commands
+      .openedChats(plane)
+      .then((open) => {
+        const chat = open.status === "ok" ? open.data.find((one) => one.session === woken) : null;
+        if (chat) chatRestarted(session, chat);
+      })
+      .catch(() => undefined);
+  });
   useEffect(() => {
     redrawRescreened.current = (told: Rescreened) => {
       setOwedRestarts((owed) => owed.filter((one) => one !== told.session));

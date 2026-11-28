@@ -157,7 +157,7 @@ words are shown as typed, each control character a space:
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | On the band, after its words        | _What you typed since was not sent, and is kept until it wakes: “{typed}”._                                                                         |
 | On the band, a wake refused         | _purlis could not wake it: {why}._ The latest refused wake's reason, after what was typed.                                                          |
-| On the pane, handed back (Not sent) | _{This chat} was woken, but what you typed while it was hibernated was not sent: “{typed}”. {why} Type it again if you still want it._              |
+| On the pane, handed back (Not sent) | _{This chat} was woken, but what you typed before it was ready was not sent: “{typed}”. {why} Type it again if you still want it._                  |
 | Handed back: its run ended          | _Its new run ended before it was ready to read it._                                                                                                 |
 | Handed back: hibernated again       | _It was hibernated again before it was ready to read it._                                                                                           |
 | Handed back: not typed in           | _purlis could not type it in: {why}._                                                                                                               |

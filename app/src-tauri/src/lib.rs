@@ -3692,6 +3692,8 @@ fn commands() -> Builder<tauri::Wry> {
         .typ::<smartclose::SmartClosing>()
         // What `chats-reconnecting` carries (#2496).
         .typ::<reconnecting::ChatsReconnecting>()
+        // What `chat-hibernation-changed` carries (SC-4j, #7639): a woken run's unread text rides it.
+        .typ::<hibernation::Changed>()
         // What `fresh-runners-kept` carries (#4569).
         .typ::<freshkept::FreshRunnersKept>()
         // What `prerequisites-changed` carries, `project_prerequisites` answers and the hook socket
