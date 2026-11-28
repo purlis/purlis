@@ -296,7 +296,10 @@ export function branchWords(branch: string): string {
     .replace(/n t\b/g, "n't")
     .trim()
     // Never end on a word that leads somewhere: "the listed", "a chat isn't a".
-    .replace(/(\s+(a|an|the|of|on|to|and|or|in|for|with|is|isn't|as|at|by|from|into|listed))+$/i, "");
+    .replace(
+      /(\s+(a|an|the|of|on|to|and|or|in|for|with|is|isn't|as|at|by|from|into|listed))+$/i,
+      "",
+    );
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
@@ -311,6 +314,7 @@ export function ageSaid(min: number): string {
 }
 
 export function gbSaid(gb: number): string {
+  if (gb <= 0) return "0 GB";
   if (gb < 1) return `${Math.max(1, Math.round(gb * 1000))} MB`;
   return `${gb < 10 ? gb.toFixed(1) : Math.round(gb)} GB`;
 }

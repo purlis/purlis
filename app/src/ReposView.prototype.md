@@ -23,6 +23,13 @@ guards and lists what goes and what stays before anything goes; the first sweep 
 through that list. The repo lines and the filters are pinned; Working splits into a chat working,
 waiting on a pull request and idle; each number is said once; the badge follows the view.
 
+**Round 3b** (the proto-3 critique: 2a4fe37d6b is the design of record once these land) fixes its
+two blockers (the frame bounds the Panel again; the view isolates its sticky parts so no dialog is
+covered), its eight regressions, its three bugs left open, and D14.2 ("Remove them, and keep
+removing" / "Keep listing them"), D14.4 (**Start anyway**, waiting tasks one at a time) and D10.5
+("Remove finished folders"). It also stands for #7999 (`bulk-chosen`, `bulk-put-away-list`) and
+#8000 (`disk-pressure`, `disk-pressure-review`, `waiting-for-disk`).
+
 **Open it:** `cd app && npm run storybook`, then
 http://localhost:6006/?path=/story/prototypes-repos-view-7997--the-view.
 The floating bar switches the frame: Panel and Sidebar (chips), Tall (tiles). What would reach git or a chat is

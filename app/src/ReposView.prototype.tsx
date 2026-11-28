@@ -60,6 +60,7 @@ import { ListFoldSection, ListRun } from "./ui/list/Fold";
 import { RowBelow, RowLabel, RowLead, RowTrail } from "./ui/list/Row";
 import { Menu, MenuItem, MenuSeparator, MenuTrigger, MenuWords } from "./ui/menu/Menu";
 import { RoundCount } from "./ui/badge/Badge";
+import { TIPS_BELOW, Tooltip } from "./ui/tooltip/Tooltip";
 import { EmptyState } from "./ui/empty-state/EmptyState";
 import { Dialog } from "./ui/dialog/Dialog";
 import { Notice } from "./Notice";
@@ -142,14 +143,30 @@ export function CutWords({
       let best = 1;
       while (lo <= hi) {
         const mid = (lo + hi) >> 1;
-        if (fits(`${words.slice(0, mid).join(" ")}…`)) {
+        if (
+          fits(
+            `${words
+              .slice(0, mid)
+              .join(" ")
+              .replace(/[,;:.–—-]+$/, "")}…`,
+          )
+        ) {
           best = mid;
           lo = mid + 1;
         } else hi = mid - 1;
       }
-      setShown(`${words.slice(0, best).join(" ")}…`);
+      // Never "word,…": a cut ends on a word, not on its punctuation.
+      setShown(
+        `${words
+          .slice(0, best)
+          .join(" ")
+          .replace(/[,;:.–—-]+$/, "")}…`,
+      );
     };
     fit();
+    // Measured again once the window's fonts are in: measured before, a name fitted in the
+    // fallback face and was cut by the clip inside a word once the real face drew it wider.
+    void document.fonts?.ready.then(fit);
     if (typeof ResizeObserver !== "function") return;
     const watch = new ResizeObserver(fit);
     watch.observe(room);
@@ -322,25 +339,26 @@ function trailWords(row: FolderRow): string | undefined {
 
 /** **A folder's row**: one line, and a second only where it adds something. */
 function FolderRowView({ row, ctx }: { row: FolderRow; ctx: ViewCtx }) {
-  const { act, data, manyRepos } = ctx;
+  const { act, data, firstRepo } = ctx;
+  // Its repo is said only where it is not the workspace's first: "purlis" on 83 rows was noise.
+  const otherRepo = firstRepo !== undefined && row.repo !== firstRepo;
   const primary = needsAction(row);
   const below = secondLine(row, data.sweep);
   const words = trailWords(row);
-  // **Its hint**: the facts it has no room for, and its whole name where the name is cut. Where
-  // the name is drawn whole the hint is the pointer's alone: a reader hears those facts with the
-  // row, and Esc on it chooses none in one press (D13.5).
+  // **Its hint**: the facts it has no room for, and its whole name where the name is cut. It is
+  // the pointer's alone, on the name, standing under the row, never over it, and one at a time
+  // (the family's tooltip): a reader hears it with the row, and one Esc chooses none (D13.5).
   const [cut, setCut] = useState(false);
+  const hint = (
+    <span className="rvp-tip">
+      {cut && <span className="rvp-tip-name">{nameOf(row)}</span>}
+      {factsOf(row).join(" · ")}
+    </span>
+  );
   return (
     <ListRow
       id={row.id}
       textValue={nameOf(row)}
-      tip={
-        <span className="rvp-tip">
-          {cut && <span className="rvp-tip-name">{nameOf(row)}</span>}
-          {factsOf(row).join(" · ")}
-        </span>
-      }
-      tipToPointer={!cut}
       menu={row.removing ? undefined : () => <FolderMenu row={row} act={act} />}
       data-needs={NEEDS_YOU.has(row.state) || undefined}
     >
@@ -348,13 +366,19 @@ function FolderRowView({ row, ctx }: { row: FolderRow; ctx: ViewCtx }) {
         <Mark row={row} />
       </RowLead>
       <RowLabel>
-        <CutWords
-          text={nameOf(row)}
-          suffix={
-            row.pr !== undefined ? <span className="ui-text-meta">#{row.pr}</span> : undefined
-          }
-          onCut={setCut}
-        />
+        <span className="rvp-hinted" {...TIPS_BELOW}>
+          <Tooltip tip={hint}>
+            <span className="rvp-hinted">
+              <CutWords
+                text={nameOf(row)}
+                suffix={
+                  row.pr !== undefined ? <span className="ui-text-meta">#{row.pr}</span> : undefined
+                }
+                onCut={setCut}
+              />
+            </span>
+          </Tooltip>
+        </span>
         <span className="sr-only">. {factsOf(row).join(", ")}</span>
       </RowLabel>
       <RowTrail>
@@ -377,7 +401,7 @@ function FolderRowView({ row, ctx }: { row: FolderRow; ctx: ViewCtx }) {
             </Button>
           )}
           {row.goesWhenFinished && <span className="rvp-words">goes once merged</span>}
-          {!below && manyRepos && <span className="rvp-words rvp-repo-tag">{row.repo}</span>}
+          {!below && otherRepo && <span className="rvp-words">{row.repo}</span>}
           {words && <span className="rvp-words">{words}</span>}
           <Size gb={row.sizeGb} />
           <span className="rvp-age">{ageSaid(row.landedMin ?? row.ageMin)}</span>
@@ -391,13 +415,13 @@ function FolderRowView({ row, ctx }: { row: FolderRow; ctx: ViewCtx }) {
         </span>
       </RowTrail>
       {below && (
-        <RowBelow clamp={NEEDS_YOU.has(row.state) ? 2 : 1}>
+        <RowBelow clamp={2}>
           <span
             className="rvp-reason"
             data-tone={row.removeFailed || NEEDS_YOU.has(row.state) ? "needs" : undefined}
           >
             {below}
-            {manyRepos && <span className="rvp-repo-tag"> · {row.repo}</span>}
+            {otherRepo && <span> · {row.repo}</span>}
           </span>
         </RowBelow>
       )}
@@ -409,14 +433,14 @@ function FolderRowView({ row, ctx }: { row: FolderRow; ctx: ViewCtx }) {
 function CloneFailedRow({ repo, act }: { repo: RepoHead; act: Act }) {
   const why = repo.clone?.kind === "failed" ? repo.clone.why : "";
   return (
-    <ListRow id={`clone:${repo.name}`} textValue={`Cloning ${repo.name} failed`}>
+    <ListRow id={`clone:${repo.name}`} textValue={`Clone failed: ${repo.name}`}>
       <RowLead>
         <span className="rvp-mark" data-tone="needs" role="img" aria-label="Clone failed">
           <CircleX aria-hidden="true" />
         </span>
       </RowLead>
       <RowLabel>
-        <CutWords text={`Cloning ${repo.name} failed`} />
+        <CutWords text={`Clone failed: ${repo.name}`} />
       </RowLabel>
       <RowTrail>
         <span className="rvp-trail ui-text-meta">
@@ -538,7 +562,7 @@ interface ViewCtx {
   data: ReposData;
   act: Act;
   /** More than one repo has folders: rows say their repo. */
-  manyRepos: boolean;
+  firstRepo: string | undefined;
 }
 
 /** The confirm lists the view can ask. Each lists what goes, what stays and why, first. */
@@ -561,6 +585,8 @@ export interface Confirm {
   then: (rows: FolderRow[]) => void;
   /** Whether it gives room back: said once, in the summary. Mark done gives none. */
   frees: boolean;
+  /** The way out's words, where Cancel says too little (D14.2's "Keep listing them"). */
+  cancel?: string;
 }
 
 /** The sweep's and the person's removals, as the log says them. */
@@ -596,7 +622,8 @@ const EMPTY_SAID: Record<Filter, string> = {
 interface Told {
   cause: string;
   says: string;
-  undo?: RemovedLine;
+  /** What Restore brings back: every folder the act removed. */
+  undo?: RemovedLine[];
 }
 
 /**
@@ -608,9 +635,16 @@ export function ReposView({
   remember = false,
   everythingFolded = false,
   onLive,
+  chosen: chosenAtStart,
+  opens,
 }: {
   data: ReposData;
   did: Did;
+  /** Folders chosen as it opens, by id: a bulk act's story (#7999). */
+  chosen?: string[];
+  /** A confirm list open as it opens: Put away on what is chosen (#7999), or what can go under
+   *  pressure (#8000). */
+  opens?: "put-away" | "can-go";
   /** Keep the folds for the workspace, in this browser. */
   remember?: boolean;
   /** Every group starts folded: the view at rest. */
@@ -625,9 +659,12 @@ export function ReposView({
   const [freeGb, setFreeGb] = useState(given.freeGb);
   const [largest, setLargest] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
-  const [selected, setSelected] = useState<Selection>(new Set());
+  const [selected, setSelected] = useState<Selection>(() => new Set(chosenAtStart ?? []));
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [told, setTold] = useState<Told | null>(null);
+  const [waitingTasks, setWaitingTasks] = useState(given.waitingForDisk ?? []);
+  // What opened the confirm list, which the keyboard goes back to as it closes (2.4.3).
+  const opener = useRef<HTMLElement | null>(null);
   const [folds, setFold] = useFolds(given.workspace, remember);
   const view = useRef<HTMLDivElement>(null);
   const pinned = useRef<HTMLDivElement>(null);
@@ -650,10 +687,18 @@ export function ReposView({
     if (pinned.current) watch.observe(pinned.current);
     return () => watch.disconnect();
   }, []);
-  const data: ReposData = { ...given, rows, removed, repos, sweep, freeGb };
+  const data: ReposData = {
+    ...given,
+    rows,
+    removed,
+    repos,
+    sweep,
+    freeGb,
+    waitingForDisk: waitingTasks,
+  };
   useEffect(() => {
-    onLive?.({ ...given, rows, removed, repos, sweep, freeGb });
-  }, [onLive, given, rows, removed, repos, sweep, freeGb]);
+    onLive?.({ ...given, rows, removed, repos, sweep, freeGb, waitingForDisk: waitingTasks });
+  }, [onLive, given, rows, removed, repos, sweep, freeGb, waitingTasks]);
   const timers = useRef<number[]>([]);
   useEffect(() => () => timers.current.forEach((t) => window.clearTimeout(t)), []);
   const later = (ms: number, f: () => void) => timers.current.push(window.setTimeout(f, ms));
@@ -679,14 +724,14 @@ export function ReposView({
       setRows((was) => was.filter((r) => !ids.has(r.id)));
       setRemoved((was) => [...lines, ...was]);
       setFreeGb((was) => was + sum(these));
-      setTold(
-        lines.length === 1
-          ? { cause: "repos-removed", says: `“${nameOf(lines[0].row)}” removed.`, undo: lines[0] }
-          : {
-              cause: "repos-removed",
-              says: `${folders(lines.length)} removed, ${gbSaid(sum(these))} back.`,
-            },
-      );
+      setTold({
+        cause: "repos-removed",
+        says:
+          lines.length === 1
+            ? `“${nameOf(lines[0].row)}” removed.`
+            : `${folders(lines.length)} removed, ${gbSaid(sum(these))} back.`,
+        undo: lines,
+      });
     });
     did(
       `Remove ${folders(these.length)} (renamed to the trash, then deleted): ${gbSaid(sum(these))}`,
@@ -774,6 +819,7 @@ export function ReposView({
     c: Omit<Confirm, "goes" | "stays">,
   ) => {
     const goes = these.filter((r) => stays(r) === undefined).sort(largestFirst);
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setConfirm({
       ...c,
       goes: goes.map((r) => ({
@@ -821,8 +867,9 @@ export function ReposView({
         (r) => removeStays(r),
         {
           title: "Remove finished folders, now and from now on?",
-          says: "These finished folders are removed and their merged branches deleted. From now on a finished folder goes by itself once no chat holds it; the view's ⋯ turns that off.",
-          verb: "Remove, and keep doing it",
+          says: "These finished folders are removed and their merged branches deleted. From now on a finished folder goes by itself once no chat holds it. “Keep listing them” leaves them, and asks again.",
+          verb: "Remove them, and keep removing",
+          cancel: "Keep listing them",
           frees: true,
           then: (g) => {
             setSweep("on");
@@ -858,6 +905,47 @@ export function ReposView({
       ),
   };
 
+  /** **The switch** (D10.5): on goes through the list where anything can go, at once where
+   *  nothing can; off is one press, and a standing line says it is off. */
+  const turnSweep = (s: Sweep) => {
+    if (s === "on" && removable(rows).length) return ask.firstSweep();
+    setSweep(s);
+    did(s === "on" ? "Remove finished folders: on" : "Remove finished folders: off");
+  };
+  /** **Start anyway** (D14.4): the next waiting task starts below the floor; the rest wait,
+   *  and resume one at a time as room comes back. */
+  const startAnyway = () => {
+    const [next, ...rest] = waitingTasks;
+    if (next === undefined) return;
+    setWaitingTasks(rest);
+    did(`Start “${next}” anyway: cut its folder below ${NO_NEW_FOLDERS_GB} GB free`);
+  };
+
+  /** Restore, after an act: every folder it removed comes back. */
+  const restoreAll = (lines: RemovedLine[]) => {
+    if (lines.length === 1) return act.restore(lines[0]);
+    const ids = new Set(lines.map((l) => l.id));
+    setRemoved((was) => was.filter((l) => !ids.has(l.id)));
+    setRows((was) => [
+      ...was,
+      ...lines.map((l) => ({ ...l.row, restored: true, swept: undefined })),
+    ]);
+    setFreeGb((was) => was - lines.reduce((a, l) => a + l.gb, 0));
+    setTold({
+      cause: "repos-restored",
+      says: `${folders(lines.length)} restored. Their build outputs are not restored.`,
+    });
+    did(`Restore ${folders(lines.length)}: cut each folder again from its branch`);
+  };
+
+  // A story's confirm list opens once, as the view opens, on what it was handed.
+  useEffect(() => {
+    if (opens === "can-go") ask.canGo();
+    else if (opens === "put-away")
+      ask.putAway(given.rows.filter((r) => chosenAtStart?.includes(r.id)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the view opens
+  }, []);
+
   /* What is drawn, in order. */
   const needs = rows.filter((r) => NEEDS_YOU.has(r.state)).sort(byUrgency);
   const failedClones = repos.filter((r) => r.clone?.kind === "failed");
@@ -874,8 +962,10 @@ export function ReposView({
   const dormant = rows.filter((r) => r.state === "dormant").sort(largestFirst);
   const today = removed.filter((l) => l.day === "Today");
   const earlier = removed.filter((l) => l.day !== "Today");
-  const manyRepos = new Set(rows.map((r) => r.repo)).size > 1;
-  const ctx: ViewCtx = { data, act, manyRepos };
+  // With folders in more than one repo, rows of any but the first say their repo.
+  const firstRepo =
+    new Set(rows.map((r) => r.repo)).size > 1 ? repos.find((r) => !r.clone)?.name : undefined;
+  const ctx: ViewCtx = { data, act, firstRepo };
   const folded = (id: FoldKey, n: number) => folds[id] ?? (everythingFolded || n > FOLDS_PAST);
   const shownIds: string[] = [];
   const rowOf = (row: FolderRow) => {
@@ -1020,12 +1110,7 @@ export function ReposView({
             {pressure && <TriangleAlert aria-hidden="true" />}
             {gbSaid(freeGb)} free
           </span>
-          <ViewOptions
-            sweep={sweep}
-            onSweep={(s) => (s === "on" ? ask.firstSweep() : setSweep(s))}
-            largest={largest}
-            onLargest={setLargest}
-          />
+          <ViewOptions sweep={sweep} onSweep={turnSweep} largest={largest} onLargest={setLargest} />
         </div>
         {(rows.length > 0 || failedClones.length > 0 || removed.length > 0) && (
           <Filters
@@ -1039,43 +1124,42 @@ export function ReposView({
             today={today.length}
             removed={removed.length}
             ask={ask}
+            filterAct={
+              filterAct === undefined
+                ? undefined
+                : {
+                    label: filterAct === "remove" ? "Remove…" : "Put away…",
+                    onPress: () =>
+                      filterAct === "remove" ? ask.remove(finished) : ask.putAway(dormant),
+                  }
+            }
           />
         )}
-        {!tiles && filterAct && (
-          <div className="rvp-filter-bar">
-            <Button
-              size="sm"
-              variant="secondary"
-              onPress={() => (filterAct === "remove" ? ask.remove(finished) : ask.putAway(dormant))}
-            >
-              {filterAct === "remove" ? "Remove…" : "Put away…"}
-            </Button>
-          </div>
-        )}
-      </div>
-      {told &&
-        (told.undo ? (
-          <Notice
-            cause={told.cause}
-            tone="news"
-            onDismiss={() => setTold(null)}
-            fixes={[
-              {
-                label: "Restore",
-                onPress: () => {
-                  if (told.undo) act.restore(told.undo);
+        {/* The line said after an act stands in the pinned block, so it is always in sight. */}
+        {told &&
+          (told.undo ? (
+            <Notice
+              cause={told.cause}
+              tone="news"
+              onDismiss={() => setTold(null)}
+              fixes={[
+                {
+                  label: "Restore",
+                  onPress: () => {
+                    if (told.undo) restoreAll(told.undo);
+                  },
                 },
-              },
-            ]}
-          >
-            {told.says}
-          </Notice>
-        ) : (
-          <Notice cause={told.cause} tone="news" onDismiss={() => setTold(null)}>
-            {told.says}
-          </Notice>
-        ))}
-      <Notices data={data} ask={ask} />
+              ]}
+            >
+              {told.says}
+            </Notice>
+          ) : (
+            <Notice cause={told.cause} tone="news" onDismiss={() => setTold(null)}>
+              {told.says}
+            </Notice>
+          ))}
+      </div>
+      <Notices data={data} ask={ask} onSweep={turnSweep} onStartAnyway={startAnyway} />
       <div
         className="rvp-list"
         onKeyDownCapture={(event) => {
@@ -1128,12 +1212,47 @@ export function ReposView({
           rows={chosenRows}
           onClear={() => setSelected(new Set())}
           ask={ask}
-          did={did}
-          change={(f) => setRows((was) => was.map((r) => (chosen.has(r.id) ? f(r) : r)))}
-          onFreed={(gb) => setFreeGb((was) => was + gb)}
+          apply={{
+            clearBuild: (these) => {
+              const ids = new Set(these.map((r) => r.id));
+              const gb = these.reduce((t, r) => t + r.buildGb, 0);
+              setRows((was) =>
+                was.map((r) =>
+                  ids.has(r.id)
+                    ? { ...r, sizeGb: +(r.sizeGb - r.buildGb).toFixed(1), buildGb: 0 }
+                    : r,
+                ),
+              );
+              setFreeGb((was) => was + gb);
+              did(`Clear build outputs of ${folders(these.length)}: ${gbSaid(gb)}`);
+            },
+            whenMerged: (these) => {
+              const ids = new Set(these.map((r) => r.id));
+              setRows((was) =>
+                was.map((r) => (ids.has(r.id) ? { ...r, goesWhenFinished: true } : r)),
+              );
+              did(`Remove ${folders(these.length)} by themselves once merged`);
+            },
+          }}
         />
       )}
-      {confirm && <ConfirmList confirm={confirm} onClose={() => setConfirm(null)} />}
+      {confirm && (
+        <ConfirmList
+          confirm={confirm}
+          onClose={() => setConfirm(null)}
+          afterClose={() => {
+            // **Back to what opened it** (2.4.3): the opener where it is still drawn and takes
+            // the keyboard; else its tile's filter; else the list.
+            const was = opener.current;
+            was?.focus();
+            if (was && document.activeElement === was) return;
+            const tile = was?.closest(".rvp-tile")?.querySelector<HTMLElement>("button");
+            tile?.focus();
+            if (tile && document.activeElement === tile) return;
+            view.current?.querySelector<HTMLElement>('[role="grid"]')?.focus();
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -1167,11 +1286,10 @@ function useFolds(workspace: string, remember: boolean) {
 }
 
 /**
- * **The filters**: each number said once. In the Tall frame, the big tiles (ruling 2), each a
- * filter, the chosen one pressed and ticked, Everything the way back; Finished and Dormant show
- * their act on hover or focus, over the tile. Elsewhere, one strip of chips that wraps (to two
- * lines in the sidebar), the chosen one pressed and ticked; its act stands under it while
- * Finished or Dormant is chosen.
+ * **The filters**: each number said once, none at zero. In the Tall frame, the big tiles (D11.2),
+ * each sized to its words, never cut; Finished and Dormant carry their act under them, a quiet
+ * link. Elsewhere, one strip of chips that wraps, the chosen one pressed and ticked, and the act
+ * of a chosen Finished or Dormant at the strip's end.
  */
 function Filters({
   tiles,
@@ -1184,6 +1302,7 @@ function Filters({
   today,
   removed,
   ask,
+  filterAct,
 }: {
   tiles: boolean;
   filter: Filter;
@@ -1195,134 +1314,96 @@ function Filters({
   today: number;
   removed: number;
   ask: Ask;
+  filterAct?: { label: string; onPress: () => void };
 }) {
   const goes = removable(finished);
-  const held = finished.length - goes.length;
-  if (!tiles) {
-    const chips: { id: Filter; said: ReactNode; tip?: string }[] = [
-      ...(needs > 0
-        ? [
-            {
-              id: "needs" as const,
-              said: (
-                <>
-                  Need you <RoundCount count={needs} at="inline" said={String(needs)} />
-                </>
-              ),
-            },
-          ]
-        : []),
-      {
-        id: "finished",
-        said: (
-          <>
-            {goes.length} finished
-            <span className="rvp-chip-more"> · {gbSaid(sum(goes))}</span>
-            {held > 0 && <span className="rvp-chip-more rvp-quiet"> · {held} held</span>}
-          </>
-        ),
-        tip: `${folders(goes.length)} can go, ${gbSaid(sum(goes))}${held ? `; ${held} held` : ""}`,
-      },
-      {
-        id: "dormant",
-        said: (
-          <>
-            {dormant.length} dormant
-            <span className="rvp-chip-more"> · {gbSaid(sum(dormant))}</span>
-          </>
-        ),
-        tip: `${folders(dormant.length)} dormant, ${gbSaid(sum(dormant))}`,
-      },
-      {
-        id: "all",
-        said: (
-          <>
-            Everything<span className="rvp-chip-more"> · {gbSaid(sum(all))}</span>
-          </>
-        ),
-        tip: `${folders(all.length)}, ${gbSaid(sum(all))}`,
-      },
-      ...(removed > 0
-        ? [
-            {
-              id: "removed" as const,
-              said: (
-                <>
-                  {today || removed} removed
-                  <span className="rvp-chip-more">{today ? " today" : ""}</span>
-                </>
-              ),
-            },
-          ]
-        : []),
-    ];
+  // Held: a chat holds it. One being removed or restored by the person is not held.
+  const held = finished.filter((r) => r.heldBy && !r.removing).length;
+  const items: {
+    id: Filter;
+    big: string;
+    small: ReactNode;
+    tip?: string;
+    act?: { label: string; onPress: () => void };
+  }[] = [];
+  if (needs > 0) items.push({ id: "needs", big: String(needs), small: "need you" });
+  if (goes.length > 0 || held > 0)
+    items.push({
+      id: "finished",
+      big: goes.length ? String(goes.length) : String(held),
+      small: goes.length ? (
+        <>
+          finished · {gbSaid(sum(goes))}
+          {held > 0 && <span className="rvp-quiet"> · {held} held</span>}
+        </>
+      ) : (
+        "finished, held"
+      ),
+      tip: `${folders(goes.length)} can go, ${gbSaid(sum(goes))}${held ? `; ${held} held by a chat` : ""}`,
+      act: goes.length ? { label: "Remove…", onPress: () => ask.remove(finished) } : undefined,
+    });
+  if (dormant.length > 0)
+    items.push({
+      id: "dormant",
+      big: String(dormant.length),
+      small: `dormant · ${gbSaid(sum(dormant))}`,
+      act: { label: "Put away…", onPress: () => ask.putAway(dormant) },
+    });
+  items.push({
+    id: "all",
+    big: "Everything",
+    small: gbSaid(sum(all)),
+    tip: `${folders(all.length)}, ${gbSaid(sum(all))}`,
+  });
+  if (removed > 0)
+    items.push({
+      id: "removed",
+      big: String(today || removed),
+      small: today ? "removed today" : "removed",
+    });
+  const pick = (id: Filter) => onFilter(filter === id && id !== "all" ? "all" : id);
+  if (!tiles)
     return (
       <div className="rvp-chips" role="group" aria-label="Show">
-        {chips.map((c) => {
+        {items.map((c) => {
           const on = filter === c.id;
           return (
             <ToggleButton
               key={c.id}
               size="sm"
               isSelected={on}
-              onChange={() => onFilter(on && c.id !== "all" ? "all" : c.id)}
+              onChange={() => pick(c.id)}
               tooltip={c.tip}
             >
               {on && <Check aria-hidden="true" className="rvp-check" />}
-              {c.said}
+              {c.id === "all" ? (
+                <>Everything · {c.small}</>
+              ) : (
+                <>
+                  {c.big} {c.small}
+                </>
+              )}
             </ToggleButton>
           );
         })}
+        {filterAct && (
+          <Button size="sm" variant="secondary" onPress={filterAct.onPress}>
+            {filterAct.label}
+          </Button>
+        )}
       </div>
     );
-  }
-  const big: {
-    id: Filter;
-    big: string;
-    small: ReactNode;
-    action?: { label: string; onPress: () => void };
-  }[] = [
-    ...(needs > 0 ? [{ id: "needs" as const, big: String(needs), small: "need you" }] : []),
-    {
-      id: "finished",
-      big: String(goes.length),
-      small: (
-        <>
-          finished · {gbSaid(sum(goes))}
-          {held > 0 && <span className="rvp-quiet"> · {held} held</span>}
-        </>
-      ),
-      action: goes.length ? { label: "Remove…", onPress: () => ask.remove(finished) } : undefined,
-    },
-    {
-      id: "dormant",
-      big: String(dormant.length),
-      small: `dormant · ${gbSaid(sum(dormant))}`,
-      action: dormant.length
-        ? { label: "Put away…", onPress: () => ask.putAway(dormant) }
-        : undefined,
-    },
-    { id: "all", big: "Everything", small: `${gbSaid(sum(all))} in ${all.length}` },
-    ...(removed > 0
-      ? [
-          {
-            id: "removed" as const,
-            big: String(today || removed),
-            small: today ? "removed today" : "removed",
-          },
-        ]
-      : []),
-  ];
   return (
     <div className="rvp-tiles" role="group" aria-label="Show">
-      {big.map((t) => {
+      {items.map((t) => {
         const on = filter === t.id;
         return (
-          <div key={t.id} className="rvp-tile" data-selected={on || undefined}>
+          <div key={t.id} className="rvp-tile">
             <ToggleButton
               size="lg"
               isSelected={on}
-              onChange={() => onFilter(on && t.id !== "all" ? "all" : t.id)}
+              onChange={() => pick(t.id)}
+              tooltip={t.tip}
               className="rvp-tile-button"
             >
               {on && <Check aria-hidden="true" className="rvp-check" />}
@@ -1331,12 +1412,10 @@ function Filters({
               </span>
               <span className="rvp-small">{t.small}</span>
             </ToggleButton>
-            {t.action && (
-              <span className="rvp-tile-action">
-                <Button size="sm" variant="secondary" onPress={t.action.onPress}>
-                  {t.action.label}
-                </Button>
-              </span>
+            {t.act && (
+              <Button size="sm" variant="quiet-link" onPress={t.act.onPress}>
+                {t.act.label}
+              </Button>
             )}
           </div>
         );
@@ -1345,7 +1424,8 @@ function Filters({
   );
 }
 
-/** **The view's options**: the per-project sweep switch (#8001) and largest first. */
+/** **The view's options**: the per-project switch "Remove finished folders" (D10.5) and largest
+ *  first. */
 function ViewOptions({
   sweep,
   onSweep,
@@ -1376,9 +1456,9 @@ function ViewOptions({
           if (sweepOn !== (sweep === "on")) onSweep(sweepOn ? "on" : "off");
         }}
       >
-        <MenuItem id="sweep" textValue="Remove finished folders by themselves">
+        <MenuItem id="sweep" textValue="Remove finished folders">
           <MenuWords
-            said="Remove finished folders by themselves"
+            said="Remove finished folders"
             under="This project: a merged folder no chat holds goes once it settles"
           />
         </MenuItem>
@@ -1390,36 +1470,68 @@ function ViewOptions({
   );
 }
 
-/** **The standing lines**: the first sweep's one path, the sweep's off switch, and the disk's. */
-function Notices({ data, ask }: { data: ReposData; ask: Ask }) {
+/**
+ * **The standing lines**: the first sweep's one path; the switch's off, said whether or not
+ * anything is finished; and the disk's, naming the next task waiting for room with its Start
+ * anyway (D14.4).
+ */
+function Notices({
+  data,
+  ask,
+  onSweep,
+  onStartAnyway,
+}: {
+  data: ReposData;
+  ask: Ask;
+  onSweep: (s: Sweep) => void;
+  onStartAnyway: () => void;
+}) {
   const goes = removable(data.rows);
   const pressure = underPressure(data);
   const waiting = data.waitingForDisk ?? [];
+  const floor = data.freeGb < NO_NEW_FOLDERS_GB;
   return (
     <>
-      {data.sweep !== "on" && goes.length > 0 && (
+      {data.sweep === "first" && goes.length > 0 && (
         <Notice
-          cause={data.sweep === "first" ? "repos-first-sweep" : "repos-sweep-off"}
+          cause="repos-first-sweep"
           tone="news"
           fixes={[{ label: "Review the list…", onPress: () => ask.firstSweep() }]}
         >
-          {data.sweep === "first"
-            ? "Finished folders can now go by themselves. This first time, review the list."
-            : "Finished folders stay until you remove them: removing them by themselves is off for this project."}
+          Finished folders can now go by themselves. This first time, review the list.
+        </Notice>
+      )}
+      {data.sweep === "off" && (
+        <Notice
+          cause="repos-sweep-off"
+          tone="news"
+          fixes={[{ label: "Turn it on", onPress: () => onSweep("on") }]}
+        >
+          Remove finished folders is off for this project: finished folders stay until you remove
+          them.
         </Notice>
       )}
       {pressure && (
         <Notice
           cause="repos-disk-low"
           tone="trouble"
-          fixes={[{ label: "Review what can go…", onPress: () => ask.canGo() }]}
+          fixes={
+            floor && waiting.length
+              ? [
+                  { label: "Start anyway", onPress: onStartAnyway },
+                  { label: "Review what can go…", onPress: () => ask.canGo() },
+                ]
+              : [{ label: "Review what can go…", onPress: () => ask.canGo() }]
+          }
         >
           Disk is low: {gbSaid(data.freeGb)} free.{" "}
           {data.idleCleared
             ? `The build outputs of ${folders(data.idleCleared.folders, "idle folder")} were cleared, ${gbSaid(data.idleCleared.gb)}. `
             : ""}
-          {data.freeGb < NO_NEW_FOLDERS_GB
-            ? `Below ${NO_NEW_FOLDERS_GB} GB no task folder is cut${waiting.length ? `: ${waiting.map((t) => `“${t}”`).join(" and ")} wait for room.` : "."}`
+          {floor
+            ? waiting.length
+              ? `Below ${NO_NEW_FOLDERS_GB} GB no task folder is cut: “${waiting[0]}” waits for room${waiting.length > 1 ? `, then ${waiting.length - 1} more, one at a time` : ""}.`
+              : `Below ${NO_NEW_FOLDERS_GB} GB no task folder is cut.`
             : `Below ${NO_NEW_FOLDERS_GB} GB, new task folders wait.`}
         </Notice>
       )}
@@ -1427,74 +1539,80 @@ function Notices({ data, ask }: { data: ReposData; ask: Ask }) {
   );
 }
 
-/** **What the selection bar may do**: only acts that fit every chosen row. */
-function fitsAll(rows: FolderRow[]) {
-  return {
-    remove: rows.every((r) => removeStays(r, true) === undefined),
-    putAway: rows.every((r) => putAwayStays(r) === undefined),
-    build: rows.every((r) => r.buildGb > 0),
-    markDone: rows.every((r) => r.state !== "landed" && r.pr === undefined),
-    whenMerged: rows.every(
-      (r) => r.state !== "landed" && r.pr !== undefined && !r.goesWhenFinished,
-    ),
-  };
+/** An act of the selection bar, and how many of the chosen rows it fits. */
+interface Fit {
+  id: string;
+  label: string;
+  run: () => void;
 }
 
 /**
- * **The selection bar** (#7994): one line, the chosen count, one primary act that fits every
- * chosen row, the rest that fit in its ⋯, and ✕ (or Esc) to choose none.
+ * **What the selection bar may do**: every act that fits at least one chosen row, said with how
+ * many it fits ("Remove 1 of 5…"); its list says what stays and why.
+ */
+function fitsSome(rows: FolderRow[], ask: Ask, apply: Apply): Fit[] {
+  const n = rows.length;
+  const of = (k: number, words: string) => (k === n ? `${words}…` : `${words} ${k} of ${n}…`);
+  const removeK = rows.filter((r) => removeStays(r, true) === undefined).length;
+  const awayK = rows.filter((r) => putAwayStays(r) === undefined).length;
+  const built = rows.filter((r) => r.buildGb > 0);
+  const doneK = rows.filter((r) => r.state !== "landed" && r.pr === undefined).length;
+  const merging = rows.filter(
+    (r) => r.state !== "landed" && r.pr !== undefined && !r.goesWhenFinished,
+  );
+  const fits: (Fit | false)[] = [
+    removeK > 0 && {
+      id: "remove",
+      label: of(removeK, "Remove"),
+      run: () => ask.remove(rows, true),
+    },
+    awayK > 0 && { id: "away", label: of(awayK, "Put away"), run: () => ask.putAway(rows) },
+    built.length > 0 && {
+      id: "build",
+      label: `Clear build outputs · ${gbSaid(built.reduce((a, r) => a + r.buildGb, 0))}`,
+      run: () => apply.clearBuild(built),
+    },
+    doneK > 0 && { id: "done", label: of(doneK, "Mark done"), run: () => ask.markDone(rows) },
+    merging.length > 0 && {
+      id: "when",
+      label: "Remove once merged",
+      run: () => apply.whenMerged(merging),
+    },
+  ];
+  return fits.filter((f): f is Fit => f !== false);
+}
+
+/** What the selection bar changes at once, with no list: nothing it does removes a folder. */
+interface Apply {
+  clearBuild: (rows: FolderRow[]) => void;
+  whenMerged: (rows: FolderRow[]) => void;
+}
+
+/**
+ * **The selection bar** (#7994, #7999): one line, the chosen count, one primary act, the rest in
+ * its ⋯, and ✕ (or Esc) to choose none.
  */
 function SelectionBar({
   rows,
   onClear,
   ask,
-  did,
-  change,
-  onFreed,
+  apply,
 }: {
   rows: FolderRow[];
   onClear: () => void;
   ask: Ask;
-  did: Did;
-  change: (f: (r: FolderRow) => FolderRow) => void;
-  onFreed: (gb: number) => void;
+  apply: Apply;
 }) {
-  const fits = fitsAll(rows);
-  const build = rows.reduce((a, r) => a + r.buildGb, 0);
-  const acts = [
-    fits.remove && { id: "remove", label: "Remove…", run: () => ask.remove(rows, true) },
-    fits.putAway && { id: "away", label: "Put away…", run: () => ask.putAway(rows) },
-    fits.build && {
-      id: "build",
-      label: `Clear build outputs · ${gbSaid(build)}`,
-      run: () => {
-        change((r) => ({ ...r, sizeGb: +(r.sizeGb - r.buildGb).toFixed(1), buildGb: 0 }));
-        onFreed(build);
-        did(`Clear build outputs of ${folders(rows.length)}: ${gbSaid(build)}`);
-      },
-    },
-    fits.markDone && { id: "done", label: "Mark done…", run: () => ask.markDone(rows) },
-    fits.whenMerged && {
-      id: "when",
-      label: "Remove once merged",
-      run: () => {
-        change((r) => ({ ...r, goesWhenFinished: true }));
-        did(`Remove ${folders(rows.length)} by themselves once merged`);
-      },
-    },
-  ].filter((a): a is { id: string; label: string; run: () => void } => Boolean(a));
-  const [primary, ...rest] = acts;
+  const [primary, ...rest] = fitsSome(rows, ask, apply);
   return (
     <div className="rvp-selbar" role="toolbar" aria-label="Chosen folders">
       <span className="rvp-selcount">
         {rows.length} chosen · {gbSaid(sum(rows))}
       </span>
-      {primary ? (
+      {primary && (
         <Button size="sm" variant="secondary" onPress={primary.run}>
           {primary.label}
         </Button>
-      ) : (
-        <span className="ui-text-meta">No act fits them all</span>
       )}
       {rest.length > 0 && (
         <MenuTrigger>
@@ -1532,11 +1650,19 @@ function SelectionBar({
 const CONFIRM_SHOWN = 7;
 
 /**
- * **The confirm list** (#5212): what goes (largest first, with its repo and its branch), what
- * stays and why; one total, in the summary. Each list is a stop of its own, which the keyboard
- * scrolls.
+ * **The confirm list** (#5212, #7999): what goes (largest first, with its repo and its branch),
+ * what stays and why; one total, in the summary. Each list is a stop of its own, which the
+ * keyboard scrolls. As it closes the keyboard goes back to what opened it (`afterClose`).
  */
-export function ConfirmList({ confirm, onClose }: { confirm: Confirm; onClose: () => void }) {
+export function ConfirmList({
+  confirm,
+  onClose,
+  afterClose,
+}: {
+  confirm: Confirm;
+  onClose: () => void;
+  afterClose?: () => void;
+}) {
   const { goes, stays } = confirm;
   const gb = sum(goes.map((g) => g.row));
   return (
@@ -1544,6 +1670,9 @@ export function ConfirmList({ confirm, onClose }: { confirm: Confirm; onClose: (
       title={confirm.title}
       description={confirm.says}
       onClose={onClose}
+      afterClose={afterClose}
+      returnFocus={afterClose === undefined ? undefined : () => false}
+      cancel={confirm.cancel === undefined ? undefined : { children: confirm.cancel }}
       summary={[
         confirm.frees
           ? `${folders(goes.length)} go, ${gbSaid(gb)} back`
@@ -1710,11 +1839,15 @@ export function ReposViewPrototype({
   frame: initialFrame = "panel",
   remember = false,
   everythingFolded = false,
+  chosen,
+  opens,
 }: {
   data: ReposData;
   frame?: FrameKey;
   remember?: boolean;
   everythingFolded?: boolean;
+  chosen?: string[];
+  opens?: "put-away" | "can-go";
 }) {
   const [frame, setFrame] = useState<FrameKey>(initialFrame);
   const [live, setLive] = useState(data);
@@ -1734,6 +1867,8 @@ export function ReposViewPrototype({
                 remember={remember}
                 everythingFolded={everythingFolded}
                 onLive={setLive}
+                chosen={chosen}
+                opens={opens}
               />
             </div>
           </Panel>

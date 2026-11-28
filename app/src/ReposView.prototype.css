@@ -25,6 +25,12 @@
   min-inline-size: 0;
 }
 
+/* The Panel holds the frame's size, so the view scrolls inside it (critique 3, blocker 1). */
+.rvp-frame > [data-scope="panel"] {
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+
 /* The one scroller: nothing in it scrolls sideways. */
 .rvp-scroll {
   block-size: 100%;
@@ -34,6 +40,8 @@
 }
 
 .rvp-view {
+  /* Its sticky parts stack inside it, never over a dialog (critique 3, blocker 2). */
+  isolation: isolate;
   /* The pinned block's height, read as it is drawn (`ReposView`). */
   --rvp-pinned: 0px;
   container-type: inline-size;
@@ -63,8 +71,9 @@
   background: var(--surface-base);
 }
 
-/* An open group's name stays in sight under the pinned block. */
-.rvp-list [data-fold] {
+/* An open group's name stays in sight under the pinned block; a sub-group's line scrolls by,
+   so it never hides the group's name. */
+.rvp-list [data-part="header"][data-fold] {
   position: sticky;
   inset-block-start: var(--rvp-pinned, 0);
   z-index: 4;
@@ -139,20 +148,17 @@
 .rvp-quiet {
   color: var(--text-secondary);
 }
-.rvp-filter-bar {
-  display: flex;
-  gap: var(--space-2);
-}
 
 .rvp-tiles {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
-  gap: var(--space-3);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
 }
+/* A tile is as wide as its words, which are never cut; tiles that do not fit wrap. */
 .rvp-tile {
-  position: relative;
   display: grid;
-  min-inline-size: 0;
+  justify-items: start;
+  flex: 1 0 auto;
 }
 .rvp-tile-button {
   inline-size: 100%;
@@ -169,22 +175,7 @@
 .rvp-small {
   color: var(--text-secondary);
   font-weight: var(--font-weight-regular);
-  min-inline-size: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
-}
-/* A tile's act stands over its end on hover or focus: no band is kept for it. */
-.rvp-tile-action {
-  position: absolute;
-  inset-block: 0;
-  inset-inline-end: var(--space-2);
-  display: flex;
-  align-items: center;
-  visibility: hidden;
-}
-.rvp-tile:is(:hover, :focus-within) .rvp-tile-action {
-  visibility: visible;
 }
 
 /* ── a row ── */
@@ -201,6 +192,12 @@
   min-inline-size: 100%;
   overflow: hidden;
   white-space: nowrap;
+}
+/* The name's hint target: the name's whole room, at no width of its own. */
+.rvp-hinted {
+  display: flex;
+  inline-size: 0;
+  min-inline-size: 100%;
 }
 .rvp-cut {
   overflow: hidden;
@@ -224,9 +221,6 @@
 }
 .rvp-reason[data-tone="needs"] {
   color: var(--text-primary);
-}
-.rvp-repo-tag {
-  color: var(--text-secondary);
 }
 
 .rvp-mark {
@@ -384,7 +378,7 @@
   .rvp-age,
   .rvp-words,
   .rvp-primary,
-  .rvp-chip-more,
+  .rvp-suffix,
   .rvp-facts {
     display: none;
   }

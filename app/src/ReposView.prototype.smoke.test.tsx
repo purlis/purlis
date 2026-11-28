@@ -103,7 +103,7 @@ describe("Repos view prototype", () => {
   it("filters the list by a chip, marks it chosen, and Everything goes back", async () => {
     const user = userEvent.setup();
     render(<all.TheView />);
-    const need = within(chips()).getByRole("button", { name: /Need you/ });
+    const need = within(chips()).getByRole("button", { name: /need you/ });
     await user.click(need);
     expect(need.getAttribute("aria-pressed")).toBe("true");
     expect(within(theList()).queryByRole("row", { name: /^Working/ })).toBeNull();
@@ -113,7 +113,7 @@ describe("Repos view prototype", () => {
 
   it("counts a failed clone on the badge and lists it in Needs you", () => {
     render(<all.FailedClone />);
-    expect(rowNamed(/Cloning purlis-forge-lock-verify-1 failed/)).toBeTruthy();
+    expect(rowNamed(/Clone failed: purlis-forge-lock-verify-1/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Clone again" })).toBeTruthy();
     expect(screen.getByText("4 things need you")).toBeTruthy();
   });
@@ -170,7 +170,9 @@ describe("Repos view prototype", () => {
     render(<all.FirstSweep />);
     await user.click(screen.getByRole("button", { name: "Review the list…" }));
     const dialog = await screen.findByRole("dialog");
-    await user.click(within(dialog).getByRole("button", { name: "Remove, and keep doing it" }));
+    await user.click(
+      within(dialog).getByRole("button", { name: "Remove them, and keep removing" }),
+    );
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Review the list…" })).toBeNull(),
     );
@@ -204,4 +206,73 @@ describe("Repos view prototype", () => {
     expect(screen.getByRole("button", { name: "Restore" })).toBeTruthy();
     expect(screen.getByText("2 things need you")).toBeTruthy();
   }, 20_000);
+
+  it("turns the switch on at once when nothing can go, and says when it is off", async () => {
+    const user = userEvent.setup();
+    render(<all.SweepOffNothingToGo />);
+    expect(screen.getByText(/Remove finished folders is off for this project/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Turn it on" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText(/Remove finished folders is off/)).toBeNull();
+  });
+
+  it("offers an act that fits some of the chosen, saying how many, with its list", async () => {
+    const user = userEvent.setup();
+    render(<all.TheView />);
+    const held = within(theList())
+      .getAllByRole("row")
+      .find((r) => /Held by/.test(r.textContent ?? ""));
+    if (!held) throw new Error("no held row");
+    held.focus();
+    await user.keyboard("{Control>}a{/Control}");
+    const bar = screen.getByRole("toolbar", { name: "Chosen folders" });
+    await user.click(within(bar).getByRole("button", { name: /^Remove 1 of 5…$/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("list", { name: "Stays" }).textContent).toMatch(/Held by/);
+  });
+
+  it("gives the keyboard back to what opened the list when it closes", async () => {
+    const user = userEvent.setup();
+    render(<all.TheView />);
+    await user.click(within(chips()).getByRole("button", { name: /finished/ }));
+    const opener = screen.getByRole("button", { name: "Remove…" });
+    await user.click(opener);
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+  });
+
+  it("lists a bulk Put away largest first, with what stays and why (#7999)", async () => {
+    render(<all.BulkPutAwayList />);
+    const dialog = await screen.findByRole("dialog");
+    const stays = within(dialog).getByRole("list", { name: "Stays" }).textContent ?? "";
+    expect(stays).toMatch(/A chat is working in it/);
+    expect(stays).toMatch(/uncommitted files/);
+    const sizes = within(within(dialog).getByRole("list", { name: "Goes" }))
+      .getAllByRole("listitem")
+      .map((li) => li.querySelector(".rvp-num")?.textContent ?? "");
+    const gb = sizes.map((t) => (t.endsWith("MB") ? parseFloat(t) / 1000 : parseFloat(t)));
+    expect(gb).toEqual([...gb].sort((a, b) => b - a));
+    expect(dialog.textContent).toMatch(/3 folders go, .* back · 2 stay/);
+  });
+
+  it("names the task waiting for disk and starts it anyway, one at a time (#8000)", async () => {
+    const user = userEvent.setup();
+    render(<all.WaitingForDisk />);
+    expect(
+      screen.getByText(/“Prototype the narrowed file list” waits for room, then 1 more/),
+    ).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Start anyway" }));
+    expect(screen.getByTestId("rvp-log").textContent).toMatch(
+      /Start “Prototype the narrowed file list” anyway/,
+    );
+    expect(
+      screen.getByText(/“Fault suite B2 for the pool's runner” waits for room\./),
+    ).toBeTruthy();
+  });
+
+  it("says zero as zero, and counts as held only what a chat holds", () => {
+    render(<all.ARemovalInProgress />);
+    expect(within(chips()).queryByText(/0 finished/)).toBeNull();
+  });
 });

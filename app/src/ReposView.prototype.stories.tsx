@@ -120,6 +120,11 @@ const DATA = {
     removed: [],
     sweep: "first",
   },
+  sweepOffNothing: {
+    ...base,
+    rows: AFTER_SWEEP.filter((r) => r.state !== "landed"),
+    sweep: "off",
+  },
   sweepOff: {
     ...base,
     rows: ALL.map((r) => ({ ...r, removeFailed: undefined })),
@@ -181,6 +186,14 @@ const DATA = {
   everyNeedsYou: { ...base, rows: withStates(["behind-dirty", "unwired"]) },
 } satisfies Record<string, ReposData>;
 
+/** Five folders for the bulk stories: three dormant, one idle with uncommitted files, one with a
+ *  chat working in it. */
+const BULK = [
+  ...AFTER_SWEEP.filter((r) => r.state === "dormant").slice(0, 3),
+  ...AFTER_SWEEP.filter((r) => r.state === "idle" && r.dirty > 0).slice(0, 1),
+  ...AFTER_SWEEP.filter((r) => r.state === "live").slice(0, 1),
+].map((r) => r.id);
+
 const meta = {
   title: "Prototypes/Repos view (#7997)",
   component: ReposViewPrototype,
@@ -229,6 +242,21 @@ export const Unwired: Story = { args: { data: DATA.unwired } };
 export const EveryNeedsYouState: Story = { args: { data: DATA.everyNeedsYou, frame: "tall" } };
 /** Nothing needs you, and everything is folded: the view at rest. */
 export const AtRest: Story = { args: { data: DATA.allQuiet, everythingFolded: true } };
+/** For #7999: five folders chosen across groups; the selection bar offers what fits some of them,
+ *  said with how many ("Put away 3 of 5…"). */
+export const BulkChosen: Story = { args: { frame: "tall", chosen: BULK } };
+/** For #7999: Put away on those five, its list open: what goes largest first with its repo and
+ *  branch, what stays and why (a chat working in it, uncommitted files), one total. */
+export const BulkPutAwayList: Story = { args: { frame: "tall", chosen: BULK, opens: "put-away" } };
+/** For #8000: under pressure, "Review what can go…" open: finished folders removed and dormant
+ *  ones put away, largest first, with one total. */
+export const DiskPressureReview: Story = {
+  args: { data: DATA.pressure, frame: "tall", opens: "can-go" },
+};
+
+/** The switch off, with nothing finished that can go: turning it on asks nothing. */
+export const SweepOffNothingToGo: Story = { args: { data: DATA.sweepOffNothing } };
+
 /** A workspace with no repos. */
 export const Empty: Story = { args: { data: DATA.empty } };
 /** A repo with no branch folders. */
