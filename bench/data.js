@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795889074835,
+  "lastUpdate": 1795891270785,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -59514,6 +59514,48 @@ window.BENCHMARK_DATA = {
             "value": 101.85095150000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.259, 101.378, 101.851, 102.052, 102.276 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "58ab1be1842ea582095afc0ba326ab81d5727693",
+          "message": "FS-M1b (1/4): the window's hot reads answer under their own names (#7897) (#8054)\n\n135 calls of the unnamed door, off_the_window, in the 21 files whose\ncommands the window asks on load, a tab switch or plane-changed, now go\nthrough crate::answer with their command's name, so the slow log tells\nsandbox_state and the rest under their own name and class. A ratchet test\nholds the calls left to a ceiling (447 -> 312), and a span test shows\nsandbox_state told as (sandbox_state, git).\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HBS1C5EF2RNJCBZDYQEK19\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-28T18:03:45Z",
+          "tree_id": "404245378137d7277a8fa5ca2a520ad8fe14afaa",
+          "url": "https://github.com/purlis/purlis/commit/58ab1be1842ea582095afc0ba326ab81d5727693"
+        },
+        "date": 1795891262260,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.698229,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.672, 0.693, 0.698, 0.709, 0.719 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5128005,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.273, 16.466, 16.513, 16.551, 16.643 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.23543849999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.175, 101.080, 102.235, 102.288, 102.928 ms"
           }
         ]
       }
