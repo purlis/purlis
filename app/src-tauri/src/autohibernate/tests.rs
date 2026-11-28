@@ -222,6 +222,25 @@ fn a_bare_gate() -> Arc<Gate> {
 }
 
 #[test]
+fn a_refusal_at_the_target_or_as_the_app_quits_ends_the_pass_and_keeps_nothing() {
+    use crate::hibernation::Refused;
+    let gate = a_bare_gate();
+    let chat: Chat = (PlaneId::for_tests(std::path::Path::new("/p/a")), 1);
+    for said in [
+        crate::hibernation::AT_THE_TARGET,
+        crate::planes::QUIT_AS_IT_HIBERNATED,
+    ] {
+        assert_eq!(
+            gate.refused(chat.clone(), 0, &Refused::Said(said.to_owned())),
+            Read::Nothing,
+            "{said}"
+        );
+    }
+    assert!(lock(&gate.passed_over).is_empty(), "nothing is passed over");
+    assert!(lock(&gate.refused).is_empty(), "nothing is kept");
+}
+
+#[test]
 fn the_gate_wakes_on_a_poke() {
     let gate = a_bare_gate();
     gate.poke();

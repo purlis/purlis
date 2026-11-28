@@ -4,7 +4,8 @@
 //! **A duration as the files spell it** (#3471): a whole number above zero followed by one
 //! unit, `s`, `m` or `h` (`"30s"`, `"2m"`, `"24h"`), as `[plane].autosave_after` first spelled
 //! it (ADR 0051). Each key says which units it takes: `autosave_after` seconds and minutes, a
-//! pool's `suspendAfter` hours too, `hibernate_after` minutes and hours. No sign, no fraction, no space and no second unit.
+//! pool's `suspendAfter` hours too, `hibernate_after` minutes and hours. No sign, no fraction,
+//! no space and no second unit.
 
 use std::time::Duration;
 

@@ -10534,6 +10534,9 @@ fn a_project_turned_off_after_its_chat_was_chosen_lets_the_pass_take_another_pro
         "both clocks start"
     );
     clock.advance(crate::autohibernate::AFTER + MINUTE);
+    // Rested only from now, so not due: it keeps the count over the target once `next` goes.
+    a_claude_chat_resting_in(&still_on, &other, "later");
+    nothing_on_screen(&still_on);
 
     // The read chose `chosen`, and its project was turned off before the act took it.
     turned_off
@@ -10547,7 +10550,7 @@ fn a_project_turned_off_after_its_chat_was_chosen_lets_the_pass_take_another_pro
             turns,
             &crate::hibernation::Refused::Said(crate::hibernation::OFF_HERE.to_owned())
         ),
-        Read::Refused(chat),
+        Read::Refused(chat.clone()),
         "the pass goes on"
     );
     assert_eq!(
@@ -10556,6 +10559,16 @@ fn a_project_turned_off_after_its_chat_was_chosen_lets_the_pass_take_another_pro
         "the next read skips the project turned off and takes another's chat"
     );
     assert_eq!(turned_off.hibernated().of(chosen), None);
+
+    // Nothing was kept of the refusal: set back to a time, the next read takes `chosen`.
+    turned_off
+        .set_rests_for("30m")
+        .expect("Settings sets it back");
+    assert_eq!(
+        planes.gate().read(),
+        Read::Hibernated(chat),
+        "the refusal was kept, so `chosen` was passed over"
+    );
 }
 
 #[test]

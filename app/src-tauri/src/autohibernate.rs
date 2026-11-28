@@ -45,8 +45,8 @@ use crate::planes::{Held, PlaneId};
 
 /// **How long a chat nobody looks at rests before the app may hibernate it, where its project
 /// sets nothing**: the spec's default, 30 minutes. Each project's own is its
-/// `[chats] hibernate_after` ([`purlis_core::hibernateafter::Kept`], SC-4h, #7637). It is also how long a refusal the
-/// act could not do holds ([`Refusal`]).
+/// `[chats] hibernate_after` ([`purlis_core::hibernateafter::Kept`], SC-4h, #7637). It is also
+/// how long a refusal the act could not do holds ([`Refusal`]).
 pub const AFTER: Duration = purlis_core::hibernateafter::DEFAULT;
 
 /// What tells the time to the looked-at clock and the gate: **an [`Instant`], never the wall
@@ -575,12 +575,11 @@ impl Gate {
     /// **The act refused `chat`**, which had begun `turns` turns as it was tried, for `why`. At
     /// the target, or with the app quitting, the pass ends. Its project turned `off` since the
     /// read ([`crate::hibernation::OFF_HERE`]) keeps nothing, and the pass reads again, which
-    /// skips that project. Any other refusal passes it over for
-    /// the rest of the pass, and the next goes. One the chat's facts gave
-    /// ([`crate::hibernation::Refused::Not`]) is not kept: the facts are read again at every
-    /// read, and pick it only once they allow it. One the act could not do
-    /// ([`crate::hibernation::Refused::Said`]) is kept ([`Refusal`]), so it is not tried again
-    /// on each keystroke while nothing changed.
+    /// skips that project. Any other refusal passes it over for the rest of the pass, and the
+    /// next goes. One the chat's facts gave ([`crate::hibernation::Refused::Not`]) is not kept:
+    /// the facts are read again at every read, and pick it only once they allow it. One the act
+    /// could not do ([`crate::hibernation::Refused::Said`]) is kept ([`Refusal`]), so it is not
+    /// tried again on each keystroke while nothing changed.
     pub(crate) fn refused(
         &self,
         chat: Chat,
