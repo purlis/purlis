@@ -736,7 +736,7 @@ pub async fn answer_team_sandbox_off(
     accept: bool,
 ) -> Result<SandboxState, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window(ANSWERING_SANDBOX, move || {
+    crate::answer("answer_team_sandbox_off", ANSWERING_SANDBOX, move || {
         let answer = sandbox::team::answering(&root, accept)?;
         sandbox::local::answer_team_off(&root, answer)
             .map_err(|why| format!("purlis could not keep your answer on this machine: {why}"))?;
@@ -757,7 +757,10 @@ pub async fn sandbox_state(
     plane: PlaneId,
 ) -> Result<SandboxState, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(READING_SANDBOX, move || Ok(state_once(&held))).await
+    crate::answer("sandbox_state", READING_SANDBOX, move || {
+        Ok(state_once(&held))
+    })
+    .await
 }
 
 /// [`state_of`] the plane once per burst (H15): the window asks on every plane change, and a
@@ -785,7 +788,10 @@ pub async fn answer_sandbox_offer(
     turn_on: bool,
 ) -> Result<SandboxState, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window(ANSWERING_SANDBOX, move || answer(&root, turn_on)).await
+    crate::answer("answer_sandbox_offer", ANSWERING_SANDBOX, move || {
+        answer(&root, turn_on)
+    })
+    .await
 }
 
 fn answer(root: &std::path::Path, turn_on: bool) -> Result<SandboxState, String> {
@@ -956,7 +962,7 @@ pub async fn persona_grants_held(
     session: u32,
 ) -> Result<Option<GrantsHeld>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(READING_SANDBOX, move || {
+    crate::answer("persona_grants_held", READING_SANDBOX, move || {
         // The chat's hold first, under the chats' lock alone; the files after, under none.
         let Some((from, persona)) = held.chats().grants_held(session) else {
             return Ok(None);
@@ -982,7 +988,7 @@ pub async fn allow_persona_grants(
 ) -> Result<bool, String> {
     let held = planes.held(&plane)?;
     let network = planes.network().cloned();
-    crate::off_the_window(ANSWERING_SANDBOX, move || {
+    crate::answer("allow_persona_grants", ANSWERING_SANDBOX, move || {
         own_grants(
             session,
             held.chats()
@@ -1030,7 +1036,10 @@ pub async fn acknowledge_project_hosts(
     shown: Vec<String>,
 ) -> Result<SandboxState, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window(ANSWERING_SANDBOX, move || acknowledge(&root, &shown)).await
+    crate::answer("acknowledge_project_hosts", ANSWERING_SANDBOX, move || {
+        acknowledge(&root, &shown)
+    })
+    .await
 }
 
 /// **The person read the Notice of the project's browser sites** as it showed them, `shown`, the
@@ -1044,9 +1053,11 @@ pub async fn acknowledge_project_browser_sites(
     shown: Vec<String>,
 ) -> Result<SandboxState, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window(ANSWERING_SANDBOX, move || {
-        acknowledge_browser_sites(&root, &shown)
-    })
+    crate::answer(
+        "acknowledge_project_browser_sites",
+        ANSWERING_SANDBOX,
+        move || acknowledge_browser_sites(&root, &shown),
+    )
     .await
 }
 
@@ -1068,9 +1079,11 @@ pub async fn acknowledge_project_presets(
     shown: Vec<String>,
 ) -> Result<SandboxState, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window(ANSWERING_SANDBOX, move || {
-        acknowledge_presets(&root, &shown)
-    })
+    crate::answer(
+        "acknowledge_project_presets",
+        ANSWERING_SANDBOX,
+        move || acknowledge_presets(&root, &shown),
+    )
     .await
 }
 
@@ -1100,7 +1113,7 @@ pub async fn allow_project_expects(
 ) -> Result<SandboxState, String> {
     let held = planes.held(&plane)?;
     let network = planes.network().cloned();
-    crate::off_the_window(ANSWERING_SANDBOX, move || {
+    crate::answer("allow_project_expects", ANSWERING_SANDBOX, move || {
         let root = held.root().to_path_buf();
         allow_expects(
             &root,
@@ -1215,7 +1228,10 @@ pub async fn decline_project_expects(
     shown: Vec<ExpectedShown>,
 ) -> Result<SandboxState, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window(ANSWERING_SANDBOX, move || decline_expects(&root, &shown)).await
+    crate::answer("decline_project_expects", ANSWERING_SANDBOX, move || {
+        decline_expects(&root, &shown)
+    })
+    .await
 }
 
 /// The longest name an answer records: far past any path or service name.
@@ -1259,7 +1275,7 @@ pub async fn allow_persona_hosts(
 ) -> Result<SandboxState, String> {
     let held = planes.held(&plane)?;
     let network = planes.network().cloned();
-    crate::off_the_window(ANSWERING_SANDBOX, move || {
+    crate::answer("allow_persona_hosts", ANSWERING_SANDBOX, move || {
         let root = held.root().to_path_buf();
         allow_persona(
             &root,
@@ -2299,7 +2315,7 @@ pub async fn allow_sandbox_block(
     let held = planes.held(&plane)?;
     let network = planes.network().cloned();
     let tell = planes.block_teller();
-    crate::off_the_window(ANSWERING_SANDBOX, move || {
+    crate::answer("allow_sandbox_block", ANSWERING_SANDBOX, move || {
         let block = crate::taskblocks::shown_one(held.chats().blocks(), session, &shown)?;
         let root = held.root().to_path_buf();
         let allowed = match allow_held(
@@ -2485,7 +2501,7 @@ pub async fn allow_sandbox_port(
 ) -> Result<Allowed, String> {
     let held = planes.held(&plane)?;
     let network = planes.network().cloned();
-    crate::off_the_window(ANSWERING_SANDBOX, move || {
+    crate::answer("allow_sandbox_port", ANSWERING_SANDBOX, move || {
         allow_port(
             held.root(),
             &sandbox::Machine::this(),
@@ -3420,7 +3436,7 @@ pub async fn sandbox_grants(
 ) -> Result<Vec<SandboxGrant>, String> {
     let held = planes.held(&plane)?;
     // On a blocking thread: naming who committed the project's hosts asks git (#1543).
-    crate::off_the_window("reading the sandbox grants", move || {
+    crate::answer("sandbox_grants", "reading the sandbox grants", move || {
         Ok(all_grants_of(&held))
     })
     .await
@@ -3439,10 +3455,14 @@ pub async fn revoke_sandbox_grant(
     let network = planes.network().cloned();
     let browsers_ended = std::sync::Arc::clone(planes.browsers_ended());
     // On a blocking thread, as `sandbox_grants` is: the list it answers asks git (#1543).
-    crate::off_the_window("revoking a sandbox grant", move || {
-        revoke_granted(&held, &plane, network.as_ref(), &browsers_ended, &id)?;
-        Ok(all_grants_of(&held))
-    })
+    crate::answer(
+        "revoke_sandbox_grant",
+        "revoking a sandbox grant",
+        move || {
+            revoke_granted(&held, &plane, network.as_ref(), &browsers_ended, &id)?;
+            Ok(all_grants_of(&held))
+        },
+    )
     .await
 }
 
@@ -3697,7 +3717,10 @@ pub async fn grantable_folders(
 ) -> Result<GrantableFolders, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
     // Off the window's thread (#1949): each listed folder is resolved on the disk again.
-    crate::off_the_window(READING_SANDBOX, move || Ok(listed_and_pruned(&root))).await
+    crate::answer("grantable_folders", READING_SANDBOX, move || {
+        Ok(listed_and_pruned(&root))
+    })
+    .await
 }
 
 /// The folders chats may be granted, and those just dropped from the list.
@@ -3743,7 +3766,7 @@ pub async fn list_grantable_folder(
     folder: String,
 ) -> Result<GrantableListed, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window(ANSWERING_SANDBOX, move || {
+    crate::answer("list_grantable_folder", ANSWERING_SANDBOX, move || {
         list_folder(&root, &sandbox::Machine::this(), &folder)
     })
     .await
@@ -3787,7 +3810,7 @@ pub async fn unlist_grantable_folder(
     folder: String,
 ) -> Result<Vec<String>, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window(ANSWERING_SANDBOX, move || {
+    crate::answer("unlist_grantable_folder", ANSWERING_SANDBOX, move || {
         sandbox::local::unlist_grantable(&root, std::path::Path::new(&folder))
             .map_err(|why| format!("purlis could not take {folder} off the list: {why}"))?;
         Ok(listed_folders(&root))
