@@ -3483,6 +3483,24 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     // runs the scripts of the diskimage-builder elements it is handed.
     "virt-v2v-in-place",
     "virt-dib",
+    // JetBrains' other IDEs #8055 names, refused whole on what each is for, as `idea` is: each has
+    // a terminal, run configurations and plugins that run as it opens a project. `pycharm`,
+    // `goland`, `clion`, `rider`, `rustrover`, `datagrip`, `webstorm` and Android Studio's
+    // `studio`; and, from #8055's comment, the launchers `charm` (PyCharm's), `dataspell`, `aqua`
+    // and `gateway`, which starts an IDE's backend on a remote host. `studio`, `rider`, `charm`,
+    // `aqua` and `gateway` are common words; what each costs is in ADR 0112's amendment for #8055.
+    "pycharm",
+    "goland",
+    "clion",
+    "rider",
+    "rustrover",
+    "datagrip",
+    "webstorm",
+    "studio",
+    "charm",
+    "dataspell",
+    "aqua",
+    "gateway",
     // Kept offered, Allow once on the exact command alone (#5799, D-5619-7): `ssh`, `scp`,
     // `sftp`, `rsync`, `kubectl`, `psql`, `zip` and `wget` are the usual reason a chat is handed a
     // key at all. Only their forms that name a command, or a file that can, are refused
