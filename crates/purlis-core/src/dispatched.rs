@@ -218,11 +218,11 @@ pub enum Answered {
         /// A follow-up's instruction number (#3904).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         instruction: Option<u32>,
-        /// **A tell to a hibernated task that purlis could not wake** (SC-4j, #7639): why its
-        /// last wake was refused, in the app's words. The tell is kept and waits for the task's
-        /// next wake, so the asking chat is told it was not read now, rather than to wait on a
-        /// task that cannot answer. A tell's own wake is tried once it is answered (#5772), so
-        /// the first one refused is said by the next tell, and by a wait on the task.
+        /// **A tell to a hibernated task whose last wake was refused** (SC-4j, #7639): why, in
+        /// the app's words. It is the reason of the wake tried before this tell, not this
+        /// tell's outcome: a tell's own wake is tried once it is answered (#5772), and may yet
+        /// take. The tell is kept for the task's next wake, and a wait on the task says whether
+        /// it is still hibernated.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         not_woken: Option<String>,
     },

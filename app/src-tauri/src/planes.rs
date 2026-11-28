@@ -2297,6 +2297,10 @@ impl Held {
         let (bytes, why) = match typed {
             Ok(None) => return,
             Ok(Some(failed)) => failed,
+            // Its lane stayed busy past a turn's wait. Not left for the next hook: a woken
+            // program waiting on the person sends none, and what they type meanwhile would wait
+            // behind it unseen. Handed back, so what follows is sent and the person sees what was
+            // not; nothing queued in the lane came from the pane, whose keys were held.
             Err(busy) => match self.hibernated.heard_from(woken) {
                 Some(bytes) => (bytes, busy),
                 None => return,
@@ -2313,14 +2317,18 @@ impl Held {
     }
 
     /// The window is told chat `session`'s pane was handed back what its woken run never read,
-    /// to read it there ([`crate::hibernation::chat_unsent_handed_back`]).
+    /// to read it there ([`crate::hibernation::chat_unsent_handed_back`]): told for the pane of
+    /// each session it names, the woken run's and the hibernated run's, whichever the window
+    /// still draws.
     fn tell_handed_back(&self, session: u32) {
-        (self.hibernation_told)(crate::hibernation::Changed {
-            plane: self.id.clone(),
-            session,
-            hibernated: false,
-            woken: None,
-        });
+        for session in self.hibernated.handed_back_to(session) {
+            (self.hibernation_told)(crate::hibernation::Changed {
+                plane: self.id.clone(),
+                session,
+                hibernated: false,
+                woken: None,
+            });
+        }
     }
 
     /// Whether the app may hibernate chat `session` by itself now (SC-4g, #7636): rested, by
@@ -2366,6 +2374,10 @@ impl Held {
         // now (SC-4d, #7633).
         let ended = self.hibernated.ended_of_its_own(session);
         let started = self.chats.wake(session, size, &ended)?;
+        // The woken run's number is known only once its start returns, so what is held for it
+        // is filled now. A hook it sends before then finds nothing to deliver and the next one
+        // delivers it; a run whose program ends before then never read it, and it is lost with
+        // that run (SC-4j review, left open: the start would have to take the held text).
         // Forgotten before its end here, which would otherwise end its run a second time. What
         // its pane typed while it was hibernated is typed into the woken run once that run is
         // heard from (SC-4j, #7639), and handed back to the person if it never is.

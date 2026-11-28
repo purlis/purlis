@@ -124,22 +124,49 @@ describe("what the person typed into a hibernated chat (SC-4d, #7633)", () => {
 });
 
 describe("what a woken chat never read, handed back (SC-4j, #7639)", () => {
-  it("is shown on the pane, unsent, with why, until it is put away", async () => {
-    let back: HandedBack | null = {
-      text: "go on\r",
-      why: "Its new run ended before it was ready to read it.",
-    };
+  /** A core that hands `back` over once, as the core does, counting each ask. */
+  function handingBack(back: HandedBack) {
+    let once: HandedBack | null = back;
+    const asked = { times: 0 };
     mockIPC(
       (cmd) => {
         if (cmd !== "chat_unsent_handed_back") return null;
-        // Handed over once, as the core does.
-        const once = back;
-        back = null;
-        return once;
+        asked.times += 1;
+        const given = once;
+        once = null;
+        return given;
       },
       { shouldMockEvents: true },
     );
-    render(<UnsentNotice plane={PLANE} session={8} />);
+    return asked;
+  }
+
+  /** A pane's notices for chat `session`: its band, whose listener takes it, and the notice. */
+  function notices(session: number) {
+    return (
+      <>
+        <HibernatedNotice plane={PLANE} session={session} onResume={() => {}} />
+        <UnsentNotice plane={PLANE} session={session} />
+      </>
+    );
+  }
+
+  const BACK: HandedBack = {
+    text: "go on\r",
+    why: "Its new run ended before it was ready to read it.",
+    sessions: [9, 8],
+  };
+
+  it("is shown on the pane once the core says so, unsent, with why, until it is put away", async () => {
+    const asked = handingBack(BACK);
+    render(notices(8));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(asked.times).toBe(0);
+    await act(async () => {
+      await emit(HIBERNATION_CHANGED, { plane: PLANE, session: 8, hibernated: false });
+    });
     const said = await screen.findByRole("status", { name: "Not sent" });
     expect(said).toHaveTextContent(
       "This chat was woken, but what you typed while it was hibernated was not sent: “go on”. Its new run ended before it was ready to read it. Type it again if you still want it.",
@@ -149,6 +176,24 @@ describe("what a woken chat never read, handed back (SC-4j, #7639)", () => {
     });
     expect(screen.getByRole("status", { name: "Not sent" })).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: /Dismiss/ }));
+    expect(screen.queryByRole("status", { name: "Not sent" })).toBeNull();
+  });
+
+  it("is still shown once the pane swaps to the woken run, though the old pane took it", async () => {
+    handingBack(BACK);
+    const { rerender } = render(notices(8));
+    await act(async () => {
+      await emit(HIBERNATION_CHANGED, { plane: PLANE, session: 8, hibernated: false });
+    });
+    await screen.findByRole("status", { name: "Not sent" });
+    rerender(notices(9));
+    expect(await screen.findByRole("status", { name: "Not sent" })).toHaveTextContent("go on");
+    await userEvent.click(screen.getByRole("button", { name: /Dismiss/ }));
+    expect(screen.queryByRole("status", { name: "Not sent" })).toBeNull();
+    rerender(notices(8));
+    await act(async () => {
+      await Promise.resolve();
+    });
     expect(screen.queryByRole("status", { name: "Not sent" })).toBeNull();
   });
 });

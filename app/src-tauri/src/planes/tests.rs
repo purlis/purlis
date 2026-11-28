@@ -11236,6 +11236,41 @@ fn keys_typed_in_the_woken_runs_own_pane_before_its_first_hook_follow_what_was_h
 }
 
 #[test]
+fn the_woken_programs_own_terminal_answer_before_its_first_hook_reaches_it_at_once() {
+    // SC-4j re-review, blocker: Codex asks its terminal for the cursor position as it starts,
+    // before any hook. Its pane's answer is the program's, not the person's typing: it goes at
+    // once, ahead of what was held, or the woken program waits on it for ever.
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, _logs, held) = hibernating_on(&host, dir.path());
+    let (session, woken) = woken_by_typing(&held, dir.path(), b"go on\r");
+
+    the_pane_sends(&held, woken, b"\x1b[1;1R");
+    held.lanes.in_turn(woken, || {});
+    assert_eq!(
+        host.typed(woken),
+        [b"\x1b[1;1R".to_vec()],
+        "the woken program never got its answer"
+    );
+
+    the_pane_sends(&held, session, b"\x1b[I");
+    held.lanes.in_turn(woken, || {});
+    held.lanes.in_turn(session, || {});
+    assert_eq!(
+        host.typed(woken),
+        [b"\x1b[1;1R".to_vec()],
+        "the hibernated run's pane answers for a program that is gone"
+    );
+
+    heard_from_the_woken_run(&held, woken);
+    assert_eq!(
+        host.typed(woken),
+        [b"\x1b[1;1R".to_vec(), b"go on\r".to_vec()],
+        "what was held follows, once"
+    );
+}
+
+#[test]
 fn a_backspace_typed_in_a_hibernated_pane_takes_back_the_character_held_before_it() {
     // SC-4j review: the kept screen sends a Backspace, and the held text loses its last
     // character, as the harness's own line would, before the woken run reads it.
@@ -11263,20 +11298,23 @@ fn a_woken_run_that_ends_before_it_is_heard_from_hands_back_what_was_typed_with_
     host.program_ends(woken, purlis_core::session::Exit::Code(1));
 
     assert!(host.typed(woken).is_empty());
-    assert!(
-        told.lock()
-            .expect("the log")
-            .contains(&(woken, false, None)),
-        "the window was never told: {:?}",
-        told.lock().expect("the log")
-    );
+    for pane in [woken, session] {
+        assert!(
+            told.lock()
+                .expect("the log")
+                .contains(&(pane, false, None)),
+            "the window was never told for chat {pane}'s pane: {:?}",
+            told.lock().expect("the log")
+        );
+    }
     assert_eq!(
         held.hibernated().take_handed_back(session),
         Some(crate::hibernation::HandedBack {
             text: "go on\r".to_owned(),
             why: crate::hibernation::WOKEN_RUN_ENDED.to_owned(),
+            sessions: vec![woken, session],
         }),
-        "handed back where the hibernated run's pane still shows"
+        "handed back where the hibernated run's pane still shows, naming the woken run's too"
     );
     assert_eq!(
         held.hibernated().take_handed_back(woken),

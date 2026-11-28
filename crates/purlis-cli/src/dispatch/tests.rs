@@ -265,3 +265,28 @@ fn an_ask_that_runs_out_of_time_says_the_app_is_busy_not_gone() {
         assert!(!no_answer_said(&silence).contains("no purlis app"));
     }
 }
+
+/// **A tell to a hibernated task whose last wake was refused** (SC-4j, #7639) says that is the
+/// earlier wake's reason, that this tell tries again, and how to see whether it took: never
+/// that this tell was not read, nor not to wait.
+#[test]
+fn a_tell_to_a_task_whose_last_wake_was_refused_says_it_tries_again_and_how_to_see_it_took() {
+    let said = super::told_text(
+        12,
+        super::SentTo {
+            name: "builder".to_owned(),
+            instruction: Some(4),
+            not_woken: Some("the kill switch is thrown.".to_owned()),
+        },
+    );
+    assert!(
+        said.contains(
+            "the last wake purlis tried was refused (the kill switch is thrown); purlis tries \
+             again for this tell"
+        ),
+        "{said}"
+    );
+    assert!(said.contains("purlis dispatch wait 12"), "{said}");
+    assert!(!said.contains("not read"), "{said}");
+    assert!(!said.contains("Do not wait"), "{said}");
+}

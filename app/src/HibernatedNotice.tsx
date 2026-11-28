@@ -28,7 +28,8 @@ export function HibernatedNotice({
   /** Asks for this chat's restart on its conversation: the pane's Restart chat. */
   onResume: () => void;
 }) {
-  const hibernated = useHibernated(plane, session);
+  // This pane's listener also takes what a woken run never read ({@link UnsentNotice}).
+  const hibernated = useHibernated(plane, session, true);
   if (hibernated === null) return null;
   return (
     <HibernatedBand
@@ -98,9 +99,15 @@ function shown(typed: string): string {
 
 /**
  * How chat `session` is hibernated, read when the pane mounts and each time the core says a
- * chat's hibernation moved. What cannot be read shows nothing.
+ * chat's hibernation moved. What cannot be read shows nothing. Where `takesHandedBack`, the same
+ * listener takes what the core hands back to this pane once it says so ({@link UnsentNotice}):
+ * one listener for both, the pane's band's.
  */
-export function useHibernated(plane: PlaneId, session: number): ChatHibernation | null {
+export function useHibernated(
+  plane: PlaneId,
+  session: number,
+  takesHandedBack = false,
+): ChatHibernation | null {
   const [hibernated, setHibernated] = useState<ChatHibernation | null>(null);
   const read = useCallback(() => {
     void commands
@@ -116,11 +123,18 @@ export function useHibernated(plane: PlaneId, session: number): ChatHibernation 
     let stop: (() => void) | undefined;
     void (async () => {
       try {
-        const unlisten = await listen<{ plane: PlaneId; session: number }>(
+        const unlisten = await listen<{ plane: PlaneId; session: number; hibernated?: boolean }>(
           HIBERNATION_CHANGED,
           (event) => {
             if (event.payload.plane !== plane) return;
             read();
+            if (
+              takesHandedBack &&
+              event.payload.session === session &&
+              event.payload.hibernated === false
+            ) {
+              takeHandedBack(plane, session);
+            }
           },
         );
         if (gone) unlisten();
@@ -133,7 +147,7 @@ export function useHibernated(plane: PlaneId, session: number): ChatHibernation 
       gone = true;
       stop?.();
     };
-  }, [plane, session, read]);
+  }, [plane, session, read, takesHandedBack]);
   return hibernated;
 }
 
@@ -141,46 +155,32 @@ export function useHibernated(plane: PlaneId, session: number): ChatHibernation 
 const handedBack = new Map<string, HandedBack>();
 
 /**
+ * Takes what the core handed back to chat `session`'s pane, where it has: handed over once, to
+ * whichever pane asks first, so it is kept under every session it names and the pane that swaps
+ * to the woken run still shows it.
+ */
+function takeHandedBack(plane: PlaneId, session: number) {
+  void commands
+    .chatUnsentHandedBack(plane, session)
+    .then((answer) => {
+      if (answer.status !== "ok" || answer.data === null) return;
+      for (const one of new Set([session, ...answer.data.sessions])) {
+        handedBack.set(keyOf(plane, one), answer.data);
+      }
+      for (const tell of listeners) tell();
+    })
+    .catch(() => {});
+}
+
+/**
  * **What chat `session`'s pane typed that its woken run never read** (SC-4j, #7639): its run
- * ended before it was ready, or typing it in was refused. The core hands it over once, read when
- * the pane mounts and each time it says a chat's hibernation moved; the pane keeps it, unsent,
- * until it is put away.
+ * ended before it was ready, or typing it in was refused. The core says so to the pane of each
+ * session it names, and the pane's band's listener takes it ({@link useHibernated}): no ask or
+ * listener of its own. The window keeps it, unsent, on each of those panes until it is put away;
+ * a window reloaded in between loses it, as the core keeps it in memory only.
  */
 export function UnsentNotice({ plane, session }: { plane: PlaneId; session: number }) {
   const key = keyOf(plane, session);
-  useEffect(() => {
-    const take = () => {
-      void commands
-        .chatUnsentHandedBack(plane, session)
-        .then((answer) => {
-          if (answer.status !== "ok" || answer.data === null) return;
-          handedBack.set(key, answer.data);
-          for (const tell of listeners) tell();
-        })
-        .catch(() => {});
-    };
-    take();
-    let gone = false;
-    let stop: (() => void) | undefined;
-    void (async () => {
-      try {
-        const unlisten = await listen<{ plane: PlaneId; session: number }>(
-          HIBERNATION_CHANGED,
-          (event) => {
-            if (event.payload.plane === plane && event.payload.session === session) take();
-          },
-        );
-        if (gone) unlisten();
-        else stop = unlisten;
-      } catch {
-        // No window to listen in: a unit test, or a webview being torn down.
-      }
-    })();
-    return () => {
-      gone = true;
-      stop?.();
-    };
-  }, [plane, session, key]);
   const back = useSyncExternalStore(
     subscribe,
     () => handedBack.get(key),
@@ -195,7 +195,9 @@ export function UnsentNotice({ plane, session }: { plane: PlaneId; session: numb
       at="pane"
       label="Not sent"
       onDismiss={() => {
-        handedBack.delete(key);
+        for (const one of new Set([session, ...back.sessions])) {
+          handedBack.delete(keyOf(plane, one));
+        }
         for (const tell of listeners) tell();
       }}
     >

@@ -205,10 +205,11 @@ struct Held {
 /// send is refused and said on the pane ([`HOLDS_NO_MORE`]), never dropped unsaid.
 pub const MOST_UNSENT_BYTES: usize = 64 * 1024;
 
-/// Why what the pane typed into a hibernated chat was not kept: it holds
-/// [`MOST_UNSENT_BYTES`] already. Said after "purlis could not send this chat what you typed,
+/// Why what the pane typed into a hibernated chat, or into a woken run not yet ready, was not
+/// kept: it holds [`MOST_UNSENT_BYTES`] already. Said after "purlis could not send this chat what you typed,
 /// or anything after it:".
-pub const HOLDS_NO_MORE: &str = "it is hibernated, and already holds 64 KiB of what you typed";
+pub const HOLDS_NO_MORE: &str =
+    "it already holds 64 KiB of what you typed, which it reads once it is ready";
 
 /// **What becomes of what a pane typed into a chat** ([`Hibernated::takes_input`], SC-4d, #7633).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -246,15 +247,7 @@ pub struct Hibernated {
     /// still showing the hibernated run sends goes to it.
     woken_as: Mutex<HashMap<u32, u32>>,
     /// What woken runs never read, handed back to the person ([`Self::hand_back`]).
-    returned: Mutex<Vec<Returned>>,
-}
-
-/// What a woken run never read, by the sessions whose pane may show it: the woken run's, and
-/// the hibernated run's it woke from, where that is known.
-#[derive(Debug)]
-struct Returned {
-    sessions: [Option<u32>; 2],
-    back: HandedBack,
+    returned: Mutex<Vec<HandedBack>>,
 }
 
 /// **What a woken chat's pane typed that its woken run never read** (SC-4j, #7639), handed back
@@ -265,10 +258,18 @@ pub struct HandedBack {
     pub text: String,
     /// Why it was not sent, as a sentence.
     pub why: String,
+    /// The sessions whose pane may show it: the woken run's, and the hibernated run's it woke
+    /// from, where that is known. It is handed over once, to whichever asks first, so the
+    /// window keeps it under each: the pane that swaps to the woken run still shows it.
+    pub sessions: Vec<u32>,
 }
 
 /// Why what a woken chat's pane typed was handed back: its woken run ended first.
 pub const WOKEN_RUN_ENDED: &str = "Its new run ended before it was ready to read it.";
+
+/// Why what a woken chat's pane typed was handed back: it was hibernated again, by hand or by
+/// the app, before its woken run was ready to read it.
+pub const WOKEN_RUN_HIBERNATED: &str = "It was hibernated again before it was ready to read it.";
 
 /// **Joins `bytes` to held text `unsent`**, a Backspace (DEL or BS) taking back the character
 /// held before it: false, and nothing joined, where that would hold more than
@@ -277,6 +278,10 @@ fn hold(unsent: &mut Vec<u8>, bytes: &[u8]) -> bool {
     let mut next = unsent.clone();
     for &byte in bytes {
         if byte == 0x7f || byte == 0x08 {
+            // An entered line was sent as the program will read it: a Backspace stops there.
+            if next.last() == Some(&b'\r') {
+                continue;
+            }
             // Back past a character's continuation bytes, to the byte it began with.
             while let Some(last) = next.pop() {
                 if last & 0xc0 != 0x80 {
@@ -423,7 +428,14 @@ impl Hibernated {
         let woken = self.woken_as(session);
         if let Some(waiting) = self.delivering().get_mut(&woken.unwrap_or(session)) {
             if answering {
-                return Typed::Dropped;
+                // The woken program's own terminal answers (a cursor position, its device
+                // attributes) are what it asked for to start, and wait on no one's typing: they
+                // go at once. The hibernated run's pane answers for a program long gone.
+                return if woken.is_some() {
+                    Typed::Dropped
+                } else {
+                    Typed::Send
+                };
             }
             return if hold(waiting, bytes) {
                 Typed::Held { shown: false }
@@ -585,8 +597,16 @@ impl Hibernated {
     /// pane held is handed back to the person ([`Self::hand_back`], [`WOKEN_RUN_ENDED`]). True
     /// where it was, for the window to be told.
     pub fn ended_unheard(&self, session: u32) -> bool {
-        let undelivered = self.delivering().remove(&session);
-        undelivered.is_some_and(|bytes| self.hand_back(session, bytes, WOKEN_RUN_ENDED))
+        let Some(bytes) = self.delivering().remove(&session) else {
+            return false;
+        };
+        let hibernating = self.held().get(&session).is_some_and(|held| held.intended);
+        let why = if hibernating {
+            WOKEN_RUN_HIBERNATED
+        } else {
+            WOKEN_RUN_ENDED
+        };
+        self.hand_back(session, bytes, why)
     }
 
     /// Whether woken run `woken` holds what its pane typed, still to be handed to it.
@@ -626,28 +646,36 @@ impl Hibernated {
             .find(|(_, was)| **was == woken)
             .map(|(old, _)| *old);
         let mut returned = self.returned();
-        returned.retain(|back| !back.sessions.contains(&Some(woken)));
-        returned.push(Returned {
-            sessions: [Some(woken), old],
-            back: HandedBack {
-                text,
-                why: why.to_owned(),
-            },
+        returned.retain(|back| !back.sessions.contains(&woken));
+        returned.push(HandedBack {
+            text,
+            why: why.to_owned(),
+            sessions: std::iter::once(woken).chain(old).collect(),
         });
         true
     }
 
-    /// What was handed back to chat `session`'s pane, unsent, once: the window keeps it on that
-    /// pane until it is put away.
+    /// What was handed back to chat `session`'s pane, unsent, once: the window keeps it on the
+    /// pane of each session it names ([`HandedBack::sessions`]) until it is put away.
     pub fn take_handed_back(&self, session: u32) -> Option<HandedBack> {
         let mut returned = self.returned();
         let at = returned
             .iter()
-            .position(|back| back.sessions.contains(&Some(session)))?;
-        Some(returned.remove(at).back)
+            .position(|back| back.sessions.contains(&session))?;
+        Some(returned.remove(at))
     }
 
-    fn returned(&self) -> std::sync::MutexGuard<'_, Vec<Returned>> {
+    /// The sessions whose pane may show what was handed back to chat `session`'s, it among
+    /// them, for the window to tell each: empty where nothing was.
+    pub fn handed_back_to(&self, session: u32) -> Vec<u32> {
+        self.returned()
+            .iter()
+            .find(|back| back.sessions.contains(&session))
+            .map(|back| back.sessions.clone())
+            .unwrap_or_default()
+    }
+
+    fn returned(&self) -> std::sync::MutexGuard<'_, Vec<HandedBack>> {
         self.returned.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -1089,9 +1117,14 @@ mod tests {
         assert_eq!(hibernated.takes_input(7, b"!", false), Typed::Full);
         assert_eq!(hibernated.takes_input(3, b"!", false), Typed::Full);
         assert_eq!(
-            hibernated.takes_input(7, b"\x1b[I", true),
+            hibernated.takes_input(7, b"\x1b[1;1R", true),
+            Typed::Send,
+            "the woken program's own terminal answer is what it asked for to start"
+        );
+        assert_eq!(
+            hibernated.takes_input(3, b"\x1b[I", true),
             Typed::Dropped,
-            "the terminal's answer is no one's typing"
+            "the hibernated run's pane answers for a program that is gone"
         );
         assert_eq!(
             hibernated.heard_from(7).map(|held| held.len()),
@@ -1100,12 +1133,32 @@ mod tests {
     }
 
     #[test]
-    fn a_backspace_takes_back_a_whole_character_and_nothing_before_what_is_held() {
+    fn a_woken_run_hibernated_again_before_it_is_heard_from_hands_back_what_it_held_saying_so() {
+        let hibernated = Hibernated::default();
+        assert!(hibernated.latch_and_intend(3, By::Operator));
+        assert!(hibernated.settle(3));
+        assert_eq!(
+            hibernated.takes_input(3, b"go on", false),
+            Typed::Held { shown: true }
+        );
+        hibernated.awake(3, 7);
+        assert!(hibernated.latch_and_intend(7, By::Operator));
+        assert!(hibernated.ended_unheard(7));
+        let back = hibernated.take_handed_back(3).expect("handed back");
+        assert_eq!(back.why, WOKEN_RUN_HIBERNATED);
+        assert_eq!(back.sessions, vec![7, 3]);
+    }
+
+    #[test]
+    fn a_backspace_takes_back_a_whole_character_and_nothing_before_what_is_held_or_entered() {
         let mut held = "café".as_bytes().to_vec();
         assert!(hold(&mut held, b"\x7f"));
         assert_eq!(held, b"caf");
         assert!(hold(&mut held, b"\x08\x7f\x7f\x7fx"));
         assert_eq!(held, b"x");
+        let mut entered = b"go\r".to_vec();
+        assert!(hold(&mut entered, b"\x7f\x7fn"));
+        assert_eq!(entered, b"go\rn", "an entered line is never taken back");
     }
 
     #[test]

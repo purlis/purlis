@@ -1082,28 +1082,33 @@ pub fn tell(via: Via, to: u32, text: &str) -> Result<String, CliError> {
         Fate::Queued => return Ok(queued_said(&format!("follow-up to chat {to}"))),
         Fate::DeliveredEarlier => return Ok(delivered_earlier(&format!("follow-up to chat {to}"))),
     };
+    Ok(told_text(to, sent_to(answered)?))
+}
+
+/// What a tell to chat `to` says it became of it, from the app's answer.
+fn told_text(to: u32, sent: SentTo) -> String {
     let SentTo {
         name,
         instruction,
         not_woken,
-    } = sent_to(answered)?;
+    } = sent;
     let number = instruction
         .map(|number| format!(" {}", acknowledged_by(number)))
         .unwrap_or_default();
     if let Some(why) = not_woken {
-        return Ok(format!(
-            "{SAYS} follow-up kept for '{name}' (chat {to}), quoted as data from this chat, but \
-             it was not read: '{name}' is hibernated and purlis could not wake it ({}). It \
-             reads the message when it is next woken, by the person's Resume on its tab or a \
-             later tell once that is fixed. Do not wait on it until then.{number}",
+        return format!(
+            "{SAYS} follow-up kept for '{name}' (chat {to}), quoted as data from this chat. It is \
+             hibernated, and the last wake purlis tried was refused ({}); purlis tries again for \
+             this tell. If `purlis dispatch wait {to}` still answers hibernated, it reads the \
+             message at its next wake: the person's Resume on its tab, or a later tell.{number}",
             why.trim_end_matches('.')
-        ));
+        );
     }
-    Ok(format!(
+    format!(
         "{SAYS} follow-up sent to '{name}' (chat {to}), quoted as data from this chat. If it is \
          at rest, purlis starts its turn on it now; if it is mid-turn, it reads it when that \
          turn ends.{number}"
-    ))
+    )
 }
 
 /// `purlis dispatch tell --all "<text>"`: one follow-up to every task of this chat still

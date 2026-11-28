@@ -137,9 +137,7 @@ something to do:
 | Background work running                   | _Not hibernated: this chat has background work running. Wait for it to finish._                                             |
 | A line of purlis's own coming             | _Not hibernated: purlis is about to type a line into this chat, such as a task's report. Hibernate it once that turn ends._ |
 | A dispatched task running or not reported | _Not hibernated: a task this chat dispatched is still running or has not reported. Wait for its report._                    |
-| A finished task still open                | _Not hibernated: a task this chat dispatched has finished, but is still open. Close it first._                              |
 | Its parent waits on its report            | _Not hibernated: this chat is a task, and the chat that dispatched it is waiting on its report._                            |
-| A dispatched task                         | _Not hibernated: this chat is a dispatched task._                                                                           |
 | Observed                                  | _Not hibernated: this chat is only watched here, not run by purlis._                                                        |
 | A runner's chat                           | _Not hibernated: this chat runs on a runner, not on this machine._                                                          |
 | A sub-agent's run                         | _Not hibernated: this is a sub-agent of a chat, not a chat of its own._                                                     |
@@ -151,13 +149,19 @@ words as the reason it cannot run: today a runner's chat, whose link refuses the
 ### What was typed into a hibernated chat
 
 What the person types into a chat once its program is ending is kept, never sent to a program
-that is gone (SC-4d). The words are shown as typed, each control character a space:
+that is gone (SC-4d). Typing wakes the chat, and the woken run reads it once it is ready, after
+its wake line (SC-4j). What a woken run never read is handed back on its pane, with why. The
+words are shown as typed, each control character a space:
 
-| Where                        | Words                                                                                                                                   |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| On the band, after its words | _What you typed since was not sent, and is kept until you resume it: {typed}_                                                           |
-| On the woken chat's pane     | _This chat was hibernated when you typed this, so it was not sent: {typed} Type it again if you still want it._                         |
-| Past what it holds           | _purlis could not send this chat what you typed, or anything after it: it is hibernated, and already holds 64 KiB of what you typed. …_ |
+| Where                               | Words                                                                                                                                               |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| On the band, after its words        | _What you typed since was not sent, and is kept until it wakes: “{typed}”._                                                                         |
+| On the band, a wake refused         | _purlis could not wake it: {why}._ The latest refused wake's reason, after what was typed.                                                          |
+| On the pane, handed back (Not sent) | _{This chat} was woken, but what you typed while it was hibernated was not sent: “{typed}”. {why} Type it again if you still want it._              |
+| Handed back: its run ended          | _Its new run ended before it was ready to read it._                                                                                                 |
+| Handed back: hibernated again       | _It was hibernated again before it was ready to read it._                                                                                           |
+| Handed back: not typed in           | _purlis could not type it in: {why}._                                                                                                               |
+| Past what it holds                  | _purlis could not send this chat what you typed, or anything after it: it already holds 64 KiB of what you typed, which it reads once it is ready._ |
 
 ## Words
 
