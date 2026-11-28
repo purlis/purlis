@@ -113,15 +113,15 @@ fn logging_to(log: &StepLog) -> tracing::subscriber::DefaultGuard {
     )
 }
 
-/// Each `link_dial` line `log` holds, in order.
-fn dials_in(log: &StepLog) -> (Vec<String>, String) {
+/// Each line of step `step` that `log` holds, in order, and the whole log, to say on a failure.
+fn lines_of(log: &StepLog, step: &str) -> (Vec<String>, String) {
     let said = String::from_utf8_lossy(&log.0.lock().unwrap()).into_owned();
-    let dials = said
+    let lines = said
         .lines()
-        .filter(|line| line.contains("step link_dial "))
+        .filter(|line| line.contains(&format!("step {step} ")))
         .map(str::to_owned)
         .collect();
-    (dials, said)
+    (lines, said)
 }
 
 const START: &str = "01JD3Q4M0R8W2ZK7A6F1B9CXYE";
@@ -144,7 +144,7 @@ async fn a_link_that_never_came_up_names_its_start_on_its_first_dial_alone() {
     down(&mut links).await;
     let _up = lists(up(&mut links).await).await;
 
-    let (dials, said) = dials_in(&log);
+    let (dials, said) = lines_of(&log, "link_dial");
     assert_eq!(dials.len(), 3, "{said}");
     assert!(dials[0].contains(&format!("start: {START}")), "{said}");
     assert!(dials[0].contains("attempt: 1"), "{said}");
@@ -168,7 +168,7 @@ async fn a_kept_link_whose_start_ended_before_it_dialled_names_no_start() {
     };
     let _up = lists(up(&mut links).await).await;
 
-    let (dials, said) = dials_in(&log);
+    let (dials, said) = lines_of(&log, "link_dial");
     assert_eq!(dials.len(), 1, "{said}");
     assert!(!dials[0].contains("start"), "{said}");
 }
@@ -182,7 +182,7 @@ async fn a_kept_link_names_its_start_until_it_first_comes_up_and_each_dial_holds
     let _logging = logging_to(&log);
     let (b, _told) = serve_b(Board::default(), a_as_pinned(), Liveness::default());
     let to_b = ToB::new(b);
-    let start = starting(StartId::parse("01JD3Q4M0R8W2ZK7A6F1B9CXYE").unwrap());
+    let start = starting(StartId::parse(START).unwrap());
     let mut links = keep(&to_b);
     let _first = lists(up(&mut links).await).await;
     drop(start);
@@ -190,21 +190,11 @@ async fn a_kept_link_names_its_start_until_it_first_comes_up_and_each_dial_holds
     down(&mut links).await;
     let _again = lists(up(&mut links).await).await;
 
-    let said = String::from_utf8_lossy(&log.0.lock().unwrap()).into_owned();
-    let dials: Vec<&str> = said
-        .lines()
-        .filter(|line| line.contains("step link_dial "))
-        .collect();
+    let (dials, said) = lines_of(&log, "link_dial");
     assert_eq!(dials.len(), 2, "{said}");
-    assert!(
-        dials[0].contains("start: 01JD3Q4M0R8W2ZK7A6F1B9CXYE"),
-        "{said}"
-    );
+    assert!(dials[0].contains(&format!("start: {START}")), "{said}");
     assert!(!dials[1].contains("start"), "{said}");
-    let handshakes: Vec<&str> = said
-        .lines()
-        .filter(|line| line.contains("step link_handshake "))
-        .collect();
+    let (handshakes, said) = lines_of(&log, "link_handshake");
     assert_eq!(handshakes.len(), 2, "{said}");
     assert!(
         handshakes

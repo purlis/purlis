@@ -655,3 +655,28 @@ fn a_start_told_to_a_step_is_named_however_long_the_step_runs() {
         "{out}"
     );
 }
+
+#[test]
+fn a_step_begun_for_a_start_names_it_inside_itself_after_the_start_ends() {
+    // #7927: a kept link's first dial begun before a Cancel and ended after it is one try, and
+    // its handshake names the Start as the dial does.
+    let id = StartId::parse("01JD3Q4M0R8W2ZK7A6F1B9CXYE").unwrap();
+    let out = said_while(|| {
+        let held = starting(id.clone());
+        let dial = begin(Name::LinkDial);
+        drop(held);
+        dial.inside(|| begin(Name::LinkHandshake).done());
+        let after = dial.context();
+        dial.done();
+        after.run(|| begin(Name::LinkCheck).done());
+    });
+    assert!(
+        line_of(&out, "link_handshake").contains(&format!("start: {id}")),
+        "{out}"
+    );
+    assert!(
+        line_of(&out, "link_dial").contains(&format!("start: {id}")),
+        "{out}"
+    );
+    assert!(!line_of(&out, "link_check").contains("start"), "{out}");
+}

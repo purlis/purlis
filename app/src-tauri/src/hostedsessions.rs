@@ -1466,14 +1466,23 @@ struct Shared {
 /// ([`Shared::starts`]).
 type Starts = Arc<Mutex<HashMap<String, purlis_session_protocol::steps::StartId>>>;
 
-/// The most Starts kept for programs no view has drawn yet: a program whose host went before it
-/// was drawn leaves its Start behind, and is drawn by nothing.
+/// The most Starts kept for programs no view has drawn yet: a backstop. Each is let go of as its
+/// program is first drawn, ends, or ends with its host; one nobody was told the end of could
+/// stay, so past this many every Start kept is let go of at once, as unclaimed ends are
+/// ([`MOST_UNCLAIMED_ENDS`]), and a chat started before then and not drawn yet loses only the
+/// `start` of its `view_first_frame` line.
 const MOST_STARTS_KEPT: usize = 1024;
 
 impl Shared {
-    /// The Starts of the programs on this link ([`Shared::starts`]).
-    fn starts(&self) -> Starts {
-        Arc::clone(&lock(&self.starts))
+    /// `then`, with the Starts of the programs on this link ([`Shared::starts`]): under the hold
+    /// that a link moving them to its connection's takes too, so none is put where it is no more.
+    fn with_starts<T>(
+        &self,
+        then: impl FnOnce(&mut HashMap<String, purlis_session_protocol::steps::StartId>) -> T,
+    ) -> T {
+        let starts = lock(&self.starts);
+        let mut starts = lock(&starts);
+        then(&mut starts)
     }
 }
 
@@ -2254,14 +2263,14 @@ impl HostLink {
         }
         if let (Ok(Answer::ProgramStarted { program, .. }), Some(named)) = (&answer, named) {
             // One that ended before its answer came is drawn by nothing: kept, it would stay.
-            let starts = self.shared.starts();
-            let mut starts = lock(&starts);
-            if !lock(&self.shared.unclaimed_ends).contains_key(program) {
-                if starts.len() >= MOST_STARTS_KEPT {
-                    starts.clear();
+            self.shared.with_starts(|starts| {
+                if !lock(&self.shared.unclaimed_ends).contains_key(program) {
+                    if starts.len() >= MOST_STARTS_KEPT {
+                        starts.clear();
+                    }
+                    starts.insert(program.clone(), named);
                 }
-                starts.insert(program.clone(), named);
-            }
+            });
         }
         step.ended(answer)
     }
@@ -2269,7 +2278,7 @@ impl HostLink {
     /// The Start `program` was started for, taken (#7864): the first view drawn of it names it,
     /// and none after does.
     fn start_of(&self, program: &str) -> Option<purlis_session_protocol::steps::StartId> {
-        lock(&self.shared.starts()).remove(program)
+        self.shared.with_starts(|starts| starts.remove(program))
     }
 
     /// Send `command` and do not wait for its answer: what it refuses is logged.
@@ -3026,8 +3035,14 @@ fn everything_ended_with_the_host(shared: &Shared, link: u64) {
     for relayed in projects {
         relayed.unlinked(link);
     }
-    let ends: Vec<TellEnd> = lock(&shared.ends).drain().map(|(_, tell)| tell).collect();
-    for tell in ends {
+    let ends: Vec<(String, TellEnd)> = lock(&shared.ends).drain().collect();
+    // Their Starts are drawn by nothing now, and the connection's other links keep them no more.
+    shared.with_starts(|starts| {
+        for (program, _) in &ends {
+            starts.remove(program);
+        }
+    });
+    for (_, tell) in ends {
         tell(Ending::WithTheHost);
     }
     // Nothing more comes from a host that has gone: each pane is told now, once, and drawn
@@ -3419,7 +3434,7 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
             }) => lines.hear(&shared, project, heard, line, pathless),
             Told::Pushed(Pushed::Ended { program, exit, .. }) => {
                 // Never viewed, its Start is drawn by nothing now.
-                lock(&shared.starts()).remove(&program);
+                shared.with_starts(|starts| starts.remove(&program));
                 let tell = lock(&shared.ends).remove(&program);
                 match tell {
                     Some(tell) => tell(Ending::Exited(exit)),

@@ -27,8 +27,8 @@
 //!   window's Start made ([`StartId`]), which goes over the link to the runner in the start it
 //!   asks for, so the host's `harness_spawn` line there carries it too. A step names the Start
 //!   only while that Start runs (#7927): work it hands on that runs after it ends, a kept link's
-//!   redial among them, names none; a step told its Start ([`Step::of_start`]) names it however
-//!   late it ends.
+//!   redial among them, names none. A step begun for it, and every step inside that step, names
+//!   it to the end, however late it ends, as does a step told its Start ([`Step::of_start`]).
 //! - **Never** a host, a user, a path, a `docker` argument or a token. A pool's alias is written
 //!   only where it has the shape of a pool's name (lower-case letters, digits and dashes), and a
 //!   start's id only where it has the shape of one, so a value of any other shape, handed in by
@@ -375,9 +375,9 @@ struct ForStart {
 }
 
 impl ForStart {
-    /// For the Start `id` for as long as the work it is handed to: a Start a peer named, or one a
-    /// step is told, whose length no guard here holds.
-    fn told(id: StartId) -> ForStart {
+    /// For the Start `id`, running for as long as the work it is handed to: a Start a peer named,
+    /// or one a step is told, whose length no [`Starting`] here holds.
+    fn lasting(id: StartId) -> ForStart {
         ForStart {
             id,
             running: Arc::new(AtomicBool::new(true)),
@@ -433,7 +433,7 @@ pub fn start_id() -> Option<StartId> {
 /// **A Start that is dropped is over** (#7927), the person's Cancel among the ways: a
 /// [`Context`] made inside it and carried on past it names it no more.
 pub fn starting(id: StartId) -> Starting {
-    let start = ForStart::told(id);
+    let start = ForStart::lasting(id);
     let before = START.with(|now| now.replace(Some(start.clone())));
     Starting { start, before }
 }
@@ -465,7 +465,7 @@ impl Context {
     /// which every step it makes names `id`.
     pub fn of_start(id: StartId) -> Context {
         Context {
-            start: Some(ForStart::told(id)),
+            start: Some(ForStart::lasting(id)),
             ..current()
         }
     }
@@ -474,7 +474,7 @@ impl Context {
     /// running now, with no Start.
     pub fn of_start_said(said: &str) -> Context {
         Context {
-            start: StartId::parse(said).map(ForStart::told),
+            start: StartId::parse(said).map(ForStart::lasting),
             ..current()
         }
     }
@@ -614,7 +614,7 @@ impl Step {
     /// `harness_spawn`, told it in the start it was asked for. `None` changes nothing.
     pub fn of_start(mut self, start: Option<&StartId>) -> Step {
         if let Some(start) = start {
-            self.start = Some(ForStart::told(start.clone()));
+            self.start = Some(ForStart::lasting(start.clone()));
         }
         self
     }
@@ -660,12 +660,20 @@ impl Step {
 
     /// What is running now, with this step inside it: for work this step starts on another
     /// thread or task, which [`Context::run`] or [`Context::future`] puts it in.
+    ///
+    /// A step begun for a Start names it inside itself for as long as it runs, the Start over or
+    /// not (#7927): what it does is one try of the Start's, so its children's rows agree with its
+    /// own. Kept past the step, the context names its Start no more.
     pub fn context(&self) -> Context {
         let mut context = current();
-        context.frames.push(self.frame());
-        if self.start.is_some() {
-            context.start = self.start.clone();
+        let frame = self.frame();
+        if let Some(start) = &self.start {
+            context.start = Some(ForStart {
+                id: start.id.clone(),
+                running: Arc::clone(&frame.running),
+            });
         }
+        context.frames.push(frame);
         context
     }
 
