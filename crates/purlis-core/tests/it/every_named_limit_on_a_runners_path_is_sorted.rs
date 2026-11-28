@@ -109,6 +109,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     ),
     (
         "app/src-tauri/src/hostedsessions.rs",
+        "MOST_STARTS_KEPT",
+        Internal,
+        "purlis's own tuning: a backstop, as MOST_UNCLAIMED_ENDS is",
+    ),
+    (
+        "app/src-tauri/src/hostedsessions.rs",
         "MIB",
         Internal,
         "purlis's own tuning",
