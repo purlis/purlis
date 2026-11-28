@@ -4915,3 +4915,22 @@ fn the_array_languages_prologs_and_forth_of_8055_are_offered_no_run_grant() {
         refused_as_running_others(name);
     }
 }
+
+/// The maths systems #8055's comment names, each of which runs the code or the script it is
+/// handed, and a shell command by its own: PARI/GP's `gp`, `gap`, Macaulay2's `M2`, by the name
+/// it is run by, `wolframscript`, `matlab` and `gnuplot`; and `dc`, whose `!` runs one in GNU's
+/// dc.
+#[test]
+fn the_maths_systems_of_8055_are_offered_no_run_grant() {
+    for name in [
+        "gp",
+        "gap",
+        "M2",
+        "wolframscript",
+        "matlab",
+        "gnuplot",
+        "dc",
+    ] {
+        refused_as_running_others(name);
+    }
+}

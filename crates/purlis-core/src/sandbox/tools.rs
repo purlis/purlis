@@ -3643,6 +3643,21 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     "trealla",
     "tpl",
     "pforth",
+    // The maths systems #8055's comment names, refused on this list and not on REFUSED_NAMES, as
+    // #8047's `octave` and `maxima` are: each runs the code or the script it is handed, and a
+    // shell command by its own. PARI/GP's `gp`, `gap`, Macaulay2's `M2` (lowercased here, as every
+    // row is), `wolframscript`, `matlab`, and `gnuplot`, whose `system` and `!` run a shell
+    // command. And `dc`, whose `!` runs the rest of its line as a shell command in GNU's dc, by its
+    // manual; macOS's dc (Gavin Howard's 7.0.3 on the machine that did this) refuses the `!` and
+    // loses its Allow with the row. `gp` and `dc` are two-letter rows, `gap` and `m2` short rows;
+    // what each costs is in ADR 0112's amendment for #8055.
+    "gp",
+    "gap",
+    "m2",
+    "wolframscript",
+    "matlab",
+    "gnuplot",
+    "dc",
     // Kept offered, Allow once on the exact command alone (#5799, D-5619-7): `ssh`, `scp`,
     // `sftp`, `rsync`, `kubectl`, `psql`, `zip` and `wget` are the usual reason a chat is handed a
     // key at all. Only their forms that name a command, or a file that can, are refused
