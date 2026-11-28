@@ -3421,6 +3421,11 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     "yazi",
     "vifm",
     "ya",
+    // ranger's opener `rifle`, beyond #8047's list and on the machine that did this: its `-w` runs
+    // the program it names on the files it is handed, and its `-c` names the file of the commands
+    // it runs on them (`main`, in `ranger/ext/rifle.py` of ranger 1.9.4). `rifle` is a common
+    // word; what it costs is in ADR 0112's amendment for #8047.
+    "rifle",
     // The shells #8047 names, refused on this list and not on REFUSED_NAMES, as #8037's `ion` and
     // `oil` are: each runs the script or the command it is handed. Oils' current names `ysh` and
     // `oils-for-unix` (its `osh` is on REFUSED_NAMES), `hilbish`, which runs Lua, `ngs`, `loksh`,
