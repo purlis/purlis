@@ -1,4 +1,4 @@
-/* PROTOTYPE, never merged (#7998, map #7990): the narrowed file list a branch click opens.
+/* PROTOTYPE, never merged (#7998, map #7990), round 2: the narrowed file list a branch click opens.
    Tokens only; every colour is a theme role. */
 
 .np-stage {
@@ -7,7 +7,6 @@
   align-items: flex-start;
   min-block-size: 100vh;
   padding: var(--space-6);
-  padding-block-end: calc(var(--space-6) * 5);
   background: var(--surface-deep);
   color: var(--text-primary);
   font-family: var(--font-ui);
@@ -17,7 +16,7 @@
 .np-window {
   display: grid;
   grid-template-columns: auto auto 1fr;
-  grid-template-rows: 1fr 15rem;
+  grid-template-rows: auto 1fr 15rem;
   flex: 0 0 auto;
   inline-size: 60rem;
   block-size: 41rem;
@@ -28,20 +27,33 @@
   box-shadow: var(--elevation-raised);
 }
 
+.np-strip {
+  display: flex;
+  grid-column: 1 / -1;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-block-end: var(--separator-width) solid var(--border-subtle);
+  background: var(--surface-sunken);
+}
+
 .np-rail {
   display: flex;
   flex-direction: column;
-  grid-row: 1 / span 2;
+  grid-row: 2 / span 2;
   gap: var(--space-2);
   padding: var(--space-3);
   border-inline-end: var(--separator-width) solid var(--border-subtle);
   background: var(--surface-sunken);
 }
 
+.np-rail-end {
+  margin-block-start: auto;
+}
+
 .np-side {
   display: flex;
   flex-direction: column;
-  grid-row: 1 / span 2;
+  grid-row: 2 / span 2;
   inline-size: 276px;
   min-block-size: 0;
   border-inline-end: var(--separator-width) solid var(--border-subtle);
@@ -51,6 +63,13 @@
   display: none;
 }
 
+.np-side-body {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
 .np-side .region-view {
   flex: 1 1 0;
   min-block-size: 0;
@@ -58,6 +77,8 @@
 
 .np-main {
   display: flex;
+  grid-column: 3;
+  grid-row: 2;
   flex-direction: column;
   gap: var(--space-4);
   min-inline-size: 0;
@@ -98,10 +119,19 @@
   white-space: nowrap;
 }
 
+.np-window:has(> .np-panel[hidden]) > .np-main {
+  grid-row: 2 / span 2;
+}
+
+.np-panel[hidden] {
+  display: none;
+}
+
 .np-panel {
   display: flex;
   flex-direction: column;
   grid-column: 3;
+  grid-row: 3;
   min-block-size: 0;
   border-block-start: var(--separator-width) solid var(--border-subtle);
   background: var(--surface-sunken);
@@ -126,141 +156,31 @@
   color: var(--text-secondary);
 }
 
-/* ---- Variant A: a standing line above the tree, then the branch's header ---- */
+/* ---- The one design: a head block inside the Explorer's cockpit, then the tree ---- */
 
-.np-a-line {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: var(--space-1) var(--space-3);
-  margin: var(--space-3) var(--space-4) 0;
-  padding: var(--space-3) var(--space-4);
-  border: var(--separator-width) solid var(--accent-base);
-  border-radius: var(--radius-md);
-  background: var(--accent-surface);
+.np-head {
+  margin-block-end: var(--space-3);
 }
 
-.np-a-line > svg {
-  grid-row: 1 / span 2;
-  margin-block-start: var(--space-1);
-  color: var(--accent-text);
-}
-
-.np-a-line strong {
-  overflow-wrap: anywhere;
-}
-
-.np-a-line .np-a-way {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  align-items: center;
-  color: var(--text-secondary);
-}
-
-.np-a-line[data-gone] {
-  border-color: var(--state-waiting);
-  background: var(--surface-raised);
-}
-
-.np-a-line[data-gone] > svg {
-  color: var(--state-waiting);
-}
-
-.np-a-head {
-  padding: var(--space-4) var(--space-4) 0;
-}
-
-.np-a-head .cockpit-name span {
-  overflow-wrap: anywhere;
-}
-
-/* ---- Variant B: the scope as a chip in the title, removed like a filter ---- */
-
-.np-b-title {
-  display: flex;
-  gap: var(--space-2);
-  align-items: center;
-  min-inline-size: 0;
-}
-
-.np-b-chip {
-  display: inline-flex;
-  gap: var(--space-1);
-  align-items: center;
-  min-inline-size: 0;
-  padding-inline: var(--space-3) 0;
-  border: var(--separator-width) solid var(--accent-base);
-  border-radius: var(--radius-full);
-  background: var(--accent-surface);
-  color: var(--text-primary);
-}
-
-.np-b-chip[data-gone] {
-  border-color: var(--state-waiting);
-  background: var(--surface-raised);
-  text-decoration: line-through;
-}
-
-.np-b-chip-name {
-  overflow: hidden;
-  white-space: nowrap;
-}
-
-.np-b-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4);
-  align-items: center;
-  padding: var(--space-2) var(--space-4);
-  border-block-end: var(--separator-width) solid var(--border-subtle);
-  color: var(--text-secondary);
-}
-
-.np-b-strip-actions {
-  display: flex;
-  gap: var(--space-1);
-  margin-inline-start: auto;
-}
-
-/* Explorer's own "repo · branch" beside the title says it a second time here. */
-.np-b .head-beside {
-  display: none;
-}
-
-/* ---- Variant C: the scope is a container: a framed, tinted tree, actions in its foot ---- */
-
-.np-c-frame {
-  display: flex;
-  flex: 1 1 0;
-  flex-direction: column;
-  min-block-size: 0;
-  margin: var(--space-3);
-  overflow: hidden;
-  border: var(--pane-border-width) solid var(--accent-base);
-  border-radius: var(--radius-lg);
-  background: var(--accent-surface);
-}
-
-.np-c-frame[data-at="repo"] {
-  border-color: var(--state-waiting);
-  border-style: dashed;
-}
-
-.np-c-label {
+/* The breadcrumb, then the exit at the line's end. */
+.np-crumbs-line {
   display: flex;
   gap: var(--space-3);
   align-items: flex-start;
-  padding: var(--space-3) var(--space-4);
-  border-block-end: var(--separator-width) solid var(--accent-base);
+  justify-content: space-between;
 }
 
-.np-c-label > svg {
+.np-crumbs-line > .cockpit-crumbs {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.np-crumbs-line > :last-child {
   flex: none;
-  margin-block-start: var(--space-1);
-  color: var(--accent-text);
 }
 
-.np-c-name {
+/* The name once, two lines at most; the full branch is the quiet line under it. */
+.np-head .cockpit-name > span {
   display: -webkit-box;
   overflow: hidden;
   overflow-wrap: anywhere;
@@ -268,35 +188,58 @@
   -webkit-line-clamp: 2;
 }
 
-.np-c-chats {
-  margin: 0;
-  padding: var(--space-2) var(--space-4);
-  border-block-end: var(--separator-width) solid var(--accent-base);
-  list-style: none;
+.np-full {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+  margin: var(--space-1) 0 0;
+  color: var(--text-secondary);
 }
 
-.np-c-chats li {
-  display: flex;
+.np-full-name {
+  min-inline-size: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.np-head .cockpit-actions {
+  flex-wrap: wrap;
+}
+
+/* The chats started in the branch: a few rows, then they scroll, so the tree keeps its room. */
+.np-chats-here {
+  max-block-size: 7rem;
+  margin-block-start: calc(var(--space-4) * -1);
+  padding-block: var(--space-2);
+  overflow-y: auto;
+  border-block-end: var(--separator-width) solid var(--border-subtle);
+}
+
+.np-went {
+  padding: var(--space-3) var(--space-4) 0;
+}
+
+/* New chat keeps its width: the branch mark holds its room, drawn only while narrowed. */
+.np-new-chat .np-new-chat-mark {
+  visibility: hidden;
+}
+
+.np-new-chat[data-narrowed] .np-new-chat-mark {
+  visibility: visible;
+}
+
+/* The row Files is narrowed to, marked in Repos. */
+.np-at {
+  color: var(--accent-text);
+}
+
+.np-chosen {
+  display: inline-flex;
   gap: var(--space-2);
   align-items: center;
-}
-
-.np-c-frame .region-view {
-  background: var(--surface-base);
-}
-
-.np-c-foot {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  border-block-start: var(--separator-width) solid var(--accent-base);
-}
-
-.np-c-foot-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+  margin-inline-start: auto;
 }
 
 /* ---- The prototype's own chrome: obviously not the design ---- */
@@ -338,27 +281,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-}
-
-.np-switcher {
-  position: fixed;
-  inset-block-end: var(--space-6);
-  inset-inline-start: 50%;
-  z-index: 10;
-  display: flex;
-  gap: var(--space-3);
-  align-items: center;
-  padding: var(--space-2) var(--space-3);
-  transform: translateX(-50%);
-  border: var(--pane-border-width) solid var(--border-strong);
-  border-radius: var(--radius-full);
-  background: var(--surface-overlay);
-  box-shadow: var(--overlay-shadow);
-}
-
-.np-switcher-label {
-  min-inline-size: 16rem;
-  text-align: center;
 }
 
 .np-said {

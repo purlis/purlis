@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ChevronRight, CircleCheck, FolderGit2, GitBranch, GitMerge } from "lucide-react";
 import { commands, type AheadBehind, type PlaneId } from "./bindings";
 import type { BranchRef, StatusRead } from "./branchStatus";
@@ -201,7 +201,13 @@ export function CockpitHeader({
   status,
   offers,
   onPress,
+  full,
+  more,
 }: {
+  /** PROTOTYPE (#7998, never merged): a line under the name (the full branch), and buttons
+   *  after Merge and Done (New chat here). */
+  full?: ReactNode;
+  more?: ReactNode;
   /** What the branch is called: git's branch name, or the folder's when it is on none. For a
    *  repo's own folder, the branch it has checked out, where git said. */
   name: string;
@@ -220,10 +226,12 @@ export function CockpitHeader({
           <FolderGit2 className="node-icon" />
           <span>{repo}</span>
         </h2>
+        {full}
         <p className="cockpit-facts ui-text-meta">
           <ApartLine apart={apart} on={name === "" ? undefined : name} />
           <span className="cockpit-changes">{changesSaid(status)}</span>
         </p>
+        {more !== undefined && <div className="cockpit-actions">{more}</div>}
       </section>
     );
   const at = `${repo}/${piece}`;
@@ -249,6 +257,7 @@ export function CockpitHeader({
         <GitBranch className="node-icon" />
         <span>{name}</span>
       </h2>
+      {full}
       <p className="cockpit-facts ui-text-meta">
         <ApartLine apart={apart} />
         <span className="cockpit-changes">{changesSaid(status)}</span>
@@ -256,6 +265,7 @@ export function CockpitHeader({
       <div className="cockpit-actions">
         {action(`worktree.merge:${at}`, "Merge", GitMerge)}
         {action(`worktree.done:${at}`, "Done", CircleCheck)}
+        {more}
       </div>
     </section>
   );

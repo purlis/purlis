@@ -298,6 +298,7 @@ export function Explorer({
   onSearchContents,
   onSearchKey,
   onDropFiles,
+  cockpitHead,
 }: {
   /** The project, for reading a branch's folders. Without one no folder is read. */
   plane?: PlaneId;
@@ -366,6 +367,12 @@ export function Explorer({
    * while the tree is the workspace's own folder; a drop anywhere else is left alone.
    */
   onDropFiles?: (workspace: string, drop: FinderDrop) => void;
+  /**
+   * **PROTOTYPE hook (#7998, never merged)**: what the cockpit draws above its tree in place of
+   * its breadcrumb and branch header, inside the Explorer's own `nav`, so its Esc and its moves
+   * of the keyboard hold for it too.
+   */
+  cockpitHead?: ReactNode;
 }) {
   const has = (section: SectionId) => PART_SECTIONS[part].includes(section);
   /** Whether this draws the plane root's files (issue 1916): the strip is on the plane root,
@@ -393,6 +400,14 @@ export function Explorer({
   const [changedOnly, setChangedOnly] = useState(false);
   /** What the file rows are narrowed to: names holding it, any case. */
   const [filter, setFilter] = useState("");
+  // PROTOTYPE (#7998, B14): the filter belongs to the scope it narrowed, so a change of scope
+  // empties it, as React has state follow a prop, while drawing.
+  const filterScope = `${focus?.workspace}/${focus?.repo}/${focus?.piece}|${spot?.repo}/${spot?.piece}`;
+  const [filterOf, setFilterOf] = useState(filterScope);
+  if (filterOf !== filterScope) {
+    setFilterOf(filterScope);
+    setFilter("");
+  }
   /** The cockpit's *Files* rows the operator closed: open until they do (FM-5). */
   const [shut, setShut] = useState<ReadonlySet<string>>(kept.shut);
   // Written only when they differ from what is kept (`projectViews.keepFacet`), so the first
@@ -1091,21 +1106,25 @@ export function Explorer({
           leave();
         }}
       >
-        <Breadcrumb
-          workspace={workspace}
-          repo={ref.repo}
-          name={ref.piece === null ? undefined : name}
-          onLeave={leave}
-        />
-        <CockpitHeader
-          name={on}
-          repo={ref.repo}
-          piece={ref.piece}
-          apart={apart}
-          status={cockpitStatus}
-          offers={offers}
-          onPress={onPress}
-        />
+        {cockpitHead ?? (
+          <>
+            <Breadcrumb
+              workspace={workspace}
+              repo={ref.repo}
+              name={ref.piece === null ? undefined : name}
+              onLeave={leave}
+            />
+            <CockpitHeader
+              name={on}
+              repo={ref.repo}
+              piece={ref.piece}
+              apart={apart}
+              status={cockpitStatus}
+              offers={offers}
+              onPress={onPress}
+            />
+          </>
+        )}
         {/* The workspace's read trouble is the Repos view's in the window (#1737), which is
             drawn whatever this is focused on: said here too, the Inbox would list it twice. */}
         {state.trouble && part === "whole" && (

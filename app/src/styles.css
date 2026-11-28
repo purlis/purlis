@@ -107,6 +107,8 @@
 @import "@xterm/xterm/css/xterm.css" layer(vendor);
 @import "tailwindcss/utilities.css" layer(utilities);
 @import "./App.css" layer(charter);
+/* PROTOTYPE, never merged (#7998): the narrowed file list's own rules. */
+@import "./Explorer.narrowed.prototype.css" layer(charter);
 @import "./ui/button/button.css" layer(components);
 @import "./ui/field/field.css" layer(components);
 @import "./ui/select/select.css" layer(components);
