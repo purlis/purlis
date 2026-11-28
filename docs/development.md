@@ -85,6 +85,15 @@ npm run e2e:relaunch          # in app/, with the app already built with the `e2
 CI also runs clippy on the app crate (`--workspace`), after creating an empty `app/dist` so it
 compiles without a frontend build.
 
+A unit test only the `e2e` build compiles (`#[cfg(feature = "e2e")]`) has a name starting
+`the_scenario_build_`, which a test in `lib.rs` holds it to, because that prefix is how CI picks
+it (#7872); a gated module that holds tests is named in the CI step whole, held to it by the
+same test:
+
+```bash
+cargo test -p purlis-app --lib --features e2e -- the_scenario_build_ ipc::tests:: e2eforge::
+```
+
 On Linux, CI also holds the built app's cold start to the spec's 2 s limit on the desktops
 purlis#24 is about. Each case launches the debug build once, discarded, then five times on
 a fresh HOME and XDG profile each. The median of the five must be inside the limit and no one

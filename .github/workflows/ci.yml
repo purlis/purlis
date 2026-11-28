@@ -937,7 +937,8 @@ jobs:
   # `forgeroute::` tests, on the two systems whose socket path limits differ, and `--no-tests fail` makes a filter that matches nothing
   # a red run, not a green one. `rust (fmt, clippy, test)` requires the Linux run; the macOS one
   # (where the socket path limit is 104 bytes) is `forgeroute-macos`, below. The train's landing
-  # pull request deletes both with the switch.
+  # pull request deletes both with the switch. The Linux job also runs the app's tests that only
+  # the `e2e` build compiles (#7872, its last step), so that step moves elsewhere then.
   forgeroute:
     name: forge route tests (ubuntu-24.04)
     needs: changes
@@ -963,6 +964,18 @@ jobs:
       - run: mkdir -p app/dist
       - name: The forgeroute tests
         run: tools/no-orphans.sh --reap -- cargo nextest run --locked -p purlis-app --lib --profile ci --no-tests fail -E 'test(/^forgeroute::/)'
+      # **The app's tests only the `e2e` build compiles** (#7872). Every other run of the app's
+      # tests leaves the feature off, so a `#[cfg(feature = "e2e")]` test (the scenario seams of
+      # `poolfollow`, `chatevents` and `opener`) compiled nowhere and could rot. It runs here
+      # because this job has just built the app's lib tests: only the app itself and the WebDriver
+      # plugins the feature adds are compiled again, where `lint` is over its budget and `rust-app`
+      # has no build of its own. Picked by name, so the whole suite is not run twice: every gated
+      # test's name starts `the_scenario_build_` (a test in `lib.rs` holds them to it), a gated
+      # module that holds tests is named whole (`e2eforge::`, held to it by the same test), and
+      # `ipc::tests::` read the `e2e` build's extra commands. Each name must pick a test that ran
+      # (`tools/tests-ran.sh`), so a rename turns this red.
+      - name: The app's tests under the e2e feature
+        run: "tools/tests-ran.sh -- tools/no-orphans.sh --reap -- cargo test --locked -p purlis-app --lib --features e2e -- the_scenario_build_ ipc::tests:: e2eforge::"
   # The same tests on macOS, where a unix socket's path may hold 104 bytes and the per-user
   # temporary directory is long. Like `browser-engine-macos`, on a pull request that is not a
   # draft and in the merge queue, never on a push (a draft runs no macOS job, 2026-11-02).

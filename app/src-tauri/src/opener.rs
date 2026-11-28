@@ -1701,7 +1701,7 @@ mod tests {
     /// The `e2e` build reads the answer from the file its one variable names.
     #[cfg(feature = "e2e")]
     #[test]
-    fn the_e2e_build_reads_the_answer_from_the_file_its_variable_names() {
+    fn the_scenario_build_reads_the_answer_from_the_file_its_variable_names() {
         let dir = tempfile::tempdir().expect("a directory");
         let file = dir.path().join("dialog.json");
         std::fs::write(&file, r#"{"dialog":"folder","picked":"/x"}"#).expect("written");
