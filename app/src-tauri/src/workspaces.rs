@@ -170,7 +170,7 @@ pub async fn workspace_create(
     let (at, named) = (root.clone(), name.clone());
     // Off the window's thread (#1007): the scaffold is written, a LIVE one is saved with git,
     // and the sidebar's model is read again under its lock.
-    let said = crate::off_the_window(CREATING, move || {
+    let said = crate::answer("workspace_create", CREATING, move || {
         let made = create_in(
             &at,
             &held.chats().skills_now(),
@@ -215,7 +215,7 @@ pub async fn workspace_vision(
 ) -> Result<String, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
     // Off the window's thread (#1007, #1949): it reads and writes the workspace's file.
-    crate::off_the_window(RECORDING_VISION, move || {
+    crate::answer("workspace_vision", RECORDING_VISION, move || {
         vision_in(&root, &workspace, &vision)
     })
     .await
@@ -314,7 +314,10 @@ pub async fn workspace_at_risk(
 ) -> Result<Vec<AtRisk>, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
     // Off the window's thread (#1007): it asks git about every clone and worktree.
-    crate::off_the_window(READING_RISK, move || Ok(at_risk_in(&root, &workspace))).await
+    crate::answer("workspace_at_risk", READING_RISK, move || {
+        Ok(at_risk_in(&root, &workspace))
+    })
+    .await
 }
 
 /// The reading itself, against a root the registry has already vouched for.
@@ -346,30 +349,13 @@ pub async fn workspace_remove(
         at_risk: Vec::new(),
     };
     let held = planes.held(&plane).map_err(unread)?;
-    remove_for_the_person(&app, &held, &heard, plane, workspace, force).await
-}
-
-/// **The window's one removal of a workspace**, behind [`workspace_remove`]: the Delete
-/// workspace dialog, opened from the sidebar or by Remove… on a question a chat raised (qw356).
-/// The guard is inside it, and a chat that asked the person to remove the workspace is told
-/// here that they did.
-pub(crate) async fn remove_for_the_person(
-    app: &tauri::AppHandle,
-    held: &std::sync::Arc<crate::planes::Held>,
-    heard: &crate::heard::Heard,
-    plane: PlaneId,
-    workspace: String,
-    force: bool,
-) -> Result<Vec<String>, Refused> {
-    let unread = |said: String| Refused {
-        said,
-        at_risk: Vec::new(),
-    };
     let root = held.root().to_path_buf();
-    let (at, named, held) = (root.clone(), workspace.clone(), std::sync::Arc::clone(held));
+    let (at, named) = (root.clone(), workspace.clone());
     // Off the window's thread (#1007): the guard asks git about every clone, the delete walks
-    // the tree, and the sidebar's model is read again under its lock.
-    let removed = crate::off_the_window(REMOVING, move || {
+    // the tree, and the sidebar's model is read again under its lock. The Delete workspace
+    // dialog asks it from the sidebar and from Remove… on a question a chat raised, and that
+    // chat is told here that the person removed it (qw356).
+    let removed = crate::answer("workspace_remove", REMOVING, move || {
         let removed = remove_in(&at, &named, force);
         // The window reads the sidebar straight after (FD-10b).
         held.workspaces_moved();
@@ -385,7 +371,7 @@ pub(crate) async fn remove_for_the_person(
     })
     .await
     .map_err(unread)??;
-    heard.tell(app, plane, root, Event::WorkspaceRemoved { workspace });
+    heard.tell(&app, plane, root, Event::WorkspaceRemoved { workspace });
     Ok(removed)
 }
 

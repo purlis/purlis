@@ -1231,8 +1231,9 @@ jobs:
       # `tests/parity/fixture-images.json` pins (`parity-fixture-images.yml` builds and pushes
       # them from main), so no run asks Alpine's CDN or Ubuntu's mirror for a package. One whose
       # files this change moved past its pin, or one not pinned yet, is built here and warns. One
-      # that can be had neither way is one error naming it and its image, and every machine and
-      # suite that needs it is skipped, rather than its tests failing as "the fixture is missing".
+      # that can be had neither way is one error naming it and its image, and then every machine
+      # and both suites are skipped, not only what needs it, rather than their tests failing as
+      # "the fixture is missing" (ADR 0123, amended 2026-11-28, says why the gate is one step).
       - name: The other machines' images, by digest
         id: images
         if: steps.scope.outputs.run == 'true'
@@ -1706,11 +1707,24 @@ jobs:
           gh-pages-branch: benchmarks
           benchmark-data-dir-path: bench
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          auto-push: true
+          # Committed here and pushed by the next step, which settles a race with the other
+          # writers to the branch (#8014).
+          auto-push: false
           alert-threshold: "120%"
           fail-on-alert: false
           comment-on-alert: false
           summary-always: true
+      # **Pushed over a point another workflow's record pushed meanwhile** (#8014): stress.yml's
+      # and budget-run.yml's records write the same branch, each its own data set, and nothing
+      # orders the three. A concurrency group shared by all three would lose a point: GitHub
+      # keeps one pending run per group.
+      - name: Push the point, rebased onto any other writer's
+        env:
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: tools/benchmarks-push.sh
 
   # The desktops `docs/platforms.md` lists (FR-25): the two latest macOS majors and the two
   # Ubuntu LTS releases, in two jobs with one list of steps. `macos-latest` is macOS 26 and
@@ -2506,57 +2520,13 @@ jobs:
           # `-no-line-tables` since the build below drops them: rust-cache writes nothing over an
           # exact hit, so the old key's dependencies, built with them, would be rebuilt every run.
           key: ${{ matrix.outcome && 'dev-release-no-line-tables' || '' }}
-      # **sccache for the workspace's own crates, on macOS** (2026-10-12, an experiment kept only
-      # if it pays). rust-cache keeps the dependencies but never the workspace's crates, so each
-      # macOS part compiled purlis-core and the app afresh: 3.5 to 4 of its minutes on the
-      # slowest runners. sccache keeps each compiled crate in the Actions cache, written by
-      # `main` and only read by a pull request, as rust-cache's is (#1547). Turned on AFTER
-      # rust-cache: rust-cache keys its cache on every RUST* and CARGO* variable, and a
-      # RUSTC_WRAPPER set before it would key it apart from the one `stress` restores (#1826).
-      # Its own download of sccache from GitHub's releases is never fatal either (#5403): it
-      # asks three times, and a 504 on all three failed two merge groups on 2026-11-05. A job
-      # whose sccache did not arrive compiles without it: the next step finds no `sccache` to
-      # start and takes the same way as a cache that does not answer.
-      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      # **sccache for the workspace's own crates, on macOS**, writing the Actions cache on main
+      # alone: `.github/actions/sccache` (#8012). After rust-cache, which keys its cache on every
+      # RUST* and CARGO* variable (#1826).
+      - name: Compile through sccache
         id: sccache
         if: runner.os == 'macOS'
-        continue-on-error: true
-        with:
-          version: v0.18.0
-      # A cache that does not answer is a slower job, never a failed one: the storage behind
-      # the Actions cache refuses reads once the account's egress is over its limit
-      # ("ServerBusy"), and sccache then failed `rustc -vV` and the whole job with it
-      # (2026-10-30, three merge-queue drops). The server is started here; only one that comes
-      # up is put in front of rustc, and SCCACHE_IGNORE_SERVER_IO_ERROR has a later failure
-      # compile without it.
-      #
-      # `SCCACHE_IDLE_TIMEOUT=0`: the server lives as long as the job, and so does one the wrapper
-      # starts again after a failure (it is in `$GITHUB_ENV` too). With sccache's default of
-      # 600 s it stopped in every one of 8 outcome-bars runs on 2026-11-25/26, about ten minutes
-      # into purlis-core's release compile, during which no new request came ("The server looks
-      # like it shut down unexpectedly, compiling locally instead"). Every crate after that
-      # compiled without it, and its notice counted one request. A hosted runner is discarded with
-      # the job; on a self-hosted one, `outcome-bars.yml`'s last step stops the server.
-      - name: Compile through sccache
-        if: runner.os == 'macOS'
-        env:
-          MODE: ${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
-          ARRIVED: ${{ steps.sccache.outcome }}
-        run: |
-          export SCCACHE_GHA_ENABLED=true SCCACHE_GHA_RW_MODE="$MODE" SCCACHE_IDLE_TIMEOUT=0
-          if sccache --start-server >/dev/null 2>&1 && sccache --show-stats >/dev/null 2>&1; then
-            {
-              echo "RUSTC_WRAPPER=sccache"
-              echo "SCCACHE_GHA_ENABLED=true"
-              echo "SCCACHE_GHA_RW_MODE=$MODE"
-              echo "SCCACHE_IGNORE_SERVER_IO_ERROR=1"
-              echo "SCCACHE_IDLE_TIMEOUT=0"
-            } >> "$GITHUB_ENV"
-          elif [ "$ARRIVED" = success ]; then
-            echo "::warning title=sccache::the build cache did not answer, so this job compiles without it"
-          else
-            echo "::warning title=sccache::sccache could not be downloaded, so this job compiles without it"
-          fi
+        uses: ./.github/actions/sccache
       # Whether macOS's sandbox matches a name as typed or as it is on disk, measured; that the
       # case-classed rules purlis writes for Claude Code hold every spelling (#2071, #2107); and
       # the profiles a wrapped chat starts under, at the full sandbox and at the floor, built by
@@ -2804,7 +2774,7 @@ jobs:
           tests/kind-cluster/up.sh operator/target/debug/purlis-cluster-operator registry 5000
       # What sccache found, as a notice: whether the experiment pays, without the log.
       - name: sccache's hits and misses
-        if: runner.os == 'macOS' && !cancelled() && steps.sccache.outcome == 'success'
+        if: runner.os == 'macOS' && !cancelled() && steps.sccache.outputs.arrived == 'success'
         continue-on-error: true
         # Its whole report, or what it said instead: the first version filtered it to five lines
         # and #1829's run showed no notice at all.

@@ -79,6 +79,8 @@ mod a_chats_forge_listener_keeps_serving_after_a_request_handler_panics;
 #[cfg(all(unix, feature = "forge-wiring"))]
 mod a_chats_forge_listener_reads_one_request_and_never_hands_the_chat_a_credential;
 #[cfg(all(unix, feature = "forge-wiring"))]
+mod a_chats_forge_listener_renews_a_credential_the_forge_refuses_and_sends_once_more;
+#[cfg(all(unix, feature = "forge-wiring"))]
 mod a_chats_forge_listener_serves_a_real_unix_socket_and_a_real_connect_port;
 #[cfg(all(unix, feature = "forge-wiring"))]
 mod a_chats_forge_listener_serves_the_real_gh_glab_and_git;
@@ -89,6 +91,7 @@ mod a_chats_forge_proxy_answers_the_graphql_gh_and_glab_send;
 mod a_chats_forge_proxy_answers_the_work_it_does_on_its_own_repos;
 mod a_chats_forge_proxy_carries_ci_and_land_reads_on_its_own_repo;
 mod a_chats_forge_proxy_carries_gitlab_ci_and_land_reads_on_its_own_project;
+mod a_chats_forge_proxy_carries_sub_issue_and_dependency_writes_on_its_own_repo;
 mod a_chats_forge_proxy_compares_the_account_of_each_repo_a_document_names;
 mod a_chats_forge_proxy_default_denies_what_its_list_does_not_name;
 mod a_chats_forge_proxy_endpoint_is_bound_for_that_chat_alone;

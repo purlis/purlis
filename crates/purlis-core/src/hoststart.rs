@@ -1061,7 +1061,7 @@ pub fn compose_ready(
     };
     // Past every refusal: what the sandbox readies outside it before the chat starts.
     if let Some(applied) = sandbox {
-        applied.ready_to_start(&cwd);
+        applied.ready_to_start(&cwd)?;
     }
     // The same test as what holds their folders in the home (`kept_by_purlis`).
     let mut wrapped = wrapped;

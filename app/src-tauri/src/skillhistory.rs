@@ -255,7 +255,7 @@ pub(crate) async fn skill_details(
     name: String,
 ) -> Result<SkillDetails, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading the skill's history", move || {
+    crate::answer("skill_details", "reading the skill's history", move || {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|at| at.as_secs())
@@ -276,7 +276,7 @@ pub(crate) async fn skill_diff(
     commit: String,
 ) -> Result<SkillDiff, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading the version's changes", move || {
+    crate::answer("skill_diff", "reading the version's changes", move || {
         history::diff(held.root(), &(&level).into(), &name, &commit).map(|diff| SkillDiff {
             text: diff.text,
             cut: diff.cut,
@@ -298,7 +298,7 @@ pub(crate) async fn skill_revert_widens(
     commit: String,
 ) -> Result<Option<String>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading the version", move || {
+    crate::answer("skill_revert_widens", "reading the version", move || {
         history::revert_widens(held.root(), &(&level).into(), &name, &commit)
     })
     .await
@@ -315,7 +315,7 @@ pub(crate) async fn skill_revert(
     commit: String,
 ) -> Result<SkillChanged, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reverting the skill", move || {
+    crate::answer("skill_revert", "reverting the skill", move || {
         heard(held.root(), |cx| {
             history::revert(cx, &(&level).into(), &name, &commit)
         })
@@ -334,7 +334,7 @@ pub(crate) async fn skill_lifecycle(
     lifecycle: SkillLifecycle,
 ) -> Result<SkillChanged, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("changing the skill's state", move || {
+    crate::answer("skill_lifecycle", "changing the skill's state", move || {
         heard(held.root(), |cx| {
             lifecycle::set(cx, &(&level).into(), &name, &lifecycle.into())
         })
@@ -353,7 +353,7 @@ pub(crate) async fn skill_owners(
     owners: Vec<String>,
 ) -> Result<SkillChanged, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("changing the skill's owners", move || {
+    crate::answer("skill_owners", "changing the skill's owners", move || {
         heard(held.root(), |cx| {
             lifecycle::set_owners(cx, &(&level).into(), &name, &owners)
         })

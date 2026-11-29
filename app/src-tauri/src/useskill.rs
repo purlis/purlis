@@ -465,7 +465,7 @@ pub(crate) async fn chat_skills(
     session: u32,
 ) -> Result<ChatSkills, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading the chat's skills", move || {
+    crate::answer("chat_skills", "reading the chat's skills", move || {
         Ok(skills_shown(&held, session))
     })
     .await

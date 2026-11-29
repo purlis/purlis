@@ -292,6 +292,11 @@ fn hosted() -> Hosted {
         .enable_all()
         .build()
         .unwrap();
+    hosted_on(runtime)
+}
+
+/// [`hosted`], its link run on `runtime`.
+fn hosted_on(runtime: tokio::runtime::Runtime) -> Hosted {
     let runs = StandIns::default();
     let savers = Savers::default();
     let hosting = Hosting::running_with(
@@ -2362,6 +2367,7 @@ pub(crate) fn by_its_names() -> Named {
         chat: None,
         run: None,
         profile: Some("work".to_owned()),
+        profile_held: None,
         persona: Some("steward".to_owned()),
         workspace: None,
         resume: None,
@@ -4512,4 +4518,303 @@ fn a_runner_gone_ends_its_chats_where_a_changed_key_leaves_them_dimmed() {
     heard(Reconnect::Started("again".into()));
     heard(Reconnect::KeyChanged);
     assert_eq!(dimmed.lock().unwrap().chats.len(), 2);
+}
+
+/// What a start came to, what each try named and whether it was the first, and the keeps taken.
+type BegunOnARunner = (Result<u32, NotBegun>, Vec<(Option<String>, bool)>, usize);
+
+/// A start [`begun_as_kept`] is given, and a runner that answers it as `answers` says in turn:
+/// what each try named, and how many keeps it took.
+fn begun_on_a_runner(
+    held: Option<&str>,
+    keep: Result<(), String>,
+    mut answers: Vec<Result<u32, NotBegun>>,
+) -> BegunOnARunner {
+    let keeps = Arc::new(Mutex::new(0));
+    let held = held.map(|digest| {
+        let keeps = Arc::clone(&keeps);
+        crate::host::ProfileHeld::new(digest.to_owned(), move || {
+            *keeps.lock().unwrap() += 1;
+            keep.clone()
+        })
+    });
+    let mut tries = Vec::new();
+    answers.reverse();
+    let begun = begun_as_kept(
+        StartProgram::of("/p", ProgramKind::Harness),
+        held.as_ref(),
+        |start, first| {
+            tries.push((start.profile_held, first));
+            answers.pop().expect("no more tries than answers")
+        },
+    );
+    let keeps = *keeps.lock().unwrap();
+    (begun, tries, keeps)
+}
+
+fn refused_as_changed() -> NotBegun {
+    NotBegun {
+        why: "the runner no longer holds the profile as kept".to_owned(),
+        profile_changed: true,
+    }
+}
+
+#[test]
+fn a_start_on_a_runner_still_holding_the_profile_as_kept_starts_once_and_keeps_nothing() {
+    let (begun, tries, keeps) = begun_on_a_runner(Some("as-kept"), Ok(()), vec![Ok(7)]);
+    assert_eq!(begun.ok(), Some(7));
+    assert_eq!(tries, vec![(Some("as-kept".to_owned()), true)]);
+    assert_eq!(keeps, 0);
+}
+
+#[test]
+fn a_start_refused_as_its_settings_changed_on_the_runner_keeps_the_profile_again_then_starts() {
+    let (begun, tries, keeps) = begun_on_a_runner(
+        Some("as-kept"),
+        Ok(()),
+        vec![Err(refused_as_changed()), Ok(7)],
+    );
+    assert_eq!(begun.ok(), Some(7));
+    assert_eq!(
+        tries,
+        vec![(Some("as-kept".to_owned()), true), (None, false)],
+        "the second try names nothing: the keep just put the settings back",
+    );
+    assert_eq!(keeps, 1);
+}
+
+#[test]
+fn a_keep_again_that_fails_starts_nothing() {
+    let (begun, tries, keeps) = begun_on_a_runner(
+        Some("as-kept"),
+        Err("the runner went away".to_owned()),
+        vec![Err(refused_as_changed())],
+    );
+    assert_eq!(
+        begun.err().map(String::from).as_deref(),
+        Some("the runner went away")
+    );
+    assert_eq!(tries.len(), 1);
+    assert_eq!(keeps, 1);
+}
+
+#[test]
+fn a_start_naming_nothing_held_is_tried_once_whatever_the_runner_says() {
+    let (begun, tries, keeps) = begun_on_a_runner(None, Ok(()), vec![Err(refused_as_changed())]);
+    assert!(begun.is_err());
+    assert_eq!(tries, vec![(None, true)]);
+    assert_eq!(keeps, 0);
+}
+
+#[test]
+fn a_start_asked_of_a_host_names_the_start_this_window_made() {
+    // #7864: the runner's `harness_spawn` names the window's Start, so the logs join up.
+    use purlis_session_protocol::steps::{StartId, starting};
+    let id = StartId::parse("01JD3Q4M0R8W2ZK7A6F1B9CXYE").unwrap();
+    let _held = starting(id);
+    let asked = with_this_threads_start(StartProgram::of(
+        "01J9PRJCT00000000000000000",
+        session::ProgramKind::Harness,
+    ));
+    assert_eq!(asked.start.as_deref(), Some("01JD3Q4M0R8W2ZK7A6F1B9CXYE"));
+}
+
+/// A runtime whose threads log to `logged`, as this thread does while the guard is held: what a
+/// test that reads `purlis::step`'s lines runs its links on.
+fn logging_to(logged: &Logged) -> (tokio::runtime::Runtime, tracing::subscriber::DefaultGuard) {
+    let runtime = {
+        let logged = logged.clone();
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .on_thread_start(move || {
+                // Held for the thread's life: the runtime's threads log to this test alone.
+                std::mem::forget(tracing::subscriber::set_default(logged.clone()));
+            })
+            .build()
+            .unwrap()
+    };
+    (runtime, tracing::subscriber::set_default(logged.clone()))
+}
+
+/// The `view_first_frame` line `logged` holds, once it holds one.
+fn first_frame_in(logged: &Logged) -> String {
+    let first_frame = || {
+        logged
+            .0
+            .lock()
+            .unwrap()
+            .lines()
+            .find(|line| line.contains("step view_first_frame"))
+            .map(str::to_owned)
+    };
+    until("the first frame is logged", || first_frame().is_some());
+    first_frame().unwrap()
+}
+
+#[test]
+fn a_view_drawn_after_its_start_has_returned_names_that_start() {
+    // #7864: a pane attaches once the start that made its chat has returned, so its
+    // `view_first_frame` is told the Start by the link, not by the thread.
+    use purlis_session_protocol::steps::{StartId, starting};
+    let logged = Logged::default();
+    let (runtime, _logs_here) = logging_to(&logged);
+    let hosted = hosted_on(runtime);
+    let start = StartId::mint();
+    let id = {
+        let _held = starting(start.clone());
+        hosted
+            .sessions
+            .open(None, &a_shell("true"), &|_| {})
+            .unwrap()
+    };
+    hosted.runs.last().writes(b"ready> ");
+    let (sink, seen) = a_pane();
+
+    hosted.sessions.watch(id, sink).expect("a view opens");
+
+    until("the screen is drawn", || {
+        seen.lock().unwrap().contains("ready> ")
+    });
+    let line = first_frame_in(&logged);
+    assert!(line.contains(&format!("start: {start}")), "{line}");
+}
+
+/// A connection to `hosting` as [`in_memory`]'s, each project link it dials saying on `gone` once
+/// it has ended and told its programs so.
+fn in_memory_telling_ends<H: session::Host + Clone>(
+    hosting: H,
+    runtime: &tokio::runtime::Runtime,
+) -> (Arc<Connection>, std::sync::mpsc::Receiver<()>) {
+    let window = Arc::new(
+        runtime
+            .block_on(a_link_to(hosting.clone(), || {}))
+            .expect("the window speaks to the host"),
+    );
+    let (told, gone) = std::sync::mpsc::channel();
+    let handle = runtime.handle().clone();
+    let dial: Dial = Arc::new(move |within, naming| {
+        let (hosting, told) = (hosting.clone(), told.clone());
+        open_within(&handle, within, async move {
+            let link = a_bare_link_to(hosting, || {}).await?;
+            HostLink::over_named(
+                link,
+                tokio::runtime::Handle::current(),
+                move || {
+                    let _ = told.send(());
+                },
+                naming,
+            )
+            .await
+        })
+    });
+    let connection = Arc::new(Connection::default());
+    connection.ready(window, dial);
+    (connection, gone)
+}
+
+/// The window's link to `hosting` made again on `connection`, its project links dialled anew.
+fn link_again<H: session::Host + Clone>(
+    connection: &Connection,
+    hosting: H,
+    runtime: &tokio::runtime::Runtime,
+) {
+    let again = Arc::new(
+        runtime
+            .block_on(a_link_to(hosting.clone(), || {}))
+            .expect("the window speaks to the host again"),
+    );
+    let handle = runtime.handle().clone();
+    let dial: Dial = Arc::new(move |within, naming| {
+        open_within(&handle, within, a_named_link_to(hosting.clone(), naming))
+    });
+    connection.ready(again, dial);
+}
+
+#[test]
+fn a_view_first_drawn_on_a_link_made_again_names_the_start_that_made_its_chat() {
+    // #7927: the window's link to its host is made again between a chat's start and its pane's
+    // first attach, so the project is held on a link of its own anew; the host still runs the
+    // chat, and its `view_first_frame` still names the Start that made it.
+    use purlis_session_protocol::steps::{StartId, starting};
+    let logged = Logged::default();
+    let (runtime, _logs_here) = logging_to(&logged);
+    let runs = StandIns::default();
+    let hosting = Hosting::running_with(
+        crate::sessionhost::Composes::as_the_tests_ship(),
+        runs.clone(),
+    );
+    let (connection, _gone) = in_memory_telling_ends(hosting.clone(), &runtime);
+    let (_dir, root) = a_project();
+    let sessions = HostedSessions::new(Arc::clone(&connection), &root);
+    let start = StartId::mint();
+    let id = {
+        let _held = starting(start.clone());
+        sessions.open(None, &a_shell("true"), &|_| {}).unwrap()
+    };
+    runs.last().writes(b"ready> ");
+    let started_on = connection.of_project(&root, PATIENCE).unwrap().id();
+
+    link_again(&connection, hosting, &runtime);
+    let (sink, seen) = a_pane();
+    sessions.watch(id, sink).expect("a view opens");
+
+    assert_ne!(
+        connection.of_project(&root, PATIENCE).unwrap().id(),
+        started_on,
+        "the project is held on a link made again"
+    );
+    until("the screen is drawn", || {
+        seen.lock().unwrap().contains("ready> ")
+    });
+    let line = first_frame_in(&logged);
+    assert!(line.contains(&format!("start: {start}")), "{line}");
+}
+
+#[test]
+fn a_view_first_drawn_after_the_link_its_chat_started_on_ended_names_the_start_that_made_it() {
+    // #7927: as the link is made again, the one the chat was started over ends, and tells its
+    // programs they ended with it before the pane attaches over the new one; the host still
+    // runs the chat, and its `view_first_frame` still names the Start that made it.
+    use purlis_session_protocol::steps::{StartId, starting};
+    let logged = Logged::default();
+    let (runtime, _logs_here) = logging_to(&logged);
+    let runs = StandIns::default();
+    let hosting = Hosting::running_with(
+        crate::sessionhost::Composes::as_the_tests_ship(),
+        runs.clone(),
+    );
+    let (connection, gone) = in_memory_telling_ends(hosting.clone(), &runtime);
+    let (_dir, root) = a_project();
+    let sessions = HostedSessions::new(Arc::clone(&connection), &root);
+    let start = StartId::mint();
+    let id = {
+        let _held = starting(start.clone());
+        sessions.open(None, &a_shell("true"), &|_| {}).unwrap()
+    };
+    runs.last().writes(b"ready> ");
+    let started_on = connection.of_project(&root, PATIENCE).unwrap();
+
+    link_again(&connection, hosting, &runtime);
+    started_on.end();
+    gone.recv_timeout(PATIENCE)
+        .expect("the link the chat started on ends");
+    drop(started_on);
+    let (sink, seen) = a_pane();
+    sessions.watch(id, sink).expect("a view opens");
+
+    until("the screen is drawn", || {
+        seen.lock().unwrap().contains("ready> ")
+    });
+    let line = first_frame_in(&logged);
+    assert!(line.contains(&format!("start: {start}")), "{line}");
+}
+
+#[test]
+fn a_start_outside_any_start_names_none() {
+    let asked = with_this_threads_start(StartProgram::of(
+        "01J9PRJCT00000000000000000",
+        session::ProgramKind::Harness,
+    ));
+    assert_eq!(asked.start, None);
 }

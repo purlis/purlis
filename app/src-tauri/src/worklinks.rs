@@ -41,7 +41,7 @@ pub async fn chat_work_link(
     item: String,
 ) -> Result<String, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(WORK_LINK, move || {
+    crate::answer("chat_work_link", WORK_LINK, move || {
         link(
             held.root(),
             held.chats(),
@@ -63,7 +63,7 @@ pub async fn chat_work_unlink(
     session: u32,
 ) -> Result<Option<String>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(WORK_LINK, move || {
+    crate::answer("chat_work_unlink", WORK_LINK, move || {
         unlink(held.root(), held.chats(), session, jiff::Timestamp::now())
     })
     .await
@@ -78,7 +78,7 @@ pub async fn chat_work_item(
     session: u32,
 ) -> Result<Option<String>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(WORK_LINK, move || {
+    crate::answer("chat_work_item", WORK_LINK, move || {
         item_of(held.root(), held.chats(), session)
     })
     .await

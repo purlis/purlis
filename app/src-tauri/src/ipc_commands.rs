@@ -110,6 +110,8 @@ macro_rules! app_commands {
                 reportconsent::report_consent,
                 reportconsent::keep_report_consent,
                 reportconsent::reports_sent,
+                detailedlog::detailed_remote_log,
+                detailedlog::set_detailed_remote_log,
                 reportconsent::report_samples,
                 reportdrafts::report_drafts,
                 reportdrafts::edit_report_draft,
@@ -217,6 +219,8 @@ macro_rules! app_commands {
                 hibernation::hibernated_chat_screen,
                 hibernation::hibernated_chats,
                 hibernation::hibernate_chat,
+                hibernation::hibernate_after,
+                hibernation::set_hibernate_after,
                 hostlost::chat_lost_with_the_host,
                 hostlost::put_away_lost_chat,
                 reconnecting::chats_reconnecting,
@@ -974,6 +978,8 @@ macro_rules! app_commands {
                 artifact_links::artifact_links_opened,
                 // The device's RAM class, stood in for the machine's (SC-4f, #7635).
                 diagnostics::ram_class_stand_in,
+                // The core's answer summary, taken over a bench's phases (FS-G3, #7896).
+                slowlog::answer_summary_take,
             ],
         }
     };

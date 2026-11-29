@@ -2161,7 +2161,7 @@ impl Chats {
         ) else {
             return why;
         };
-        match on_pools.ready(&self.project, &pool, profile) {
+        match on_pools.ready_again(&self.project, &pool, profile) {
             Err(words) => words,
             Ok(_) => purlis_core::profilestore::onrunner::signed_out_on_the_runner(&pool, profile),
         }
@@ -3378,10 +3378,7 @@ impl Chats {
                 return Err(why);
             }
         };
-        let size = lock(&self.sizes).get(&session).copied().unwrap_or(Size {
-            columns: 80,
-            rows: 24,
-        });
+        let size = self.last_size(session);
         lock(&self.replacing).insert(session);
         // Said while its program still runs, so its end is written `superseded` (ADR 0076
         // §2) wherever the event log is written, before its close is heard there.
@@ -3399,6 +3396,15 @@ impl Chats {
                 Err(why)
             }
         }
+    }
+
+    /// The size chat `session`'s terminal was last given, or 80 by 24 where it was given none:
+    /// what a start the window did not ask for is drawn at.
+    pub fn last_size(&self, session: u32) -> Size {
+        lock(&self.sizes).get(&session).copied().unwrap_or(Size {
+            columns: 80,
+            rows: 24,
+        })
     }
 
     /// **Run `session` has ended `completed | superseded`** (ADR 0076 §2), told to whoever
@@ -5327,6 +5333,12 @@ impl Chats {
         // its folder in the meantime is refused, and a folder that is going is no place to
         // start one (#1472).
         let _starting = self.going.starting_in(chat.cwd.as_deref())?;
+        // **The id of this Start** (#7864): every step it makes on this thread, or hands on in
+        // a step's context, names it, and so does the runner's `harness_spawn`, told it in the
+        // start (session protocol 1.98), so the two diagnostic logs' lines join up.
+        let _start_named = purlis_session_protocol::steps::starting(
+            purlis_session_protocol::steps::StartId::mint(),
+        );
         // **A chat put back that the session host still runs, or ran, from before this window
         // is reattached, not started again** (#2006): the window that started it went without a
         // quit, and the host kept it. Everything the window keeps of a running chat is made as
@@ -5500,6 +5512,9 @@ impl Chats {
         if let Some(profile) = chat.profile.as_deref().filter(|_| on_the_runner) {
             purlis_core::profilestore::onrunner::forget_left_out(profile);
         }
+        // What its pool's runner must still hold of its profile, as its readying decided it
+        // (#7863). A chat's own fresh runner is kept on every time, and is held to nothing more.
+        let mut profile_held = None;
         if on_the_runner
             && let (Some(on_pools), Some(profile)) = (&self.profiles_on_pools, &chat.profile)
             // A chat's own runner's pool, wherever its workspace runs since (#4569).
@@ -5513,13 +5528,16 @@ impl Chats {
                 })
         {
             // The whole check and keep of the profile on the pool: a link of its own (#7182).
-            let step = purlis_session_protocol::steps::begin_in("profile_ready", &pool);
+            let step = purlis_session_protocol::steps::begin_in(
+                purlis_session_protocol::steps::Name::ProfileReady,
+                &pool,
+            );
             // Inside the step: the link it makes is a `first_link` under it.
-            step.inside(|| match &own_runner {
-                Some(runner) => {
-                    on_pools.ready_on_its_own_runner(&self.project, &pool, runner, profile)
-                }
-                None => on_pools.ready(&self.project, &pool, profile),
+            profile_held = step.inside(|| match &own_runner {
+                Some(runner) => on_pools
+                    .ready_on_its_own_runner(&self.project, &pool, runner, profile)
+                    .map(|()| None),
+                None => on_pools.ready_for_a_start(&self.project, &pool, profile),
             })?;
             step.done();
         }
@@ -6240,7 +6258,7 @@ impl Chats {
         };
         // Past every refusal: what the sandbox readies outside it before the chat starts.
         if let (Some(applied), false, Some(cwd)) = (sandbox, reattaching, chat.cwd.as_deref()) {
-            applied.ready_to_start(cwd);
+            applied.ready_to_start(cwd)?;
         }
         let mut env = env;
         // What the wrap sets wins over a profile's or the arming's value of the same name: its
@@ -6464,6 +6482,8 @@ impl Chats {
                         // Whether the plane's skills reach it, as this start read it (#3445): a
                         // runner arms it by this, not by its own machine's (SK-20b, #3084).
                         plane_skills,
+                        // What its pool's runner must still hold of its profile (#7863).
+                        profile_held: profile_held.clone(),
                         alone,
                         size,
                     },

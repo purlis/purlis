@@ -1554,7 +1554,7 @@ pub(crate) async fn skill_stats(
     skill: String,
 ) -> Result<SkillStats, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading the skill's runs", move || {
+    crate::answer("skill_stats", "reading the skill's runs", move || {
         Ok(stats(held.root(), &skill))
     })
     .await
@@ -1573,7 +1573,7 @@ pub(crate) async fn skill_runs(
     skill: String,
 ) -> Result<Vec<StudioRun>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading the skill's runs", move || {
+    crate::answer("skill_runs", "reading the skill's runs", move || {
         Ok(runs(held.root(), &skill, RUNS_SHOWN))
     })
     .await
@@ -1608,12 +1608,16 @@ pub(crate) async fn skill_uses(
     plane: crate::planes::PlaneId,
 ) -> Result<Vec<SkillRunsLately>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading how much each skill was used", move || {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |since| since.as_secs());
-        Ok(uses(held.root(), now))
-    })
+    crate::answer(
+        "skill_uses",
+        "reading how much each skill was used",
+        move || {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_secs());
+            Ok(uses(held.root(), now))
+        },
+    )
     .await
 }
 
@@ -1700,7 +1704,7 @@ pub(crate) async fn skill_panels(
 ) -> Result<Vec<SkillPanel>, String> {
     let held = planes.held(&plane)?;
     let executor = views.executor();
-    crate::off_the_window("reading the skill's panels", move || {
+    crate::answer("skill_panels", "reading the skill's panels", move || {
         Ok(purlis_core::skills::studio::with_studio(
             &executor,
             held.root(),
@@ -1724,7 +1728,7 @@ pub(crate) async fn skill_studio(
 ) -> Result<Studio, String> {
     let held = planes.held(&plane)?;
     let executor = views.executor();
-    crate::off_the_window("reading the project's skills", move || {
+    crate::answer("skill_studio", "reading the project's skills", move || {
         let built_in =
             crate::bundled_plugin_here().and_then(|plugin| purlis_core::skills::in_bundle(&plugin));
         let read = |more: &[&dyn purlis_core::skills::SkillLint]| {
@@ -1770,15 +1774,19 @@ pub(crate) async fn skill_persona_skills(
     workspace: Option<String>,
 ) -> Result<Vec<PersonaSkills>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading the personas' skills", move || {
-        let built_in =
-            crate::bundled_plugin_here().and_then(|plugin| purlis_core::skills::in_bundle(&plugin));
-        Ok(persona_skills(
-            held.root(),
-            built_in.as_deref(),
-            workspace.as_deref(),
-        ))
-    })
+    crate::answer(
+        "skill_persona_skills",
+        "reading the personas' skills",
+        move || {
+            let built_in = crate::bundled_plugin_here()
+                .and_then(|plugin| purlis_core::skills::in_bundle(&plugin));
+            Ok(persona_skills(
+                held.root(),
+                built_in.as_deref(),
+                workspace.as_deref(),
+            ))
+        },
+    )
     .await
 }
 
@@ -1793,7 +1801,7 @@ pub(crate) async fn skill_share(
     name: String,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("sharing the skill", move || {
+    crate::answer("skill_share", "sharing the skill", move || {
         crate::skillchange::share(held.root(), &(&whose).into(), &name)
     })
     .await
@@ -1829,14 +1837,22 @@ pub(crate) async fn persona_skill(
     change: PersonaSkillChange,
 ) -> Result<bool, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("changing the persona's skills", move || {
-        let changed =
-            purlis_core::skills::persona::change(held.root(), &persona, &written, change.into())?;
-        if changed {
-            held.wrote(&["personas".to_owned()]);
-        }
-        Ok(changed)
-    })
+    crate::answer(
+        "persona_skill",
+        "changing the persona's skills",
+        move || {
+            let changed = purlis_core::skills::persona::change(
+                held.root(),
+                &persona,
+                &written,
+                change.into(),
+            )?;
+            if changed {
+                held.wrote(&["personas".to_owned()]);
+            }
+            Ok(changed)
+        },
+    )
     .await
 }
 
@@ -1865,7 +1881,8 @@ pub(crate) async fn chat_branch_folder_skills(
     session: u32,
 ) -> Result<Vec<StudioSkill>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(
+    crate::answer(
+        "chat_branch_folder_skills",
         "reading the skills of the chat's branch folder",
         move || {
             let Some(chat) = held.chats().skills_of(session) else {
@@ -1931,7 +1948,7 @@ pub(crate) async fn skill_studio_switch(
     on: bool,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("turning it on or off", move || {
+    crate::answer("skill_studio_switch", "turning it on or off", move || {
         let built_in = purlis_core::skills::built_in_names(
             crate::bundled_plugin_here()
                 .and_then(|plugin| purlis_core::skills::in_bundle(&plugin))

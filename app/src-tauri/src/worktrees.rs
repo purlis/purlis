@@ -224,7 +224,10 @@ pub async fn worktree_of_chat(
     cwd: String,
 ) -> Result<Option<ChatWorktree>, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window(LISTING, move || piece_of_chat(&root, Path::new(&cwd))).await
+    crate::answer("worktree_of_chat", LISTING, move || {
+        piece_of_chat(&root, Path::new(&cwd))
+    })
+    .await
 }
 
 /// This workspace's pieces for one repo.
@@ -243,7 +246,10 @@ pub async fn worktree_list(
     repo: String,
 ) -> Result<Vec<Piece>, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window(LISTING, move || pieces_of(&root, &workspace, &repo)).await
+    crate::answer("worktree_list", LISTING, move || {
+        pieces_of(&root, &workspace, &repo)
+    })
+    .await
 }
 
 /// The listing itself, against a root the registry has already vouched for: each folder by
@@ -323,7 +329,10 @@ pub async fn worktree_states(
     round: Option<crate::statecache::Round>,
 ) -> Result<Vec<PieceState>, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window(LISTING, move || states_of(&root, &workspace, &repo, round)).await
+    crate::answer("worktree_states", LISTING, move || {
+        states_of(&root, &workspace, &repo, round)
+    })
+    .await
 }
 
 /// Each branch folder's state as far as it is known, in the listing's order. A folder that is
@@ -396,7 +405,7 @@ pub async fn worktree_remove(
     force: bool,
 ) -> Result<(), String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window(REMOVING, move || {
+    crate::answer("worktree_remove", REMOVING, move || {
         remove_piece(&root, &workspace, &repo, &piece, force)
     })
     .await
@@ -486,7 +495,7 @@ pub async fn worktree_done(
 ) -> Result<(), String> {
     let root = planes.held(&plane)?.root().to_path_buf();
     let config = planes.config().map(Path::to_path_buf);
-    crate::off_the_window(DECLARING, move || {
+    crate::answer("worktree_done", DECLARING, move || {
         declare_done(&root, config.as_deref(), &workspace, &repo, &piece)
     })
     .await
@@ -727,7 +736,7 @@ pub async fn worktree_merge(
     piece: String,
 ) -> Result<Merged, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window(MERGING, move || {
+    crate::answer("worktree_merge", MERGING, move || {
         merge_piece(&root, &workspace, &repo, &piece)
     })
     .await

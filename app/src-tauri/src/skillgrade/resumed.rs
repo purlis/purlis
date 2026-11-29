@@ -212,12 +212,14 @@ pub(crate) async fn skill_grade_resume_plan(
     grade: String,
 ) -> Result<Option<SkillGradeResumePlan>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading what a resume would run", move || {
-        Ok(
-            resumable::of(held.root(), &grade)
-                .map(|stopped| plan_of(held.root(), &plane, &stopped)),
-        )
-    })
+    crate::answer(
+        "skill_grade_resume_plan",
+        "reading what a resume would run",
+        move || {
+            Ok(resumable::of(held.root(), &grade)
+                .map(|stopped| plan_of(held.root(), &plane, &stopped)))
+        },
+    )
     .await
 }
 
@@ -233,7 +235,7 @@ pub(crate) async fn skill_grade_resume(
     consent: String,
 ) -> Result<String, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("resuming a grade", move || {
+    crate::answer("skill_grade_resume", "resuming a grade", move || {
         begin_resume(app, held, plane, &grade, &consent, None)
     })
     .await

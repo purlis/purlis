@@ -841,7 +841,7 @@ pub(crate) async fn skill_grade_plan(
 ) -> Result<SkillGradePlan, String> {
     let held = planes.held(&plane)?;
     let executor = views.executor();
-    crate::off_the_window("reading what a grade runs", move || {
+    crate::answer("skill_grade_plan", "reading what a grade runs", move || {
         let on = chats_on(held.root(), profile, model);
         let planned = grades::planned_with(
             held.root(),
@@ -883,7 +883,7 @@ pub(crate) async fn skill_grade_start(
 ) -> Result<String, String> {
     let held = planes.held(&plane)?;
     let executor = app.state::<crate::views::Views>().executor();
-    crate::off_the_window("starting a grade", move || {
+    crate::answer("skill_grade_start", "starting a grade", move || {
         let level: Level = (&level).into();
         let on = chats_on(held.root(), profile.clone(), model.clone());
         // The estimate is the plan's to show: a start needs none of it.
@@ -1619,7 +1619,7 @@ pub(crate) async fn skill_grade_set_cap(
 ) -> Result<SkillGradePlan, String> {
     let held = planes.held(&plane)?;
     let executor = views.executor();
-    crate::off_the_window("setting a grade's cap", move || {
+    crate::answer("skill_grade_set_cap", "setting a grade's cap", move || {
         set_cap(held.root(), tokens)?;
         let on = chats_on(held.root(), profile, model);
         let planned = grades::planned_with(
@@ -2111,7 +2111,7 @@ pub(crate) async fn skill_grades(
     skill: String,
 ) -> Result<SkillGrades, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading a skill's grades", move || {
+    crate::answer("skill_grades", "reading a skill's grades", move || {
         let level = Level::from(&level);
         // With the grades from before a rename or a move (#3918).
         let read = grades::read_followed(held.root(), &level, &skill);
@@ -2233,14 +2233,18 @@ pub(crate) async fn skill_grade_scorecard(
     grade: String,
 ) -> Result<GradeScorecard, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading a grade's scorecard", move || {
-        let root = held.root();
-        let graded = grades::grade_of(root, &skill, &grade)
-            .ok_or_else(|| format!("That grade of {skill} is not in the record any more."))?;
-        Ok(GradeScorecard::of(&graded, |chat| {
-            grades::kept::kept(root, &skill, &grade, chat).is_some()
-        }))
-    })
+    crate::answer(
+        "skill_grade_scorecard",
+        "reading a grade's scorecard",
+        move || {
+            let root = held.root();
+            let graded = grades::grade_of(root, &skill, &grade)
+                .ok_or_else(|| format!("That grade of {skill} is not in the record any more."))?;
+            Ok(GradeScorecard::of(&graded, |chat| {
+                grades::kept::kept(root, &skill, &grade, chat).is_some()
+            }))
+        },
+    )
     .await
 }
 
@@ -2267,7 +2271,7 @@ pub(crate) async fn skill_grade_chat(
     chat: String,
 ) -> Result<String, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading a grade's chat", move || {
+    crate::answer("skill_grade_chat", "reading a grade's chat", move || {
         grades::kept::kept(held.root(), &skill, &grade, &chat)
             .ok_or_else(|| not_kept("the skill's"))
     })

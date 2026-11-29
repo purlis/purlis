@@ -66,7 +66,7 @@ pub(crate) async fn skill_files(
     folder: String,
 ) -> Result<SkillFolder, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading the skill's folder", move || {
+    crate::answer("skill_files", "reading the skill's folder", move || {
         let at = listed(
             held.root(),
             workspace.as_deref(),
@@ -103,7 +103,7 @@ pub(crate) async fn skill_file(
     path: String,
 ) -> Result<PieceFile, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading the file", move || {
+    crate::answer("skill_file", "reading the file", move || {
         let at = listed(
             held.root(),
             workspace.as_deref(),
@@ -129,14 +129,18 @@ pub(crate) async fn skill_folder_open(
 ) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt as _;
     let held = planes.held(&plane)?;
-    let at = crate::off_the_window("finding the skill's folder", move || {
-        listed(
-            held.root(),
-            workspace.as_deref(),
-            persona.as_deref(),
-            &folder,
-        )
-    })
+    let at = crate::answer(
+        "skill_folder_open",
+        "finding the skill's folder",
+        move || {
+            listed(
+                held.root(),
+                workspace.as_deref(),
+                persona.as_deref(),
+                &folder,
+            )
+        },
+    )
     .await?;
     app.opener()
         .open_path(at.to_string_lossy(), None::<&str>)

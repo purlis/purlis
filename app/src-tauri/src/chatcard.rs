@@ -633,9 +633,11 @@ pub(crate) async fn chat_by_number(
     number: u32,
 ) -> Result<ChatLookup, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("looking a chat up by its number", move || {
-        Ok(lookup(&held, number))
-    })
+    crate::answer(
+        "chat_by_number",
+        "looking a chat up by its number",
+        move || Ok(lookup(&held, number)),
+    )
     .await
 }
 
@@ -652,7 +654,7 @@ pub(crate) async fn chat_by_id(
     typed: Option<u32>,
 ) -> Result<ChatLookup, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("looking a chat up by its ULID", move || {
+    crate::answer("chat_by_id", "looking a chat up by its ULID", move || {
         Ok(lookup_by_id(&held, &id, typed))
     })
     .await
@@ -668,7 +670,7 @@ pub(crate) async fn chat_screen(
     chat: String,
 ) -> Result<Option<String>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading a chat's kept screen", move || {
+    crate::answer("chat_screen", "reading a chat's kept screen", move || {
         Ok(purlis_core::chatscreens::kept(held.root(), &chat))
     })
     .await
@@ -713,9 +715,11 @@ pub(crate) async fn task_screens(
     plane: PlaneId,
 ) -> Result<TaskScreens, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading whether task screens are kept", move || {
-        Ok(task_screens_at(held.root()))
-    })
+    crate::answer(
+        "task_screens",
+        "reading whether task screens are kept",
+        move || Ok(task_screens_at(held.root())),
+    )
     .await
 }
 
@@ -729,9 +733,11 @@ pub(crate) async fn set_task_screens(
     keep: bool,
 ) -> Result<TaskScreens, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("setting whether task screens are kept", move || {
-        set_task_screens_at(held.root(), keep)
-    })
+    crate::answer(
+        "set_task_screens",
+        "setting whether task screens are kept",
+        move || set_task_screens_at(held.root(), keep),
+    )
     .await
 }
 

@@ -380,6 +380,8 @@ export const commands = {
 	reportConsent: __WINDOW_ONLY_RESULT,
 	keepReportConsent: __WINDOW_ONLY_RESULT,
 	reportsSent: __WINDOW_ONLY_RESULT,
+	detailedRemoteLog: __WINDOW_ONLY,
+	setDetailedRemoteLog: __WINDOW_ONLY,
 	reportSamples: __WINDOW_ONLY_RESULT,
 	reportDrafts: __WINDOW_ONLY_RESULT,
 	editReportDraft: __WINDOW_ONLY_RESULT,
@@ -579,6 +581,8 @@ export const commands = {
 	/**  The chats of `plane` that are hibernated: what the window reads its rows by as it opens. */
 	hibernatedChats: (plane: PlaneId) => typedError<number[], string>(__TAURI_INVOKE("hibernated_chats", { plane })),
 	hibernateChat: __WINDOW_ONLY_RESULT,
+	hibernateAfter: __WINDOW_ONLY_RESULT,
+	setHibernateAfter: __WINDOW_ONLY_RESULT,
 	/**
 	 *  Chat `session`, where its program ended with its session host and the person has not put
 	 *  it away.
@@ -1709,9 +1713,10 @@ export const commands = {
 	/**
 	 *  **Each asked chat's finishes in the last day** (R-241, R-178): its turns that ended and its
 	 *  own runs that ended failed, each with its turn's blocks still unresolved at its end, from
-	 *  this machine's event log. Read as a chat's turn ends, off the window's thread.
+	 *  this machine's event log, with the stamp of the Locks their levels were read under (#8066).
+	 *  Read as a chat's turn ends, off the window's thread.
 	 */
-	finishedTurns: (plane: PlaneId, sessions: number[]) => typedError<FinishedTurn[], string>(__TAURI_INVOKE("finished_turns", { plane, sessions })),
+	finishedTurns: (plane: PlaneId, sessions: number[]) => typedError<FinishedTurns, string>(__TAURI_INVOKE("finished_turns", { plane, sessions })),
 	questionTrail: __WINDOW_ONLY_RESULT,
 	/**
 	 *  **Chat `session`'s Chat log** (R-224): its rows, from this machine's event log, oldest
@@ -5796,6 +5801,12 @@ export type DeletesCutShort = {
 	unsettled: string[],
 };
 
+/**  What the switch says, as the window reads it. */
+export type DetailedRemoteLog = {
+	/**  When it turns itself off, in RFC 3339, while it is on; `null` while it is off. */
+	until: string | null,
+};
+
 /**  What Diagnostics says of the device's RAM class (ADR 0082 §3). */
 export type DeviceClass = 
 /**  The machine's memory is still being read. */
@@ -7247,6 +7258,18 @@ export type FinishedTurn = {
 	 *  block's: what its finish row offers ways out of.
 	 */
 	blocks: FinishedBlock[],
+};
+
+/**
+ *  **The asked chats' finishes, and the stamp of the Locks their blocks' levels were read under**
+ *  (#8066). The window reads each chat again only as its turn ends (#7903), so a Locks change
+ *  would leave another chat's levels as they were: it holds each chat's answer with this stamp,
+ *  and asks again for a chat with blocks held under a stamp the newest answer no longer says.
+ */
+export type FinishedTurns = {
+	turns: FinishedTurn[],
+	/**  The stamp of the Locks every `allow_levels` here was read under. */
+	locks: LocksStamp,
 };
 
 /**  One ended task's tokens, by its dispatch record's id. */
@@ -9096,6 +9119,12 @@ export type LocalModelRow = {
 	/**  The harness that can use it with no account (`opencode`). */
 	harness: string,
 };
+
+/**
+ *  **A stamp of a project's policy Locks** (#8066): alike while they are, and apart once they
+ *  moved. It says nothing of what they are, and holds only for this run of the app.
+ */
+export type LocksStamp = string;
 
 /**
  *  **A suggested login, as its notice draws it** (#4595). The vault and key names, and never a

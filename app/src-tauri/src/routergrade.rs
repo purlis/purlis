@@ -335,15 +335,19 @@ pub(crate) async fn router_grade_plan(
     model: Option<String>,
 ) -> Result<RouterGradePlan, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading what a router's grade runs", move || {
-        plan_of(
-            held.root(),
-            &plane,
-            &scope(workspace, persona)?,
-            profile,
-            model,
-        )
-    })
+    crate::answer(
+        "router_grade_plan",
+        "reading what a router's grade runs",
+        move || {
+            plan_of(
+                held.root(),
+                &plane,
+                &scope(workspace, persona)?,
+                profile,
+                model,
+            )
+        },
+    )
     .await
 }
 
@@ -362,7 +366,7 @@ pub(crate) async fn router_grade_set_cap(
     tokens: f64,
 ) -> Result<RouterGradePlan, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("setting a grade's cap", move || {
+    crate::answer("router_grade_set_cap", "setting a grade's cap", move || {
         let scope = scope(workspace, persona)?;
         set_cap(held.root(), tokens)?;
         plan_of(held.root(), &plane, &scope, profile, model)
@@ -398,7 +402,7 @@ pub(crate) async fn router_grade_start(
     consent: String,
 ) -> Result<String, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("starting a router's grade", move || {
+    crate::answer("router_grade_start", "starting a router's grade", move || {
         let root = held.root().to_path_buf();
         let scope = scope(workspace, persona)?;
         let router = chosen(&root, &scope)?;
@@ -815,13 +819,17 @@ pub(crate) async fn router_grade_scorecard(
     grade: String,
 ) -> Result<RouterGradeScorecard, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading a router's grade", move || {
-        let root = held.root();
-        let (graded, of) = router_grade_of(root, &scope(workspace, persona)?, &grade)?;
-        Ok(RouterGradeScorecard::of(&graded, |chat| {
-            grades::kept::kept_of(root, &of, &grade, chat).is_some()
-        }))
-    })
+    crate::answer(
+        "router_grade_scorecard",
+        "reading a router's grade",
+        move || {
+            let root = held.root();
+            let (graded, of) = router_grade_of(root, &scope(workspace, persona)?, &grade)?;
+            Ok(RouterGradeScorecard::of(&graded, |chat| {
+                grades::kept::kept_of(root, &of, &grade, chat).is_some()
+            }))
+        },
+    )
     .await
 }
 
@@ -838,11 +846,15 @@ pub(crate) async fn router_grade_chat(
     chat: String,
 ) -> Result<String, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading a router's grade's chat", move || {
-        let root = held.root();
-        let (_, of) = router_grade_of(root, &scope(workspace, persona)?, &grade)?;
-        grades::kept::kept_of(root, &of, &grade, &chat).ok_or_else(|| not_kept("the router's"))
-    })
+    crate::answer(
+        "router_grade_chat",
+        "reading a router's grade's chat",
+        move || {
+            let root = held.root();
+            let (_, of) = router_grade_of(root, &scope(workspace, persona)?, &grade)?;
+            grades::kept::kept_of(root, &of, &grade, &chat).ok_or_else(|| not_kept("the router's"))
+        },
+    )
     .await
 }
 

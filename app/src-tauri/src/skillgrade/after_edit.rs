@@ -94,9 +94,11 @@ pub(crate) async fn skill_grade_after_edit(
     skill: String,
 ) -> Result<Option<SkillGradeAfterEdit>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading a skill's grading after each edit", move || {
-        Ok(after_edit::of(held.root(), &(&level).into(), &skill).map(Into::into))
-    })
+    crate::answer(
+        "skill_grade_after_edit",
+        "reading a skill's grading after each edit",
+        move || Ok(after_edit::of(held.root(), &(&level).into(), &skill).map(Into::into)),
+    )
     .await
 }
 
@@ -118,21 +120,25 @@ pub(crate) async fn skill_grade_after_edit_on(
     consent: String,
 ) -> Result<SkillGradeAfterEdit, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("turning grading after each edit on", move || {
-        let level: Level = (&level).into();
-        let root = held.root();
-        let on = chats_on(root, profile, model);
-        let planned = grades::planned_with(
-            root,
-            &level,
-            &skill,
-            on.profile.as_deref(),
-            &super::ticked(&evals),
-        )?;
-        let accepted = accepted_of(&planned, on, &consent, &skill)?;
-        after_edit::turn_on(root, &level, &skill, accepted.clone())?;
-        Ok(accepted.into())
-    })
+    crate::answer(
+        "skill_grade_after_edit_on",
+        "turning grading after each edit on",
+        move || {
+            let level: Level = (&level).into();
+            let root = held.root();
+            let on = chats_on(root, profile, model);
+            let planned = grades::planned_with(
+                root,
+                &level,
+                &skill,
+                on.profile.as_deref(),
+                &super::ticked(&evals),
+            )?;
+            let accepted = accepted_of(&planned, on, &consent, &skill)?;
+            after_edit::turn_on(root, &level, &skill, accepted.clone())?;
+            Ok(accepted.into())
+        },
+    )
     .await
 }
 
@@ -202,14 +208,18 @@ pub(crate) async fn skill_grade_after_edit_off(
     skill: String,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("turning grading after each edit off", move || {
-        let level: Level = (&level).into();
-        after_edit::turn_off(held.root(), &level, &skill)?;
-        if let Some(key) = after_edit::key(&level, &skill) {
-            stop_after_edit(&plane, &key);
-        }
-        Ok(())
-    })
+    crate::answer(
+        "skill_grade_after_edit_off",
+        "turning grading after each edit off",
+        move || {
+            let level: Level = (&level).into();
+            after_edit::turn_off(held.root(), &level, &skill)?;
+            if let Some(key) = after_edit::key(&level, &skill) {
+                stop_after_edit(&plane, &key);
+            }
+            Ok(())
+        },
+    )
     .await
 }
 

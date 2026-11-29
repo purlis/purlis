@@ -9,11 +9,16 @@ import { SETTLE_MS as ASKS_SETTLE_MS } from "./asks";
 import { AFTER_GIT_MOVED_MS } from "./afterGitMoved";
 import { AFTER_A_MOVE_MS } from "./ChatGauge";
 import { keepTheirOrder } from "./commandOrder";
+import { READ_AGAIN_MS } from "./finishRows";
 import { panes } from "./countedPane.testkit";
 import { countReactsCommits } from "./reactCommits.testkit";
 import { stripNamed } from "./test-strips";
+import { shareTheReads } from "./sharedReads";
 
+// As `main.tsx` wires them: the lanes, then the sharing outermost, so a read asked by several
+// parts at once is counted as the one ask the core is sent.
 keepTheirOrder();
+shareTheReads();
 
 /**
  * **What the window listens for, and what it asks the core for the things that happen to it
@@ -93,8 +98,18 @@ function asksIn(asked: readonly Asked[]): Asks {
   return out;
 }
 
+/**
+ * **The events a window asked the core to listen for more than once**, by how many times: none,
+ * since the window holds one listener per event however many of its parts listen (`here.ts`, W1,
+ * #7909).
+ */
+const listenedMoreThanOnce = (listens: Asks): Asks =>
+  Object.fromEntries(Object.entries(listens).filter(([, times]) => times !== 1));
+
 /** What a window holds and asks, each by its name. */
 type Measured = {
+  /** How many times it asked the core to listen, by event, as it loaded. */
+  listensOnLoad: Asks;
   /** The Tauri listeners it holds, by event, once it has settled. */
   listeners: Asks;
   /** What it asks as it is focused again. */
@@ -105,6 +120,16 @@ type Measured = {
   turnEndOffScreen: Asks;
   /** What it asks as the turn of the chat in its pane ends: the chat on screen. */
   turnEndOnScreen: Asks;
+  /** The chats each finishes read named (`finished_turns`), for each turn's end. */
+  finishesNamed: { offScreen: (readonly number[])[]; onScreen: (readonly number[])[] };
+  /**
+   * The chats each finishes read named while chats wait on the person mid-turn and others end
+   * (#8092): as the waiting chats move, then as each other chat's turn ends.
+   */
+  finishesNamedWhileOthersWait: {
+    waits: (readonly number[])[];
+    ends: (readonly number[])[][];
+  };
   /** What it asks as its pane is given another chat. */
   paneMount: Asks;
   /** What it asks as the person starts a chat. */
@@ -112,58 +137,70 @@ type Measured = {
 };
 
 /**
- * **What the window holds and asks now: the baseline** (2026-11-28, on main at 15eab6a312).
+ * **What the window holds and asks now: the baseline** (2026-11-28, on main at 028585af1e; the
+ * listeners, a pane given a chat and a chat started lowered by W1, #7909; `sandbox_state` by
+ * W0, #7908). Measured as `main.tsx` wires the window, the reads of `SHARED_READS` shared.
  *
- * - **Listeners:** 219 over 75 events. `plane-changed` is held 24 times, `chat-events` 7 and
- *   `asks-changed` 5, and two events once for each chat open and once more (51 each at 50 chats,
- *   {@link PER_CHAT}). W1 (#7909) brings each event to 1.
- * - **A focus:** 16 asks, among them the asks, the saving rows, the alerts and the sandbox's
- *   standing, `sandbox_state` four times.
- * - **`plane-changed`:** each kind reads what holds its answer. `settings` costs 19 asks
- *   (`sandbox_state` four times, `extensions_on` twice); `git` 5, the last 4.5 s after it; a
- *   change the core could not place 32, every reader's. Nothing on screen holds `rootPanels`.
- * - **A turn's end:** off screen, a chat of the workspace not in front, 4 asks: the finishes once
- *   (`finishRows.ts`), the asks, the signings and the window's word to the others. On screen, the
- *   chat in the pane, 6: the same four and the gauge twice, at once and a moment later
- *   (`ChatGauge.tsx`).
- * - **A pane given another chat** (a press on its tab): 33 asks. The terminal is kept and the
- *   chat's notices are mounted anew, by the chat (`ChatNotices`, #1486): ten listens, each after
- *   the last chat's unlisten, and 13 reads of the notices' own, the slow log's trivial per-chat
- *   reads (`chat_hibernated` twice), and the gauge twice.
- * - **A chat started** from a split: 70 asks, the picker's reads, the start, and two panes'
- *   notices, the new chat's and the first chat's, which the split mounts again beside it.
+ * - **Listeners:** 75, one for each of 75 events: the window's one listener per event
+ *   (`here.ts`, W1). Before it, 219: `plane-changed` was held 24 times, `chat-events` 7,
+ *   `asks-changed` 5, and two events once for each chat open and once more (51 each at 50
+ *   chats).
+ * - **A focus:** 13 asks, among them the asks, the saving rows, the alerts and the sandbox's
+ *   standing, `sandbox_state` once. Before W0, 16: four sandbox notices each asked it at once,
+ *   now one ask they share (`sharedReads.ts`).
+ * - **`plane-changed`:** each kind reads what holds its answer. `settings` costs 16 asks
+ *   (`extensions_on` twice; `sandbox_state` once, four times before W0); `git` 5, the last
+ *   4.5 s after it; a change the core could not place 29, every reader's (32 before W0).
+ *   Nothing on screen holds `rootPanels`.
+ * - **A turn's end:** off screen, a chat of the workspace not in front, 5 asks: the finishes once
+ *   (`finishRows.ts`), its new finish row kept in the Inbox (`note_inbox_updates`), the asks, the
+ *   signings and the window's word to the others. On screen, the chat in the pane, 7: the same
+ *   five and the gauge twice, at once and a moment later (`ChatGauge.tsx`). The finishes read
+ *   names only the chat that ended (C3, #7903); before it, every chat the window knew of, 50 at
+ *   50 chats. The core answers each read with the named chats' finishes, a new one for the chat
+ *   that ended, so a read the window took for short would show here as the chat named again.
+ * - **A pane given another chat** (a press on its tab): 13 asks. The terminal is kept and the
+ *   chat's notices are mounted anew, by the chat (`ChatNotices`, #1486): the reads of the
+ *   notices' own, the slow log's trivial per-chat reads (`chat_hibernated` twice), and the gauge
+ *   twice. Before W1, 33: each notice's ten listens and ten unlistens too, which the window's
+ *   one listener per event keeps through the notices' remount.
+ * - **A chat started** from a split: 39 asks, the picker's reads, the start, and two panes'
+ *   notices, the new chat's and the first chat's, which the split mounts again beside it. Before
+ *   W1, 70: the 30 more were the notices' 20 listens and 10 unlistens. The two panes'
+ *   `signing_waiting`, shared since H6, is one ask: counted twice until W0 measured the window
+ *   with its reads shared.
  */
-const BASELINE: Measured = {
+const BASELINE: Omit<Measured, "listensOnLoad"> = {
   listeners: {
     "artifact-pins-moved": 1,
-    "asks-changed": 5,
+    "asks-changed": 1,
     "asks-notified": 1,
-    "branch-changed": 2,
+    "branch-changed": 1,
     "browser-ask-ended": 1,
     "chat-browsers-ended": 1,
-    "chat-browsers-listed": 2,
-    "chat-events": 7,
-    "chat-hibernation-changed": 3,
+    "chat-browsers-listed": 1,
+    "chat-events": 1,
+    "chat-hibernation-changed": 1,
     "chat-input-refused": 1,
     "chat-lost-with-the-host": 1,
     "chat-mcp-failed": 1,
     "chat-move": 1,
     "chat-project-settings-changed": 1,
     "chat-restored": 1,
-    "chat-sandbox-blocked": 2,
+    "chat-sandbox-blocked": 1,
     "chat-stop": 1,
-    "chat-vault-refused": 51,
-    "chats-reconnecting": 3,
+    "chat-vault-refused": 1,
+    "chats-reconnecting": 1,
     "cluster-pool-added": 1,
     "dispatch-arrival": 1,
     "dispatch-away-changed": 1,
-    "dispatch-grant-needed": 51,
+    "dispatch-grant-needed": 1,
     "editor-tab-opened": 1,
     "engine-download": 1,
     "engine-sandbox-needed": 1,
-    "extension-heard": 2,
-    "files-changed": 2,
-    "files-unwatched": 2,
+    "extension-heard": 1,
+    "files-changed": 1,
+    "files-unwatched": 1,
     "forge-sign-in-ended": 1,
     "forge-sign-in-trouble": 1,
     "fresh-runners-kept": 1,
@@ -176,7 +213,7 @@ const BASELINE: Measured = {
     "notes-asked": 1,
     "notes-handed": 1,
     "open-plane": 1,
-    "plane-changed": 24,
+    "plane-changed": 1,
     "plane-closed": 1,
     "pool-mints-without-asking": 1,
     "pool-pin-changed": 1,
@@ -184,7 +221,7 @@ const BASELINE: Measured = {
     "pool-sign-in-confirm": 1,
     "prerequisites-changed": 1,
     "press-here": 1,
-    "project-ready": 2,
+    "project-ready": 1,
     "projects-arrived": 1,
     "quiet-changed": 1,
     "quit-asked": 1,
@@ -222,7 +259,7 @@ const BASELINE: Measured = {
     plane_fetch: 1,
     plane_saving: 1,
     project_policy_state: 1,
-    sandbox_state: 4,
+    sandbox_state: 1,
     stale_clones: 1,
     workspace_saving: 1,
   },
@@ -261,7 +298,7 @@ const BASELINE: Measured = {
       project_policy_state: 1,
       project_read_only: 1,
       project_theme_drawn: 1,
-      sandbox_state: 4,
+      sandbox_state: 1,
       theme_in_force: 1,
     },
     git: {
@@ -298,7 +335,7 @@ const BASELINE: Measured = {
       project_policy_state: 1,
       project_read_only: 1,
       project_theme_drawn: 1,
-      sandbox_state: 4,
+      sandbox_state: 1,
       stale_clones: 1,
       theme_in_force: 1,
       workspace_panels: 1,
@@ -308,13 +345,29 @@ const BASELINE: Measured = {
   turnEndOffScreen: {
     asks_waiting: 1,
     finished_turns: 1,
+    note_inbox_updates: 1,
     signing_waiting: 1,
     "plugin:event|emit window-said": 1,
+  },
+  // Only the chat whose turn ended (C3, #7903). Before it, every chat the window knew of: 50 at
+  // 50 chats and 10 at 10, both turn ends.
+  finishesNamed: { offScreen: [[2]], onScreen: [[1]] },
+  // Chats 4, 5 and 6 ask the person mid-turn, which logs no finish, so each read of them comes
+  // back short (`finishRows.ts`, #8092): they are named as they move, at the timed read again a
+  // moment later, and at the next read, chat 7's end. Past that their ends count as read
+  // through, and chat 8's end names chat 8 alone: two more namings each, and none after.
+  finishesNamedWhileOthersWait: {
+    waits: [
+      [4, 5, 6],
+      [4, 5, 6],
+    ],
+    ends: [[[4, 5, 6, 7]], [[8]]],
   },
   turnEndOnScreen: {
     asks_waiting: 1,
     chat_usage: 2,
     finished_turns: 1,
+    note_inbox_updates: 1,
     signing_waiting: 1,
     "plugin:event|emit window-said": 1,
   },
@@ -330,22 +383,6 @@ const BASELINE: Measured = {
     task_quiet: 1,
     tasks_sharing_a_folder: 1,
     window_layout: 1,
-    "plugin:event|listen asks-changed": 1,
-    "plugin:event|listen chat-hibernation-changed": 2,
-    "plugin:event|listen chat-input-refused": 1,
-    "plugin:event|listen chat-lost-with-the-host": 1,
-    "plugin:event|listen chat-mcp-failed": 1,
-    "plugin:event|listen dispatch-arrival": 1,
-    "plugin:event|listen plane-changed": 2,
-    "plugin:event|listen task-quiet": 1,
-    "plugin:event|unlisten asks-changed": 1,
-    "plugin:event|unlisten chat-hibernation-changed": 2,
-    "plugin:event|unlisten chat-input-refused": 1,
-    "plugin:event|unlisten chat-lost-with-the-host": 1,
-    "plugin:event|unlisten chat-mcp-failed": 1,
-    "plugin:event|unlisten dispatch-arrival": 1,
-    "plugin:event|unlisten plane-changed": 2,
-    "plugin:event|unlisten task-quiet": 1,
   },
   chatStart: {
     asks_waiting: 1,
@@ -365,7 +402,7 @@ const BASELINE: Measured = {
     pool_setup_in_the_picker: 1,
     project_settings: 1,
     rules_made: 1,
-    signing_waiting: 2,
+    signing_waiting: 1,
     start_chat: 1,
     start_details: 1,
     start_options_first: 1,
@@ -375,33 +412,8 @@ const BASELINE: Measured = {
     vault_refusals: 1,
     window_layout: 1,
     "plugin:event|emit window-said": 1,
-    "plugin:event|listen asks-changed": 2,
-    "plugin:event|listen chat-hibernation-changed": 4,
-    "plugin:event|listen chat-input-refused": 2,
-    "plugin:event|listen chat-lost-with-the-host": 2,
-    "plugin:event|listen chat-mcp-failed": 2,
-    "plugin:event|listen chat-vault-refused": 1,
-    "plugin:event|listen dispatch-arrival": 1,
-    "plugin:event|listen dispatch-grant-needed": 1,
-    "plugin:event|listen plane-changed": 3,
-    "plugin:event|listen task-quiet": 2,
-    "plugin:event|unlisten asks-changed": 1,
-    "plugin:event|unlisten chat-hibernation-changed": 2,
-    "plugin:event|unlisten chat-input-refused": 1,
-    "plugin:event|unlisten chat-lost-with-the-host": 1,
-    "plugin:event|unlisten chat-mcp-failed": 1,
-    "plugin:event|unlisten dispatch-arrival": 1,
-    "plugin:event|unlisten plane-changed": 2,
-    "plugin:event|unlisten task-quiet": 1,
   },
 };
-
-/**
- * **The listeners the window holds once for each chat it has open**, by event: the project
- * view's `useRefusedAmong` and `useHeldAmong` (`PlaneView.tsx`) listen once for each of its
- * chats, beside the asks' own. A chat more is one more of each; W1 (#7909) ends them.
- */
-const PER_CHAT: Asks = { "chat-vault-refused": 1, "dispatch-grant-needed": 1 };
 
 const WORKSPACES = 2;
 
@@ -432,18 +444,37 @@ async function askedAll(asked: Asked[], after: number): Promise<void> {
 /** What a window holding `chats` chats listens for, and asks for each of its moments. */
 async function asksFor(chats: number): Promise<Measured> {
   const plane = rootOf(0);
-  const { asked, listeners, planeChanged, chatMoved } = await aWindow({
-    projects: 1,
-    chats,
-    workspaces: WORKSPACES,
-  });
+  /** The turns each chat has ended, as the event log holds them: one finish each. */
+  const ends = new Map<number, number[]>();
+  const { asked, listeners, planeChanged, chatMoved } = await aWindow(
+    { projects: 1, chats, workspaces: WORKSPACES },
+    {
+      // What `finished_turns` answers: each named chat's finishes, so a read that comes back
+      // with none new for the chat that ended is one the window asks again (`finishRows.ts`).
+      finished_turns: ({ sessions }) => ({
+        turns: (sessions as number[]).flatMap((session) =>
+          (ends.get(session) ?? []).map((at) => ({
+            session,
+            key: `turn-${session}-${at}`,
+            at,
+            failed: false,
+            blocked: 0,
+            blocks: [],
+          })),
+        ),
+        locks: "0",
+      }),
+    },
+  );
   const tabs = within(stripNamed("Tabs")).getAllByRole("tab");
   // The load is there: a tab for each chat of the workspace in front, and one pane on screen.
   expect(tabs).toHaveLength(chats / WORKSPACES);
   expect(screen.getAllByTestId("pane")).toHaveLength(1);
   expect(tabs[1]).toHaveAttribute("aria-selected", "false");
   // Session 2 is in the workspace not in front, a background chat; session 1 is the pane's.
-  const move = (session: number, state: string, at: number) =>
+  const move = (session: number, state: string, at: number) => {
+    // The host writes the line that ended the turn as the window is told of it.
+    if (state === "done") ends.set(session, [...(ends.get(session) ?? []), at]);
     chatMoved({
       plane,
       session,
@@ -455,23 +486,33 @@ async function asksFor(chats: number): Promise<Measured> {
       reports: [],
       refusals: [],
     });
-  // Each chat is heard of once before, working, so what is counted is its turn ending; and the
-  // window's own pane, moved with it, has read its gauge again.
+  };
+  // The window knows each chat's state, as it does once the core has told it them: every other
+  // chat at the end of its turn, as most of a window's are, so the window has read their finishes
+  // once as it heard them. Sessions 1 and 2 are heard of once before, working, so what is counted
+  // is their turn ending; and the window's own pane, moved with it, has read its gauge again.
+  for (let session = chats; session > 2; session--) act(() => move(session, "done", 0));
   act(() => move(2, "working", 0));
   act(() => move(1, "working", 1));
   await askedAll(asked, FOLLOWED_FOR.pane);
   const held = listeners();
+  const listensOnLoad = asksIn(asked.filter((one) => one.cmd === "plugin:event|listen"));
 
   /** The asks the moment started, every one of them answered, the last `after` it. */
-  const measured = async (
+  const measuredAsked = async (
     moment: () => Promise<void> | void,
     after: number = FOLLOWED_FOR.asks,
-  ): Promise<Asks> => {
+  ): Promise<Asked[]> => {
     const from = asked.length;
     await moment();
     await askedAll(asked, after);
-    return asksIn(asked.slice(from));
+    return asked.slice(from);
   };
+  const measured = async (moment: () => Promise<void> | void, after?: number): Promise<Asks> =>
+    asksIn(await measuredAsked(moment, after));
+  /** The chats each finishes read of `asks` named. */
+  const finishesNamedIn = (asks: readonly Asked[]) =>
+    asks.filter((one) => one.cmd === "finished_turns").map((one) => one.sessions ?? []);
 
   const focus = await measured(() => act(() => void fireEvent.focus(window)));
 
@@ -484,9 +525,33 @@ async function asksFor(chats: number): Promise<Measured> {
       movesGit(kind) ? FOLLOWED_FOR.git : FOLLOWED_FOR.asks,
     );
 
-  const turnEndOffScreen = await measured(() => act(() => move(2, "done", 2)));
+  const offScreen = await measuredAsked(() => act(() => move(2, "done", 2)));
+  const turnEndOffScreen = asksIn(offScreen);
   // The pane's chat: its gauge reads at once and again a moment later (`ChatGauge.tsx`).
-  const turnEndOnScreen = await measured(() => act(() => move(1, "done", 3)), FOLLOWED_FOR.pane);
+  const onScreen = await measuredAsked(() => act(() => move(1, "done", 3)), FOLLOWED_FOR.pane);
+  const turnEndOnScreen = asksIn(onScreen);
+
+  // Chats 4, 5 and 6 of the workspace not in front work, then ask the person mid-turn at once:
+  // an end the log writes no finish for. Each moment waits past the timed read again, so what
+  // it names is the same on every machine.
+  const waitingChats = [4, 5, 6];
+  act(() => waitingChats.forEach((session) => move(session, "working", 4)));
+  await askedAll(asked, FOLLOWED_FOR.asks);
+  const again = READ_AGAIN_MS * 2;
+  const waits = await measuredAsked(
+    () => act(() => waitingChats.forEach((session) => move(session, "waiting", 5))),
+    again,
+  );
+  const othersEnd: (readonly number[])[][] = [];
+  for (const [session, at] of [
+    [7, 6],
+    [8, 8],
+  ]) {
+    act(() => move(session, "working", at));
+    othersEnd.push(
+      finishesNamedIn(await measuredAsked(() => act(() => move(session, "done", at + 1)), again)),
+    );
+  }
 
   Object.assign(panes, { started: 0, stopped: 0 });
   const paneMount = await measured(
@@ -518,11 +583,14 @@ async function asksFor(chats: number): Promise<Measured> {
   expect(chatStart.start_chat, "starts sent for the chat").toBe(1);
 
   return {
+    listensOnLoad,
     listeners: held,
     focus,
     planeChanged: planeChangedAsks,
     turnEndOffScreen,
     turnEndOnScreen,
+    finishesNamed: { offScreen: finishesNamedIn(offScreen), onScreen: finishesNamedIn(onScreen) },
+    finishesNamedWhileOthersWait: { waits: finishesNamedIn(waits), ends: othersEnd },
     paneMount,
     chatStart,
   };
@@ -532,6 +600,9 @@ describe("what the window listens for and asks the core", () => {
   it("holds the listeners and sends the asks the baseline says for each moment, at 50 chats", async () => {
     const atFifty = await asksFor(50);
     // Each apart, so a red run names the one that moved.
+    expect
+      .soft(listenedMoreThanOnce(atFifty.listensOnLoad), "events listened for more than once")
+      .toEqual({});
     expect.soft(atFifty.listeners, "listeners held").toEqual(BASELINE.listeners);
     expect.soft(atFifty.focus, "a focus").toEqual(BASELINE.focus);
     for (const kind of KINDS)
@@ -544,24 +615,28 @@ describe("what the window listens for and asks the core", () => {
     expect
       .soft(atFifty.turnEndOnScreen, "a turn's end, on screen")
       .toEqual(BASELINE.turnEndOnScreen);
+    expect
+      .soft(atFifty.finishesNamed, "the chats a turn's end reads the finishes of")
+      .toEqual(BASELINE.finishesNamed);
+    expect
+      .soft(
+        atFifty.finishesNamedWhileOthersWait,
+        "the chats read while some wait mid-turn and others end",
+      )
+      .toEqual(BASELINE.finishesNamedWhileOthersWait);
     expect.soft(atFifty.paneMount, "a pane mounted").toEqual(BASELINE.paneMount);
     expect.soft(atFifty.chatStart, "a chat started").toEqual(BASELINE.chatStart);
   }, 300_000);
 
-  it("holds and asks no more with more chats, but for the listeners held for each chat", async () => {
+  it("holds and asks no more with more chats", async () => {
     const atTen = await asksFor(10);
     cleanup();
     clearMocks();
     const atFifty = await asksFor(50);
-    // What each moment asks is the same at 50 chats as at 10.
-    expect({ ...atFifty, listeners: {} }).toEqual({ ...atTen, listeners: {} });
-    // The listeners held grow by PER_CHAT for each chat more, and by nothing else.
-    const events = new Set([...Object.keys(atTen.listeners), ...Object.keys(atFifty.listeners)]);
-    const grown: Asks = {};
-    for (const event of events) {
-      const more = (atFifty.listeners[event] ?? 0) - (atTen.listeners[event] ?? 0);
-      if (more !== 0) grown[event] = more / (50 - 10);
-    }
-    expect(grown, "listeners more for each chat more").toEqual(PER_CHAT);
+    // What the window holds, and what each moment asks, is the same at 50 chats as at 10: before
+    // W1 (#7909), the project view held one listener more of two events for each chat more. The
+    // listens of each load apart: a module's own listener (`quiet-changed`), made once as it is
+    // first loaded, is asked for as the first window loads and held for the page's life.
+    expect({ ...atFifty, listensOnLoad: {} }).toEqual({ ...atTen, listensOnLoad: {} });
   }, 600_000);
 });

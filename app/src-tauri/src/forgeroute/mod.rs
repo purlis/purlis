@@ -256,6 +256,16 @@ pub trait Gate: Send + Sync {
     fn leave(&self, run: &str);
     /// The credential for `request`, if every condition holds.
     fn credential(&self, request: &CredentialRequest) -> Result<Credential, CredentialError>;
+    /// The forge answered `401` to `refused`, the credential given for `request`
+    /// ([`CredentialSource::refused`], #8025). A gate that cannot renew it refuses as with no
+    /// sign-in.
+    fn refused(
+        &self,
+        _request: &CredentialRequest,
+        _refused: &[u8],
+    ) -> purlis_core::forge::proxy::CredentialRefused {
+        purlis_core::forge::proxy::CredentialRefused::SignInAgain
+    }
 }
 
 /// What a bound run endpoint holds. Dropping the guard closes the listener.
@@ -562,9 +572,15 @@ impl CredentialSource for ProjectCredentials {
             .gate
             .as_ref()
             .map(|gate| gate.credential(request));
-        if let Some(Ok(credential)) = gated {
-            self.signed_in(&host);
-            return Ok(credential);
+        match gated {
+            Some(Ok(credential)) => {
+                self.signed_in(&host);
+                return Ok(credential);
+            }
+            // The gate's own account is renewing: the chat waits for it, and nothing else answers
+            // in its place (#8025).
+            Some(Err(renewing @ CredentialError::Renewing { .. })) => return Err(renewing),
+            _ => {}
         }
         let lookup = match self.seams.recorded.account(&self.project, &host) {
             None => Err(SignInFailure::missing(&host)),
@@ -628,6 +644,20 @@ impl CredentialSource for ProjectCredentials {
             }
         }
         Err(CredentialError::Unavailable)
+    }
+
+    /// Only the gate's account is renewed here. Without a gate (the app always installs one), the
+    /// project's bound account is not reached from a `401`: the chat is refused as with no
+    /// sign-in, and nothing is sent again.
+    fn refused(
+        &self,
+        request: &CredentialRequest,
+        refused: &[u8],
+    ) -> purlis_core::forge::proxy::CredentialRefused {
+        match &self.seams.gate {
+            Some(gate) => gate.refused(request, refused),
+            None => purlis_core::forge::proxy::CredentialRefused::SignInAgain,
+        }
     }
 }
 
@@ -1674,6 +1704,7 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::Lfs => "Git LFS is not allowed from a chat",
         Refusal::NotOnList => "that call is not on the list of what a chat may do",
         Refusal::NoCredential => "purlis had no sign-in to use for it",
+        Refusal::CredentialRenewing => "purlis's sign-in was renewing",
         Refusal::Pinned => "an administrator's policy does not allow this forge for chats",
     }
 }

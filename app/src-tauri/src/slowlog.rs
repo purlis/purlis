@@ -479,6 +479,17 @@ pub async fn slow_log_recent() -> Result<Vec<SlowMoment>, String> {
     .await
 }
 
+/// **The core's answer summary now** (FS-M1a's histogram), its count started again from now:
+/// what `e2e/bench/felt.bench.ts` reads for L17 over its phases alone, taken once at its start to
+/// leave its setup out and once at its end (FS-G3, #7896), so it never quits the app inside its
+/// session. `None` when no answer closed since the last take. The `e2e` build only.
+#[cfg(feature = "e2e")]
+#[tauri::command]
+#[specta::specta]
+pub fn answer_summary_take() -> Option<SlowMoment> {
+    purlis_core::slowlog::answers::take_summary().map(SlowMoment::from)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

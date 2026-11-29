@@ -293,7 +293,7 @@ pub(crate) async fn skill_publish_review(
     source: SkillSource,
 ) -> Result<PublishReviewView, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reviewing the publish", move || {
+    crate::answer("skill_publish_review", "reviewing the publish", move || {
         crate::forgeaccounts::window_git(|| {
             let core = source.core();
             let forge = OnTheForge::for_the_window(held.root(), &core)?;
@@ -324,7 +324,7 @@ pub(crate) async fn skill_publish(
     accepted: PublishAccepted,
 ) -> Result<PublishDone, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("publishing the skill", move || {
+    crate::answer("skill_publish", "publishing the skill", move || {
         let commit = source::Commit::parse(&accepted.commit)
             .ok_or("The review named no commit. Review it again")?;
         let accepted = Accepted {
@@ -365,22 +365,26 @@ pub(crate) async fn skill_export_review(
     name: String,
 ) -> Result<ExportReview, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading what an export would write", move || {
-        let built_in = crate::skillchange::built_in();
-        let out = source::gather(
-            held.root(),
-            built_in.as_deref(),
-            &(&level).into(),
-            &name,
-            Purpose::Export,
-        )?;
-        Ok(ExportReview {
-            skills: out.skills.iter().map(|skill| esc(&skill.name)).collect(),
-            behind: behind_of(&out),
-            broken: out.broken.iter().map(|one| esc(one)).collect(),
-            stops: stops_of(&out),
-        })
-    })
+    crate::answer(
+        "skill_export_review",
+        "reading what an export would write",
+        move || {
+            let built_in = crate::skillchange::built_in();
+            let out = source::gather(
+                held.root(),
+                built_in.as_deref(),
+                &(&level).into(),
+                &name,
+                Purpose::Export,
+            )?;
+            Ok(ExportReview {
+                skills: out.skills.iter().map(|skill| esc(&skill.name)).collect(),
+                behind: behind_of(&out),
+                broken: out.broken.iter().map(|one| esc(one)).collect(),
+                stops: stops_of(&out),
+            })
+        },
+    )
     .await
 }
 
@@ -393,15 +397,19 @@ pub(crate) async fn skill_set_export_review(
     members: Vec<crate::skillset::SkillSetMember>,
 ) -> Result<ExportReview, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading what an export would write", move || {
-        let out = set_gathered(held.root(), &members)?;
-        Ok(ExportReview {
-            skills: out.skills.iter().map(|skill| esc(&skill.name)).collect(),
-            behind: behind_of(&out),
-            broken: out.broken.iter().map(|one| esc(one)).collect(),
-            stops: stops_of(&out),
-        })
-    })
+    crate::answer(
+        "skill_set_export_review",
+        "reading what an export would write",
+        move || {
+            let out = set_gathered(held.root(), &members)?;
+            Ok(ExportReview {
+                skills: out.skills.iter().map(|skill| esc(&skill.name)).collect(),
+                behind: behind_of(&out),
+                broken: out.broken.iter().map(|one| esc(one)).collect(),
+                stops: stops_of(&out),
+            })
+        },
+    )
     .await
 }
 
@@ -434,7 +442,7 @@ pub(crate) async fn skill_set_export(
     let Some(to) = export_place(&app, zip).await? else {
         return Ok(None);
     };
-    crate::off_the_window("exporting the skills", move || {
+    crate::answer("skill_set_export", "exporting the skills", move || {
         let out = set_gathered(held.root(), &members)?;
         if zip {
             source::export_zip(&out, &to)?;
@@ -529,7 +537,7 @@ pub(crate) async fn skill_export(
     let Some(to) = to else {
         return Ok(None);
     };
-    crate::off_the_window("exporting the skill", move || {
+    crate::answer("skill_export", "exporting the skill", move || {
         exported(held.root(), &level, &name, &to, zip)?;
         Ok(Some(to.display().to_string()))
     })

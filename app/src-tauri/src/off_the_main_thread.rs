@@ -109,6 +109,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "answer_ask",
             "answer_pause",
             "answer_pool_sign_in",
+            "answer_summary_take",
             "artifact_link_follow",
             "artifact_links_opened",
             "ask_chat_restart",
@@ -133,6 +134,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "choose_sandbox_block_target",
             "close_chat_tab",
             "close_session",
+            "detailed_remote_log",
             "diagnostics_here",
             "dismiss_sandbox_only",
             "dismiss_sign_in",
@@ -204,6 +206,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "session_drawn",
             "session_host_failing",
             "session_host_not_in_the_background",
+            "set_detailed_remote_log",
             "set_quiet_now",
             "show_window_holding",
             "skill_draft_redo_in",
@@ -381,6 +384,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "go_browser",
             "hand_back_browser",
             "hand_browser_to_chat",
+            "hibernate_after",
             "hibernated_chat_screen",
             "inbox_first_open",
             "inbox_seen",
@@ -527,6 +531,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "set_chats_run_on",
             "set_cluster_pool_owned",
             "set_dispatch_workspace",
+            "set_hibernate_after",
             "set_project_chats_run_on",
             "set_remote_pool_owned",
             "set_send_leaves_out",
@@ -686,6 +691,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "workspace_files_rename",
             "workspace_files_trash",
             "workspace_panels",
+            "workspace_remove",
             "workspace_save_with_the_project",
             "workspace_tree",
             "workspace_vision",
@@ -1034,7 +1040,6 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "what_changed",
             "workspace_live",
             "workspace_live_preview",
-            "workspace_remove",
             "workspace_rename",
             "workspace_repos",
             "workspace_saving",
@@ -1160,6 +1165,10 @@ mod costs;
 #[cfg(test)]
 #[path = "off_the_main_thread/tests/counts.rs"]
 mod counts;
+
+#[cfg(test)]
+#[path = "off_the_main_thread/tests/held_open.rs"]
+mod held_open;
 
 #[cfg(test)]
 #[path = "off_the_main_thread/tests/lane_writes.rs"]
