@@ -558,11 +558,15 @@ function scrollerOf(list: HTMLElement): HTMLElement {
  */
 function groupOpenAtTopOf(list: HTMLElement, scroller: HTMLElement): string | undefined | null {
   const places = new Map<string, GroupPlace>();
-  for (const row of list.querySelectorAll<HTMLElement>('[role="row"]')) {
-    const section = row.closest<HTMLElement>(
-      '[data-scope="list"][data-part="section"][data-group]',
-    );
-    const id = section !== null && list.contains(section) ? section.dataset.group : undefined;
+  for (const row of list.querySelectorAll('[role="row"]')) {
+    // The nearest group round the row, kept only where it is one of this list's own sections.
+    const section = row.closest("[data-group]");
+    const own =
+      section instanceof HTMLElement &&
+      list.contains(section) &&
+      section.dataset.scope === "list" &&
+      section.dataset.part === "section";
+    const id = own ? section.dataset.group : undefined;
     if (id === undefined) continue;
     const box = row.getBoundingClientRect();
     const was = places.get(id);
