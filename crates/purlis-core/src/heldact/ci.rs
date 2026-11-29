@@ -18,6 +18,10 @@
 //!   the base's.
 //! - **a diff that cannot be computed refuses the push** ([`PushCheck::Refuse`]): an object the
 //!   clone does not have, a diff too large to show, a path the app cannot read. It is never allowed and never guessed.
+//!   A commit it is compared with (the forge's tip of the default branch, or of the branch) that
+//!   the clone has not fetched yet is fetched first, with the route's own credential, and only a
+//!   fetch that fails refuses, as a push purlis could not check ([`PushCheck::CannotCheck`],
+//!   #8243).
 //!
 //! **Which paths are CI files is decided by the path alone, never by reading a file.** A push is
 //! held if it adds, changes, deletes or renames:
@@ -69,6 +73,20 @@ pub enum PushCheck {
     Hold(CiDiff),
     /// The diff could not be computed, or cannot be shown: the push is refused, for this reason.
     Refuse(String),
+    /// A commit the push is compared with could not be read, even once fetched from the forge
+    /// (#8243), so purlis could not look: the push is refused, never let through, and trying
+    /// again reads it again. The reason is purlis's, never git's own line
+    /// ([`cannot_check_said`]).
+    CannotCheck(String),
+}
+
+/// **The sentence of a push purlis could not check**, because `why` ("it could not fetch …"): not
+/// that it may change CI files, which nobody looked at, and that pushing again is the way on.
+pub fn cannot_check_said(why: &str) -> String {
+    format!(
+        "purlis could not check this push for CI files, because {why}. Nothing was sent: push \
+         again in a minute, which reads it again."
+    )
 }
 
 /// **Whether pushing `tip`, as `against`'s successor, touches CI files** on a forge of `kind`.
@@ -102,6 +120,13 @@ pub fn check_push_since(
     already: Option<&HeadSha>,
     tip: &HeadSha,
 ) -> PushCheck {
+    // The commits the push is compared with are the forge's own, and the clone may not have
+    // fetched them yet (main moved since): fetched first, and a failure is "could not check".
+    for compared in std::iter::once(against).chain(already) {
+        if let Err(why) = trees.compared(compared) {
+            return PushCheck::CannotCheck(why);
+        }
+    }
     let changed = match trees.changed(against, tip) {
         Ok(changed) => changed,
         Err(why) => {
@@ -375,6 +400,25 @@ impl Trees for NoClone {
 }
 
 impl Trees for GitTrees {
+    /// A store that fetches nothing: a commit it lacks could not be looked at.
+    fn compared(&self, compared: &HeadSha) -> Result<(), String> {
+        self.git_capped(
+            &[
+                "cat-file",
+                "-e",
+                &format!("{}^{{commit}}", compared.as_str()),
+            ],
+            1024,
+        )
+        .map(|_| ())
+        .map_err(|_| {
+            format!(
+                "purlis's copy of the repo does not have the forge's commit {} yet",
+                short(compared)
+            )
+        })
+    }
+
     fn changed(&self, against: &HeadSha, tip: &HeadSha) -> Result<Vec<String>, String> {
         // Both objects must be here: a commit the clone lacks has no tree to compare.
         for sha in [against, tip] {
@@ -452,6 +496,70 @@ impl Trees for GitTrees {
 
     fn missing(&self, base: &HeadSha, tip: &HeadSha) -> Result<usize, String> {
         self.commits_missing(base, tip)
+    }
+}
+
+/// **A quarantine's trees that fetch a compared commit the quarantine lacks** (#8243), from the
+/// forge with the route's own credential (`from`), as the gate fetched the base: an ask and a
+/// press read the default branch's tip again, and main may have moved since the push was read.
+///
+/// Only a commit the forge reported is ever fetched ([`Trees::compared`]): never the
+/// pushed tip, whose objects are the chat's pack alone. A fetch that fails leaves the push
+/// refused as one purlis could not check; git's own words go to the log, not to the chat or the
+/// person.
+pub struct FetchingTrees {
+    quarantine: std::sync::Arc<super::Quarantine>,
+    from: Box<dyn super::BaseObjects + Send + Sync>,
+}
+
+impl FetchingTrees {
+    /// The trees of `quarantine`, fetching what it lacks from `from`.
+    pub fn new(
+        quarantine: std::sync::Arc<super::Quarantine>,
+        from: Box<dyn super::BaseObjects + Send + Sync>,
+    ) -> Self {
+        FetchingTrees { quarantine, from }
+    }
+}
+
+impl Trees for FetchingTrees {
+    fn compared(&self, compared: &HeadSha) -> Result<(), String> {
+        match self.quarantine.has(compared) {
+            Ok(()) => return Ok(()),
+            Err(Some(why)) => {
+                tracing::warn!(commit = %compared.as_str(), "git could not be asked for a commit: {why}");
+                return Err(format!(
+                    "git could not tell whether purlis has the forge's commit {}",
+                    short(compared)
+                ));
+            }
+            Err(None) => {}
+        }
+        self.quarantine
+            .also_have(self.from.as_ref(), compared)
+            .map_err(|why| {
+                tracing::warn!(commit = %compared.as_str(), "a compared commit was not fetched: {why}");
+                format!(
+                    "it could not fetch the forge's commit {} to compare with",
+                    short(compared)
+                )
+            })
+    }
+
+    fn changed(&self, against: &HeadSha, tip: &HeadSha) -> Result<Vec<String>, String> {
+        self.quarantine.trees().changed(against, tip)
+    }
+
+    fn patch(&self, against: &HeadSha, tip: &HeadSha, paths: &[String]) -> Result<String, String> {
+        self.quarantine.trees().patch(against, tip, paths)
+    }
+
+    fn message(&self, tip: &HeadSha) -> Result<String, String> {
+        self.quarantine.trees().message(tip)
+    }
+
+    fn missing(&self, base: &HeadSha, tip: &HeadSha) -> Result<usize, String> {
+        self.quarantine.trees().missing(base, tip)
     }
 }
 
