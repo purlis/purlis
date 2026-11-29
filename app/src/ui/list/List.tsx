@@ -884,7 +884,7 @@ function rowElement({
       <div
         {...element}
         aria-current={
-          current === undefined || current === false ? element["aria-current"] : current
+          current === undefined || current !== null ? element["aria-current"] : current
         }
         aria-labelledby={labelledBy ?? element["aria-labelledby"]}
         aria-describedby={describedBy ?? idsOf(heard, element["aria-describedby"])}

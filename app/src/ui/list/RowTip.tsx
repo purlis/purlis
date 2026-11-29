@@ -376,7 +376,7 @@ function Shown({
       {placed && (
         <AnchoredTooltip
           anchor={anchor}
-          side={under ? "bottom" : "end"}
+          side={under ? "end" : "end"}
           tooltipRef={tooltip}
           onPointerEnter={stay}
           onPointerLeave={(event) => {
