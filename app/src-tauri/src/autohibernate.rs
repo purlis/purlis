@@ -483,7 +483,8 @@ impl Gate {
     /// **Reads once**, and does what [`choose`] says: hibernates one chat, or arms its one
     /// deadline, or neither. Every chat open is put on its project's clock first, under the
     /// target as over it, so the one rested longest is the one whose clock started first. The
-    /// one deadline is the earliest of the first rest to be up and the first refusal to lapse.
+    /// one deadline is the earliest of the first rest to be up, the first refusal to lapse and
+    /// the first line purlis typed to pass its bound unbegun.
     pub fn read(&self) -> Read {
         let projects = self.projects();
         let now = self.now();
@@ -516,6 +517,11 @@ impl Gate {
                 continue;
             };
             for session in held.chats().sessions_open() {
+                // A line purlis typed holds its chat back until its turn begins, which pokes,
+                // or until its bound passes, which nothing tells (#8235): the gate arms for it.
+                if let Some(lapse) = held.lines_typed().lapses(session, now) {
+                    lapses = Some(lapses.map_or(lapse, |at| at.min(lapse)));
+                }
                 let facts = crate::hibernation::facts_of(held, session, false);
                 if purlis_core::rested::rested(&facts).is_err()
                     || purlis_core::rested::by_hand(&facts).is_err()
