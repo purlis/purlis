@@ -1068,12 +1068,12 @@ fn the_doors_are_the_two_in_lib_and_no_counted_command_reaches_a_raw_hand_off() 
 /// one hand-off the doors make (`handed_off` in lib.rs), in the files the app ships. FS-M1b
 /// (#7897) moves each to a door: an answer to `crate::answer`, other work to
 /// `crate::off_the_window_background`. Only ever lowered.
-const RAW_HAND_OFF_CEILING: usize = 239;
+const RAW_HAND_OFF_CEILING: usize = 223;
 
 /// The commands [`Class::Uncounted`](crate::off_the_main_thread::Class::Uncounted) still holds:
 /// nothing counts what each starts. FS-M1b (#7897) moves each through the door with its ceiling
 /// recorded. Only ever lowered.
-const UNCOUNTED_CEILING: usize = 341;
+const UNCOUNTED_CEILING: usize = 325;
 
 /// `found`, held to `ceiling` both ways: above it a new one fails, under it the ceiling is
 /// lowered, so it is only ever lowered.
