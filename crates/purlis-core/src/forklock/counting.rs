@@ -195,7 +195,122 @@ pub fn note_a_door() {
 mod tests {
     use std::process::Command;
 
-    use super::{Tally, carried, counted};
+    use std::sync::mpsc::{Receiver, Sender, channel};
+
+    use super::{Carried, Tally, carried, counted, note_a_stamp_read, note_a_wakeup};
+
+    /// A unit of work for a [`Worker`].
+    type Unit = Box<dyn FnOnce() + Send>;
+
+    /// A long-lived thread in the shape the module asks for: handed its scope, never taking one
+    /// where it is built, and entering it for each unit of work. Its test constructor takes the
+    /// scope over a channel, so a test can build it before the scope it is handed exists.
+    struct Worker {
+        units: Sender<Unit>,
+        done: Receiver<()>,
+    }
+
+    impl Worker {
+        fn handed(scope: Receiver<Option<Carried>>) -> Worker {
+            let (units, take) = channel::<Unit>();
+            let (finished, done) = channel();
+            std::thread::spawn(move || {
+                let scope = scope.recv().expect("a scope, or none");
+                for unit in take {
+                    match &scope {
+                        Some(scope) => scope.enter(unit),
+                        None => unit(),
+                    }
+                    if finished.send(()).is_err() {
+                        return;
+                    }
+                }
+            });
+            Worker { units, done }
+        }
+
+        /// Runs `unit` on the worker's thread and waits for it.
+        fn run(&self, unit: impl FnOnce() + Send + 'static) {
+            self.units.send(Box::new(unit)).expect("the worker takes it");
+            self.done.recv().expect("the worker ran it");
+        }
+    }
+
+    #[test]
+    fn a_scope_reaches_a_thread_handed_it() {
+        let (hand, scope) = channel();
+        let worker = Worker::handed(scope);
+        let ((), tally) = counted(|| {
+            hand.send(Some(carried())).expect("the worker listens");
+            for _ in 0..3 {
+                worker.run(|| {
+                    start_one();
+                    note_a_wakeup();
+                });
+            }
+        });
+        assert_eq!(
+            (tally.started, tally.doors, tally.wakeups),
+            (3, 3, 3),
+            "{tally:?}"
+        );
+    }
+
+    #[test]
+    fn a_thread_handed_no_scope_counts_into_none() {
+        let ((none, sibling), tally) = counted(|| {
+            let scope = carried();
+            let (hand_none, no_scope) = channel();
+            let unscoped = Worker::handed(no_scope);
+            hand_none.send(None).expect("the worker listens");
+            let (hand, handed) = channel();
+            let scoped = Worker::handed(handed);
+            hand.send(Some(carried())).expect("the worker listens");
+
+            let before = scope.snapshot();
+            unscoped.run(start_one);
+            let between = scope.snapshot();
+            // The positive control, in the same scope: the sibling handed it counts there.
+            scoped.run(start_one);
+            let after = scope.snapshot();
+            (between.since(&before), after.since(&between))
+        });
+        assert_eq!((none.started, none.doors), (0, 0), "{none:?}");
+        assert_eq!((sibling.started, sibling.doors), (1, 1), "{sibling:?}");
+        assert_eq!(tally.started, 1);
+    }
+
+    #[test]
+    fn a_snapshot_reads_a_scope_part_way() {
+        let ((nothing, one), tally) = counted(|| {
+            let scope = carried();
+            let first = scope.snapshot();
+            let _ = (0..100).sum::<u32>();
+            let second = scope.snapshot();
+            start_one();
+            let third = scope.snapshot();
+            (second.since(&first), third.since(&second))
+        });
+        assert_eq!(nothing.started, 0, "{nothing:?}");
+        assert_eq!(one.started, 1, "{one:?}");
+        assert_eq!(one.programs, ["true"]);
+        assert_eq!(tally.started, 1);
+    }
+
+    #[test]
+    fn wakeups_and_stamp_reads_are_tallied() {
+        let ((), tally) = counted(|| {
+            note_a_wakeup();
+            note_a_wakeup();
+            note_a_stamp_read();
+        });
+        assert_eq!((tally.wakeups, tally.stamp_reads), (2, 1), "{tally:?}");
+        // Outside any scope they count nowhere, and do not panic.
+        note_a_wakeup();
+        note_a_stamp_read();
+        super::note_a_state_ask();
+        assert_eq!(carried().snapshot(), Tally::default());
+    }
 
     fn start_one() {
         crate::forklock::status(&mut Command::new("true")).expect("true runs");
