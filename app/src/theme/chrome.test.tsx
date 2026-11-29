@@ -76,7 +76,6 @@ import { ReplaceRunner } from "../settings/PoolLimits";
 import { DiscardHeldRunner, RemovePool } from "../settings/pools";
 import { ForgetPoolDialog } from "../poolsetup/ForgetPool";
 import { LetRunnerGo } from "../KeptRunnerNotice";
-import { StartOverAsk } from "../AgentIdentityFlow";
 import { RemoveIdentity } from "../AgentIdentityTab";
 import { RemoveGitlabAccess } from "../GitLabAccessTab";
 import { RemoveProfile } from "../settings/profiles";
@@ -1351,11 +1350,6 @@ const DIALOGS: Opened[] = [
           onCancel={nothing}
         />,
       ),
-  },
-  {
-    name: "starting an agent identity over",
-    file: "AgentIdentityFlow.tsx",
-    open: async () => render(<StartOverAsk onClose={nothing} onStartOver={nothing} />),
   },
   {
     name: "removing an agent identity",
