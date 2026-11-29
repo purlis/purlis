@@ -707,16 +707,26 @@ fn changes(tree: &Path) -> Option<Vec<String>> {
     }
 }
 
+/// How far back along HEAD's first parents [`moved_from`] looks for the commit a folder still
+/// holds: a branch the steward moves ahead under a folder moves by a fix or a few, and the
+/// bound keeps one read of a folder to a fixed number of git calls whatever the history
+/// behind it.
+const HELD_WITHIN: &str = "16";
+
 /// **The commit a folder still holds where its branch was moved ahead under it** (#8089): the
-/// one the folder's own HEAD reflog last recorded, where the branch has since been moved from
-/// outside the folder (`git update-ref` in the clone, as the steward lands a fix) to a commit
-/// after it, and the folder's index reads exactly as that commit. `None` otherwise, and where
-/// git would not say.
+/// nearest ancestor of HEAD, within [`HELD_WITHIN`] first parents, whose tree the folder's
+/// index reads exactly as, where the branch has since been moved from outside the folder
+/// (`git update-ref` in the clone, as the steward lands a fix) to a commit after it. `None`
+/// otherwise, and where git would not say.
 ///
-/// A folder's HEAD reflog records what the folder itself did to HEAD (a commit, a checkout, a
-/// reset); a branch moved from elsewhere is not in it. That the commit is an ancestor of HEAD
-/// is what makes setting the move aside sound: every file the index holds is then in a commit
-/// the branch reaches, and [`unique_commits`] still guards the branch's own commits.
+/// The folder's HEAD reflog is not asked: whether it holds an entry, and what `HEAD@{0}`
+/// names, differ between git versions and `core.logAllRefUpdates` (#8097: Apple git 2.39
+/// found the commit there and the Linux runner's git did not). The index is what the folder
+/// holds, so it is compared itself, by reads only: `git write-tree` would take the folder's
+/// `index.lock` and rewrite its index, under a chat that may be committing there. That the
+/// commit is an ancestor of HEAD is what makes setting the move aside sound: every file the
+/// index holds is then in a commit the branch reaches, and [`unique_commits`] still guards
+/// the branch's own commits.
 fn moved_from(tree: &Path) -> Option<String> {
     let answered = |args: &[&str]| {
         git::run(tree, args, git::READ)
@@ -724,36 +734,52 @@ fn moved_from(tree: &Path) -> Option<String> {
             .filter(git::Run::ok)
             .map(|run| run.line().trim().to_owned())
     };
-    let head = answered(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])?;
-    let held = answered(&["rev-parse", "--verify", "--quiet", "HEAD@{0}^{commit}"])?;
-    if held == head || held.is_empty() {
-        return None;
-    }
-    answered(&["merge-base", "--is-ancestor", &held, &head])?;
     // Exit 0 only where the index and that commit's tree are the same; 1 where they differ,
     // and anything else where git could not say, which is not "the same".
-    answered(&["diff", "--cached", "--quiet", &held, "--"])?;
-    Some(held)
+    let index_reads_as = |commit: &str| answered(&["diff", "--cached", "--quiet", commit, "--"]);
+    // An index that reads as HEAD has no line to set aside: one call, not the walk.
+    if index_reads_as("HEAD").is_some() {
+        return None;
+    }
+    let ancestors = answered(&[
+        "log",
+        "--first-parent",
+        "--max-count",
+        HELD_WITHIN,
+        "--format=%H",
+        "HEAD^{commit}",
+        "--",
+    ])?;
+    // The first line is HEAD itself, which the index does not read as.
+    ancestors
+        .lines()
+        .skip(1)
+        .map(str::trim)
+        .filter(|commit| !commit.is_empty())
+        .find(|commit| index_reads_as(commit).is_some())
+        .map(str::to_owned)
 }
 
 /// `lines` of `git status --porcelain` in `tree`, less **what only its branch's move under it
-/// put there** (#8089): where [`moved_from`] finds the folder's index still reading as the
-/// commit it last checked out, a line that differs only between the index and HEAD (`M  a.rs`,
+/// put there** (#8089): where [`moved_from`] finds the folder's index reading exactly as an
+/// ancestor of HEAD, a line that differs only between the index and HEAD (`M  a.rs`,
 /// `D  b.rs`) is that move and nothing else. An edit in the working tree, a new file and a
 /// conflict each keep their line, as does every line where the index is anything else.
 pub(crate) fn but_the_move(tree: &Path, lines: Vec<String>) -> Vec<String> {
-    if lines.is_empty() || moved_from(tree).is_none() {
+    let only_staged = |line: &String| {
+        let mut marks = line.chars();
+        matches!(
+            (marks.next(), marks.next()),
+            (Some(staged), Some(' ')) if !matches!(staged, ' ' | '?' | '!')
+        )
+    };
+    // The walk runs only where there is a line it could set aside.
+    if !lines.iter().any(only_staged) || moved_from(tree).is_none() {
         return lines;
     }
     lines
         .into_iter()
-        .filter(|line| {
-            let mut marks = line.chars();
-            !matches!(
-                (marks.next(), marks.next()),
-                (Some(staged), Some(' ')) if !matches!(staged, ' ' | '?' | '!')
-            )
-        })
+        .filter(|line| !only_staged(line))
         .collect()
 }
 
