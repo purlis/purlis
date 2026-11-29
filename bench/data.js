@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795986920286,
+  "lastUpdate": 1795988765229,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -61236,6 +61236,48 @@ window.BENCHMARK_DATA = {
             "value": 101.08541149999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.769, 100.951, 101.085, 102.455, 102.547 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "f8abec38f81dba0f703933bdeac32a7f67eb62df",
+          "message": "FS-W9: name the half that isn't React render (#8240)\n\n* FS-W9: each stall names the terminals' parse, and a reader names every stall to its cause (#7899)\n\nA stall row in slow.jsonl carries terminal_ms, the time xterm spent parsing what\nthe terminals were written in that frame, timed from a timer queued just before\ntheir tasks and never counting a React commit, a listener's call or a write's own\ncallback between them. Each stall is stamped into a Web Inspector timeline being\nrecorded (console.timeStamp \"purlis stall <at>\").\n\ntools/stall-causes.mjs reads slow.jsonl, and a hand-exported Web Inspector\ntimeline when given, and names each stall of 200 ms or longer to pane mount,\nReact render, xterm, layout or GC, with a reference into each, counting the ones\nnone held half of as unattributed. Without a timeline, layout and GC are not\nmeasured and it says so. felt.bench records it over L11 and L12 as evidence.\n\nThe app gains an inspect feature (tauri/devtools) for a release build Web\nInspector can attach to; the release guard holds it out of every shipped build.\nBindings regenerated; plane-format's stall row updated.\n\nPart of #7899 and #7889.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HX5PCRG3NGZMT0SZDYY85Q\nPurlis-Persona: steward\n\n* FS-W9 review: the guards hold tauri/devtools, each terminal timed from its own task, the reader never reads a missing record as 0 (#7899)\n\n- Release guards: devtools in NEVER_SHIPPED; the resolver records a\n  feature asked of a package outside the workspace before skipping it;\n  release-features.mjs gains NEVER_SHIPPED (canary: purlis-app with\n  --features inspect) and reads cargo's 'did not match any packages'\n  as a build with no tauri.\n- slowLog: each terminal asks its own start timer just before xterm's,\n  so a task between two terminals' tasks is not counted; limits stated.\n  Terminal tests on a stubbed clock; STAMP and STALL_MS pinned to the\n  reader's.\n- stall-causes: GC matched by suffix; a cause with no records is not\n  measured; overlapping records merged and clamped; export shape marked\n  unverified.\n- felt.bench keeps !met and leaves the W9 row out by name.\n- docs: inspect build in development.md; continuation undercount in\n  plane-format.md.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8J8YQASZ05W2P6CRTR55YRF\nPurlis-Persona: steward\n\n* release-features: ask cargo for uncoloured text, so CI's CARGO_TERM_COLOR=always does not hide a build with no tauri\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M6C6C5TP048KRJ0GFF03FF20\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T19:52:01Z",
+          "tree_id": "9cac8e693b2dad7d8b565d136a0554d875553059",
+          "url": "https://github.com/purlis/purlis/commit/f8abec38f81dba0f703933bdeac32a7f67eb62df"
+        },
+        "date": 1795988754304,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.673232,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.654, 0.672, 0.673, 0.699, 0.717 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6613915,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.234, 16.364, 16.661, 16.686, 16.710 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.24900099999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.884, 102.033, 102.249, 102.294, 102.620 ms"
           }
         ]
       }
