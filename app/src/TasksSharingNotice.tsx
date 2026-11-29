@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useState } from "react";
-import { commands, type PlaneId, type SharedFolder } from "./bindings";
+import { type PlaneId, type SharedFolder } from "./bindings";
+import { READS, askRead } from "./reads";
 import { useChatsHere, useChatsSelect } from "./chatState";
 import { Notice } from "./Notice";
 
@@ -24,8 +25,7 @@ export function TasksSharingNotice({ plane, session }: { plane: PlaneId; session
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => {
     let live = true;
-    void commands
-      .tasksSharingAFolder(plane, session)
+    void askRead(READS.tasksSharingAFolder(plane, session))
       .then((said) => {
         if (live && said.status === "ok") setShared(Array.isArray(said.data) ? said.data : []);
       })

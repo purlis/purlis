@@ -459,7 +459,7 @@ impl From<Slow> for SlowMoment {
 #[tauri::command]
 #[specta::specta]
 pub async fn record_slow(moment: SlowMoment) -> Result<(), String> {
-    crate::off_the_window("writing the slow-answer log", move || {
+    crate::answer("record_slow", "writing the slow-answer log", move || {
         purlis_core::slowlog::record(&moment.into()).map_err(|err| err.to_string())
     })
     .await
@@ -470,13 +470,24 @@ pub async fn record_slow(moment: SlowMoment) -> Result<(), String> {
 #[tauri::command]
 #[specta::specta]
 pub async fn slow_log_recent() -> Result<Vec<SlowMoment>, String> {
-    crate::off_the_window("reading the slow-answer log", || {
+    crate::answer("slow_log_recent", "reading the slow-answer log", || {
         Ok(purlis_core::slowlog::recent()
             .into_iter()
             .map(SlowMoment::from)
             .collect())
     })
     .await
+}
+
+/// **The core's answer summary now** (FS-M1a's histogram), its count started again from now:
+/// what `e2e/bench/felt.bench.ts` reads for L17 over its phases alone, taken once at its start to
+/// leave its setup out and once at its end (FS-G3, #7896), so it never quits the app inside its
+/// session. `None` when no answer closed since the last take. The `e2e` build only.
+#[cfg(feature = "e2e")]
+#[tauri::command]
+#[specta::specta]
+pub fn answer_summary_take() -> Option<SlowMoment> {
+    purlis_core::slowlog::answers::take_summary().map(SlowMoment::from)
 }
 
 #[cfg(test)]

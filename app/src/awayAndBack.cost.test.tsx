@@ -7,6 +7,7 @@ import { act, cleanup } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { aWindow, rootOf, settled } from "./projectSwitch.testkit";
 import { keepTheirOrder } from "./commandOrder";
+import { followTheLanes } from "./reads";
 import { countReactsCommits, counts } from "./reactCommits.testkit";
 import { STOPPED_MS, watchTheFrames } from "./whenDrawing";
 import { AFTER_A_MOVE_MS } from "./ChatGauge";
@@ -14,7 +15,9 @@ import { AWAY_AFTER_MS } from "./awayCounts";
 import { tellAll } from "./heldStore";
 import { remindAfter } from "./handBounce";
 
+// As `main.tsx` wires them: the lanes, then the store's following of them (`reads.ts`).
 keepTheirOrder();
+followTheLanes();
 countReactsCommits();
 
 vi.mock("./SessionPane", async () => ({

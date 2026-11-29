@@ -152,7 +152,7 @@ pub async fn project_prerequisites(
 ) -> Result<Prerequisites, String> {
     let held = planes.held(&plane)?;
     let (root, kept) = (held.root().to_path_buf(), held.prerequisites());
-    crate::off_the_window(READING, move || {
+    crate::answer("project_prerequisites", READING, move || {
         Ok(Prerequisites::of(plane, &kept.current(&root)))
     })
     .await
@@ -202,7 +202,10 @@ pub async fn defer_project_prerequisite(
 ) -> Result<Prerequisites, String> {
     let held = planes.held(&plane)?;
     let (root, kept) = (held.root().to_path_buf(), held.prerequisites());
-    crate::off_the_window(READING, move || Ok(deferred(plane, &root, &kept, shown))).await
+    crate::answer("defer_project_prerequisite", READING, move || {
+        Ok(deferred(plane, &root, &kept, shown))
+    })
+    .await
 }
 
 /// [`defer_project_prerequisite`] on the project `plane` at `root`, whose list `kept` holds.

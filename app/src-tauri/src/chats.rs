@@ -3378,10 +3378,7 @@ impl Chats {
                 return Err(why);
             }
         };
-        let size = lock(&self.sizes).get(&session).copied().unwrap_or(Size {
-            columns: 80,
-            rows: 24,
-        });
+        let size = self.last_size(session);
         lock(&self.replacing).insert(session);
         // Said while its program still runs, so its end is written `superseded` (ADR 0076
         // §2) wherever the event log is written, before its close is heard there.
@@ -3399,6 +3396,15 @@ impl Chats {
                 Err(why)
             }
         }
+    }
+
+    /// The size chat `session`'s terminal was last given, or 80 by 24 where it was given none:
+    /// what a start the window did not ask for is drawn at.
+    pub fn last_size(&self, session: u32) -> Size {
+        lock(&self.sizes).get(&session).copied().unwrap_or(Size {
+            columns: 80,
+            rows: 24,
+        })
     }
 
     /// **Run `session` has ended `completed | superseded`** (ADR 0076 §2), told to whoever

@@ -9,8 +9,10 @@
 # toolchain and rust-cache, which read `CARGO_HOME` and `RUSTUP_HOME` when they run, and only where
 # `runner.environment` is `self-hosted`: release.yml's build, outcome-bars.yml and budget-run.yml
 # (`tools/self-hosted-mac-actions.test.mjs`). The folder is named here alone (#8095): a step after
-# this one reads it as `steps.<id>.outputs.path`, and the path is said before the folder is made,
-# so the last step removes even a half-made one.
+# this one reads it as `steps.<id>.outputs.path`. Whether a job sees that output when a step here
+# fails is not something GitHub documents for a composite action, so the last step, which removes
+# nothing when the path is empty, may leave a half-made folder; the runner empties `$RUNNER_TEMP`
+# before the next job, and that is what removes it (#8099).
 name: A self-hosted runner's own homes
 description: Points Cargo, rustup, npm, XDG's cache and the temporary folder at a folder of this job's own.
 outputs:
