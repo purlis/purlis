@@ -115,6 +115,30 @@ The image is Ubuntu 26.04 LTS (its base pinned by digest) with `ca-certificates`
 `purlis` binary and purlis's plugin beside it, and one user, `purlis` (10001), who is not root.
 Its source is [`runner-image/Dockerfile`](../runner-image/Dockerfile).
 
+**Its base is built apart, and pinned by digest** ([ADR 0078, amended
+2026-11-29](adr/0078/2026-11-29-the-runner-images-base-is-built-on-main-and-pinned-by-digest.md)).
+Everything up to and including the Dockerfile's `base` stage, the OS and its packages, `gh`,
+`glab` and the user, is `ghcr.io/purlis/purlis-runner-base`, which
+[`runner-image-base.yml`](../.github/workflows/runner-image-base.yml) builds on `main` each week,
+and whenever that stage changes, and pins in [`runner-image/base.json`](../runner-image/base.json).
+Every CI build of the image, and `runner-image.yml`'s build of a pull request, is purlis's own
+layers on that pin, so no test build asks Ubuntu's archive. The pin moves only when its pull
+request from `runner-image-base/pins` merges. A release does not use it: its build makes the base
+from the archive, so a released image carries the Ubuntu packages of the day it was released.
+`runner-image.yml` checks the base's provenance before a test build builds on it; to check it
+yourself:
+
+```bash
+gh attestation verify oci://"$(jq -r '.fixtures["runner-base"].image.ref' runner-image/base.json)" \
+  --repo purlis/purlis \
+  --cert-identity https://github.com/purlis/purlis/.github/workflows/runner-image-base.yml@refs/heads/main \
+  --deny-self-hosted-runners
+```
+
+To build the image yourself, hand the pin in as `BASE`
+(`--build-arg BASE=$(node tools/fixture-images.mjs --manifest runner-image/base.json from runner-base)`),
+or hand nothing in to build the base too, from Ubuntu's archive.
+
 **`gh` and `glab`** are in purlis's image so a chat on a runner can use them. They are not part
 of the contract, so a team's own image may leave them out. Each comes from its vendor's own
 release package, GitHub's and GitLab's, pinned in the Dockerfile by version and checked by
