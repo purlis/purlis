@@ -1336,6 +1336,7 @@ export const no_dialog_is_covered: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "Remove 3…" }));
     const dialog = await within(document.body).findByRole("dialog", { name: "Remove 3 folders?" });
     await waitFor(() => expect(dialog).toBeVisible());
+    await expect(list.closest("[inert]"), "the dialog makes the list inert").not.toBeNull();
     // The stuck line crosses the dialog, or the play would ask nothing of it.
     await expect(
       intersect(boxOf(working), boxOf(dialog)),
@@ -1346,5 +1347,15 @@ export const no_dialog_is_covered: Story = {
       canvas.getByTestId("bar"),
       ...list.querySelectorAll('[data-part="header"][data-fold]'),
     ]);
+    // The probe lifts the modal's inert only while it measures: the list is still behind the
+    // dialog after it, and after a probe that throws (the pinned block, under the scrim).
+    await expect(list.closest("[inert]"), "the list is inert behind the dialog").not.toBeNull();
+    await expect(() =>
+      expectDrawnWhole(canvas.getByTestId("pinned"), "The pinned block, under the scrim"),
+    ).toThrow(/under/);
+    await expect(
+      list.closest("[inert]"),
+      "the list is still inert after a probe that threw",
+    ).not.toBeNull();
   },
 };
