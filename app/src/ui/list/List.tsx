@@ -53,7 +53,6 @@ import {
   type ReactNode,
   type Ref,
   type RefObject,
-  type UIEvent,
 } from "react";
 import {
   Collection,
@@ -535,15 +534,29 @@ export function listScroller() {
 }
 
 /**
- * **The group open at the top of `list`** (a list drawn in part, its own scroller): each group's
- * place spans the rows of it that are drawn, and the group is the last whose rows begin at or
- * above the list's top line. Read from the rows, not the groups' boxes, so it holds however the
- * virtualizer places a group around its rows; and only from the list's own groups, never an
- * element round the list that happens to carry `data-group`. `null` where the drawn rows cannot
- * say (the list is scrolled, but its top line falls above every drawn row: in the gap between
- * two, say), so the group told last stands.
+ * **The element `list` scrolls in**: its nearest ancestor that scrolls, or the page's. A list
+ * drawn in part is laid out by React Aria's virtualizer in whatever scrolls it (its view's
+ * `listScroller()`, say), never in itself.
  */
-function groupOpenAtTopOf(list: HTMLElement): string | undefined | null {
+function scrollerOf(list: HTMLElement): HTMLElement {
+  for (let at = list.parentElement; at !== null; at = at.parentElement) {
+    const { overflowY } = getComputedStyle(at);
+    if (overflowY === "auto" || overflowY === "scroll") return at;
+  }
+  return (list.ownerDocument.scrollingElement ?? list.ownerDocument.documentElement) as HTMLElement;
+}
+
+/**
+ * **The group open at the top of `list`**, in `scroller`: each group's place spans the rows of
+ * it that are drawn, and the group is the last whose rows begin at or above the scroller's top
+ * line, the top of what it shows below its `scroll-padding` (what its view pins there). Read
+ * from the rows, not the groups' boxes, so it holds however the virtualizer places a group
+ * around its rows; and only from the list's own groups, never an element round the list that
+ * happens to carry `data-group`. `null` where the drawn rows cannot say (the scroller is
+ * scrolled, but its top line falls above every drawn row: in the gap between two, say), so the
+ * group told last stands.
+ */
+function groupOpenAtTopOf(list: HTMLElement, scroller: HTMLElement): string | undefined | null {
   const places = new Map<string, GroupPlace>();
   for (const row of list.querySelectorAll<HTMLElement>('[role="row"]')) {
     const section = row.closest<HTMLElement>(
@@ -559,27 +572,28 @@ function groupOpenAtTopOf(list: HTMLElement): string | undefined | null {
       bottom: Math.max(was?.bottom ?? Number.NEGATIVE_INFINITY, box.bottom),
     });
   }
-  const open = groupAtTop([...places.values()], list.getBoundingClientRect().top + list.clientTop);
-  return open === undefined && list.scrollTop > 0 ? null : open;
+  const page = scroller === scroller.ownerDocument.scrollingElement;
+  const line =
+    (page ? 0 : scroller.getBoundingClientRect().top + scroller.clientTop) +
+    (Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0);
+  const open = groupAtTop([...places.values()], line);
+  return open === undefined && scroller.scrollTop > 0 ? null : open;
 }
 
 /**
  * **A list drawn in part tells `onGroupAtTop` which group is open at its top**: read once a
  * frame at most, after every draw of the list, every fold of one of its groups (`ListRetells`)
- * and every scroll of it. Its scroll is heard by a handler on the list's own element, the
- * scroller its virtualizer reads its rows from, so it adds one listener, and only where it is
- * asked (`Fold.cost.test.tsx`). A group is told once however often it is read; the hearer is the
- * one given at the last draw.
+ * and every scroll of what it scrolls in. That scroll is heard by one listener on the scroller,
+ * added only where the list is asked (`Fold.cost.test.tsx`). A group is told once however often
+ * it is read; the hearer is the one given at the last draw.
  */
 function useTellsTheGroupAtTop(
   drawnInPart: boolean,
   onGroupAtTop: ((group: string | undefined) => void) | undefined,
-  onScroll: ((event: UIEvent<HTMLDivElement>) => void) | undefined,
 ): {
   telling: boolean;
   list: RefObject<HTMLDivElement | null>;
   retell: () => void;
-  scrolled: ((event: UIEvent<HTMLDivElement>) => void) | undefined;
 } {
   const telling = drawnInPart && onGroupAtTop !== undefined;
   const list = useRef<HTMLDivElement | null>(null);
@@ -596,7 +610,7 @@ function useTellsTheGroupAtTop(
       const element = list.current;
       const hear = hearer.current;
       if (element === null || hear === undefined) return;
-      const open = groupOpenAtTopOf(element);
+      const open = groupOpenAtTopOf(element, scrollerOf(element));
       if (open !== null) tell(open, hear);
     });
   }, [tell]);
@@ -604,19 +618,23 @@ function useTellsTheGroupAtTop(
   useLayoutEffect(() => {
     if (telling) retell();
   });
+  // Every scroll of what the list scrolls in.
+  useLayoutEffect(() => {
+    const element = list.current;
+    if (!telling || element === null) return;
+    const scroller = scrollerOf(element);
+    const heard =
+      scroller === element.ownerDocument.scrollingElement ? element.ownerDocument : scroller;
+    heard.addEventListener("scroll", retell, { passive: true });
+    return () => heard.removeEventListener("scroll", retell);
+  }, [telling, retell]);
   useLayoutEffect(
     () => () => {
       if (frame.current !== undefined) cancelAnimationFrame(frame.current);
     },
     [],
   );
-  const scrolled = telling
-    ? (event: UIEvent<HTMLDivElement>) => {
-        onScroll?.(event);
-        retell();
-      }
-    : onScroll;
-  return { telling, list, retell, scrolled };
+  return { telling, list, retell };
 }
 
 /**
@@ -633,10 +651,9 @@ export function List<T extends object>({
   onEscape,
   drawnInPart = false,
   onGroupAtTop,
-  onScroll,
   ...rest
 }: ListProps<T>) {
-  const told = useTellsTheGroupAtTop(drawnInPart, onGroupAtTop, onScroll);
+  const told = useTellsTheGroupAtTop(drawnInPart, onGroupAtTop);
   const own = useCollectionElement(keys, ref);
   const [laid, setLaid] = useState<Laid>(UNLAID);
   // A list drawn in part reads its room between rows and around them from its own CSS, as it is
@@ -689,7 +706,6 @@ export function List<T extends object>({
                   <InPart drawnInPart={drawnInPart} laid={laid}>
                     <AriaGridList
                       {...rest}
-                      onScroll={told.scrolled}
                       data-tells={told.telling ? "" : undefined}
                       // A list that chooses never chooses a fold's row, and still reaches and runs it.
                       disabledBehavior={

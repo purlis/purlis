@@ -203,15 +203,8 @@
   scroll-padding-block: var(--list-pinned-size, 0px) var(--list-bar-size, 0px);
 }
 
-[data-scope="list"][data-part="scroller"]:has([data-sticky]) {
+[data-scope="list"][data-part="scroller"]:is(:has([data-sticky]), :has([data-tells])) {
   scroll-padding-block-start: calc(var(--list-pinned-size, 0px) + var(--list-group-line-size));
-}
-
-/* **A list drawn in part that tells its view which group is open** (`onGroupAtTop`) scrolls
-   itself, under the line its view pins over its top: a row the keyboard comes to stops below
-   that line, and above the bar. */
-[data-scope="list"][data-part="body"][data-tells] {
-  scroll-padding-block: var(--size-chrome) var(--list-bar-size, 0px);
 }
 
 /* **Only a group's own line sticks**, under the pinned block, while its group is in sight, on
@@ -219,13 +212,15 @@
    its rows. Only where the list is drawn whole (`data-sticky`): a list drawn in part tells its
    view which group is open at its top, and the view pins that line (`onGroupAtTop`). Its layer
    counts only inside its Panel, which is its own stacking context (`panel.css`), so it is never
-   drawn over a dialog. Its words never wrap (the title is one line), so it is as tall as the
-   scroller keeps clear for it. */
+   drawn over a dialog. It is exactly as tall as the scroller keeps clear for it, its words on
+   one line in the middle of it, whatever the density. */
 [data-scope="list"][data-part="scroller"] [data-scope="list"][data-part="header"][data-sticky] {
   position: sticky;
   inset-block-start: var(--list-pinned-size, 0px);
   z-index: 1;
-  min-block-size: var(--list-group-line-size);
+  block-size: var(--list-group-line-size);
+  min-block-size: 0;
+  padding-block: 0;
   background-color: var(--panel-fill);
 }
 

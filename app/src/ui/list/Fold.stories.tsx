@@ -507,17 +507,17 @@ const FOLDERS: readonly Folder[] = [
   ["purlis", "hookwire: a line is judged by its sender while the sender is there", "idle", 4.1],
   [
     "purlis",
-    "The pane foot's warning number holds a contrast floor, and the foot's leftovers",
+    "The pane foot's warning number holds a contrast minimum, and the foot's leftovers",
     "finished",
     0.2,
   ],
   [
     "purlis",
-    "Room for a tab's name: a 160 px floor, an × that takes no room, and the tasks count gone",
+    "Room for a tab's name: a 160 px least width, an × that takes no room, and the tasks count gone",
     "pull-request",
     0.1,
   ],
-  ["purlis", "Theme check: hard-floor findings name a pair's second layer", "pull-request", 0.3],
+  ["purlis", "Theme check: hard-limit findings name a pair's second layer", "pull-request", 0.3],
   [
     "purlis",
     "Review: a cause changed in the task it was drawn in is kept, and a spec ends only the chat it asked about",
@@ -559,7 +559,7 @@ const FOLDERS: readonly Folder[] = [
   ],
   [
     "purlis",
-    "Skip the floor compile's second covering pass when the harness adds no denials",
+    "Skip the base policy compile's second covering pass when the harness adds no denials",
     "finished",
     1.6,
   ],
@@ -1042,26 +1042,47 @@ function FoldersUnderAPinnedBlock({ count }: { count: number }) {
   );
 }
 
-/** **A list of `count` folders drawn in part**, in its own scroller, saying which group it
- *  told its caller is open at its top, in the order it told them. */
+/** **A list of `count` folders drawn in part**, in its view's scroller, under a stand-in pinned
+ *  block, saying which group it told its caller is open at its top, in the order it told them. */
 function FoldersDrawnInPart({ count }: { count: number }) {
   const [told, setTold] = useState<readonly string[]>([]);
   return (
     <Panel variant="side">
-      <div style={{ inlineSize: "22rem" }}>
+      <div
+        {...listScroller()}
+        data-testid="scroller"
+        style={
+          {
+            inlineSize: "22rem",
+            blockSize: "24rem",
+            "--list-pinned-size": PINNED_SIZE,
+          } as CSSProperties
+        }
+      >
+        <div
+          data-testid="pinned"
+          style={{
+            position: "sticky",
+            insetBlockStart: 0,
+            zIndex: 2,
+            blockSize: PINNED_SIZE,
+            backgroundColor: "var(--surface-base)",
+          }}
+        >
+          <p style={{ margin: 0 }}>300 folders</p>
+        </div>
         <List
           aria-label="Folders"
           size="sm"
           drawnInPart
-          className="max-h-96"
           onGroupAtTop={(group) => setTold((was) => [...was, group ?? "none"])}
         >
           <FolderGroups folders={foldersOf(count)} />
         </List>
-        <p role="status" style={{ margin: 0 }}>
-          {`Told: ${told.join(", ")}`}
-        </p>
       </div>
+      <p role="status" style={{ margin: 0 }}>
+        {`Told: ${told.join(", ")}`}
+      </p>
     </Panel>
   );
 }
@@ -1181,19 +1202,22 @@ export const only_a_group_s_own_line_sticks_at_twice_the_text: Story = {
 export const above_250_rows_the_list_tells_which_group_is_open: Story = {
   render: () => <FoldersDrawnInPart count={300} />,
   play: async ({ canvas }) => {
+    const scroller = canvas.getByTestId("scroller");
     const list = canvas.getByRole("grid", { name: "Folders" });
     const status = canvas.getByRole("status");
     await waitFor(() => expect(within(list).getAllByRole("row").length).toBeGreaterThan(0));
     await expect(within(list).getAllByRole("row").length).toBeLessThan(100);
-    // Down half a screen at a time, as a wheel would, until the top is in Finished.
-    for (let step = 0; step < 400 && !/Finished|finished/.test(status.textContent ?? ""); step++) {
-      list.scrollTop += list.clientHeight / 2;
+    // Drawn at its top, it tells of its first group.
+    await waitFor(() => expect(status).toHaveTextContent(/^Told: needs$/));
+    // Down a quarter of a screen at a time, as a wheel would, until the top is in Finished.
+    for (let step = 0; step < 400 && !/finished/.test(status.textContent ?? ""); step++) {
+      scroller.scrollTop += scroller.clientHeight / 4;
       await drawn();
       await drawn();
     }
-    await waitFor(() => expect(status).toHaveTextContent("Told: needs, working, finished"));
+    await waitFor(() => expect(status).toHaveTextContent(/^Told: needs, working, finished$/));
     // On inside Finished: told nothing more.
-    list.scrollTop += list.clientHeight / 4;
+    scroller.scrollTop += scroller.clientHeight / 4;
     await drawn();
     await drawn();
     await expect(status).toHaveTextContent(/^Told: needs, working, finished$/);
