@@ -408,6 +408,11 @@ pub struct Connection {
     dial: Mutex<Option<Dial>>,
     /// The link each project root is held on, by the root (#2178).
     projects: Mutex<HashMap<PathBuf, Arc<HostLink>>>,
+    /// The Start each program started over a link of this connection was started for, until a
+    /// view of it is first drawn (#7864): the connection's, not the link's, and one for every link
+    /// it opens, so a project held on a link made again, the one it started over gone or not,
+    /// draws its chats' first views as part of the Starts that made them (#7927).
+    starts: Starts,
     /// The links each project root was held on until their runner began to drain (#4248): each
     /// still carries what was started over it, until its runner is kept no more.
     left_on_draining: Mutex<HashMap<PathBuf, Vec<Arc<HostLink>>>>,
@@ -893,6 +898,7 @@ impl Connection {
                 dial(within, naming).map_err(|why| no_host(&why))?
             }
         });
+        link.keeps_starts_in(&self.starts);
         if let Some(why) = &link.unnamed {
             tracing::warn!(
                 "purlis: the session host did not take the window's name for the link of {}: \
@@ -1452,7 +1458,61 @@ struct Shared {
     /// **The Start each program was started for** (#7864), by its id, until a view of it is
     /// first drawn: a pane attaches after the start that made it has returned, so its
     /// `view_first_frame` is told its Start here, and only the first view drawn of it is.
-    starts: Mutex<HashMap<String, purlis_session_protocol::steps::StartId>>,
+    /// Its [`Connection`]'s once the connection has opened it (#7927), so a pane that attaches
+    /// over a link made again since its start still names it, and the link the chat started over
+    /// ending lets none of them go.
+    starts: Mutex<Starts>,
+}
+
+/// **The Start each program was started for, by its id, until a view of it is first drawn**
+/// ([`Shared::starts`], [`Connection::starts`]), held by every link that shares it.
+///
+/// Locks, in this order and never the other: a link's [`Shared::starts`], then the Starts it
+/// holds, then that link's `ends` or `unclaimed_ends`. A program's end is kept under the Starts'
+/// hold, so a start answered meanwhile sees it and keeps no Start for it.
+#[derive(Clone, Default)]
+struct Starts(Arc<Mutex<StartsKept>>);
+
+impl Starts {
+    fn is(&self, other: &Starts) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// What [`Starts`] holds.
+#[derive(Default)]
+struct StartsKept(HashMap<String, purlis_session_protocol::steps::StartId>);
+
+/// The most Starts kept for programs no view has drawn yet: a backstop. Each is let go of as its
+/// program is first drawn or its end is told; one whose end nobody tells, as a program that went
+/// with its host, stays, so past this many every Start kept is let go of at once, as unclaimed
+/// ends are ([`MOST_UNCLAIMED_ENDS`]), and a chat started before then and not drawn yet loses
+/// only the `start` of its `view_first_frame` line.
+const MOST_STARTS_KEPT: usize = 1024;
+
+impl StartsKept {
+    /// `program` was started for `start`, kept within [`MOST_STARTS_KEPT`].
+    fn keep(&mut self, program: String, start: purlis_session_protocol::steps::StartId) {
+        if self.0.len() >= MOST_STARTS_KEPT {
+            self.0.clear();
+        }
+        self.0.insert(program, start);
+    }
+
+    /// The Start `program` was started for, kept no more.
+    fn take(&mut self, program: &str) -> Option<purlis_session_protocol::steps::StartId> {
+        self.0.remove(program)
+    }
+}
+
+impl Shared {
+    /// `then`, with the Starts of the programs on this link ([`Shared::starts`]): under the hold
+    /// that a link moving them to its connection's takes too, so none is put where it is no more.
+    fn with_starts<T>(&self, then: impl FnOnce(&mut StartsKept) -> T) -> T {
+        let starts = lock(&self.starts);
+        let mut kept = lock(&starts.0);
+        then(&mut kept)
+    }
 }
 
 /// **The skill lines a link to a pool's runner read** (#4219): the newest
@@ -1873,6 +1933,19 @@ impl HostLink {
         })
     }
 
+    /// **This link keeps the Start of each program started over it in `starts`** (#7927), with
+    /// those it kept so far: what every link of one [`Connection`] shares, so a view first drawn
+    /// over another link of it than the one its program was started over names its Start.
+    fn keeps_starts_in(&self, starts: &Starts) {
+        let mut own = lock(&self.shared.starts);
+        if own.is(starts) {
+            return;
+        }
+        let kept = std::mem::take(&mut lock(&own.0).0);
+        lock(&starts.0).0.extend(kept);
+        *own = starts.clone();
+    }
+
     /// This link, moving no bundle past `most` bytes: what a test makes a large one with.
     #[cfg(test)]
     pub(crate) fn holding_bundles_to(mut self, most: u64) -> HostLink {
@@ -2219,10 +2292,11 @@ impl HostLink {
         }
         if let (Ok(Answer::ProgramStarted { program, .. }), Some(named)) = (&answer, named) {
             // One that ended before its answer came is drawn by nothing: kept, it would stay.
-            let mut starts = lock(&self.shared.starts);
-            if !lock(&self.shared.unclaimed_ends).contains_key(program) {
-                starts.insert(program.clone(), named);
-            }
+            self.shared.with_starts(|starts| {
+                if !lock(&self.shared.unclaimed_ends).contains_key(program) {
+                    starts.keep(program.clone(), named);
+                }
+            });
         }
         step.ended(answer)
     }
@@ -2230,7 +2304,7 @@ impl HostLink {
     /// The Start `program` was started for, taken (#7864): the first view drawn of it names it,
     /// and none after does.
     fn start_of(&self, program: &str) -> Option<purlis_session_protocol::steps::StartId> {
-        lock(&self.shared.starts).remove(program)
+        self.shared.with_starts(|starts| starts.take(program))
     }
 
     /// Send `command` and do not wait for its answer: what it refuses is logged.
@@ -2987,6 +3061,7 @@ fn everything_ended_with_the_host(shared: &Shared, link: u64) {
     for relayed in projects {
         relayed.unlinked(link);
     }
+    // Their Starts stay: a link made again to a host that still runs them draws them (#7927).
     let ends: Vec<TellEnd> = lock(&shared.ends).drain().map(|(_, tell)| tell).collect();
     for tell in ends {
         tell(Ending::WithTheHost);
@@ -3379,20 +3454,27 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                 pathless,
             }) => lines.hear(&shared, project, heard, line, pathless),
             Told::Pushed(Pushed::Ended { program, exit, .. }) => {
-                // Never viewed, its Start is drawn by nothing now.
-                lock(&shared.starts).remove(&program);
-                let tell = lock(&shared.ends).remove(&program);
-                match tell {
-                    Some(tell) => tell(Ending::Exited(exit)),
-                    // Nobody waits for it yet: a program a window that comes back is about to
-                    // reattach is told it once it does (#2006). Kept within bounds.
-                    None => {
-                        let mut unclaimed = lock(&shared.unclaimed_ends);
-                        if unclaimed.len() >= MOST_UNCLAIMED_ENDS {
-                            unclaimed.clear();
+                // Never viewed, its Start is drawn by nothing now. Under the Starts' hold
+                // ([`Starts`]), so a start answered as it ends keeps no Start for it.
+                let told = shared.with_starts(|starts| {
+                    starts.take(&program);
+                    let tell = lock(&shared.ends).remove(&program);
+                    match tell {
+                        Some(tell) => Some((tell, exit)),
+                        // Nobody waits for it yet: a program a window that comes back is about
+                        // to reattach is told it once it does (#2006). Kept within bounds.
+                        None => {
+                            let mut unclaimed = lock(&shared.unclaimed_ends);
+                            if unclaimed.len() >= MOST_UNCLAIMED_ENDS {
+                                unclaimed.clear();
+                            }
+                            unclaimed.insert(program, exit);
+                            None
                         }
-                        unclaimed.insert(program, exit);
                     }
+                });
+                if let Some((tell, exit)) = told {
+                    tell(Ending::Exited(exit));
                 }
             }
             Told::Pushed(Pushed::Saving {
@@ -4892,7 +4974,7 @@ impl HostedSessions {
         operator_shell: bool,
         announce: &dyn Fn(u32),
         asked_to_run: &crate::host::AskedToRun,
-    ) -> Result<Begun, String> {
+    ) -> Result<Begun, NotBegun> {
         // Before the program exists, so its very first hook lands somewhere.
         announce(id);
         let kind = start.kind;
@@ -4908,7 +4990,7 @@ impl HostedSessions {
             why
         };
         if was_cancelled() {
-            return Err(START_CANCELLED.to_owned());
+            return Err(START_CANCELLED.to_owned().into());
         }
         // What a chat that comes up after the person cancelled comes to: closed, and on a pool's
         // runner counted as it ran. One whose start is lost counts as one that may have run.
@@ -4961,11 +5043,11 @@ impl HostedSessions {
                 {
                     tracing::warn!("purlis: {kept}");
                 }
-                return Err(format!(
+                return Err(NotBegun::from(format!(
                     "the session host started this chat as number {}, not {id}, so it was \
                      closed; start it again",
                     number.map_or_else(|| "none".to_owned(), |number| number.to_string())
-                ));
+                )));
             }
             Ok(Answer::ProgramStarted {
                 program,
@@ -4986,9 +5068,17 @@ impl HostedSessions {
                 skills_not_there.and_then(|not| not.bounded()),
             ),
             Ok(other) => {
-                return Err(unclear(format!(
+                return Err(NotBegun::from(unclear(format!(
                     "the session host answered a start with {other:?}"
-                )));
+                ))));
+            }
+            // A runner that no longer holds the profile as it was kept started nothing (#7863).
+            Err(refused) if refused.code == session::PROFILE_CHANGED => {
+                asked_to_run.unmark();
+                return Err(NotBegun {
+                    why: refused.why,
+                    profile_changed: true,
+                });
             }
             // Only a refusal whose code says nothing started is taken at its word (#3702).
             Err(refused)
@@ -5000,9 +5090,9 @@ impl HostedSessions {
                 if refused.code != CANCELLED {
                     asked_to_run.unmark();
                 }
-                return Err(refused.why);
+                return Err(refused.why.into());
             }
-            Err(refused) => return Err(unclear(refused.why)),
+            Err(refused) => return Err(unclear(refused.why).into()),
         };
         let (program, pid, confined, ran, prompt_key, armed_skills, skills_not_there) = started;
         // A chat that runs on a pool's runner with nothing holding its files leaves that runner
@@ -5014,10 +5104,10 @@ impl HostedSessions {
             && let Err(why) = self.connection.ran_unsandboxed()
         {
             link.send(Command::Close { program });
-            return Err(format!(
+            return Err(NotBegun::from(format!(
                 "this chat runs without the sandbox on pool {pool}'s runner, and {why}, so it \
                  was closed"
-            ));
+            )));
         }
         self.runs(link, id, &program, pid);
         lock(&self.lost).remove(&id);
@@ -5086,7 +5176,65 @@ const NOTHING_STARTED: &[&str] = &[
     session::NOT_STARTED,
     session::STOPPED,
     session::KEY_CHANGED,
+    session::PROFILE_CHANGED,
 ];
+
+/// **Why a start did not begin** ([`HostedSessions::started`]), in words, and whether its runner
+/// refused it as no longer holding its profile as it was kept (1.99, #7863), which a keep made
+/// again answers.
+#[derive(Debug)]
+struct NotBegun {
+    why: String,
+    profile_changed: bool,
+}
+
+impl From<String> for NotBegun {
+    fn from(why: String) -> Self {
+        NotBegun {
+            why,
+            profile_changed: false,
+        }
+    }
+}
+
+impl From<NotBegun> for String {
+    fn from(not: NotBegun) -> Self {
+        not.why
+    }
+}
+
+/// **A start that names what its runner must still hold of its profile, begun** (#7863, ADR 0078
+/// as amended 2026-11-27): where the runner refuses it as not holding that, the profile is kept
+/// again, its settings put back, and the chat started once more, naming nothing then. A keep that
+/// fails is why the chat did not start. No start ever goes on over settings the runner was not
+/// shown to hold, or was not just made to.
+fn begun_as_kept<T>(
+    start: StartProgram,
+    held: Option<&crate::host::ProfileHeld>,
+    mut begin: impl FnMut(StartProgram, bool) -> Result<T, NotBegun>,
+) -> Result<T, NotBegun> {
+    let start = StartProgram {
+        profile_held: held.map(|held| held.digest.clone()),
+        ..start
+    };
+    match begin(start.clone(), true) {
+        Err(not) if not.profile_changed => {
+            let Some(held) = held else {
+                return Err(not);
+            };
+            tracing::info!("purlis: a runner no longer held a profile as kept: kept again");
+            held.keep_again()?;
+            begin(
+                StartProgram {
+                    profile_held: None,
+                    ..start
+                },
+                false,
+            )
+        }
+        begun => begun,
+    }
+}
 
 /// What [`HostedSessions::started`] heard of a start: its number, the confinement the host named
 /// to this link where it named one, and how the host applied the sandbox to its run (1.29).
@@ -5234,6 +5382,7 @@ impl SessionHost for HostedSessions {
             lock(&self.keys_started).insert(begun.id, begun.prompt_key);
             begun.id
         })
+        .map_err(String::from)
     }
 
     fn open_named(
@@ -5306,9 +5455,12 @@ impl SessionHost for HostedSessions {
             armed_skills,
             skills_not_there,
             runner,
-        } = self
-            .started(&link, id, start, false, announce, &named.asked_to_run)
-            .inspect_err(|_| unheard(&confinement))?;
+        } = begun_as_kept(start, named.profile_held.as_ref(), |start, first| {
+            // Announced once, before the first: a start made again is the same chat.
+            let announce: &dyn Fn(u32) = if first { announce } else { &|_| {} };
+            self.started(&link, id, start, false, announce, &named.asked_to_run)
+        })
+        .inspect_err(|_| unheard(&confinement))?;
         // Held from here, where the host named it to this window: dropping it, on any path, lets
         // the host end it. A host that named none tells this window nothing of it.
         let named_here =

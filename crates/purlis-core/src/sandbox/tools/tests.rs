@@ -2187,3 +2187,19 @@ fn mate_terminal_which_the_mate_row_also_reaches_is_kept_as_a_row_of_its_own() {
 fn lite_xl_which_the_lite_row_also_reaches_is_kept_as_a_row_of_its_own() {
     assert!(super::NOT_FOR_A_RUN_GRANT.contains(&"lite-xl"));
 }
+
+/// `idle3`, a row of #8055's, is reached as well by #8055's `idle` row, by its unversioned form.
+/// Its `run_grants` test passes through either row, so a give-back of the forms (#7825) must not
+/// take it with them: it keeps a row of its own.
+#[test]
+fn idle3_which_the_idle_row_also_reaches_is_kept_as_a_row_of_its_own() {
+    assert!(super::NOT_FOR_A_RUN_GRANT.contains(&"idle3"));
+}
+
+/// `gnu-apl`, a row of #8055's, is reached as well by #8055's `apl` row, GNU APL's own program,
+/// by its last part. Its `run_grants` test passes through either row, so a give-back of the forms
+/// (#7825) must not take it with them: it keeps a row of its own.
+#[test]
+fn gnu_apl_which_the_apl_row_also_reaches_is_kept_as_a_row_of_its_own() {
+    assert!(super::NOT_FOR_A_RUN_GRANT.contains(&"gnu-apl"));
+}

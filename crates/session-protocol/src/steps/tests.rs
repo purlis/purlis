@@ -617,3 +617,66 @@ fn a_context_for_later_work_names_no_start() {
     });
     assert!(!line_of(&out, "link_dial").contains("start"), "{out}");
 }
+
+#[test]
+fn a_context_carried_past_its_start_names_it_no_more() {
+    // #7927: a Start that was dropped, the person's Cancel among the ways, is over, and work it
+    // handed on that runs after it is for no Start.
+    let id = StartId::parse("01JD3Q4M0R8W2ZK7A6F1B9CXYE").unwrap();
+    let out = said_while(|| {
+        let held = starting(id.clone());
+        let handed = current();
+        handed.run(|| begin(Name::LinkDial).done());
+        drop(held);
+        handed.run(|| begin(Name::LinkHandshake).done());
+    });
+    assert!(
+        line_of(&out, "link_dial").contains(&format!("start: {id}")),
+        "{out}"
+    );
+    assert!(!line_of(&out, "link_handshake").contains("start"), "{out}");
+}
+
+#[test]
+fn a_start_told_to_a_step_is_named_however_long_the_step_runs() {
+    // #7864: a pane's `view_first_frame` is told its Start after that Start has returned.
+    let id = StartId::parse("01JD3Q4M0R8W2ZK7A6F1B9CXYE").unwrap();
+    let out = said_while(|| {
+        let step = begin(Name::ViewFirstFrame).of_start(Some(&id));
+        step.inside(|| begin(Name::LinkDial).done());
+        step.done();
+    });
+    assert!(
+        line_of(&out, "view_first_frame").contains(&format!("start: {id}")),
+        "{out}"
+    );
+    assert!(
+        line_of(&out, "link_dial").contains(&format!("start: {id}")),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_step_begun_for_a_start_names_it_inside_itself_after_the_start_ends() {
+    // #7927: a kept link's first dial begun before a Cancel and ended after it is one try, and
+    // its handshake names the Start as the dial does.
+    let id = StartId::parse("01JD3Q4M0R8W2ZK7A6F1B9CXYE").unwrap();
+    let out = said_while(|| {
+        let held = starting(id.clone());
+        let dial = begin(Name::LinkDial);
+        drop(held);
+        dial.inside(|| begin(Name::LinkHandshake).done());
+        let after = dial.context();
+        dial.done();
+        after.run(|| begin(Name::LinkCheck).done());
+    });
+    assert!(
+        line_of(&out, "link_handshake").contains(&format!("start: {id}")),
+        "{out}"
+    );
+    assert!(
+        line_of(&out, "link_dial").contains(&format!("start: {id}")),
+        "{out}"
+    );
+    assert!(!line_of(&out, "link_check").contains("start"), "{out}");
+}

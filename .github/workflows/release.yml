@@ -750,30 +750,16 @@ jobs:
           sudo mkswap /swapfile-build
           sudo swapon /swapfile-build
 
-      # **Cargo's, rustup's, npm's and the temporary folder of a persistent runner are this job's own.**
-      # `~/.cargo`, `~/.rustup` and `~/.npm` of a self-hosted Mac hold whatever the last job fetched (registry
-      # sources, packages, installed tools, a toolchain), and `$TMPDIR` whatever it left, so a build that read
-      # them would be reading a cache. They go under `$RUNNER_TEMP`, which the runner empties
-      # before each job, and the last step of this job removes them. The runner's own `rustup` and
-      # Xcode command line tools are used if present (`tools/linux-packages.sh` and the swap file
-      # above are Linux's, and the Linux leg is never self-hosted); the toolchain is installed per user
-      # into this job's `RUSTUP_HOME`. Nothing here writes outside the runner's user or its work folder.
+      # **Cargo's, rustup's, npm's and the temporary folder of a persistent runner are this job's own**
+      # (`.github/actions/job-home`), so a build never reads what the last job fetched or left. The
+      # runner's own `rustup` and Xcode command line tools are used if present (`tools/linux-packages.sh`
+      # and the swap file above are Linux's, and the Linux leg is never self-hosted); the toolchain is
+      # installed per user into this job's `RUSTUP_HOME`. Nothing here writes outside the runner's user
+      # or its work folder.
       - name: A self-hosted runner's Cargo, rustup and temporary folder are this job's own
+        id: job-home
         if: runner.environment == 'self-hosted'
-        shell: bash
-        run: |
-          set -euo pipefail
-          home="$RUNNER_TEMP/job-home"
-          mkdir -p "$home/crate_home/bin" "$home/rustup_home" "$home/tmp" "$home/npm" "$home/cache"
-          {
-            echo "CARGO_HOME=$home/crate_home"
-            echo "RUSTUP_HOME=$home/rustup_home"
-            echo "TMPDIR=$home/tmp"
-            echo "npm_config_cache=$home/npm"
-            echo "XDG_CACHE_HOME=$home/cache"
-          } >> "$GITHUB_ENV"
-          echo "$home/crate_home/bin" >> "$GITHUB_PATH"
-          echo "job home: $home"
+        uses: ./.github/actions/job-home
 
       - uses: ./.github/actions/rust-toolchain
       # **No cache, restored or saved.** This job holds the signing keys, so it builds from its
@@ -1590,6 +1576,8 @@ jobs:
       - name: A self-hosted runner keeps no keychain, certificate or job folder
         if: steps.ci.outputs.green == 'true' && always() && runner.environment == 'self-hosted' && runner.os == 'macOS'
         shell: bash
+        env:
+          JOB_HOME: ${{ steps.job-home.outputs.path }}
         run: |
           set -uo pipefail
           login="$HOME/Library/Keychains/login.keychain-db"
@@ -1601,7 +1589,7 @@ jobs:
           done
           if [ -e "$login" ]; then security list-keychains -d user -s "$login" || true; fi
           find "$RUNNER_TEMP" -name '*.keychain*' -exec rm -rf {} + 2>/dev/null || true
-          rm -rf "$RUNNER_TEMP/job-home"
+          [ -z "$JOB_HOME" ] || rm -rf "$JOB_HOME"
           security list-keychains -d user
 
   # **The updater archive's signer, compiled where no key is** (ADR 0042, amended 2026-11-25).
