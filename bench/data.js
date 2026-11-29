@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795958693510,
+  "lastUpdate": 1795959548675,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -60648,6 +60648,48 @@ window.BENCHMARK_DATA = {
             "value": 101.900674,
             "unit": "ms",
             "extra": "median of 5 runs: 101.556, 101.826, 101.901, 102.182, 102.294 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "2a738b96a0b7a1dbdfab982949e704199c6ccf5d",
+          "message": "A reconnect keeps what the runner holds: session protocol 1.100 heads_held (#7866) (#8096)\n\n* A reconnect keeps what the runner holds (#7866)\n\nOn a hold again, the window no longer sends each repository whole: for any\nrepository whose holding it does not know, it asks the runner which branches\nand snapshots it holds there (session protocol 1.100, heads_held) and leaves\nthose commits out of the send. A wrong claim fails safe: a bundle names its\nprerequisites by hash, and a send that left anything out and failed is made\nagain whole, in the send before a start, the send ahead of a move and the move.\nA snapshot of uncommitted work is dated as its parent, so the same work is the\nsame commit and is not sent again. ADR 0078 amended 2026-11-29.\n\nPart of #7866\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8J0YTNHJN4PPNW4NR0Y4S92\nPurlis-Persona: steward\n\n* A reconnect keeps what the runner holds: review fixes (#7866)\n\n- The work move's whole retry is tested: a runner that claims a commit it\n  does not hold is moved the work again whole (seen red with the retry\n  taken out).\n- The window that holds the project anew is shown to send its start's code\n  and to ask the runner what it holds, not only to send nothing.\n- The send ahead's wrong-claim test counts its two bundles.\n- send() makes its whole retry through whole_if_refused.\n- A send is made again whole only where the host or runner refused it\n  (NotSent), never for a failure here or a send out of its time; where the\n  whole send is refused too, both refusals are said.\n- The ADR amendment names the snapshot commit's 60 s deadline.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8J0YTNHJN4PPNW4NR0Y4S92\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T11:58:04Z",
+          "tree_id": "b68139f0b22da0c9ddc5369bc0b3d3ed3ad03f19",
+          "url": "https://github.com/purlis/purlis/commit/2a738b96a0b7a1dbdfab982949e704199c6ccf5d"
+        },
+        "date": 1795959539507,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5587095,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.553, 0.554, 0.559, 0.559, 0.592 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2678965,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.185, 16.194, 16.268, 16.295, 16.297 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.139936,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.903, 100.132, 101.140, 101.704, 103.183 ms"
           }
         ]
       }
