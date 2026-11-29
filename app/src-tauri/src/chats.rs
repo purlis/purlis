@@ -3348,6 +3348,12 @@ impl Chats {
         self.project_settings.telling(told);
     }
 
+    /// Chat `session`'s project settings are watched no more: it was hibernated (#8235), and no
+    /// program of it runs on them.
+    pub fn forget_project_settings_of(&self, session: u32) {
+        self.project_settings.forget(session);
+    }
+
     /// Chat `session` owed a restart because its project settings no longer pass: what a test
     /// that drives the restart itself owes it.
     #[cfg(test)]
@@ -3378,10 +3384,7 @@ impl Chats {
                 return Err(why);
             }
         };
-        let size = lock(&self.sizes).get(&session).copied().unwrap_or(Size {
-            columns: 80,
-            rows: 24,
-        });
+        let size = self.last_size(session);
         lock(&self.replacing).insert(session);
         // Said while its program still runs, so its end is written `superseded` (ADR 0076
         // §2) wherever the event log is written, before its close is heard there.
@@ -3399,6 +3402,15 @@ impl Chats {
                 Err(why)
             }
         }
+    }
+
+    /// The size chat `session`'s terminal was last given, or 80 by 24 where it was given none:
+    /// what a start the window did not ask for is drawn at.
+    pub fn last_size(&self, session: u32) -> Size {
+        lock(&self.sizes).get(&session).copied().unwrap_or(Size {
+            columns: 80,
+            rows: 24,
+        })
     }
 
     /// **Run `session` has ended `completed | superseded`** (ADR 0076 §2), told to whoever
@@ -4226,7 +4238,12 @@ impl Chats {
             }
             // **The hibernated run ends `completed | superseded` as the wake begins** (ADR 0076
             // as amended 2026-11-25): said before the `wake` run starts, so the log reads in the
-            // order it happened. Its program is gone, so no end of it is heard to say so.
+            // order it happened. Its program is gone, so no end of it is heard to say so. A start
+            // that fails after this leaves that end in the log while the chat stays hibernated:
+            // the start writes its own beginning, so this cannot wait for it without the log
+            // reading out of order (SC-4j review, left open). The kill switch, which refuses most
+            // such starts, is the session host's and is read only as the start asks it; a wake
+            // is retried once per change, so a thrown switch writes this end at most that often.
             self.superseded(session);
             // **Told what the hibernation ended** (SC-4d, #7633; ADR 0068 amended 2026-11-08):
             // the own work the person was asked about, each piece by name. None for a chat

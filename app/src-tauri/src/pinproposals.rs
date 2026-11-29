@@ -292,7 +292,7 @@ pub async fn proposed_pin(
     id: u32,
 ) -> Result<ProposedPin, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading a proposed pin", move || {
+    crate::answer("proposed_pin", "reading a proposed pin", move || {
         offered_in(held.root(), held.proposals(), id, &|chat| {
             name_of(&held, chat)
         })
@@ -374,7 +374,7 @@ pub async fn pin_proposed(
     icon: String,
 ) -> Result<ArtifactPinShown, String> {
     let held = planes.held(&plane)?;
-    let (shown, workspace) = crate::off_the_window("pinning a proposed pin", move || {
+    let (shown, workspace) = crate::answer("pin_proposed", "pinning a proposed pin", move || {
         let root = held.root();
         let session = held.proposals().get(id).map(|one| one.session);
         let persona = session

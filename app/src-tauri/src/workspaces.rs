@@ -64,7 +64,7 @@ use tauri::ipc::Channel;
 use crate::planes::{PlaneId, Planes};
 
 // What each command was doing, for the sentence a blocking thread that did not finish is
-// answered with (`crate::off_the_window`).
+// answered with (`crate::answer`).
 const CREATING: &str = "creating the workspace";
 const READING_RISK: &str = "reading what the workspace holds";
 const REMOVING: &str = "removing the workspace";

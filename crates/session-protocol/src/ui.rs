@@ -246,6 +246,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     // The device's RAM class stood in for the machine's in a scenario test (SC-4f, #7635): the
     // `e2e` build only, and no chat's to set.
     "ram_class_stand_in",
+    // The core's answer summary taken over a bench's phases (FS-G3, #7896): the `e2e` build
+    // only, and its take starts the count again, which no chat's ask may do.
+    "answer_summary_take",
     // Whether the open project's forge would let everyone else sign in (one login, slice D):
     // read over the person's own forge sign-in, which no chat has (ADR D5, D10.1), and shown
     // in their Settings. A link is refused it, so a chat never reads the person's forge
@@ -1151,6 +1154,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     // its runner receive vault values, so only their own press in their window sets it, on its
     // row or as Connect's last answer.
     "set_remote_pool_owned",
+    // Whether a pool over SSH connects as a project that uses it opens (#7866): the person's
+    // setting for their machine, so only their own press in their window turns it.
+    "set_pool_warms_on_open",
     "pool_setup_choose_owned",
     // The Notice that a cluster pool began minting without asking (#4442): the person's to read
     // and to put away, so no chat can hide it from them.
@@ -1352,6 +1358,10 @@ pub const WINDOW_ONLY: &[&str] = &[
     // Settings' row alone. A chat never reads how many are kept nor deletes them.
     "task_screens",
     "set_task_screens",
+    // When this machine's chats of a project hibernate by themselves (SC-4h, #7637): Settings'
+    // row alone. A chat never turns off, or shortens, when the app may end another chat.
+    "hibernate_after",
+    "set_hibernate_after",
 ];
 
 /// **The commands of who may dispatch to whom**, by name (spec #1483): every one is on

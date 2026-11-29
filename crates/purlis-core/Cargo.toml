@@ -285,7 +285,13 @@ httparse = { version = "1", optional = true }
 fenced = []
 # What a test playing a chat's hook inside the host's own process needs and nothing else may
 # call (`hookwire::permission::ask_permission_of_an_admitted_host`, HP-6). Only tests turn it on.
-test-support = []
+# It implies `e2e-clock`, so every test that reaches in has the test clock too.
+test-support = ["e2e-clock"]
+# The test clock (`forge::budget::VirtualClock`), the time seam's fakes and, later, the disk's
+# `Volume` and `Measure` fakes, and nothing else `test-support` gates (R-605, D25.6): the built
+# app's `e2e` build turns this on, and the policy stand-in, the token hook and the widened
+# artifact gate must stay out of every such build. Never in a release build.
+e2e-clock = []
 # One login (ADR 0128), on by default (slice K): a chat's `gh`, git and `glab` reach a forge only
 # through the person's own sign-in, brokered by the app's proxy.
 # - the forge proxy's listener (slice A2; D3a to D3c): the per-chat unix socket and `CONNECT`

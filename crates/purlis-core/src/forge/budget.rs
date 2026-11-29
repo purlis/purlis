@@ -62,22 +62,263 @@ pub const FLOOR_PERCENT: u64 = 20;
 /// The length of one budget window: an hour, in seconds.
 pub const WINDOW: u64 = 3_600;
 
-/// What time it is, in seconds since the epoch. A test gives a virtual clock.
+/// What time it is, in seconds since the epoch. A test gives a virtual clock ([`VirtualClock`]).
 pub trait Clock: Send + Sync {
     fn now(&self) -> u64;
 }
 
-/// The system's clock.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct SystemClock;
+/// **The time seam**, in milliseconds (R-605): the wall clock, a monotonic clock, and a wait on
+/// the monotonic one. A thread that waits for its next due waits through [`Time::wait_until`],
+/// so a test on a [`VirtualClock`] wakes it by moving the clock, never by sleeping. Shared as
+/// `Arc<dyn Time>`.
+pub trait Time: Send + Sync {
+    /// Milliseconds since the epoch.
+    fn wall(&self) -> u64;
+    /// Milliseconds on a clock that never goes back, from a start of the clock's own.
+    fn monotonic(&self) -> u64;
+    /// Blocks until [`Time::monotonic`] has reached `at`. Nothing else ends the wait: a thread
+    /// that must stop sooner waits on its own condition with a timeout until `at`.
+    fn wait_until(&self, at: u64);
+}
+
+/// The system's clock. Its readings and its waits are the only real time the effort reads:
+/// `SystemTime::now` for the wall, `Instant::now` for the monotonic clock, and a condition
+/// variable's `wait_timeout` to wait.
+#[derive(Debug)]
+pub struct SystemClock {
+    /// When it was built: the monotonic clock's zero.
+    started: std::time::Instant,
+    /// What [`Time::wait_until`] waits on, for the time left.
+    waiting: (Mutex<()>, std::sync::Condvar),
+}
+
+impl SystemClock {
+    pub fn new() -> SystemClock {
+        SystemClock {
+            started: std::time::Instant::now(),
+            waiting: (Mutex::new(()), std::sync::Condvar::new()),
+        }
+    }
+}
+
+impl Default for SystemClock {
+    fn default() -> SystemClock {
+        SystemClock::new()
+    }
+}
 
 impl Clock for SystemClock {
     fn now(&self) -> u64 {
+        self.wall() / 1_000
+    }
+}
+
+impl Time for SystemClock {
+    fn wall(&self) -> u64 {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
+            .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
             .unwrap_or_default()
     }
+
+    fn monotonic(&self) -> u64 {
+        u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    fn wait_until(&self, at: u64) {
+        let (lock, woken) = &self.waiting;
+        let mut guard = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        loop {
+            let left = at.saturating_sub(self.monotonic());
+            if left == 0 {
+                return;
+            }
+            guard = woken
+                .wait_timeout(guard, std::time::Duration::from_millis(left))
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+        }
+    }
+}
+
+/// **The test clock** (R-605): `purlis_core::forge::budget::VirtualClock`, the one every timed
+/// test of core and the app crate runs on. Its two readings move only when the test moves them
+/// ([`VirtualClock::advance`] both, [`VirtualClock::set_wall`] and
+/// [`VirtualClock::set_monotonic`] one each, so a test can make them disagree), and a thread
+/// waiting through [`Time::wait_until`] wakes when they pass its time, never before.
+/// [`VirtualClock::until_waiting`] holds the test until a thread has reached its wait, so no
+/// test sleeps to let it get there. As a [`Clock`] it reads the wall in seconds.
+///
+/// Behind `e2e-clock`, which `test-support` implies: no release build has it.
+#[cfg(any(test, feature = "e2e-clock"))]
+#[derive(Debug, Default)]
+pub struct VirtualClock {
+    readings: Mutex<Readings>,
+    /// Notified when a reading moves, and when a wait begins.
+    moved: std::sync::Condvar,
+}
+
+#[cfg(any(test, feature = "e2e-clock"))]
+#[derive(Debug, Default)]
+struct Readings {
+    wall: u64,
+    monotonic: u64,
+    waits_begun: usize,
+}
+
+#[cfg(any(test, feature = "e2e-clock"))]
+impl VirtualClock {
+    /// A clock reading `wall` milliseconds since the epoch and `monotonic` on its monotonic
+    /// clock.
+    pub fn new(wall: u64, monotonic: u64) -> VirtualClock {
+        VirtualClock {
+            readings: Mutex::new(Readings {
+                wall,
+                monotonic,
+                waits_begun: 0,
+            }),
+            moved: std::sync::Condvar::new(),
+        }
+    }
+
+    fn readings(&self) -> std::sync::MutexGuard<'_, Readings> {
+        self.readings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn moving(&self, change: impl FnOnce(&mut Readings)) {
+        change(&mut self.readings());
+        self.moved.notify_all();
+    }
+
+    /// Moves both readings `ms` forward.
+    pub fn advance(&self, ms: u64) {
+        self.moving(|r| {
+            r.wall = r.wall.saturating_add(ms);
+            r.monotonic = r.monotonic.saturating_add(ms);
+        });
+    }
+
+    /// Sets the wall clock alone.
+    pub fn set_wall(&self, ms: u64) {
+        self.moving(|r| r.wall = ms);
+    }
+
+    /// Sets the monotonic clock alone. It may set it back, which a real monotonic clock never
+    /// does: only a test of what code makes of that should.
+    pub fn set_monotonic(&self, ms: u64) {
+        self.moving(|r| r.monotonic = ms);
+    }
+
+    /// How many waits ([`Time::wait_until`]) have begun on this clock: a call whose time had
+    /// already come returns at once and begins none.
+    pub fn waits_begun(&self) -> usize {
+        self.readings().waits_begun
+    }
+
+    /// Blocks until `n` waits have begun on this clock.
+    pub fn until_waiting(&self, n: usize) {
+        let mut readings = self.readings();
+        while readings.waits_begun < n {
+            readings = self
+                .moved
+                .wait(readings)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+    }
+}
+
+#[cfg(any(test, feature = "e2e-clock"))]
+impl Time for VirtualClock {
+    fn wall(&self) -> u64 {
+        self.readings().wall
+    }
+
+    fn monotonic(&self) -> u64 {
+        self.readings().monotonic
+    }
+
+    fn wait_until(&self, at: u64) {
+        let mut readings = self.readings();
+        if readings.monotonic >= at {
+            return;
+        }
+        readings.waits_begun += 1;
+        self.moved.notify_all();
+        while readings.monotonic < at {
+            readings = self
+                .moved
+                .wait(readings)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+    }
+}
+
+#[cfg(any(test, feature = "e2e-clock"))]
+impl Clock for VirtualClock {
+    fn now(&self) -> u64 {
+        self.wall() / 1_000
+    }
+}
+
+/// **The build probe of `e2e-clock`** (R-605, D25.6), compiled in every build that has the
+/// feature: the built app's `e2e` build turns it on, so it must carry the clock and none of what
+/// else `test-support` gates. Built with `e2e-clock` alone (CI's `lint` job does, and
+/// `tests/it/the_e2e_clock_feature_carries_only_the_clock.rs` checks that it still does), the
+/// clock is named, and each of the policy stand-in, the token hook and the widened artifact gate
+/// fails the build if it is there: a name two glob imports both give is ambiguous where it is
+/// used, so the stand-in's `absent` twin compiles only while the real one is missing. Built with
+/// `test-support`, all four are named.
+#[cfg(feature = "e2e-clock")]
+mod e2e_clock_probe {
+    const _CLOCK: fn(u64, u64) -> super::VirtualClock = super::VirtualClock::new;
+
+    /// The twins: used only where the real item is missing, which is the point.
+    #[cfg(not(feature = "test-support"))]
+    #[allow(dead_code)]
+    mod absent {
+        pub fn answered_on_this_thread() {}
+        pub fn keep_for_a_test() {}
+    }
+
+    #[cfg(not(feature = "test-support"))]
+    mod no_policy_stand_in {
+        #[allow(unused_imports)]
+        use super::absent::*;
+        #[allow(unused_imports)]
+        use crate::enforcement::*;
+        const _ABSENT: fn() = answered_on_this_thread;
+    }
+
+    #[cfg(not(feature = "test-support"))]
+    mod no_token_hook {
+        #[allow(unused_imports)]
+        use super::absent::*;
+        #[allow(unused_imports)]
+        use crate::forge::apptoken::*;
+        const _ABSENT: fn() = keep_for_a_test;
+    }
+
+    // A unit-test build widens the gate too (`WIDENED` holds `cfg(test)`), so the check is the
+    // library's alone: `cargo test -p purlis-core --features e2e-clock` still builds.
+    #[cfg(all(not(test), not(feature = "test-support")))]
+    const _: () = assert!(
+        !crate::artifact::approval::WIDENED,
+        "e2e-clock widens the artifact gate"
+    );
+
+    #[cfg(all(feature = "test-support", not(test)))]
+    const _STAND_IN: fn(Option<crate::enforcement::Resolved>) =
+        crate::enforcement::answered_on_this_thread;
+
+    #[cfg(all(feature = "test-support", not(test)))]
+    const _TOKEN_HOOK: fn(&std::path::Path, u32, &str) = crate::forge::apptoken::keep_for_a_test;
+
+    #[cfg(all(feature = "test-support", unix))]
+    const _: () = assert!(crate::artifact::approval::WIDENED);
 }
 
 /// How a forge counts a request against an account's limit.
@@ -468,17 +709,69 @@ mod tests {
     }
 
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
-    struct At(AtomicU64);
-    impl Clock for At {
-        fn now(&self) -> u64 {
-            self.0.load(Ordering::SeqCst)
-        }
+    /// The shared test clock at second `now`.
+    fn at(now: u64) -> Arc<VirtualClock> {
+        Arc::new(VirtualClock::new(now * 1_000, 0))
     }
 
-    fn at(now: u64) -> Arc<At> {
-        Arc::new(At(AtomicU64::new(now)))
+    #[test]
+    fn the_shared_clock_moves_only_when_told() {
+        let clock = VirtualClock::new(1_000_000, 0);
+        let first = (clock.wall(), clock.monotonic());
+        // Work between two readings moves neither.
+        let _ = (0..10_000).map(|n: u64| n.wrapping_mul(n)).sum::<u64>();
+        std::thread::yield_now();
+        assert_eq!((clock.wall(), clock.monotonic()), first);
+        assert_eq!(first, (1_000_000, 0));
+        clock.advance(250);
+        assert_eq!((clock.wall(), clock.monotonic()), (1_000_250, 250));
+        clock.set_wall(5_000_000);
+        assert_eq!((clock.wall(), clock.monotonic()), (5_000_000, 250));
+        clock.set_monotonic(9_000);
+        assert_eq!((clock.wall(), clock.monotonic()), (5_000_000, 9_000));
+        assert_eq!(Clock::now(&clock), 5_000);
+        // A wait whose time has come returns at once, and begins none.
+        clock.wait_until(9_000);
+        assert_eq!(clock.waits_begun(), 0);
+    }
+
+    #[test]
+    fn a_waiting_thread_wakes_once_when_the_clock_passes_its_time() {
+        let clock = Arc::new(VirtualClock::new(1_000_000, 0));
+        let (woke, heard) = std::sync::mpsc::channel();
+        let waiter = {
+            let clock = Arc::clone(&clock);
+            std::thread::spawn(move || {
+                clock.wait_until(60_000);
+                woke.send(clock.monotonic()).expect("the test listens");
+            })
+        };
+        clock.until_waiting(1);
+        for _ in 0..239 {
+            clock.advance(250);
+        }
+        assert_eq!(clock.monotonic(), 59_750);
+        assert_eq!(heard.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
+        assert_eq!(clock.waits_begun(), 1);
+        clock.advance(250);
+        assert_eq!(heard.recv(), Ok(60_000));
+        waiter.join().expect("the waiter");
+        for _ in 0..10 {
+            clock.advance(250);
+        }
+        assert!(heard.try_recv().is_err(), "it woke once");
+        assert_eq!(clock.waits_begun(), 1);
+    }
+
+    #[test]
+    fn the_system_clock_waits_until_its_monotonic_time_has_come() {
+        let clock = SystemClock::new();
+        let at = clock.monotonic() + 20;
+        clock.wait_until(at);
+        assert!(clock.monotonic() >= at);
+        // Milliseconds since the epoch: past 2001 read in milliseconds, which seconds never are.
+        assert!(clock.wall() > 1_000_000_000_000, "{}", clock.wall());
     }
 
     fn account(kind: Kind) -> Account {
@@ -566,11 +859,17 @@ mod tests {
             ..Usage::default()
         };
         assert_eq!(full.turns_at(), u64::MAX);
+        // Kept near the last second the shared clock reads in milliseconds.
+        let last = u64::MAX / 1_000;
+        let full = Usage {
+            since: last - 10,
+            ..full
+        };
         let config = tempfile::tempdir().unwrap();
         let file = root(config.path()).join(format!("{}.json", account(Kind::GitLab).key()));
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, serde_json::to_string(&full).unwrap()).unwrap();
-        let kept = Meter::kept_in(config.path(), &account(Kind::GitLab), at(u64::MAX - 5));
+        let kept = Meter::kept_in(config.path(), &account(Kind::GitLab), at(last - 5));
         assert!(kept.admit(Priority::Background).is_err());
         kept.record(Some(&reply(304, &[])));
         let usage = kept.usage();
@@ -610,7 +909,7 @@ mod tests {
         assert!(meter.admit(Priority::Foreground).is_ok());
         assert_eq!(meter.usage().held_back, 1);
         // The hour turns.
-        clock.0.store(4_600, Ordering::SeqCst);
+        clock.set_wall(4_600_000);
         assert!(meter.admit(Priority::Background).is_ok());
         assert_eq!(meter.usage().counted, 0);
     }
@@ -658,7 +957,7 @@ mod tests {
         let first = Meter::kept_in(config.path(), &account(Kind::GitHub), clock.clone());
         first.record(Some(&reply(200, &[])));
         first.record(Some(&reply(304, &[])));
-        clock.0.store(1_100, Ordering::SeqCst);
+        clock.set_wall(1_100_000);
         let again = Meter::kept_in(config.path(), &account(Kind::GitHub), clock.clone());
         again.record(Some(&reply(200, &[])));
         let all = kept(config.path(), 1_200);

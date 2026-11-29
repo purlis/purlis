@@ -297,8 +297,9 @@ jobs:
           retention-days: 14
       # Each failed test as an annotation on its spec's line, with its assertion: the checks API
       # carries annotations, so a failure reads there without the log or the artifact.
+      # Not after the runner image's build failed: that step names its own cause (#8248).
       - name: The failed scenario tests, as annotations
-        if: failure()
+        if: failure() && steps.runner-image.outcome != 'failure'
         run: node ../tools/e2e-annotations.mjs logs/failures.jsonl
         working-directory: app
       - if: failure()
@@ -322,6 +323,7 @@ jobs:
         run: |
           set -uo pipefail
           sccache --stop-server >/dev/null 2>&1 || true
-          [ -n "$JOB_HOME" ] || exit 0
-          [ -f "$JOB_HOME/caffeinate.pid" ] && kill "$(cat "$JOB_HOME/caffeinate.pid")" 2>/dev/null || true
-          rm -rf "$JOB_HOME"
+          if [ -n "$JOB_HOME" ]; then
+            [ -f "$JOB_HOME/caffeinate.pid" ] && kill "$(cat "$JOB_HOME/caffeinate.pid")" 2>/dev/null || true
+            rm -rf "$JOB_HOME"
+          fi

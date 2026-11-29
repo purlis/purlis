@@ -1,0 +1,20 @@
+{
+  "fixtures": {
+    "runner-base": {
+      "dockerfile": "runner-image/Dockerfile",
+      "target": "base",
+      "context": "runner-image",
+      "files": [],
+      "buildArgs": {},
+      "package": "purlis-runner-base",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ],
+      "image": {
+        "ref": "ghcr.io/purlis/purlis-runner-base@sha256:5a9d3e4ce861b09bae93786557da64b3ff9f47e2c9dc4508e4b633b68356b24a",
+        "source": "sha256:daa28cacbedf1dc105dffaf9c7fb227690da3a68d4ff725785432fbafb1d81a9"
+      }
+    }
+  }
+}

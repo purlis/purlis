@@ -9,15 +9,16 @@ import { SETTLE_MS as ASKS_SETTLE_MS } from "./asks";
 import { AFTER_GIT_MOVED_MS } from "./afterGitMoved";
 import { AFTER_A_MOVE_MS } from "./ChatGauge";
 import { keepTheirOrder } from "./commandOrder";
+import { READ_AGAIN_MS } from "./finishRows";
 import { panes } from "./countedPane.testkit";
 import { countReactsCommits } from "./reactCommits.testkit";
 import { stripNamed } from "./test-strips";
-import { shareTheReads } from "./sharedReads";
+import { followTheLanes } from "./reads";
 
-// As `main.tsx` wires them: the lanes, then the sharing outermost, so a read asked by several
-// parts at once is counted as the one ask the core is sent.
+// As `main.tsx` wires them: the lanes, then the store's following of them (`reads.ts`), so a
+// read asked by several parts at once is counted as the one ask the core is sent.
 keepTheirOrder();
-shareTheReads();
+followTheLanes();
 
 /**
  * **What the window listens for, and what it asks the core for the things that happen to it
@@ -121,6 +122,14 @@ type Measured = {
   turnEndOnScreen: Asks;
   /** The chats each finishes read named (`finished_turns`), for each turn's end. */
   finishesNamed: { offScreen: (readonly number[])[]; onScreen: (readonly number[])[] };
+  /**
+   * The chats each finishes read named while chats wait on the person mid-turn and others end
+   * (#8092): as the waiting chats move, then as each other chat's turn ends.
+   */
+  finishesNamedWhileOthersWait: {
+    waits: (readonly number[])[];
+    ends: (readonly number[])[][];
+  };
   /** What it asks as its pane is given another chat. */
   paneMount: Asks;
   /** What it asks as the person starts a chat. */
@@ -130,7 +139,10 @@ type Measured = {
 /**
  * **What the window holds and asks now: the baseline** (2026-11-28, on main at 028585af1e; the
  * listeners, a pane given a chat and a chat started lowered by W1, #7909; `sandbox_state` by
- * W0, #7908). Measured as `main.tsx` wires the window, the reads of `SHARED_READS` shared.
+ * W0, #7908). Measured as `main.tsx` wires the window, its reads in the window's one store
+ * (`reads.ts`, W4a, #7912), which moved none of these: each moment's `sandbox_state`, and the
+ * older sandbox's two reads, were one ask already. Its store is what holds them there: with a key
+ * of each reader's own, a focus asks `sandbox_state` five times.
  *
  * - **Listeners:** 75, one for each of 75 events: the window's one listener per event
  *   (`here.ts`, W1). Before it, 219: `plane-changed` was held 24 times, `chat-events` 7,
@@ -138,7 +150,7 @@ type Measured = {
  *   chats).
  * - **A focus:** 13 asks, among them the asks, the saving rows, the alerts and the sandbox's
  *   standing, `sandbox_state` once. Before W0, 16: four sandbox notices each asked it at once,
- *   now one ask they share (`sharedReads.ts`).
+ *   now one ask they share (`reads.ts`).
  * - **`plane-changed`:** each kind reads what holds its answer. `settings` costs 16 asks
  *   (`extensions_on` twice; `sandbox_state` once, four times before W0); `git` 5, the last
  *   4.5 s after it; a change the core could not place 29, every reader's (32 before W0).
@@ -343,6 +355,17 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
   // Only the chat whose turn ended (C3, #7903). Before it, every chat the window knew of: 50 at
   // 50 chats and 10 at 10, both turn ends.
   finishesNamed: { offScreen: [[2]], onScreen: [[1]] },
+  // Chats 4, 5 and 6 ask the person mid-turn, which logs no finish, so each read of them comes
+  // back short (`finishRows.ts`, #8092): they are named as they move, at the timed read again a
+  // moment later, and at the next read, chat 7's end. Past that their ends count as read
+  // through, and chat 8's end names chat 8 alone: two more namings each, and none after.
+  finishesNamedWhileOthersWait: {
+    waits: [
+      [4, 5, 6],
+      [4, 5, 6],
+    ],
+    ends: [[[4, 5, 6, 7]], [[8]]],
+  },
   turnEndOnScreen: {
     asks_waiting: 1,
     chat_usage: 2,
@@ -431,8 +454,8 @@ async function asksFor(chats: number): Promise<Measured> {
     {
       // What `finished_turns` answers: each named chat's finishes, so a read that comes back
       // with none new for the chat that ended is one the window asks again (`finishRows.ts`).
-      finished_turns: ({ sessions }) =>
-        (sessions as number[]).flatMap((session) =>
+      finished_turns: ({ sessions }) => ({
+        turns: (sessions as number[]).flatMap((session) =>
           (ends.get(session) ?? []).map((at) => ({
             session,
             key: `turn-${session}-${at}`,
@@ -442,6 +465,8 @@ async function asksFor(chats: number): Promise<Measured> {
             blocks: [],
           })),
         ),
+        locks: "0",
+      }),
     },
   );
   const tabs = within(stripNamed("Tabs")).getAllByRole("tab");
@@ -509,6 +534,28 @@ async function asksFor(chats: number): Promise<Measured> {
   const onScreen = await measuredAsked(() => act(() => move(1, "done", 3)), FOLLOWED_FOR.pane);
   const turnEndOnScreen = asksIn(onScreen);
 
+  // Chats 4, 5 and 6 of the workspace not in front work, then ask the person mid-turn at once:
+  // an end the log writes no finish for. Each moment waits past the timed read again, so what
+  // it names is the same on every machine.
+  const waitingChats = [4, 5, 6];
+  act(() => waitingChats.forEach((session) => move(session, "working", 4)));
+  await askedAll(asked, FOLLOWED_FOR.asks);
+  const again = READ_AGAIN_MS * 2;
+  const waits = await measuredAsked(
+    () => act(() => waitingChats.forEach((session) => move(session, "waiting", 5))),
+    again,
+  );
+  const othersEnd: (readonly number[])[][] = [];
+  for (const [session, at] of [
+    [7, 6],
+    [8, 8],
+  ]) {
+    act(() => move(session, "working", at));
+    othersEnd.push(
+      finishesNamedIn(await measuredAsked(() => act(() => move(session, "done", at + 1)), again)),
+    );
+  }
+
   Object.assign(panes, { started: 0, stopped: 0 });
   const paneMount = await measured(
     () => act(() => void fireEvent.click(tabs[1])),
@@ -546,6 +593,7 @@ async function asksFor(chats: number): Promise<Measured> {
     turnEndOffScreen,
     turnEndOnScreen,
     finishesNamed: { offScreen: finishesNamedIn(offScreen), onScreen: finishesNamedIn(onScreen) },
+    finishesNamedWhileOthersWait: { waits: finishesNamedIn(waits), ends: othersEnd },
     paneMount,
     chatStart,
   };
@@ -573,6 +621,12 @@ describe("what the window listens for and asks the core", () => {
     expect
       .soft(atFifty.finishesNamed, "the chats a turn's end reads the finishes of")
       .toEqual(BASELINE.finishesNamed);
+    expect
+      .soft(
+        atFifty.finishesNamedWhileOthersWait,
+        "the chats read while some wait mid-turn and others end",
+      )
+      .toEqual(BASELINE.finishesNamedWhileOthersWait);
     expect.soft(atFifty.paneMount, "a pane mounted").toEqual(BASELINE.paneMount);
     expect.soft(atFifty.chatStart, "a chat started").toEqual(BASELINE.chatStart);
   }, 300_000);

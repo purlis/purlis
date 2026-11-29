@@ -8,6 +8,7 @@ import process from "node:process";
 import { browser } from "@wdio/globals";
 import type { Bench, Plan } from "../../src/bench.ts";
 import type { Renderer } from "../../src/renderer.ts";
+import { bringToFront } from "../../../tools/front-window.mjs";
 import { built } from "../harness.js";
 import { endEveryChat } from "../opening.js";
 import { PS_MAX_BUFFER, running } from "../processes.js";
@@ -29,7 +30,7 @@ export async function job<T = Record<string, unknown>>(
   patienceMs = 600_000,
 ): Promise<T> {
   // A person may have clicked another window since the last job.
-  inFront();
+  await inFront();
   await browser.execute((plan) => (window.charterBench as Bench).begin(plan), plan);
   let state: { running: boolean; result?: unknown; trouble?: string } = { running: true };
   await browser.waitUntil(
@@ -49,14 +50,19 @@ export async function job<T = Record<string, unknown>>(
  * WebKit draws nothing for a window that is covered — no animation frame, no terminal
  * render — so a job waiting for a paint in a covered window waits forever, and a frame count
  * reads zero. Every measurement that needs a paint is taken with the window in front.
+ *
+ * **Without Apple Events where it can** (run 46263494936): telling System Events needs the
+ * Automation grant, which the benchmark Mac's CI user does not have and no script can give, so
+ * every spec failed there in its before-all hook. `tools/front-window.mjs` reads who is in front
+ * from LaunchServices, leaves an app already there alone, else has the window activate itself
+ * (`setFocus`, granted to the e2e build alone), and tells System Events only as a last resort.
  */
-export function inFront(): void {
+export async function inFront(): Promise<void> {
   if (process.platform !== "darwin") return;
   const { pid } = appProcess();
-  execFileSync("osascript", [
-    "-e",
-    `tell application "System Events" to set frontmost of (first process whose unix id is ${pid}) to true`,
-  ]);
+  await bringToFront(pid, {
+    focusItself: () => browser.execute(() => window.__TAURI__.window.getCurrentWindow().setFocus()),
+  });
 }
 
 /** How many frames a second the page has to be getting before anything here is measured. */
@@ -72,11 +78,11 @@ const FRAMES_EXPECTED = 50;
  * it at the rate it uses when someone is at the machine; this refuses to measure if it did not.
  */
 export async function ready(): Promise<void> {
-  inFront();
   await browser.waitUntil(async () => browser.execute(() => Boolean(window.charterBench)), {
     timeout: 30_000,
     timeoutMsg: "the window has no benchmark seam: was the frontend built with --mode e2e?",
   });
+  await inFront();
   await browser.execute((kind) => (window.charterBench as Bench).drawWith(kind), arm);
 
   await watchFrames();

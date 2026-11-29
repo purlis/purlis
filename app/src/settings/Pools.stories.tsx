@@ -77,12 +77,21 @@ function theCore(
   profiles: PoolProfileRow[] = SIGNED_IN,
   removal: PoolRemoval = { state: "removed", left: null },
 ) {
+  let kept = pools;
   mockIPC(
-    (cmd) => {
+    (cmd, args) => {
       if (cmd === "remove_docker_pool") return removal;
+      // The person's warming setting is kept, as the core keeps it (#7866).
+      if (cmd === "set_pool_warms_on_open") {
+        const asked = args as { name: string; on: boolean };
+        kept = kept.map((one) =>
+          one.name === asked.name ? { ...one, warms_on_open: asked.on } : one,
+        );
+        return null;
+      }
       if (cmd === "docker_pools")
         return {
-          pools,
+          pools: kept,
           defaults: { ...DEFAULTS },
           suspend_after: "24h",
           frames: 15,
@@ -415,6 +424,31 @@ export const MachineDoesNotAnswer: Story = {
     await waitFor(() => expect(within(group).queryByText(/Asking the runner about/)).toBeNull(), {
       timeout: 5000,
     });
+  },
+};
+
+/**
+ * **A pool over SSH, connected as a project that uses it opens** (#7866): its switch on, saying
+ * what purlis does when a project opens; turned off by the keyboard, it says purlis connects only
+ * when a chat needs it. Pictured off.
+ */
+export const ConnectsWhenAProjectOpens: Story = {
+  parameters: {
+    pools: [{ ...ON_LAB, warms_on_open: true }],
+  },
+  play: async ({ canvas, userEvent }) => {
+    const group = await canvas.findByRole("region", { name: "Pools" });
+    const warm = await within(group).findByRole("switch", {
+      name: "Connect to lab when a project opens",
+    });
+    await expect(warm).toBeChecked();
+    warm.focus();
+    await untilFocused(() => warm, "the switch takes the focus");
+    expectFocusInSight();
+    await userEvent.keyboard(" ");
+    await waitFor(() => expect(warm).not.toBeChecked());
+    await expect(warm).toHaveAccessibleDescription(/only when a chat needs it/);
+    await pictureNow();
   },
 };
 

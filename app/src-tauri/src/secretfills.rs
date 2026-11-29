@@ -1252,7 +1252,7 @@ pub async fn answer_secret_fill(
 ) -> Result<Pressed, String> {
     let held = planes.held(&plane)?;
     let network = planes.network().cloned();
-    crate::off_the_window("answering a secret fill", move || {
+    crate::answer("answer_secret_fill", "answering a secret fill", move || {
         let answer = answer(
             held.root(),
             held.secret_fills(),

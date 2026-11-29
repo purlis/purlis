@@ -1000,9 +1000,11 @@ pub async fn answer_pool_tool(
     allow: bool,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("answering a run of a pool's tool", move || {
-        pool_tool_answered(&held, session, run, allow)
-    })
+    crate::answer(
+        "answer_pool_tool",
+        "answering a run of a pool's tool",
+        move || pool_tool_answered(&held, session, run, allow),
+    )
     .await
 }
 

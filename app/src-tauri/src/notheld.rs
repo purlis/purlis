@@ -148,7 +148,7 @@ pub fn now(config: Option<&Path>) -> Vec<ProjectNotHeld> {
 #[tauri::command]
 #[specta::specta]
 pub async fn projects_not_held() -> Result<Vec<ProjectNotHeld>, String> {
-    crate::off_the_window("reading the projects not held", || {
+    crate::answer("projects_not_held", "reading the projects not held", || {
         let config = purlis_core::machine::config_root();
         if let Some(config) = &config {
             recheck(config);

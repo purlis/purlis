@@ -7,7 +7,7 @@
 //!
 //! - **Asked as the command's own body runs**: each read is its command's function, driven to
 //!   its answer on this thread, so the counting scope it opens ([`counting::counted`]) is the
-//!   one the door carries to the blocking thread ([`crate::off_the_window`]). Tauri's invoke
+//!   one the door carries to the blocking thread ([`crate::answer`]). Tauri's invoke
 //!   would run the body on a runtime thread the scope never reaches.
 //! - **Starts and warm**: cold is the first ask of a project the app has just opened; warm is the
 //!   same ask again at once, with whatever the first kept. **The warm column runs with git's
@@ -236,21 +236,36 @@ const CEILINGS: &[(&str, [Starts; 2])] = &[
     // The sandbox's state (#7900, FS-C1a): one git ask (at most 2 program starts) whether the
     // local file is ignored, which is one `git status` and the hardened runner's listing of the
     // folder's config before it (a listing is never kept where a count is taken; in the product a
-    // kept one makes a later ask 1 start); a committed off reads the manifest's history three
-    // times, once for the team's off and twice for the level it bounds.
+    // kept one makes a later ask 1 start); a committed off reads the manifest's history once
+    // (#7901, FS-C1b: `git show`, `log` and `show` of the commit it arrived in), kept by the
+    // content ids it was read from, so the team's off and the level it bounds read it no more,
+    // and nor does the next ask while they are unchanged.
     (
         "sandbox_state",
-        [Starts { cold: 2, warm: 2 }, Starts { cold: 9, warm: 9 }],
+        [Starts { cold: 2, warm: 2 }, Starts { cold: 3, warm: 0 }],
     ),
     (
         "sandbox_network",
         [Starts { cold: 2, warm: 2 }, Starts { cold: 0, warm: 0 }],
     ),
+    // The project's committed policy at `HEAD` (#8068, FS-C1c): read in this process in a
+    // repository, where git was asked for `HEAD` and the file before (2 starts); the sandbox-on
+    // project is no repository, which git is still asked.
     (
         "dispatch_away",
-        [Starts { cold: 3, warm: 3 }, Starts { cold: 2, warm: 2 }],
+        [Starts { cold: 3, warm: 3 }, Starts { cold: 0, warm: 0 }],
     ),
 ];
+
+/// **The programs [`purlis_core::sandbox::team::allowed_levels`] starts in the app**, cold and
+/// warm, on each fixture (`[sandbox on, team off committed]`), as exact as [`CEILINGS`] (#8068,
+/// FS-C1c). In the app it reads the committed manifest at `HEAD`
+/// ([`purlis_core::enforcement::in_force`]) in this process, so a repository's starts none for it:
+/// a committed off reads the manifest's history once, kept as `sandbox_state`'s is (#7901,
+/// FS-C1b). The sandbox-on project is no repository: git is asked once whether it is one
+/// (`rev-parse`), and once more, with the config listing before it, whether the local file is
+/// ignored.
+const ALLOWED_LEVELS: [Starts; 2] = [Starts { cold: 3, warm: 3 }, Starts { cold: 3, warm: 0 }];
 
 /// **What a read reads of the project's sandbox manifest and the sandbox's locks**, on each
 /// fixture (`[sandbox on, team off committed]`), the same cold and warm (#7900, FS-C1a). Each
@@ -450,6 +465,44 @@ fn a_class_held_to_a_count_is_measured_and_only_git_has_ceilings() {
         reads_unceiled.is_empty(),
         "reads held to a count for a read with no ceiling of its starts: {reads_unceiled:?}"
     );
+}
+
+#[test]
+fn the_bound_on_a_level_starts_no_more_programs_in_the_app_than_its_ceiling() {
+    use purlis_core::sandbox::team::allowed_levels;
+    /// This thread is the app until the test ends, however it ends.
+    struct AsTheApp;
+    impl Drop for AsTheApp {
+        fn drop(&mut self) {
+            purlis_core::enforcement::in_the_app_on_this_thread(None);
+        }
+    }
+    // Only the app reads the project's committed policy for the bound; anywhere else it is what
+    // the app answered. This thread alone, so no other count here reads as the app.
+    purlis_core::enforcement::in_the_app_on_this_thread(Some(true));
+    let _as_the_app = AsTheApp;
+    // What this process asks once is asked before the count.
+    for fixture in FIXTURES {
+        allowed_levels(fixture.made().path());
+    }
+    let mut wrong = Vec::new();
+    for (fixture, ceiling) in FIXTURES.iter().zip(ALLOWED_LEVELS) {
+        let project = fixture.made();
+        let (_, cold) = counting::counted(|| allowed_levels(project.path()));
+        let (_, warm) = counting::counted(|| allowed_levels(project.path()));
+        let started = Starts {
+            cold: cold.started,
+            warm: warm.started,
+        };
+        if started != ceiling {
+            wrong.push(format!(
+                "allowed_levels started {started:?} on {fixture:?}; its ceiling is {ceiling:?}\n    \
+                 cold: {:?}\n    warm: {:?}",
+                cold.programs, warm.programs
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]

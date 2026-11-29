@@ -24,7 +24,8 @@ pub enum SlowMoment {
     /// while `hot` chats were working, with the tab in front (`front`) and whether a view of a
     /// chat was opening, and what the window's thread did in that frame (felt speed round 4,
     /// H9; #7891): `render_ms`, what React's renders of the measured regions took of the gap,
-    /// and the top five of each, the regions whose renders took longest by their own time
+    /// `terminal_ms`, what the terminals took to parse what they were written (#7899), and the
+    /// top five of each, the regions whose renders took longest by their own time
     /// (`react`), the core's events handled, each once (`events`), the calls of their listeners
     /// (`listeners`), the answers handled (`answers`) and what happened that costs a frame
     /// (`marks`), by name and count.
@@ -40,6 +41,7 @@ pub enum SlowMoment {
         opening: bool,
         dark: bool,
         render_ms: u32,
+        terminal_ms: u32,
         react: Vec<StallRendered>,
         events: Vec<StallCounted>,
         listeners: Vec<StallCounted>,
@@ -268,6 +270,7 @@ impl From<SlowMoment> for Slow {
                 opening,
                 dark,
                 render_ms,
+                terminal_ms,
                 react,
                 events,
                 listeners,
@@ -282,6 +285,7 @@ impl From<SlowMoment> for Slow {
                 opening,
                 dark,
                 render_ms,
+                terminal_ms,
                 react: each(react),
                 events: each(events),
                 listeners: each(listeners),
@@ -378,6 +382,7 @@ impl From<Slow> for SlowMoment {
                 opening,
                 dark,
                 render_ms,
+                terminal_ms,
                 react,
                 events,
                 listeners,
@@ -392,6 +397,7 @@ impl From<Slow> for SlowMoment {
                 opening,
                 dark,
                 render_ms,
+                terminal_ms,
                 react: each(react),
                 events: each(events),
                 listeners: each(listeners),
@@ -459,7 +465,7 @@ impl From<Slow> for SlowMoment {
 #[tauri::command]
 #[specta::specta]
 pub async fn record_slow(moment: SlowMoment) -> Result<(), String> {
-    crate::off_the_window("writing the slow-answer log", move || {
+    crate::answer("record_slow", "writing the slow-answer log", move || {
         purlis_core::slowlog::record(&moment.into()).map_err(|err| err.to_string())
     })
     .await
@@ -470,13 +476,24 @@ pub async fn record_slow(moment: SlowMoment) -> Result<(), String> {
 #[tauri::command]
 #[specta::specta]
 pub async fn slow_log_recent() -> Result<Vec<SlowMoment>, String> {
-    crate::off_the_window("reading the slow-answer log", || {
+    crate::answer("slow_log_recent", "reading the slow-answer log", || {
         Ok(purlis_core::slowlog::recent()
             .into_iter()
             .map(SlowMoment::from)
             .collect())
     })
     .await
+}
+
+/// **The core's answer summary now** (FS-M1a's histogram), its count started again from now:
+/// what `e2e/bench/felt.bench.ts` reads for L17 over its phases alone, taken once at its start to
+/// leave its setup out and once at its end (FS-G3, #7896), so it never quits the app inside its
+/// session. `None` when no answer closed since the last take. The `e2e` build only.
+#[cfg(feature = "e2e")]
+#[tauri::command]
+#[specta::specta]
+pub fn answer_summary_take() -> Option<SlowMoment> {
+    purlis_core::slowlog::answers::take_summary().map(SlowMoment::from)
 }
 
 #[cfg(test)]
@@ -501,6 +518,7 @@ mod tests {
                 opening: true,
                 dark: false,
                 render_ms: 230,
+                terminal_ms: 90,
                 react: vec![StallRendered {
                     name: "PlaneView".into(),
                     ms: 230,

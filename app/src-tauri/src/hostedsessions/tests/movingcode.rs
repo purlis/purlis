@@ -33,7 +33,7 @@ fn a_take_and_a_give_the_host_refuses_before_it_opens_a_stream_are_said_at_once(
     let gave = hosted.link.fetch_code(PROJECT, REPO, Vec::new(), &into);
 
     assert!(started.elapsed() < PATIENCE, "{:?}", started.elapsed());
-    let took = took.unwrap_err();
+    let took = took.unwrap_err().to_string();
     assert!(took.contains("keeps no projects"), "{took}");
     let gave = gave.unwrap_err();
     assert!(gave.contains("keeps no projects"), "{gave}");
@@ -178,7 +178,8 @@ fn a_bundle_over_the_limit_says_what_it_needs_and_what_to_raise_it_to() {
     let started = Instant::now();
     let refused = link
         .send_code(PROJECT, REPO, Vec::new(), None, Some(&bundle))
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
 
     assert!(started.elapsed() < PATIENCE, "{:?}", started.elapsed());
     assert!(refused.contains("it needs 1025 MiB"), "{refused}");
@@ -209,7 +210,8 @@ fn a_send_out_of_its_time_says_the_limit_and_double_it() {
             // its grace, about half a minute here.
             Box::pin(std::future::pending::<Result<(), session::CallError>>())
         })
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
 
     assert!(refused.contains("Longest code send"), "{refused}");
     assert!(refused.contains("raise it to 20 minutes"), "{refused}");
@@ -249,7 +251,8 @@ fn past_its_time_an_answer_within_the_grace_counts_and_a_refusal_is_said_beside_
                 }))
             })
         })
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
     assert!(refused.contains("Longest code send"), "{refused}");
     assert!(refused.contains("takes no more code"), "{refused}");
 }
@@ -278,7 +281,8 @@ fn a_definite_refusal_past_its_time_offers_no_longer_wait() {
                 }))
             })
         })
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
 
     assert!(refused.contains("takes no more code"), "{refused}");
     assert!(!refused.contains("Longest code send"), "{refused}");

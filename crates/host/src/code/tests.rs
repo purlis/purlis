@@ -53,6 +53,8 @@ struct Recorded {
     conversations: Arc<Mutex<Vec<KeptConversation>>>,
     /// Each project and workspace whose clones were asked for (1.51).
     clones_asked: Arc<Mutex<Vec<(PathBuf, String)>>>,
+    /// Each project and repository whose heads were asked for (1.100).
+    heads_asked: Arc<Mutex<Vec<(PathBuf, String)>>>,
     /// Whether it refuses to mark a program's start (#4933).
     refuses_starts: Arc<std::sync::atomic::AtomicBool>,
     /// Each file read for the window (1.90): the project, the chat's folder, the path as
@@ -183,6 +185,17 @@ impl Code for Recorded {
         Ok(session::FileRead::NotPlain {
             path: format!("/runner/{path}"),
         })
+    }
+
+    fn heads_held(&self, project: &Path, repo: &str) -> Result<Vec<CodeRef>, Refusal> {
+        self.heads_asked
+            .lock()
+            .unwrap()
+            .push((project.to_path_buf(), repo.to_owned()));
+        Ok(vec![CodeRef {
+            name: "refs/heads/main".into(),
+            oid: "1".repeat(40),
+        }])
     }
 
     fn clones_of(&self, project: &Path, workspace: &str) -> Result<Vec<String>, Refusal> {
@@ -746,6 +759,45 @@ async fn the_window_hears_the_clones_a_runner_holds_in_a_workspace_and_no_other_
         assert_eq!(refusal.code, session::NOT_ALLOWED, "{scope:?}");
     }
     assert_eq!(runner.recorded.clones_asked.lock().unwrap().len(), 1);
+}
+
+/// **The window asks a runner which heads it holds of a repository** (1.100, #7866): through the
+/// relay, of a project the runner keeps, answered as its binary reads them; and no other client
+/// of the desktop's host may ask.
+#[tokio::test]
+async fn the_window_hears_the_heads_a_runner_holds_of_a_repository_and_no_other_client_does() {
+    let runner = a_runner();
+    let (client, _streams) = through_the_relay(Scope::LocalUi, &runner).await;
+    client.hold_project(PROJECT, "").await.unwrap();
+    let heads = tokio::time::timeout(PATIENCE, client.heads_held(PROJECT, "workspaces/app/web"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        heads,
+        vec![CodeRef {
+            name: "refs/heads/main".into(),
+            oid: "1".repeat(40),
+        }]
+    );
+    assert_eq!(
+        *runner.recorded.heads_asked.lock().unwrap(),
+        vec![(
+            runner.projects.join(PROJECT),
+            "workspaces/app/web".to_owned()
+        )]
+    );
+
+    for scope in [Scope::Terminal, Scope::FleetMcp] {
+        let (client, _streams) = through_the_relay(scope, &runner).await;
+        let refused = tokio::time::timeout(PATIENCE, client.heads_held(PROJECT, ""))
+            .await
+            .unwrap()
+            .unwrap_err();
+        let refusal = refused.refusal().expect("refused");
+        assert_eq!(refusal.code, session::NOT_ALLOWED, "{scope:?}");
+    }
+    assert_eq!(runner.recorded.heads_asked.lock().unwrap().len(), 1);
 }
 
 /// **A program its host can't mark the start of is not started** (#4933): the start is refused

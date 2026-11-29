@@ -125,39 +125,57 @@ SC-4c), for the person's Hibernate and, later, for the app's own; the window wor
 `app/src/hibernationWords.ts`. Each says what happened, then what to do where there is
 something to do:
 
-| Reason                                    | Words                                                                                                                       |
-| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Not at a turn boundary                    | _Not hibernated: this chat is not at the end of a turn. Hibernate it once its turn ends._                                   |
-| Asking                                    | _Not hibernated: this chat is asking you something. Answer it first._                                                       |
-| Paused                                    | _Not hibernated: this chat is paused. Let it go on first._                                                                  |
-| Hibernated already                        | _Not hibernated: this chat is already hibernated. Resume it to go on._                                                      |
-| Ended                                     | _Not hibernated: this chat has ended._                                                                                      |
-| Cannot resume by itself                   | _Not hibernated: this chat's harness cannot resume a conversation by itself._                                               |
-| purlis cannot see its background work     | _Not hibernated: purlis cannot see the background work this chat's harness leaves running._                                 |
-| Background work running                   | _Not hibernated: this chat has background work running. Wait for it to finish._                                             |
-| A line of purlis's own coming             | _Not hibernated: purlis is about to type a line into this chat, such as a task's report. Hibernate it once that turn ends._ |
-| A dispatched task running or not reported | _Not hibernated: a task this chat dispatched is still running or has not reported. Wait for its report._                    |
-| A finished task still open                | _Not hibernated: a task this chat dispatched has finished, but is still open. Close it first._                              |
-| Its parent waits on its report            | _Not hibernated: this chat is a task, and the chat that dispatched it is waiting on its report._                            |
-| A dispatched task                         | _Not hibernated: this chat is a dispatched task._                                                                           |
-| Observed                                  | _Not hibernated: this chat is only watched here, not run by purlis._                                                        |
-| A runner's chat                           | _Not hibernated: this chat runs on a runner, not on this machine._                                                          |
-| A sub-agent's run                         | _Not hibernated: this is a sub-agent of a chat, not a chat of its own._                                                     |
-| Looked at recently                        | _Not hibernated: someone looked at this chat or typed in it recently._                                                      |
+| Reason                                    | Words                                                                                                                             |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Not at a turn boundary                    | _Not hibernated: this chat is not at the end of a turn. Hibernate it once its turn ends._                                         |
+| Asking                                    | _Not hibernated: this chat is asking you something. Answer it first._                                                             |
+| Paused                                    | _Not hibernated: this chat is paused. Let it go on first._                                                                        |
+| Hibernated already                        | _Not hibernated: this chat is already hibernated. Resume it to go on._                                                            |
+| Ended                                     | _Not hibernated: this chat has ended._                                                                                            |
+| Cannot resume by itself                   | _Not hibernated: this chat's harness cannot resume a conversation by itself._                                                     |
+| purlis cannot see its background work     | _Not hibernated: purlis cannot see the background work this chat's harness leaves running._                                       |
+| Background work running                   | _Not hibernated: this chat has background work running. Wait for it to finish._                                                   |
+| A line of purlis's own coming             | _Not hibernated: purlis's line for this chat, such as a task's report, has not begun its turn. Hibernate it once that turn ends._ |
+| A dispatched task running or not reported | _Not hibernated: a task this chat dispatched is still running or has not reported. Wait for its report._                          |
+| Its parent waits on its report            | _Not hibernated: this chat is a task, and the chat that dispatched it is waiting on its report._                                  |
+| Observed                                  | _Not hibernated: this chat is only watched here, not run by purlis._                                                              |
+| A runner's chat                           | _Not hibernated: this chat runs on a runner, not on this machine._                                                                |
+| A sub-agent's run                         | _Not hibernated: this is a sub-agent of a chat, not a chat of its own._                                                           |
+| Looked at recently                        | _Not hibernated: someone looked at this chat or typed in it recently._                                                            |
 
 A chat that may never be hibernated where it runs has its Hibernate row greyed, with the same
 words as the reason it cannot run: today a runner's chat, whose link refuses the act (#7877).
 
+### When a project's chats hibernate by themselves
+
+Settings › Project › Chats › Hibernate after is `[chats] hibernate_after` (SC-4h): a time such
+as `30m` or `2h`, at least 10 minutes, or `off`. The core refuses what it cannot take, and the
+row says its sentence under the box, word for word:
+
+| Value            | Words                                                                                             |
+| ---------------- | ------------------------------------------------------------------------------------------------- |
+| Under 10 minutes | _{value} is under 10 minutes, the least it may be. Set 10m or more, or off._                      |
+| Not a time       | _{value} is not a time purlis reads. Write a whole number and m or h, such as 45m or 2h, or off._ |
+
+The same sentence follows _[chats] hibernate_after in charter.local.toml is not read, so chats
+hibernate after 30m._ where the file holds such a value by hand.
+
 ### What was typed into a hibernated chat
 
 What the person types into a chat once its program is ending is kept, never sent to a program
-that is gone (SC-4d). The words are shown as typed, each control character a space:
+that is gone (SC-4d). Typing wakes the chat, and the woken run reads it once it is ready, after
+its wake line (SC-4j). What a woken run never read is handed back on its pane, with why. The
+words are shown as typed, each control character a space:
 
-| Where                        | Words                                                                                                                                   |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| On the band, after its words | _What you typed since was not sent, and is kept until you resume it: {typed}_                                                           |
-| On the woken chat's pane     | _This chat was hibernated when you typed this, so it was not sent: {typed} Type it again if you still want it._                         |
-| Past what it holds           | _purlis could not send this chat what you typed, or anything after it: it is hibernated, and already holds 64 KiB of what you typed. …_ |
+| Where                               | Words                                                                                                                                               |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| On the band, after its words        | _What you typed since was not sent, and is kept until it wakes: “{typed}”._                                                                         |
+| On the band, a wake refused         | _purlis could not wake it: {why}._ The latest refused wake's reason, after what was typed.                                                          |
+| On the pane, handed back (Not sent) | _{This chat} was woken, but what you typed before it was ready was not sent: “{typed}”. {why} Type it again if you still want it._                  |
+| Handed back: its run ended          | _Its new run ended before it was ready to read it._                                                                                                 |
+| Handed back: hibernated again       | _It was hibernated again before it was ready to read it._                                                                                           |
+| Handed back: not typed in           | _purlis could not type it in: {why}._                                                                                                               |
+| Past what it holds                  | _purlis could not send this chat what you typed, or anything after it: it already holds 64 KiB of what you typed, which it reads once it is ready._ |
 
 ## Words
 
@@ -204,8 +222,10 @@ English and passes.
 
 A rule of its own, `retiredTerms` in `copy.ts`, refuses **the retired terms** in text the window
 shows (FR-3, ADR 0072): _plane_ (say project), _worktree_ and _piece_ (say branch, or its
-folder), and _sync_ anywhere but `purlis sync` and the _Sync repos_ row. _A piece of_ is
-English and passes. A code span, a path, an id and an assignment (`NAME=value`) are not read
+folder), _sync_ anywhere but `purlis sync` and the _Sync repos_ row, _landed_ (say on its
+base, or carried) and _stale_ (say when it was measured; R-608). _A piece of_ is English and
+passes. A cross-repo change's member lands, so the Rust guard does not read _landed_ in
+`crates/purlis-core/src/change/`. A code span, a path, an id and an assignment (`NAME=value`) are not read
 as words, but a hyphenated word is: _plane-wide_ is refused. The code and the plane format
 still say plane until the rename lands, so only shown text is read. Both guards run it, each
 with a debt list of its own (`RETIRED_TERM_DEBT`), exact and with a reason per entry, so paying

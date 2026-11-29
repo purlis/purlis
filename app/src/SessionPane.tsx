@@ -77,7 +77,7 @@ import { watchForNoEcho } from "./noEcho";
 import { watchWrites } from "./stuckWrites";
 import { keepAltScreenToRows } from "./altScreenRows";
 import { useProjectShown } from "./projectShown";
-import { eventHandled, useMarkedOnMount, viewOpening } from "./slowLog";
+import { eventHandled, timedTerminalWrites, useMarkedOnMount, viewOpening } from "./slowLog";
 import { FIRST_PAGE, keepInView, pageHistory } from "./historyPages";
 
 /** A full reset (RIS): what a pane is written before the screen of a view opened again. */
@@ -745,7 +745,8 @@ function startTerminal(plane: PlaneId, session: number, where: HTMLElement): Liv
   // its view would never be reported drawn again, and the host would send it nothing more.
   const watched = watchWrites(
     keptKey(plane, session),
-    (bytes, parsed) => pane.write(bytes, parsed),
+    // Each write's parse timed for the stall it falls in (`slowLog.ts`, #7899).
+    timedTerminalWrites((bytes, parsed) => pane.write(bytes, parsed)),
     () => {
       // One drawn starts again in its pane; one kept off the window is let go of, and starts
       // again when it is next shown.

@@ -32,7 +32,7 @@ const results = {
   },
 };
 
-const machine = { commit: "7a54a9065", model: "Mac13,1", os: "macOS 15.6.1", screen: PINNED_SCREEN };
+const machine = { commit: "7a54a9065", model: "Mac13,1", os: "macOS 15.6.1", screen: PINNED_SCREEN, arms: ["dom", "webgl"] };
 
 /** `system_profiler SPDisplaysDataType` on an M1 Max with one display, as macOS prints it. */
 const displays = (resolution, looksLike) => `Graphics/Displays:
@@ -107,7 +107,7 @@ test("a screen that only nearly matches the pinned one is evidence only too", ()
   }
 });
 
-test("a row that recorded nothing, or one switch, is left out with a warning", () => {
+test("a row asked for that recorded nothing, or one switch, is an error naming why, never a quiet gap", () => {
   const thin = {
     machine: results.machine,
     window: {
@@ -115,11 +115,26 @@ test("a row that recorded nothing, or one switch, is left out with a warning", (
       webgl: { burst: { "tab switch to a light tab": { samples: 1, p50: 9, worst: 9, samples_ms: [9] } } },
     },
   };
-  const { series, warnings } = seriesPoints(thin, machine);
+  const { series, evidence, errors } = seriesPoints(thin, machine);
   assert.deepEqual(series, []);
-  assert.equal(warnings.length, 4);
-  assert.match(warnings.join("\n"), /L2 tab switch to a light tab \(webgl\): 1 switch\(es\)/);
-  assert.match(warnings.join("\n"), /L2 tab switch to a light tab \(dom\): not recorded/);
+  assert.deepEqual(evidence, []);
+  assert.equal(errors.length, 4);
+  assert.match(errors.join("\n"), /L2 tab switch to a light tab \(webgl\): 1 switch\(es\)/);
+  assert.match(errors.join("\n"), /L2 tab switch to a light tab \(dom\): not recorded \(burst\.bench\.ts: Error: wdio failed: 1\)/);
+});
+
+test("an arm asked for that the bench never ran is an error for each of its rows", () => {
+  const one = { machine: results.machine, window: { dom: results.window.dom } };
+  const { series, errors } = seriesPoints(one, machine);
+  assert.equal(series.length, 2);
+  assert.deepEqual(errors, [
+    "L2 tab switch to a light tab (webgl): not recorded (the bench ran no webgl arm)",
+    "L2 tab switch to a tab with 5000 lines of history (webgl): not recorded (the bench ran no webgl arm)",
+  ]);
+});
+
+test("a run with every row asked for recorded has no error", () => {
+  assert.deepEqual(seriesPoints(results, machine).errors, []);
 });
 
 test("the screen mode is what the display looks like, HiDPI when it draws more pixels, and its rate", () => {
@@ -147,7 +162,7 @@ test("the command writes the series and the evidence apart, and no file for an e
   const evidence = join(dir, "evidence.json");
   const done = spawnSync(
     process.execPath,
-    [script, "--results", input, "--displays", shown, "--model", "Mac13,1", "--commit", "7a54a9065", "--out", out, "--evidence-out", evidence],
+    [script, "--results", input, "--displays", shown, "--model", "Mac13,1", "--commit", "7a54a9065", "--arms", "dom,webgl", "--out", out, "--evidence-out", evidence],
     { encoding: "utf8", env: { ...process.env, GITHUB_STEP_SUMMARY: join(dir, "summary.md") } },
   );
   assert.equal(done.status, 0, done.stderr);
@@ -165,7 +180,7 @@ test("the command writes the series and the evidence apart, and no file for an e
   writeFileSync(shown, displays("1920 x 1080 (1080p FHD - Full High Definition)", "1920 x 1080 @ 60.00Hz"));
   const other = spawnSync(
     process.execPath,
-    [script, "--results", input, "--displays", shown, "--model", "Mac13,1", "--commit", "7a54a9065", "--out", otherOut, "--evidence-out", otherEvidence],
+    [script, "--results", input, "--displays", shown, "--model", "Mac13,1", "--commit", "7a54a9065", "--arms", "dom,webgl", "--out", otherOut, "--evidence-out", otherEvidence],
     { encoding: "utf8", env: { ...process.env, GITHUB_STEP_SUMMARY: join(dir, "other-summary.md") } },
   );
   assert.equal(other.status, 0, other.stderr);
@@ -176,8 +191,43 @@ test("the command writes the series and the evidence apart, and no file for an e
   assert.match(other.stdout, /0 series point\(s\), 4 evidence point\(s\); screen 1920x1080 @ 60 Hz/);
   assert.match(readFileSync(join(dir, "other-summary.md"), "utf8"), /recorded as evidence only/);
 
-  const missing = spawnSync(process.execPath, [script, "--results", join(dir, "none.json"), "--displays", shown, "--model", "m", "--commit", "c", "--out", join(dir, "x.json"), "--evidence-out", join(dir, "y.json")], { encoding: "utf8" });
-  assert.equal(missing.status, 0, missing.stderr);
+});
+
+test("the command fails, naming the cause, when the bench measured nothing or a row is missing", () => {
+  const dir = mkdtempSync(join(tmpdir(), "budget-series-"));
+  const script = fileURLToPath(new URL("./budget-series.mjs", import.meta.url));
+  const shown = join(dir, "displays.txt");
+  writeFileSync(shown, displays("3456 x 2234 Retina", "1728 x 1117 @ 120.00Hz"));
+  const run = (input, summary) =>
+    spawnSync(
+      process.execPath,
+      [script, "--results", input, "--displays", shown, "--model", "m", "--commit", "c", "--arms", "dom,webgl", "--out", join(dir, "x.json"), "--evidence-out", join(dir, "y.json")],
+      { encoding: "utf8", env: { ...process.env, GITHUB_STEP_SUMMARY: join(dir, summary) } },
+    );
+
+  // No results.json at all: the bench ran no window spec.
+  const none = run(join(dir, "none.json"), "none.md");
+  assert.equal(none.status, 1, none.stdout);
+  assert.match(none.stdout, /::error title=Budget run measured nothing::.*none\.json was not written/);
   assert.equal(existsSync(join(dir, "x.json")), false);
-  assert.match(missing.stdout, /::warning title=budget run::/);
+
+  // What run 46263494936 wrote: both arms' spec failed in its before-all hook, so nothing was measured.
+  const failed = join(dir, "failed.json");
+  const why = "Error: npx wdio run e2e/wdio.bench.conf.ts --spec e2e/bench/burst.bench.ts --mochaOpts.grep tab switch failed: 1";
+  writeFileSync(failed, JSON.stringify({ machine: results.machine, window: { dom: { "burst.bench.ts failed": why }, webgl: { "burst.bench.ts failed": why } } }));
+  const empty = run(failed, "failed.md");
+  assert.equal(empty.status, 1, empty.stdout);
+  assert.match(empty.stdout, /::error title=Budget row not measured::L2 tab switch to a light tab \(dom\): not recorded \(burst\.bench\.ts: Error: npx wdio/);
+  assert.equal(empty.stdout.match(/::error title=Budget row not measured::/g).length, 4);
+  assert.match(empty.stdout, /0 series point\(s\), 0 evidence point\(s\)/);
+  assert.match(readFileSync(join(dir, "failed.md"), "utf8"), /\*\*Not measured:\*\* L2 tab switch/);
+  assert.equal(existsSync(join(dir, "y.json")), false);
+
+  // One arm measured and the other not: what was measured is kept as evidence, and the job still fails.
+  const half = join(dir, "half.json");
+  writeFileSync(half, JSON.stringify({ machine: results.machine, window: { dom: results.window.dom, webgl: { "burst.bench.ts failed": why } } }));
+  const partial = run(half, "half.md");
+  assert.equal(partial.status, 1, partial.stdout);
+  assert.equal(JSON.parse(readFileSync(join(dir, "y.json"), "utf8")).length, 2);
+  assert.equal(partial.stdout.match(/::error title=Budget row not measured::/g).length, 2);
 });

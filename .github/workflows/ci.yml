@@ -794,6 +794,81 @@ jobs:
         if: ${{ !cancelled() }}
         continue-on-error: true
         run: node tools/slowest-tests.mjs target/nextest/ci/junit.xml
+  # **The app's tests with the `e2e` feature on** (#7872). Every other run of the app's tests
+  # leaves it off, so a test or module gated on it (the scenario seams of `poolfollow`,
+  # `chatevents` and `opener`, and `e2eforge`) compiled nowhere and could rot, and a test of code
+  # whose `e2e` branch differs (`createproject`, `forgeaccounts`, `artifact_links`, `pane_links`,
+  # the `e2e_only` commands `ipc::tests` read) ran only its other branch. So this runs the whole lib
+  # suite once in the `e2e` build: nothing to pick, no list or names to keep. A job of its own,
+  # beside `rust-app`, because that build is nearly a whole tree's: the WebDriver plugins change
+  # features of crates near its root (`serde_json`, `tokio`, `tauri`), so it shares nothing with
+  # the plain build. As a step of `forgeroute` it took that job to 19.4 minutes (#8087). The app's
+  # lib suite only, as in `rust-app`: `purlis-cli`'s tests have no `e2e`. The rest is
+  # `rust-build-app`'s and `rust-app`'s setup, for the same build and the same tests.
+  rust-app-e2e:
+    name: rust tests (app, e2e feature)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=mold
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # `rust-build-app`'s, for the same one large rustc of `purlis_app_lib`'s tests (#7200).
+      - name: Swap, 12 GB, on the temporary disk
+        run: |
+          sudo swapoff -a
+          sudo fallocate -l 12G /mnt/purlis-swap
+          sudo chmod 600 /mnt/purlis-swap
+          sudo mkswap /mnt/purlis-swap
+          sudo swapon /mnt/purlis-swap
+      # `rust-app`'s: the start tests need bubblewrap and socat (ADR 0067 §1), and the build mold.
+      - name: Tauri's Linux build dependencies, the sandbox's programs and the linker
+        timeout-minutes: 11
+        uses: ./.github/actions/linux-packages
+        with:
+          tauri: true
+          packages: bubblewrap socat mold
+      - uses: ./.github/actions/rust-toolchain
+      # A key of its own, since no other job builds these features. Only `main` saves one, as
+      # `rust-build-app` explains.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust-app-e2e
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # tauri::generate_context! reads the built frontend, so it has to exist before a build.
+      - run: mkdir -p app/dist
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
+      # `rust-app`'s: the pinned engine's AppArmor profile, as the .deb installs it (#2835).
+      - name: The pinned engine may make its sandbox, as the .deb sets it up
+        run: |
+          echo '@{HOMEDIRS}+=/tmp/' | sudo tee /etc/apparmor.d/tunables/home.d/purlis-ci >/dev/null
+          sudo install -m 0644 crates/purlis-core/src/browsers/purlis-engine.apparmor /etc/apparmor.d/purlis-engine
+          sudo apparmor_parser -r -T -W /etc/apparmor.d/purlis-engine
+      # `rust-app`'s: the names the studio probe's network tests look up (#3261).
+      - name: The studio probe's names
+        uses: ./.github/actions/studio-probe-names
+      # `rust-build-app`'s: the programs the tests run beside their own binaries, built once.
+      - name: The probes and the fake harness the tests run
+        run: cargo build --locked -p extension-probe -p check-probe -p fake-harness -p purlis-linux-sandbox --bins
+      # The binaries `rust-app`'s archive carries: the window's own, which the host-process tests
+      # start as the session host, built with the feature as their lib is, and `purlis`, whose
+      # hook a chat runs. A test builds a missing one itself (`testrun::built`), but the first
+      # host test then waits out its 20 s for the host over a whole build of the app.
+      - name: The app and the CLI the tests start
+        run: |
+          cargo build --locked -p purlis-app --features e2e --bin purlis-app
+          cargo build --locked -p purlis-cli --bin purlis
+      # `rust-app`'s filter, with `--no-tests fail`: a build that lists no test is red.
+      - name: Run the tests
+        run: tools/no-orphans.sh --reap -- cargo nextest run --locked -p purlis-app --lib --features e2e --profile ci --no-tests fail -E "not test(/::in_a_docker_pool\$/) & $(node tools/quarantine.mjs nextest)"
+      - name: Annotate the slowest tests
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: node tools/slowest-tests.mjs target/nextest/ci/junit.xml
   # **The Git LFS stage against a real git-lfs** (#4162): a clone through `repocmd::clone`, with
   # nothing standing in for `git lfs pull`, against an LFS server the tests hold on a loopback
   # port. Named, and `#[ignore]`d everywhere else, so no other job needs git-lfs; `--no-tests fail`
@@ -894,6 +969,10 @@ jobs:
       # The app's `e2e` feature, so what only the scenario build compiles (`ipc_commands.rs`'s
       # `e2e_only` and what it calls, #2836) is linted too.
       - run: cargo clippy -p purlis-app --lib --features e2e --locked -- -D warnings
+      # The core with `e2e-clock` alone, so its build probe (`forge::budget`'s `e2e_clock_probe`)
+      # proves that the feature the app's `e2e` build will carry has the test clock and none of
+      # `test-support`'s other items (R-605, D25.6).
+      - run: cargo clippy -p purlis-core --lib --features e2e-clock --locked -- -D warnings
       # The forge route is on in every build (one login, ADR 0128): the app's `forge-wiring`
       # feature exists and a default feature turns it on, and so does the core's, whose listener
       # it needs. Left out only by `--no-default-features`.
@@ -986,21 +1065,21 @@ jobs:
       - name: The forgeroute tests
         run: tools/no-orphans.sh --reap -- cargo nextest run --locked -p purlis-app --lib --profile ci --no-tests fail -E 'test(/^forgeroute::/)'
   # The required check `rust (fmt, clippy, test)`: green only when the lint, the doctests, the
-  # build and every part of `rust` are. `!cancelled()` so a red one still reports here as red, not as skipped, which a
-  # required check would count as passing.
+  # build, every part of `rust` and the app's tests under `e2e` are. `!cancelled()` so a red one
+  # still reports here as red, not as skipped, which a required check would count as passing.
   # Skipped is green only when the change touched nothing Rust reads (`changes`).
   rust-checks:
     name: rust (fmt, clippy, test)
-    needs: [changes, lint, rust-build, rust-build-app, rust, rust-app, rust-doctests, git-lfs, forgeroute]
+    needs: [changes, lint, rust-build, rust-build-app, rust, rust-app, rust-app-e2e, rust-doctests, git-lfs, forgeroute]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     steps:
-      - name: The lint, the build, every part, the doctests, real git-lfs and the forge route's tests passed
+      - name: The lint, the build, every part, the app under e2e, the doctests, real git-lfs and the forge route's tests passed
         env:
           SCOPE: ${{ needs.changes.outputs.rust }}
-          RESULTS: ${{ needs.lint.result }} ${{ needs.rust-build.result }} ${{ needs.rust-build-app.result }} ${{ needs.rust.result }} ${{ needs.rust-app.result }} ${{ needs.rust-doctests.result }} ${{ needs.git-lfs.result }} ${{ needs.forgeroute.result }}
+          RESULTS: ${{ needs.lint.result }} ${{ needs.rust-build.result }} ${{ needs.rust-build-app.result }} ${{ needs.rust.result }} ${{ needs.rust-app.result }} ${{ needs.rust-app-e2e.result }} ${{ needs.rust-doctests.result }} ${{ needs.git-lfs.result }} ${{ needs.forgeroute.result }}
         run: |
-          if [ "$SCOPE" = false ]; then want="skipped skipped skipped skipped skipped skipped skipped skipped"; else want="success success success success success success success success"; fi
+          if [ "$SCOPE" = false ]; then want="skipped skipped skipped skipped skipped skipped skipped skipped skipped"; else want="success success success success success success success success success"; fi
           echo "scope: ${SCOPE:-unknown}, results: $RESULTS"
           test "$RESULTS" = "$want"
   # **The parity suite against a Docker pool** (#2045, spec #2041): the behaviour suite
@@ -1084,7 +1163,8 @@ jobs:
       - name: The runner image of this build, and the parity suite's around it, by digest
         if: steps.scope.outputs.run == 'true'
         env:
-          # runner-image/fetch-forge-programs.sh fetches gh's package through the API with it.
+          # runner-image/fetch-forge-programs.sh fetches gh's package through the API with it,
+          # when the runner image's base is built here (runner-image/build-here.sh).
           GH_TOKEN: ${{ github.token }}
         run: tests/parity/build-images.sh
       # The Linux wrap's listen in a container, as a Docker pool runs one: the runner's seccomp
@@ -2658,53 +2738,22 @@ jobs:
       # its chat's start (`app/e2e/pool-runner.Dockerfile`), pushed to a registry of this job's
       # own: a pool names its image by digest alone.
       #
-      # Its job is a required check (#5176), and each of these fetches from the network: the
-      # registry's image, gh's and glab's packages, Ubuntu's archive. So each command that fetches
-      # is asked up to four times, 30 s more apart each time, before it fails the job; a build
-      # asked again starts from the layers its last try finished, so only what failed is fetched
-      # again. apt asks each of its own files again too (`Acquire::Retries`).
-      #
-      # Its apt layer comes from the Actions cache (#7781), as the operator's kind run takes its
-      # own (`operator.yml`, which says why): built here around an empty binary and plugin, so
-      # the cache holds the base and that layer and never this build's binary, on the builder the
-      # image's own build then uses. A failure here is not the job's: that build runs apt itself.
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        if: matrix.pool
-        id: buildx
-        # Without it the image is built on Docker's own builder, as before (no cache).
-        continue-on-error: true
-        with:
-          use: false
-      - name: gh's and glab's packages, checked, and an empty context for the apt layer
-        if: matrix.pool
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          runner-image/fetch-forge-programs.sh "$(dpkg --print-architecture)" "$RUNNER_TEMP/forge-programs"
-          mkdir -p "$RUNNER_TEMP/apt-layer/plugin" && touch "$RUNNER_TEMP/apt-layer/purlis"
-          echo "RUNNER_IMAGE_ARCH=$(dpkg --print-architecture)" >> "$GITHUB_ENV"
-      - name: The runner image's apt layer, for Pool setup's run
-        if: matrix.pool && steps.buildx.outputs.name != ''
-        continue-on-error: true
-        timeout-minutes: 15
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          builder: ${{ steps.buildx.outputs.name }}
-          context: ${{ runner.temp }}/apt-layer
-          file: runner-image/Dockerfile
-          build-contexts: forge-programs-${{ env.RUNNER_IMAGE_ARCH }}=${{ runner.temp }}/forge-programs
-          provenance: false
-          outputs: type=cacheonly
-          cache-from: type=gha,scope=runner-image-apt-pool-setup-${{ env.RUNNER_IMAGE_ARCH }}
-          # Only main saves (#5858); every ref reads.
-          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,mode=min,scope=runner-image-apt-pool-setup-{0},ignore-error=true', env.RUNNER_IMAGE_ARCH) || '' }}
+      # Its job is a required check (#5176). The image is built on the base
+      # `runner-image/base.json` pins, pulled by digest, so Ubuntu's archive is never asked
+      # (#8248); only a change to the base's own stage builds it here, from the archive, and an
+      # apt that could not reach the archive is then the step's one cause
+      # (`runner-image/build-here.sh`). Each command that fetches is asked up to four times, 30 s
+      # more apart each time, before it fails the job.
       - name: The runner image of this build, for Pool setup's run, by digest
+        id: runner-image
         if: matrix.pool
         # It takes 1-17 min. A stalled pull or build held the queue head for the job's whole 60 min
         # (2026-11-10, #6094), so it fails here and frees the queue sooner.
         timeout-minutes: 20
         env:
-          BUILDER: ${{ steps.buildx.outputs.name }}
+          # runner-image/fetch-forge-programs.sh fetches gh's package through the API with it,
+          # when the base is built here.
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           again() {
@@ -2721,10 +2770,7 @@ jobs:
           docker run --detach --publish 127.0.0.1:5000:5000 --name registry "$registry"
           context="$RUNNER_TEMP/runner"
           cp -R app/src-tauri/plugin "$context/plugin"
-          # On the apt layer's builder (Docker's own when buildx's setup failed), loaded into
-          # Docker, where the build below starts from it.
-          again docker buildx build ${BUILDER:+--builder "$BUILDER"} --load --file runner-image/Dockerfile \
-            --build-context "forge-programs-$RUNNER_IMAGE_ARCH=$RUNNER_TEMP/forge-programs" --tag purlis-runner:scenario "$context"
+          runner-image/build-here.sh "$context" purlis-runner:scenario
           # Its Dockerfile copies nothing in, so its context is an empty folder: stdin, as before,
           # would be read once and empty on a second try.
           mkdir -p "$RUNNER_TEMP/pool-runner"
@@ -3025,8 +3071,9 @@ jobs:
           retention-days: 14
       # Each failed test as an annotation on its spec's line, with its assertion: the checks API
       # carries annotations, so a failure reads there without the log or the artifact.
+      # Not after the runner image's build failed: that step names its own cause (#8248).
       - name: The failed scenario tests, as annotations
-        if: failure()
+        if: failure() && steps.runner-image.outcome != 'failure'
         run: node ../tools/e2e-annotations.mjs logs/failures.jsonl
         working-directory: app
       - if: failure()
