@@ -310,6 +310,7 @@ mod gh_run_view_jobs_pr_list_search_and_dependabot_alerts_are_answered_on_the_ch
 mod harness_profiles;
 mod no_automatic_read_takes_the_index_lock;
 mod no_count_says_thing_s;
+mod no_effort_test_sleeps_or_reads_the_real_clock;
 mod no_held_act_is_performed_without_the_persons_press;
 mod no_multi_step_git_operation_runs_at_a_plane_root;
 mod no_old_name_is_spelled_in_the_window_or_its_assets;
