@@ -307,7 +307,7 @@ impl History<'_> {
 
     /// `run`, noted unanswered where it is none or has no exit code, and, unless
     /// `any_exit_answers`, where it exited other than 0: git refuses for passing reasons too
-    /// (an owner it does not trust yet, a link it will not follow, a pack being rewritten).
+    /// (an owner it does not trust, a link it will not follow, a pack being rewritten).
     fn answer<R>(
         &self,
         run: Option<R>,
