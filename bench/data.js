@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795962493101,
+  "lastUpdate": 1795962549283,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -60858,6 +60858,48 @@ window.BENCHMARK_DATA = {
             "value": 101.29126049999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.181, 101.233, 101.291, 101.464, 101.848 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "20c7cf62101161f784b5e78eb77660b190f1cb7f",
+          "message": "Repos view T3 + T7: stories read a pinned now; a story-changing PR draws both browsers' baselines (#8246)\n\n* T7 (#8113): red tests: a pull request that changes a story runs both browsers\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JRP5Y9RD28VV1NAEHA6G60\nPurlis-Persona: steward\n\n* T7 (#8113): a pull request that changes a story draws both browsers' baselines\n\nstoriesBrowsers reads the change's paths: a story file or a picture under\n__screenshots__/ runs Chromium's stories shards too, and a change that\ncannot be read runs both. Amends ADR 0127's ready gate (D24.13); the\nlabel stays for a Chromium-only change with no story or picture.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JRP5Y9RD28VV1NAEHA6G60\nPurlis-Persona: steward\n\n* T3 (#8114): red tests: stories read a pinned now, and text at 200%\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JRP5Y9RD28VV1NAEHA6G60\nPurlis-Persona: steward\n\n* T3 (#8114): stories read a pinned now, and text at 200%\n\nrowClock.ts's clockNow() is the window's one read of the time behind a\ndrawn age: Date.now() unless a story pins it. useNow, Your hosts, a skill\nsource's checked age and the other drawn times read it. stories.testkit.ts\nexports pinnedNow(iso), advance(ms), atTwiceTheText and\nexpectReadableAtTwiceTheText; storyKit.stories.tsx shows them.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JRP5Y9RD28VV1NAEHA6G60\nPurlis-Persona: steward\n\n* T3/T7: review fixes\n\n- the chat state clock stamps a state's start from clockNow, as its row\n  time reads it (ChatsSection, PlaneView), and studio links and snooze\n  ends read it too\n- a story's first render pins quietly: no other part is updated during it\n- advance refuses a clock no story has pinned, so no pin outlives a story\n- the pinned story asserts no local-zone day; pinnedNow says the pin is\n  the window's one clock\n- the story-paths ci-scope test removes its repo on failure too\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JRP5Y9RD28VV1NAEHA6G60\nPurlis-Persona: steward\n\n* T7: leave stories.yml's header comment as main has it\n\nThe ADR 0127 amendment and docs/component-stories.md say what the\ncomment said; this keeps the pull request free of CI files.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8JRP5Y9RD28VV1NAEHA6G60\nPurlis-Persona: steward\n\n* T3 (#8114): the story kit's baselines, from PR #8246's own stories run\n\nPinned Age and At Twice The Text, every cell, Chromium and WebKit\n(run 46243034177), pulled with tools/story-baselines-pull.mjs.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8JRP5Y9RD28VV1NAEHA6G60\nPurlis-Persona: steward\n\n* T3 review: red tests: a throwing story leaves no pin, an artifact's freshness reads the window's clock\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8JRP5Y9RD28VV1NAEHA6G60\nPurlis-Persona: steward\n\n* T3 review fixes: no pin outlives a story that throws; an artifact's freshness reads the window's clock\n\n- .storybook/cell.setup.ts calls unpinAfterAStory() before every story\n  test: a story whose first render throws is never mounted, so its\n  decorator's effect never undoes the pin or the doubled root\n- artifacts.freshness defaults now to clockNow()\n- pinClock: a clock that ticked holds what it read (nowRead after tick)\n- snoozeEnds back on the real clock in AllChats and AsksSnooze: an end\n  sent to the core, not a drawn age\n- ADR and doc: __screenshots__ under app/src\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8JRP5Y9RD28VV1NAEHA6G60\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T13:09:24Z",
+          "tree_id": "43fe86d26aaa6e94e0e80806cbf2ef95c754f3f5",
+          "url": "https://github.com/purlis/purlis/commit/20c7cf62101161f784b5e78eb77660b190f1cb7f"
+        },
+        "date": 1795962541111,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.336781,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.328, 0.334, 0.337, 0.338, 0.350 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.419759,
+            "unit": "ms",
+            "extra": "median of 5 runs: 15.972, 16.410, 16.420, 16.707, 16.708 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.1402445,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.700, 100.725, 101.140, 101.710, 101.860 ms"
           }
         ]
       }
