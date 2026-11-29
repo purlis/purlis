@@ -130,23 +130,35 @@ pub fn of_the_plane<'a>(
             Ok(found) => found,
             Err(why) => return Request::Unasked(why),
         };
-        match found.forge.backend().by_head(caller, &found.path, branch) {
-            Ok(Some(request)) => match request.state {
-                State::Merged { .. } => Request::Merged {
-                    number: request.number,
-                    head_ref: head_ref(found.forge.kind, request.number),
-                    head: request.head,
-                },
-                State::Closed => Request::Closed {
-                    number: request.number,
-                    head_ref: head_ref(found.forge.kind, request.number),
-                    head: request.head,
-                },
-                State::Open => Request::NotMerged,
+        read(
+            found.forge.kind,
+            found.forge.backend().by_head(caller, &found.path, branch),
+        )
+    }
+}
+
+/// **What a forge of `kind` answered of a branch's newest request**, as a [`Request`]: its
+/// state, with the number and the head a merged or closed one carries.
+fn read(
+    kind: crate::forge::Kind,
+    answered: Result<Option<crate::forge::pr::Request>, crate::forge::ForgeError>,
+) -> Request {
+    match answered {
+        Ok(Some(request)) => match request.state {
+            State::Merged { .. } => Request::Merged {
+                number: request.number,
+                head_ref: head_ref(kind, request.number),
+                head: request.head,
             },
-            Ok(None) => Request::NotMerged,
-            Err(why) => Request::Unasked(why.to_string()),
-        }
+            State::Closed => Request::Closed {
+                number: request.number,
+                head_ref: head_ref(kind, request.number),
+                head: request.head,
+            },
+            State::Open => Request::NotMerged,
+        },
+        Ok(None) => Request::NotMerged,
+        Err(why) => Request::Unasked(why.to_string()),
     }
 }
 
