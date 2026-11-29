@@ -37,7 +37,11 @@ describe("the confirm list's stories (#8118)", () => {
     await walk(composed.OneGoesOneStays);
   });
   it("a_list_with_nothing_going_offers_no_main_act", () => walk(composed.NothingGoes));
-  it("the_main_button_waits_for_its_answer", () => walk(composed.WaitsForItsAnswer));
+  it("the_main_button_waits_for_its_answer", async () => {
+    await walk(composed.WaitsForItsAnswer);
+    cleanup();
+    await walk(composed.ClosesWhileTheAnswerIsOut);
+  });
   it("a_changed_item_is_marked", () => walk(composed.ChangedItems));
   it("group_heads_are_named_and_the_keys_pass_over_them", () => walk(composed.GroupHeads));
   it("each_size_slot_state_reads_its_words_and_its_name", () => walk(composed.SizeSlots));

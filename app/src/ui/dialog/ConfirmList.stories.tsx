@@ -435,7 +435,16 @@ export const ChangedItems: Story = {
   args: {
     list: {
       ...PUT_AWAY,
-      goes: PUT_AWAY_GOES.slice(0, 5).map((one, at) => ({ ...one, changed: at === 1 || at === 3 })),
+      goes: [
+        // Stale and changed: two sentences, each its own.
+        {
+          ...FOLDERS[70],
+          branch: "kept",
+          size: { state: "known", total: 9 * GB, measured_at: NOW_S - 2 * 3600, stale: true },
+          changed: true,
+        },
+        ...PUT_AWAY_GOES.slice(0, 5).map((one, at) => ({ ...one, changed: at === 1 || at === 3 })),
+      ],
       stays: [],
     },
   },
@@ -443,14 +452,35 @@ export const ChangedItems: Story = {
     const dialog = await opened(userEvent, "Put folders away?");
     const items = itemsOf(listOf(dialog, "Goes"));
     const marked = items.filter((item) => item.querySelector("[data-confirm-changed]") !== null);
-    await expect(marked).toHaveLength(2);
+    await expect(marked).toHaveLength(3);
     for (const item of marked) {
       await expect(item.querySelector("[data-confirm-changed]")).toHaveTextContent("Changed");
       await expect(item).toHaveAccessibleDescription(/This changed since the list opened\./);
     }
     for (const item of items.filter((one) => !marked.includes(one)))
       await expect(item).not.toHaveAccessibleDescription(/changed/);
+    // The stale and changed one, largest, first: each sentence whole in its own place.
+    const both = items[0];
+    await expect(both).toHaveAccessibleDescription(
+      "Measured 2 hours ago This changed since the list opened.",
+    );
     await pictureNow();
+    // The row's tooltip, as the keyboard is on it, is its size's alone.
+    await untilFocused(() => both, "the list starts on its first item");
+    await userEvent.keyboard("{ArrowDown}{ArrowUp}");
+    await waitFor(() =>
+      expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("Measured 2 hours ago"),
+    );
+    await userEvent.keyboard("{Escape}");
+    // The mark's own, under the pointer.
+    const mark = both.querySelector<HTMLElement>("[data-confirm-changed]");
+    if (mark === null) throw new Error("the stale and changed item draws no Changed mark");
+    await userEvent.hover(mark);
+    await waitFor(() =>
+      expect(
+        [...document.querySelectorAll('[role="tooltip"]')].map((one) => one.textContent),
+      ).toContain("This changed since the list opened."),
+    );
   },
 };
 
@@ -654,8 +684,12 @@ export const ReturnsToItsOpener: Story = {
     const dialog = await opened(userEvent, "Put folders away?");
     await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await untilFocused(() => opener, "Cancel: the keyboard is back on the opener");
+    await expect(statusOf()).toHaveTextContent("Cancelled · 0 acts");
   },
 };
+
+/** What the view says was answered, under it. */
+const statusOf = () => within(document.body).getByRole("status", { hidden: true });
 
 /** With its opener gone while it is open, closed by Esc, the keyboard is on the tile's filter. */
 export const ReturnsToItsTile: Story = {
@@ -668,6 +702,29 @@ export const ReturnsToItsTile: Story = {
       () => within(document.body).queryByRole("button", { name: "Finished" }),
       "Esc with the opener gone: the keyboard is on the tile's filter",
     );
+    await expect(statusOf()).toHaveTextContent("Cancelled · 0 acts");
+  },
+};
+
+/**
+ * **While the answer is out, Cancel and Esc still close** (R-361): the main button waits, the
+ * ways out do not. Pressed, then Esc; pressed again, then Cancel.
+ */
+export const ClosesWhileTheAnswerIsOut: Story = {
+  args: { answer: "when told", list: TWO_GO },
+  play: async ({ userEvent }) => {
+    for (const how of ["Esc", "Cancel"] as const) {
+      const dialog = await opened(userEvent, "Put folders away?");
+      const main = within(dialog).getByRole("button", { name: "Put away" });
+      await userEvent.click(main);
+      await waitFor(() => expect(main).toHaveAccessibleDescription("Waiting for the answer."));
+      if (how === "Esc") await userEvent.keyboard("{Escape}");
+      else await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(within(document.body).queryByRole("dialog")).toBeNull());
+      await expect(statusOf()).toHaveTextContent(
+        how === "Esc" ? "Cancelled · 1 act" : "Cancelled · 2 acts",
+      );
+    }
   },
 };
 

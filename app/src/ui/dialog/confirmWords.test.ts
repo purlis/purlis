@@ -69,6 +69,15 @@ describe("the confirm list's summary (R-361, R-420, R-634)", () => {
     expect(summarySaid({ goes: 0, stays: 1, bytes: 0, unmeasured: 0 })).toBe("1 stays");
   });
 
+  it("claims no figure at all while none of what goes is measured", () => {
+    expect(summarySaid({ goes: 2, stays: 1, bytes: 0, unmeasured: 2 })).toBe(
+      "2 folders go · 2 not measured · 1 stays",
+    );
+    expect(summarySaid({ goes: 1, stays: 0, bytes: 0, unmeasured: 1 })).toBe(
+      "1 folder goes · 1 not measured",
+    );
+  });
+
   it("claims no more than it measured while sizes are not measured", () => {
     expect(summarySaid({ goes: 5, stays: 1, bytes: 3 * GB, unmeasured: 2 })).toBe(
       "5 folders go, at least 3.0 GB back · 2 not measured · 1 stays",
