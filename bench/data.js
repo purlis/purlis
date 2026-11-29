@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795937451609,
+  "lastUpdate": 1795940593119,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -60312,6 +60312,48 @@ window.BENCHMARK_DATA = {
             "value": 101.59130099999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.236, 101.190, 101.591, 101.722, 101.868 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "de10f0441da852271114eb0b9e970f3c46b37b69",
+          "message": "T4: the copy lint retires landed and stale (R-608) (#8231)\n\n* T4 (#8122): red tests for the copy lint's landed and stale (R-608)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JRPQ3303917S1TGTCMTJ4Q\nPurlis-Persona: steward\n\n* T4 (#8122): the copy lint retires landed and stale (R-608)\n\nRETIRED gains /\\blanded\\b/i and /\\bstale\\b/i, each with what to say\ninstead. The window's six strings that say stale today go on\ncopy.test.ts's RETIRED_TERM_DEBT with their reasons; no Rust sentence\nsays either. copy.rust.test.ts spares landed under\ncrates/purlis-core/src/change/, where a change's member lands.\n\nPart of #7990.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JRPQ3303917S1TGTCMTJ4Q\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T07:44:17Z",
+          "tree_id": "7d24dcbbad3a51f2b1b275f26042bfa83ad0704d",
+          "url": "https://github.com/purlis/purlis/commit/de10f0441da852271114eb0b9e970f3c46b37b69"
+        },
+        "date": 1795940582258,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6869780000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.673, 0.678, 0.687, 0.698, 0.699 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5320615,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.282, 16.529, 16.532, 16.569, 16.692 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.697839,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.408, 100.642, 101.698, 102.232, 102.883 ms"
           }
         ]
       }
