@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795921586732,
+  "lastUpdate": 1795923161908,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -59976,6 +59976,48 @@ window.BENCHMARK_DATA = {
             "value": 101.6997125,
             "unit": "ms",
             "extra": "median of 5 runs: 101.059, 101.562, 101.700, 102.388, 102.586 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "430ea505d2c705ea799face318842cd1064b9539",
+          "message": "SC-4h: [chats] hibernate_after, each project's idle time, may be off (#7637) (#8072)\n\n* SC-4h: [chats] hibernate_after, each project's idle time, may be off (#7637)\n\npurlis_core::hibernateafter reads and writes [chats] hibernate_after in a\nproject's charter.local.toml: 30m where unset, a spelled time of at least\n10 minutes, or off. A value under 10 minutes or of another shape is refused\nwith a sentence and read as the default; [chats] in charter.toml is refused.\nKept reads it again only once the file's modified time changes.\n\nThe gate gives each candidate its own project's time and picks, among those\nwhose time is up, the longest rested; with none, it arms the first time to\nbe up. One device-wide count of hot chats. A project set to off gives no\ncandidate, and the idle act refuses it, while the operator's Hibernate still\nworks. Changing the setting forgets the kept read and pokes the gate, so the\ndeadline is armed anew.\n\nSettings › Project › Chats › Hibernate after draws it from the core and says\nthe core's refusal under the box. A story, a vitest file, an e2e scenario\nand a changelog fragment.\n\nThe harness-list refusal sentence for an unknown local table now lists\n[chats]; its recorded line moves with it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8GHRWYJ098GD3R5MXM5SB2G\nPurlis-Persona: steward\n\n* SC-4h: the new files of [chats] hibernate_after (#7637)\n\nThe core module and its tests, the Settings row, its story, vitest file and\ne2e scenario, and the changelog fragment, which the previous commit left out.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8GHRWYJ098GD3R5MXM5SB2G\nPurlis-Persona: steward\n\n* SC-4h: the palette's count and Project's group order hold the Chats group (#7637)\n\nThe Chats group and its Hibernate after row are two more palette rows (1496),\nand Project's pages list Chats after Dispatch, as project.ts draws them.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8GHRWYJ098GD3R5MXM5SB2G\nPurlis-Persona: steward\n\n* SC-4h review round: a stale refusal clears, the gate re-arms by its poke, an OFF_HERE refusal lets the pass go on (#7637)\n\n- Hibernate after: putting the box back to what the core reads takes the refusal away, and\n  Enter then leaving sends one set, not two.\n- Held::set_rests_for and a Local whole-file save both forget the kept read and poke the gate;\n  a test with the gate's thread running shows the re-arm comes from the poke.\n- An OFF_HERE refusal answers Refused and keeps nothing, so the pass reads again and takes\n  another project's chat; AT_THE_TARGET and quitting still end it.\n- hibernate_after takes minutes and hours alone (MINUTES_OR_HOURS), as the refusal and\n  docs/ui-copy.md say; plane-format's row says so.\n- The kept read's stamp holds the file's length too; a .gitignore change waits for the next\n  write or start.\n- The story puts the keyboard on the box (the page's filter is first in Tab order).\n- plane-format: profiles' sentence no longer counts its tables.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HGREACSTYE179JFHXWSE7Z\nPurlis-Persona: steward\n\n* SC-4h (#7637): pin that an OFF_HERE refusal keeps nothing, test Gate::refused ends the pass, reflow docs\n\nThe OFF_HERE test now sets the project back to a time and expects the\nchosen chat taken at the next read. A unit test drives Gate::refused with\nAT_THE_TARGET and QUIT_AS_IT_HIBERNATED and expects Read::Nothing with\nnothing kept. Doc lines in spelledtime.rs and autohibernate.rs stay under\n100 columns.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HRWQ4YJ6M8YP0DEGEZEHYE\nPurlis-Persona: steward\n\n* SC-4h: story baselines from the stories run of 5b977eb208 (HibernateAfter's two stories, SettingsSearch's Set here row) (#7637)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M6C6C5TP048KRJ0GFF03FF20\nPurlis-Persona: steward\n\n* SC-4h: hibernate_after and set_hibernate_after answer by name, through crate::answer (#7637)\n\nThe costs gate allows no new call through the unnamed door (off_the_window);\nboth new commands now name themselves, so the ceiling stays 191.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8J7PD5WT4W7FTZ7021P2SNS\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T02:51:00Z",
+          "tree_id": "4868d3f533ab0d66bd1a2932a9ee646e48f45999",
+          "url": "https://github.com/purlis/purlis/commit/430ea505d2c705ea799face318842cd1064b9539"
+        },
+        "date": 1795923150798,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.511415,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.503, 0.503, 0.511, 0.521, 0.534 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.210955999999996,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.049, 16.174, 16.211, 16.243, 16.317 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.0176515,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.579, 101.275, 102.018, 102.609, 103.143 ms"
           }
         ]
       }
