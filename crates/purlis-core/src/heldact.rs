@@ -82,7 +82,8 @@ mod tag;
 mod tip;
 
 pub use ci::{
-    CiDiff, GITLAB_DEFAULT, GitTrees, MOST_DIFF, NoClone, PushCheck, check_push, check_push_since,
+    CiDiff, FetchingTrees, GITLAB_DEFAULT, GitTrees, MOST_DIFF, NoClone, PushCheck,
+    cannot_check_said, check_push, check_push_since,
 };
 pub use handoff::{AsksWindow, Handoff, HeldContext, OwnedWorld};
 pub use holds::{
@@ -233,6 +234,14 @@ impl Prepared {
 
 /// **The trees of a clone**: the pushed commit's tree against the base's, as [`ci`] reads them.
 pub trait Trees: Send + Sync {
+    /// **Makes sure commit `compared` is here to compare with**: a commit the forge reported (the
+    /// default branch's tip, or the branch's tip on the forge), never a chat's. A store that can
+    /// fetch it from the forge does so where it lacks it (#8243). `Err` says, in purlis's words,
+    /// why it could not be looked at: the push is then refused as one that could not be checked.
+    /// A store that cannot say leaves it to [`Trees::changed`], which errs on a missing commit.
+    fn compared(&self, _compared: &HeadSha) -> Result<(), String> {
+        Ok(())
+    }
     /// Every path whose content differs between the trees of `against` and `tip`, added, changed
     /// or removed, with a rename read as the removal and the addition it is. An object the clone
     /// lacks is an error: there is no tree to compare.
@@ -418,6 +427,9 @@ pub enum Refused {
     Text(&'static str),
     /// The push's diff could not be computed or shown.
     CiDiff(String),
+    /// A commit the push is compared with could not be read, so purlis could not look at what it
+    /// changes, for this reason in purlis's words (#8243): trying again reads it again.
+    CannotCheck(String),
     /// The tip does not contain the commit the push would be made on, named here as the person
     /// knows it (`main`, or the branch on the forge): one commit on it with the tip's files would
     /// undo what it has that the tip lacks (#7690).

@@ -13,6 +13,7 @@ import {
   TEST_ONLY,
   annotations,
   builds,
+  canarySees,
   enablers,
   listErrors,
   tauriConfigFeatures,
@@ -129,6 +130,20 @@ test("a feature flag on a cargo build is an error", () => {
   }
 });
 
+// The macOS `build` job's first pass (#7851) compiles everything but the app lib before Tauri's
+// own run, so it asks for the one feature Tauri's run adds: `tauri/custom-protocol`. That
+// feature, spelled that way, is read and handed to `cargo tree`; any other feature is still an
+// error, alone or beside it.
+test("a cargo build asking for Tauri's own tauri/custom-protocol is read with that feature", () => {
+  assert.deepEqual(
+    one('cargo auditable build --profile "$PROFILE" --locked -p purlis-app -p purlis-cli --features tauri/custom-protocol --bin purlis'),
+    { line: 1, manifest: "Cargo.toml", packages: ["purlis-app", "purlis-cli"], features: ["tauri/custom-protocol"] },
+  );
+  for (const flags of ["--features tauri/custom-protocol,e2e", "--features e2e --features tauri/custom-protocol", "-F tauri/custom-protocol", "--all-features --features tauri/custom-protocol"]) {
+    assert.match(one(`cargo build -p a ${flags}`).error, /feature flag/, flags);
+  }
+});
+
 test("a cargo build this check cannot read whole is an error", () => {
   assert.match(one("cargo build --locked").error, /default members/);
   assert.match(one("cargo build --workspace").error, /not a flag this check reads/);
@@ -176,7 +191,14 @@ test("the shipping workflows' builds, as read, one by one", () => {
   const app = { manifest: `${TAURI_PROJECT}/Cargo.toml`, packages: [] };
   assert.deepEqual(read, {
     "release.yml": [
-      // `build`'s one cargo run, Tauri's: the app, the command line and the extensions, one
+      // On macOS, `build`'s first pass before Tauri's run (#7851): the same packages and the feature
+      // Tauri adds, every binary but the app's, so Tauri's run finds purlis-core built.
+      {
+        manifest: "Cargo.toml",
+        packages: ["purlis-app", "purlis-cli", "persona-statistics"],
+        features: ["tauri/custom-protocol"],
+      },
+      // `build`'s cargo run by Tauri, the second pass on macOS: the app, the command line and the extensions, one
       // feature set (R1, #7380).
       { manifest: `${TAURI_PROJECT}/Cargo.toml`, packages: ["purlis-app", "purlis-cli", "persona-statistics"] },
       // `build-signer`: `cargo build --release -p release-manifest --bin sign-updater-archive`,
@@ -384,7 +406,7 @@ test("every workflow today that ships a build is listed", () => {
 // reads: each package's name and its features.
 const workspace = [
   { name: "purlis-session-protocol", features: { "any-stream": [], bench: ["tokio/rt-multi-thread"] } },
-  { name: "purlis-core", features: { fenced: [], "test-support": [] } },
+  { name: "purlis-core", features: { fenced: [], "test-support": ["e2e-clock"], "e2e-clock": [] } },
   { name: "purlis-host", features: { "test-support": [] } },
   { name: "purlis-skills", features: { "test-support": [] } },
   { name: "purlis-terminal", features: { "test-support": [] } },
@@ -434,4 +456,28 @@ test("a release build that turns on any listed test-only feature is an error on 
         "so the build at release.yml:9 (purlis-cli) carries it. Ask for it from [dev-dependencies] only.",
     ]);
   }
+});
+
+test("a canary sees a feature its tests turn on through another feature of the same crate", () => {
+  // `purlis-core/e2e-clock`, which `purlis-core/test-support` implies, as `cargo tree` inverts it
+  // for purlis-cli's build with its dev-dependencies.
+  const tree = [
+    "0purlis-core v0.5.2 (/w/crates/purlis-core)",
+    '1purlis-core feature "e2e-clock"',
+    '2purlis-core feature "test-support"',
+    "3purlis-cli v0.5.2 (/w/crates/purlis-cli) (*)",
+    '1purlis-core feature "default"',
+  ].join("\n");
+  const seen = enablers(tree, { crate: "purlis-core", feature: "e2e-clock" });
+  assert.equal(canarySees(seen, "purlis-cli", "purlis-core"), true);
+  assert.equal(canarySees(seen, "purlis-app", "purlis-core"), false);
+  assert.equal(canarySees(enablers(tree, { crate: "purlis-core", feature: "default" }), "purlis-cli", "purlis-core"), false);
+  // Through another crate's feature, it is not the canary's tests that turn it on.
+  const viaAnother = [
+    "0purlis-core v0.5.2 (/w/crates/purlis-core)",
+    '1purlis-core feature "e2e-clock"',
+    '2purlis-skills feature "test-support"',
+    "3purlis-cli v0.5.2 (/w/crates/purlis-cli)",
+  ].join("\n");
+  assert.equal(canarySees(enablers(viaAnother, { crate: "purlis-core", feature: "e2e-clock" }), "purlis-cli", "purlis-core"), false);
 });

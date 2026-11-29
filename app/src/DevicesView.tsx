@@ -61,6 +61,7 @@ import {
 } from "./devices";
 import { DEVICES_TITLE } from "./tabs";
 import { projectName } from "./projectName";
+import { clockNow } from "./rowClock";
 
 /**
  * **Where a row's chat is, where the window holds more than one project** (#3534): ` in <project>`,
@@ -262,7 +263,7 @@ function DiskTrouble({ trouble }: { trouble: ReturnType<typeof diskTrouble> }) {
 }
 
 /** **The view tab**: the devices, then each pool's use. */
-export function DevicesView({ now = new Date() }: { now?: Date }) {
+export function DevicesView({ now = new Date(clockNow()) }: { now?: Date }) {
   const { read, asked, disk } = useDevices();
   // The pool a key-changed runner's row asks to remove, the one being removed, and what its
   // removal left (#3533). It asks first, with the Pools settings' own question.

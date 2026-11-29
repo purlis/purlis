@@ -11,12 +11,11 @@
 //! answer, and counts what it was sent the way GitHub and GitLab count it. That count, not the
 //! meter's, is what the acceptance holds: under 1,000 counted requests in the hour.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use purlis_core::forge::backend::Transports;
-use purlis_core::forge::budget::{Clock, HOURLY_ALLOWANCE};
+use purlis_core::forge::budget::{Clock, HOURLY_ALLOWANCE, VirtualClock};
 use purlis_core::forge::http::{ApiRoot, TokenSource};
 use purlis_core::forge::poll::{self, Focus, Poller};
 use purlis_core::forge::route::{HostScope, Resolver, SignIn};
@@ -30,13 +29,6 @@ const START: u64 = 1_800_000_000;
 
 /// The open requests: 25 in each of two repos.
 const REQUESTS: usize = 50;
-
-struct VirtualClock(AtomicU64);
-impl Clock for VirtualClock {
-    fn now(&self) -> u64 {
-        self.0.load(Ordering::SeqCst)
-    }
-}
 
 struct Fixed;
 impl TokenSource for Fixed {
@@ -149,7 +141,7 @@ fn an_hour(kind: Kind, focus: Focus, watches: Vec<Call>, remaining: u64) -> (See
         .build()
         .unwrap();
     let server = rt.block_on(MockServer::start());
-    let clock = Arc::new(VirtualClock(AtomicU64::new(START)));
+    let clock = Arc::new(VirtualClock::new(START * 1_000, 0));
     let seen = Arc::new(Mutex::new(Seen::default()));
     rt.block_on(
         Mock::given(wiremock::matchers::method("GET"))
@@ -177,7 +169,7 @@ fn an_hour(kind: Kind, focus: Focus, watches: Vec<Call>, remaining: u64) -> (See
     let mut poller = Poller::new(watches);
     let mut now = START;
     while now < START + 3_600 {
-        clock.0.store(now, Ordering::SeqCst);
+        clock.set_wall(now * 1_000);
         let every = poll::interval(focus, poller.len(), &meter.usage(), now);
         for call in poller.due(now, every) {
             let transport = resolver.for_caller(&caller).unwrap();

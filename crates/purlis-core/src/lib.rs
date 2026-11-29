@@ -225,6 +225,7 @@ pub mod poollogins;
 pub mod pools;
 #[cfg(unix)]
 pub mod poolsetup;
+pub mod poolstatus;
 pub mod prerequisites;
 pub mod process;
 pub mod profiles;

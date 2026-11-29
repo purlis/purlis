@@ -1411,6 +1411,94 @@ fn a_blob_git_cannot_read_at_head_is_strict_and_only_a_missing_path_is_no_file()
 }
 
 #[test]
+fn the_committed_file_at_head_is_read_with_no_program_started() {
+    // #8068, FS-C1c: `HEAD` and its blob are read in this process, and each read reads them as
+    // they stand, so the working tree's file is still never the project's.
+    let _home = OwnConfigHome::new();
+    let open = "[policy]\ntemplate = \"open\"\n";
+    let root = a_committed_plane(open);
+    std::fs::write(
+        root.path().join("charter.toml"),
+        "[policy]\ntemplate = \"strict\"\n",
+    )
+    .expect("an edit not committed");
+    let (text, tally) = crate::forklock::counting::counted(|| committed_text(root.path()));
+    assert_eq!(text, Ok(Some(open.to_owned())));
+    assert_eq!(tally.started, 0, "{:?}", tally.programs);
+    let (_, tally) = crate::forklock::counting::counted(|| in_force(root.path()));
+    assert_eq!(tally.started, 0, "{:?}", tally.programs);
+
+    // A commit that moves `HEAD` is read at once: nothing was kept from the read before.
+    for args in [
+        &["add", "charter.toml"][..],
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "strict",
+        ],
+    ] {
+        let ran = git_in(root.path(), args);
+        assert!(ran.status.success(), "{args:?}: {ran:?}");
+    }
+    assert_eq!(Settings::read(root.path()).template, Template::Strict);
+}
+
+#[test]
+fn a_plane_below_its_repositorys_top_reads_its_own_file_at_head_in_process() {
+    // `./charter.toml` is the plane's own file, as git names it asked in the plane's folder,
+    // not the one at the repository's top.
+    let _home = OwnConfigHome::new();
+    let top = plane("[policy]\ntemplate = \"strict\"\n", None);
+    let below = top.path().join("below");
+    std::fs::create_dir(&below).expect("a folder below");
+    std::fs::write(
+        below.join("charter.toml"),
+        "[policy]\ntemplate = \"open\"\n",
+    )
+    .expect("its file");
+    for args in [
+        &["init", "-q"][..],
+        &["add", "."],
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "p",
+        ],
+    ] {
+        let ran = git_in(top.path(), args);
+        assert!(ran.status.success(), "{args:?}: {ran:?}");
+    }
+    let (text, tally) = crate::forklock::counting::counted(|| committed_text(&below));
+    assert_eq!(text, Ok(Some("[policy]\ntemplate = \"open\"\n".to_owned())));
+    assert_eq!(tally.started, 0, "{:?}", tally.programs);
+}
+
+#[test]
+fn under_a_brokered_commands_isolation_git_reads_the_committed_file() {
+    // An isolation gives git a ceiling and pinned git directories the in-process read does not
+    // take, so git is asked there, and answers as it always has.
+    let _home = OwnConfigHome::new();
+    let open = "[policy]\ntemplate = \"open\"\n";
+    let root = a_committed_plane(open);
+    let held = crate::worktree::git::Isolated::default();
+    let (text, tally) = crate::forklock::counting::counted(|| {
+        crate::worktree::git::isolated(&held, || committed_text(root.path()))
+    });
+    assert_eq!(text, Ok(Some(open.to_owned())));
+    assert!(tally.started > 0, "git was not asked");
+}
+
+#[test]
 fn a_head_git_could_not_read_once_is_never_kept_as_accepted() {
     // #7073: strict while git cannot read `HEAD`, and back to what was pressed once it can,
     // with no press: a git that failed once is no tightening the project made.

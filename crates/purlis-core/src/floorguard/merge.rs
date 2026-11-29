@@ -1157,10 +1157,20 @@ fn filled_in(spelled: &str, bound: Option<&str>) -> bool {
                         && plain_expansions_only(body)
                         && !brace_held(&bare, lead));
                 }
-                // A span with something else beside it: any expansion in it is not alone.
+                // A span with something else beside it: an expansion in it is one word only
+                // after a plain literal start that is no `-` (`body=@"$TMPDIR"/x.md`, #8085):
+                // the start cannot be a flag, and nothing in double quotes is split or
+                // globbed. Anything else beside it is read on, and held where it expands.
                 match end {
                     Some(at) => {
-                        if chars[i + 1..at - 1].iter().any(|&q| q == '$' || q == '`') {
+                        let body = &chars[i + 1..at - 1];
+                        let after_plain_start = lead == Some(i)
+                            && !bare.is_empty()
+                            && !bare.starts_with('-')
+                            && !chars[..i].contains(&'\\');
+                        if body.iter().any(|&q| q == '$' || q == '`')
+                            && !(after_plain_start && plain_expansions_only(body))
+                        {
                             return true;
                         }
                         i = at;

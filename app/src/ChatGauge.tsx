@@ -6,6 +6,7 @@ import { useOnShownAgain, useProjectShown } from "./projectShown";
 import { commands, type ChatUsage, type PlaneId } from "./bindings";
 import type { FootPart, FootPress } from "./paneHead";
 import { everyWhileShown } from "./whileShown";
+import { whenDrawing } from "./whenDrawing";
 import { Button } from "./ui/button/Button";
 import { Tooltip } from "./ui/tooltip/Tooltip";
 import { PaneFootGauge } from "./ui/pane-foot/PaneFoot";
@@ -41,7 +42,8 @@ import { PaneFootGauge } from "./ui/pane-foot/PaneFoot";
  * window. So it is read when this pane opens, when the chat's state moves (a turn starting or
  * ending — the moments a number changes), once more a moment after each move (Claude Code
  * renders its status line a little after the `Stop` that ended the turn), and every few seconds
- * while the chat is mid-turn and the window is shown. Each read is one bounded read of a
+ * while the chat is mid-turn and the window is shown. A move's reads wait while the window is not
+ * drawn (`whenDrawing.ts`), and are one read once it is. Each read is one bounded read of a
  * sixteen-line file in the core — nothing spawns.
  *
  * # What it draws
@@ -125,8 +127,17 @@ export function useChatUsage(
     reading.current = read;
     // At a move, and when the pane opens: at once, and again a moment later. Not as the
     // project comes back, which reads once, after the paint (above).
-    if (!back) read();
-    const again = back ? undefined : setTimeout(read, AFTER_A_MOVE_MS);
+    //
+    // **Both wait while the window is not drawn** (H11, `whenDrawing.ts`): hidden, or dark with
+    // the display asleep or the screen locked, its chats still move every few seconds, and each
+    // move read the record twice for a gauge nobody sees, two reads a move to be answered as the
+    // person came back. Owed, they are one read, after the window is drawn again: `read` is the
+    // same function for the move's read and the one a moment later, and owed once.
+    const owed: (() => void)[] = [];
+    if (!back) owed.push(whenDrawing(read));
+    const again = back
+      ? undefined
+      : setTimeout(() => owed.push(whenDrawing(read)), AFTER_A_MOVE_MS);
     // Mid-turn, on the window's one beat: nothing while the window is hidden, one read the
     // moment it is shown again (`whileShown.ts`).
     const ticking = running ? everyWhileShown(WHILE_RUNNING_MS, read) : undefined;
@@ -134,6 +145,7 @@ export function useChatUsage(
       gone = true;
       reading.current = undefined;
       clearTimeout(again);
+      for (const off of owed) off();
       ticking?.();
     };
   }, [plane, session, moved, running, shown, frozen]);

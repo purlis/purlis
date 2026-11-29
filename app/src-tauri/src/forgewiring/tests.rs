@@ -125,6 +125,7 @@ fn context(open: bool, config_root: &std::path::Path) -> Arc<ProjectContext> {
         config_root: config_root.to_path_buf(),
         sessions: Arc::new(Sessions { open }),
         quarantines: Arc::new(Quarantines::default()),
+        cache_parent: None,
         held: std::sync::Weak::new(),
     })
 }
