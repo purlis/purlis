@@ -73,7 +73,7 @@ import {
 } from "./coldstart-gate.mjs";
 import { latencyGate } from "./latency-gate.mjs";
 import { RESTORE_SIZES, restoreIsWhole, restoreMarks, restoreTable, restoreVerdict } from "./restore-case.mjs";
-import { windowVerdicts } from "./window-verdicts.mjs";
+import { evidenceMissed, windowVerdicts } from "./window-verdicts.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const APP = join(ROOT, "app");
@@ -990,6 +990,8 @@ if (results.restore) {
 // it judged anything (ADR 0086: a release absolute miss is a bug to file, not a failed run).
 const verdicts = windowVerdicts(results.window);
 if (verdicts.length > 0) console.log(`\nthe window's budgets:\n${verdicts.join("\n")}`);
+// An evidence row's miss is a warning, never a failure (ADR 0086, amended 2026-11-27: L16, L17).
+for (const row of evidenceMissed(results.window)) console.log(`::warning::${row} missed (evidence only)`);
 if (results.host?.rows) {
   // main's record (ADR 0086 §1): github-action-benchmark's `customSmallerIsBetter` shape.
   const record = Object.entries(results.host.rows).map(([name, row]) => ({
