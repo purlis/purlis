@@ -321,6 +321,38 @@ impl Watch {
         }
     }
 
+    /// Chat `session`, working in `cwd`, watched as its start leaves it once its first screen
+    /// passed, with no folder listened to: for a test where no platform watcher can be made.
+    #[cfg(test)]
+    pub fn watching_in_a_test(&self, session: u32, cwd: &Path) {
+        self.lock().chats.insert(
+            session,
+            Watched {
+                cwd: cwd.to_path_buf(),
+                first: false,
+                heard: false,
+            },
+        );
+    }
+
+    /// What a screen does once chat `session`'s files no longer pass: a chat watched is watched
+    /// no more, and told; one not watched is told nothing.
+    #[cfg(test)]
+    pub fn no_longer_passes_in_a_test(&self, session: u32) {
+        if !self.lock().chats.contains_key(&session) {
+            return;
+        }
+        self.forget(session);
+        let told = self
+            .told
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(told) = told {
+            told(session);
+        }
+    }
+
     /// The chats watched, by number.
     #[cfg(test)]
     pub fn watched(&self) -> Vec<u32> {
