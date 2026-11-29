@@ -101,7 +101,8 @@ fn hook_socket_waits(ask: &Ask) -> HookWait {
         | Ask::PolicyLog(_)
         | Ask::RemoteRefs(_)
         | Ask::Prerequisites(_)
-        | Ask::PoolStatus(_) => HookWait::NotOnThePerson,
+        | Ask::PoolStatus(_)
+        | Ask::PoolStandings(_) => HookWait::NotOnThePerson,
     }
 }
 
@@ -165,6 +166,7 @@ fn every_window_ask(project: &Path) -> Vec<(Asked, Option<&'static str>)> {
         forget,
         keep,
         status,
+        Asked::PoolStandings,
     ]
     .into_iter()
     .map(|asked| {
@@ -180,7 +182,8 @@ fn every_window_ask(project: &Path) -> Vec<(Asked, Option<&'static str>)> {
             Asked::Signing(signingsetup::Asked::KeyOnAccount { .. })
             | Asked::ForgetOffThePools { .. }
             | Asked::KeepOnAPool { .. }
-            | Asked::PoolStatus { .. } => None,
+            | Asked::PoolStatus { .. }
+            | Asked::PoolStandings => None,
         };
         (asked, said)
     })

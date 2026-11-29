@@ -107,18 +107,43 @@ pub fn kept() -> &'static Kept {
 /// **The answer to a status ask of pool `pool`**, for a pool this machine keeps under `config`:
 /// refused, in words, for any other name, before anything is read.
 pub fn answer(config: &Path, kept: &Kept, pool: &str) -> Result<Standing, String> {
-    // Never the refusal's own words: they name the file, and this answer goes to a chat.
-    let named = purlis_core::runners::pool_names(config).map_err(|_| {
-        "this machine's pools could not be read. Pool setup in the window says why.".to_owned()
-    })?;
+    let named = pool_names(config)?;
     if !named.iter().any(|one| one == pool) {
         return Err(format!(
             "this machine has no pool named '{}'. Pool setup in the window lists its pools.",
             purlis_core::shown::short(pool)
         ));
     }
-    kept.standing(pool)
+    standing_of(config, kept, pool)
         .ok_or_else(|| purlis_core::poolstatus::NOT_A_POOL_NAME.to_owned())
+}
+
+/// **Where every pool this machine keeps under `config` stands**, in the order Pool setup lists
+/// them: what `purlis report diagnostics` writes.
+pub fn standings(config: &Path, kept: &Kept) -> Result<Vec<Standing>, String> {
+    Ok(pool_names(config)?
+        .iter()
+        .filter_map(|pool| standing_of(config, kept, pool))
+        .collect())
+}
+
+/// The names of this machine's pools. Never the refusal's own words: they name the file, and this
+/// answer goes to a chat.
+fn pool_names(config: &Path) -> Result<Vec<String>, String> {
+    purlis_core::runners::pool_names(config).map_err(|_| {
+        "this machine's pools could not be read. Pool setup in the window says why.".to_owned()
+    })
+}
+
+/// Pool `pool`'s standing, with what the window's last check of its machine found, in a word.
+fn standing_of(config: &Path, kept: &Kept, pool: &str) -> Option<Standing> {
+    let mut standing = kept.standing(pool)?;
+    standing.last_found = purlis_core::runners::pools(config)
+        .ok()
+        .and_then(|pools| pools.into_iter().find(|one| one.name() == pool))
+        .and_then(|one| purlis_core::poolsetup::doctoring::last_found_of(&one))
+        .map(str::to_owned);
+    Some(standing)
 }
 
 /// **What the window line says to `purlis pool status` in the person's own terminal**: the
@@ -126,6 +151,15 @@ pub fn answer(config: &Path, kept: &Kept, pool: &str) -> Result<Standing, String
 pub fn said(config: &Path, kept: &Kept, pool: &str) -> purlis_core::windowline::Said {
     match answer(config, kept, pool) {
         Ok(standing) => purlis_core::windowline::Said::PoolStatus(Box::new(standing)),
+        Err(why) => purlis_core::windowline::Said::Refused { why },
+    }
+}
+
+/// **What the window line says to `purlis report diagnostics` in the person's own terminal**:
+/// [`standings`], or its refusal.
+pub fn said_of_every(config: &Path, kept: &Kept) -> purlis_core::windowline::Said {
+    match standings(config, kept) {
+        Ok(every) => purlis_core::windowline::Said::PoolStandings(every),
         Err(why) => purlis_core::windowline::Said::Refused { why },
     }
 }

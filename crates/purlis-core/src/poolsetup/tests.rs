@@ -1256,3 +1256,33 @@ mod the_plugin_folder_typed {
         assert_eq!(read_choices(config.path()).unwrap().plugin_dir, None);
     }
 }
+
+/// **What doctor last found of a pool's machine is told in a word, never its own words**
+/// (#7865): those name the host, which `purlis report diagnostics` must not hold.
+#[test]
+fn a_pools_last_check_is_told_by_its_findings_cause_word_or_passed() {
+    let remote = crate::runners::tests::remote_on("last-word-box");
+    let route = remote.route.spelled();
+    let pool = crate::runners::tests::pool("builds", runners::Set::default()).on(Some(remote));
+    let here = crate::runners::tests::pool("here-box", runners::Set::default());
+    assert_eq!(doctoring::last_found_of(&pool), None, "no check ran yet");
+
+    doctoring::note(
+        &route,
+        &Err(crate::sshroute::connect::Finding::NoAnswer {
+            host: "last-word-box".into(),
+            port: 22,
+        }),
+    );
+    let found = doctoring::last_found_of(&pool);
+    doctoring::note(&route, &Ok(doctoring::Passed::every()));
+    let passed = doctoring::last_found_of(&pool);
+    doctoring::forget(&route);
+
+    assert_eq!((found, passed), (Some("no-answer"), Some("passed")));
+    assert_eq!(
+        doctoring::last_found_of(&here),
+        None,
+        "a pool on this machine"
+    );
+}

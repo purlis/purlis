@@ -98,7 +98,7 @@ pub fn log_dir_for(identifier: &str) -> Option<PathBuf> {
 
 /// How many daily files are kept, today's among them: a week is long enough to look back at
 /// what went wrong before somebody noticed, and short enough that nobody has to clean up.
-const DAYS_KEPT: usize = 7;
+pub(crate) const DAYS_KEPT: usize = 7;
 
 /// Sends every diagnostic this process raises to the log in [`dir`] and to standard error, from
 /// now on. The app calls it first, before anything that could have something to say.
@@ -318,10 +318,13 @@ pub fn expired(name: &'static str, after: std::time::Duration) {
 /// and loses whatever it still holds when the process ends without dropping its guard, which
 /// is how this app ends: an abort on a panic (`crate::panicend`), and `std::process::exit` on a second launch. The
 /// app says little, so a write on the thread that said it costs nothing anyone can notice.
+/// What every day's log file is named from: `charter.<YYYY-MM-DD>.log`.
+pub const FILE_PREFIX: &str = "charter.";
+
 fn daily_file(dir: &Path) -> std::io::Result<RollingFileAppender> {
     RollingFileAppender::builder()
         .rotation(Rotation::DAILY)
-        .filename_prefix("charter")
+        .filename_prefix(FILE_PREFIX.trim_end_matches('.'))
         .filename_suffix("log")
         .max_log_files(DAYS_KEPT)
         .build(dir)

@@ -3314,6 +3314,7 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             Ask::RemoteRefs(_) => 28,
             Ask::Prerequisites(_) => 29,
             Ask::PoolStatus(_) => 30,
+            Ask::PoolStandings(_) => 31,
         }
     }
     let asks = vec![
@@ -3504,6 +3505,7 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             chat,
             pool: "builds".to_owned(),
         }),
+        Ask::PoolStandings(purlis_core::hookwire::PoolStandingsAsk { chat }),
     ];
     let mut kinds: Vec<usize> = asks.iter().map(kind).collect();
     kinds.dedup();

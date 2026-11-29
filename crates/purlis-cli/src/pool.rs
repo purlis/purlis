@@ -505,6 +505,77 @@ fn status_from_the_window(name: &str) -> Result<purlis_core::poolstatus::Standin
     )
 }
 
+/// **Where every one of this machine's pools stands** (#7865), for `purlis report diagnostics`:
+/// from the app that started this chat in a chat, else from the running window, each checked.
+/// With no window, each pool is not linked, by its name alone.
+pub(crate) fn every_standing(
+    in_a_chat: bool,
+) -> Result<Vec<purlis_core::poolstatus::Standing>, String> {
+    let every = if in_a_chat {
+        every_standing_in_a_chat()?
+    } else {
+        every_standing_from_the_window()?
+    };
+    Ok(every
+        .into_iter()
+        .filter_map(purlis_core::poolstatus::Standing::checked)
+        .collect())
+}
+
+fn every_standing_in_a_chat() -> Result<Vec<purlis_core::poolstatus::Standing>, String> {
+    use purlis_core::hookwire::{Answer, Ask, PoolStandingsAsk};
+    let asked = crate::brokered::asked(
+        |chat| Ask::PoolStandings(PoolStandingsAsk { chat }),
+        A_STATUS_IS_SAID_WITHIN,
+    );
+    let no_answer = "the app that started this chat did not say where its pools stand";
+    match asked {
+        Ok(Ok(Answer::PoolStandings(every))) => Ok(every),
+        Ok(Ok(Answer::No { why })) if why != purlis_core::hookwire::NOTHING_ANSWERS => {
+            Err(purlis_core::shown::one_line(&why, 1000))
+        }
+        Ok(Ok(_)) => Err(format!(
+            "{no_answer}: an app older than this command does not answer it. Update purlis."
+        )),
+        Ok(Err(_)) | Err(_) => Err(no_answer.to_owned()),
+    }
+}
+
+#[cfg(unix)]
+fn every_standing_from_the_window() -> Result<Vec<purlis_core::poolstatus::Standing>, String> {
+    use purlis_core::windowline::{self, Answered, Said};
+    match windowline::ask(&windowline::Asked::PoolStandings, &mut |line| {
+        crate::voice::info(line.to_owned());
+    }) {
+        Answered::Said(Said::PoolStandings(every)) => Ok(every),
+        Answered::Said(Said::Refused { why }) => Err(purlis_core::shown::one_line(&why, 1000)),
+        Answered::Said(_) => Err(windowline::OTHER_ANSWER.to_owned()),
+        Answered::NoWindow => not_linked_by_name(),
+        Answered::NoAnswer => {
+            Err("the purlis window did not say in time where its pools stand".to_owned())
+        }
+    }
+}
+
+/// No window line reaches the window on this system: each pool is not linked, by its name.
+#[cfg(not(unix))]
+fn every_standing_from_the_window() -> Result<Vec<purlis_core::poolstatus::Standing>, String> {
+    not_linked_by_name()
+}
+
+/// Each of this machine's pools, not linked: what is said with no window, which alone keeps a
+/// pool's link.
+fn not_linked_by_name() -> Result<Vec<purlis_core::poolstatus::Standing>, String> {
+    let Some(config) = purlis_core::machine::config_root() else {
+        return Ok(Vec::new());
+    };
+    let names = runners::pool_names(&config).map_err(|why| why.to_string())?;
+    Ok(names
+        .iter()
+        .filter_map(|name| purlis_core::poolstatus::Standing::of(name, None))
+        .collect())
+}
+
 /// **Says each runner left on another engine** (#2587), and with `remove`, removes each one
 /// whose engine this machine's Docker answers as now.
 fn left_behind(config: &std::path::Path, remove: bool) -> Result<(), String> {
