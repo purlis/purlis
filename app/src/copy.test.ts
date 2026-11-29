@@ -364,11 +364,38 @@ const SOURCES = Object.keys({
 /**
  * **The retired terms still in the window, and why** (#602): `file: "the string"`, one entry
  * per string, exactly, so paying one off or adding one is a visible change — the way
- * `Notice.guard.test.ts` keeps its `COPY_ONLY`. Empty since train 29 paid the last one off: a
- * string added here needs its reason beside it, and is fixed by that file's next owner, never by
- * widening the rule.
+ * `Notice.guard.test.ts` keeps its `COPY_ONLY`. Train 29 paid the last of FR-3's off; what is
+ * here is R-004's "stale", retired after the window said it (R-608, #8122). A string added here
+ * needs its reason beside it, and is fixed by that file's next owner, never by widening the rule.
  */
-const RETIRED_TERM_DEBT: readonly (readonly [string, string])[] = [];
+const RETIRED_TERM_DEBT: readonly (readonly [string, string])[] = [
+  [
+    "src/ChangesView.tsx: stale",
+    "a branch folder's label when git still lists it but its folder is gone (:552); the Repos " +
+      "view's rework of the branch list gives it its words",
+  ],
+  [
+    "src/ChangesView.tsx: stale",
+    "the count of those folders on a repo's row (:626), with the label above",
+  ],
+  [
+    "src/SavingView.tsx: · stale",
+    "the save indicator's mark while its fetches keep failing; its title already says since when",
+  ],
+  [
+    "src/StaleCloneNotices.tsx: purlis could not check some repos for a stale branch or address:",
+    "a stale clone is a repo whose branch or address moved, not a measure; its Notice's next " +
+      "owner names that change instead",
+  ],
+  [
+    "src/Worktree.tsx: stale",
+    "the same label as ChangesView's :552, on the branch folder's own row",
+  ],
+  [
+    "src/ui/tabs/PaneBand.stories.tsx: Stale clone",
+    "a story's label for the stale clone Notice, which follows that Notice's words",
+  ],
+];
 
 /** Every fault `rule` finds in `app/src`, with where it is and the string itself. */
 const FAULTS = (rule: typeof copyFaults) =>

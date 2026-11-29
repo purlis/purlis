@@ -1946,7 +1946,8 @@ describe("the window's copy written in Rust", { timeout: 30_000 }, () => {
   });
 
   it("the Rust copy guard refuses a planted stale and spares a change's landed (R-608)", () => {
-    const card = PLACES.find(({ file }) => file === "crates/purlis-core/src/harness_card.rs")!;
+    const card = PLACES.find(({ file }) => file === "crates/purlis-core/src/harness_card.rs");
+    if (card === undefined) throw new Error("the harness card's empty state left PLACES");
     const planted = shownOf(
       oneFile(
         card.file,
