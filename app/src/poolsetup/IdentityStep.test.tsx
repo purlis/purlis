@@ -57,6 +57,11 @@ function core(more: Record<string, (args: unknown) => unknown> = {}) {
     if (cmd in more) return more[cmd]?.(args);
     if (cmd === "forge_device_sign_in_start")
       return { user_code: "WDJB-MJHT", verification_uri: "https://github.com/login/device" };
+    // What the core says a token needs, as it always answers.
+    if (cmd === "forge_token_help") {
+      const { host } = args as { host: string };
+      return { host, scopes: ["repo", "read:org"], create_at: `https://${host}/settings/tokens` };
+    }
     return null;
   });
   return calls;
