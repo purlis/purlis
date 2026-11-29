@@ -503,3 +503,107 @@ fn a_start_that_fails_while_a_warm_runs_keeps_its_back_off() {
     );
     forget_failing("warm-racing");
 }
+
+/// A start's failing forward found a minute ago, so its wait is over and the next ask tries.
+fn waited_out() -> Failing {
+    Failing::first(silent(), Instant::now() - Duration::from_secs(60))
+}
+
+/// **A warm after a start's wait is over that opens the forward, and finds the server refuses
+/// to forward, clears the start's back-off and keeps none of its own** (#7866, ADR 0078 as
+/// amended 2026-11-29 §2): it reached the machine, as any reach that opens the forward does, so
+/// the start's wait goes; what it found is the warm's, so none is kept, and the next start tries
+/// the machine afresh and keeps what it finds.
+#[cfg(unix)]
+#[test]
+fn a_warm_that_opens_the_forward_and_is_refused_it_clears_a_waited_out_back_off_and_keeps_none() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let ssh = dir.path().join("ssh");
+    let exe = std::env::current_exe().unwrap();
+    // A forward that opens (the forward tests' own stand-in), a channel the server refuses
+    // (`-W`, 255), and a sign-in and a probe that find the socket there (0).
+    std::fs::write(
+        &ssh,
+        format!(
+            "#!/bin/sh\nforwarding=\n\
+             for a in \"$@\"; do [ \"$a\" = -W ] && exit 255; done\n\
+             while [ $# -gt 0 ]; do\n\
+               case \"$1\" in\n\
+                 -G) printf 'hostname box\\nuser me\\n'; exit 0;;\n\
+                 -L) forwarding=$2;;\n\
+               esac\n\
+               shift\n\
+             done\n\
+             [ -n \"$forwarding\" ] && PURLIS_TEST_SSH_FORWARDING=\"$forwarding\" exec '{}' \
+             --exact sshroute::forward::tests::stands_in_for_ssh --ignored --quiet\n\
+             exit 0\n",
+            exe.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (links, settings) = (dir.path().join("l"), dir.path().join("s"));
+    let remote = crate::runners::tests::remote_on("refusing");
+    let image = crate::dockerpool::Image::pinned(&format!(
+        "ghcr.io/purlis/purlis-runner@sha256:{}",
+        "4f".repeat(32)
+    ))
+    .unwrap();
+    let pool = crate::runners::Pool::new("warm-refused", image, crate::runners::Set::default())
+        .unwrap()
+        .on(Some(remote.clone()));
+    let fake = crate::dockerpool::tests::FakeDocker::new(&crate::dockerpool::tests::inspected());
+    // Nothing comes back through the forward: the engine is silent over it.
+    fake.set("info", "not an answer");
+
+    note_failing("warm-refused", &remote.pin, waited_out());
+    let warmed = warm_through(&fake.docker(), &ssh, &pool, &links, &settings);
+    forward::let_go("warm-refused");
+
+    assert!(
+        matches!(warmed, Err(Finding::ForwardingRefused { .. })),
+        "{warmed:?}"
+    );
+    assert_eq!(
+        failing("warm-refused", &remote.pin),
+        None,
+        "the warm reached the machine: the start's wait goes, and the warm keeps none"
+    );
+}
+
+/// **A warm after a start's wait is over that fails again leaves the start's back-off as it
+/// was** (#7866): it is not made longer, and the next start, which tries since the wait is over,
+/// keeps what it finds.
+#[cfg(unix)]
+#[test]
+fn a_warm_that_tries_after_a_waited_out_back_off_and_fails_leaves_it_as_it_was() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let ssh = dir.path().join("ssh");
+    std::fs::write(&ssh, "#!/bin/sh\nexit 255\n").unwrap();
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (links, settings) = (dir.path().join("l"), dir.path().join("s"));
+    let remote = crate::runners::tests::remote_on("still-asleep");
+    let image = crate::dockerpool::Image::pinned(&format!(
+        "ghcr.io/purlis/purlis-runner@sha256:{}",
+        "4f".repeat(32)
+    ))
+    .unwrap();
+    let pool = crate::runners::Pool::new("warm-retried", image, crate::runners::Set::default())
+        .unwrap()
+        .on(Some(remote.clone()));
+    let docker =
+        crate::dockerpool::tests::FakeDocker::new(&crate::dockerpool::tests::inspected()).docker();
+
+    let started = waited_out();
+    note_failing("warm-retried", &remote.pin, started.clone());
+    assert!(warm_through(&docker, &ssh, &pool, &links, &settings).is_err());
+
+    assert_eq!(
+        failing("warm-retried", &remote.pin),
+        Some(started),
+        "the start's back-off, as the start left it"
+    );
+    forget_failing("warm-retried");
+}
