@@ -109,3 +109,15 @@ fn a_synchronous_commands_answer_is_told_where_it_runs_and_an_async_ones_only_by
         [("send_input".to_owned(), "window".to_owned(), 1)]
     );
 }
+
+#[test]
+fn background_work_is_told_as_no_commands_answer() {
+    // FS-M1b R0 (#7897): `off_the_window_background` is the door for work no window waits on, so
+    // the slow log's answers hear nothing of it: no answer span written, nothing in the summary.
+    let (done, written, summary) = answered(|| {
+        tauri::async_runtime::block_on(crate::off_the_window_background("job", "what", || Ok(())))
+    });
+    assert_eq!(done, Ok(()));
+    assert!(written.is_empty(), "written: {written:?}");
+    assert!(summary.is_none(), "summarised: {summary:?}");
+}
