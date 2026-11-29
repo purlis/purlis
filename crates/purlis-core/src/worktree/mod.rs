@@ -674,7 +674,11 @@ pub enum Dirt {
 /// same answer: a workspace that deleted a worktree `wt remove` would have refused over is
 /// charter#91 again, one command along.
 pub fn dirt_of(tree: &Path) -> Dirt {
-    dirt(tree)
+    match changes(tree) {
+        Some(changes) if changes.is_empty() => Dirt::Clean,
+        Some(_) => Dirt::Dirty,
+        None => Dirt::Unknown,
+    }
 }
 
 /// How many commits this tree holds that no other ref reaches, or `None` when git would not
@@ -688,17 +692,69 @@ pub fn unique_commits_of(tree: &Path, branch: Option<&str>) -> Option<u32> {
 
 /// The paths `git status --porcelain` reports, as it prints them (`?? new.txt`, ` M a.rs`),
 /// or `None` when git could not say — [`Dirt`]'s three states, with the dirt spelled out.
+/// What a branch moved under the folder reads as is set aside ([`but_the_move`]).
 fn changes(tree: &Path) -> Option<Vec<String>> {
     match git::run(tree, &["status", "--porcelain"], git::READ) {
-        Ok(seen) if seen.ok() => Some(
+        Ok(seen) if seen.ok() => Some(but_the_move(
+            tree,
             seen.out
                 .lines()
                 .filter(|l| !l.trim().is_empty())
                 .map(str::to_string)
                 .collect(),
-        ),
+        )),
         _ => None,
     }
+}
+
+/// **The commit a folder still holds where its branch was moved ahead under it** (#8089): the
+/// one the folder's own HEAD reflog last recorded, where the branch has since been moved from
+/// outside the folder (`git update-ref` in the clone, as the steward lands a fix) to a commit
+/// after it, and the folder's index reads exactly as that commit. `None` otherwise, and where
+/// git would not say.
+///
+/// A folder's HEAD reflog records what the folder itself did to HEAD (a commit, a checkout, a
+/// reset); a branch moved from elsewhere is not in it. That the commit is an ancestor of HEAD
+/// is what makes setting the move aside sound: every file the index holds is then in a commit
+/// the branch reaches, and [`unique_commits`] still guards the branch's own commits.
+fn moved_from(tree: &Path) -> Option<String> {
+    let answered = |args: &[&str]| {
+        git::run(tree, args, git::READ)
+            .ok()
+            .filter(git::Run::ok)
+            .map(|run| run.line().trim().to_owned())
+    };
+    let head = answered(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])?;
+    let held = answered(&["rev-parse", "--verify", "--quiet", "HEAD@{0}^{commit}"])?;
+    if held == head || held.is_empty() {
+        return None;
+    }
+    answered(&["merge-base", "--is-ancestor", &held, &head])?;
+    // Exit 0 only where the index and that commit's tree are the same; 1 where they differ,
+    // and anything else where git could not say, which is not "the same".
+    answered(&["diff", "--cached", "--quiet", &held, "--"])?;
+    Some(held)
+}
+
+/// `lines` of `git status --porcelain` in `tree`, less **what only its branch's move under it
+/// put there** (#8089): where [`moved_from`] finds the folder's index still reading as the
+/// commit it last checked out, a line that differs only between the index and HEAD (`M  a.rs`,
+/// `D  b.rs`) is that move and nothing else. An edit in the working tree, a new file and a
+/// conflict each keep their line, as does every line where the index is anything else.
+pub(crate) fn but_the_move(tree: &Path, lines: Vec<String>) -> Vec<String> {
+    if lines.is_empty() || moved_from(tree).is_none() {
+        return lines;
+    }
+    lines
+        .into_iter()
+        .filter(|line| {
+            let mut marks = line.chars();
+            !matches!(
+                (marks.next(), marks.next()),
+                (Some(staged), Some(' ')) if !matches!(staged, ' ' | '?' | '!')
+            )
+        })
+        .collect()
 }
 
 fn dirt(tree: &Path) -> Dirt {
@@ -1246,6 +1302,33 @@ fn remove_present(
 
     if !force {
         guard(path, piece, branch.as_deref(), branch_stays)?;
+        // A folder whose branch moved ahead under it (#8089) is put back on the commit it
+        // holds, detached, so git's own guard below reads it as it is: clean, or with
+        // whatever was edited since the look above, which git then refuses over (the checkout
+        // carries such an edit, and the folder is left there, detached at that commit). The
+        // branch stays where it was moved.
+        if let Some(held) = moved_from(path) {
+            let back = git::run(
+                path,
+                &["checkout", "--quiet", "--detach", &held, "--"],
+                git::WRITES_INDEX,
+            )?;
+            if !back.ok() {
+                return Err(Refusal::Stuck {
+                    what: "checkout".into(),
+                    terminal: format!(
+                        "{}\nThe branch of '{piece}' was moved ahead under its folder, and git \
+                         would not put the folder back on the commit it holds, so nothing was \
+                         removed",
+                        back.err.trim()
+                    ),
+                    window: format!(
+                        "The branch of '{piece}' was moved ahead under its folder, and git would \
+                         not put the folder back on the commit it holds, so nothing was removed."
+                    ),
+                });
+            }
+        }
     }
 
     let mut argv = vec!["worktree", "remove"];
