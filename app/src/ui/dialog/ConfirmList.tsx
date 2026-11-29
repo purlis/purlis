@@ -243,22 +243,35 @@ function Items({ head, items }: { head: string; items: readonly Item[] }) {
     element.addEventListener("scroll", measure, { passive: true });
     return () => element.removeEventListener("scroll", measure);
   }, []);
-  // The box: seven items high, with the line's room under them, heads included, once laid out.
+  // **The box**: seven items high, with the line's room under them, heads included. Sized once
+  // its rows are laid out, which is not as it is first drawn: React Aria draws a list's rows a
+  // commit after the list, and the dialog lays out as it comes in. So it is sized as its size
+  // first changes with them, once; a list whose items change is drawn anew (its key).
   useLayoutEffect(() => {
     const element = list.current;
-    if (element === null || !laidOut(element)) return;
-    const rows = itemRows(element);
-    if (rows.length <= IN_SIGHT) {
-      element.style.removeProperty("max-block-size");
-      return;
-    }
-    const top = element.getBoundingClientRect().top - element.scrollTop;
-    const seventh = rows[IN_SIGHT - 1].getBoundingClientRect().bottom - top;
-    const line = rows[0].getBoundingClientRect().height;
-    const gap = parseFloat(getComputedStyle(element).rowGap) || 0;
-    element.style.setProperty("max-block-size", `${seventh + gap + line}px`);
-    measure();
-    // Once, as it is drawn: a list whose items change is drawn anew (its key).
+    if (element === null) return;
+    let sized = false;
+    const size = () => {
+      const rows = itemRows(element);
+      if (sized || !laidOut(element) || rows.length === 0) return;
+      sized = true;
+      if (rows.length > IN_SIGHT) {
+        const top = element.getBoundingClientRect().top - element.scrollTop;
+        const seventh = rows[IN_SIGHT - 1].getBoundingClientRect().bottom - top;
+        const line = rows[0].getBoundingClientRect().height;
+        const gap = parseFloat(getComputedStyle(element).rowGap) || 0;
+        element.style.setProperty("max-block-size", `${seventh + gap + line}px`);
+      }
+      measure();
+    };
+    size();
+    if (sized || typeof ResizeObserver === "undefined") return;
+    const laid = new ResizeObserver(() => {
+      size();
+      if (sized) laid.disconnect();
+    });
+    laid.observe(element);
+    return () => laid.disconnect();
   }, []);
   const focusOn = (row: HTMLElement | undefined, event: KeyboardEvent) => {
     if (row === undefined) return;
