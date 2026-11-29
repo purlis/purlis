@@ -3,12 +3,10 @@
 
 import { useContext, useEffect, useSyncExternalStore } from "react";
 import { type ChatHibernation, type PlaneId } from "./bindings";
+import { listen, untilStopped } from "./here";
 import { Notice, NoticeOf } from "./Notice";
 import { HIBERNATION_CHANGED } from "./paneEvents";
 import { READS, useRead } from "./reads";
-
-/** The event the core sends when a chat is hibernated or woken (`paneEvents.ts` names it). */
-export { HIBERNATION_CHANGED };
 
 /**
  * **A chat the person hibernated, on its pane** (SC-4a, #7630, spec #1391): its program ended at
@@ -131,13 +129,24 @@ export function UnsentNotice({ plane, session }: { plane: PlaneId; session: numb
  * given the chat and each time the core says one of its project's chats' hibernation moved: one
  * ask for the band and the screen under it. What cannot be read shows nothing. **A chat read
  * hibernated has no refusal left to say** (#7677): one said for an earlier Hibernate goes, however
- * it was then hibernated, by the person or by purlis.
+ * it was then hibernated, by the person or by purlis. Nor has one whose hibernation moved since:
+ * each word of the core's that it moved puts the refusal away, a refusal said while the chat
+ * already read hibernated among them, which no new answer would put away.
  */
 export function useHibernated(plane: PlaneId, session: number): ChatHibernation | null {
   const hibernated = useRead(READS.chatHibernated(plane, session)) ?? null;
   useEffect(() => {
     if (hibernated !== null) refusalGone(plane, session);
   }, [hibernated, plane, session]);
+  useEffect(
+    () =>
+      untilStopped(
+        listen<{ plane?: unknown; session?: unknown }>(HIBERNATION_CHANGED, ({ payload }) => {
+          if (payload?.plane === plane && payload.session === session) refusalGone(plane, session);
+        }),
+      ),
+    [plane, session],
+  );
   return hibernated;
 }
 

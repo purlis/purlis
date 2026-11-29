@@ -7,7 +7,6 @@ import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import {
-  HIBERNATION_CHANGED,
   HibernateRefusedNotice,
   HibernatedNotice,
   UnsentNotice,
@@ -15,6 +14,7 @@ import {
   unsentHandedBack,
 } from "./HibernatedNotice";
 import type { ChatHibernation } from "./bindings";
+import { HIBERNATION_CHANGED } from "./paneEvents";
 
 /**
  * A chat the person hibernated says so on its pane (SC-4a, #7630), with Resume, its restart on
@@ -143,6 +143,32 @@ describe("why a chat was not hibernated (#7677)", () => {
     });
     expect(await screen.findByRole("status", { name: "Hibernated" })).toBeVisible();
     expect(screen.queryByRole("status", { name: "Not hibernated" })).toBeNull();
+  });
+
+  it("goes at the core's word that the chat's hibernation moved, though it already read hibernated", async () => {
+    // The refusal of a Hibernate pressed as purlis hibernated the chat: the answer read after the
+    // word is the one held, so only the word puts it away.
+    core(BY_YOU);
+    render(
+      <>
+        <HibernatedNotice plane={PLANE} session={7} onResume={() => {}} />
+        <HibernateRefusedNotice plane={PLANE} session={7} />
+      </>,
+    );
+    expect(await screen.findByRole("status", { name: "Hibernated" })).toBeVisible();
+    act(() => hibernateRefused(PLANE, 7, "Not hibernated: this chat is asking you something."));
+    expect(await screen.findByRole("status", { name: "Not hibernated" })).toBeVisible();
+    await act(async () => {
+      await emit(HIBERNATION_CHANGED, { plane: PLANE, session: 8, hibernated: true });
+    });
+    expect(screen.getByRole("status", { name: "Not hibernated" })).toBeVisible();
+    await act(async () => {
+      await emit(HIBERNATION_CHANGED, { plane: PLANE, session: 7, hibernated: true });
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole("status", { name: "Not hibernated" })).toBeNull(),
+    );
+    expect(screen.getByRole("status", { name: "Hibernated" })).toBeVisible();
   });
 
   it("stays on the pane of a chat that is still not hibernated, until it is put away", async () => {

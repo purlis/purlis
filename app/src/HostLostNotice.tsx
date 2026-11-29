@@ -4,11 +4,7 @@
 import { useCallback, useContext } from "react";
 import { commands, type LostChat, type PlaneId } from "./bindings";
 import { Notice, NoticeOf } from "./Notice";
-import { LOST } from "./paneEvents";
 import { READS, readAgain, useRead } from "./reads";
-
-/** The event the core sends when a chat's program ended with its session host. */
-export { LOST };
 
 /**
  * **A chat whose program ended with its session host, on its pane** (#2007, ADR 0068 §3).

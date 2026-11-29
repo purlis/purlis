@@ -145,10 +145,24 @@ function sent(key: QueryKey): void {
   sentThisTick.add(hashKey(key));
 }
 
-/** The read of command `name`, under the key `[name, ...its arguments]`. */
-function readOf<K extends keyof Commands>(name: K, sharing: Sharing, heard: readonly Heard[]) {
+/**
+ * The read of command `name`, under the key `[name, ...its arguments]`. A read that is `followed`
+ * is asked again only for a reason (what it is {@link Heard} to follow, a reader's `again`) and as
+ * a reader mounts: never for a reader whose project comes back to the front with nothing heard
+ * meanwhile. Its answer holds until a reason (`staleTime: Infinity`), a reason heard while no
+ * reader is drawn marks it to be asked once one is ({@link askAgain}), and a refused read is asked
+ * again as its reader is next drawn (TanStack marks a refused query invalidated). A pane's notices
+ * are such reads: a switch between projects asks none of them, as before the store (FS-W4b).
+ */
+function readOf<K extends keyof Commands>(
+  name: K,
+  sharing: Sharing,
+  heard: readonly Heard[],
+  { followed = false }: { followed?: boolean } = {},
+) {
   const read = (...args: Args<K>) =>
     queryOptions({
+      ...(followed ? { staleTime: Infinity, refetchOnMount: "always" as const } : {}),
       queryKey: [name, ...args] as const,
       queryFn: async ({ queryKey }): Promise<Answer<K>> => {
         // Asked again for a reason since the last paint: sent once the window is painted, unless
@@ -183,7 +197,7 @@ const SANDBOX: readonly Heard[] = [{ planeChanged: SETTINGS }, "focus"];
  * never handed one from before it.
  */
 const ofTheChat = <K extends keyof Commands>(name: K, event: string) =>
-  readOf(name, "withinOneTick", [{ event, about: "chat" }]);
+  readOf(name, "withinOneTick", [{ event, about: "chat" }], { followed: true });
 
 /**
  * **The reads the store holds**, each by its command, with its {@link Sharing} and what it is
@@ -220,8 +234,10 @@ export const READS = {
   // Asked again as a chat's skills move (#4094): an ask after a move is never handed the read
   // from before it. Its asks at once, a pane's chip and the Skills view's, share one.
   chatSkills: readOf("chatSkills", "withinOneTick", []),
-  chatSkillsMissing: readOf("chatSkillsMissing", "whileInFlight", []),
-  tasksSharingAFolder: readOf("tasksSharingAFolder", "whileInFlight", []),
+  // A pane's notices, read as the pane is given the chat, and the second again as a chat starts or
+  // ends (its reader's `again`): not as the project comes back.
+  chatSkillsMissing: readOf("chatSkillsMissing", "whileInFlight", [], { followed: true }),
+  tasksSharingAFolder: readOf("tasksSharingAFolder", "whileInFlight", [], { followed: true }),
   skillDrafts: readOf("skillDrafts", "whileInFlight", []),
   /**
    * A chat's pane notices (FS-W4b, #7913): each read once as its pane is given the chat, and
@@ -232,9 +248,12 @@ export const READS = {
   chatLostWithTheHost: ofTheChat("chatLostWithTheHost", LOST),
   taskQuiet: ofTheChat("taskQuiet", TASK_QUIET),
   // The core says it of the project, for any of its chats (`chatState.ts` reads it so too).
-  chatHibernated: readOf("chatHibernated", "withinOneTick", [
-    { event: HIBERNATION_CHANGED, about: "project" },
-  ]),
+  chatHibernated: readOf(
+    "chatHibernated",
+    "withinOneTick",
+    [{ event: HIBERNATION_CHANGED, about: "project" }],
+    { followed: true },
+  ),
 } as const;
 
 /** The options of one of {@link READS}, as its factory makes them: its key carries its type. */
@@ -270,7 +289,9 @@ function askAgain(query: Query, atOnce = false): void {
     return askNow(query, { atOnce });
   }
   if (untilPainted.has(query.queryHash)) return;
-  if (query.state.fetchStatus === "idle" && !query.isActive()) return;
+  // No reader drawn to ask for: the key is marked, so the next reader drawn asks it, where a
+  // `followed` read would otherwise hand it the answer from before the reason.
+  if (query.state.fetchStatus === "idle" && !query.isActive()) return void query.invalidate();
   if (owing === undefined) {
     painted = new Promise((open) => {
       owing = afterPaint(() => {
@@ -357,12 +378,16 @@ function follow(query: Query): () => void {
 
 /**
  * Whether an event's `payload` names the project of `key` (`[name, plane, ...]`), and its chat
- * (`[name, plane, session]`) where it is about one: only which key to ask again.
+ * (`[name, plane, session]`) where it is about one: only which key to ask again. A payload that
+ * names no project names every key, and one that names no chat every chat of its project.
  */
 function namesTheKey(payload: unknown, key: QueryKey, about: "project" | "chat"): boolean {
-  if (typeof payload !== "object" || payload === null) return false;
+  // A word that names no project is taken to name every key: asking is the safe way to be wrong.
+  if (typeof payload !== "object" || payload === null) return true;
   const named = payload as { plane?: unknown; session?: unknown };
-  return named.plane === key[1] && (about === "project" || named.session === key[2]);
+  if (named.plane === undefined) return true;
+  if (named.plane !== key[1]) return false;
+  return about === "project" || named.session === undefined || named.session === key[2];
 }
 
 /** The reads asked after each answer of `name`, by what they say they follow. */
@@ -445,15 +470,24 @@ export function useRead<T, K extends QueryKey>(
   const hash = hashKey(read.queryKey);
   // Drawn after it mounted, as its project comes to the front: TanStack's own ask, as `enabled`
   // turns, joins a read in flight and is heard as no `observerAdded`. After `useQuery`'s effect,
-  // so a read that effect began is in this tick, and not asked twice.
+  // so a read that effect began is in this tick, and not asked twice. A `withinOneTick` reader
+  // that mounted behind, onto an answer another reader holds that TanStack does not ask again (a
+  // `followed` read), would draw nothing: it may not draw that answer (H15), so it asks.
   const wasDrawn = useRef(drawn);
   useEffect(() => {
     const before = wasDrawn.current;
     wasDrawn.current = drawn;
     if (!drawn || before) return;
     const query = reads.getQueryCache().get(hash);
-    if (query !== undefined) askedAnew(query);
-  }, [drawn, hash]);
+    if (query === undefined) return;
+    if (
+      query.meta?.sharing === "withinOneTick" &&
+      query.state.fetchStatus === "idle" &&
+      !isFetchedAfterMount
+    )
+      askNow(query);
+    else askedAnew(query);
+  }, [drawn, hash, isFetchedAfterMount]);
   const was = useRef(again);
   useEffect(() => {
     if (Object.is(was.current, again)) return;
