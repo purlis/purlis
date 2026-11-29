@@ -553,7 +553,7 @@ describe("the bound on a short end holds strictly (#8092)", () => {
       move(statesIn({ 1: ["running", 2], 2: ["done", 1] }));
       move(statesIn({ 1: ["waiting", 3], 2: ["done", 1] }));
       await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
-      // Chat 2 ends every 500 ms, each read sent before the timed read again of chat 1 is due.
+      // Chat 2 ends every 500 ms; the timed read again of chat 1 fires during the second wait.
       for (const at of [10, 20, 30, 40, 50, 60]) {
         await act(async () => {
           await vi.advanceTimersByTimeAsync(READ_AGAIN_MS / 2);
@@ -613,6 +613,71 @@ describe("the bound on a short end holds strictly (#8092)", () => {
       for (const at of [10, 20]) await otherEnds(read, log, move, ["waiting", 2], at);
       // At the first read of every chat and at its move; none after.
       expect(naming(read, 1)).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks again a chat that moves from not known straight to failed", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const log: FinishedTurn[] = [finish(2, 1)];
+      const read = vi
+        .spyOn(commands, "finishedTurns")
+        .mockImplementation(async (_plane, sessions) => answerOf(log, sessions));
+      const { chats, move } = chatsOf(statesIn({ 1: ["unknown", 1], 2: ["done", 1] }));
+      const { result } = renderHook(() => useFinishedTurns(PLANE, chats));
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+      // A harness with no state hook exits non-zero: its failed run is logged after the move.
+      move(statesIn({ 1: ["failed", 2], 2: ["done", 1] }));
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+      log.push(finish(1, 2));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(READ_AGAIN_MS);
+      });
+      await waitFor(() => expect(result.current).toEqual(finishesOf(log, [1, 2])));
+      expect(read.mock.calls.map(([, sessions]) => sessions)).toEqual([[1, 2], [1], [1]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("names a chat for the last time no earlier than its timed read, however fast others end", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const log: FinishedTurn[] = [finish(1, 1), finish(2, 1), finish(3, 1)];
+      const read = vi
+        .spyOn(commands, "finishedTurns")
+        .mockImplementation(async (_plane, sessions) => answerOf(log, sessions));
+      const at = (one: [string, number], two: [string, number], three: [string, number]) =>
+        statesIn({ 1: one, 2: two, 3: three });
+      const { chats, move } = chatsOf(at(["done", 1], ["done", 1], ["done", 1]));
+      const { result } = renderHook(() => useFinishedTurns(PLANE, chats));
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+      // Chat 1 ends, and its read comes before the line that ended its turn.
+      move(at(["running", 2], ["done", 1], ["done", 1]));
+      move(at(["done", 3], ["done", 1], ["done", 1]));
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+      // Chats 2 and 3 end in the next frames, each read short of chat 1's line too.
+      move(at(["done", 3], ["running", 9], ["done", 1]));
+      log.push(finish(2, 10));
+      move(at(["done", 3], ["done", 10], ["done", 1]));
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+      move(at(["done", 3], ["done", 10], ["running", 19]));
+      log.push(finish(3, 20));
+      move(at(["done", 3], ["done", 10], ["done", 20]));
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(4));
+      // Chat 1's line is written 240 ms after its end.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(240);
+      });
+      log.push(finish(1, 3));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(READ_AGAIN_MS);
+      });
+      // The timed read again names it last, and reads its line.
+      await waitFor(() => expect(result.current).toEqual(finishesOf(log, [1, 2, 3])));
+      expect(read.mock.calls.at(-1)?.[1]).toEqual([1]);
     } finally {
       vi.useRealTimers();
     }
