@@ -441,6 +441,8 @@ pub struct Held {
     /// The chats the person hibernated, until they are woken or ended another way (SC-4a,
     /// #7630). In memory: SC-4e makes it durable.
     hibernated: Arc<crate::hibernation::Hibernated>,
+    /// The lines purlis typed into its chats whose turn has not begun (#7677).
+    lines_typed: crate::hibernation::LinesTyped,
     /// The window, each time a hibernated chat's unsent text changes (SC-4d, #7633).
     hibernation_told: crate::hibernation::Teller,
     /// When each chat was last looked at or typed in (SC-4g, #7636).
@@ -1079,6 +1081,11 @@ impl Held {
         &self.hibernated
     }
 
+    /// The lines purlis typed into its chats whose turn has not begun (#7677).
+    pub fn lines_typed(&self) -> &crate::hibernation::LinesTyped {
+        &self.lines_typed
+    }
+
     /// When each chat was last looked at or typed in (SC-4g, #7636).
     pub fn looked(&self) -> &crate::autohibernate::LookedAt {
         &self.looked
@@ -1388,7 +1395,8 @@ impl Held {
                     // A line begins a turn the board does not show yet: no hibernation, which
                     // takes its turn in this lane, ends the program under it (#7677).
                     if submits_a_line(bytes) {
-                        self.hibernated.line_typed(session, sent);
+                        // On the gate's clock, which arms for the line's bound (#8235).
+                        self.lines_typed.typed(session, self.gate.now());
                     }
                     let typed = self.chats.sessions().input(session, bytes);
                     host = Some(sent.elapsed());
@@ -1931,12 +1939,20 @@ impl Held {
         // **And so does one whose hibernation is still in flight** (#7677), once its intent is
         // recorded: its program's end is the hibernation's, which writes no `run.ended`, and
         // this close, queued behind the hibernation on the same link, reaches the host once
-        // the program is forgotten and ends nothing there. Where the close reaches it first,
-        // the log takes whichever end comes first, once.
+        // the program is forgotten and ends nothing there.
+        // **Where its program may still run** (#8235), it is ended so after the close,
+        // whatever the close answered: the client answers a close in that window as soon as
+        // it has let go of the chat, and the host's refusal of the queued close is only
+        // logged, so the answer says nothing of the program. Where the close reached the host
+        // first (the act aborted, or had not asked the host), the host ends the program and
+        // writes `stopped | closed`, and the one end the log keeps of a run is whichever came
+        // first. Which of the two causes is recorded is best-effort; what is ruled out is a run
+        // left with no `run.ended`.
         // Its kept screen goes with it (SC-4b, #7631): a hibernated chat closed or killed, or a
         // woken one closed before its new run drew.
         let hibernated = self.hibernated.intended(session);
-        if hibernated {
+        let gone_as_one = self.hibernated.ended_as_one(session);
+        if gone_as_one {
             self.chats.superseded(session);
         }
         if (hibernated || self.hibernated.drawn(session).is_some())
@@ -1952,6 +1968,7 @@ impl Held {
         if let Some(back) = self.hibernated.forget(session) {
             self.tell_handed_back(back);
         }
+        self.lines_typed.forget(session);
         // Its id, read before it goes: its dispatch grant for "this chat" ends where its
         // sandbox grants do, when no session of the chat is left open (#1437, D-1348-1).
         let id = self
@@ -1976,6 +1993,9 @@ impl Held {
             .recorded_chat(session)
             .and_then(|chat| chat.identity.resumed_from);
         let closed = self.chats.close(session);
+        if hibernated && !gone_as_one {
+            self.chats.superseded(session);
+        }
         let ended = id.filter(|id| !self.chats.id_is_open(id));
         self.dispatch_grants.chat_closed(session, ended.as_deref());
         // What it asked for and waited on goes with it, and so does how it was taken to run:
@@ -2260,6 +2280,10 @@ impl Held {
             return Err(crate::hibernation::ENDED_ANOTHER_WAY.to_owned().into());
         }
         act.settled = true;
+        // **Its project settings are watched no more** (#8235): no program of it runs on them,
+        // and its wake is a start, which watches them again. A chat put back hibernated by a
+        // restart is never watched, its start being its wake.
+        self.chats.forget_project_settings_of(session);
         Ok(())
     }
 
@@ -2411,7 +2435,7 @@ impl Held {
     /// Wakes hibernated chat `session` (SC-4a, #7630): a new `wake` run on its conversation,
     /// in the old one's place, the hibernated run ending `completed | superseded` as it begins
     /// (ADR 0076 as amended 2026-11-25). Refused for a chat that is not hibernated, or is still
-    /// being hibernated. Every caller comes through [`Self::wake`], in the chat's lane, which
+    /// being hibernated. Every caller holds the chat's lane, coming through [`Self::wake`], which
     /// answers a caller after the first the run that one woke it as: one wake however many
     /// presses, keys and tells (SC-4j, #7639).
     pub fn wake_chat(&self, session: u32, size: Size) -> Result<u32, String> {
@@ -2486,8 +2510,8 @@ impl Held {
     /// as any opt-out is. In the old one's place, as [`Self::restart_chat`]'s is.
     ///
     /// **Not for a chat being hibernated, or hibernated** (#7677): the first would start a
-    /// second program beside the one ending, and the second is woken only by Resume, as a `wake`
-    /// run.
+    /// second program beside the one ending, and the second is woken only by Resume, a message the
+    /// person types or a parent's `dispatch_tell`, as a `wake` run.
     pub fn restart_chat_without_sandbox(&self, session: u32, size: Size) -> Result<u32, String> {
         self.not_while_stopping(session)?;
         self.not_while_hibernating(session)?;
@@ -2508,18 +2532,20 @@ impl Held {
     ///
     /// **In the chat's turn in its lane** (#7677), which a hibernation holds from its latch to
     /// its end: one in flight is waited for, so no second program starts beside the one ending.
-    /// **A chat hibernated is woken**, as Resume wakes it: a `wake` run on its conversation,
-    /// which starts on the settings as they are now, never an ordinary restart.
-    pub fn contain_project_settings(&self, session: u32) -> Result<u32, String> {
+    /// **A chat hibernated sleeps on** (#8235; ADR 0076 as amended 2026-11-25): only Resume, a
+    /// message the person types and a parent's `dispatch_tell` wake a chat, no program of it
+    /// runs on the old settings, and its wake starts on the new ones. Nothing is restarted, so
+    /// the answer is `Ok(None)` and the window is told nothing.
+    pub fn contain_project_settings(&self, session: u32) -> Result<Option<u32>, String> {
         self.lanes.in_turn(session, || {
-            self.contain_project_settings_in_its_turn(session)
+            if self.hibernated.of(session).is_some() {
+                return Ok(None);
+            }
+            self.contain_project_settings_in_its_turn(session).map(Some)
         })
     }
 
     fn contain_project_settings_in_its_turn(&self, session: u32) -> Result<u32, String> {
-        if self.hibernated.of(session).is_some() {
-            return self.wake_chat(session, self.chats.last_size(session));
-        }
         // A chat the person is stopping is not started again (#1448): it is ended, as the stop
         // would have ended it.
         if self.stopping.is_stopping(session) {
@@ -3514,6 +3540,9 @@ pub struct Planes {
     /// make one project's opening slow.
     #[cfg(test)]
     building: Sweep,
+    /// Warms the pools a plane's workspaces run on as it opens, with the config root its pools
+    /// are kept in (#7866): [`crate::poolwarm::warm_on_open`], or a test's stand-in.
+    warm: Warm,
     /// The projects an open is between its sweep and holding them (#1027), or a close between
     /// taking them out and having let go of them (#1949), so an open of one waits for it: see
     /// [`Planes::opening`].
@@ -3649,6 +3678,9 @@ const QUIT_WAITS_FOR_TURNS: std::time::Duration = std::time::Duration::from_secs
 
 /// What collects a plane's month-old per-session files as [`Planes::open`] opens it.
 type Sweep = Arc<dyn Fn(&Path) + Send + Sync>;
+
+/// What warms a plane's pools as it opens: the config root they are kept in, and the plane.
+type Warm = Arc<dyn Fn(&Path, &Path) + Send + Sync>;
 
 /// Told the root of a plane the app let go of.
 pub type Released = Arc<dyn Fn(&Path) + Send + Sync>;
@@ -3799,6 +3831,7 @@ impl Planes {
             }),
             #[cfg(test)]
             building: Arc::new(|_| {}),
+            warm: Arc::new(crate::poolwarm::warm_on_open),
             turns: Arc::default(),
             letting_go: Arc::default(),
             quit_waits: QUIT_WAITS_FOR_TURNS,
@@ -3853,6 +3886,14 @@ impl Planes {
     #[cfg(test)]
     pub(crate) fn sweeping_with(mut self, sweep: Sweep) -> Self {
         self.sweep = sweep;
+        self
+    }
+
+    /// Warms the pools of each plane it opens with `warm` in place of reaching their machines: for
+    /// a test of what an open warms (#7866).
+    #[cfg(test)]
+    pub(crate) fn warming_pools_with(mut self, warm: Warm) -> Self {
+        self.warm = warm;
         self
     }
 
@@ -4321,6 +4362,15 @@ impl Planes {
                     }
                 });
         }
+        // **Its pools warm as it opens** (#7866, #7186 Q5): each pool over SSH a workspace of it
+        // runs on, unless the person turned that pool's warming off, on a thread of its own so
+        // the open waits for no machine. Only where this registry keeps pools.
+        if let Some(config) = self.pools_in.clone() {
+            let (warm, root) = (Arc::clone(&self.warm), held.root.clone());
+            let _ = std::thread::Builder::new()
+                .name("purlis-pool-warm".into())
+                .spawn(move || warm(&config, &root));
+        }
         // Stuck? and work left behind (#6014): told to the window with the chats' other news.
         held.noticed
             .held_as(Arc::downgrade(&held), Arc::clone(&self.noticed));
@@ -4557,7 +4607,7 @@ impl Planes {
                         crate::taskblocks::turn_began(&held, report.chat);
                         // The line typed before it has begun its turn, which the board now
                         // shows (#7677).
-                        held.hibernated.turn_began(report.chat);
+                        held.lines_typed.turn_began(report.chat);
                     }
                     // And whatever waited for this chat to move: the line that says its tasks
                     // reported (#1441).
@@ -4904,7 +4954,9 @@ impl Planes {
             Arc::new(move |session| {
                 if let Some(strong) = weak.upgrade() {
                     let (chat, notices, ended) = match strong.contain_project_settings(session) {
-                        Ok(started) => (
+                        // A hibernated chat sleeps on (#8235): nothing for the window to redraw.
+                        Ok(None) => return,
+                        Ok(Some(started)) => (
                             crate::drawn(&strong, started).ok(),
                             strong.chats().start_notes(started),
                             None,
@@ -6522,6 +6574,7 @@ impl Planes {
             mcp_failures,
             lost_with_the_host,
             hibernated,
+            lines_typed: crate::hibernation::LinesTyped::default(),
             hibernation_told: Arc::clone(&self.hibernation_told),
             looked: crate::autohibernate::LookedAt::default(),
             rests_for: purlis_core::hibernateafter::Kept::default(),

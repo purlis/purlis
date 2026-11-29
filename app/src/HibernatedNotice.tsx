@@ -8,10 +8,12 @@ import {
   type HandedBack,
   type Changed as HibernationChanged,
   type PlaneId,
+  type Why,
 } from "./bindings";
 import { listen, untilStopped } from "./here";
 import { Notice, NoticeOf } from "./Notice";
 import { HIBERNATION_CHANGED } from "./chatState";
+import { NOT_HIBERNATED } from "./hibernationWords";
 
 /** The event the core sends when a chat is hibernated or woken (`chatState.ts` names it). */
 export { HIBERNATION_CHANGED };
@@ -122,6 +124,10 @@ export function useHibernated(plane: PlaneId, session: number): ChatHibernation 
   }, [plane, session]);
   useEffect(() => {
     read();
+    const again = (on: PlaneId, chat: number) => {
+      if (on === plane && chat === session) read();
+    };
+    readsAgain.add(again);
     let gone = false;
     let stop: (() => void) | undefined;
     void (async () => {
@@ -137,6 +143,7 @@ export function useHibernated(plane: PlaneId, session: number): ChatHibernation 
     })();
     return () => {
       gone = true;
+      readsAgain.delete(again);
       stop?.();
     };
   }, [plane, session, read]);
@@ -225,6 +232,23 @@ const keyOf = (plane: PlaneId, session: number) => `${plane}:${session}`;
 export function hibernateRefused(plane: PlaneId, session: number, why: string) {
   refusals.set(keyOf(plane, session), why);
   for (const tell of listeners) tell();
+}
+
+/** The panes that read their chat's hibernation again when told: see {@link hibernateRefusedFor}. */
+const readsAgain = new Set<(plane: PlaneId, session: number) => void>();
+
+/**
+ * The core refused to hibernate chat `session` for reason `why`: said on its pane in the
+ * window's words, **unless the chat is already hibernated** (#8235). No hibernation moved, so
+ * the core sends no {@link HIBERNATION_CHANGED}: the pane reads it again instead, and shows its
+ * band, never a refusal beside it.
+ */
+export function hibernateRefusedFor(plane: PlaneId, session: number, why: Why) {
+  if (why === "hibernated") {
+    for (const read of readsAgain) read(plane, session);
+    return;
+  }
+  hibernateRefused(plane, session, NOT_HIBERNATED[why]);
 }
 
 /** Chat `session` has no refusal to say any more: it was Dismissed, or it is hibernated now. */
