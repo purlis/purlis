@@ -31,7 +31,9 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { computeAccessibleName } from "dom-accessibility-api";
 import { useNowDate } from "../../rowClock";
+import { Tooltip } from "../tooltip/Tooltip";
 import { List, ListRow, ListRowSection } from "../list/List";
 import { RowDescription, RowHeard, RowLabel, RowTrail } from "../list/Row";
 import { Dialog } from "./Dialog";
@@ -73,9 +75,10 @@ export interface ConfirmListProps {
   onClose: () => void;
   /**
    * Where the keyboard goes as the list closes when what opened it is gone, in order: the
-   * caller's next place (its tile's filter), then its list.
+   * caller's next place (its tile's filter), then its list. Required: every caller says where
+   * the keyboard lands, so none leaves it on the page (R-391, R-591).
    */
-  returnTo?: readonly (() => HTMLElement | null)[];
+  returnTo: readonly (() => HTMLElement | null)[];
 }
 
 /** How many items a list's box shows. */
@@ -83,21 +86,9 @@ const IN_SIGHT = 7;
 
 /** Whether `element` has words a reader names it by. */
 function named(element: Element): boolean {
-  const label = element.getAttribute("aria-label")?.trim();
-  if (label) return true;
-  const by = element.getAttribute("aria-labelledby");
-  if (by) {
-    const words = by
-      .split(/\s+/)
-      .map((id) => element.ownerDocument.getElementById(id)?.textContent?.trim() ?? "")
-      .join("");
-    if (words) return true;
-  }
-  // A field named by its label, its title or its placeholder.
-  const labels = (element as HTMLInputElement).labels;
-  if (labels && [...labels].some((one) => (one.textContent?.trim() ?? "") !== "")) return true;
-  for (const said of ["title", "placeholder"]) if (element.getAttribute(said)?.trim()) return true;
-  return (element.textContent?.trim() ?? "") !== "";
+  // The accessible name as a reader computes it: the computation the tests' check uses
+  // (`toHaveAccessibleName`), so the two never disagree.
+  return computeAccessibleName(element).trim() !== "";
 }
 
 /** Whether the keyboard is on something named now in `doc`, not the page. */
@@ -116,7 +107,7 @@ export function ConfirmList({
   unmeasured,
   onAct,
   onClose,
-  returnTo = [],
+  returnTo,
 }: ConfirmListProps) {
   const [waiting, setWaiting] = useState(false);
   // The document it is drawn in, for its close's last step, which runs after it has gone.
@@ -410,14 +401,10 @@ const NO_AGE = new Date(0);
 
 function ItemRowAt({ item, now }: { item: Item; now: Date | undefined }) {
   const size = item.going ? sizeWords(item.size, now ?? NO_AGE) : undefined;
-  const tip = [size?.tip, item.changed ? CHANGED_SAID : undefined].filter(Boolean).join(" ");
+  // The row's tooltip is its size's alone; the Changed mark has its own, so each sentence is
+  // said whole, never run into the other.
   return (
-    <ListRow
-      id={item.id}
-      textValue={item.name}
-      tip={tip === "" ? undefined : tip}
-      data-confirm-item=""
-    >
+    <ListRow id={item.id} textValue={item.name} tip={size?.tip} data-confirm-item="">
       <RowLabel>{item.name}</RowLabel>
       <RowDescription>
         {item.repo} ·{" "}
@@ -431,9 +418,13 @@ function ItemRowAt({ item, now }: { item: Item; now: Date | undefined }) {
       </RowDescription>
       <RowTrail>
         {item.changed && (
-          <span data-confirm-changed="" className="ui-text-meta">
-            {CHANGED}
-          </span>
+          // A mark inside a row: its tooltip is the pointer's, and takes no Tab stop (the
+          // tooltip family's rule); the keyboard hears it as the row's description.
+          <Tooltip tip={CHANGED_SAID}>
+            <span data-confirm-changed="" className="ui-text-meta">
+              {CHANGED}
+            </span>
+          </Tooltip>
         )}
         {size !== undefined && (
           <span data-confirm-size="" className="ui-text-meta">

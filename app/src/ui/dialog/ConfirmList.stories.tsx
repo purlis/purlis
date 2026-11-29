@@ -127,7 +127,7 @@ const REVIEW = {
   act: "Remove",
 } as const;
 
-type Shown = Omit<ConfirmListProps, "onClose" | "onAct" | "bytes" | "unmeasured"> & {
+type Shown = Omit<ConfirmListProps, "onClose" | "onAct" | "bytes" | "unmeasured" | "returnTo"> & {
   bytes?: number;
   unmeasured?: number;
 };
@@ -475,6 +475,8 @@ export const ChangedItems: Story = {
     // The mark's own, under the pointer.
     const mark = both.querySelector<HTMLElement>("[data-confirm-changed]");
     if (mark === null) throw new Error("the stale and changed item draws no Changed mark");
+    // A pointer comes to the page first, as the family's own tooltip tests do.
+    await userEvent.hover(document.body);
     await userEvent.hover(mark);
     await waitFor(() =>
       expect(

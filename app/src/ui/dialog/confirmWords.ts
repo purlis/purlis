@@ -88,11 +88,12 @@ const bytesSaid = (bytes: number): string => sizeSaid(Math.round(bytes / 1000));
 export function summarySaid({ goes, stays, bytes, unmeasured }: Counted): string {
   const parts: string[] = [];
   if (goes > 0) {
-    const back =
-      unmeasured > 0
-        ? `at least ${bytesSaid(bytes)} back · ${counted(unmeasured, "not measured", "not measured")}`
-        : `${bytesSaid(bytes)} back`;
-    parts.push(`${counted(goes, "folder goes", "folders go")}, ${back}`);
+    const going = counted(goes, "folder goes", "folders go");
+    const notMeasured = counted(unmeasured, "not measured", "not measured");
+    // None of it measured: no figure at all, never "at least 0 B back".
+    if (unmeasured >= goes) parts.push(going, notMeasured);
+    else if (unmeasured > 0) parts.push(`${going}, at least ${bytesSaid(bytes)} back`, notMeasured);
+    else parts.push(`${going}, ${bytesSaid(bytes)} back`);
   }
   if (stays > 0) parts.push(counted(stays, "stays", "stay"));
   return parts.join(" · ");

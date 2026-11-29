@@ -780,6 +780,7 @@ const DIALOGS: Opened[] = [
           unmeasured={1}
           onAct={() => Promise.resolve()}
           onClose={nothing}
+          returnTo={[]}
         />,
       );
       await screen.findByRole("grid", { name: /^Goes\b/ });
