@@ -42,8 +42,10 @@ export function clockNow(): number {
  */
 export function pinClock(ms: number | undefined, redraw = true): void {
   pinnedMs = ms;
-  nowRead = false;
-  if (redraw && tickers.size > 0) tick();
+  // A clock that ticked holds the time it just read; one that did not reads it when next asked.
+  const ticked = redraw && tickers.size > 0;
+  if (ticked) tick();
+  nowRead = ticked;
 }
 
 /** Whether a story has pinned the window's now. */

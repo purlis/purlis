@@ -282,8 +282,8 @@ add or change one:
    **A pull request that changes a story draws both browsers.** A ready pull request's `stories`
    run is WebKit's alone (the ready gate, ADR 0127), and the merge queue's run draws no baselines,
    so a pull request whose diff adds, changes or deletes a story file (`*.stories.tsx`) or a
-   picture (a path under `__screenshots__/`) runs Chromium's shards as well, on its own (ADR 0127,
-   amended 2026-11-29). Its lane pulls both browsers' baselines with
+   picture (a path under an `__screenshots__/` folder under `app/src`) runs Chromium's shards as
+   well, on its own (ADR 0127, amended 2026-11-29). Its lane pulls both browsers' baselines with
    `node tools/story-baselines-pull.mjs <pull request>`. The `update-baselines` label is only for
    a Chromium-only picture change that touches neither, such as a stylesheet or a token: it makes
    the run cover Chromium too, and starts that run if the label comes after the last push. A chat

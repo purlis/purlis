@@ -5,9 +5,9 @@ with D22.4 standing: a story's baselines come from its own pull request's `stori
 
 - **The ready gate keeps WebKit alone, except for a pull request that changes a story or a
   picture.** A pull request whose diff (added, changed or deleted paths) holds a story file
-  (`app/src/**/*.stories.tsx`) or a path under an `__screenshots__/` folder runs Chromium's
-  `stories` shards as well, so its own run draws both browsers' baselines and its lane pulls both
-  with `node tools/story-baselines-pull.mjs <pull request>`. `storiesBrowsers` in
+  (`app/src/**/*.stories.tsx`) or a path under an `__screenshots__/` folder under `app/src` runs
+  Chromium's `stories` shards as well, so its own run draws both browsers' baselines and its lane
+  pulls both with `node tools/story-baselines-pull.mjs <pull request>`. `storiesBrowsers` in
   `tools/ci-scope.mjs` reads the change's paths for it, and a change that cannot be read runs both
   browsers, as it runs every job.
 - **Why.** The amendment of 2026-11-23 left Chromium's baselines to the `update-baselines` label,

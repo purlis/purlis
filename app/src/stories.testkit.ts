@@ -517,6 +517,16 @@ function ForItsStory({ hold, children }: { hold: () => () => void; children: Rea
 }
 
 /**
+ * **What the story kit undoes after every story test** (`.storybook/cell.setup.ts`): the pin and
+ * the doubled root. A decorator undoes its own when its story is torn down, but a story whose
+ * first render throws is never mounted, so its decorator's effect never runs to undo them.
+ */
+export function unpinAfterAStory(): void {
+  pinClock(undefined, false);
+  document.documentElement.style.removeProperty("font-size");
+}
+
+/**
  * **The story reads `iso` as now** (#8114, R-607): a decorator that pins the time the window's
  * clock reads (`rowClock.ts`'s `clockNow`, behind `useNow` and every age the window draws), so the
  * story says the same age, and its picture is the same, on any day the run happens. The pin is
