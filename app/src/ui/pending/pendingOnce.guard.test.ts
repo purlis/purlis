@@ -24,8 +24,10 @@ function sources(dir: string): string[] {
   });
 }
 
-/** A component named `Pending` declared in `text`: a function, or a constant. */
-const DECLARES = /^(?:export\s+)?(?:function\s+Pending\b|const\s+Pending\b)/m;
+/** A component named `Pending` declared in `text`: a function, exported, by default or not, or a
+ *  binding, at any indent. */
+const DECLARES =
+  /^\s*(?:export\s+(?:default\s+)?)?(?:function\s+Pending\b|(?:const|let|var)\s+Pending\b)/m;
 
 /** An import of `Pending` from the family's module. */
 const IMPORTS = /import\s*\{[^}]*\bPending\b[^}]*\}\s*from\s*"\.\/ui\/pending\/Pending"/;

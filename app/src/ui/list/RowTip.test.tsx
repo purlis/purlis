@@ -119,9 +119,11 @@ describe("tip_to_pointer_and_current_are_list_row_api", () => {
  * the tip the keyboard raised on another row, and the last row rested on is the one told of.
  */
 describe("a_row_tip_follows_the_pointer_one_at_a_time", () => {
-  function TwoRows({ keyboardOn }: { keyboardOn: "a" | null }) {
-    const a = useRowTip("Row a's tip");
-    const b = useRowTip("Row b's tip");
+  /** Two rows with tips: to the pointer alone and under their rows (`tipToPointer`'s way), or
+   *  as a row's tip is by default, on the keyboard too. */
+  function TwoRows({ keyboardOn, toPointer }: { keyboardOn: "a" | null; toPointer: boolean }) {
+    const a = useRowTip("Row a's tip", toPointer, undefined, toPointer);
+    const b = useRowTip("Row b's tip", toPointer, undefined, toPointer);
     return (
       <>
         <div data-testid="a" {...a.hover}>
@@ -136,7 +138,7 @@ describe("a_row_tip_follows_the_pointer_one_at_a_time", () => {
 
   it("shows the last row's tip alone when the pointer rests on one row and then another", () => {
     vi.useFakeTimers();
-    render(<TwoRows keyboardOn={null} />);
+    render(<TwoRows keyboardOn={null} toPointer />);
     fireEvent.pointerEnter(screen.getByTestId("a"), { pointerType: "mouse" });
     act(() => void vi.advanceTimersByTime(TOOLTIP_DELAY));
     expect(screen.getAllByRole("tooltip").map((tip) => tip.textContent)).toEqual(["Row a's tip"]);
@@ -148,7 +150,7 @@ describe("a_row_tip_follows_the_pointer_one_at_a_time", () => {
 
   it("takes down the tip the keyboard raised on one row when the pointer rests on another", () => {
     vi.useFakeTimers();
-    render(<TwoRows keyboardOn="a" />);
+    render(<TwoRows keyboardOn="a" toPointer={false} />);
     expect(screen.getAllByRole("tooltip").map((tip) => tip.textContent)).toEqual(["Row a's tip"]);
     fireEvent.pointerEnter(screen.getByTestId("b"), { pointerType: "mouse" });
     act(() => void vi.advanceTimersByTime(TOOLTIP_DELAY));
