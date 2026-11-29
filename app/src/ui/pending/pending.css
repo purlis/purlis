@@ -1,0 +1,14 @@
+/* Copyright 2026 Purlis */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/* **The pending family's default** (R-448, ADR 0104): what purlis is still reading, a turning mark
+   before its words (`ui/pending/Pending.tsx`). Keyed on the wrapper's attributes alone. Where it
+   stands lays out its line and colours its words (`App.css`'s `.pending`), as before it was a
+   family; it holds only what is true wherever it stands.
+
+   In the `components` layer (`styles.css`), above `App.css`. */
+
+/* The mark never gives way to the words: a long sentence wraps beside it, and it keeps its size. */
+[data-scope="pending"][data-part="mark"] {
+  flex: none;
+}

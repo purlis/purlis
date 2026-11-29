@@ -5096,6 +5096,16 @@ impl Planes {
                 }
             })
         });
+        // How a held forge act of a chat ended (#7691) is told it on the same road. Weak for the
+        // handoff's reason.
+        held.held_acts().tell_endings_to({
+            let weak = Arc::downgrade(&held);
+            Arc::new(move |session, outcome| {
+                if let Some(strong) = weak.upgrade() {
+                    strong.chats().tell_outcome(session, outcome);
+                }
+            })
+        });
         // Every connection purlis's own proxy carried for a chat it wraps is kept in this
         // machine's network record (#1664), coalesced by the proxy, under the chat whose port
         // it came in on. Weak for the handoff's reason.

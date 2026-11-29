@@ -137,6 +137,7 @@ import { themeInForce } from "./inForce.testkit";
 import { aTabForEachChat } from "../laidOut.testkit";
 import { findRow, findTree } from "../ui/tree/tree.testkit";
 import { RulesIMade } from "../AskRules";
+import { ConfirmList } from "../ui/dialog/ConfirmList";
 
 vi.mock("../SessionPane", () => ({
   SessionPane: ({ session }: { session: number }) => (
@@ -741,6 +742,50 @@ const SWITCHING: SwitchProject[] = [
 const SWITCHED: SwitchDoes = { go: nothing, choose: nothing, pin: nothing, create: nothing };
 
 const DIALOGS: Opened[] = [
+  {
+    // The families' own files are left out of the glob below, so its entry is its way in (#8118).
+    name: "the confirm list (#8118)",
+    file: "ui/dialog/ConfirmList.tsx",
+    open: async () => {
+      const size = {
+        state: "known",
+        total: 2.4e9,
+        measured_at: 1_800_000_000,
+        stale: true,
+      } as const;
+      render(
+        <ConfirmList
+          title="Put folders away?"
+          description="Each folder is removed and its branch is kept, so it can be cut again from the branch."
+          act="Put away"
+          goes={[
+            {
+              id: "a",
+              name: "Pane links: file-link follow-ups",
+              repo: "purlis",
+              branch: "kept",
+              size,
+              changed: true,
+            },
+            {
+              id: "b",
+              name: "Narrow windows fold panes to rails",
+              repo: "site",
+              branch: "deleted",
+              size: { state: "not_measured" },
+            },
+          ]}
+          stays={[{ id: "c", name: "Risk on the row", repo: "purlis", reason: "Not finished" }]}
+          bytes={2.4e9}
+          unmeasured={1}
+          onAct={() => Promise.resolve()}
+          onClose={nothing}
+          returnTo={[]}
+        />,
+      );
+      await screen.findByRole("grid", { name: /^Goes\b/ });
+    },
+  },
   {
     name: "About",
     file: "About.tsx",

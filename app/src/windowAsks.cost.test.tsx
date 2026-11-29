@@ -162,16 +162,17 @@ type Measured = {
  *   names only the chat that ended (C3, #7903); before it, every chat the window knew of, 50 at
  *   50 chats. The core answers each read with the named chats' finishes, a new one for the chat
  *   that ended, so a read the window took for short would show here as the chat named again.
- * - **A pane given another chat** (a press on its tab): 13 asks. The terminal is kept and the
- *   chat's notices are mounted anew, by the chat (`ChatNotices`, #1486): the reads of the
- *   notices' own, the slow log's trivial per-chat reads (`chat_hibernated` twice), and the gauge
- *   twice. Before W1, 33: each notice's ten listens and ten unlistens too, which the window's
- *   one listener per event keeps through the notices' remount.
- * - **A chat started** from a split: 39 asks, the picker's reads, the start, and two panes'
+ * - **A pane given another chat** (a press on its tab): 12 asks. The terminal is kept and the
+ *   chat's notices are mounted anew, by the chat (`ChatNotices`, #1486): each notice's read once,
+ *   in the window's store (`reads.ts`, W4b, #7913), no listen, and the gauge twice. Before W4b,
+ *   13: the hibernated band and the hibernated screen under it each read `chat_hibernated`, now
+ *   one key they share. Before W1, 33: each notice's ten listens and ten unlistens too, which the
+ *   window's one listener per event keeps through the notices' remount.
+ * - **A chat started** from a split: 37 asks, the picker's reads, the start, and two panes'
  *   notices, the new chat's and the first chat's, which the split mounts again beside it. Before
- *   W1, 70: the 30 more were the notices' 20 listens and 10 unlistens. The two panes'
- *   `signing_waiting`, shared since H6, is one ask: counted twice until W0 measured the window
- *   with its reads shared.
+ *   W4b, 39: `chat_hibernated` twice for each pane. Before W1, 70: the 30 more were the notices'
+ *   20 listens and 10 unlistens. The two panes' `signing_waiting`, shared since H6, is one ask:
+ *   counted twice until W0 measured the window with its reads shared.
  */
 const BASELINE: Omit<Measured, "listensOnLoad"> = {
   listeners: {
@@ -375,7 +376,7 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     "plugin:event|emit window-said": 1,
   },
   paneMount: {
-    chat_hibernated: 2,
+    chat_hibernated: 1,
     chat_lost_with_the_host: 1,
     chat_skills_missing: 1,
     chat_usage: 2,
@@ -389,7 +390,7 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
   },
   chatStart: {
     asks_waiting: 1,
-    chat_hibernated: 4,
+    chat_hibernated: 2,
     chat_lost_with_the_host: 2,
     chat_order: 1,
     chat_skills_missing: 2,
