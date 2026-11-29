@@ -19,6 +19,7 @@ import { LANES } from "./commandOrder";
 import { listen, untilStopped } from "./here";
 import { followPlaneChanged, SETTINGS, type Interest } from "./planeChanged";
 import { afterPaint, useShownAndPainted } from "./projectShown";
+import { CLUSTER_POOL_ADDED, POLICY_CHANGED, TLS_POOL_ADDED } from "./sandboxEvents";
 
 /**
  * **The window's one store of the core's reads** (FS-W4a, #7912, epic #7889): TanStack Query
@@ -51,6 +52,15 @@ import { afterPaint, useShownAndPainted } from "./projectShown";
  * - **Asked only while drawn**: a reader asks only while its project is in front and painted
  *   ({@link useRead}), and the core's `plane-changed` is heard only while the window is drawn
  *   (`whenDrawing.ts`, through `followPlaneChanged`).
+ *
+ * **How it holds to them, on TanStack's parts**: a read asked again is `query.fetch()` after a
+ * silent `query.cancel({ silent: true })`, never `refetchQueries` or `invalidateQueries`, whose
+ * `cancelRefetch` cancels the read in flight only where the key already holds an answer
+ * (query-core's `query.js`, `fetch`): the first read of a key would be joined, not dropped. Whether
+ * a read is in flight is the query's `fetchStatus`, and a reader come while one is in flight is
+ * heard as the cache's `observerAdded`. Each of these is query-core's own behaviour, not its
+ * documented promise, so `reads.test.tsx` is the gate for any bump of `@tanstack/react-query`: its
+ * contract tests must pass on the new version before it lands.
  */
 export const reads = new QueryClient({
   defaultOptions: {
@@ -62,7 +72,9 @@ export const reads = new QueryClient({
       // A refused read is said, and the next ask is the core's; nothing asks again by itself.
       retry: false,
       // What moves a read is what each one follows (`Heard`), never the browser's own sense of
-      // focus or of the network: a command is not a request over the Internet.
+      // focus or of the network: a command is not a request over the Internet. Inert here, as
+      // the window has no `QueryClientProvider` mounting the client and never wires TanStack's
+      // `focusManager`: said so that wiring one later does not start asking on focus.
       refetchOnWindowFocus: false,
       refetchOnReconnect: false,
       networkMode: "always",
@@ -131,10 +143,13 @@ function readOf<K extends keyof Commands>(name: K, sharing: Sharing, heard: read
     queryOptions({
       queryKey: [name, ...args] as const,
       queryFn: async ({ queryKey }): Promise<Answer<K>> => {
+        // Asked again for a reason since the last paint: sent once the window is painted.
+        if (untilPainted.has(hashKey(queryKey))) await painted;
         sent(queryKey);
         // Looked up as it is asked: `keepTheirOrder` and the answers' timing wrap `commands`.
         const said = await (commands[name] as unknown as Ask)(...args);
-        if (said.status === "ok") return said.data as Answer<K>;
+        // An answer of nothing is `null`: TanStack holds `undefined` as no answer, and an error.
+        if (said.status === "ok") return (said.data ?? null) as Answer<K>;
         throw new Refused(String((said as { error?: unknown }).error));
       },
       meta: { sharing, heard },
@@ -160,14 +175,13 @@ export const READS = {
   sandboxState: readOf("sandboxState", "withinOneTick", SANDBOX),
   /**
    * The chats left on an older sandbox (#1428). Moved by what the project's chats do, and by
-   * this machine's policy and pools, which the core says as it reads them (`SandboxChanged.tsx`'s
-   * `POLICY_CHANGED`, `CLUSTER_POOL_ADDED` and `TLS_POOL_ADDED`).
+   * this machine's policy and pools, which the core says as it reads them (`sandboxEvents.ts`).
    */
   chatsOnOlderSandbox: readOf("chatsOnOlderSandbox", "withinOneTick", [
     "focus",
-    { event: "sandbox-policy-changed" },
-    { event: "cluster-pool-added" },
-    { event: "tls-pool-added" },
+    { event: POLICY_CHANGED },
+    { event: CLUSTER_POOL_ADDED },
+    { event: TLS_POOL_ADDED },
   ]),
   /** Why each chat runs at its level (#5207), asked after each answer of the chats behind. */
   chatsLevelWhy: readOf("chatsLevelWhy", "withinOneTick", [{ answered: "chatsOnOlderSandbox" }]),
@@ -191,40 +205,72 @@ type ReadOptions<T, K extends QueryKey> = UseQueryOptions<T, Error, T, K> & {
   queryKey: DataTag<K, T, Error>;
 };
 
-/** The keys asked again for a reason since the last paint, each asked once after the next. */
-const owed = new Map<string, Query>();
+/** The keys asked again for a reason since the last paint, each sent once the window is painted. */
+const untilPainted = new Set<string>();
+/** Settled once the window is next painted, when one of {@link untilPainted} is owed. */
+let painted: Promise<void> = Promise.resolve();
 let owing: (() => void) | undefined;
 
 /**
  * **Asks `query` of the core again, once the window is next painted**: every reason to ask it
  * before then (the settings changed on disk, a chat started, the window come back) is the one
- * ask, which starts after all of them, so no reader is handed a read from before a reason it
- * asked for. Asked again as a project's view is caught up after a paint (`projectShown.tsx`),
- * so a reason heard as the window comes back shares the ask of the others heard with it.
- * `atOnce` asks now, for a change asked in the read's lane (`followTheLanes`).
+ * ask, which is sent after all of them, so no reader is handed a read from before a reason it
+ * asked for. The read in flight at the reason is dropped at once, so its answer is never drawn,
+ * and whoever waited for it is handed the one after the paint: it is that read, already begun,
+ * that waits for the paint before it is sent. Sent as a project's view is caught up after a paint
+ * (`projectShown.tsx`), so a reason heard as the window comes back shares the ask of the others
+ * heard with it. `atOnce` asks now, for a change asked in the read's lane (`followTheLanes`).
  */
 function askAgain(query: Query, atOnce = false): void {
-  if (atOnce) return askNow(query, true);
-  owed.set(query.queryHash, query);
-  owing ??= afterPaint(() => {
-    owing = undefined;
-    const now = [...owed.values()];
-    owed.clear();
-    for (const one of now) askNow(one);
-  });
+  if (atOnce) {
+    untilPainted.delete(query.queryHash);
+    return askNow(query, { atOnce });
+  }
+  if (untilPainted.has(query.queryHash)) return;
+  if (query.state.fetchStatus === "idle" && !query.isActive()) return;
+  if (owing === undefined) {
+    painted = new Promise((open) => {
+      owing = afterPaint(() => {
+        owing = undefined;
+        untilPainted.clear();
+        open();
+      });
+    });
+  }
+  untilPainted.add(query.queryHash);
+  askNow(query, { atOnce: true });
 }
 
 /**
- * Asks `query` now: the read in flight, if any, is dropped and a new one is sent for whoever
- * reads it. Not where its read was sent in this tick already, which started after whatever moved
- * in it, unless `atOnce`.
+ * **Asks `query` now**: the read in flight, if any, is dropped and a new one is sent, whose answer
+ * is handed to whoever waited for the one dropped. Not where the read in flight may be shared:
+ * one sent in this tick, which started after whatever moved in it, or one yet to be sent after
+ * the paint, unless `atOnce`; nor, where `held` (asked after another read's answer, which a
+ * reader only holds), one that its {@link Sharing} shares while in flight. Asked only for a
+ * reader drawn, or one waiting, unless `held`.
  */
-function askNow(query: Query, atOnce = false): void {
-  if (!atOnce && sentThisTick.has(query.queryHash)) return;
-  // A read in flight is waited for, by a reader or by `askRead`: the one after it answers them.
-  const waited = query.state.fetchStatus !== "idle";
-  if (waited) void query.cancel({ silent: true });
-  if (waited || query.isActive()) void query.fetch().catch(() => undefined);
+function askNow(query: Query, { atOnce = false, held = false } = {}): void {
+  const inFlight = query.state.fetchStatus !== "idle";
+  if (
+    inFlight &&
+    !atOnce &&
+    (sentThisTick.has(query.queryHash) ||
+      untilPainted.has(query.queryHash) ||
+      (held && query.meta?.sharing === "whileInFlight"))
+  )
+    return;
+  if (!inFlight && !held && !query.isActive()) return;
+  if (inFlight) void query.cancel({ silent: true });
+  void query.fetch().catch(() => undefined);
+}
+
+/**
+ * **An ask that may not be handed a read begun before it** (`withinOneTick`, H15): where one is in
+ * flight from an earlier tick, it is asked again now, for everyone who reads the key. A reader
+ * that mounts, a reader whose project comes to the front, a caller of {@link askRead}.
+ */
+function askedAnew(query: Query): void {
+  if (query.meta?.sharing === "withinOneTick" && query.state.fetchStatus !== "idle") askNow(query);
 }
 
 /** Every query of the store whose key is a read of `name`, of `plane` when one is named. */
@@ -274,35 +320,20 @@ reads.getQueryCache().subscribe((event) => {
     following.delete(query);
   } else if (event.type === "observerAdded") {
     // A reader that asks, come while a read it may not share is in flight, asks again for
-    // everyone, now, as its own mount asks. One that only holds what is read (`useHeld`) asks
-    // nothing.
-    if (
-      event.observer.options.enabled !== false &&
-      query.meta?.sharing === "withinOneTick" &&
-      query.state.fetchStatus !== "idle" &&
-      !sentThisTick.has(query.queryHash)
-    )
-      askNow(query);
+    // everyone, now, as its own mount asks. One that only holds what is read (`useHeld`), or is
+    // not drawn yet, asks nothing here: `useRead` asks as it is drawn.
+    if (event.observer.options.enabled !== false) askedAnew(query);
   } else if (
     event.type === "updated" &&
     ((event.action.type === "success" && event.action.manual !== true) ||
       event.action.type === "error")
   ) {
+    // Each answer of the core's, and not a change's returned state written through (`manual`).
     const [name, plane] = query.queryKey as readonly [string, PlaneId];
-    for (const after of askedAfter(name)) for (const one of queriesOf(after, plane)) ask(one);
+    for (const after of askedAfter(name))
+      for (const one of queriesOf(after, plane)) askNow(one, { held: true });
   }
 });
-
-/** Asks `query` whether or not a reader of it is drawn, sharing what its mode allows. */
-function ask(query: Query): void {
-  if (
-    query.state.fetchStatus !== "idle" &&
-    (query.meta?.sharing === "whileInFlight" || sentThisTick.has(query.queryHash))
-  )
-    return;
-  if (query.state.fetchStatus !== "idle") void query.cancel({ silent: true });
-  void query.fetch().catch(() => undefined);
-}
 
 /**
  * **The core's answer to `read`, as the command answers it**, shared with every ask of its key
@@ -312,13 +343,7 @@ export function askRead<T, K extends QueryKey>(
   read: ReadOptions<T, K>,
 ): Promise<{ status: "ok"; data: T } | { status: "error"; error: string }> {
   const query = reads.getQueryCache().find({ queryKey: read.queryKey, exact: true });
-  if (
-    query !== undefined &&
-    query.state.fetchStatus !== "idle" &&
-    query.meta?.sharing === "withinOneTick" &&
-    !sentThisTick.has(query.queryHash)
-  )
-    void query.cancel({ silent: true });
+  if (query !== undefined) askedAnew(query);
   return reads.fetchQuery(read as FetchQueryOptions<T, Error, T, K>).then(
     (data) => ({ status: "ok", data }),
     (error: unknown) => {
@@ -332,8 +357,11 @@ export function askRead<T, K extends QueryKey>(
 }
 
 /**
- * **`read`'s answer, for a component that draws it**: `undefined` until the first answer, then
- * the newest. Asked as the reader mounts, and only while its project is in front and painted
+ * **`read`'s answer, for a component that draws it**: `undefined` until the first answer to an
+ * ask made since it mounted, then the newest. A reader that mounts onto a key another reader
+ * holds draws what is held at once where its {@link Sharing} is `whileInFlight`; where it is
+ * `withinOneTick`, nothing until its own ask is answered, as no ask is handed a read from before
+ * it (H15). Asked as the reader mounts, and only while its project is in front and painted
  * (`projectShown.tsx`): a project behind asks nothing, and asks once as it is shown again. The
  * store asks again for what the read follows; `again` is a reason of this reader's own, such as
  * a chat started or a press that was refused: each time it moves, the key is asked again, for
@@ -346,8 +374,19 @@ export function useRead<T, K extends QueryKey>(
   shown = true,
 ): T | undefined {
   const drawn = useShownAndPainted() && shown;
-  const { data } = useQuery({ ...read, enabled: drawn }, reads);
+  const { data, isFetchedAfterMount } = useQuery({ ...read, enabled: drawn }, reads);
   const hash = hashKey(read.queryKey);
+  // Drawn after it mounted, as its project comes to the front: TanStack's own ask, as `enabled`
+  // turns, joins a read in flight and is heard as no `observerAdded`. After `useQuery`'s effect,
+  // so a read that effect began is in this tick, and not asked twice.
+  const wasDrawn = useRef(drawn);
+  useEffect(() => {
+    const before = wasDrawn.current;
+    wasDrawn.current = drawn;
+    if (!drawn || before) return;
+    const query = reads.getQueryCache().get(hash);
+    if (query !== undefined) askedAnew(query);
+  }, [drawn, hash]);
   const was = useRef(again);
   useEffect(() => {
     if (Object.is(was.current, again)) return;
@@ -355,7 +394,7 @@ export function useRead<T, K extends QueryKey>(
     const query = reads.getQueryCache().get(hash);
     if (query !== undefined) askAgain(query);
   }, [again, hash]);
-  return data;
+  return read.meta?.sharing === "withinOneTick" && !isFetchedAfterMount ? undefined : data;
 }
 
 /**
@@ -369,10 +408,13 @@ export function useHeld<T, K extends QueryKey>(read: ReadOptions<T, K>): T | und
 /**
  * **A change's returned state, written over what `read` holds**: what a reader draws after an
  * answer of its own (an offer answered, a list acknowledged) is that answer, newer than any read
- * asked before the change, which the change dropped (`followTheLanes`).
+ * asked before the change, which the change dropped (`followTheLanes`). Only over a key a reader
+ * holds: one written where none is would be held with nothing it follows, and outlive its
+ * readers. An answer of nothing is `null`, as a read's is.
  */
 export function wroteThrough<T, K extends QueryKey>(read: ReadOptions<T, K>, answer: T): void {
-  reads.setQueryData<T>(read.queryKey, answer);
+  if (reads.getQueryCache().find({ queryKey: read.queryKey, exact: true }) === undefined) return;
+  reads.setQueryData<T>(read.queryKey, (answer ?? null) as T);
 }
 
 /** Asks `read` again for every reader of it, as a reason of the caller's own. */
@@ -414,7 +456,7 @@ export function followTheLanes(): void {
 export function forgetTheReads(): void {
   owing?.();
   owing = undefined;
-  owed.clear();
+  untilPainted.clear();
   reads.clear();
   sentThisTick.clear();
 }

@@ -8,7 +8,8 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { commands } from "./bindings";
 import { LANES, WRITERS, keepTheirOrder } from "./commandOrder";
 import { WAITS_BY_DESIGN, watchTheAnswers } from "./answerWatch";
-import { READS, askRead, followTheLanes, useHeld, useRead, wroteThrough } from "./reads";
+import { ProjectShownProvider } from "./projectShown";
+import { READS, askRead, followTheLanes, reads, useHeld, useRead, wroteThrough } from "./reads";
 
 /** Every answer the window times, so a test can count how many asks were timed. */
 const timings = vi.hoisted(() => [] as string[]);
@@ -29,8 +30,14 @@ beforeAll(() => {
   watchTheAnswers();
   followTheLanes();
 });
-afterEach(() => {
+/** Answers every command the test's core still holds: a read left unanswered holds its lane. */
+let releaseTheRest: () => void = () => undefined;
+
+afterEach(async () => {
   cleanup();
+  releaseTheRest();
+  releaseTheRest = () => undefined;
+  await tick();
   clearMocks();
   timings.length = 0;
 });
@@ -74,13 +81,24 @@ function aCoreAnsweringWhenTold() {
     one.fail(why);
   };
   const count = (cmd: string) => sent.filter((one) => one.cmd === cmd).length;
+  releaseTheRest = () => {
+    for (const one of waiting.splice(0)) one.answer(null);
+  };
   return { sent, release, releaseOldest, refuseOldest, count };
 }
 
 /** A sandbox notice's read, drawn as its offer. */
-function Offer({ plane = "/p", again }: { plane?: string; again?: number }) {
+function Offer({
+  plane = "/p",
+  again,
+  id = "offer",
+}: {
+  plane?: string;
+  again?: number;
+  id?: string;
+}) {
   const state = useRead(READS.sandboxState(plane), again);
-  return <p data-testid="offer">{state === undefined ? "unread" : String(state?.offer)}</p>;
+  return <p data-testid={id}>{state === undefined ? "unread" : String(state?.offer)}</p>;
 }
 
 describe("an identical read already in flight", () => {
@@ -248,10 +266,130 @@ describe("a read shared within one tick", () => {
     expect(core.count("sandbox_state")).toBe(2);
     core.releaseOldest("sandbox_state", { offer: true });
     await tick();
-    // The read before the focus is dropped: what is drawn waits for the one after it.
+    // The read before the focus was dropped at the focus: what is drawn waits for the one after.
     expect(screen.getByTestId("offer")).toHaveTextContent("unread");
     core.releaseOldest("sandbox_state", { offer: false });
     await waitFor(() => expect(screen.getByTestId("offer")).toHaveTextContent("false"));
+  });
+});
+
+describe("a read in flight at a reason to ask it again", () => {
+  it("draws nothing it answers, even when it answers before the next paint", async () => {
+    const core = aCoreAnsweringWhenTold();
+    render(<Offer />);
+    await tick();
+    act(() => void window.dispatchEvent(new Event("focus")));
+    core.releaseOldest("sandbox_state", { offer: "before the focus" });
+    await act(() => tick());
+    expect(screen.getByTestId("offer")).toHaveTextContent("unread");
+    await painted();
+    expect(core.count("sandbox_state")).toBe(2);
+    core.releaseOldest("sandbox_state", { offer: false });
+    await waitFor(() => expect(screen.getByTestId("offer")).toHaveTextContent("false"));
+  });
+
+  it("hands one waiting for it the answer of the read after the paint", async () => {
+    const core = aCoreAnsweringWhenTold();
+    render(<Offer />);
+    const waited = askRead(READS.sandboxState("/p"));
+    await tick();
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await painted();
+    expect(core.count("sandbox_state")).toBe(2);
+    core.releaseOldest("sandbox_state", { offer: "before the focus" });
+    core.releaseOldest("sandbox_state", { offer: false });
+    expect(await waited).toEqual({ status: "ok", data: { offer: false } });
+  });
+});
+
+describe("a reader whose project is behind", () => {
+  it("asks nothing until its project is in front and painted", async () => {
+    const core = aCoreAnsweringWhenTold();
+    const { rerender } = render(
+      <ProjectShownProvider value={false}>
+        <Offer />
+      </ProjectShownProvider>,
+    );
+    await tick();
+    await painted();
+    expect(core.count("sandbox_state")).toBe(0);
+    rerender(
+      <ProjectShownProvider value>
+        <Offer />
+      </ProjectShownProvider>,
+    );
+    await painted();
+    expect(core.count("sandbox_state")).toBe(1);
+  });
+
+  it("brought to the front a tick after a read began elsewhere, asks again and draws only the newer answer", async () => {
+    // Settings asks the sandbox of a project behind, whose notices then come to the front.
+    const core = aCoreAnsweringWhenTold();
+    const { rerender } = render(
+      <ProjectShownProvider value={false}>
+        <Offer />
+      </ProjectShownProvider>,
+    );
+    const settings = askRead(READS.sandboxState("/p"));
+    await tick();
+    expect(core.count("sandbox_state")).toBe(1);
+    rerender(
+      <ProjectShownProvider value>
+        <Offer />
+      </ProjectShownProvider>,
+    );
+    await painted();
+    expect(core.count("sandbox_state")).toBe(2);
+    core.releaseOldest("sandbox_state", { offer: "from before" });
+    await act(() => tick());
+    expect(screen.getByTestId("offer")).toHaveTextContent("unread");
+    core.releaseOldest("sandbox_state", { offer: false });
+    await waitFor(() => expect(screen.getByTestId("offer")).toHaveTextContent("false"));
+    expect(await settings).toEqual({ status: "ok", data: { offer: false } });
+  });
+});
+
+describe("a reader that mounts onto a key another reader holds", () => {
+  it("draws nothing until its own ask is answered, for a read shared within one tick", async () => {
+    const core = aCoreAnsweringWhenTold();
+    render(<Offer id="first" />);
+    await tick();
+    core.releaseOldest("sandbox_state", { offer: "held" });
+    await waitFor(() => expect(screen.getByTestId("first")).toHaveTextContent("held"));
+    render(<Offer id="late" />);
+    await act(() => tick());
+    expect(core.count("sandbox_state")).toBe(2);
+    expect(screen.getByTestId("late")).toHaveTextContent("unread");
+    core.releaseOldest("sandbox_state", { offer: false });
+    await waitFor(() => expect(screen.getByTestId("late")).toHaveTextContent("false"));
+  });
+});
+
+describe("a read nobody holds any more", () => {
+  function Waiting() {
+    const waiting = useRead(READS.signingWaiting("/p"));
+    return <p data-testid="waiting">{waiting === undefined ? "unread" : waiting.length}</p>;
+  }
+
+  it("is gone: a reader that comes later is drawn nothing until the core answers it", async () => {
+    const core = aCoreAnsweringWhenTold();
+    const { unmount } = render(<Waiting />);
+    await tick();
+    core.release("signing_waiting", [{ forge: "GitHub" }]);
+    await waitFor(() => expect(screen.getByTestId("waiting")).toHaveTextContent("1"));
+    unmount();
+    await tick();
+    render(<Waiting />);
+    expect(screen.getByTestId("waiting")).toHaveTextContent("unread");
+    await tick();
+    expect(core.count("signing_waiting")).toBe(2);
+  });
+});
+
+describe("an answer of nothing", () => {
+  it("is an answer, null, and not an error", async () => {
+    mockIPC(() => undefined);
+    expect(await askRead(READS.chatSkills("/p", 1))).toEqual({ status: "ok", data: null });
   });
 });
 
@@ -295,11 +433,14 @@ describe("a read drawn by several readers", () => {
         <Offer />
       </>,
     );
+    await tick();
+    // Sent after both, as the window is painted: never before the second reason.
+    expect(core.count("sandbox_state")).toBe(1);
     await painted();
     expect(core.count("sandbox_state")).toBe(2);
   });
 
-    it("draws nothing for an answer equal to the one it holds", async () => {
+  it("draws nothing for an answer equal to the one it holds", async () => {
     const core = aCoreAnsweringWhenTold();
     const drawn = { count: 0 };
     render(
@@ -366,8 +507,7 @@ describe("a read drawn by several readers", () => {
 
 describe("a change's returned state", () => {
   it("is what every reader draws, over the read asked before the change", async () => {
-    // A project of its own: the reads the tests above leave unanswered hold the lane of theirs.
-    const plane = "/answered";
+    const plane = "/p";
     const core = aCoreAnsweringWhenTold();
     render(
       <>
@@ -405,6 +545,23 @@ describe("a change's returned state", () => {
   });
 });
 
+describe("a change's returned state for a read nobody holds", () => {
+  it("is not kept, so the reader that comes later asks and follows what the read follows", async () => {
+    const core = aCoreAnsweringWhenTold();
+    act(() => wroteThrough(READS.sandboxState("/p"), { offer: "written" } as never));
+    expect(reads.getQueryCache().find({ queryKey: READS.sandboxState("/p").queryKey })).toBe(
+      undefined,
+    );
+    render(<Offer />);
+    await tick();
+    core.releaseOldest("sandbox_state", { offer: true });
+    await waitFor(() => expect(screen.getByTestId("offer")).toHaveTextContent("true"));
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await painted();
+    expect(core.count("sandbox_state")).toBe(2);
+  });
+});
+
 describe("a read asked after another's answer", () => {
   function Whys() {
     const older = useRead(READS.chatsOnOlderSandbox("/p"));
@@ -423,6 +580,18 @@ describe("a read asked after another's answer", () => {
     expect(core.count("chats_level_why")).toBe(1);
     core.release("chats_level_why", [{ session: 1, why: "held" }]);
     await waitFor(() => expect(screen.getByTestId("whys")).toHaveTextContent("1"));
+  });
+
+  it("is not asked for a change's returned state written over the one before it", async () => {
+    const core = aCoreAnsweringWhenTold();
+    render(<Whys />);
+    await tick();
+    core.release("chats_on_older_sandbox", null);
+    await tick();
+    expect(core.count("chats_level_why")).toBe(1);
+    act(() => wroteThrough(READS.chatsOnOlderSandbox("/p"), null));
+    await tick();
+    expect(core.count("chats_level_why")).toBe(1);
   });
 });
 

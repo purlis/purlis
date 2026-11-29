@@ -10,18 +10,6 @@ import { READS, useHeld, useRead } from "./reads";
 /** The family of the Notice's causes: one for each chat's change (`sandbox-changed:<change>`). */
 export const SANDBOX_CHANGED = "sandbox-changed";
 
-/** What the core sends every window when this machine's sandbox policy changes (#1431). */
-export const POLICY_CHANGED = "sandbox-policy-changed";
-
-/** What the core sends every window when a cluster pool is added (#1750): a chat started
- *  before it holds none of the programs the pool runs until it restarts. */
-export const CLUSTER_POOL_ADDED = "cluster-pool-added";
-
-/** What the core sends every window when a pool on another machine, over Docker's API over TLS,
- *  is added (#6472): a chat started before it reads the files the pool connects with until it
- *  restarts. */
-export const TLS_POOL_ADDED = "tls-pool-added";
-
 /**
  * **Why chat `session` of `plane` is behind, where policy is the cause** (#1431): the policy's
  * sentence, naming who set it, from the project's last answer, held in the window's store of
