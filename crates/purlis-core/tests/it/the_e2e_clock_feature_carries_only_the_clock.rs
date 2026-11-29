@@ -54,6 +54,7 @@ fn core_features(features: &str) -> BTreeSet<String> {
 
 #[test]
 fn the_e2e_clock_feature_carries_only_the_clock() {
+    purlis_core::unsteered!();
     let alone = core_features("e2e-clock");
     assert!(alone.contains("e2e-clock"), "{alone:?}");
     assert!(
