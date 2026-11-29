@@ -323,12 +323,26 @@ impl MayPlant {
 /// 2): the lines fed to one shell are one script, so what one plants (`export PATH=x`, `source
 /// ./defs.sh`, a definition under a trusted name) reaches the others, though the floor reads each
 /// on its own. Asked of every line before any is read, so the order the floor reads them in, and
-/// the segment each comes from, change nothing.
+/// the segment each comes from, change nothing. One pass over its words, no allocation and no
+/// reading of the line as commands: a word that may plant, wherever it stands, counts, so it errs
+/// toward trusting nothing.
 fn a_fed_line_plants(line: &str) -> bool {
     the_text_assigns_what_a_name_runs(line)
-        || commands_of(line)
-            .iter()
-            .any(|toks| plants_a_program(toks) || !trusted_names_it_defines(toks).names.is_empty())
+        || line
+            .split(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|' | '{' | '}' | '`'))
+            .map(|w| w.trim_matches(|c| matches!(c, '\'' | '"' | '(' | ')')))
+            .any(|w| {
+                let name = w.split(['=', '+', '[']).next().unwrap_or(w);
+                let base = shellwrap::basename(w);
+                names_what_a_name_runs(name)
+                    || w.starts_with("--rcfile")
+                    || w.starts_with("--init-file")
+                    || matches!(w, "function" | "alias")
+                    || w.ends_with("()")
+                    || PLANTERS.contains(&base)
+                    || ASSIGNERS.contains(&base)
+            })
+        || line.contains("()")
 }
 
 impl Drop for MayPlant {

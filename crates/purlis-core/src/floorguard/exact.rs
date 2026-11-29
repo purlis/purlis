@@ -514,11 +514,37 @@ fn is_what_the_name_runs(word: &str) -> bool {
 /// The file `name` resolves to on `PATH`, as the shell would find it. A directory of `PATH` that
 /// is relative (`.`, or an empty entry) is the shell's own directory, which the floor can't see,
 /// so a name not found before one is not found.
+///
+/// Asked once per name for each `PATH`, on this thread: the floor asks it of every trusted name
+/// at every level it reads, and the names it asks of are the fixed lists of trusted names and
+/// wrappers, so what it keeps stays small.
 fn found_on_path(name: &str) -> Option<std::path::PathBuf> {
+    type Found = (
+        std::ffi::OsString,
+        std::collections::HashMap<String, Option<std::path::PathBuf>>,
+    );
+    std::thread_local! {
+        static FOUND: std::cell::RefCell<Found> = std::cell::RefCell::default();
+    }
     if name.is_empty() {
         return None;
     }
-    for dir in std::env::split_paths(&std::env::var_os("PATH")?) {
+    let path = std::env::var_os("PATH")?;
+    FOUND.with_borrow_mut(|(seen_for, found)| {
+        if *seen_for != path {
+            found.clear();
+            seen_for.clone_from(&path);
+        }
+        found
+            .entry(name.to_owned())
+            .or_insert_with(|| look_up_on(&path, name))
+            .clone()
+    })
+}
+
+/// [`found_on_path`], asked of the file system.
+fn look_up_on(path: &std::ffi::OsStr, name: &str) -> Option<std::path::PathBuf> {
+    for dir in std::env::split_paths(path) {
         if !dir.is_absolute() {
             return None;
         }
