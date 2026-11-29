@@ -102,6 +102,19 @@ fn an_extension_purlis_knows_with_its_one_value_is_read_in_process() {
 }
 
 #[test]
+fn a_worktree_config_or_a_ref_storage_is_left_to_git() {
+    for (key, value) in [
+        ("extensions.worktreeConfig", "true"),
+        ("extensions.refStorage", "files"),
+    ] {
+        let dir = a_repository(OPEN);
+        git(dir.path(), &["config", "core.repositoryFormatVersion", "1"]);
+        git(dir.path(), &["config", key, value]);
+        assert!(open(dir.path()).is_none(), "{key} read in process");
+    }
+}
+
+#[test]
 fn a_bad_boolean_in_the_repositorys_config_is_gits_to_refuse() {
     let dir = a_repository(OPEN);
     git(dir.path(), &["config", "core.bare", "maybe"]);

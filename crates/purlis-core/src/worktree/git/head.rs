@@ -46,14 +46,15 @@ use crate::worktree::link::{self, Check, Link};
 
 /// The `extensions.*` keys, lowercase, a repository opened here may set, each with the one
 /// value it may have (none for any value): those gitoxide reads as git does, and that change
-/// nothing about how `HEAD` and its tree are read. Any other is git's to answer.
-const KNOWN_EXTENSIONS: [(&str, Option<&str>); 6] = [
+/// nothing about how `HEAD` and its tree are read. Any other is git's to answer, and two are
+/// left to git on purpose: `worktreeconfig`, whose `config.worktree` git reads and dies on
+/// where a strict open here would not, and `refstorage`, which a git older than 2.45 (the
+/// `/usr/bin/git` purlis may pick) refuses whatever its value.
+const KNOWN_EXTENSIONS: [(&str, Option<&str>); 4] = [
     ("partialclone", None),
-    ("worktreeconfig", None),
     ("noop", None),
     ("preciousobjects", None),
     ("objectformat", Some("sha1")),
-    ("refstorage", Some("files")),
 ];
 
 /// A project's repository as it stands at `HEAD`, opened in this process ([`open`]).
