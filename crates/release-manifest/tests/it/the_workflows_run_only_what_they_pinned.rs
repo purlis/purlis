@@ -457,14 +457,16 @@ fn saves_off_main(step: &[String]) -> Option<String> {
             );
         }
         // The whole expression, not its guarded prefix (#8095): `… && 'READ_WRITE' || 'READ_WRITE'`
-        // writes everywhere, and `… && 'READ_WRITE'` alone hands any other ref `false`.
+        // writes everywhere, and `… && 'READ_WRITE'` alone hands any other ref `false`. Nothing
+        // on either side of it may say READ_WRITE either (#8099).
         let guarded = format!("{ON_MAIN} && 'READ_WRITE' || 'READ_ONLY'");
         let only_guarded = |l: &str| {
-            l.split_once("${{")
-                .and_then(|(_, rest)| rest.split_once("}}"))
-                .is_some_and(|(expr, after)| {
-                    expr.trim() == guarded && !after.contains("READ_WRITE")
-                })
+            l.split_once("${{").is_some_and(|(before, rest)| {
+                !before.contains("READ_WRITE")
+                    && rest.split_once("}}").is_some_and(|(expr, after)| {
+                        expr.trim() == guarded && !after.contains("READ_WRITE")
+                    })
+            })
         };
         if lines
             .iter()
@@ -641,6 +643,7 @@ fn sccache_writes_only_on_main() {
         "${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_WRITE' }}",
         "${{ github.ref == 'refs/heads/main' && 'READ_WRITE' }}",
         "${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' || 'READ_WRITE' }}",
+        "X=READ_WRITE ${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}",
     ] {
         assert!(
             saves_off_main(&written(&[

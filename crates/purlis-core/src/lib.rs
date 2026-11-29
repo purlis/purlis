@@ -145,6 +145,7 @@ pub mod harness_plugin;
 pub(crate) mod held;
 pub mod heldact;
 pub mod heredoc;
+pub mod hibernateafter;
 pub mod hibernatedscreens;
 #[cfg(unix)]
 pub mod hookchannel;

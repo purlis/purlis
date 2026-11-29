@@ -167,10 +167,14 @@ pub fn contexts_with(kubectl: &Kubectl, kubeconfig: &Path) -> Result<ClusterCont
 #[tauri::command]
 #[specta::specta]
 pub async fn cluster_contexts(kubeconfig: Option<String>) -> Result<ClusterContexts, String> {
-    crate::off_the_window("reading the kubeconfig's contexts", move || {
-        let path = kubeconfig_of(kubeconfig.as_deref(), home().as_deref())?;
-        contexts_with(&kubectl(&config_root()?)?, &path)
-    })
+    crate::answer(
+        "cluster_contexts",
+        "reading the kubeconfig's contexts",
+        move || {
+            let path = kubeconfig_of(kubeconfig.as_deref(), home().as_deref())?;
+            contexts_with(&kubectl(&config_root()?)?, &path)
+        },
+    )
     .await
 }
 
@@ -315,9 +319,11 @@ pub async fn runner_stage(
     let held = planes.held(&plane)?;
     let start = runs_on.map(crate::RunsOnPick::choice).transpose()?;
     let down = held.chats().sessions().runners_down();
-    crate::off_the_window("reading where the runner has got to", move || {
-        stage_while_waiting(held.root(), workspace.as_deref(), start.as_ref(), &down)
-    })
+    crate::answer(
+        "runner_stage",
+        "reading where the runner has got to",
+        move || stage_while_waiting(held.root(), workspace.as_deref(), start.as_ref(), &down),
+    )
     .await
 }
 
@@ -573,19 +579,23 @@ pub async fn cluster_pool_key(
     pool: String,
     pasted: Option<String>,
 ) -> Result<ClusterPoolKey, String> {
-    crate::off_the_window("reading the cluster operator's key", move || {
-        usable(&context, &pool)?;
-        let path = kubeconfig_of(kubeconfig.as_deref(), home().as_deref())?;
-        let config = config_root()?;
-        key_with(
-            &config,
-            &kubectl(&config)?,
-            &path,
-            &context,
-            &pool,
-            pasted.as_deref(),
-        )
-    })
+    crate::answer(
+        "cluster_pool_key",
+        "reading the cluster operator's key",
+        move || {
+            usable(&context, &pool)?;
+            let path = kubeconfig_of(kubeconfig.as_deref(), home().as_deref())?;
+            let config = config_root()?;
+            key_with(
+                &config,
+                &kubectl(&config)?,
+                &path,
+                &context,
+                &pool,
+                pasted.as_deref(),
+            )
+        },
+    )
     .await
 }
 
@@ -598,7 +608,7 @@ pub async fn add_cluster_pool(
     app: tauri::AppHandle,
     adding: ClusterPoolAdding,
 ) -> Result<ClusterPoolRow, crate::poolprofiles::LimitRefused> {
-    let added = crate::off_the_window("adding a cluster pool", move || {
+    let added = crate::answer("add_cluster_pool", "adding a cluster pool", move || {
         Ok(crate::poolprofiles::offering_limits(|| {
             usable(&adding.context, &adding.pool)?;
             let config = config_root()?;
@@ -747,16 +757,20 @@ pub async fn set_cluster_pool_owned(
     owned: bool,
 ) -> Result<(), String> {
     let held = planes.every_held();
-    crate::off_the_window("marking a cluster pool", move || {
-        purlis_core::runners::set_cluster_owned(&config_root()?, &name, owned)
-            .map_err(|why| why.to_string())?;
-        if !owned {
-            let logins = crate::chatbrowsers::forget_pool_logins_in(&held, &name);
-            crate::poolprofiles::cancel_sign_ins_on(&name);
-            logins?;
-        }
-        Ok(())
-    })
+    crate::answer(
+        "set_cluster_pool_owned",
+        "marking a cluster pool",
+        move || {
+            purlis_core::runners::set_cluster_owned(&config_root()?, &name, owned)
+                .map_err(|why| why.to_string())?;
+            if !owned {
+                let logins = crate::chatbrowsers::forget_pool_logins_in(&held, &name);
+                crate::poolprofiles::cancel_sign_ins_on(&name);
+                logins?;
+            }
+            Ok(())
+        },
+    )
     .await
 }
 
@@ -779,9 +793,11 @@ fn minting_without_asking(config: &Path) -> Result<Vec<String>, String> {
 #[tauri::command]
 #[specta::specta]
 pub async fn pools_minting_without_asking() -> Result<Vec<String>, String> {
-    crate::off_the_window("reading the pools that mint without asking", move || {
-        minting_without_asking(&config_root()?)
-    })
+    crate::answer(
+        "pools_minting_without_asking",
+        "reading the pools that mint without asking",
+        move || minting_without_asking(&config_root()?),
+    )
     .await
 }
 
@@ -793,10 +809,14 @@ pub async fn put_away_pool_minting_notice(
     app: tauri::AppHandle,
     name: String,
 ) -> Result<(), String> {
-    crate::off_the_window("putting away a pool's notice", move || {
-        purlis_core::runners::put_away_mint_notice(&config_root()?, &name)
-            .map_err(|why| why.to_string())
-    })
+    crate::answer(
+        "put_away_pool_minting_notice",
+        "putting away a pool's notice",
+        move || {
+            purlis_core::runners::put_away_mint_notice(&config_root()?, &name)
+                .map_err(|why| why.to_string())
+        },
+    )
     .await?;
     // Every window reads it again, so none keeps what was put away.
     let _ = tauri::Emitter::emit(&app, POOL_MINTS_WITHOUT_ASKING, ());

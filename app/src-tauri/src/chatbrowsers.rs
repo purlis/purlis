@@ -5548,7 +5548,7 @@ pub async fn browser_viewed(
     viewed: bool,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("noting a browser's view tab", move || {
+    crate::answer("browser_viewed", "noting a browser's view tab", move || {
         let listing = held.browsers().listing();
         held.browsers().viewed(&program, viewed);
         held.browsers_listed_since(listing);
@@ -5588,21 +5588,25 @@ pub async fn allow_chat_browser(
     let held = planes.held(&plane)?;
     let network = planes.network().cloned();
     let browsers_ended = Arc::clone(planes.browsers_ended());
-    crate::off_the_window("allowing a chat's browser", move || {
-        if always {
-            allowed_always(
-                &held,
-                &plane,
-                session,
-                open_web,
-                &held.audit_then_record(network.as_ref()),
-                crate::sandboxing::now_secs(),
-                &*browsers_ended,
-            )
-        } else {
-            allowed(&held, session, open_web)
-        }
-    })
+    crate::answer(
+        "allow_chat_browser",
+        "allowing a chat's browser",
+        move || {
+            if always {
+                allowed_always(
+                    &held,
+                    &plane,
+                    session,
+                    open_web,
+                    &held.audit_then_record(network.as_ref()),
+                    crate::sandboxing::now_secs(),
+                    &*browsers_ended,
+                )
+            } else {
+                allowed(&held, session, open_web)
+            }
+        },
+    )
     .await
 }
 
@@ -5790,9 +5794,11 @@ pub async fn keep_chat_browser_off(
     reason: Option<String>,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("keeping a chat's browser off", move || {
-        kept_off(&held, session, reason.as_deref())
-    })
+    crate::answer(
+        "keep_chat_browser_off",
+        "keeping a chat's browser off",
+        move || kept_off(&held, session, reason.as_deref()),
+    )
     .await
 }
 
@@ -5888,9 +5894,11 @@ pub async fn answer_pool_login(
     reason: Option<String>,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("answering a pool's browser logins", move || {
-        pool_login_answered(&held, session, allow, reason.as_deref())
-    })
+    crate::answer(
+        "answer_pool_login",
+        "answering a pool's browser logins",
+        move || pool_login_answered(&held, session, allow, reason.as_deref()),
+    )
     .await
 }
 
@@ -5946,16 +5954,20 @@ pub async fn allow_browser_sites(
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
     let network = planes.network().cloned();
-    crate::off_the_window("allowing a browser's sites", move || {
-        sites_allowed(
-            &held,
-            session,
-            &sites,
-            level.into(),
-            &held.audit_then_record(network.as_ref()),
-            crate::sandboxing::now_secs(),
-        )
-    })
+    crate::answer(
+        "allow_browser_sites",
+        "allowing a browser's sites",
+        move || {
+            sites_allowed(
+                &held,
+                session,
+                &sites,
+                level.into(),
+                &held.audit_then_record(network.as_ref()),
+                crate::sandboxing::now_secs(),
+            )
+        },
+    )
     .await
 }
 
@@ -6130,16 +6142,20 @@ pub async fn allow_person_browser_sites(
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
     let network = planes.network().cloned();
-    crate::off_the_window("allowing a browser's sites", move || {
-        person_sites_allowed(
-            &held,
-            &program,
-            &sites,
-            level.into(),
-            &held.audit_then_record(network.as_ref()),
-            crate::sandboxing::now_secs(),
-        )
-    })
+    crate::answer(
+        "allow_person_browser_sites",
+        "allowing a browser's sites",
+        move || {
+            person_sites_allowed(
+                &held,
+                &program,
+                &sites,
+                level.into(),
+                &held.audit_then_record(network.as_ref()),
+                crate::sandboxing::now_secs(),
+            )
+        },
+    )
     .await
 }
 
@@ -6234,9 +6250,11 @@ pub async fn keep_browser_sites_blocked(
     reason: Option<String>,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("keeping a browser's sites blocked", move || {
-        sites_kept_blocked(&held, session, &sites, reason.as_deref())
-    })
+    crate::answer(
+        "keep_browser_sites_blocked",
+        "keeping a browser's sites blocked",
+        move || sites_kept_blocked(&held, session, &sites, reason.as_deref()),
+    )
     .await
 }
 
@@ -6363,9 +6381,11 @@ pub async fn browsers_at_quit(
     plane: crate::planes::PlaneId,
 ) -> Result<Vec<String>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading the browsers at the last quit", move || {
-        Ok(held.browsers().at_quit(held.root()))
-    })
+    crate::answer(
+        "browsers_at_quit",
+        "reading the browsers at the last quit",
+        move || Ok(held.browsers().at_quit(held.root())),
+    )
     .await
 }
 
@@ -6396,7 +6416,7 @@ pub async fn pin_chat_browser(
     pinned: bool,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("pinning a chat's browser", move || {
+    crate::answer("pin_chat_browser", "pinning a chat's browser", move || {
         let listing = held.browsers().listing();
         let pinned = held.browsers().pin(session, &program, pinned);
         held.browsers_listed_since(listing);

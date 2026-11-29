@@ -448,7 +448,7 @@ pub async fn set_remote_pool_owned(
     #[cfg(unix)]
     {
         let held = planes.every_held();
-        crate::off_the_window("keeping your answer", move || {
+        crate::answer("set_remote_pool_owned", "keeping your answer", move || {
             let shown = crate::poolsetuptab::shown_pin(&pin);
             purlis_core::runners::set_remote_owned(&config_root()?, &name, owned, &shown)
                 .map_err(|why| why.to_string())?;
@@ -515,7 +515,10 @@ pub fn pools_on(config: &std::path::Path) -> Result<PoolsShown, String> {
 pub async fn docker_pools() -> Result<PoolsShown, String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("reading this machine's pools", || pools_on(&config_root()?)).await
+        crate::answer("docker_pools", "reading this machine's pools", || {
+            pools_on(&config_root()?)
+        })
+        .await
     }
     #[cfg(not(unix))]
     {
@@ -530,7 +533,7 @@ pub async fn docker_pools() -> Result<PoolsShown, String> {
 pub async fn add_docker_pool(adding: PoolAdding) -> Result<PoolRow, String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("adding a pool", move || {
+        crate::answer("add_docker_pool", "adding a pool", move || {
             let pool = pool_of(&adding)?;
             let machine = Machine::here(&config_root()?)?;
             add_on(&machine, &pool)
@@ -598,7 +601,7 @@ pub async fn remove_docker_pool(
     #[cfg(unix)]
     {
         let held = planes.every_held();
-        crate::off_the_window("removing a pool", move || {
+        crate::answer("remove_docker_pool", "removing a pool", move || {
             let config = config_root()?;
             // A cluster pool's runner is its claim, deleted through kubectl (#3292).
             let removed = if is_a_cluster_pool(&config, &name)? {
@@ -666,7 +669,7 @@ pub async fn forget_docker_pool(
     #[cfg(unix)]
     {
         let held = planes.every_held();
-        crate::off_the_window("forgetting a pool", move || {
+        crate::answer("forget_docker_pool", "forgetting a pool", move || {
             let config = config_root()?;
             let host = tauri::Manager::try_state::<crate::sessionhost::SessionHost>(&app)
                 .map(|host| host.connection());
@@ -938,7 +941,7 @@ pub fn remove_on(
 pub async fn docker_pool_link(name: String) -> Result<PoolLink, String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("asking a pool's runner", move || {
+        crate::answer("docker_pool_link", "asking a pool's runner", move || {
             let config = config_root()?;
             if is_a_cluster_pool(&config, &name)? {
                 return crate::clusterpools::link_on(&config, &name);
@@ -999,9 +1002,11 @@ pub async fn docker_pool_link(name: String) -> Result<PoolLink, String> {
 pub async fn docker_pools_removed() -> Result<Vec<PoolRemoved>, String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("asking which pools' runners were removed", move || {
-            removed_on(&Machine::here(&config_root()?)?)
-        })
+        crate::answer(
+            "docker_pools_removed",
+            "asking which pools' runners were removed",
+            move || removed_on(&Machine::here(&config_root()?)?),
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -1048,14 +1053,20 @@ pub async fn docker_pool_make_again(
 ) -> Result<MadeAgain, String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("making a pool's runner again", move || {
-            let config = config_root()?;
-            let made = make_again_on(&Machine::here(&config)?, &name)?;
-            if let Some(host) = tauri::Manager::try_state::<crate::sessionhost::SessionHost>(&app) {
-                host.connection().links_to_gone_runners_end(&config);
-            }
-            Ok(made)
-        })
+        crate::answer(
+            "docker_pool_make_again",
+            "making a pool's runner again",
+            move || {
+                let config = config_root()?;
+                let made = make_again_on(&Machine::here(&config)?, &name)?;
+                if let Some(host) =
+                    tauri::Manager::try_state::<crate::sessionhost::SessionHost>(&app)
+                {
+                    host.connection().links_to_gone_runners_end(&config);
+                }
+                Ok(made)
+            },
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -1092,14 +1103,18 @@ pub fn make_again_on(machine: &Machine, name: &str) -> Result<MadeAgain, String>
 pub async fn docker_pool_replace_runner(name: String) -> Result<(), String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("replacing a pool's runner", move || {
-            let machine = Machine::here(&config_root()?)?;
-            let desktop = machine.desktop()?.pinned();
-            let docker = machine.for_pool(&name)?.docker;
-            purlis_core::pools::replace(&machine.config, &docker, &name, &desktop)
-                .map(drop)
-                .map_err(|why| refused_said(&why.to_string()))
-        })
+        crate::answer(
+            "docker_pool_replace_runner",
+            "replacing a pool's runner",
+            move || {
+                let machine = Machine::here(&config_root()?)?;
+                let desktop = machine.desktop()?.pinned();
+                let docker = machine.for_pool(&name)?.docker;
+                purlis_core::pools::replace(&machine.config, &docker, &name, &desktop)
+                    .map(drop)
+                    .map_err(|why| refused_said(&why.to_string()))
+            },
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -1121,27 +1136,35 @@ pub async fn docker_pool_remove_held_runner(
 ) -> Result<(), String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("removing a held runner", move || {
-            let machine = Machine::here(&config_root()?)?;
-            let kept = purlis_core::runners::named(&machine.config, &runner)
-                .map_err(|why| refused_said(&why.to_string()))?
-                .ok_or_else(|| format!("No runner {runner} is on this machine."))?;
-            let to = crate::runnerlinks::ToARunner::of_kept(&machine, &kept)?;
-            let unpair = |_: &purlis_core::runners::Kept| crate::runnerlinks::unpair(&to);
-            let docker = machine.for_pool(kept.pool())?.docker;
-            let removed =
-                purlis_core::pools::remove_held(&machine.config, &docker, &runner, Some(&unpair))
-                    .map_err(|why| refused_said(&why.to_string()))?;
-            if removed.forgotten {
-                crate::poolfollow::forget_waiting_on(&machine.config, kept.pool(), &runner);
-                if let Some(host) =
-                    tauri::Manager::try_state::<crate::sessionhost::SessionHost>(&app)
-                {
-                    host.connection().links_to_gone_runners_end(&machine.config);
+        crate::answer(
+            "docker_pool_remove_held_runner",
+            "removing a held runner",
+            move || {
+                let machine = Machine::here(&config_root()?)?;
+                let kept = purlis_core::runners::named(&machine.config, &runner)
+                    .map_err(|why| refused_said(&why.to_string()))?
+                    .ok_or_else(|| format!("No runner {runner} is on this machine."))?;
+                let to = crate::runnerlinks::ToARunner::of_kept(&machine, &kept)?;
+                let unpair = |_: &purlis_core::runners::Kept| crate::runnerlinks::unpair(&to);
+                let docker = machine.for_pool(kept.pool())?.docker;
+                let removed = purlis_core::pools::remove_held(
+                    &machine.config,
+                    &docker,
+                    &runner,
+                    Some(&unpair),
+                )
+                .map_err(|why| refused_said(&why.to_string()))?;
+                if removed.forgotten {
+                    crate::poolfollow::forget_waiting_on(&machine.config, kept.pool(), &runner);
+                    if let Some(host) =
+                        tauri::Manager::try_state::<crate::sessionhost::SessionHost>(&app)
+                    {
+                        host.connection().links_to_gone_runners_end(&machine.config);
+                    }
                 }
-            }
-            removed.left().map_or(Ok(()), Err)
-        })
+                removed.left().map_or(Ok(()), Err)
+            },
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -1165,20 +1188,26 @@ pub async fn docker_pool_let_runner_go(
 ) -> Result<(), String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("letting an older runner go", move || {
-            let machine = Machine::here(&config_root()?)?;
-            crate::poolfollow::let_go(
-                &machine,
-                &runner,
-                &shown,
-                &|to| crate::runnerlinks::chats_on(to),
-                &|to| crate::runnerlinks::left_on(to, &machine.config),
-            )?;
-            if let Some(host) = tauri::Manager::try_state::<crate::sessionhost::SessionHost>(&app) {
-                host.connection().links_to_gone_runners_end(&machine.config);
-            }
-            Ok(())
-        })
+        crate::answer(
+            "docker_pool_let_runner_go",
+            "letting an older runner go",
+            move || {
+                let machine = Machine::here(&config_root()?)?;
+                crate::poolfollow::let_go(
+                    &machine,
+                    &runner,
+                    &shown,
+                    &|to| crate::runnerlinks::chats_on(to),
+                    &|to| crate::runnerlinks::left_on(to, &machine.config),
+                )?;
+                if let Some(host) =
+                    tauri::Manager::try_state::<crate::sessionhost::SessionHost>(&app)
+                {
+                    host.connection().links_to_gone_runners_end(&machine.config);
+                }
+                Ok(())
+            },
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -1200,35 +1229,43 @@ pub async fn docker_pool_bring_back_held_runner(
 ) -> Result<(), String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("bringing back a held runner's conversations", move || {
-            let machine = Machine::here(&config_root()?)?;
-            let kept = purlis_core::runners::named(&machine.config, &runner)
-                .map_err(|why| refused_said(&why.to_string()))?
-                .ok_or_else(|| format!("No runner {runner} is on this machine."))?;
-            let to = crate::runnerlinks::ToARunner::of_kept(&machine, &kept)?;
-            let unpair = |_: &purlis_core::runners::Kept| crate::runnerlinks::unpair(&to);
-            let docker = machine.for_pool(kept.pool())?.docker;
-            let brought =
-                purlis_core::pools::bring_back(&machine.config, &docker, &runner, Some(&unpair))
-                    .map_err(|why| refused_said(&why.to_string()))?;
-            let Some(removed) = brought.removed else {
-                return Err(left_behind_said(
+        crate::answer(
+            "docker_pool_bring_back_held_runner",
+            "bringing back a held runner's conversations",
+            move || {
+                let machine = Machine::here(&config_root()?)?;
+                let kept = purlis_core::runners::named(&machine.config, &runner)
+                    .map_err(|why| refused_said(&why.to_string()))?
+                    .ok_or_else(|| format!("No runner {runner} is on this machine."))?;
+                let to = crate::runnerlinks::ToARunner::of_kept(&machine, &kept)?;
+                let unpair = |_: &purlis_core::runners::Kept| crate::runnerlinks::unpair(&to);
+                let docker = machine.for_pool(kept.pool())?.docker;
+                let brought = purlis_core::pools::bring_back(
+                    &machine.config,
+                    &docker,
                     &runner,
-                    brought.found,
-                    brought.left,
-                    brought.seen,
-                ));
-            };
-            if removed.forgotten {
-                crate::poolfollow::forget_waiting_on(&machine.config, kept.pool(), &runner);
-                if let Some(host) =
-                    tauri::Manager::try_state::<crate::sessionhost::SessionHost>(&app)
-                {
-                    host.connection().links_to_gone_runners_end(&machine.config);
+                    Some(&unpair),
+                )
+                .map_err(|why| refused_said(&why.to_string()))?;
+                let Some(removed) = brought.removed else {
+                    return Err(left_behind_said(
+                        &runner,
+                        brought.found,
+                        brought.left,
+                        brought.seen,
+                    ));
+                };
+                if removed.forgotten {
+                    crate::poolfollow::forget_waiting_on(&machine.config, kept.pool(), &runner);
+                    if let Some(host) =
+                        tauri::Manager::try_state::<crate::sessionhost::SessionHost>(&app)
+                    {
+                        host.connection().links_to_gone_runners_end(&machine.config);
+                    }
                 }
-            }
-            removed.left().map_or(Ok(()), Err)
-        })
+                removed.left().map_or(Ok(()), Err)
+            },
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -1276,9 +1313,11 @@ pub async fn docker_pool_version(
     #[cfg(unix)]
     {
         let open = planes.roots_open();
-        crate::off_the_window("asking a pool's runner its version", move || {
-            version_on(&Machine::here(&config_root()?)?, &name, &open)
-        })
+        crate::answer(
+            "docker_pool_version",
+            "asking a pool's runner its version",
+            move || version_on(&Machine::here(&config_root()?)?, &name, &open),
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -1508,9 +1547,11 @@ pub async fn start_runs_on(
     let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
     {
-        crate::off_the_window("reading where a new chat would run", move || {
-            start_runs_on_at(&config_root()?, &root, workspace.as_deref())
-        })
+        crate::answer(
+            "start_runs_on",
+            "reading where a new chat would run",
+            move || start_runs_on_at(&config_root()?, &root, workspace.as_deref()),
+        )
         .await
     }
     // No pool runs here: every chat runs on this machine.
@@ -1713,9 +1754,11 @@ pub async fn chats_run_on(
     let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
     {
-        crate::off_the_window("reading where the workspace's chats run", move || {
-            chats_run_on_at(&config_root()?, &root, &workspace)
-        })
+        crate::answer(
+            "chats_run_on",
+            "reading where the workspace's chats run",
+            move || chats_run_on_at(&config_root()?, &root, &workspace),
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -1736,9 +1779,11 @@ pub async fn send_leaves_out(
     workspace: String,
 ) -> Result<Vec<String>, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window("reading what the workspace's sends leave out", move || {
-        purlis_core::settings::workspace::send_leaves_out(&root, &workspace)
-    })
+    crate::answer(
+        "send_leaves_out",
+        "reading what the workspace's sends leave out",
+        move || purlis_core::settings::workspace::send_leaves_out(&root, &workspace),
+    )
     .await
 }
 
@@ -1753,9 +1798,11 @@ pub async fn set_send_leaves_out(
     entries: Vec<String>,
 ) -> Result<Vec<String>, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window("setting what the workspace's sends leave out", move || {
-        purlis_core::settings::workspace::set_send_leaves_out(&root, &workspace, &entries)
-    })
+    crate::answer(
+        "set_send_leaves_out",
+        "setting what the workspace's sends leave out",
+        move || purlis_core::settings::workspace::set_send_leaves_out(&root, &workspace, &entries),
+    )
     .await
 }
 
@@ -1770,9 +1817,11 @@ pub async fn follow_project_chats_run_on(
     let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
     {
-        crate::off_the_window("setting where the workspace's chats run", move || {
-            follow_project_chats_run_on_at(&config_root()?, &root, &workspace)
-        })
+        crate::answer(
+            "follow_project_chats_run_on",
+            "setting where the workspace's chats run",
+            move || follow_project_chats_run_on_at(&config_root()?, &root, &workspace),
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -1792,9 +1841,11 @@ pub async fn project_chats_run_on(
     let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
     {
-        crate::off_the_window("reading where the project's chats run", move || {
-            project_chats_run_on_at(&config_root()?, &root)
-        })
+        crate::answer(
+            "project_chats_run_on",
+            "reading where the project's chats run",
+            move || project_chats_run_on_at(&config_root()?, &root),
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -1815,9 +1866,11 @@ pub async fn set_project_chats_run_on(
     let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
     {
-        crate::off_the_window("setting where the project's chats run", move || {
-            set_project_chats_run_on_at(&config_root()?, &root, pool.as_deref())
-        })
+        crate::answer(
+            "set_project_chats_run_on",
+            "setting where the project's chats run",
+            move || set_project_chats_run_on_at(&config_root()?, &root, pool.as_deref()),
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -1865,7 +1918,7 @@ pub fn pool_named_by_on(config: &std::path::Path, name: &str) -> Result<Vec<Pool
 pub async fn pool_named_by(name: String) -> Result<Vec<PoolNamedBy>, String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("reading what names the pool", move || {
+        crate::answer("pool_named_by", "reading what names the pool", move || {
             pool_named_by_on(&config_root()?, &name)
         })
         .await
@@ -1886,12 +1939,16 @@ pub async fn pool_named_by(name: String) -> Result<Vec<PoolNamedBy>, String> {
 pub async fn pool_held_runners(name: String) -> Result<Vec<String>, String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("reading a pool's held runners", move || {
-            let machine = Machine::here(&config_root()?)?;
-            let docker = machine.for_pool(&name)?.docker;
-            purlis_core::pools::held_of(&machine.config, &docker, &name)
-                .map_err(|why| refused_said(&why.to_string()))
-        })
+        crate::answer(
+            "pool_held_runners",
+            "reading a pool's held runners",
+            move || {
+                let machine = Machine::here(&config_root()?)?;
+                let docker = machine.for_pool(&name)?.docker;
+                purlis_core::pools::held_of(&machine.config, &docker, &name)
+                    .map_err(|why| refused_said(&why.to_string()))
+            },
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -1913,9 +1970,11 @@ pub async fn set_chats_run_on(
     let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
     {
-        crate::off_the_window("setting where the workspace's chats run", move || {
-            set_chats_run_on_at(&config_root()?, &root, &workspace, pool.as_deref())
-        })
+        crate::answer(
+            "set_chats_run_on",
+            "setting where the workspace's chats run",
+            move || set_chats_run_on_at(&config_root()?, &root, &workspace, pool.as_deref()),
+        )
         .await
     }
     #[cfg(not(unix))]
