@@ -720,8 +720,11 @@ export const ClosesWhileTheAnswerIsOut: Story = {
       const main = within(dialog).getByRole("button", { name: "Put away" });
       await userEvent.click(main);
       await waitFor(() => expect(main).toHaveAccessibleDescription("Waiting for the answer."));
-      if (how === "Esc") await userEvent.keyboard("{Escape}");
-      else await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      if (how === "Esc") {
+        // Pictured while it waits, before Esc takes it away.
+        await pictureNow();
+        await userEvent.keyboard("{Escape}");
+      } else await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
       await waitFor(() => expect(within(document.body).queryByRole("dialog")).toBeNull());
       await expect(statusOf()).toHaveTextContent(
         how === "Esc" ? "Cancelled · 1 act" : "Cancelled · 2 acts",
