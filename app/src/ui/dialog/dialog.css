@@ -295,7 +295,14 @@ div[data-scope="reserved"][data-part="root"] {
   overscroll-behavior: contain;
 }
 
-[data-scope="confirm-list"] [data-confirm-more] {
+/* An item's repo and what becomes of its branch, or its reason, are never cut: its name gives
+   way first, so "branch deleted" never reads "branch del…". */
+[data-scope="confirm-list"] [data-scope="list"][data-part="root"] [data-part="description"] {
+  flex-shrink: 0;
+}
+
+/* Over the list family's row, which stands `position: relative` (`list.css`, loaded later). */
+[data-scope="confirm-list"] [data-scope="list"][data-part="root"][data-confirm-more] {
   position: sticky;
   inset-block-end: 0;
   background-color: var(--surface-overlay);
