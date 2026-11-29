@@ -904,9 +904,7 @@ fn the_door_is_the_one_off_the_window_and_no_counted_command_reaches_a_raw_hand_
             .iter()
             .flat_map(|(file, lines)| {
                 lines.iter().enumerate().filter_map(move |(at, line)| {
-                    if is_comment(line) {
-                        return None;
-                    }
+                    let line = code(line);
                     let names =
                         [
                             format!("fn {name}<"),
@@ -993,7 +991,7 @@ fn the_door_is_the_one_off_the_window_and_no_counted_command_reaches_a_raw_hand_
     let mut stray = Vec::new();
     for (file, lines) in &sources {
         for (at, line) in lines.iter().enumerate() {
-            if !line.contains("spawn_blocking") || is_comment(line) {
+            if !code(line).contains("spawn_blocking") {
                 continue;
             }
             if *file == lib && (door_at..door_ends).contains(&at) {
@@ -1053,7 +1051,7 @@ fn the_door_is_the_one_off_the_window_and_no_counted_command_reaches_a_raw_hand_
 
 /// The calls of the unnamed door the app still ships (FS-M1b, #7897): each answers as
 /// `unnamed`, so the slow log cannot say which command it was. Only ever lowered.
-const UNNAMED_DOOR_CEILING: usize = 191;
+const UNNAMED_DOOR_CEILING: usize = 75;
 
 #[test]
 fn no_more_answers_go_through_the_unnamed_door_than_its_ceiling() {
@@ -1063,7 +1061,8 @@ fn no_more_answers_go_through_the_unnamed_door_than_its_ceiling() {
         .iter()
         .flat_map(|(file, lines)| {
             lines.iter().enumerate().flat_map(move |(at, line)| {
-                let found = if is_comment(line) || line.contains("fn off_the_window") {
+                let line = code(line);
+                let found = if line.contains("fn off_the_window") {
                     0
                 } else {
                     line.matches("off_the_window(").count()
@@ -1088,48 +1087,53 @@ fn no_more_answers_go_through_the_unnamed_door_than_its_ceiling() {
     );
 }
 
-/// Every answer that names its command, `crate::answer("<name>", …)` (or `answer(` in lib.rs),
-/// in the files the app ships: where it is (`file:line`), the name, and the command whose body
-/// it is in, if any. The name may sit on the line after the call, as rustfmt breaks it.
-fn named_answers() -> Vec<(String, String, Option<String>)> {
+/// Every call of the door, `crate::answer(…)` (or a bare `answer(…)`, in lib.rs alone, where
+/// the door is defined; elsewhere a bare one is a module's own function of that name), in the
+/// files the app ships: where it is (`file:line`), the name it is handed if a string literal,
+/// and the command whose body it is in, if any. The name may sit on the line after the call,
+/// as rustfmt breaks it. The wrapper's own `answer(UNNAMED, …)` in lib.rs is not one.
+fn named_answers() -> Vec<(String, Option<String>, Option<String>)> {
     let commands = commands_in_source();
+    let lib = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("lib.rs");
     let mut found = Vec::new();
     for (file, lines) in sources() {
+        let in_lib = file == lib;
         for (at, line) in lines.iter().enumerate() {
-            if is_comment(line) {
-                continue;
-            }
+            let line = code(line);
             for (from, _) in line.match_indices("answer(") {
-                let before = line[..from].trim_end_matches("crate::");
+                let (before, crate_path) = match line[..from].strip_suffix("crate::") {
+                    Some(before) => (before, true),
+                    None => (&line[..from], false),
+                };
                 if before
                     .chars()
                     .next_back()
                     .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.' || c == ':')
+                    || !(crate_path || in_lib)
                 {
                     continue;
                 }
-                let rest = &line[from + "answer(".len()..];
+                let rest = line[from + "answer(".len()..].to_owned();
                 let rest = if rest.trim().is_empty() {
-                    lines.get(at + 1).map_or("", String::as_str)
+                    lines.get(at + 1).map(|next| code(next)).unwrap_or_default()
                 } else {
                     rest
                 };
-                let Some(name) = rest
-                    .trim_start()
+                let rest = rest.trim_start();
+                if in_lib && rest.starts_with("UNNAMED") {
+                    continue;
+                }
+                let name = rest
                     .strip_prefix('"')
                     .and_then(|named| named.split('"').next())
-                else {
-                    continue;
-                };
+                    .map(str::to_owned);
                 let within = commands
                     .iter()
                     .find(|c| c.file == file && c.lines.contains(&at))
                     .map(|c| c.name.clone());
-                found.push((
-                    format!("{}:{}", file.display(), at + 1),
-                    name.to_owned(),
-                    within,
-                ));
+                found.push((format!("{}:{}", file.display(), at + 1), name, within));
             }
         }
     }
@@ -1140,7 +1144,9 @@ fn named_answers() -> Vec<(String, String, Option<String>)> {
 fn every_answer_is_named_for_the_command_it_answers() {
     // FS-M1b (#7897): the slow log tells an answer by the name it is handed, so a misspelled
     // one, or one copied from the command above, is a cost told under the wrong command. In a
-    // command's own body it is that command's name; anywhere else it is a registered one.
+    // command's own body it is that command's name; anywhere else it is a registered one. A
+    // name the scan cannot read, one not written as a string literal, is not checked, so it
+    // fails too.
     let registered = registered();
     let named = named_answers();
     assert!(
@@ -1149,9 +1155,14 @@ fn every_answer_is_named_for_the_command_it_answers() {
     );
     let wrong: Vec<String> = named
         .iter()
-        .filter_map(|(at, name, within)| match within {
-            Some(command) if command != name => Some(format!("{at}: `{name}` answers `{command}`")),
-            _ if !registered.contains(&name.as_str()) => {
+        .filter_map(|(at, name, within)| match (name, within) {
+            (None, _) => Some(format!(
+                "{at}: its command's name is not a string literal: write it `crate::answer(\"<command>\", …)`"
+            )),
+            (Some(name), Some(command)) if command != name => {
+                Some(format!("{at}: `{name}` answers `{command}`"))
+            }
+            (Some(name), _) if !registered.contains(&name.as_str()) => {
                 Some(format!("{at}: `{name}` is no registered command"))
             }
             _ => None,
@@ -1475,9 +1486,82 @@ fn what_types_into_a_chat_on_the_windows_thread_waits_on_its_lane_no_longer_than
     );
 }
 
-/// Whether `line` is a comment, which names nothing the compiler reads.
+/// Whether `line` is a comment, which names nothing the compiler reads: nothing is left of it
+/// once its comments are cut ([`code`]).
 fn is_comment(line: &str) -> bool {
-    line.trim_start().starts_with("//")
+    code(line).trim().is_empty()
+}
+
+/// What of `line` the compiler reads: its `//` comment cut, leading or trailing, and each
+/// `/* … */` on it. A `//` or `/*` inside a string or a char literal is not a comment. A block
+/// comment is followed on its own line only: an unclosed one ends the line, and the app's
+/// sources write none over several.
+fn code(line: &str) -> String {
+    let mut kept = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    let mut in_string = false;
+    while let Some(c) = chars.next() {
+        if in_string {
+            kept.push(c);
+            match c {
+                '\\' => kept.extend(chars.next()),
+                '"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match (c, chars.peek()) {
+            ('/', Some('/')) => break,
+            ('/', Some('*')) => {
+                chars.next();
+                let mut last = ' ';
+                for c in chars.by_ref() {
+                    if last == '*' && c == '/' {
+                        break;
+                    }
+                    last = c;
+                }
+                kept.push(' ');
+            }
+            ('"', _) => {
+                in_string = true;
+                kept.push(c);
+            }
+            // A char literal, `'"'` or `'\''`, kept whole; a lifetime `'a` is not one.
+            ('\'', _) => {
+                kept.push(c);
+                let ahead: Vec<char> = chars.clone().take(3).collect();
+                let length = match ahead.as_slice() {
+                    ['\\', _, '\'', ..] => 3,
+                    [_, '\'', ..] => 2,
+                    _ => 0,
+                };
+                kept.extend(chars.by_ref().take(length));
+            }
+            _ => kept.push(c),
+        }
+    }
+    kept
+}
+
+#[test]
+fn a_comment_is_cut_from_a_line_wherever_it_is_and_a_string_keeps_what_looks_like_one() {
+    assert!(is_comment("    // crate::answer(\"x\", …)"));
+    assert!(is_comment("/* off_the_window( */"));
+    assert!(is_comment(""));
+    assert_eq!(code("work(); // off_the_window("), "work(); ");
+    assert_eq!(code("a /* answer( */ b"), "a   b");
+    assert_eq!(code("a /* answer("), "a  ");
+    assert_eq!(
+        code("go(\"https://x\", '\"'); // y"),
+        "go(\"https://x\", '\"'); "
+    );
+    assert_eq!(code("say(\"a \\\" // b\")"), "say(\"a \\\" // b\")");
+    assert_eq!(
+        code("fn f<'a>(x: &'a str) {} // z"),
+        "fn f<'a>(x: &'a str) {} "
+    );
+    assert_eq!(code("let q = '\\''; // z"), "let q = '\\''; ");
 }
 
 /// Whether `text` holds `word` as a word: not inside a longer name.
