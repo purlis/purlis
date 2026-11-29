@@ -1222,7 +1222,7 @@ function rowsAndMiddle(grid: HTMLElement): { rows: HTMLElement[]; middle: number
 
 /**
  * **Walks the keyboard from row `from` to row `to`**, one ↓ or ↑ at a time, the keyboard brought
- * to `from` by Home, by End or by a press on it; after each key, the row it is on lies clear of
+ * to `from` by Home, by End or by focusing it; after each key, the row it is on lies clear of
  * the pinned block, of every group's line and of the bar (R-392, WCAG 2.4.11). A walk of half
  * the list, so each stays inside a story's time.
  */
@@ -1231,17 +1231,14 @@ async function walk(
   rows: readonly HTMLElement[],
   from: number,
   to: number,
-  userEvent: {
-    tab: () => Promise<void>;
-    keyboard: (keys: string) => Promise<void>;
-    click: (element: Element) => Promise<void>;
-  },
+  userEvent: { tab: () => Promise<void>; keyboard: (keys: string) => Promise<void> },
 ): Promise<void> {
   await userEvent.tab();
   if (from === 0) await userEvent.keyboard("{Home}");
   else if (from === rows.length - 1) await userEvent.keyboard("{End}");
-  else await userEvent.click(rows[from]);
-  // Where the walk starts: brought there by a press, perhaps, not by a key, so only on it.
+  // The keyboard put on the row itself, with no pointer left over the list as it scrolls.
+  else rows[from].focus();
+  // Where the walk starts: brought there by focusing it, perhaps, not by a key, so only on it.
   await untilFocused(() => rows[from], `Focus: on row ${from + 1}`);
   const step = to > from ? 1 : -1;
   for (let at = from + step; at !== to + step; at += step) {
