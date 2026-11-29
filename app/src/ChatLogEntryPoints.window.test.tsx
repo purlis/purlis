@@ -274,7 +274,10 @@ function core({
       }
       if (cmd === "settle_inbox_updates") return shown();
       if (cmd === "finished_turns")
-        return turns.filter((turn) => (given.sessions as number[]).includes(turn.session));
+        return {
+          turns: turns.filter((turn) => (given.sessions as number[]).includes(turn.session)),
+          locks: "0",
+        };
       if (cmd === "chat_log") {
         const session = Number(given.session);
         const read: ChatLog = {

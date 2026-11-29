@@ -26,7 +26,9 @@ import {
   commands,
   type FinishedBlock,
   type FinishedTurn,
+  type FinishedTurns,
   type InboxUpdate,
+  type LocksStamp,
   type PlaneId,
   type Shown,
   type UpdateNoted,
@@ -314,6 +316,17 @@ const logsAFinish = (was: string | undefined, now: string) =>
 
 const NONE: readonly FinishedTurn[] = [];
 
+/** **`data` as the core's finishes**, or `undefined` where it is no such answer (an older
+ *  build): then it counts as none. */
+const finishesIn = (
+  data: FinishedTurns,
+): { turns: readonly FinishedTurn[]; locks: LocksStamp } | undefined => {
+  const said = data as Partial<FinishedTurns> | null;
+  return said !== null && Array.isArray(said.turns) && typeof said.locks === "string"
+    ? { turns: said.turns, locks: said.locks }
+    : undefined;
+};
+
 /** **What was last asked of a chat's finishes**: at which of its ends, by which read. */
 type AskedOf = { end: number | undefined; read: number };
 
@@ -336,7 +349,7 @@ export const READ_AGAIN_MS = 1_000;
  * React**, so a move redraws nothing here (`MovedRenders`): only an answer that changes what is
  * shown does. **The read waits for the next task**, so a project that comes forward paints
  * before it is asked, and the ends of one burst are one read. An answer for another project, or
- * one that is no list (an older build), is none.
+ * one that is no answer of finishes (an older build), is none.
  *
  * **A read names only the chats whose finishes may have changed** (C3, #7903): each chat whose
  * turn ended since it was last asked, by the end it is at, and each chat not asked yet. What is
@@ -368,6 +381,16 @@ export const READ_AGAIN_MS = 1_000;
  * ends again at E2, E1's finish arriving then counts as reading through E2, and E2's own is read
  * at its next end. That needs two lost races in a row.
  *
+ * **A chat's levels follow the Locks** (#8066): what a block's Allow next time offers
+ * (`allow_levels`) is read from the project's policy Locks, and each answer says the stamp of
+ * the Locks it was read under. Each chat's answer is held with its stamp, and once the newest
+ * answer says another, each chat holding a block read under an older one is asked again at
+ * once; a chat with no block offers no level and is not. The stamp is the core's answer,
+ * compared on read, never anything an event says. So the levels of a chat idle at a blocked
+ * finish follow a Locks change at the next read, whichever chat's turn ends, and while the
+ * Locks stay as they were a read names no more chats. A press is checked against the Locks
+ * again in the core whatever the row offered.
+ *
  * Only the last day's finishes are answered (`finishedturns.rs`): rows the window keeps age on
  * their own in its kept Inbox list, and only where this machine keeps no such list are they
  * drawn from what is answered here.
@@ -383,8 +406,14 @@ export function useFinishedTurns(plane: PlaneId, chats: Chats): readonly Finishe
     let states: Readonly<Record<number, string>> = {};
     /** What was last asked of each chat; a chat not here is asked at the next read. */
     const asked = new Map<number, AskedOf>();
-    /** Each chat's finishes as last answered, and the number of the read that answered them. */
-    const answered = new Map<number, { read: number; turns: readonly FinishedTurn[] }>();
+    /** Each chat's finishes as last answered, the number of the read that answered them, and
+     *  the stamp of the Locks their levels were read under, where the answer said one. */
+    const answered = new Map<
+      number,
+      { read: number; turns: readonly FinishedTurn[]; locks: LocksStamp | undefined }
+    >();
+    /** The stamp the newest read answered under, and that read's number. */
+    let newest: { read: number; locks: LocksStamp } | undefined;
     /** The chats whose move to an end logs a finish no answer has shown yet. */
     const owed = new Map<number, Owed>();
     let said = "";
@@ -398,6 +427,28 @@ export function useFinishedTurns(plane: PlaneId, chats: Chats): readonly Finishe
     const due = (session: number, end: number | undefined) => {
       const last = asked.get(session);
       return last === undefined || (end !== undefined && last.end !== end);
+    };
+    /** Reads the chats due at the next task, unless that read is already waiting. */
+    const soon = () => {
+      if (pending === undefined) pending = setTimeout(() => read(), 0);
+    };
+    /**
+     * Asks again each chat holding a block whose levels were read under Locks the newest answer
+     * no longer says (#8066), unless a read sent since already asks it. A chat not asked is
+     * left due for the next read as it is.
+     */
+    const restamp = () => {
+      if (newest === undefined) return;
+      let stale = false;
+      for (const [session, held] of answered) {
+        if (held.locks === undefined || held.locks === newest.locks) continue;
+        if (!held.turns.some((turn) => turn.blocks.length > 0)) continue;
+        const last = asked.get(session);
+        if (last === undefined || last.read > newest.read) continue;
+        asked.delete(session);
+        stale = true;
+      }
+      if (stale) soon();
     };
     /** Every chat's finishes as held, in the order the window knows the chats. */
     const show = () => {
@@ -431,15 +482,18 @@ export function useFinishedTurns(plane: PlaneId, chats: Chats): readonly Finishe
         .then((answer) => {
           if (!live) return;
           if (answer.status !== "ok") return failed();
-          const list = Array.isArray(answer.data);
-          const data: readonly FinishedTurn[] = list ? answer.data : NONE;
+          const finished = finishesIn(answer.data);
+          const list = finished !== undefined;
+          const data = finished?.turns ?? NONE;
+          if (finished !== undefined && which > (newest?.read ?? 0))
+            newest = { read: which, locks: finished.locks };
           let againSoon = false;
           for (const [session] of sessions) {
             if (!seen.has(session)) continue;
             const was = answered.get(session);
             if ((was?.read ?? 0) > which) continue;
             const turns = data.filter((turn) => turn.session === session);
-            answered.set(session, { read: which, turns });
+            answered.set(session, { read: which, turns, locks: finished?.locks });
             const owes = owed.get(session);
             if (owes === undefined || asked.get(session)?.read !== which) continue;
             // A list with no finish of this chat's not held before did not read past its end.
@@ -457,6 +511,7 @@ export function useFinishedTurns(plane: PlaneId, chats: Chats): readonly Finishe
             }
           }
           if (againSoon && again === undefined) again = setTimeout(() => read(true), READ_AGAIN_MS);
+          restamp();
           show();
         })
         .catch(() => {
@@ -483,7 +538,7 @@ export function useFinishedTurns(plane: PlaneId, chats: Chats): readonly Finishe
       for (const session of [...asked.keys()]) if (!now.has(session)) asked.delete(session);
       for (const session of [...answered.keys()]) if (!now.has(session)) answered.delete(session);
       for (const session of [...owed.keys()]) if (!now.has(session)) owed.delete(session);
-      if (ended && pending === undefined) pending = setTimeout(() => read(), 0);
+      if (ended) soon();
     };
     look();
     const stop = store.subscribe(look);

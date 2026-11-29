@@ -3,13 +3,26 @@
 
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { commands, type FinishedTurn, type PlaneId } from "./bindings";
+import {
+  commands,
+  type FinishedBlock,
+  type FinishedTurn,
+  type FinishedTurns,
+  type LocksStamp,
+  type PlaneId,
+} from "./bindings";
 import { type ChatStates, type Chats, nothingKnown } from "./chatState";
 import { READ_AGAIN_MS, useFinishedTurns } from "./finishRows";
 
 const PLANE = "/plane" as PlaneId;
 
 type Answer = Awaited<ReturnType<typeof commands.finishedTurns>>;
+
+/** The stamp of the Locks every answer here is read under, unless a test moves them. */
+const LOCKS = "0000000000000001" as LocksStamp;
+
+/** What `finished_turns` answers: `turns`, read under the Locks `locks` stamps (#8066). */
+const of = (turns: FinishedTurn[], locks: LocksStamp = LOCKS): FinishedTurns => ({ turns, locks });
 
 const turn = (blocked: number): FinishedTurn => ({
   session: 3,
@@ -80,12 +93,12 @@ describe("the finish rows' reads (Q263)", () => {
     move(ended(2));
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
     await act(async () => {
-      newer.answer({ status: "ok", data: [turn(1)] });
+      newer.answer({ status: "ok", data: of([turn(1)]) });
       await newer.promise;
     });
     await waitFor(() => expect(result.current).toEqual([turn(1)]));
     await act(async () => {
-      older.answer({ status: "ok", data: [turn(0)] });
+      older.answer({ status: "ok", data: of([turn(0)]) });
       await older.promise;
     });
     expect(result.current).toEqual([turn(1)]);
@@ -95,7 +108,7 @@ describe("the finish rows' reads (Q263)", () => {
     const read = vi
       .spyOn(commands, "finishedTurns")
       .mockResolvedValueOnce({ status: "error", error: "the log is busy" })
-      .mockResolvedValueOnce({ status: "ok", data: [turn(1)] });
+      .mockResolvedValueOnce({ status: "ok", data: of([turn(1)]) });
     const { chats, move } = chatsOf(ended(1));
     const { result } = renderHook(() => useFinishedTurns(PLANE, chats));
     await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
@@ -111,7 +124,7 @@ describe("the finish rows' reads (Q263)", () => {
     const read = vi
       .spyOn(commands, "finishedTurns")
       .mockRejectedValueOnce(new Error("gone"))
-      .mockResolvedValueOnce({ status: "ok", data: [turn(1)] });
+      .mockResolvedValueOnce({ status: "ok", data: of([turn(1)]) });
     const { chats, move } = chatsOf(ended(1));
     const { result } = renderHook(() => useFinishedTurns(PLANE, chats));
     await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
@@ -167,7 +180,7 @@ const finishesOf = (log: readonly FinishedTurn[], sessions: readonly number[]) =
 
 const answerOf = (log: readonly FinishedTurn[], sessions: readonly number[]): Answer => ({
   status: "ok",
-  data: finishesOf(log, sessions),
+  data: of(finishesOf(log, sessions)),
 });
 
 describe("the finish rows' reads name only the chats that ended (C3, #7903)", () => {
@@ -227,7 +240,7 @@ describe("the finish rows' reads name only the chats that ended (C3, #7903)", ()
     const read = vi
       .spyOn(commands, "finishedTurns")
       .mockReturnValueOnce(older.promise)
-      .mockResolvedValueOnce({ status: "ok", data: [finish(2, 2)] });
+      .mockResolvedValueOnce({ status: "ok", data: of([finish(2, 2)]) });
     const { chats, move } = chatsOf(statesOf({ 1: 1, 2: undefined }));
     const { result } = renderHook(() => useFinishedTurns(PLANE, chats));
     await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
@@ -235,7 +248,7 @@ describe("the finish rows' reads name only the chats that ended (C3, #7903)", ()
     await waitFor(() => expect(result.current).toEqual([finish(2, 2)]));
     expect(read.mock.calls[1][1]).toEqual([2]);
     await act(async () => {
-      older.answer({ status: "ok", data: [finish(1, 1)] });
+      older.answer({ status: "ok", data: of([finish(1, 1)]) });
       await older.promise;
     });
     expect(result.current).toEqual([finish(1, 1), finish(2, 2)]);
@@ -245,7 +258,7 @@ describe("the finish rows' reads name only the chats that ended (C3, #7903)", ()
     const read = vi
       .spyOn(commands, "finishedTurns")
       .mockResolvedValueOnce({ status: "error", error: "the log is busy" })
-      .mockResolvedValueOnce({ status: "ok", data: [finish(1, 1), finish(2, 2)] });
+      .mockResolvedValueOnce({ status: "ok", data: of([finish(1, 1), finish(2, 2)]) });
     const { chats, move } = chatsOf(statesOf({ 1: 1, 2: undefined }));
     const { result } = renderHook(() => useFinishedTurns(PLANE, chats));
     await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
@@ -364,13 +377,13 @@ describe("the finish rows' reads, at their edges (C3 review, SF4)", () => {
       .spyOn(commands, "finishedTurns")
       .mockReturnValueOnce(first.promise)
       .mockReturnValueOnce(again.promise)
-      .mockResolvedValueOnce({ status: "ok", data: [finish(1, 2)] });
+      .mockResolvedValueOnce({ status: "ok", data: of([finish(1, 2)]) });
     const { chats, move } = chatsOf(statesOf({ 1: 1, 2: 1 }));
     const { result } = renderHook(() => useFinishedTurns(PLANE, chats));
     await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
     move(statesOf({ 1: 1 }));
     await act(async () => {
-      first.answer({ status: "ok", data: [finish(1, 1), finish(2, 1)] });
+      first.answer({ status: "ok", data: of([finish(1, 1), finish(2, 1)]) });
       await first.promise;
     });
     await waitFor(() => expect(result.current).toEqual([finish(1, 1)]));
@@ -388,8 +401,8 @@ describe("the finish rows' reads, at their edges (C3 review, SF4)", () => {
     try {
       const read = vi
         .spyOn(commands, "finishedTurns")
-        .mockResolvedValueOnce({ status: "ok", data: [finish(1, 1)] })
-        .mockResolvedValue({ status: "ok", data: null as unknown as FinishedTurn[] });
+        .mockResolvedValueOnce({ status: "ok", data: of([finish(1, 1)]) })
+        .mockResolvedValue({ status: "ok", data: null as unknown as FinishedTurns });
       const { chats, move } = chatsOf(statesOf({ 1: 1, 2: undefined }));
       const { result } = renderHook(() => useFinishedTurns(PLANE, chats));
       await waitFor(() => expect(result.current).toEqual([finish(1, 1)]));
@@ -409,9 +422,9 @@ describe("the finish rows' reads, at their edges (C3 review, SF4)", () => {
   it("asks every chat of a read that threw again when a turn next ends", async () => {
     const read = vi
       .spyOn(commands, "finishedTurns")
-      .mockResolvedValueOnce({ status: "ok", data: [finish(1, 1)] })
+      .mockResolvedValueOnce({ status: "ok", data: of([finish(1, 1)]) })
       .mockRejectedValueOnce(new Error("gone"))
-      .mockResolvedValue({ status: "ok", data: [finish(1, 2), finish(2, 2), finish(3, 3)] });
+      .mockResolvedValue({ status: "ok", data: of([finish(1, 2), finish(2, 2), finish(3, 3)]) });
     const { chats, move } = chatsOf(statesOf({ 1: 1, 2: undefined, 3: undefined }));
     const { result } = renderHook(() => useFinishedTurns(PLANE, chats));
     await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
@@ -536,5 +549,157 @@ describe("an end that logs no finish costs a bounded number of reads (C3 review 
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+/** A sandbox block of `api.example.com`, whose Allow next time offers `levels`. */
+const hostBlock = (levels: FinishedBlock["allow_levels"]): FinishedBlock => ({
+  source: "sandbox",
+  qualifier: null,
+  target_kind: "host",
+  target: "api.example.com",
+  harness: "claude",
+  allow_levels: levels,
+});
+
+describe("a finish row's levels follow a Locks change (#8066)", () => {
+  const OPEN: FinishedBlock["allow_levels"] = ["once", "you", "chat", "project"];
+  const LOCKED: FinishedBlock["allow_levels"] = ["once", "you", "chat"];
+  const MOVED = "0000000000000002" as LocksStamp;
+  /** Chat 1 idle at a blocked finish, chat 2 at a finish with no block, read under `locks`. */
+  const logUnder = (levels: FinishedBlock["allow_levels"]): FinishedTurn[] => [
+    { ...finish(1, 1), blocked: 1, blocks: [hostBlock(levels)] },
+    finish(2, 1),
+  ];
+
+  it("asks a blocked chat again once a read says the Locks moved, and its levels follow", async () => {
+    let locks = LOCKS;
+    let log = logUnder(OPEN);
+    const read = vi
+      .spyOn(commands, "finishedTurns")
+      .mockImplementation(async (_plane, sessions) => ({
+        status: "ok",
+        data: of(finishesOf(log, sessions), locks),
+      }));
+    const { chats, move } = chatsOf(statesOf({ 1: 1, 2: 1, 3: 1 }));
+    const { result } = renderHook(() => useFinishedTurns(PLANE, chats));
+    await waitFor(() => expect(result.current).toEqual(log));
+    // The Locks change while chat 1 is idle: nothing is asked until a read.
+    locks = MOVED;
+    log = [...logUnder(LOCKED), finish(3, 2)];
+    move(statesOf({ 1: 1, 2: 1, 3: 2 }));
+    await waitFor(() => expect(result.current).toEqual(log));
+    // Chat 3's end names chat 3; its answer's stamp moved, so the one chat holding a block is
+    // asked again, and chat 2, whose finishes offer no level, is not.
+    expect(read.mock.calls.map(([, sessions]) => sessions)).toEqual([[1, 2, 3], [3], [1]]);
+  });
+
+  it("asks no chat again while the Locks stay as they were", async () => {
+    const log = logUnder(OPEN);
+    const read = vi
+      .spyOn(commands, "finishedTurns")
+      .mockImplementation(async (_plane, sessions) => answerOf(log, sessions));
+    const { chats, move } = chatsOf(statesOf({ 1: 1, 2: 1, 3: 1 }));
+    const { result } = renderHook(() => useFinishedTurns(PLANE, chats));
+    await waitFor(() => expect(result.current).toEqual(log));
+    log.push(finish(3, 2));
+    move(statesOf({ 1: 1, 2: 1, 3: 2 }));
+    await waitFor(() => expect(result.current).toEqual(log));
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 20));
+    });
+    expect(read.mock.calls.map(([, sessions]) => sessions)).toEqual([[1, 2, 3], [3]]);
+  });
+
+  it("asks a blocked chat again once, not at every read, after the Locks moved", async () => {
+    let locks = LOCKS;
+    let log = logUnder(OPEN);
+    const read = vi
+      .spyOn(commands, "finishedTurns")
+      .mockImplementation(async (_plane, sessions) => ({
+        status: "ok",
+        data: of(finishesOf(log, sessions), locks),
+      }));
+    const { chats, move } = chatsOf(statesOf({ 1: 1, 2: 1, 3: 1 }));
+    const { result } = renderHook(() => useFinishedTurns(PLANE, chats));
+    await waitFor(() => expect(result.current).toEqual(log));
+    locks = MOVED;
+    log = [...logUnder(LOCKED), finish(3, 2)];
+    move(statesOf({ 1: 1, 2: 1, 3: 2 }));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+    log.push(finish(3, 3));
+    move(statesOf({ 1: 1, 2: 1, 3: 3 }));
+    await waitFor(() => expect(result.current).toEqual(log));
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 20));
+    });
+    expect(read.mock.calls.map(([, sessions]) => sessions)).toEqual([[1, 2, 3], [3], [1], [3]]);
+  });
+
+  it("goes by the newest read's stamp, never an older read's that answers after it", async () => {
+    /** Chats 1 and 2, each idle at a blocked finish, read under `levels`. */
+    const bothUnder = (levels: FinishedBlock["allow_levels"]): FinishedTurn[] => [
+      { ...finish(1, 1), blocked: 1, blocks: [hostBlock(levels)] },
+      { ...finish(2, 1), blocked: 1, blocks: [hostBlock(levels)] },
+    ];
+    const older = deferred();
+    const read = vi
+      .spyOn(commands, "finishedTurns")
+      .mockReturnValueOnce(older.promise)
+      .mockImplementation(async (_plane, sessions) => ({
+        status: "ok",
+        data: of(finishesOf(bothUnder(LOCKED), sessions), MOVED),
+      }));
+    const { chats, move } = chatsOf(statesOf({ 1: 1, 2: 1 }));
+    const { result } = renderHook(() => useFinishedTurns(PLANE, chats));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    move(statesOf({ 1: 2, 2: 1 }));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    // The first read, sent before the Locks moved, answers last: chat 2's answer is under the
+    // older Locks, so chat 2 is asked again, and chat 1, held under the newest, is not.
+    await act(async () => {
+      older.answer({ status: "ok", data: of(bothUnder(OPEN), LOCKS) });
+      await older.promise;
+    });
+    await waitFor(() => expect(result.current).toEqual(bothUnder(LOCKED)));
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 20));
+    });
+    expect(read.mock.calls.map(([, sessions]) => sessions)).toEqual([[1, 2], [1], [2]]);
+  });
+
+  it("does not ask again a chat a later read is already asking", async () => {
+    const log = [{ ...finish(1, 1), blocked: 1, blocks: [hostBlock(OPEN)] }, finish(2, 1)];
+    const second = deferred();
+    const third = deferred();
+    const read = vi
+      .spyOn(commands, "finishedTurns")
+      .mockImplementationOnce(async (_plane, sessions) => answerOf(log, sessions))
+      .mockReturnValueOnce(second.promise)
+      .mockReturnValueOnce(third.promise)
+      .mockImplementation(async (_plane, sessions) => ({
+        status: "ok",
+        data: of(finishesOf(log, sessions), MOVED),
+      }));
+    const { chats, move } = chatsOf(statesOf({ 1: 1, 2: 1 }));
+    const { result } = renderHook(() => useFinishedTurns(PLANE, chats));
+    await waitFor(() => expect(result.current).toEqual(log));
+    move(statesOf({ 1: 1, 2: 2 }));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    move(statesOf({ 1: 2, 2: 2 }));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+    // Chat 2's read says the Locks moved while chat 1's own end is still being read.
+    await act(async () => {
+      second.answer({ status: "ok", data: of(finishesOf(log, [2]), MOVED) });
+      await second.promise;
+    });
+    await act(async () => {
+      third.answer({ status: "ok", data: of(finishesOf(log, [1]), MOVED) });
+      await third.promise;
+    });
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 20));
+    });
+    expect(read.mock.calls.map(([, sessions]) => sessions)).toEqual([[1, 2], [2], [1]]);
   });
 });
