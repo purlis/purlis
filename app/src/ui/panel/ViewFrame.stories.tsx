@@ -11,9 +11,14 @@
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
-import { expect, waitFor } from "storybook/test";
+import { expect, waitFor, within } from "storybook/test";
 import { Ellipsis } from "lucide-react";
-import { expectFocusInSight, untilFocused, untilFocusWithin } from "../../stories.testkit";
+import {
+  expectDrawnWhole,
+  expectFocusInSight,
+  untilFocused,
+  untilFocusWithin,
+} from "../../stories.testkit";
 import { Badge } from "../badge/Badge";
 import { Button, IconButton } from "../button/Button";
 import { List, ListRow, type Selection } from "../list/List";
@@ -317,5 +322,21 @@ export const Narrow: Story = {
     await userEvent.keyboard("{Enter}");
     await untilFocused(() => canvas.getByRole("region", { name: "Library" }), "the list again");
     await expect(canvas.getByRole("grid", { name: "Skills" })).toBeInTheDocument();
+  },
+};
+
+/**
+ * **No Panel's menu is cut off** (R-392, #8117): every Panel is its own stacking context, and
+ * that cuts off none of its own layers. The item's ⋯ menu, opened at the content Panel's corner,
+ * is drawn whole, over and beyond the Panel's box. Its picture is the menu open.
+ */
+export const no_panel_s_menu_or_tooltip_is_cut_off: Story = {
+  args: { width: 1000 },
+  play: async ({ canvas, userEvent }) => {
+    const more = await canvas.findByRole("button", { name: /^More for / });
+    await userEvent.click(more);
+    const menu = await within(document.body).findByRole("menu", { name: /^More for / });
+    await waitFor(() => expect(more).toHaveAttribute("aria-expanded", "true"));
+    await waitFor(() => expectDrawnWhole(menu, "The item's ⋯ menu"));
   },
 };

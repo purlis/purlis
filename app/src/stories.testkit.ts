@@ -342,6 +342,39 @@ export function expectFocusInSight(): void {
   );
 }
 
+/**
+ * **A menu or a tooltip is drawn whole** (R-392, #8117): its box has a size, and at each of its
+ * four corners and its centre what is drawn is the surface itself, so nothing clips it (a Panel
+ * isolated with `overflow: hidden`, say) and nothing is drawn over it. A tooltip under the
+ * keyboard takes no pointer (`tooltip.css`), and nothing that takes none is found at a point,
+ * so it takes one while it is measured. `step` names where in the story.
+ */
+export function expectDrawnWhole(surface: HTMLElement, step: string): void {
+  const box = surface.getBoundingClientRect();
+  if (box.width === 0 || box.height === 0) throw new Error(`${step}: it is not drawn`);
+  const inset = 2;
+  const points: [string, number, number][] = [
+    ["its top left corner", box.left + inset, box.top + inset],
+    ["its top right corner", box.right - inset, box.top + inset],
+    ["its bottom left corner", box.left + inset, box.bottom - inset],
+    ["its bottom right corner", box.right - inset, box.bottom - inset],
+    ["its centre", (box.left + box.right) / 2, (box.top + box.bottom) / 2],
+  ];
+  const was = surface.style.pointerEvents;
+  surface.style.pointerEvents = "auto";
+  try {
+    const cut = points.flatMap(([where, x, y]) => {
+      const there = document.elementFromPoint(x, y);
+      return there !== null && (there === surface || surface.contains(there))
+        ? []
+        : [`${where} is ${there === null ? "outside the window" : `under ${describe(there)}`}`];
+    });
+    if (cut.length > 0) throw new Error(`${step}: ${cut.join("; ")} (${boxSaid(box)})`);
+  } finally {
+    surface.style.pointerEvents = was;
+  }
+}
+
 /** A box, rounded, as `x,y wxh`. */
 function boxSaid(box: DOMRect): string {
   const r = Math.round;

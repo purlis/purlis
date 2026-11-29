@@ -28,7 +28,7 @@ import { ChatMark } from "../chat-mark/ChatMark";
 import { useTabIds } from "./TabStrip";
 import { panelRoot } from "../panel/Panel";
 import { TabCell, TabCloser, tabPart, tabsPart } from "./Tabs";
-import { expectFocusInSight, untilFocused } from "../../stories.testkit";
+import { expectDrawnWhole, expectFocusInSight, untilFocused } from "../../stories.testkit";
 import { Button } from "../button/Button";
 
 /** One warning the band can hold, as `ChatNotices` draws it. */
@@ -691,6 +691,7 @@ export const BellBesideItsNeighbours: Story = {
     await userEvent.tab({ shift: true });
     await untilFocused(() => bell, "Tab onto the bell");
     const tip = await within(document.body).findByRole("tooltip");
+    await waitFor(() => expectDrawnWhole(tip, "The bell's tooltip"));
     await waitFor(() => {
       const at = boxOf(tip);
       expect(at.top).toBeGreaterThanOrEqual(boxOf(bell).bottom);

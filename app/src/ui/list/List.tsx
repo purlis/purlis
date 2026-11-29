@@ -496,6 +496,13 @@ export interface ListProps<T extends object>
    * `className` gives it a height. For a list that may hold every chat of every open project.
    */
   drawnInPart?: boolean;
+  /** Hears which group is open at the list's top, as a list drawn in part scrolls (R-452). */
+  onGroupAtTop?: (group: string | undefined) => void;
+}
+
+/** The attributes of the element a list scrolls in, with what is pinned over it (R-392). */
+export function listScroller() {
+  return { "data-scope": "list", "data-part": "scroller" } as const;
 }
 
 /**

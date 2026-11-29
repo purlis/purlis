@@ -16,7 +16,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Fragment, useState, type CSSProperties } from "react";
 import { expect, screen, waitFor } from "storybook/test";
 import { Bot, Plus } from "lucide-react";
-import { expectFocusInSight, untilFocused } from "../../stories.testkit";
+import { expectDrawnWhole, expectFocusInSight, untilFocused } from "../../stories.testkit";
 import { useTabIds } from "./TabStrip";
 import { ChatMark } from "../chat-mark/ChatMark";
 import type { ChatState } from "../../shownState";
@@ -555,6 +555,7 @@ export const MarksOnTheTabsLine: Story = {
       if (mark === undefined) continue;
       const [what, says] = mark;
       await waitFor(() => expect(shown()).toHaveTextContent(says), { timeout: 3000 });
+      expectDrawnWhole(shown() as HTMLElement, `${what}'s tooltip`);
       const tip = (shown() as HTMLElement).getBoundingClientRect();
       const row = strip.getBoundingClientRect();
       await expect(
