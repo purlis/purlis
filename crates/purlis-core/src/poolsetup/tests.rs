@@ -578,7 +578,7 @@ fn the_sign_in_read_is_an_account_signed_in_on_a_host_the_repos_are_on() {
         found("ghe.acme.internal", github),
     ];
     assert_eq!(
-        identity_of(&[ghe.clone()], &hosts),
+        identity_of(std::slice::from_ref(&ghe), &hosts),
         Identity::SignedIn {
             host: "ghe.acme.internal".into(),
             login: "sam-acme".into()

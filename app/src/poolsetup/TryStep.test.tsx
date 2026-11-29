@@ -123,9 +123,9 @@ describe("TryStep", () => {
     expect(lines.getByText(/A chat starts on dev-box/).closest("li")?.textContent).toMatch(
       /Running/,
     );
-    expect(lines.getByText(/You're signed in to your forge/).closest("li")?.textContent).not.toMatch(
-      /Running/,
-    );
+    expect(
+      lines.getByText(/You're signed in to your forge/).closest("li")?.textContent,
+    ).not.toMatch(/Running/);
     const busy = screen.getByRole("button", { name: "Starting a test chat" });
     expect(busy.hasAttribute("disabled") || busy.getAttribute("aria-disabled") === "true").toBe(
       true,
@@ -223,7 +223,10 @@ describe("TryStep", () => {
     core();
     draw({
       ...PASSED,
-      checks: [...PASSED.checks, check("skip", "gh and git push weren't checked: forge sign-in was skipped")],
+      checks: [
+        ...PASSED.checks,
+        check("skip", "gh and git push weren't checked: forge sign-in was skipped"),
+      ],
     });
     expect(screen.getByRole("heading", { name: "dev-box works, except for this" })).toBeTruthy();
     expect(screen.queryByText("Everything passed")).toBeNull();

@@ -22,15 +22,7 @@ const ACCOUNTS: SettingsLink = { group: "you.accounts" };
  * each GitLab host the project's clones are on, read fresh as the tab opens and after each removal.
  */
 
-function Row({
-  row,
-  busy,
-  onRemove,
-}: {
-  row: GitlabRow;
-  busy: boolean;
-  onRemove: () => void;
-}) {
+function Row({ row, busy, onRemove }: { row: GitlabRow; busy: boolean; onRemove: () => void }) {
   const setUp = row.personas.length > 0;
   return (
     <section className="agent-identity-row" aria-label={row.host}>

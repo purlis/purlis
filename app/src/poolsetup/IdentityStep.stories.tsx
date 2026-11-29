@@ -108,7 +108,10 @@ export const SignedIn: Story = {
     await untilFocused(() => go, "Continue to Try it");
     await expectFocusInSight();
     await userEvent.tab();
-    await untilFocused(() => canvas.getByRole("button", { name: "Open accounts" }), "Open accounts");
+    await untilFocused(
+      () => canvas.getByRole("button", { name: "Open accounts" }),
+      "Open accounts",
+    );
     await expectFocusInSight();
   },
 };
