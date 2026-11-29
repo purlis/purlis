@@ -695,7 +695,7 @@ export function List<T extends object>({
       onEscape();
       return;
     }
-    if (movedFromAStuckLine(event)) return;
+    inOrderForTheKey(event);
     foldKeys(event);
   };
   return (
@@ -743,28 +743,25 @@ export function List<T extends object>({
 }
 
 /**
- * **↑ and ↓ from a group's line that sticks go to the row before and after it** (#8117, R-392).
- * A line stuck at the top of its scroller stands over the rows scrolling up under it, so its top
- * is below the next row's; React Aria reads that as a list laid out bottom to top and would send
- * ↑ to the row under the line and ↓ to the row above it (`ListKeyboardDelegate.isReversed`). A
- * line sticks only where the list is drawn whole, so every row is in the document, in its order.
- * The row is focused without a scroll: React Aria hears it and brings it into sight, below what
- * is pinned, as it does for its own moves. Shift and the other modifiers stay React Aria's.
+ * **↑ and ↓ from a group's line that is stuck go to the row before and after it** (#8117,
+ * R-392). A line stuck at the top of its scroller stands over the rows scrolling up under it,
+ * so its top is below the next row's; React Aria reads that as a list laid out bottom to top
+ * and would send ↑ to the row under the line and ↓ to the row above it
+ * (`ListKeyboardDelegate.isReversed`). So for that one key the line is drawn where it stands in
+ * the list's order, and React Aria makes its own move: what it passes over, what it chooses as
+ * it moves, and bringing the row into sight. The line sticks again before the next frame is
+ * drawn. Only a line that is stuck: one in a list drawn in part sticks nothing.
  */
-function movedFromAStuckLine(event: ReactKeyboardEvent<HTMLElement>): boolean {
-  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return false;
-  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
+function inOrderForTheKey(event: ReactKeyboardEvent<HTMLElement>): void {
+  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
   const line = event.target;
-  if (!(line instanceof HTMLElement) || !line.matches('[role="row"][data-sticky]')) return false;
-  const grid = line.closest('[role="grid"]');
-  if (grid === null) return false;
-  const rows = [...grid.querySelectorAll<HTMLElement>('[role="row"]')];
-  const to = rows[rows.indexOf(line) + (event.key === "ArrowUp" ? -1 : 1)];
-  if (to === undefined) return false;
-  event.preventDefault();
-  event.stopPropagation();
-  to.focus({ preventScroll: true });
-  return true;
+  if (!(line instanceof HTMLElement) || !line.matches('[role="row"][data-sticky]')) return;
+  if (getComputedStyle(line).position !== "sticky") return;
+  const was = line.style.position;
+  line.style.position = "static";
+  requestAnimationFrame(() => {
+    if (line.style.position === "static") line.style.position = was;
+  });
 }
 
 /** The room a list drawn in part keeps between its rows and around them, in px. */
