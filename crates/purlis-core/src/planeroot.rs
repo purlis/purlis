@@ -238,6 +238,15 @@ pub const GIT_KNOWN_SUBCOMMANDS: [&str; 67] = [
     "worktree",
 ];
 
+/// git's own plumbing that writes an index and the object store (#8076): `read-tree`, which
+/// writes the working tree only with `-u`, and `write-tree` and `commit-tree`, which never do.
+/// git ignores an alias that hides one of its own commands, so each is the command it names
+/// wherever it stands, after a command that may write too ([`RootInvocation::resolved`]), and
+/// no alias of its name is looked up: one in the configuration would be read for a command git
+/// never runs. Kept apart from [`GIT_KNOWN_SUBCOMMANDS`], whose order the recorded plane-root
+/// answers are drawn from.
+pub const INDEX_PLUMBING: [&str; 3] = ["read-tree", "write-tree", "commit-tree"];
+
 /// How many alias hops are followed — `_MAX_ALIAS_HOPS`. git resolves an alias to an alias
 /// (`ck = co`, `co = checkout` switches branches), so one hop is not enough and unbounded is a
 /// loop.
@@ -455,7 +464,11 @@ impl RootInvocation {
     /// ([`resolve_git_alias_to_its_end`]). After a command that may write, a word that is not
     /// git's own may be an alias that command defined: it is [`AliasEnd::Unread`].
     pub fn resolved(&self, root: &str) -> (String, Vec<String>, AliasEnd) {
-        let own = |sub: &str| BRANCH_MOVERS.contains(&sub) || GIT_KNOWN_SUBCOMMANDS.contains(&sub);
+        let own = |sub: &str| {
+            BRANCH_MOVERS.contains(&sub)
+                || GIT_KNOWN_SUBCOMMANDS.contains(&sub)
+                || INDEX_PLUMBING.contains(&sub)
+        };
         if self.after_a_writer && !own(&self.sub) {
             return (self.sub.clone(), self.post.clone(), AliasEnd::Unread);
         }
@@ -3046,6 +3059,7 @@ fn expand_alias(
     let settled = |sub: &str, seen: &[String]| {
         BRANCH_MOVERS.contains(&sub)
             || GIT_KNOWN_SUBCOMMANDS.contains(&sub)
+            || INDEX_PLUMBING.contains(&sub)
             || seen.iter().any(|s| s == sub)
     };
     for _ in 0..MAX_ALIAS_HOPS {

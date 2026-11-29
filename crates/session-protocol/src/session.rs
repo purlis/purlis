@@ -651,9 +651,24 @@ use crate::view::{Limits, Views};
 /// nothing, so the desktop keeps the profile again and starts it after. Named only by the window
 /// or its host's relay. A host before 1.99 ignores the field, so a desktop names it, and skips the
 /// keep before a start, only to a runner of 1.99 or later ([`KNOWS_PROFILE_HELD`]).
+///
+/// 1.100 has a host name the branches and snapshots it holds of one repository of a project it
+/// keeps (`heads_held`, #7866, ADR 0078 as amended 2026-11-29), answered as a send's take is: a
+/// window asks it once after the project is held again, and leaves out of its next send of that
+/// repository every commit the runner named, rather than sending it whole. A wrong claim fails
+/// safe, as a bundle's prerequisites are checked by hash: a send the runner refuses is made again
+/// whole. A window does not ask a host before 1.100, and sends each repository whole once after
+/// a hold again, as before.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 99,
+    minor: 100,
+};
+
+/// The version that first names the heads it holds of a repository (`heads_held`, #7866): a
+/// window asks none of a host before.
+pub const KNOWS_HEADS_HELD: Version = Version {
+    major: 1,
+    minor: 100,
 };
 
 /// The version that first starts a chat only where its profile's settings are as they were kept
@@ -1545,6 +1560,15 @@ pub enum Command {
     /// **Every repository in the projects the host keeps** (1.69, #4569): answered
     /// [`Answer::ReposHeld`]. The window's alone ([`crate::grants::Power::Code`]), relayed for it.
     ReposHeld,
+    /// **The branches and snapshots the host holds of repository `repo` of `project`** (1.100,
+    /// #7866): answered [`Answer::Code`], with what a [`Command::TakeCode`] there would answer
+    /// after it, and none where the host holds no such repository yet. Only of a project the host
+    /// keeps itself. The window's alone ([`crate::grants::Power::Code`]), relayed for it.
+    HeadsHeld {
+        project: String,
+        #[serde(default)]
+        repo: String,
+    },
     /// **Undo a turn of a chat this host runs** (1.78, #5427; ADR 0081 as amended 2026-11-05):
     /// every file turn `number` of chat `chat` changed in `workspace`'s clone `repo` (its branch
     /// folder `piece`, where one is named) of `project` is put back as the turn's start had it,
@@ -2886,7 +2910,7 @@ pub enum Answer {
     /// The confinements named to the link again, by id: [`Command::TakeBack`] (1.22).
     TakenBack { confinements: Vec<String> },
     /// The refs a transfer of code left (1.34): [`Command::TakeCode`] and
-    /// [`Command::GiveCode`].
+    /// [`Command::GiveCode`]; and those a repository holds (1.100): [`Command::HeadsHeld`].
     Code { heads: Vec<CodeRef> },
     /// Where a conversation is kept, as its harness's declaration says it (1.44):
     /// [`Command::GiveConversation`].
@@ -3540,6 +3564,7 @@ wire_words!(Command {
     GiveConversation => "give_conversation",
     ClonesOf => "clones_of",
     ReposHeld => "repos_held",
+    HeadsHeld => "heads_held",
     UndoTurn => "undo_turn",
     ReadFile => "read_file",
     CancelEngineDownload => "cancel_engine_download",
@@ -3622,6 +3647,7 @@ impl Command {
             | Command::GiveConversation { .. }
             | Command::ClonesOf { .. }
             | Command::ReposHeld
+            | Command::HeadsHeld { .. }
             | Command::UndoTurn { .. }
             | Command::ReadFile { .. } => Power::Code,
             Command::LogEnd => Power::EventLog,
@@ -4181,6 +4207,7 @@ impl Lane {
             | Command::GiveConversation { .. }
             | Command::ClonesOf { .. }
             | Command::ReposHeld
+            | Command::HeadsHeld { .. }
             | Command::UndoTurn { .. }
             // A read, which holds up nothing else.
             | Command::ReadFile { .. }
@@ -5190,6 +5217,21 @@ impl Client {
             .await?
         {
             Answer::Conversation { file } => Ok(file),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// **The branches and snapshots the host holds of `repo` in `project`** (1.100, #7866): none
+    /// where it holds no such repository yet.
+    pub async fn heads_held(&self, project: &str, repo: &str) -> Result<Vec<CodeRef>, CallError> {
+        match self
+            .call(Command::HeadsHeld {
+                project: project.to_owned(),
+                repo: repo.to_owned(),
+            })
+            .await?
+        {
+            Answer::Code { heads } => Ok(heads),
             other => Err(unexpected(&other)),
         }
     }

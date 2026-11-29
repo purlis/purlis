@@ -116,6 +116,42 @@ fn a_quoted_expansion_after_a_literal_start_that_is_no_flag_passes() {
     ]);
 }
 
+/// #8085: a field whose value is a literal `key=` start and then double-quoted plain
+/// expansions, wherever in the word they stand, is one word that is no flag: nothing in double
+/// quotes is split or globbed.
+#[test]
+fn a_field_with_a_literal_key_and_a_quoted_expansion_inside_its_value_passes() {
+    purlis_core::unsteered!();
+    passes(&[
+        "gh api repos/o/r/issues -X POST -f title=\"t\" -F body=@\"$TMPDIR\"/kind.md -f 'labels[]=ci'",
+        "gh api repos/o/r/issues -X POST -F body=@\"$TMPDIR/kind.md\"",
+        "gh api repos/o/r/issues/5/comments -f body=@\"$(mktemp)\".md",
+        "gh api repos/o/r/issues -X POST -F \"body=@$TMPDIR/kind.md\"",
+    ]);
+}
+
+/// The counter-cases of #8085: an unquoted expansion inside a value is split at the shell's
+/// separators and globbed, so a later word it makes may be a flag (`-XPUT`) or the method, and
+/// the literal `key=` settles only the first word. Held, as a word that begins with an expansion
+/// or a `-`, or a span after a quote or an escape is.
+#[test]
+fn a_value_with_an_unquoted_expansion_or_no_plain_key_start_is_held() {
+    purlis_core::unsteered!();
+    held(&[
+        "gh api repos/o/r/pulls/5/merge -F body=@$TMPDIR/kind.md",
+        "gh api repos/o/r/pulls/5/merge -f title=$T",
+        "gh api repos/o/r/pulls/5/merge -f title=x\"$T\"$U",
+        "gh api repos/o/r/pulls/5/merge -f title=\"$T\"\"$U\"",
+        "gh api repos/o/r/pulls/5/merge -\"$M\"x",
+        "gh api repos/o/r/pulls/5/merge \"$M\"x",
+        "gh api repos/o/r/pulls/5/merge \\-X\"$M\"",
+        "gh api repos/o/r/pulls/5/merge ''-X\"$M\"",
+        "gh api repos/o/r/pulls/5/merge a\"$@\"b",
+        "gh api repos/o/r/pulls/5/merge a\"${=M}\"b",
+        "gh api repos/o/r/pulls/5/merge {-X,a}\"$M\"b",
+    ]);
+}
+
 #[test]
 fn plain_literal_reads_and_digit_bound_variables_pass() {
     purlis_core::unsteered!();
