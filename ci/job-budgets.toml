@@ -50,6 +50,10 @@ id = "rust-app"
 p50 = 9  # pools its two parts; an estimate, not yet measured
 
 [[job]]
+id = "rust-app-e2e"
+p50 = 40  # #7872: p50 of passed runs, rounded up; one so far, run 46259832008, 39.2 min with no cache (only main saves one): the probes 4.1, the app and CLI the tests start 9.7, the tests 23.5 (their e2e build and the whole lib suite); re-measure once main has saved a cache
+
+[[job]]
 id = "git-lfs"
 p50 = 8
 

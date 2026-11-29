@@ -12,11 +12,12 @@ yanked = "deny"
 # Anything charter depends on directly still fails the check.
 unmaintained = "workspace"
 ignore = [
-  # curve25519-dalek 4.1.3, which snow 0.10 (the host link's Noise) pulls in, has no fixed
-  # release. Its AVX-512 backend compiles only on a nightly rustc (cfg(nightly) in its build.rs),
-  # and purlis builds on the stable toolchain rust-toolchain.toml pins, everywhere. The 5.x copy
-  # purlis-core uses is on the fixed 5.1.0. Drop this when snow moves to curve25519-dalek 5.
-  { id = "RUSTSEC-2026-0620", reason = "4.1.3's AVX-512 backend is nightly-only; purlis builds on stable" },
+  # curve25519-dalek, AVX-512 backend only (published 2026-11-29; no fixed release yet). purlis is
+  # built with the pinned stable toolchain and sets no `curve25519_dalek_backend` cfg, no
+  # `-C target-cpu=native` and no avx512 target feature, so neither the 4.1.3 (nightly-only
+  # backend) nor the 5.0.0 (opt-in avx512 backend) it locks can select the affected backend.
+  # Drop this once a fixed release is in the lock.
+  { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend only; purlis builds on stable with no avx512 cfg or target feature" },
 ]
 
 [licenses]
