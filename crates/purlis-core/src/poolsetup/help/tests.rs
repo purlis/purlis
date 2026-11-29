@@ -22,7 +22,7 @@ fn stuck_on_check(holds: Vec<String>) -> Setup {
         elsewhere: None,
         connect: None,
         pool: None,
-        identity: Identity::None,
+        identity: Identity::signed_out_of_github(),
         repos: true,
         cluster: cluster::ClusterFacts {
             contexts: vec!["kind-team".into()],

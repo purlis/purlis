@@ -122,29 +122,29 @@ fn stand_of(stand: &core::Stand) -> IdentityStand {
     }
 }
 
-fn row_of(ctx: &Ctx, held: core::Held) -> IdentityRow {
-    let mut row = IdentityRow {
+/// **A row as Agent identity shows it since One login** (#8244): the line's App, who uses it and
+/// whether this flow wrote it, and nothing asked of GitHub. It takes no vault, so no App's key is
+/// read to make a token: what the App acts as and on how many repos is GitHub's to show.
+fn row_of(held: core::Held) -> IdentityRow {
+    IdentityRow {
         host: core::HOST.to_owned(),
         by_hand: !held.ours(),
-        personas: held.personas.clone(),
-        app: held.app.clone(),
+        personas: held.personas,
+        app: held.app,
         acts_as: None,
         repos: None,
         settings_page: None,
         trouble: None,
-    };
-    // A committed line this flow didn't write opens no vault on this machine.
-    if held.ours() {
-        match core::prove(ctx, &held.app) {
-            Ok(proof) => {
-                row.acts_as = Some(proof.stand.acts_as());
-                row.settings_page = Some(proof.stand.settings_page());
-                row.repos = Some(u32::try_from(proof.repos).unwrap_or(u32::MAX));
-            }
-            Err(why) => row.trouble = Some(why),
-        }
     }
-    row
+}
+
+/// An App made and never finished, by its client id alone: nothing is asked of GitHub (#8244).
+fn pending_of(app: String) -> IdentityPending {
+    IdentityPending {
+        app,
+        stand: None,
+        trouble: None,
+    }
 }
 
 /// The owners offered: those the project's clones are under, then the person's own account.
@@ -178,8 +178,9 @@ fn owners(root: &std::path::Path) -> Vec<IdentityOwner> {
     offered
 }
 
-/// **What the Agent identity tab draws**, read fresh. Each row proves itself against GitHub, so
-/// it shows what it acts as now.
+/// **What the Agent identity tab draws**, read fresh: the project file's lines and the names of the
+/// keys an unfinished App left. Since One login it only inspects and removes (#8244): no App's key
+/// is used to get a token, and GitHub is not asked.
 #[tauri::command]
 #[specta::specta]
 pub async fn agent_identities(
@@ -190,21 +191,10 @@ pub async fn agent_identities(
     let root = planes.held(&plane)?.root().to_path_buf();
     blocking(move || {
         let held = core::held(&root)?;
-        let rows = held.into_iter().map(|one| row_of(&ctx, one)).collect();
+        let rows = held.into_iter().map(row_of).collect();
         let pending = core::pending(&ctx, &root)?
             .into_iter()
-            .map(|app| match core::stand(&ctx, &app) {
-                Ok(stand) => IdentityPending {
-                    app,
-                    stand: Some(stand_of(&stand)),
-                    trouble: None,
-                },
-                Err(why) => IdentityPending {
-                    app,
-                    stand: None,
-                    trouble: Some(why),
-                },
-            })
+            .map(pending_of)
             .collect();
         Ok(IdentitiesShown {
             rows,
@@ -468,4 +458,30 @@ pub async fn agent_identity_remove(
         Ok(IdentityRemoved { settings_page })
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inspecting_shows_the_line_and_asks_github_nothing() {
+        let row = row_of(core::Held {
+            app: "Iv23li".into(),
+            vault: core::VAULT.into(),
+            key: core::key_of("Iv23li"),
+            personas: vec!["steward".into()],
+        });
+        assert_eq!(
+            (row.app.as_str(), row.personas, row.by_hand),
+            ("Iv23li", vec!["steward".to_owned()], false)
+        );
+        assert_eq!(
+            (row.acts_as, row.repos, row.trouble),
+            (None, None, None),
+            "nothing proved against GitHub"
+        );
+        let pending = pending_of("Iv23other".into());
+        assert!(pending.stand.is_none() && pending.trouble.is_none());
+    }
 }

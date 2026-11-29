@@ -55,13 +55,9 @@ export function TryStep({
   const [failed, setFailed] = useState<Failed>();
   /** Where Try it's chat started, this visit: where Open a chat opens. */
   const [triedIn, setTriedIn] = useState<string>();
-  /** What the try proved of the agent's identity, this visit, in the identity's line (#4490). */
-  const [proved, setProved] = useState<PoolSetupCheck>();
   /** The link's round trip, measured by this visit's try, on a pool on another machine (#6272). */
   const [link, setLink] = useState<PoolSetupCheck>();
-  const stepChecks = step.checks.map((check) =>
-    proved && check.about === "identity" && check.verdict === "ok" ? proved : check,
-  );
+  const stepChecks = step.checks;
   const passed = step.state === "done";
   // Anything that didn't pass, skipped or not done, keeps the end from reading as done. The
   // link's round trip is a measure, said beside them: a chat started over it.
@@ -80,7 +76,6 @@ export function TryStep({
     setTrying(true);
     under.current = true;
     setFailed(undefined);
-    setProved(undefined);
     setLink(undefined);
     const tried = await commands.poolSetupTry(plane, pool, workspace ?? null);
     under.current = false;
@@ -90,7 +85,6 @@ export function TryStep({
     // Cancelled: back to the start, with nothing kept and nothing to say.
     if (tried.data.cancelled) return;
     setTriedIn(tried.data.workspace ?? undefined);
-    setProved(tried.data.identity ?? undefined);
     setLink(tried.data.link ?? undefined);
     changed();
   };

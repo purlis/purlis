@@ -7426,7 +7426,7 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   `session_record` (its own: the newest it wrote, #1513); `task` — the task's name, absent where the
   dispatch gave none; `place` — where it worked: `workspace` (absent for the project's root),
   `folder` (relative to the project, `.` for its root, or absolute for one outside it),
-  `worktree` (`{"repo", "piece", "branch"?, "removed"?}`, absent unless the dispatch gave it
+  `worktree` (`{"repo", "piece", "branch"?, "removed"?, "kept"?}`, absent unless the dispatch gave it
   its own; see *Its own worktree* below);
   `brief` — the message the persona chat started on, without its stamp; `report_owed`
   (a running record with `mode` `"handoff"` and `report_owed` `true` is an older purlis's
@@ -7763,6 +7763,16 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
     merged, so a branch that holds a commit found nowhere else is still in the repo. Absent
     while the worktree is kept, and for one removed by other means, which the folder's absence
     says. Written once, and never for a dispatch still running.
+  - `kept` — why purlis's last look kept the worktree (#8021, D26.7), each reason once:
+    `"chat_open"` (a chat stands in its folder or holds it), `"uncommitted"`, `"ahead"` (its
+    branch holds commits its base does not have), `"unasked"` (and whether a merged pull
+    request holds them could not be told), `"closed_not_on_origin"`, `"ignored"` (files git
+    ignores that are not a build's), `"linked_into"` (another folder links into it),
+    `"own_git_state"` (git state of the folder's own), `"other_branch"` (its folder is on a
+    branch purlis did not cut) or `"unread"` (what would say could not be read). Kinds only:
+    no path, name or text of the folder's is kept, so nothing a chat chose reaches the record.
+    A word this build does not know reads as `"unknown"`. Each look writes it afresh, and a look
+    that takes the worktree away clears it. Absent where no look has kept it.
 
   **purlis merges nothing for a dispatch by itself, and no chat can have purlis merge it.** The
   person may, from the task's Changes tab in the window (#1511): a fast-forward of `branch`

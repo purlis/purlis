@@ -45,6 +45,7 @@ const install = (parts: PoolSetupPart[], undo = true): PoolSetupStep => ({
   cause: null,
   also: null,
   prefill: null,
+  forge: null,
   parts,
   admin: null,
   undo: undo
@@ -136,6 +137,7 @@ const poolStep = (next: string): PoolSetupStep => ({
   name: "Pool",
   undo: null,
   prefill: null,
+  forge: null,
   see: null,
   next: {
     id: next,

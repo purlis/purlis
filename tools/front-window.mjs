@@ -22,17 +22,39 @@ export function pidOf(text) {
   return found ? Number(found[1]) : undefined;
 }
 
+/** The name in `lsappinfo info -only name <asn>`'s answer, `"LSDisplayName"="Finder"`, or undefined. */
+export function nameOf(text) {
+  const found = /"LSDisplayName"\s*=\s*"([^"]*)"/.exec(String(text));
+  return found ? found[1] : undefined;
+}
+
+/** LaunchServices' name for the app in front (its ASN), or undefined. */
+function frontAsn(run) {
+  if (process.platform !== "darwin" && run === spawnSync) return undefined;
+  const asn = run("lsappinfo", ["front"], { encoding: "utf8" });
+  const front = String(asn.stdout ?? "").trim();
+  return asn.status === 0 && front ? front : undefined;
+}
+
 /**
  * The pid of the app LaunchServices has in front, or undefined when it cannot say (not macOS, no
  * GUI session, no front app). `run` is `spawnSync`'s shape, for a test.
  */
 export function frontPid(run = spawnSync) {
-  if (process.platform !== "darwin" && run === spawnSync) return undefined;
-  const asn = run("lsappinfo", ["front"], { encoding: "utf8" });
-  const front = String(asn.stdout ?? "").trim();
-  if (asn.status !== 0 || !front) return undefined;
+  const front = frontAsn(run);
+  if (!front) return undefined;
   const info = run("lsappinfo", ["info", "-only", "pid", front], { encoding: "utf8" });
   return info.status === 0 ? pidOf(info.stdout) : undefined;
+}
+
+/** The app in front, as a log line says it: `pid 845 (Finder)`, or `no app`. */
+export function frontApp(run = spawnSync) {
+  const pid = frontPid(run);
+  if (pid === undefined) return "no app";
+  const front = frontAsn(run);
+  const info = front ? run("lsappinfo", ["info", "-only", "name", front], { encoding: "utf8" }) : undefined;
+  const name = info?.status === 0 ? nameOf(info.stdout) : undefined;
+  return name ? `pid ${pid} (${name})` : `pid ${pid}`;
 }
 
 /**
@@ -49,6 +71,10 @@ export function frontPid(run = spawnSync) {
  */
 export async function bringToFront(pid, { focusItself, run = spawnSync, settle = wait } = {}) {
   if (frontPid(run) === pid) return "already in front";
+  // What covered the window, said before anything is tried: a fresh launch from the runner is
+  // not activated (macOS's cooperative activation, #7737), and which app kept the front is the
+  // first thing a failed run's log has to say.
+  const before = frontApp(run);
   const tried = [];
   if (focusItself) {
     try {
@@ -70,7 +96,9 @@ export async function bringToFront(pid, { focusItself, run = spawnSync, settle =
       ? `System Events was told, and ${who(run)} stayed in front`
       : `System Events refused (${firstLine(told.stderr || told.error)}), which needs this user's Automation grant`,
   );
-  throw new Error(`the app (pid ${pid}) is not in front, so its window draws nothing: ${tried.join("; ")}`);
+  throw new Error(
+    `the app (pid ${pid}) is not in front, so its window draws nothing (${before} was in front): ${tried.join("; ")}`,
+  );
 }
 
 async function cameForward(pid, run, settle) {
@@ -81,10 +109,7 @@ async function cameForward(pid, run, settle) {
   return false;
 }
 
-const who = (run) => {
-  const front = frontPid(run);
-  return front === undefined ? "no app" : `pid ${front}`;
-};
+const who = frontApp;
 
 const firstLine = (what) => String(what?.message ?? what ?? "").trim().split("\n")[0] || "no reason given";
 
