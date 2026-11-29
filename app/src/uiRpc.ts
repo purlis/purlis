@@ -17178,7 +17178,8 @@ export type SlowMoment =
  *  while `hot` chats were working, with the tab in front (`front`) and whether a view of a
  *  chat was opening, and what the window's thread did in that frame (felt speed round 4,
  *  H9; #7891): `render_ms`, what React's renders of the measured regions took of the gap,
- *  and the top five of each, the regions whose renders took longest by their own time
+ *  `terminal_ms`, what the terminals took to parse what they were written (#7899), and the
+ *  top five of each, the regions whose renders took longest by their own time
  *  (`react`), the core's events handled, each once (`events`), the calls of their listeners
  *  (`listeners`), the answers handled (`answers`) and what happened that costs a frame
  *  (`marks`), by name and count.
@@ -17186,7 +17187,7 @@ export type SlowMoment =
  *  locked screen, a display asleep, or a window covered whole that WebKit did not report as
  *  hidden).
  */
-{ kind: "stall"; ms: number; at: number | null; window: string; hot: number; front: string | null; opening: boolean; dark: boolean; render_ms: number; react: StallRendered[]; events: StallCounted[]; listeners: StallCounted[]; answers: StallCounted[]; marks: StallCounted[] } | 
+{ kind: "stall"; ms: number; at: number | null; window: string; hot: number; front: string | null; opening: boolean; dark: boolean; render_ms: number; terminal_ms: number; react: StallRendered[]; events: StallCounted[]; listeners: StallCounted[]; answers: StallCounted[]; marks: StallCounted[] } | 
 /**
  *  The core's main thread ran a ping `ms` after it was asked to at `at`, busy with the
  *  command `running` when the wait was noticed (`crate::mainwatch`). The core writes it; the

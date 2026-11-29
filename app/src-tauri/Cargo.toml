@@ -177,6 +177,12 @@ e2e = [
     "objc2-app-kit/NSWindow",
 ]
 
+# **Web Inspector on a release build** (FS-W9, #7899): Safari's Develop menu can then record a
+# timeline of the window, the only place layout and the collector are named, so a stall the slow
+# log cannot name can be read beside it (`tools/stall-causes.mjs`). Only for a build measured on
+# the operator's machine, never in a build anyone is given: on macOS it uses a private API.
+inspect = ["tauri/devtools"]
+
 [dev-dependencies]
 # Tauri's mock runtime, to invoke commands through the app's real ACL (`ipc.rs`, ADR 0052).
 tauri = { version = "2", features = ["test", "tray-icon", "unstable"] }
