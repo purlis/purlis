@@ -50,6 +50,7 @@ import { Button, ButtonRow } from "./ui/button/Button";
 import { List, ListRow } from "./ui/list/List";
 import { RowBelow, RowLabel, RowTrail } from "./ui/list/Row";
 import { PanelSectionTitle } from "./ui/panel/Panel";
+import { clockNow } from "./rowClock";
 
 /** One open chat the studio started, with what it was started for. */
 export type StudioChat = {
@@ -413,7 +414,7 @@ function StartedRow({
   onReview: (draft: SkillDraft) => void;
 }) {
   const said = jobLine(link.job, done);
-  const finished = done ? finishedSaid(link.finished, new Date()) : undefined;
+  const finished = done ? finishedSaid(link.finished, new Date(clockNow())) : undefined;
   const below = [
     `${name}, ${chatPlace(link.level, plane)}`,
     ...(finished === undefined ? [] : [finished]),

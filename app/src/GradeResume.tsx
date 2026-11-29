@@ -18,6 +18,7 @@ import { counted } from "./dispatches";
 import { Notice, type NoticeAction } from "./Notice";
 import { dollarsSaid, tokensSaid } from "./SkillGrade";
 import { AlertDialog } from "./ui/dialog/Dialog";
+import { clockNow } from "./rowClock";
 
 /** A number as the window writes it in a line: `40,000`. */
 function number(value: number): string {
@@ -26,7 +27,7 @@ function number(value: number): string {
 
 /** **The time a usage limit resets, on this machine's clock**: `14:00`, or with its day where it
  *  is not today. */
-export function resetSaid(at: string, now: Date = new Date()): string {
+export function resetSaid(at: string, now: Date = new Date(clockNow())): string {
   const when = new Date(at);
   const time = when.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   if (when.toDateString() === now.toDateString()) return time;
@@ -34,7 +35,7 @@ export function resetSaid(at: string, now: Date = new Date()): string {
 }
 
 /** **The Resume button's words**: when it can run, where the program said (ruling 4). */
-export function resumeLabel(plan: SkillGradeResumePlan, now: Date = new Date()): string {
+export function resumeLabel(plan: SkillGradeResumePlan, now: Date = new Date(clockNow())): string {
   return plan.waits_until === null
     ? "Resume…"
     : `Resume after your limit resets at ${resetSaid(plan.waits_until, now)}…`;
@@ -66,7 +67,7 @@ export function earlierSaid(plan: SkillGradeResumePlan): string {
 export function resumeFix(
   plan: SkillGradeResumePlan | undefined,
   onAsk: () => void,
-  now: Date = new Date(),
+  now: Date = new Date(clockNow()),
 ): NoticeAction | undefined {
   if (plan === undefined || plan.refused !== null) return undefined;
   return {

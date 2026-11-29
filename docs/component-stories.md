@@ -86,6 +86,13 @@ Story Format 3. `app/src/settings/Choice.stories.tsx` is the first, and the one 
 
 - Draw the component with the props a real call site hands it. A controlled component gets a
   small wrapper that holds its value, so the keyboard can change it.
+- A story that draws an age or a day pins its now with the testkit's `pinnedNow(iso)` decorator
+  (#8114): the window's clock (`rowClock.ts`'s `clockNow`, behind `useNow` and every drawn age)
+  reads that time for the story, and the pin is cleared when the story goes, so its picture says
+  the same on any day. A play moves the time on with `advance(ms)`. A story with no pin reads the
+  real clock and takes no picture (`screenshot: false`). A story of text at 200% uses the
+  `atTwiceTheText` decorator (the root at 28 px, put back after) and checks it with
+  `expectReadableAtTwiceTheText(rows)`. `app/src/storyKit.stories.tsx` shows all three.
 - Every interactive story has a `play` function for its keyboard path: Tab to it, every key it
   answers to, Esc where it dismisses something, and Tab or Shift+Tab out again. Wait for what a
   key causes with `waitFor` rather than assuming it is synchronous. Wait for the keyboard to land

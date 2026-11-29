@@ -111,6 +111,7 @@ import { RowBelow, RowLabel, RowLead, RowTrail } from "./ui/list/Row";
 import { useWindowLeft } from "./ui/windowLeft";
 import { useHeldStill } from "./heldStill";
 import { property } from "./theme/theme";
+import { clockNow } from "./rowClock";
 
 /** What a chat's state is drawn from (`ChatShownState`): its row's and its card's alike. */
 type ShownFacts = {
@@ -2208,7 +2209,7 @@ const RowTime = memo(function RowTime({ clock, session }: { clock: StateClock; s
   if (seconds === null) return null;
   return (
     <span className="chat-time ui-text-meta" aria-hidden="true">
-      {rowTimeSaid(seconds, new Date())}
+      {rowTimeSaid(seconds, new Date(clockNow()))}
     </span>
   );
 });

@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { everyWhileShown } from "./whileShown";
 
 /**
@@ -22,15 +22,37 @@ let nowRead = false;
 let stopTicking: (() => void) | undefined;
 const tickers = new Set<() => void>();
 
+/** The time a story has pinned (`stories.testkit.ts`'s `pinnedNow`), or nothing: the window's. */
+let pinnedMs: number | undefined;
+
+/**
+ * **The window's now** (#8114, R-607): `Date.now()`, unless a story has pinned it. Every read of
+ * the time behind an age the window draws goes through it (`useNow`, Your hosts, a skill
+ * source's last check), so a story's picture says the same age on any day.
+ */
+export function clockNow(): number {
+  return pinnedMs ?? Date.now();
+}
+
+/**
+ * **Pins the window's now at `ms`, or clears the pin** with `undefined`, and redraws every row
+ * that reads it. For the story kit alone (`pinnedNow`, `advance`): the window never pins it.
+ */
+export function pinClock(ms: number | undefined): void {
+  pinnedMs = ms;
+  if (tickers.size > 0) tick();
+  else nowRead = false;
+}
+
 function tick(): void {
-  nowMs = Date.now();
+  nowMs = clockNow();
   for (const one of [...tickers]) one();
 }
 
 /** The clock's time, read once when it is first asked for after the clock stopped. */
 function nowAsRead(): number {
   if (!nowRead) {
-    nowMs = Date.now();
+    nowMs = clockNow();
     nowRead = true;
   }
   return nowMs;
@@ -58,4 +80,10 @@ function everyTick(listener: () => void): () => void {
  */
 export function useNow(): number {
   return useSyncExternalStore(everyTick, nowAsRead, nowAsRead);
+}
+
+/** **The row's clock, now, as a `Date`**: `useNow`'s, the same object until the clock moves. */
+export function useNowDate(): Date {
+  const now = useNow();
+  return useMemo(() => new Date(now), [now]);
 }

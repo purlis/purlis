@@ -16,6 +16,7 @@ import {
 } from "../ui/table/Table";
 import { TableBar } from "../ui/table/TableBar";
 import { agoSaid } from "../ages";
+import { clockNow } from "../rowClock";
 import type { CollectionEntry, HostAdded } from "./groups";
 
 const HOST = { one: "host", many: "hosts" };
@@ -69,7 +70,7 @@ export function HostsTable({
   onRemoveAll,
   onAdd,
   addRef,
-  now = new Date(),
+  now = new Date(clockNow()),
 }: {
   /** What the table and its bar are called: the page's name. */
   label: string;
@@ -86,7 +87,8 @@ export function HostsTable({
   onAdd: () => void;
   /** Add host, where the keyboard comes back to from the form it opens. */
   addRef: Ref<HTMLButtonElement>;
-  /** The moment each Added age is told from: now, unless a story holds it still. */
+  /** The moment each Added age is told from: the window's now (`clockNow`), unless a story
+   *  holds it still. */
   now?: Date;
 }) {
   const { query, setQuery, shown, filtered } = useListFilter(entries, hostOf);

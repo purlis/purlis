@@ -6,8 +6,12 @@
  * Each asserts what a person sees, from the page, never a component's internals.
  */
 
+import type { Decorator } from "@storybook/react-vite";
+import { createElement, useEffect, useRef, type ReactNode } from "react";
 import { expect, userEvent, waitFor } from "storybook/test";
 import { cellInTest } from "../.storybook/matrix";
+import { clockNow, pinClock } from "./rowClock";
+import { DEFAULT_TEXT, drawWindowText } from "./textDefaults";
 
 /** The global the screenshot gate puts its picture-taker on (`.storybook/screenshots.setup.ts`),
  *  only where pictures are taken. */
@@ -489,4 +493,105 @@ export async function tabInto(target: () => Element | null, steps = 60): Promise
     await userEvent.tab();
   }
   await untilFocusWithin(target, "the keyboard reaches it by Tab");
+}
+
+/**
+ * **Holds a story's pin, or its root's size, for as long as the story is drawn**: `hold` runs
+ * before the story's first render, and the function it gives back when the story is torn down,
+ * so nothing it set leaks into the next story on the page. A strict mount's second effect holds
+ * it again.
+ */
+function ForItsStory({ hold, children }: { hold: () => () => void; children: ReactNode }) {
+  const release = useRef<(() => void) | undefined>(undefined);
+  release.current ??= hold();
+  useEffect(() => {
+    release.current ??= hold();
+    return () => {
+      release.current?.();
+      release.current = undefined;
+    };
+    // Held once for the story's life: a redraw of the decorator makes a new `hold`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return children;
+}
+
+/**
+ * **The story reads `iso` as now** (#8114, R-607): a decorator that pins the time the window's
+ * clock reads (`rowClock.ts`'s `clockNow`, behind `useNow` and every age the window draws), so the
+ * story says the same age, and its picture is the same, on any day the run happens. The pin is
+ * cleared when the story is torn down. Every story that draws an age pins a now with it.
+ */
+export function pinnedNow(iso: string): Decorator {
+  const at = Date.parse(iso);
+  if (Number.isNaN(at)) throw new Error(`pinnedNow: ${iso} is not a time`);
+  return (Story) =>
+    createElement(ForItsStory, {
+      hold: () => {
+        pinClock(at);
+        return () => pinClock(undefined);
+      },
+      children: createElement(Story),
+    });
+}
+
+/** **Moves the pinned now on by `ms`** and redraws what reads it: a play's way to see an age
+ *  grow. Only inside a story `pinnedNow` holds. */
+export function advance(ms: number): void {
+  const at = clockNow();
+  pinClock(at + ms);
+}
+
+/**
+ * **The story at 200% text** (R-464's stand-in, G-6): a decorator that draws the root's text at
+ * 28 px, twice the window's 14 px (`textDefaults.ts`), for its story, and puts back what it was
+ * after. The window's sizes are rem on that root (`theme/geometry.css`), so text and controls
+ * double together. Check it with `expectReadableAtTwiceTheText`.
+ */
+export const atTwiceTheText: Decorator = (Story) =>
+  createElement(ForItsStory, {
+    hold: () => {
+      const root = document.documentElement;
+      const was = parseFloat(root.style.fontSize);
+      drawWindowText(DEFAULT_TEXT.window * 2, root);
+      return () => {
+        if (Number.isNaN(was)) root.style.removeProperty("font-size");
+        else drawWindowText(was, root);
+      };
+    },
+    children: createElement(Story),
+  });
+
+const scrollsSideways = (element: Element): boolean => {
+  const { overflowX } = getComputedStyle(element);
+  return (
+    (overflowX === "auto" || overflowX === "scroll") && element.scrollWidth > element.clientWidth
+  );
+};
+
+/**
+ * **At twice the text, nothing scrolls sideways and no row lies over another** (R-464's
+ * stand-in): neither the page nor anything in it that scrolls has more width than it shows, and
+ * no two of `rows`' boxes intersect. Throws naming each fault.
+ */
+export function expectReadableAtTwiceTheText(rows: readonly Element[]): void {
+  const faults: string[] = [];
+  const page = document.scrollingElement ?? document.documentElement;
+  if (page.scrollWidth > page.clientWidth)
+    faults.push(`the page scrolls sideways (${page.scrollWidth} px in ${page.clientWidth} px)`);
+  for (const element of document.body.querySelectorAll("*")) {
+    if (scrollsSideways(element)) faults.push(`${element.tagName.toLowerCase()} scrolls sideways`);
+  }
+  const boxes = rows.map((row) => row.getBoundingClientRect());
+  boxes.forEach((one, i) => {
+    boxes.slice(i + 1).forEach((other, j) => {
+      const apart =
+        one.right <= other.left ||
+        other.right <= one.left ||
+        one.bottom <= other.top ||
+        other.bottom <= one.top;
+      if (!apart) faults.push(`row ${i + 1} lies over row ${i + j + 2}`);
+    });
+  });
+  if (faults.length > 0) throw new Error(`at twice the text: ${faults.join("; ")}`);
 }
