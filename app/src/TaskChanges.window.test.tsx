@@ -336,6 +336,25 @@ describe("what a task changed", () => {
     expect(within(strip).getByText("Changes · fix the queue")).toBeInTheDocument();
   });
 
+  it("reads the task's changes again when the core says its row changed", async () => {
+    const said = core();
+    render(<App />);
+    await openChangesOf("Review changes of fix the queue");
+    await waitFor(() => expect(said.asked("task_changes").length).toBeGreaterThan(0));
+    const before = said.asked("task_changes").length;
+
+    // A merge's tidy has ended, after the merge answered (#8021).
+    await act(() =>
+      emit("plane-changed", {
+        plane: PLANE,
+        changes: [{ kind: "chats", workspace: null, persona: null, path: "" }],
+        answers: [{ answer: "sidebar" }],
+      }),
+    );
+
+    await waitFor(() => expect(said.asked("task_changes").length).toBe(before + 1));
+  });
+
   it("lists a shared-folder task's files and marks one a sibling named too", async () => {
     core();
     render(<App />);

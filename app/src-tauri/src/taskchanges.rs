@@ -555,9 +555,8 @@ pub(crate) fn merge(held: &Arc<Held>, id: &str, seen: &BranchMerge) -> Result<Ta
         tree.repo
     );
     // Off the person's press (#8021): the tidy runs git, and may ask the forge.
-    // DELIBERATE MUTATION, reverted by the next commit: the tidy back on the press, so CI shows
-    // `merge_tidies_after` red (this chat's sandbox cannot start those tests' chats).
-    tidy_merged(held, &record, &isolation);
+    let held = Arc::clone(held);
+    std::thread::spawn(move || tidy_merged(&held, &record, &isolation));
     Ok(TaskMerged {
         branch: merged.branch,
     })
@@ -568,8 +567,9 @@ pub(crate) fn merge(held: &Arc<Held>, id: &str, seen: &BranchMerge) -> Result<Ta
 /// read now, as it runs, so a chat that came to stand in the folder or hold it after the press
 /// keeps it (decision #7992). Its end tells the window the task's row changed.
 fn tidy_merged(held: &Held, record: &Record, isolation: &purlis_core::worktree::git::Isolated) {
-    let open = crate::dispatches::tidy_open_chats(held);
     let ask = held.forges();
+    // Read after the forges are set up, last before the folder is judged.
+    let open = crate::dispatches::tidy_open_chats(held);
     dispatchplace::tidy_recorded(
         held.root(),
         record,
