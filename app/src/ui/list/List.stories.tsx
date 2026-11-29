@@ -1410,7 +1410,8 @@ const SLUGS = [
 const FOLDERS: readonly FolderRow[] = Array.from({ length: 168 }, (_, at) => {
   const repo = at < 84 ? "purlis" : "purlis-site";
   const n = (at % 84) + 1;
-  const name = `m${70 + (n % 9)}-${SLUGS[at % SLUGS.length]}-${n}`;
+  // Numbered across both repos, so no two folders share a name.
+  const name = `m${70 + (n % 9)}-${SLUGS[at % SLUGS.length]}-${at + 1}`;
   return {
     id: `${repo}/${name}`,
     repo,
