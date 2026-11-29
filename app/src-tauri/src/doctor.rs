@@ -1347,7 +1347,12 @@ mod tests {
             host: "gitlab.com".into(),
             login: "octocat".into(),
         };
-        Meter::kept_in(config.path(), &account, std::sync::Arc::new(SystemClock)).record(None);
+        Meter::kept_in(
+            config.path(),
+            &account,
+            std::sync::Arc::new(SystemClock::new()),
+        )
+        .record(None);
         assert_eq!(
             budget_rows(&report_in(&root, false, Some(config.path()), None)),
             [

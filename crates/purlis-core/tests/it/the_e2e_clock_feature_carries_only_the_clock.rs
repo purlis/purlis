@@ -25,7 +25,14 @@ fn repo() -> PathBuf {
 fn core_features(features: &str) -> BTreeSet<String> {
     let out = Command::new(env!("CARGO"))
         .args(["tree", "-p", "purlis-core", "-e", "normal,build,features"])
-        .args(["-i", "purlis-core", "--offline", "--locked", "--prefix", "none"])
+        .args([
+            "-i",
+            "purlis-core",
+            "--offline",
+            "--locked",
+            "--prefix",
+            "none",
+        ])
         .args(["--features", features])
         .current_dir(repo())
         .output()

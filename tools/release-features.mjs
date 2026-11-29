@@ -5,7 +5,7 @@
 //
 // `TEST_ONLY` lists them: `purlis-session-protocol`'s `any-stream` (its test-only stand-ins: a
 // link served over any stream, a device taken as proved, the link's stand-in handshake),
-// `purlis-core`'s `fenced` (the plane fence), and every crate's `test-support` (what a test of
+// `purlis-core`'s `fenced` (the plane fence) and `e2e-clock` (the test clock), and every crate's `test-support` (what a test of
 // another crate reaches in, such as `purlis-skills`' mover hook). Their tests ask for them from
 // `[dev-dependencies]`, which Cargo leaves out of a build that is not a test. This reads every
 // build the shipping workflows make, asks Cargo which features that build resolves for each
@@ -65,6 +65,7 @@ export const TEST_ONLY = [
   { crate: "purlis-session-protocol", feature: "any-stream" },
   { crate: "purlis-core", feature: "fenced" },
   { crate: "purlis-core", feature: TEST_SUPPORT },
+  { crate: "purlis-core", feature: "e2e-clock" },
   { crate: "purlis-host", feature: TEST_SUPPORT },
   { crate: "purlis-skills", feature: TEST_SUPPORT },
   { crate: "purlis-terminal", feature: TEST_SUPPORT },
@@ -78,6 +79,7 @@ export const CANARY = {
   "purlis-session-protocol/any-stream": "purlis-host",
   "purlis-core/fenced": "purlis-cli",
   "purlis-core/test-support": "purlis-cli",
+  "purlis-core/e2e-clock": "purlis-cli",
   "purlis-host/test-support": "purlis-app",
   "purlis-skills/test-support": "purlis-core",
   "purlis-terminal/test-support": "purlis-core",
@@ -179,6 +181,14 @@ export function enablers(tree, { crate, feature }) {
     found.push({ name, via, askedBy });
   }
   return found;
+}
+
+/**
+ * Whether `canary` turns the feature on in `seen` (`enablers`' answer for the canary's build):
+ * directly, or through a feature of the feature's own crate that `canary` asks for.
+ */
+export function canarySees(seen, canary) {
+  return seen.some((f) => f.name === canary || (f.via !== null && f.askedBy.some((a) => a.split(" ")[0] === canary)));
 }
 
 /** An `::error` line on each enabling crate's manifest. */
@@ -560,7 +570,9 @@ function main() {
     const canary = CANARY[`${test.crate}/${test.feature}`];
     if (!canary) continue;
     const seen = enablers(tree({ manifest: "Cargo.toml", packages: [canary], crate: test.crate, edges: "normal,build,dev,features" }), test);
-    if (!seen.some((f) => f.name === canary)) {
+    // Turned on by the canary, or by a feature of the crate's own that the canary turns on
+    // (`e2e-clock` through `test-support`).
+    if (!canarySees(seen, canary)) {
       errors.push(`::error file=tools/release-features.mjs,title=canary::${canary}'s dev-dependency turns on ${test.crate}'s \`${test.feature}\`, and this check no longer sees it there`);
     } else console.log(`canary: ${canary}'s tests turn on ${test.crate}/${test.feature}, as seen`);
   }
