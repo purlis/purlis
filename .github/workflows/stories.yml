@@ -35,14 +35,13 @@ name: stories
 # off for a draft, and marking it ready (`ready_for_review`) starts them without another push. A
 # ready pull request runs WebKit's shards alone, and the merge queue's run (`merge_group`) runs
 # both browsers, so what a pull request runs is a subset of what the queue runs
-# (`tools/ci-stages.test.mjs`). The queue draws no pictures, so a pull request runs Chromium's
-# shards too when it changes a story or a picture (a `*.stories.tsx` file, or a path under
-# `__screenshots__/`; ADR 0127, amended 2026-11-29), or when it asks for baselines with the
-# `update-baselines` label (`tools/ci-scope.mjs`, `stories-browsers`); `labeled` starts that run
-# when the label is put on after the last push, and `stories-baselines.yml` takes the newest run
-# of the head, which is it. Otherwise it draws and holds only WebKit's pictures, and a picture
-# that differs in Chromium alone (a stylesheet or a token) first fails in the queue: put the label
-# on, or run this workflow by hand (both browsers), to draw it first.
+# (`tools/ci-stages.test.mjs`). A pull request therefore draws and holds only WebKit's pictures,
+# **unless it asks for baselines**: the queue draws none, so a picture that differs in Chromium
+# alone could never be taken from it. The `update-baselines` label runs Chromium's shards too
+# (`tools/ci-scope.mjs`, `stories-browsers`), and `labeled` starts that run when the label is put
+# on after the last push; `stories-baselines.yml` takes the newest run of the head, which is it.
+# Without the label a pull request's picture that differs in Chromium alone first fails in the
+# queue: put the label on, or run this workflow by hand (both browsers), to draw it first.
 
 on:
   pull_request:
