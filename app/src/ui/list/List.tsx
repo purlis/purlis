@@ -581,7 +581,7 @@ export function List<T extends object>({
     const state = held.current;
     if (state === null) return;
     const manager = state.selectionManager;
-    if (manager.selectionBehavior !== "toggle" || manager.selectionMode === "none") return;
+    if (manager.selectionBehavior !== "toggle" || manager.selectionMode !== "multiple") return;
     if (!manager.isEmpty) return;
     const on = rowAndKey(event.target, event.currentTarget, state);
     if (on === null || !manager.canSelectItem(on.key)) return;
@@ -589,8 +589,7 @@ export function List<T extends object>({
     event.stopPropagation();
     manager.setFocused(true);
     manager.setFocusedKey(on.key);
-    if (manager.selectionMode === "single") manager.replaceSelection(on.key);
-    else if (event.shiftKey) manager.extendSelection(on.key);
+    if (event.shiftKey) manager.extendSelection(on.key);
     else manager.toggleSelection(on.key);
   };
   const onKeyDownCapture = (event: ReactKeyboardEvent<HTMLElement>) => {
@@ -880,6 +879,8 @@ function rowElement({
   heard?: string;
 } = {}) {
   return (element: JSX.IntrinsicElements["div"], { id, state }: GridListItemRenderProps) => {
+    // Written as the row is drawn, the one moment React Aria hands it over: every row of a list
+    // is handed the same state, so a drawing React throws away leaves what the next one writes.
     if (held) held.current = state;
     return (
       <div

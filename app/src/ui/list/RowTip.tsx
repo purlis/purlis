@@ -67,6 +67,9 @@ export function useRowTip(
    *  each goes, for a row whose tip is known only then (`useListRowTip`): the row listens for
    *  both whether or not it has a tip yet. */
   attend?: Attend,
+  /** It stands under its row by the pointer (over it at the window's foot), never on the row:
+   *  a list's row's tip to the pointer (`tipToPointer` on `ListRow`, R-339). */
+  under = false,
 ): RowTipped {
   // Where the pointer rested as the delay ran out (its x in the window), while it is shown.
   const [pointed, setPointed] = useState<number | null>(null);
@@ -153,7 +156,7 @@ export function useRowTip(
           {has && (pointed !== null || byKeyboard) && !dismissed && (
             <Shown
               openedAt={pointed}
-              under={pointerOnly}
+              under={under}
               stay={stay}
               leaving={leaving}
               onEscape={dismiss}
@@ -273,7 +276,13 @@ export function useListRowTip(
       watching.current = null;
     };
   }, [attended, watch]);
-  const tipped = useRowTip(own ? tip : cut, own && pointerOnly, own || !lined ? undefined : attend);
+  const toPointer = own && pointerOnly;
+  const tipped = useRowTip(
+    own ? tip : cut,
+    toPointer,
+    own || !lined ? undefined : attend,
+    toPointer,
+  );
   return {
     tipped,
     hold: (content) => <RowCutWords.Provider value={told}>{content}</RowCutWords.Provider>,
