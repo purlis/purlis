@@ -364,7 +364,14 @@ export function expectDrawnWhole(
   // A rounded corner's point is taken inside its curve: a corner of radius r leaves r(1 - 1/√2)
   // of its square outside the shape, and a point there is the page behind it.
   const drawn = getComputedStyle(surface);
-  const inset = (radius: string) => Math.ceil((parseFloat(radius) || 0) * 0.3) + 2;
+  // A corner is read as the length it is drawn at; one a stylesheet writes as an expression the
+  // browser does not resolve here (`min(8px, 50%)`, the Purlis themes' `--radius-lg`) is taken
+  // at the most it can be, half the box's shorter side.
+  const most = Math.min(box.width, box.height) / 2;
+  const inset = (radius: string) => {
+    const px = /^\d+(\.\d+)?px$/.test(radius.trim()) ? parseFloat(radius) : most;
+    return Math.ceil(Math.min(px, most) * 0.3) + 2;
+  };
   const [tl, tr, bl, br] = [
     drawn.borderTopLeftRadius,
     drawn.borderTopRightRadius,

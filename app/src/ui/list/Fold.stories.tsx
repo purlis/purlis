@@ -981,7 +981,14 @@ const BAR_SIZE = "calc(var(--size-control) + var(--space-4))";
  * list and the bar, which hands the list the block's and the bar's heights. The bar holds the
  * act that opens a dialog over all of it.
  */
-function FoldersUnderAPinnedBlock({ count }: { count: number }) {
+function FoldersUnderAPinnedBlock({
+  count,
+  inlineSize = "22rem",
+}: {
+  count: number;
+  /** How wide the scroller is: a side view's, or the window's, for a dialog to stand over it. */
+  inlineSize?: string;
+}) {
   const [asking, setAsking] = useState(false);
   return (
     <Panel variant="side">
@@ -990,7 +997,7 @@ function FoldersUnderAPinnedBlock({ count }: { count: number }) {
         data-testid="scroller"
         style={
           {
-            inlineSize: "22rem",
+            inlineSize,
             blockSize: "24rem",
             "--list-pinned-size": PINNED_SIZE,
             "--list-bar-size": BAR_SIZE,
@@ -1315,7 +1322,8 @@ export const the_focused_row_is_never_under_the_sticky_line_or_the_bar_up_to_the
  */
 export const no_dialog_is_covered: Story = {
   parameters: { screenshot: "page" },
-  render: () => <FoldersUnderAPinnedBlock count={168} />,
+  // As wide as the window, so the dialog, at the window's middle, stands over the stuck line.
+  render: () => <FoldersUnderAPinnedBlock count={168} inlineSize="calc(100vw - 4rem)" />,
   play: async ({ canvas, userEvent }) => {
     const scroller = canvas.getByTestId("scroller");
     const list = canvas.getByRole("grid", { name: "Folders" });
@@ -1328,6 +1336,11 @@ export const no_dialog_is_covered: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "Remove 3…" }));
     const dialog = await within(document.body).findByRole("dialog", { name: "Remove 3 folders?" });
     await waitFor(() => expect(dialog).toBeVisible());
+    // The stuck line crosses the dialog, or the play would ask nothing of it.
+    await expect(
+      intersect(boxOf(working), boxOf(dialog)),
+      "the stuck line stands under part of the dialog",
+    ).toBe(true);
     expectDrawnWhole(dialog, "The dialog over the list", [
       canvas.getByTestId("pinned"),
       canvas.getByTestId("bar"),
