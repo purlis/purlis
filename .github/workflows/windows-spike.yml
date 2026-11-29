@@ -1,0 +1,66 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+
+# T5.1's spike (#8123), TEMPORARY: this file never merges. It is `ci.yml`'s `windows` job, its
+# check steps only, started by a push to the spike's own branch. It is a file of its own rather
+# than a push trigger in `ci.yml`, because a push there starts every one of ci's jobs, macOS
+# included, for one Windows answer. `--keep-going` so every crate not behind a failed one reports.
+
+name: windows-spike
+
+on:
+  push:
+    branches: [repos-view-t5.1-windows-build-spike-tspqwxee]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-spike
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: windows (spike, evidence only)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUSTFLAGS: ""
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - run: mkdir -p app/dist
+      - name: cargo check, every crate, as a list rather than a stop
+        if: always()
+        run: cargo check --workspace --all-targets --keep-going --message-format short 2>&1 | tee windows-check.txt || true
+      - name: cargo test -p purlis-core --no-run
+        if: always()
+        run: cargo test -p purlis-core --no-run --keep-going --message-format short 2>&1 | tee windows-core-test.txt || true
+      - name: The error list, counted
+        if: always()
+        run: |
+          for f in windows-check.txt windows-core-test.txt; do
+            echo "# $f"
+            echo '## errors by code'
+            grep -oE 'error\[E[0-9]+\]' "$f" | sort | uniq -c | sort -rn || true
+            echo '## errors by file'
+            grep -E '^[^ ]+\.rs:[0-9]+:[0-9]+: error' "$f" | grep -oE '^[^:]+\.rs' | sort | uniq -c | sort -rn || true
+            echo '## crates that did not compile'
+            grep -E 'could not compile' "$f" || true
+          done
+      - name: The logs, kept
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-spike
+          path: |
+            windows-check.txt
+            windows-core-test.txt

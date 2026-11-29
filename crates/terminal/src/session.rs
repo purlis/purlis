@@ -360,7 +360,7 @@ impl Session {
             native_pty_system().openpty(pty_size(size))
         })
         .map_err(pty_error)?;
-        make_its_own(pair.master.tty_name().as_deref(), &mut command).map_err(pty_error)?;
+        make_its_own(terminal_name(&*pair.master).as_deref(), &mut command).map_err(pty_error)?;
         // Everything that can fail is done before the program starts, so a failure never
         // leaves a program running that no session owns.
         let reader = pair.master.try_clone_reader().map_err(pty_error)?;
@@ -1343,6 +1343,18 @@ fn deliver(queued: Receiver<Vec<u8>>, mut writer: Box<dyn Write + Send>) {
             return;
         }
     }
+}
+
+/// The device a unix pty's programs open as their terminal. A ConPTY has no such name, and
+/// nothing for [`keep_to_owner`] to change, so on Windows there is none.
+#[cfg(unix)]
+fn terminal_name(master: &dyn MasterPty) -> Option<PathBuf> {
+    master.tty_name()
+}
+
+#[cfg(not(unix))]
+fn terminal_name(_: &dyn MasterPty) -> Option<PathBuf> {
+    None
 }
 
 /// Makes the terminal at `name` its owner's alone, and names it in the words of `command`, where
