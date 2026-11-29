@@ -330,6 +330,7 @@ import { useFirstOpen } from "./firstOpen";
 import { useStaleClones } from "./StaleCloneNotices";
 import { usePin } from "./Updates";
 import { projectName } from "./projectName";
+import { clockNow } from "./rowClock";
 import { StatusLine, runningIn, todoCount, type Alerts } from "./StatusLine";
 import {
   closeChat,
@@ -9419,7 +9420,7 @@ export const PlaneView = memo(function PlaneView({
   const { store: chatStore, plane: chatsOf } = chats;
   useEffect(() => {
     const read = () =>
-      chatClock.read(chatStore.statesFor(chatsOf), chatRows, Date.now(), rowsOnScreen.current);
+      chatClock.read(chatStore.statesFor(chatsOf), chatRows, clockNow(), rowsOnScreen.current);
     read();
     return chatStore.subscribe(read);
   }, [chatClock, chatRows, chatStore, chatsOf]);
@@ -11344,7 +11345,7 @@ export const PlaneView = memo(function PlaneView({
       // **Its chats, as All chats lists them** (#6013): read off the rows its Chats list draws
       // and its clock, told again only when what they say changed.
       // The clock read first, so a chat's time is the one this move gave it, in this same report.
-      chatClock.read(states, chatRows, Date.now(), rowsOnScreen.current);
+      chatClock.read(states, chatRows, clockNow(), rowsOnScreen.current);
       const fleet = fleetOf({
         plane,
         project: projectName(plane),

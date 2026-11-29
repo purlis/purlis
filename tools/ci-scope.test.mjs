@@ -1458,6 +1458,14 @@ test("a_pull_request_that_changes_a_story_runs_both_browsers", () => {
 
 test("the tool says both browsers for a pull request whose diff holds a story, from the paths git gives it", () => {
   const dir = mkdtempSync(join(tmpdir(), "ci-scope-story-paths-"));
+  try {
+    storyPathsRun(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function storyPathsRun(dir) {
   const git = (...args) => execFileSync("git", args, { cwd: dir, stdio: "pipe", encoding: "utf8" });
   git("init", "-q", "-b", "main");
   git("config", "user.email", "t@example.invalid");
@@ -1492,8 +1500,7 @@ test("the tool says both browsers for a pull request whose diff holds a story, f
     readFileSync(out, "utf8").split("\n").find((l) => l.startsWith("stories-browsers=")),
     'stories-browsers=["chromium","webkit"]',
   );
-  rmSync(dir, { recursive: true, force: true });
-});
+}
 
 test("the tool says the browsers from the labels it is handed, and the action and stories.yml pass and use them", () => {
   const dir = mkdtempSync(join(tmpdir(), "ci-scope-labels-"));

@@ -11,7 +11,7 @@ import { snoozeEnds, type SnoozeFor } from "./AsksSnooze";
 import { AskWeek, useAskWeek } from "./AskWeek";
 import type { AskMeasure } from "./bindings";
 import { Notice } from "./Notice";
-import { useNow } from "./rowClock";
+import { clockNow, useNow } from "./rowClock";
 import { CHAT_STATE_NAMES, type ChatState } from "./shownState";
 import { Button, ButtonRow, ToggleButton } from "./ui/button/Button";
 import { ChatMark } from "./ui/chat-mark/ChatMark";
@@ -181,7 +181,7 @@ export function AllChats({
   const snooze = async (choice: SnoozeFor) => {
     const chats = toSnooze ?? [];
     setToSnooze(undefined);
-    done(await does.snooze(chats, snoozeEnds(choice, new Date())));
+    done(await does.snooze(chats, snoozeEnds(choice, new Date(clockNow()))));
   };
   const choose = (keys: Selection) =>
     setChosen(new Set(keys === "all" ? listed.map(fleetKey) : [...keys].map(String)));

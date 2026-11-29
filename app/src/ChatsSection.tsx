@@ -770,7 +770,7 @@ export function ChatsSection({
   useEffect(() => {
     // The window's clock is read by the window, which is told what is on screen here.
     if (given !== undefined) return;
-    const read = () => clock.read(store.statesFor(plane), rows, Date.now(), onScreen);
+    const read = () => clock.read(store.statesFor(plane), rows, clockNow(), onScreen);
     read();
     return store.subscribe(read);
   }, [store, plane, clock, given, rows, onScreen]);

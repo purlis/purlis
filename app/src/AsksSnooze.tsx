@@ -107,7 +107,7 @@ export function SnoozeAll({ listed, snoozing }: { listed: readonly Shown[]; snoo
     const chats = chatsOf(listed);
     setAsking(false);
     setChosen(choice);
-    const failed = await snoozing.snooze(chats, snoozeEnds(choice, new Date()));
+    const failed = await snoozing.snooze(chats, snoozeEnds(choice, new Date(clockNow())));
     setTrouble(failed);
     if (failed !== undefined) return;
     const sessions = chats.map((one) => one.session);

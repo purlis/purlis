@@ -136,7 +136,7 @@ export function isDone(chat: StudioChat, drafts: readonly SkillDraft[], ended: b
 export function doneByDrafts(
   links: Readonly<Record<number, StudioLink>>,
   drafts: readonly SkillDraft[],
-  now = new Date(),
+  now = new Date(clockNow()),
 ): Readonly<Record<number, StudioLink>> {
   const wrote = drafts.flatMap((one) =>
     one.chat !== null && links[one.chat]?.done === false ? [one.chat] : [],
@@ -179,7 +179,7 @@ export function studioPlaceOf(
 
 /** **The link a studio start leaves on the chat it opens**, as the core records it: none for Try
  *  it, which is a scratch chat with no job of the studio's. */
-export function linkOfAsk(ask: SkillChatAsk, now = new Date()): StudioLink | undefined {
+export function linkOfAsk(ask: SkillChatAsk, now = new Date(clockNow())): StudioLink | undefined {
   const job = linkOfAskAlone(ask);
   return job === undefined ? undefined : { ...job, started: timeKept(now), finished: null };
 }

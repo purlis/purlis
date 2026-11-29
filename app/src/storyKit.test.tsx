@@ -38,6 +38,11 @@ describe("the story kit's pinned now", () => {
     unmount();
     expect(Math.abs(clockNow() - Date.now())).toBeLessThan(1000);
   });
+
+  it("refuses to advance a clock no story has pinned, so no pin outlives its story", () => {
+    expect(() => advance(60_000)).toThrow("advance: no pinnedNow holds this story");
+    expect(Math.abs(clockNow() - Date.now())).toBeLessThan(1000);
+  });
 });
 
 describe("the window's ages read the pinned now", () => {

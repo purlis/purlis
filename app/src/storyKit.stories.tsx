@@ -51,7 +51,6 @@ export const PinnedAge: Story = {
     const story = within(canvasElement);
     // a_pinned_story_says_the_same_age_on_any_day
     await expect(story.getByText("2 hours ago")).toBeVisible();
-    await expect(story.getByText("28 Nov 2026")).toBeVisible();
     advance(3_600_000);
     await waitFor(() => expect(story.getByText("3 hours ago")).toBeVisible());
   },

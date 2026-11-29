@@ -35,14 +35,19 @@ export function clockNow(): number {
 }
 
 /**
- * **Pins the window's now at `ms`, or clears the pin** with `undefined`, and redraws every row
- * that reads it. For the story kit alone (`pinnedNow`, `advance`): the window never pins it.
+ * **Pins the window's now at `ms`, or clears the pin** with `undefined`. For the story kit alone
+ * (`pinnedNow`, `advance`): the window never pins it. With `redraw`, every row that reads the
+ * clock is drawn again; without, as a story's first render pins it, the rows read the pin the
+ * next time they read the clock, and no other part is updated during that render.
  */
-export function pinClock(ms: number | undefined): void {
+export function pinClock(ms: number | undefined, redraw = true): void {
   pinnedMs = ms;
-  if (tickers.size > 0) tick();
-  else nowRead = false;
+  nowRead = false;
+  if (redraw && tickers.size > 0) tick();
 }
+
+/** Whether a story has pinned the window's now. */
+export const clockPinned = (): boolean => pinnedMs !== undefined;
 
 function tick(): void {
   nowMs = clockNow();

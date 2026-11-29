@@ -10,7 +10,7 @@ import type { Decorator } from "@storybook/react-vite";
 import { createElement, useEffect, useRef, type ReactNode } from "react";
 import { expect, userEvent, waitFor } from "storybook/test";
 import { cellInTest } from "../.storybook/matrix";
-import { clockNow, pinClock } from "./rowClock";
+import { clockNow, clockPinned, pinClock } from "./rowClock";
 import { DEFAULT_TEXT, drawWindowText } from "./textDefaults";
 
 /** The global the screenshot gate puts its picture-taker on (`.storybook/screenshots.setup.ts`),
@@ -520,7 +520,9 @@ function ForItsStory({ hold, children }: { hold: () => () => void; children: Rea
  * **The story reads `iso` as now** (#8114, R-607): a decorator that pins the time the window's
  * clock reads (`rowClock.ts`'s `clockNow`, behind `useNow` and every age the window draws), so the
  * story says the same age, and its picture is the same, on any day the run happens. The pin is
- * cleared when the story is torn down. Every story that draws an age pins a now with it.
+ * cleared when the story is torn down. Every story that draws an age pins a now with it. The pin
+ * is the window's one clock, so it holds every story drawn beside it on a page (Storybook's docs
+ * page): only the story tests, one story at a time, rely on it.
  */
 export function pinnedNow(iso: string): Decorator {
   const at = Date.parse(iso);
@@ -528,7 +530,8 @@ export function pinnedNow(iso: string): Decorator {
   return (Story) =>
     createElement(ForItsStory, {
       hold: () => {
-        pinClock(at);
+        // Held during the story's first render: nothing else is drawn again for it.
+        pinClock(at, false);
         return () => pinClock(undefined);
       },
       children: createElement(Story),
@@ -538,8 +541,9 @@ export function pinnedNow(iso: string): Decorator {
 /** **Moves the pinned now on by `ms`** and redraws what reads it: a play's way to see an age
  *  grow. Only inside a story `pinnedNow` holds. */
 export function advance(ms: number): void {
-  const at = clockNow();
-  pinClock(at + ms);
+  // Pinned from the real clock, nothing would ever clear it.
+  if (!clockPinned()) throw new Error("advance: no pinnedNow holds this story");
+  pinClock(clockNow() + ms);
 }
 
 /**
