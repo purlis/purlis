@@ -9,6 +9,7 @@ import { ReportDraftNotices, type SentDraft } from "./ReportDraftNotices";
 import { DoctorNotices, type useDoctor } from "./Doctor";
 import { StaleCloneNotices, type useStaleClones } from "./StaleCloneNotices";
 import { CloneVouchNotices } from "./CloneVouchNotice";
+import { AnswersNotices } from "./AnswersNotices";
 import { ForgeReplacedNotice } from "./ForgeReplacedNotice";
 import { BrowsersAtQuitNotice } from "./BrowsersAtQuitNotice";
 import { OfferNotices, type OfferOpening, OfferOpeningContext } from "./ViewOpen";
@@ -359,6 +360,9 @@ export const StandingNotices = memo(function StandingNotices({
         dismiss={dismiss}
         settle={settleNotices}
       />
+      {/* **The project's sealed answers** (M75-07a): the nevers imported from the old files, the
+          deny state and why. */}
+      <AnswersNotices plane={plane} />
       {/* **Old forge token lines the sign-in replaces** (ADR 0128): said once for the project's
           lines, with Open sign-in; nothing in its file or a vault is changed from here. */}
       <ForgeReplacedNotice

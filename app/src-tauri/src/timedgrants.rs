@@ -199,7 +199,7 @@ pub(crate) async fn ask_offered(
     resource: String,
 ) -> Result<OfferShown, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading what an ask offers", move || {
+    crate::answer("ask_offered", "reading what an ask offers", move || {
         crate::decisions::offered(&held, chat, &action, (&kind, &resource))
             .map(|offer| offer_shown(&offer))
             .ok_or_else(|| format!("chat {chat} is not one this app has open."))
@@ -269,7 +269,7 @@ pub(crate) async fn give_timed_grant(
     reason: String,
 ) -> Result<TimedGiven, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("giving a timed grant", move || {
+    crate::answer("give_timed_grant", "giving a timed grant", move || {
         #[allow(
             clippy::disallowed_methods,
             reason = "the window's command layer is the one place that makes the person's press"
@@ -381,7 +381,10 @@ pub(crate) async fn allowed_answers(
     plane: PlaneId,
 ) -> Result<Vec<AllowedAnswer>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading the Allowed list", move || Ok(list(&held))).await
+    crate::answer("allowed_answers", "reading the Allowed list", move || {
+        Ok(list(&held))
+    })
+    .await
 }
 
 /// Takes the grant `id` out of the store. A grant's removal only narrows what a chat may do, so it
@@ -422,9 +425,11 @@ pub(crate) async fn remove_allowed_answer(
     id: String,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("removing an allowed answer", move || {
-        remove_in(&Sealed(held.root()), held.root(), held.hooks(), &id)
-    })
+    crate::answer(
+        "remove_allowed_answer",
+        "removing an allowed answer",
+        move || remove_in(&Sealed(held.root()), held.root(), held.hooks(), &id),
+    )
     .await
 }
 

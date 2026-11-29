@@ -69,7 +69,7 @@ pub(crate) async fn known_gaps(
 ) -> Result<Vec<HarnessGaps>, String> {
     planes.held(&plane)?;
     let root = plane.root().to_path_buf();
-    crate::off_the_window("reading the known gaps", move || {
+    crate::answer("known_gaps", "reading the known gaps", move || {
         let floor = purlis_core::enforcement::at_start(&root);
         Ok(Harness::ALL
             .into_iter()
@@ -102,33 +102,37 @@ pub(crate) async fn chat_known_gaps(
     let Some(Ok(dir)) = crate::EVENT_LOG.get().cloned() else {
         return Ok(Vec::new());
     };
-    crate::off_the_window("reading a chat's known gaps", move || {
-        let events = purlis_core::eventlog::read(&dir).map_err(|why| why.to_string())?;
-        let log = crate::chatlog::chat_log_with(&events, chat.as_deref(), &|_| None);
-        // The latest start, not the first: a chat reopened starts again, under what holds now.
-        let ids: Vec<String> = log
-            .rows
-            .into_iter()
-            .rev()
-            .find_map(|row| match row {
-                crate::chatlog::ChatLogRow::Started { protection, .. } => protection,
-                _ => None,
-            })
-            .map(|protection| protection.known_gaps)
-            .unwrap_or_default();
-        Ok(GAPS
-            .iter()
-            .filter(|gap| ids.iter().any(|id| id == gap.id))
-            .map(|gap| KnownGapShown {
-                id: gap.id.to_owned(),
-                said: gap.said.to_owned(),
-                instead: gap.instead.to_owned(),
-                from: gap.from.to_owned(),
-                families: keys(gap.families),
-                enforced: Vec::new(),
-                conditional: gap.conditional(),
-            })
-            .collect())
-    })
+    crate::answer(
+        "chat_known_gaps",
+        "reading a chat's known gaps",
+        move || {
+            let events = purlis_core::eventlog::read(&dir).map_err(|why| why.to_string())?;
+            let log = crate::chatlog::chat_log_with(&events, chat.as_deref(), &|_| None);
+            // The latest start, not the first: a chat reopened starts again, under what holds now.
+            let ids: Vec<String> = log
+                .rows
+                .into_iter()
+                .rev()
+                .find_map(|row| match row {
+                    crate::chatlog::ChatLogRow::Started { protection, .. } => protection,
+                    _ => None,
+                })
+                .map(|protection| protection.known_gaps)
+                .unwrap_or_default();
+            Ok(GAPS
+                .iter()
+                .filter(|gap| ids.iter().any(|id| id == gap.id))
+                .map(|gap| KnownGapShown {
+                    id: gap.id.to_owned(),
+                    said: gap.said.to_owned(),
+                    instead: gap.instead.to_owned(),
+                    from: gap.from.to_owned(),
+                    families: keys(gap.families),
+                    enforced: Vec::new(),
+                    conditional: gap.conditional(),
+                })
+                .collect())
+        },
+    )
     .await
 }
