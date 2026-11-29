@@ -339,10 +339,14 @@ mod tests {
         let finished = HashMap::from([(CHAT.to_owned(), finishes::finishes(&events, CHAT))]);
         let chats = [(4, CHAT.to_owned())];
         let open = purlis_core::sandbox::policy::Locks::none();
-        let locked = purlis_core::sandbox::policy::Locks::parse(
-            r#"{"owner": "IT", "sandbox": {"allow-scopes": ["once", "you", "chat"]}}"#,
-            std::path::Path::new("/etc/purlis/policy.json"),
-        );
+        let locked_by = |text: &str| {
+            purlis_core::sandbox::policy::Locks::parse(
+                text,
+                std::path::Path::new("/etc/purlis/policy.json"),
+            )
+        };
+        let policy = r#"{"owner": "IT", "sandbox": {"allow-scopes": ["once", "you", "chat"]}}"#;
+        let locked = locked_by(policy);
         let levels = |answer: &FinishedTurns| answer.turns[0].blocks[0].allow_levels.clone();
         let before = answer_of(&chats, &finished, 0, &open);
         let after = answer_of(&chats, &finished, 0, &locked);
@@ -354,7 +358,7 @@ mod tests {
         assert_ne!(before.locks, after.locks, "and the stamp with them");
         assert_eq!(before.locks, LocksStamp::from(&open));
         assert_eq!(
-            answer_of(&chats, &finished, 0, &locked.clone()).locks,
+            answer_of(&chats, &finished, 0, &locked_by(policy)).locks,
             after.locks,
             "the same Locks stamp alike",
         );

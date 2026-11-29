@@ -271,9 +271,11 @@ impl Locks {
         Self::default()
     }
 
-    /// **A stamp of these locks** (#8066): equal locks stamp alike, and locks that differ stamp
-    /// apart, so a reader can tell that what it derived from them may have moved without being
-    /// told. It holds within one process: it is a hash, never stored or compared across builds.
+    /// **A stamp of these locks** (#8066): equal locks stamp alike, and locks that differ almost
+    /// surely stamp apart, so a reader can tell that what it derived from them may have moved
+    /// without being told. A collision only leaves what was derived stale until it is next read
+    /// for another reason. It holds within one process: it is a hash, never stored or compared
+    /// across builds.
     pub fn stamp(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::hash::DefaultHasher::new();
