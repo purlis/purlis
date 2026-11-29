@@ -1,0 +1,140 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * **The word cut** (#8116; design D8.8, C81): a name drawn whole while it fits, else as many
+ * whole words as fit and "…", over a measurer that needs no font (`cutWords.testkit.ts`).
+ */
+import { describe, expect, it } from "vitest";
+import { A_VERY_LONG_BRANCH_NAME, NAMES, SEVEN_A_CHARACTER } from "./cutWords.testkit";
+import { ELLIPSIS, giveWay, wordCut, type RowParts } from "./wordCut";
+
+const FONT = "14px test";
+const cut = (name: string, room: number) => wordCut(name, room, SEVEN_A_CHARACTER, FONT);
+
+/** The characters a cut never ends on before "…" (spec, "Names and values this spec fixes"). */
+const TRIMMED = /[,;:.–—\s]$/u;
+
+/** Whether `drawn` is `name` cut at a word: the whole name, its first word alone, or whole
+ *  words of it then "…", never ending on trimmed punctuation. Says what is wrong, or nothing. */
+function wrongWith(name: string, drawn: string): string | undefined {
+  const words = name.split(/\s+/);
+  if (drawn === name || drawn === words[0]) return undefined;
+  if (!drawn.endsWith(ELLIPSIS)) return `"${drawn}" is cut with no "…"`;
+  const kept = drawn.slice(0, -ELLIPSIS.length);
+  if (TRIMMED.test(kept)) return `"${drawn}" ends on punctuation`;
+  const keptWords = kept.split(" ");
+  const last = keptWords.length - 1;
+  const whole = keptWords.every((word, i) =>
+    i < last ? word === words[i] : words[i]?.replace(/[,;:.–—]+$/u, "") === word,
+  );
+  return whole ? undefined : `"${drawn}" ends inside a word`;
+}
+
+describe("the word cut", () => {
+  it("a_very_long_branch_name_is_cut_at_whole_words (R-338, R-449, R-458)", () => {
+    expect(cut(A_VERY_LONG_BRANCH_NAME, 120).drawn).toBe("when a person…");
+    expect(cut(A_VERY_LONG_BRANCH_NAME, 200).drawn).toBe("when a person clicks a…");
+    expect(cut(A_VERY_LONG_BRANCH_NAME, 276).drawn).toBe("when a person clicks a branch in the…");
+    // 118 characters, at seven pixels each: drawn whole once its box holds them.
+    expect(cut(A_VERY_LONG_BRANCH_NAME, 826)).toEqual({
+      drawn: A_VERY_LONG_BRANCH_NAME,
+      cut: false,
+      clipped: false,
+      width: 826,
+    });
+    expect(cut(A_VERY_LONG_BRANCH_NAME, 825).cut).toBe(true);
+  });
+
+  it("trims a cut's trailing punctuation before its …", () => {
+    // "Guard," fits with "…" in 49 px; it is drawn "Guard…", never "Guard,…".
+    expect(cut("Guard, a path is no program", 56).drawn).toBe("Guard…");
+    expect(cut("Settings; the proxy page", 80).drawn).toBe("Settings…");
+    expect(cut("Theme specimen — dark contrast floors", 130).drawn).toBe("Theme specimen…");
+  });
+
+  it("draws a first word wider than its box whole, to be clipped, with no …", () => {
+    expect(cut("Supercalifragilisticexpialidocious-and-then-some is one word", 40)).toEqual({
+      drawn: "Supercalifragilisticexpialidocious-and-then-some",
+      cut: true,
+      clipped: true,
+      width: 48 * 7,
+    });
+    expect(cut("Guard, a path is no program", 20)).toMatchObject({
+      drawn: "Guard,",
+      clipped: true,
+    });
+  });
+
+  it("no_name_ends_inside_a_word_or_on_punctuation (R-592), at every width from 40 to 400 px", () => {
+    const wrong: string[] = [];
+    for (const name of NAMES)
+      for (let room = 40; room <= 400; room += 4) {
+        const { drawn, width, clipped } = cut(name, room);
+        const fault = wrongWith(name, drawn);
+        if (fault !== undefined) wrong.push(`${room} px: ${fault}`);
+        if (!clipped && width > room) wrong.push(`${room} px: "${drawn}" takes ${width} px`);
+      }
+    expect(wrong).toEqual([]);
+  });
+});
+
+/** A row's parts at `room` px, given way as C81 says. */
+const ROW: RowParts = {
+  name: "Guard, a path is no program at all",
+  number: "#8116",
+  trail: ["3 behind", "dormant in 4d"],
+  tag: "site",
+  age: "2d",
+  size: "4.1 GB",
+  gap: 8,
+};
+
+describe("giving way", () => {
+  it("parts_give_way_in_c81_s_order (R-503): trail words, the repo tag, the age, then the name", () => {
+    const seen = [];
+    for (let room = 600; room >= 40; room -= 4) {
+      const given = giveWay(ROW, room, SEVEN_A_CHARACTER, FONT);
+      // The pull request's number and the size never give way.
+      expect(given.number, `${room} px`).toBe("#8116");
+      expect(given.size, `${room} px`).toBe("4.1 GB");
+      seen.push(given);
+    }
+    // Wide: everything, the name whole.
+    expect(seen[0]).toMatchObject({
+      name: { drawn: ROW.name, cut: false },
+      trail: ROW.trail,
+      tag: "site",
+      age: "2d",
+    });
+    // The narrowest: the name down to its first whole word, trimmed, and "…".
+    expect(seen.at(-1)).toMatchObject({ trail: [], tag: undefined, age: undefined });
+    expect(seen.at(-1)?.name.drawn).toMatch(/^Guard(…)?,?$/u);
+    expect(seen.some((one) => one.name.drawn === "Guard…")).toBe(true);
+    for (const one of seen) {
+      const at = JSON.stringify(one);
+      // Each part goes only once the one before it in C81's order has gone.
+      if (one.tag === undefined) expect(one.trail, at).toEqual([]);
+      if (one.age === undefined) expect(one.tag, at).toBeUndefined();
+      if (one.name.cut) expect(one.age, at).toBeUndefined();
+      // The trail's words go from its end.
+      expect(ROW.trail.slice(0, one.trail.length), at).toEqual(one.trail);
+    }
+    // Every step is taken on the way down: one trail word, both, the tag, the age.
+    const steps = new Set(
+      seen.map((one) => `${one.trail.length}/${one.tag ?? "-"}/${one.age ?? "-"}`),
+    );
+    expect([...steps]).toEqual(["2/site/2d", "1/site/2d", "0/site/2d", "0/-/2d", "0/-/-"]);
+  });
+
+  it("holds a row with no trail, tag or age to its name, number and size", () => {
+    const given = giveWay(
+      { name: "Chat pane band rows", number: "#1", trail: [], size: "1 GB", gap: 8 },
+      100,
+      SEVEN_A_CHARACTER,
+      FONT,
+    );
+    // 100 - "#1" (14) - "1 GB" (28) - two gaps (16) leaves 42 px: "Chat…" is 35.
+    expect(given).toMatchObject({ name: { drawn: "Chat…" }, number: "#1", size: "1 GB" });
+  });
+});
