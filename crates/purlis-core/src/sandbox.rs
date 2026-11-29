@@ -25,7 +25,7 @@ pub const FILE: &str = crate::names::PLANE_MANIFEST.reads[0];
 
 /// A named set of hosts a sandboxed chat may reach (ADR 0067 §3). What each holds is
 /// [`hosts`]; SD-4 and SD-31 add to the set.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Preset {
     ModelProviders,
     Forge,
