@@ -29,16 +29,45 @@ fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// The one feature a build line may name, once and alone: what Tauri's own build adds, asked
+/// for by the macOS leg's first pass so that Tauri's run after it finds purlis-core built (#7851).
+const TAURI_OWN_FEATURE: &str = "tauri/custom-protocol";
+
 /// Why a command line turns on a feature, or `None`.
 fn turns_on_a_feature(line: &str) -> Option<&'static str> {
     let words: Vec<&str> = line.split_whitespace().collect();
     if words.contains(&"--all-features") {
         return Some("it turns on every feature, the fence among them");
     }
-    let names_features = words
-        .iter()
-        .any(|w| *w == "--features" || w.starts_with("--features=") || w.starts_with("-F"));
-    names_features.then_some("a release build names no feature: the defaults are what ships")
+    let named: Vec<usize> = (0..words.len())
+        .filter(|&i| {
+            let w = words[i];
+            w == "--features" || w.starts_with("--features=") || w.starts_with("-F")
+        })
+        .collect();
+    let only_tauri_s_own = named.len() == 1
+        && words[named[0]] == "--features"
+        && words.get(named[0] + 1) == Some(&TAURI_OWN_FEATURE);
+    (!named.is_empty() && !only_tauri_s_own)
+        .then_some("a release build names no feature but Tauri's own: the defaults are what ships")
+}
+
+#[test]
+fn only_tauri_s_own_feature_may_be_named_once_and_alone() {
+    assert_eq!(
+        turns_on_a_feature("cargo build -p a --features tauri/custom-protocol --bin b"),
+        None
+    );
+    for line in [
+        "cargo build -p a --features e2e",
+        "cargo build -p a --features tauri/custom-protocol,fenced",
+        "cargo build -p a --features=tauri/custom-protocol",
+        "cargo build -p a -F tauri/custom-protocol",
+        "cargo build -p a --features tauri/custom-protocol --features fenced",
+        "cargo build -p a --all-features --features tauri/custom-protocol",
+    ] {
+        assert!(turns_on_a_feature(line).is_some(), "{line}");
+    }
 }
 
 /// Whether the line builds Rust: Cargo itself, or Tauri, which runs Cargo.

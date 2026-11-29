@@ -17,7 +17,14 @@ declare global {
         /** Hears `event` as the window does, until the returned stop is called. */
         listen: <T>(event: string, heard: (event: { payload: T }) => void) => Promise<() => void>;
       };
-      window: { getCurrentWindow: () => { close: () => Promise<void>; show: () => Promise<void> } };
+      window: {
+        getCurrentWindow: () => {
+          close: () => Promise<void>;
+          show: () => Promise<void>;
+          /** Activates the app and makes the window key: no Apple Event, so no Automation grant. */
+          setFocus: () => Promise<void>;
+        };
+      };
     };
   }
 }
