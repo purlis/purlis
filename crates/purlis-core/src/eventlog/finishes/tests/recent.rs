@@ -143,6 +143,7 @@ fn written(log: &mut Turns<'_>, sub: bool, what: What) {
                 qualifier: None,
                 target: None,
                 args: Some(args(push).to_owned()),
+                policy: None,
             }))
             .unwrap();
             log.write(parent, crate::eventlog::stops::BLOCK, body)
@@ -673,6 +674,7 @@ fn bench_fifty_chats_over_a_hundred_megabytes() {
                 qualifier: None,
                 target: None,
                 args: Some(PUSH.to_owned()),
+                policy: None,
             }))
             .unwrap(),
             &mut segment,
