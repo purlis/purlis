@@ -20,6 +20,7 @@ import type {
   DispatchRow,
   NotStartedRow,
   OpenChat,
+  RowWorktree,
   SessionRecordRow,
   WorktreeLoss,
 } from "./bindings";
@@ -844,7 +845,7 @@ describe("a dispatch's own branch", () => {
       task: "fix the queue",
       mode: "task",
       place: `alpha · ${BRANCH}`,
-      worktree: { repo: "api", branch: BRANCH, standing: "kept", discard: true },
+      worktree: { repo: "api", branch: BRANCH, standing: "kept", discard: true, kept: [] },
     }),
     dispatch({
       id: "01K6M",
@@ -856,6 +857,7 @@ describe("a dispatch's own branch", () => {
         branch: "tidy-the-docs-00000000",
         standing: "merged",
         discard: false,
+        kept: [],
       },
     }),
     dispatch({ id: "01K6P", task: "plain task" }),
@@ -871,6 +873,7 @@ describe("a dispatch's own branch", () => {
       branch: "left-behind-00000000",
       standing: "discarded",
       discard: false,
+      kept: [],
     },
   });
   const LOSS: WorktreeLoss = {
@@ -902,6 +905,26 @@ describe("a dispatch's own branch", () => {
     // A dispatch that had no branch of its own says nothing of one.
     expect(where("01K6P")).toHaveTextContent(/^alpha$/);
     expect(within(row("01K6P")).queryByRole("button", { name: /Discard/ })).toBeNull();
+  });
+
+  it("says why its last tidy kept a branch's folder, in the reasons' own words (D26.7)", async () => {
+    core({
+      rows: [
+        {
+          ...WITH_BRANCHES[0],
+          worktree: {
+            ...(WITH_BRANCHES[0].worktree as RowWorktree),
+            kept: ["uncommitted", "chat_open"],
+          },
+        },
+      ],
+    });
+    render(<App />);
+    await opened();
+
+    expect(cellsOf(row("01K6W"))[3]).toHaveTextContent(
+      `alpha · ${BRANCH}own branch, folder kept: it holds uncommitted changes, and a chat is still open in its branch's folder`,
+    );
   });
 
   it("opens a kept branch's Changes tab, where it is merged, from its row (#1534)", async () => {
@@ -1021,7 +1044,7 @@ describe("a dispatch's own branch", () => {
     // The tidy took the folder away, and the record says so; the core tells the rows changed.
     rows[0] = {
       ...rows[0],
-      worktree: { repo: "api", branch: BRANCH, standing: "merged", discard: false },
+      worktree: { repo: "api", branch: BRANCH, standing: "merged", discard: false, kept: [] },
     };
     await act(() =>
       emit("plane-changed", {

@@ -9,6 +9,11 @@
 //! The forges the tidy is handed are a spy's: set up once per tidy, it holds the tidy there
 //! until the test lets it go, so what the merge answered is read while the tidy has not yet
 //! asked anything. A setup on the merge's own thread is the press waiting for the forge.
+//!
+//! **What keeps the forge off the press is the whole tidy running on the thread the merge
+//! starts**: the setup, every ask and the removal are made there, so the spy, held at the
+//! setup, stands for every forge ask the tidy makes. A tidy that cannot get a thread is not
+//! run at all: the merge still answers, and the folder stays (fail closed).
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
@@ -136,6 +141,90 @@ fn a_task_to_merge(planes: &Planes) -> Merging {
     }
 }
 
+/// [`a_task_to_merge`] with no chat ever started: its folder cut and its record written and
+/// ended as a dispatch's are, so no chat's program is run.
+fn an_ended_task_with_no_chat(planes: &Planes) -> Merging {
+    use purlis_core::dispatchrecord::{self, Asker, ChatRef, Mode, Opening, Place, Worker};
+    let plane = a_plane_with_personas();
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    a_clone(held.root());
+    let dispatch = dispatchrecord::mint();
+    let repo = purlis_core::dispatchplace::Repo {
+        workspace: "alpha".to_owned(),
+        repo: "api".to_owned(),
+        piece: None,
+        from_default: false,
+    };
+    let cut = purlis_core::dispatchplace::cut(
+        held.root(),
+        &repo,
+        "check the queue",
+        &dispatch,
+        &crate::gitbroker::isolation(),
+    )
+    .expect("cut");
+    let chat = |number: u32, name: &str| ChatRef {
+        chat: number,
+        id: None,
+        name: name.to_owned(),
+        persona: None,
+    };
+    let now = jiff::Timestamp::now();
+    dispatchrecord::open_as(
+        held.root(),
+        dispatch.clone(),
+        Opening {
+            mode: Mode::Task,
+            asker: Asker {
+                chat: chat(1, "steward 1"),
+                workspace: Some(cut.workspace.clone()),
+                by_person: false,
+                session_record: None,
+            },
+            persona: None,
+            worker: Worker {
+                chat: chat(7, "check the queue"),
+                harness: None,
+                profile: None,
+                session_record: None,
+            },
+            task: Some("check the queue".to_owned()),
+            place: Place {
+                workspace: Some(cut.workspace.clone()),
+                folder: None,
+                worktree: Some(dispatchrecord::Worktree {
+                    repo: cut.repo.clone(),
+                    piece: cut.piece.clone(),
+                    branch: Some(cut.branch.clone()),
+                    removed: None,
+                    kept: Vec::new(),
+                }),
+            },
+            brief: "b".to_owned(),
+            report_owed: true,
+        },
+        now,
+    )
+    .expect("a record");
+    dispatchrecord::close(
+        held.root(),
+        &dispatch,
+        dispatchrecord::Ending::default(),
+        now,
+    )
+    .expect("ended");
+    std::fs::write(cut.path.join("fix.txt"), "fixed\n").expect("its work");
+    git(&cut.path, &["add", "-A"]);
+    git(&cut.path, &["commit", "-q", "-m", "fix"]);
+    Merging {
+        plane,
+        held,
+        dispatch,
+        folder: cut.path,
+    }
+}
+
 /// How the task's row says its folder stands, as its dispatch record says it.
 fn standing_of(held: &Held, dispatch: &str) -> String {
     let record = purlis_core::dispatchrecord::read(held.root(), dispatch).expect("the record");
@@ -217,4 +306,24 @@ fn the_merge_s_tidy_keeps_a_folder_a_chat_opened_after_the_press_stands_in() {
     assert_eq!(standing_of(&m.held, &m.dispatch), "kept");
     assert_eq!(told_since(&told), 0, "told once");
     assert_eq!(forges.set_up.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_merge_whose_tidy_cannot_start_answers_and_keeps_the_folder() {
+    let (forges, _reaching, _release) = HeldForges::new();
+    let planes = planes()
+        .setting_up_forges_with(forges.setting_up())
+        .starting_tidies_with(Arc::new(|_| {
+            Err(std::io::Error::other(
+                "no thread for a tidy, as the test wants",
+            ))
+        }));
+    let m = an_ended_task_with_no_chat(&planes);
+
+    let answer = merged(&forges, &m);
+
+    assert!(answer.branch.starts_with("check-the-queue"), "{answer:?}");
+    assert!(m.folder.is_dir(), "its folder stays");
+    assert_eq!(standing_of(&m.held, &m.dispatch), "kept");
+    assert_eq!(forges.set_up.load(Ordering::SeqCst), 0, "no tidy ran");
 }
