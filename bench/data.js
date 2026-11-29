@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795944432783,
+  "lastUpdate": 1795946714441,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -60438,6 +60438,48 @@ window.BENCHMARK_DATA = {
             "value": 101.1467055,
             "unit": "ms",
             "extra": "median of 5 runs: 100.248, 101.066, 101.147, 102.067, 102.312 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "87d24a2ca069459442825e74f1c88df2ef7d7367",
+          "message": "FS-W4a: one shared IPC read store, and the sandbox notices on it (#8239)\n\n* FS-W4a: one shared IPC read store, and the sandbox notices on it (#7912)\n\nTanStack Query v5 is the window's one store of the core's reads (reads.ts), absorbing\nsharedReads.ts. The eight sandbox notices, Settings, chatsOnOlderSandbox and chatsLevelWhy read\nthrough it: one ask per key per moment, asked again by the core's events, newest wins, an equal\nanswer draws nothing, errors are not kept, a change's returned state writes through, and the\ncommandOrder lanes stay under it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HZHAAW5KF19FQSAMYADQT8\nPurlis-Persona: steward\n\n* FS-W4a: the read store and its contract tests (#7912)\n\nreads.ts and reads.test.tsx, which the first commit of this change left out.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HZHAAW5KF19FQSAMYADQT8\nPurlis-Persona: steward\n\n* FS-W4a: a reason to read again is asked once after the next paint (#7912)\n\nComing back to the window, the settings changed while away were asked at once and a chat\nstarted meanwhile a React commit later: two sandbox_state asks where the base asked one. Every\nreason heard for a key before the next paint is now one ask, sent after all of them.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HZHAAW5KF19FQSAMYADQT8\nPurlis-Persona: steward\n\n* FS-W4a: the G1b baseline names the store, and a changelog fragment (#7912)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HZHAAW5KF19FQSAMYADQT8\nPurlis-Persona: steward\n\n* FS-W4a: the store asks again as a project comes to the front, and draws no read from before (#7912)\n\nFrom the review of the first round:\n\n- H15 held where a reader's project comes to the front while a read is\n  in flight: TanStack joins it as enabled turns, with no observerAdded,\n  so useRead asks anew as it is drawn.\n- A read in flight at a reason to ask again is dropped at once; the ask\n  that replaces it starts at once and waits for the paint to be sent.\n- A withinOneTick reader draws nothing until an answer after its mount.\n- wroteThrough writes only over a key a reader holds; an answer of\n  nothing is null.\n- askNow and ask are one; the sandbox event names move to\n  sandboxEvents.ts; comments on the inert focus option and the\n  query-core behaviour the store relies on.\n- Store tests for each contract line no test held, each seen red under\n  its mutation; unanswered reads released after each test.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JB28244HFAWNMY9R22Y95X\nPurlis-Persona: steward\n\n* FS-W4a: a read dropped while it waits for the paint is never sent (#7912)\n\nA reason to ask a key again before the paint starts its read at once, and the\nread waits for the paint before it is sent. Dropped meanwhile (a change in its\nlane, or a second reason in the task after the paint), it still went on to the\ncore after the paint, and marked its key as sent in that tick. Each waiting read\nnow holds a token that askNow marks as it drops it; marked, it throws as\ncancelled before it is sent. Not by the query's signal, whose reading changes\nwhat the last reader's unmount does to a read in flight.\n\nAlso drops askNow's dead held/whileInFlight branch and says in askRead's doc\nthat an ask after a reason waits for the next paint.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JF8X59SHWVPFRVTN9MG05Z\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T09:27:26Z",
+          "tree_id": "0c612e8bede3ff5d779934fce89e1985eae5e088",
+          "url": "https://github.com/purlis/purlis/commit/87d24a2ca069459442825e74f1c88df2ef7d7367"
+        },
+        "date": 1795946705858,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5475745000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.532, 0.539, 0.548, 0.550, 0.577 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2913905,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.129, 16.174, 16.291, 16.439, 16.576 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.022306,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.341, 101.972, 102.022, 102.119, 102.127 ms"
           }
         ]
       }
