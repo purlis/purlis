@@ -831,6 +831,77 @@ fn a_brokered_commit_is_refused_where_it_shares_its_call() {
     );
 }
 
+/// #8082: `cd <path> && purlis worktree commit …` runs only the commit, in that folder.
+#[test]
+fn a_plain_cd_to_a_literal_path_joined_by_and_before_a_commit_is_no_rider() {
+    for cmd in [
+        "cd /ws/.worktrees/purlis/piece && purlis worktree commit -m 'one change' --all",
+        "cd ../piece && purlis worktree commit -m x src/a.rs",
+        "cd piece-2/sub_dir.v1 && purlis worktree commit -m x --all",
+    ] {
+        assert_eq!(refused(cmd, the_chat()), None, "{cmd}");
+        assert_eq!(rider(cmd), None, "{cmd}");
+    }
+}
+
+/// What a plain `cd` is not: anything the shell fills in, an option, a second operand, a
+/// redirection, another join, another command, or a `cd` before anything but a commit.
+#[test]
+fn a_cd_that_is_not_plain_or_not_before_a_commit_alone_is_still_a_rider() {
+    let commit = "purlis worktree commit -m x --all";
+    for cd in [
+        "cd $(mktemp -d)",
+        "cd `pwd`",
+        "cd $HOME",
+        "cd \"$D\"",
+        "cd ~/x",
+        "cd ~",
+        "cd -",
+        "cd -P /ws",
+        "cd +1",
+        "cd /ws/*",
+        "cd /ws/{a,b}",
+        "cd =ls",
+        "cd 'a b'",
+        "cd /ws > out.txt",
+        "cd a b",
+        "cd",
+        "D=/x cd /ws",
+        "builtin cd /ws",
+        "\\cd /ws",
+        "'cd' /ws",
+    ] {
+        let cmd = format!("{cd} && {commit}");
+        assert!(refused(&cmd, the_chat()).is_some(), "not refused: {cmd}");
+    }
+    for cmd in [
+        format!("cd /ws; {commit}"),
+        format!("cd /ws\n{commit}"),
+        format!("cd /ws || {commit}"),
+        format!("cd /ws | {commit}"),
+        format!("cd /ws & {commit}"),
+        format!("{commit} && cd /ws"),
+        format!("cd /ws && {commit} && git push"),
+        format!("cd /ws && touch x && {commit}"),
+        format!("cd /ws && cd /other && {commit}"),
+        format!("git push && cd /ws && {commit}"),
+        "cd /ws && purlis worktree commit -m \"$(cat msg)\" --all".to_string(),
+        format!("cd /ws && {commit} > out.txt"),
+    ] {
+        assert!(refused(&cmd, the_chat()).is_some(), "not refused: {cmd}");
+    }
+    // Only before a commit: every other command handed an allow stays alone in its call.
+    for other in [
+        "purlis worktree update",
+        "purlis worktree remove piece",
+        "purlis dispatch --name x <<'B'\nlook\nB",
+        "purlis handoff <<'B'\nlook\nB",
+    ] {
+        let cmd = format!("cd /ws && {other}");
+        assert!(refused(&cmd, the_chat()).is_some(), "not refused: {cmd}");
+    }
+}
+
 #[test]
 fn a_brokered_update_is_refused_where_it_shares_its_call() {
     // #3831: `purlis worktree update` is pre-allowed by its spelling, on the commit's terms.

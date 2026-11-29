@@ -194,6 +194,12 @@ beforeEach(() => {
         );
         return null;
       }
+      if (cmd === "set_pool_warms_on_open") {
+        pools = pools.map((one) =>
+          one.name === a.name ? { ...one, warms_on_open: a.on as boolean } : one,
+        );
+        return null;
+      }
       if (cmd === "set_cluster_pool_owned") {
         clusters = clusters.map((one) =>
           one.name === a.name ? { ...one, owned: a.owned as boolean } : one,
@@ -1468,6 +1474,31 @@ describe("A cluster pool (#3292)", () => {
     expect(marks()[0]?.args).toEqual({ name: "build-box", owned: true, pin: PIN });
     await waitFor(() => expect(within(group).getByRole("radio", { name: MINE })).toBeChecked());
     expect(within(group).queryByRole("switch", { name: "This is my own" })).toBeNull();
+  });
+
+  it("over SSH connects when a project opens until the person turns it off (#7866)", async () => {
+    pools = [{ ...onAnother(true), warms_on_open: true }];
+    const group = await poolsGroup();
+    const warm = await within(group).findByRole("switch", {
+      name: "Connect to lab when a project opens",
+    });
+    expect(warm).toBeChecked();
+    expect(warm).toHaveAccessibleDescription(/purlis connects to lab and checks its engine/);
+    await userEvent.click(warm);
+    await waitFor(() => expect(pools[0]?.warms_on_open).toBe(false));
+    expect(calls.filter((call) => call.cmd === "set_pool_warms_on_open")[0]?.args).toEqual({
+      name: "build-box",
+      on: false,
+    });
+    await waitFor(() => expect(warm).not.toBeChecked());
+    expect(warm).toHaveAccessibleDescription(/only when a chat needs it/);
+  });
+
+  it("on this machine has no connection to make when a project opens (#7866)", async () => {
+    pools = [a_pool("builds")];
+    const group = await poolsGroup();
+    await within(group).findByRole("button", { name: "Remove pool builds" });
+    expect(within(group).queryByRole("switch", { name: /when a project opens/ })).toBeNull();
   });
 
   it("on another machine sends nothing while the keyboard moves through the answers (#6271)", async () => {

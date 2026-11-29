@@ -1,0 +1,202 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **A project's `HEAD`, read in this process** (#8068, FS-C1c): the commit and a file's blob
+//! that `git rev-parse HEAD` and `git show HEAD:./<file>`, run by [`super::run`] in the same
+//! folder, would read, with no program started.
+//!
+//! The repository is found by gitoxide from the folder upwards, as git finds it, opened
+//! [isolated](gix::open::Options::isolated) with replacement objects off
+//! (`core.useReplaceRefs=false`, as [`super::NO_PROGRAMS`] holds git). **It is read only where
+//! it is the repository [`super::run`]'s git would read, and would read without refusing**;
+//! anywhere else [`open`] says nothing and the caller asks git, which answers, or refuses, as it
+//! always has:
+//!
+//! - **the folder's `.git` link is one purlis follows** ([`crate::worktree::link::of`]), and
+//!   gitoxide found the same work tree and git directory: a clone's `.git` folder, or the git
+//!   directory a checked `.git` file names;
+//! - **every path git would weigh for ownership is this user's own**: the `.git` file, the git
+//!   directory, its common directory and the work tree (`TrustPolicy::Required(Full)`), and no
+//!   `SUDO_UID` is set, which gitoxide counts as an owner and git only for root. git honours
+//!   `safe.directory` as well; a repository it would read only through that is git's to read;
+//! - **no isolation holds this thread** ([`super::isolation`]), which gives git a ceiling and a
+//!   pinned git directory this read does not take;
+//! - **a work tree, and a commit at `HEAD`**: a bare repository, which git refuses unless named
+//!   ([`super::BARE_ONLY_WHEN_NAMED`]), and an unborn `HEAD` are git's to answer;
+//! - **a repository configuration git reads without dying**: it is read strictly
+//!   ([`gix::open::Options::strict_config`]), so a value gitoxide cannot take (`core.bare=maybe`)
+//!   is git's to answer, and it sets no `extensions.*` key but those [`KNOWN_EXTENSIONS`] names,
+//!   so a repository git refuses to open for an extension it does not know is git's to refuse;
+//! - **a folder git names as gitoxide does**: below the top, its path is plain ASCII, and it is
+//!   not at or below the git directory. git on macOS precomposes a decomposed name
+//!   (`core.precomposeUnicode`), so the tree holds `café` where the disk spells `cafe\u{301}`, and
+//!   git refuses `./<file>` inside the git directory, where no tree entry is.
+//!
+//! **What this does not hold**: git also dies on a bad value in the global, system or an
+//! included configuration, which a repository opened isolated never reads. There git refuses,
+//! which is read as `strict`, where this read answers with what `HEAD` holds.
+//!
+//! What it reads is named by content: an entry of `HEAD`'s tree, and that entry's blob.
+//! Anything but a blob there (a tree, a submodule's commit), or an object it cannot read, is
+//! again git's to answer.
+
+use std::path::{Path, PathBuf};
+
+use crate::worktree::link::{self, Check, Link};
+
+/// The `extensions.*` keys, lowercase, a repository opened here may set, each with the one
+/// value it may have (none for any value): those gitoxide reads as git does, and that change
+/// nothing about how `HEAD` and its tree are read. Any other is git's to answer, and two are
+/// left to git on purpose: `worktreeconfig`, whose `config.worktree` git reads and dies on
+/// where a strict open here would not, and `refstorage`, which a git older than 2.45 (the
+/// `/usr/bin/git` purlis may pick) refuses whatever its value.
+const KNOWN_EXTENSIONS: [(&str, Option<&str>); 4] = [
+    ("partialclone", None),
+    ("noop", None),
+    ("preciousobjects", None),
+    ("objectformat", Some("sha1")),
+];
+
+/// A project's repository as it stands at `HEAD`, opened in this process ([`open`]).
+pub(crate) struct Head {
+    repo: gix::Repository,
+    /// `HEAD`'s commit.
+    commit: gix::ObjectId,
+    /// The work tree's top, canonical.
+    top: PathBuf,
+    /// The git directory and the common directory, canonical.
+    git_dirs: [PathBuf; 2],
+}
+
+/// The repository the folder `dir` belongs to, at `HEAD`, where it is the one [`super::run`]'s
+/// git reads there and would read without refusing; none anywhere else (the [module](self)'s
+/// list).
+pub(crate) fn open(dir: &Path) -> Option<Head> {
+    open_as(dir, std::env::var_os("SUDO_UID").is_some())
+}
+
+/// [`open`], where `sudo` says whether `SUDO_UID` is set.
+fn open_as(dir: &Path, sudo: bool) -> Option<Head> {
+    if super::isolation().is_some() || sudo {
+        return None;
+    }
+    let link = link::of(dir, Check::Whole).ok()?;
+    let mut upwards = gix::discover::upwards::Options::default();
+    upwards.trust = gix::discover::upwards::TrustPolicy::Required(gix::sec::Trust::Full);
+    let repo = gix::discover_opts(
+        dir,
+        upwards,
+        gix::open::Options::isolated()
+            .strict_config(true)
+            .config_overrides(["core.useReplaceRefs=false"]),
+    )
+    .ok()?;
+    if !only_known_extensions(&repo) {
+        return None;
+    }
+    let top = std::fs::canonicalize(repo.workdir()?).ok()?;
+    let git_dir = std::fs::canonicalize(repo.git_dir()).ok()?;
+    let common_dir = std::fs::canonicalize(repo.common_dir()).ok()?;
+    let as_git_reads = match link {
+        Link::Clone { top: clone } => {
+            std::fs::canonicalize(&clone).ok()? == top
+                && std::fs::canonicalize(clone.join(".git")).ok()? == git_dir
+        }
+        Link::Linked {
+            top: linked,
+            git_dir: checked,
+        } => std::fs::canonicalize(&linked).ok()? == top && checked == git_dir,
+        Link::None => false,
+    };
+    if !as_git_reads {
+        return None;
+    }
+    // Peeled to the commit, as `HEAD` names one through a tag.
+    let commit = repo.head_commit().ok()?.id;
+    Some(Head {
+        repo,
+        commit,
+        top,
+        git_dirs: [git_dir, common_dir],
+    })
+}
+
+/// Whether `repo`'s configuration sets no `extensions.*` key but [`KNOWN_EXTENSIONS`], each
+/// with its value.
+fn only_known_extensions(repo: &gix::Repository) -> bool {
+    let config = repo.config_snapshot();
+    let Some(sections) = config.plumbing().sections_by_name("extensions") else {
+        return true;
+    };
+    for section in sections {
+        let body = section.body();
+        for key in body.value_names() {
+            let key = key.to_ascii_lowercase();
+            let Some((_, wanted)) = KNOWN_EXTENSIONS.iter().find(|(known, _)| *known == key) else {
+                return false;
+            };
+            if let Some(wanted) = wanted {
+                let all = body.values(key.as_str());
+                if all.is_empty() || all.iter().any(|value| value != wanted) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+impl Head {
+    /// `HEAD`'s commit.
+    pub(crate) fn commit(&self) -> gix::ObjectId {
+        self.commit
+    }
+
+    /// The repository, opened as [`open`] opens it.
+    pub(crate) fn repo(&self) -> &gix::Repository {
+        &self.repo
+    }
+
+    /// `file`'s path from the top of the work tree, as git names `./<file>` asked in the folder
+    /// `file` is in: that folder as the kernel names it, below the top. None where it is not
+    /// below the top, where it is at or below the git directory, which git refuses, and where
+    /// the path below the top is not plain ASCII, which git may spell otherwise than the disk
+    /// does (the [module](self)'s list).
+    pub(crate) fn path_of(&self, file: &Path) -> Option<PathBuf> {
+        let folder = std::fs::canonicalize(file.parent()?).ok()?;
+        if self
+            .git_dirs
+            .iter()
+            .any(|git_dir| folder.starts_with(git_dir))
+        {
+            return None;
+        }
+        let at = folder.strip_prefix(&self.top).ok()?.join(file.file_name()?);
+        at.to_str().is_some_and(|at| at.is_ascii()).then_some(at)
+    }
+
+    /// The entry at `at` in `HEAD`'s tree: `Some(None)` where the tree has no such path, and
+    /// none where a tree on the way cannot be read.
+    pub(crate) fn entry(&self, at: &Path) -> Option<Option<gix::object::tree::Entry<'_>>> {
+        let tree = self.repo.find_commit(self.commit).ok()?.tree().ok()?;
+        tree.lookup_entry_by_path(at).ok()
+    }
+
+    /// The bytes of the file at `at` in `HEAD`'s tree, as `git show HEAD:<at>` prints them:
+    /// `Some(None)` where the tree has no such path, and none where what is there is not a blob
+    /// or cannot be read. A symbolic link's entry is a blob too, and its bytes are the path it
+    /// names, which is what `git show` prints for it.
+    pub(crate) fn file(&self, at: &Path) -> Option<Option<Vec<u8>>> {
+        let Some(entry) = self.entry(at)? else {
+            return Some(None);
+        };
+        if !entry.mode().is_blob_or_symlink() {
+            return None;
+        }
+        let blob = self.repo.find_blob(entry.object_id()).ok()?;
+        Some(Some(blob.detach().data))
+    }
+}
+
+#[cfg(test)]
+mod tests;

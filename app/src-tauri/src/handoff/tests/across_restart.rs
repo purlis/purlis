@@ -2311,7 +2311,8 @@ fn containing_project_settings_on_a_chat_waiting_on_its_own_shell_tells_it_the_s
 
     let again = held
         .contain_project_settings(steward)
-        .expect("it starts again on its conversation, now");
+        .expect("it starts again on its conversation, now")
+        .expect("a chat not hibernated is restarted");
 
     told_its_shell_ended(&host, steward, again);
 }

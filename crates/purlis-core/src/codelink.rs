@@ -504,10 +504,21 @@ pub fn snapshot_leaving(
     commit_work(tree, &written).map(Some)
 }
 
-/// A commit of the tree `written` on top of what `tree` has checked out: a snapshot.
+/// The longest a snapshot's commit may take: it writes one commit of a tree already written.
+const SNAPSHOT_WITHIN: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// A commit of the tree `written` on top of what `tree` has checked out: a snapshot. **Dated
+/// as the commit it is on** (#7866), so the same work is the same snapshot each time it is
+/// made, and a send of work the runner already holds sends nothing.
 fn commit_work(tree: &Path, written: &str) -> Result<String, Refused> {
-    let commit = run(
+    let dated = run(tree, &["show", "-s", "--format=%ct", "HEAD"])?;
+    if !dated.ok() {
+        return Err(git_failed("read when the work's commit was made", &dated));
+    }
+    let date = format!("{} +0000", dated.line());
+    let commit = git::run_with_vars(
         tree,
+        &[("GIT_AUTHOR_DATE", &date), ("GIT_COMMITTER_DATE", &date)],
         &[
             "-c",
             "user.name=purlis",
@@ -522,7 +533,9 @@ fn commit_work(tree: &Path, written: &str) -> Result<String, Refused> {
             "purlis: uncommitted work",
             written,
         ],
-    )?;
+        SNAPSHOT_WITHIN,
+    )
+    .map_err(git_missing)?;
     if !commit.ok() {
         return Err(git_failed("keep the uncommitted work", &commit));
     }
@@ -1089,6 +1102,16 @@ fn made(repo: &Path) -> Result<(), Refused> {
 /// Every branch and snapshot `repo` holds.
 pub fn held_refs(repo: &Path) -> Result<Vec<Ref>, Refused> {
     refs_under(repo, &["refs/heads/", SNAPSHOTS])
+}
+
+/// **What the repository at `repo` holds, as a take there answers it** (1.100, #7866): its
+/// branches and snapshots, and none where no repository of its own is there yet, so a folder
+/// inside another repository never names that one's.
+pub fn heads_held(repo: &Path) -> Result<Vec<Ref>, Refused> {
+    if std::fs::symlink_metadata(repo.join(".git")).is_err() {
+        return Ok(Vec::new());
+    }
+    held_refs(repo)
 }
 
 fn refs_under(repo: &Path, under: &[&str]) -> Result<Vec<Ref>, Refused> {
@@ -1669,6 +1692,16 @@ impl purlis_host::Code for Moves {
         receive(&at, bundle, &refs, checkout)
             .map(wire_refs)
             .map_err(code_refused)
+    }
+
+    fn heads_held(
+        &self,
+        project: &Path,
+        repo: &str,
+    ) -> Result<Vec<purlis_host::protocol::session::CodeRef>, purlis_host::protocol::session::Refusal>
+    {
+        let at = repo_in(project, repo).map_err(code_refused)?;
+        heads_held(&at).map(wire_refs).map_err(code_refused)
     }
 
     fn give(

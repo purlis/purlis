@@ -759,7 +759,7 @@ impl Quarantine {
 
     /// `Ok` where `commit` is here; `Err(None)` where it is not, `Err(Some(why))` where git could
     /// not be asked.
-    fn has(&self, commit: &HeadSha) -> Result<(), Option<String>> {
+    pub(super) fn has(&self, commit: &HeadSha) -> Result<(), Option<String>> {
         let found = git::run(
             &self.path,
             &["cat-file", "-e", &format!("{}^{{commit}}", commit.as_str())],
