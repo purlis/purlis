@@ -114,12 +114,13 @@ export function GitLabAccessTab({ plane }: { plane: PlaneId }) {
     <div className="agent-identity" data-testid="gitlab-access">
       <Notice
         cause="gitlab-access-one-login"
-        title="Chats use your sign-in"
+        title="Your sign-in replaces this"
         fixes={[{ label: "Open accounts", onPress: () => askSettingsLink(plane, ACCOUNTS) }]}
       >
-        A chat works as you, through the GitLab sign-in you make once for each host in Settings ›
-        You › Accounts, and needs no token of its own. purlis sets up no new token here. You can
-        still remove one set up before.
+        A chat on this machine works as you, through the GitLab sign-in you make once for each host
+        in Settings › You › Accounts. A chat on a pool uses its runner's token connection until
+        pools can use your sign-in. purlis sets up no new token here. You can still remove one set
+        up before.
       </Notice>
       {gone && (
         <Notice cause="gitlab-access-removed" title="Removed" onDismiss={() => setGone(null)}>

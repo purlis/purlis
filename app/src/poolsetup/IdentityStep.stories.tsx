@@ -19,13 +19,11 @@ const SIGNED_OUT: PoolSetupStep = {
   name: "Forge sign-in",
   state: "current",
   line: null,
-  findings: [
-    "You aren't signed in to github.com, so gh and git push won't work in a chat on the pool.",
-  ],
+  findings: ["You aren't signed in to github.com."],
   next: {
     id: "sign-in-to-forge",
     label: "Sign in to github.com",
-    does: "Signs you in to github.com, as Settings › Accounts does. Chats on the pool use that sign-in, and its token stays on this machine.",
+    does: "Signs you in to github.com in your browser, as Settings › Accounts does. Its token stays in this machine's keychain.",
     command: null,
     url: null,
   },
@@ -40,7 +38,7 @@ const SIGNED_OUT: PoolSetupStep = {
   machine: null,
   cause: null,
   checks: [],
-  forge: { kind: "github", host: "github.com" },
+  forge: { kind: "github", host: "github.com", browser: true },
 };
 
 const meta = {

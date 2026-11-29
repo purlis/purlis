@@ -453,7 +453,7 @@ pub enum SignIns {
 
 /// **How the person is signed in to the forge their repos are on** (#8244, ADR 0128): what the
 /// Forge sign-in step reads, from this machine's forge accounts as Settings › Accounts lists them.
-/// A chat on a pool works as that sign-in, so no agent identity is set up and none is read: not a
+/// The sign-in replaces an agent identity, so none is set up and none is read: not a
 /// persona's tool line, not an App's key or a token in a vault.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Identity {
@@ -461,13 +461,17 @@ pub enum Identity {
     SignedIn { host: String, login: String },
     /// No account is signed in on `host`: the first host the project's repos are on that purlis
     /// knows a forge at, else the first they are on, else github.com. `forge` is the forge there,
-    /// none where purlis knows none.
+    /// none where purlis knows none. `browser` is whether there is a browser sign-in on it: purlis's
+    /// own registration of the host, or an application the person pinned there (ADR 0128 D1.3); a
+    /// GitHub Enterprise Server or self-managed GitLab with none takes a token.
     SignedOut {
         host: String,
         forge: Option<crate::forge::Kind>,
+        browser: bool,
     },
-    /// This machine's forge accounts couldn't be read: why, in the core's words.
-    CannotTell(String),
+    /// This machine's forge accounts couldn't be read. Why is left to Settings › Accounts, which
+    /// says it in full: the core's sentence names the file's path, which the step doesn't show.
+    CannotTell,
 }
 
 impl Identity {
@@ -477,16 +481,33 @@ impl Identity {
         Identity::SignedOut {
             host: crate::forge::agentidentity::HOST.to_owned(),
             forge: Some(crate::forge::Kind::GitHub),
+            browser: true,
         }
     }
 }
 
-/// **The forge host the Forge sign-in step signs in to** (#8244): its kind (`github`, `gitlab`)
-/// and its host, for the window to open the sign-in Settings › Accounts opens there.
+/// **The forge host the Forge sign-in step signs in to** (#8244): its kind (`github`, `gitlab`),
+/// its host, and whether it has a browser sign-in, for the window to open the sign-in Settings ›
+/// Accounts opens there: the browser's where it has one, else a token's.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ForgeHost {
     pub kind: crate::forge::Kind,
     pub host: String,
+    pub browser: bool,
+}
+
+/// Whether `registration` signs in to `kind` in the browser: GitHub's device flow, GitLab's PKCE,
+/// as the window's two browser sign-ins take them.
+fn signs_in_by_browser(
+    kind: crate::forge::Kind,
+    registration: Option<&crate::forge::registration::Registration>,
+) -> bool {
+    use crate::forge::registration::Flow;
+    let flow = match kind {
+        crate::forge::Kind::GitHub => Flow::Device,
+        crate::forge::Kind::GitLab => Flow::Pkce,
+    };
+    registration.is_some_and(|registration| registration.flow == flow)
 }
 
 /// A pool's facts.
@@ -1016,23 +1037,31 @@ fn identity_reading(facts: &Facts) -> Reading {
         Identity::SignedOut {
             host,
             forge: Some(_),
+            browser,
         } => Reading::to_do(
-            format!(
-                "You aren't signed in to {host}, so gh and git push won't work in a chat on the \
-                 pool."
-            ),
+            format!("You aren't signed in to {host}."),
             Some(Action {
                 id: ActionId::SignInToForge,
                 label: format!("Sign in to {host}"),
-                does: format!(
-                    "Signs you in to {host}, as Settings › Accounts does. Chats on the pool use \
-                     that sign-in, and its token stays on this machine."
-                ),
+                does: if *browser {
+                    format!(
+                        "Signs you in to {host} in your browser, as Settings › Accounts does. Its \
+                         token stays in this machine's keychain."
+                    )
+                } else {
+                    format!(
+                        "Signs you in to {host} with a token you make there, as Settings › \
+                         Accounts does: {host} has no application for a browser sign-in. The \
+                         token stays in this machine's keychain."
+                    )
+                },
                 command: None,
                 url: None,
             }),
         ),
-        Identity::SignedOut { host, forge: None } => Reading::to_do(
+        Identity::SignedOut {
+            host, forge: None, ..
+        } => Reading::to_do(
             format!(
                 "Your repos are on {host}, and purlis knows no forge there, so it can't sign you \
                  in to it. If {host} is a GitHub Enterprise Server or a GitLab, add it in \
@@ -1040,8 +1069,8 @@ fn identity_reading(facts: &Facts) -> Reading {
             ),
             read_accounts_again(),
         ),
-        Identity::CannotTell(why) => Reading::to_do(
-            format!("purlis couldn't read your forge accounts: {why}"),
+        Identity::CannotTell => Reading::to_do(
+            "purlis couldn't read this machine's forge accounts. Settings › Accounts says why.",
             read_accounts_again(),
         ),
     }
@@ -1054,9 +1083,11 @@ fn sign_in_to(identity: &Identity) -> Option<ForgeHost> {
         Identity::SignedOut {
             host,
             forge: Some(kind),
+            browser,
         } => Some(ForgeHost {
             kind: *kind,
             host: host.clone(),
+            browser: *browser,
         }),
         _ => None,
     }
@@ -1359,8 +1390,8 @@ fn try_checks(steps: &[Step], pool: &str, tried: bool, repos: bool) -> Vec<Check
         Some(step) if step.state == StepState::Skipped => check(
             CheckOf::Identity,
             Verdict::Skip,
-            "gh and git push weren't checked: forge sign-in was skipped".to_owned(),
-            Some("In these chats, gh and git push can't reach your forge until you sign in."),
+            "Forge sign-in was skipped".to_owned(),
+            Some("Try it doesn't check gh or git push."),
         ),
         // C on #4469: with no repo there is nothing to check them against, signed in or not.
         _ if !repos => check(
@@ -1378,13 +1409,13 @@ fn try_checks(steps: &[Step], pool: &str, tried: bool, repos: bool) -> Vec<Check
                 "You're signed in to your forge: {}",
                 step.line.as_deref().unwrap_or("signed in")
             ),
-            Some("Chats on the pool use this sign-in for gh and git push."),
+            Some(POOL_CHATS_TODAY),
         ),
         _ => check(
             CheckOf::Identity,
             Verdict::Todo,
             "You're signed in to your forge".to_owned(),
-            Some("Forge sign-in signs you in, for gh and git push in these chats."),
+            Some("Forge sign-in signs you in."),
         ),
     });
     checks
@@ -1611,7 +1642,7 @@ pub fn read_pressed(
     // Each clone's remotes, read once: a git process a clone.
     let hosts = here
         .plane
-        .map(crate::forge::agentidentity::hosts_of_the_project)
+        .map(crate::forge::agentidentity::servers_of_the_project)
         .unwrap_or_default();
     // Contexts are read from the kubeconfig alone; the cluster itself only on a cluster's setup.
     let kubectl_named = here
@@ -1874,21 +1905,25 @@ fn sign_ins_of(here: &Here<'_>, docker: &Docker, name: &str) -> SignIns {
 fn identity_in(config: &Path, hosts: &[HostFound]) -> Identity {
     let keyring = crate::forge::accounts::keyring_at(config);
     match crate::forge::accounts::list(config, keyring.as_ref()) {
-        Ok(accounts) => identity_of(&accounts, hosts),
-        Err(why) => Identity::CannotTell(crate::shown::short(&why)),
+        // An application the person pinned on the host gives it a browser sign-in too (ADR 0128
+        // D1.3); one that can't be read gives none, so the token's sign-in is offered.
+        Ok(accounts) => match identity_of(&accounts, hosts) {
+            Identity::SignedOut {
+                host,
+                forge: Some(kind),
+                browser: false,
+            } => Identity::SignedOut {
+                browser: crate::forge::registration::resolve(config, kind, &host)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|registration| signs_in_by_browser(kind, Some(registration))),
+                host,
+                forge: Some(kind),
+            },
+            read => read,
+        },
+        Err(_) => Identity::CannotTell,
     }
-}
-
-/// **Whether an account's host is a repo's host**: the same, or the same name where one of them
-/// names a port and the other none (an account keeps the port it signed in on, a remote may not
-/// name one).
-fn same_host(account: &str, repo: &str) -> bool {
-    let name = |host: &str| {
-        host.split_once(':')
-            .map_or(host, |(name, _)| name)
-            .to_owned()
-    };
-    account == repo || (account.contains(':') != repo.contains(':') && name(account) == name(repo))
 }
 
 /// [`identity_in`] of `accounts` already read: signed in on one of `hosts`, else signed out of
@@ -1901,7 +1936,8 @@ fn identity_of(accounts: &[crate::forge::accounts::ForgeAccount], hosts: &[HostF
             .iter()
             .find(|account| {
                 account.state == State::SignedIn
-                    && on.is_none_or(|host| same_host(&account.host, host))
+                    // On the same server, host and port, never the host alone (#1850).
+                    && on.is_none_or(|server| account.host == server)
             })
             .map(|account| Identity::SignedIn {
                 host: account.host.clone(),
@@ -1922,6 +1958,9 @@ fn identity_of(accounts: &[crate::forge::accounts::ForgeAccount], hosts: &[HostF
             Identity::SignedOut {
                 host: found.host.clone(),
                 forge: found.kind,
+                browser: found.kind.is_some_and(|kind| {
+                    signs_in_by_browser(kind, crate::forge::registration::on(kind, &found.host))
+                }),
             }
         })
 }
@@ -1938,9 +1977,14 @@ pub enum InThePicker {
     NotOffered(String),
 }
 
-/// What the picker says of a pool whose chats have no forge sign-in to work as (#8244).
-pub const NO_IDENTITY_IN_THE_PICKER: &str = "Setup not finished: chats start there, but you aren't signed in to your forge, so gh and \
-     git push can't reach it.";
+/// What the picker says of a pool whose Forge sign-in step isn't done (#8244).
+pub const NO_IDENTITY_IN_THE_PICKER: &str =
+    "Setup not finished: chats start there, and you aren't signed in to your forge yet.";
+
+/// **What gh and git push use in a chat on a pool today** (#8244, ADR 0128 D9): the runner's token
+/// connection, until a runner's chat is paired with the desktop's proxy. Try it doesn't run them.
+pub const POOL_CHATS_TODAY: &str = "Try it doesn't check gh or git push. In a chat on a pool \
+     they use the runner's token connection until pools can use your sign-in.";
 
 /// What the picker says of a pool where a chat can't start.
 pub const CANNOT_START_IN_THE_PICKER: &str =
@@ -1980,7 +2024,7 @@ pub fn in_the_picker(config: &Path, pools: &[String]) -> Vec<(String, InThePicke
                 // No clone's remotes are read: any account signed in counts here.
                 in_the_picker_by(identity.get_or_insert_with(|| {
                     crate::forge::accounts::listed(config).map_or_else(
-                        |why| Identity::CannotTell(crate::shown::short(&why)),
+                        |_| Identity::CannotTell,
                         |accounts| identity_of(&accounts, &[]),
                     )
                 }))

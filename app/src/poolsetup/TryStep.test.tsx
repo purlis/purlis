@@ -12,7 +12,7 @@ import { TryStep } from "./TryStep";
 const check = (verdict: string, title: string, more: string | null = null): PoolSetupCheck => ({
   took_ms: null,
   waiting_on: null,
-  about: /forge|\bgh\b/.test(title) ? "identity" : /signed in/.test(title) ? "signins" : "chat",
+  about: /forge|\bgh\b/i.test(title) ? "identity" : /signed in/.test(title) ? "signins" : "chat",
   verdict,
   title,
   more,
@@ -223,10 +223,7 @@ describe("TryStep", () => {
     core();
     draw({
       ...PASSED,
-      checks: [
-        ...PASSED.checks,
-        check("skip", "gh and git push weren't checked: forge sign-in was skipped"),
-      ],
+      checks: [...PASSED.checks, check("skip", "Forge sign-in was skipped")],
     });
     expect(screen.getByRole("heading", { name: "dev-box works, except for this" })).toBeTruthy();
     expect(screen.queryByText("Everything passed")).toBeNull();

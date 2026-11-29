@@ -75,11 +75,13 @@ pub struct PoolSetupStep {
     pub forge: Option<PoolSetupForge>,
 }
 
-/// **A forge host to sign in to** (#8244): its kind (`github`, `gitlab`) and its host.
+/// **A forge host to sign in to** (#8244): its kind (`github`, `gitlab`), its host, and whether it
+/// has a browser sign-in; where it has none, the window signs in with a token.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct PoolSetupForge {
     pub kind: String,
     pub host: String,
+    pub browser: bool,
 }
 
 /// **A machine to open Connect with** (#6268): its route, and the Docker context it was read
@@ -330,6 +332,7 @@ pub fn shown(found: purlis_core::poolsetup::Resumed) -> PoolSetupShown {
                 forge: step.forge.as_ref().map(|forge| PoolSetupForge {
                     kind: word(&forge.kind),
                     host: forge.host.clone(),
+                    browser: forge.browser,
                 }),
                 undo: step.undo.as_ref().map(|undo| PoolSetupSee {
                     note: undo.note.clone(),

@@ -15,12 +15,20 @@ import { Action, Say, StepHead } from "./parts";
 /** Settings › You › Accounts, where the forge accounts are listed and signed out. */
 const ACCOUNTS: SettingsLink = { group: "you.accounts" };
 
+/** What gh and git push use in a chat on a pool today (ADR 0128 D9), said as the core says it. */
+const POOL_TODAY =
+  "In a chat on a pool, gh and git push use the runner's token connection until pools can use your sign-in.";
+
 /**
- * **Pool setup's Forge sign-in step** (#8244, ADR 0128): since One login, a chat on a pool works as
- * the person, through their own sign-in on the forge their repos are on, and no agent identity is
- * set up. The step says whether the person is signed in there, as Settings › Accounts reads it (the
- * core's `forge::accounts`), and signs them in in place with the dialogs Settings opens. It is done
- * once they are signed in, so Try it can start a chat on the pool that has gh and git push.
+ * **Pool setup's Forge sign-in step** (#8244, ADR 0128): since One login the person's own sign-in
+ * replaces an agent identity, and none is set up. The step says whether the person is signed in to
+ * the forge their repos are on, as Settings › Accounts reads it (the core's `forge::accounts`),
+ * and signs them in in place with the dialog Settings opens there: the browser's where the host has
+ * an application for it, else a token's. It is done once they are signed in.
+ *
+ * What it says of a pool is what is true today: a chat on a pool uses its runner's token connection
+ * for gh and git push until pools can use the person's sign-in (ADR 0128 D9), and Try it doesn't
+ * run them.
  *
  * The step keeps the id `identity`, so a setup saved with it skipped still loads. Nothing here
  * reads Agent identity's or GitLab access's items.
@@ -74,7 +82,7 @@ export function IdentityStep({
       <>
         <StepHead title="Forge sign-in" />
         <Say tone="attention" title="You skipped this for now">
-          In chats on {pool}, gh and git push can't reach your forge until you sign in.
+          You can sign in to your forge here, or in Settings › Accounts, at any time.
         </Say>
         {told}
         <Action main="Set it up now" busy={skipping} onMain={() => skip(false)} />
@@ -87,8 +95,9 @@ export function IdentityStep({
         <StepHead
           title="Signed in"
           tag={<Badge variant="ok">Done</Badge>}
-          lead={`Chats on ${pool} use your sign-in${step.line ? `, ${step.line},` : ""} for gh and git push.`}
+          lead={step.line ? `You're signed in as ${step.line}.` : "You're signed in."}
         />
+        <p className="pool-setup-p">{POOL_TODAY}</p>
         <p className="pool-setup-does">To see your accounts or sign out, open them in Settings.</p>
         <Action main="Continue to Try it" onMain={onNext}>
           <Button variant="ghost" onPress={() => askSettingsLink(plane, ACCOUNTS)}>
@@ -101,10 +110,7 @@ export function IdentityStep({
   const forge = step.next?.id === "sign-in-to-forge" ? step.forge : null;
   return (
     <>
-      <StepHead
-        title={forge ? `Sign in to ${forge.host}` : "Forge sign-in"}
-        lead="Chats on the pool use your own sign-in for gh and git push. Its token stays on this machine."
-      />
+      <StepHead title={forge ? `Sign in to ${forge.host}` : "Forge sign-in"} lead={POOL_TODAY} />
       {step.findings.map((finding) => (
         <p key={finding} className="pool-setup-p">
           {finding}
@@ -114,9 +120,9 @@ export function IdentityStep({
       <Action
         does={step.next?.does}
         main={step.next?.label}
-        onMain={forge ? () => setSigningIn("browser") : changed}
+        onMain={forge ? () => setSigningIn(forge.browser ? "browser" : "token") : changed}
       >
-        {forge && (
+        {forge?.browser && (
           <Button variant="secondary" onPress={() => setSigningIn("token")}>
             Sign in with a token…
           </Button>

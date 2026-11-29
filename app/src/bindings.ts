@@ -2420,8 +2420,9 @@ export const commands = {
 	 */
 	signingRemoveEverywhere: () => typedError<SigningDone[], string>(__TAURI_INVOKE("signing_remove_everywhere")),
 	/**
-	 *  **What the Agent identity tab draws**, read fresh. Each row proves itself against GitHub, so
-	 *  it shows what it acts as now.
+	 *  **What the Agent identity tab draws**, read fresh: the project file's lines and the names of the
+	 *  keys an unfinished App left. Since One login it only inspects and removes (#8244): no App's key
+	 *  is used to get a token, and GitHub is not asked.
 	 */
 	agentIdentities: (plane: PlaneId) => typedError<IdentitiesShown, string>(__TAURI_INVOKE("agent_identities", { plane })),
 	/**
@@ -15621,10 +15622,14 @@ export type PoolSetupFailed = {
 	step: string | null,
 };
 
-/**  **A forge host to sign in to** (#8244): its kind (`github`, `gitlab`) and its host. */
+/**
+ *  **A forge host to sign in to** (#8244): its kind (`github`, `gitlab`), its host, and whether it
+ *  has a browser sign-in; where it has none, the window signs in with a token.
+ */
 export type PoolSetupForge = {
 	kind: string,
 	host: string,
+	browser: boolean,
 };
 
 /**  A host key, as Connect shows it (#6266). */

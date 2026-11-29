@@ -74,22 +74,6 @@ export const Unfinished: Story = { beforeEach: () => answers({ ...NONE, pending:
 
 export const SetUp: Story = { beforeEach: () => answers({ ...NONE, rows: [ROW] }) };
 
-export const GitHubCouldNotConfirm: Story = {
-  beforeEach: () =>
-    answers({
-      ...NONE,
-      rows: [
-        {
-          ...ROW,
-          acts_as: null,
-          repos: null,
-          settings_page: null,
-          trouble: "This machine holds no key for this App, so purlis can't check it.",
-        },
-      ],
-    }),
-};
-
 export const WrittenByHand: Story = {
   beforeEach: () =>
     answers({

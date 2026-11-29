@@ -17,7 +17,7 @@ import { TryStep } from "./TryStep";
 const check = (verdict: string, title: string, more: string | null = null): PoolSetupCheck => ({
   took_ms: null,
   waiting_on: null,
-  about: /forge|\bgh\b/.test(title) ? "identity" : /signed in/.test(title) ? "signins" : "chat",
+  about: /forge|\bgh\b/i.test(title) ? "identity" : /signed in/.test(title) ? "signins" : "chat",
   verdict,
   title,
   more,
@@ -51,11 +51,7 @@ const READY: PoolSetupStep = {
   checks: [
     check("todo", "A chat starts on dev-box"),
     check("ok", "work is signed in"),
-    check(
-      "todo",
-      "You're signed in to your forge",
-      "Forge sign-in signs you in, for gh and git push in these chats.",
-    ),
+    check("todo", "You're signed in to your forge", "Forge sign-in signs you in."),
   ],
 };
 
@@ -197,11 +193,7 @@ export const WorksExceptForThis: Story = {
       checks: [
         check("ok", "A chat started on dev-box"),
         check("ok", "work is signed in"),
-        check(
-          "skip",
-          "gh and git push weren't checked: forge sign-in was skipped",
-          "In these chats, gh and git push can't reach your forge until you sign in.",
-        ),
+        check("skip", "Forge sign-in was skipped", "Try it doesn't check gh or git push."),
       ],
     },
   },

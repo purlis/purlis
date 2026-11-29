@@ -141,13 +141,13 @@ describe("Agent identity", () => {
 });
 
 describe("The one sign-in", () => {
-  it("says chats use the person's sign-in, and points to Accounts", async () => {
+  it("says the sign-in replaces it, what a pool uses today, and points to Accounts", async () => {
     fake({ agent_identities: NONE });
     const heard: SettingsLinkAsk[] = [];
     const hear = (event: Event) => heard.push((event as CustomEvent<SettingsLinkAsk>).detail);
     window.addEventListener(SETTINGS_LINK, hear);
     render(<AgentIdentityTab plane="p" />);
-    expect(await screen.findByText("Chats use your sign-in")).toBeTruthy();
+    expect(await screen.findByText("Your sign-in replaces this")).toBeTruthy();
     expect(screen.queryByText(/keeps working until then/)).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Open accounts" }));
     window.removeEventListener(SETTINGS_LINK, hear);

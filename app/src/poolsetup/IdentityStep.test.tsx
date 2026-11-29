@@ -14,13 +14,11 @@ const SIGNED_OUT: PoolSetupStep = {
   name: "Forge sign-in",
   state: "current",
   line: null,
-  findings: [
-    "You aren't signed in to github.com, so gh and git push won't work in a chat on the pool.",
-  ],
+  findings: ["You aren't signed in to github.com."],
   next: {
     id: "sign-in-to-forge",
     label: "Sign in to github.com",
-    does: "Signs you in to github.com in your browser, as Settings › Accounts does. Chats on the pool use that sign-in, and its token stays on this machine.",
+    does: "Signs you in to github.com in your browser, as Settings › Accounts does. Its token stays in this machine's keychain.",
     command: null,
     url: null,
   },
@@ -35,7 +33,7 @@ const SIGNED_OUT: PoolSetupStep = {
   machine: null,
   cause: null,
   checks: [],
-  forge: { kind: "github", host: "github.com" },
+  forge: { kind: "github", host: "github.com", browser: true },
 };
 
 const SIGNED_IN: PoolSetupStep = {
@@ -101,23 +99,32 @@ describe("IdentityStep", () => {
     });
   });
 
-  it("opens the token sign-in on the step's own host", async () => {
-    core({
-      forge_token_help: () => ({ host: "ghe.acme.internal", scopes: ["repo"], create_at: "" }),
-    });
+  it("signs in with a token where the host has no application for a browser sign-in", async () => {
+    const calls = core();
     draw({
       ...SIGNED_OUT,
       next: {
         id: "sign-in-to-forge",
         label: "Sign in to ghe.acme.internal",
-        does: "Signs you in to ghe.acme.internal.",
+        does: "Signs you in to ghe.acme.internal with a token you make there.",
         command: null,
         url: null,
       },
-      forge: { kind: "github", host: "ghe.acme.internal" },
+      forge: { kind: "github", host: "ghe.acme.internal", browser: false },
     });
-    await userEvent.click(screen.getByRole("button", { name: "Sign in with a token…" }));
+    expect(screen.queryByRole("button", { name: "Sign in with a token…" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Sign in to ghe.acme.internal" }));
     expect(await screen.findByDisplayValue("ghe.acme.internal")).toBeTruthy();
+    expect(calls.some((call) => call.cmd === "forge_device_sign_in_start")).toBe(false);
+  });
+
+  it("says what a chat on a pool uses today, and never that it uses the sign-in", () => {
+    core();
+    draw(SIGNED_IN);
+    expect(
+      screen.getByText(/use the runner's token connection until pools can use your sign-in/),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Chats on dev-box use your sign-in/)).toBeNull();
   });
 
   it("never calls Agent identity's or GitLab access's refused routes, in any state", async () => {

@@ -228,12 +228,13 @@ export function AgentIdentityTab({ plane }: { plane: PlaneId }) {
     <div className="agent-identity" data-testid="agent-identity">
       <Notice
         cause="agent-identity-one-login"
-        title="Chats use your sign-in"
+        title="Your sign-in replaces this"
         fixes={[{ label: "Open accounts", onPress: () => askSettingsLink(plane, ACCOUNTS) }]}
       >
-        A chat works as you, through the sign-in you make once for each forge host in Settings › You
-        › Accounts, and needs no App of its own. purlis sets up no new identity here. You can still
-        remove one set up before.
+        A chat on this machine works as you, through the sign-in you make once for each forge host
+        in Settings › You › Accounts. A chat on a pool uses its runner's token connection until
+        pools can use your sign-in. purlis sets up no new identity here. You can still remove one
+        set up before.
       </Notice>
       {gone && <Removed gone={gone} onDismiss={() => setGone(null)} onOpenFailed={setTrouble} />}
       {trouble && (
@@ -260,7 +261,7 @@ export function AgentIdentityTab({ plane }: { plane: PlaneId }) {
         <EmptyState
           mark={BadgeCheck}
           headline="Nothing is set up here"
-          body="Chats use your own sign-in, so there is nothing to set up."
+          body="Your own sign-in, made in Settings › You › Accounts, replaces an agent identity."
           testid="agent-identity-nothing"
         />
       )}

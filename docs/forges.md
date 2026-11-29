@@ -217,7 +217,9 @@ the sign-in. With one login on:
   untouched: an owner may uninstall it.
 - **Pool setup's Forge sign-in step** (once Agent identity) is done once you are signed in to the
   forge your repos are on, as Settings › Accounts reads it, and signs you in in place. A setup
-  saved with the step skipped stays skipped.
+  saved with the step skipped stays skipped. A chat on a pool keeps its runner's token connection
+  until pools can use your sign-in (see Runners, above). Agent identity's tab only inspects and
+  removes, and inspecting no longer contacts GitHub.
 - **Nothing is deleted for you.** purlis removes its own record and, on your yes, the vault key.
 - **A teammate on an older build** keeps the old route until they update. The two builds agree
   about the repo, and differ only about the credential.
