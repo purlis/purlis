@@ -265,3 +265,38 @@ div[data-scope="reserved"][data-part="root"] {
 [data-scope="reserved"][data-part="lock"] {
   visibility: hidden;
 }
+
+/* **The confirm list** (#8118, `ConfirmList.tsx`): its two lists, one under the other, each with
+   its head over a box of seven items that scrolls, the "N more" line held at the box's foot over
+   the items under it, on the dialog's own ground. Its box's height is set as it is laid out, so
+   heads between the items are in it. */
+[data-scope="confirm-list"][data-part="lists"] {
+  display: grid;
+  gap: var(--space-4);
+}
+
+[data-scope="confirm-list"][data-part="list"] {
+  display: grid;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+[data-scope="confirm-list"][data-part="head"] {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  margin: 0;
+}
+
+[data-scope="confirm-list"][data-part="list"]
+  > [data-scope="list"][data-part="keys"]
+  > [data-scope="list"][data-part="body"] {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+[data-scope="confirm-list"] [data-confirm-more] {
+  position: sticky;
+  inset-block-end: 0;
+  background-color: var(--surface-overlay);
+}

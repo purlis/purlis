@@ -9,8 +9,8 @@
  * story data. Every story draws a dialog, so every picture is of the page.
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { useEffect, useRef, useState } from "react";
-import { expect, userEvent, waitFor, within } from "storybook/test";
+import { useRef, useState } from "react";
+import { expect, waitFor, within } from "storybook/test";
 import {
   atTwiceTheText,
   expectReadableAtTwiceTheText,
@@ -157,9 +157,6 @@ function Opened({
   const held = useRef<(() => void) | null>(null);
   const filter = useRef<HTMLButtonElement>(null);
   const view = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (open && dropping) setLost(drop === "nothing" ? "the opener" : drop);
-  }, [open, dropping, drop]);
   const close = (how: string) => {
     setSaid(how);
     setOpen(false);
@@ -172,7 +169,17 @@ function Opened({
             Finished
           </Button>
         )}
-        {lost === "nothing" && <Button onPress={() => setOpen(true)}>{list.act}…</Button>}
+        {lost === "nothing" && (
+          <Button
+            onPress={() => {
+              setOpen(true);
+              // Gone once the list is up, not as it opens.
+              if (dropping) setTimeout(() => setLost(drop === "nothing" ? "the opener" : drop), 0);
+            }}
+          >
+            {list.act}…
+          </Button>
+        )}
       </section>
       {drop === "nothing" && (
         <Checkbox isSelected={dropping} onChange={setDropping}>
@@ -199,13 +206,13 @@ function Opened({
           unmeasured={list.unmeasured ?? unmeasuredIn(list.goes)}
           onClose={() => {
             close("Cancelled");
-            setLost("nothing");
+            if (drop === "nothing") setLost("nothing");
           }}
           onAct={() => {
             setActs((was) => was + 1);
             const answered = () => {
-              setSaid("Answered");
-              setLost("nothing");
+              close("Answered");
+              if (drop === "nothing") setLost("nothing");
             };
             if (answer === "at once") {
               answered();
@@ -237,8 +244,11 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+/** The keyboard and pointer a story's run hands its `play`. */
+type User = Parameters<NonNullable<Story["play"]>>[0]["userEvent"];
+
 /** Opens the list from its button, and hands back the dialog. */
-async function opened(name: string): Promise<HTMLElement> {
+async function opened(userEvent: User, name: string): Promise<HTMLElement> {
   const page = within(document.body);
   await userEvent.click(page.getByRole("button", { name: /…$/ }));
   return page.findByRole("dialog", { name });
@@ -285,8 +295,8 @@ export const BulkPutAwayList: Story = {
       ],
     },
   },
-  play: async () => {
-    const dialog = await opened("Put folders away?");
+  play: async ({ userEvent }) => {
+    const dialog = await opened(userEvent, "Put folders away?");
     const goes = listOf(dialog, "Goes");
     const items = itemsOf(goes);
     await expect(items).toHaveLength(12);
@@ -332,8 +342,8 @@ export const DiskPressureReview: Story = {
       stays: [staying(FOLDERS[40], ALREADY_FINISHED), staying(FOLDERS[41], "#8005 is open")],
     },
   },
-  play: async () => {
-    const dialog = await opened("Remove what can go?");
+  play: async ({ userEvent }) => {
+    const dialog = await opened(userEvent, "Remove what can go?");
     const items = itemsOf(listOf(dialog, "Goes"));
     await expect(
       items.map((item) => item.querySelector("[data-confirm-fate]")?.textContent),
@@ -354,8 +364,8 @@ export const OneGoesOneStays: Story = {
       stays: [staying(FOLDERS[3], NOT_FINISHED)],
     },
   },
-  play: async () => {
-    const dialog = await opened("Put folders away?");
+  play: async ({ userEvent }) => {
+    const dialog = await opened(userEvent, "Put folders away?");
     await expect(summaryOf(dialog)).toBe("1 folder goes, 2.4 GB back · 1 stays");
     await pictureNow();
   },
@@ -373,8 +383,8 @@ export const NothingGoes: Story = {
       stays: [staying(FOLDERS[4], NOT_FINISHED), staying(FOLDERS[5], "A chat is working in it")],
     },
   },
-  play: async () => {
-    const dialog = await opened("Put folders away?");
+  play: async ({ userEvent }) => {
+    const dialog = await opened(userEvent, "Put folders away?");
     await expect(within(dialog).queryByRole("grid", { name: /^Goes\b/ })).toBeNull();
     await expect(summaryOf(dialog)).toBe("2 stay");
     const main = within(dialog).getByRole("button", { name: "Put away" });
@@ -382,7 +392,9 @@ export const NothingGoes: Story = {
     await expect(main).toHaveAccessibleDescription("Nothing in this list can go.");
     await pictureNow();
     await userEvent.click(main);
-    await expect(within(document.body).getByRole("status")).toHaveTextContent("· 0 acts");
+    await expect(within(document.body).getByRole("status", { hidden: true })).toHaveTextContent(
+      "· 0 acts",
+    );
     await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(within(document.body).queryByRole("dialog")).toBeNull());
   },
@@ -398,8 +410,8 @@ export const WaitsForItsAnswer: Story = {
     answer: "when told",
     list: { ...PUT_AWAY, goes: PUT_AWAY_GOES.slice(0, 3), stays: [] },
   },
-  play: async () => {
-    const dialog = await opened("Put folders away?");
+  play: async ({ userEvent }) => {
+    const dialog = await opened(userEvent, "Put folders away?");
     const main = within(dialog).getByRole("button", { name: "Put away" });
     await userEvent.click(main);
     await waitFor(() => expect(main).toHaveAttribute("aria-disabled", "true"));
@@ -427,8 +439,8 @@ export const ChangedItems: Story = {
       stays: [],
     },
   },
-  play: async () => {
-    const dialog = await opened("Put folders away?");
+  play: async ({ userEvent }) => {
+    const dialog = await opened(userEvent, "Put folders away?");
     const items = itemsOf(listOf(dialog, "Goes"));
     const marked = items.filter((item) => item.querySelector("[data-confirm-changed]") !== null);
     await expect(marked).toHaveLength(2);
@@ -456,8 +468,8 @@ export const LongLists: Story = {
       stays: [staying(FOLDERS[90], NOT_FINISHED), staying(FOLDERS[91], ALREADY_FINISHED)],
     },
   },
-  play: async () => {
-    const dialog = await opened("Put folders away?");
+  play: async ({ userEvent }) => {
+    const dialog = await opened(userEvent, "Put folders away?");
     const goes = listOf(dialog, "Goes");
     const stays = listOf(dialog, "Stays");
     const items = itemsOf(goes);
@@ -525,8 +537,8 @@ export const GroupHeads: Story = {
       stays: [],
     },
   },
-  play: async () => {
-    const dialog = await opened("Mark folders done?");
+  play: async ({ userEvent }) => {
+    const dialog = await opened(userEvent, "Mark folders done?");
     const goes = listOf(dialog, "Goes");
     const first = within(goes).getByRole("rowgroup", { name: "Becomes finished" });
     const second = within(goes).getByRole("rowgroup", { name: "Stays where it is" });
@@ -571,17 +583,17 @@ export const SizeSlots: Story = {
       stays: [],
     },
   },
-  play: async () => {
-    const dialog = await opened("Remove what can go?");
+  play: async ({ userEvent }) => {
+    const dialog = await opened(userEvent, "Remove what can go?");
     const items = itemsOf(listOf(dialog, "Goes"));
-    const slot = (at: number) => items[at].querySelector<HTMLElement>("[data-confirm-size]")!;
+    const slot = (at: number) => items[at].querySelector<HTMLElement>("[data-confirm-size]");
     await expect(slot(0)).toHaveTextContent("4.2 GB");
     await expect(items[0]).not.toHaveAccessibleDescription(/Measured/);
     await expect(slot(1)).toHaveTextContent("2.6 GB");
     await expect(items[1]).toHaveAccessibleDescription("Measured 2 hours ago");
     await expect(slot(2)).toHaveTextContent("—");
     await expect(within(items[2]).getByRole("img", { name: "Not measured yet" })).toBe(
-      slot(2).querySelector('[role="img"]'),
+      slot(2)?.querySelector('[role="img"]'),
     );
     await expect(slot(3)).toHaveTextContent("Size unknown");
     await pictureNow();
@@ -589,11 +601,11 @@ export const SizeSlots: Story = {
     await untilFocused(() => items[0], "the list starts on its first item");
     await userEvent.keyboard("{ArrowDown}");
     await waitFor(() =>
-      expect(within(document.body).getByRole("tooltip")).toHaveTextContent("Measured 2 hours ago"),
+      expect(document.querySelector('[role="tooltip"]')).toHaveTextContent("Measured 2 hours ago"),
     );
     await userEvent.keyboard("{ArrowDown}{ArrowDown}");
     await waitFor(() =>
-      expect(within(document.body).getByRole("tooltip")).toHaveTextContent("du could not read it"),
+      expect(document.querySelector('[role="tooltip"]')).toHaveTextContent("du could not read it"),
     );
   },
 };
@@ -603,23 +615,32 @@ export const SizeSlots: Story = {
 export const AtTwiceTheText: Story = {
   decorators: [atTwiceTheText],
   args: BulkPutAwayList.args,
-  play: async () => {
-    const dialog = await opened("Put folders away?");
+  play: async ({ userEvent }) => {
+    const dialog = await opened(userEvent, "Put folders away?");
     const items = itemsOf(listOf(dialog, "Goes"));
     expectReadableAtTwiceTheText(items.slice(0, 7));
     await pictureNow();
   },
 };
 
+/** A list of two going and none staying, for the closes. */
+const TWO_GO: Shown = { ...PUT_AWAY, goes: PUT_AWAY_GOES.slice(0, 2), stays: [] };
+
+/** Until the opener has gone, as the view takes it away while the list is up. */
+const untilTheOpenerIsGone = () =>
+  waitFor(() =>
+    expect(within(document.body).queryByRole("button", { name: /…$/, hidden: true })).toBeNull(),
+  );
+
 /**
  * **`a_closed_confirm_list_returns_focus_to_its_opener_then_its_tile_then_the_list`** (R-391):
  * closed by Cancel, the keyboard is on its opener.
  */
 export const ReturnsToItsOpener: Story = {
-  args: { list: { ...PUT_AWAY, goes: PUT_AWAY_GOES.slice(0, 2), stays: [] } },
-  play: async () => {
+  args: { list: TWO_GO },
+  play: async ({ userEvent }) => {
     const opener = within(document.body).getByRole("button", { name: "Put away…" });
-    const dialog = await opened("Put folders away?");
+    const dialog = await opened(userEvent, "Put folders away?");
     await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await untilFocused(() => opener, "Cancel: the keyboard is back on the opener");
   },
@@ -627,9 +648,10 @@ export const ReturnsToItsOpener: Story = {
 
 /** With its opener gone while it is open, closed by Esc, the keyboard is on the tile's filter. */
 export const ReturnsToItsTile: Story = {
-  args: { drop: "the opener", list: ReturnsToItsOpener.args!.list },
-  play: async () => {
-    await opened("Put folders away?");
+  args: { drop: "the opener", list: TWO_GO },
+  play: async ({ userEvent }) => {
+    await opened(userEvent, "Put folders away?");
+    await untilTheOpenerIsGone();
     await userEvent.keyboard("{Escape}");
     await untilFocused(
       () => within(document.body).queryByRole("button", { name: "Finished" }),
@@ -640,9 +662,10 @@ export const ReturnsToItsTile: Story = {
 
 /** With the opener and the filter both gone, closed by its main button, it is on the list. */
 export const ReturnsToTheList: Story = {
-  args: { drop: "the opener and the filter", list: ReturnsToItsOpener.args!.list },
-  play: async () => {
-    const dialog = await opened("Put folders away?");
+  args: { drop: "the opener and the filter", list: TWO_GO },
+  play: async ({ userEvent }) => {
+    const dialog = await opened(userEvent, "Put folders away?");
+    await untilTheOpenerIsGone();
     await userEvent.click(within(dialog).getByRole("button", { name: "Put away" }));
     await untilFocused(
       () =>
@@ -662,13 +685,14 @@ export const ReturnsToTheList: Story = {
  */
 export const FocusLandsOnANamedElement: Story = {
   args: ReturnsToItsOpener.args,
-  play: async () => {
+  play: async ({ userEvent }) => {
     const page = within(document.body);
     for (const gone of [false, true]) {
       const box = page.getByRole("checkbox", { name: "The opener goes while the list is open" });
       if ((box as HTMLInputElement).checked !== gone) await userEvent.click(box);
       for (const how of ["main", "Cancel", "Esc"] as const) {
-        const dialog = await opened("Put folders away?");
+        const dialog = await opened(userEvent, "Put folders away?");
+        if (gone) await untilTheOpenerIsGone();
         if (how === "Esc") await userEvent.keyboard("{Escape}");
         else
           await userEvent.click(
