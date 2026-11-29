@@ -691,6 +691,7 @@ export function List<T extends object>({
       onEscape();
       return;
     }
+    if (movedFromAStuckLine(event)) return;
     foldKeys(event);
   };
   return (
@@ -735,6 +736,31 @@ export function List<T extends object>({
       </ListFolds.Provider>
     </div>
   );
+}
+
+/**
+ * **↑ and ↓ from a group's line that sticks go to the row before and after it** (#8117, R-392).
+ * A line stuck at the top of its scroller stands over the rows scrolling up under it, so its top
+ * is below the next row's; React Aria reads that as a list laid out bottom to top and would send
+ * ↑ to the row under the line and ↓ to the row above it (`ListKeyboardDelegate.isReversed`). A
+ * line sticks only where the list is drawn whole, so every row is in the document, in its order.
+ * The row is focused without a scroll: React Aria hears it and brings it into sight, below what
+ * is pinned, as it does for its own moves. Shift and the other modifiers stay React Aria's.
+ */
+function movedFromAStuckLine(event: ReactKeyboardEvent<HTMLElement>): boolean {
+  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return false;
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
+  const line = event.target;
+  if (!(line instanceof HTMLElement) || !line.matches('[role="row"][data-sticky]')) return false;
+  const grid = line.closest('[role="grid"]');
+  if (grid === null) return false;
+  const rows = [...grid.querySelectorAll<HTMLElement>('[role="row"]')];
+  const to = rows[rows.indexOf(line) + (event.key === "ArrowUp" ? -1 : 1)];
+  if (to === undefined) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  to.focus({ preventScroll: true });
+  return true;
 }
 
 /** The room a list drawn in part keeps between its rows and around them, in px. */
