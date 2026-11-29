@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795955878589,
+  "lastUpdate": 1795956903695,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -60564,6 +60564,48 @@ window.BENCHMARK_DATA = {
             "value": 101.71684200000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.377, 101.597, 101.717, 101.794, 102.649 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "000c16dbea5b106a6dc5e4ba3d9e60d78191d642",
+          "message": "FS-W0 carry-over: awayAndBack on a fake clock, every cost test wired as main.tsx (#8063) (#8105)\n\n* Cost tests: awayAndBack on a fake clock from the leaving on, and every cost test wired as main.tsx (#8063)\n\nThe away/back counts depended on how long a busy runner took: the gauge's\nread AFTER_A_MOVE_MS after the return, and a sandbox notice's, fell inside\nthe ten minutes' count now and then. From the leaving on, the frames, timers\nand performance.now are fake, so both cases move time by the same steps.\n\nThe other cost tests now share the reads as main.tsx does, and a test pins\nthe lane-change part of the share key with no tick between the asks.\n\nPart of #7889.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JH00WJQ6BSF6QQKR59D9PR\nPurlis-Persona: steward\n\n* A window away reads no chat gauge, and no asks while dark; awayAndBack lets time pass while away (#8063)\n\nThe frozen clock in awayAndBack.cost.test.tsx hid a cost that grows with\nthe time away. With 10 s of fake time between tellings, the held store's\n250 ms timer told each move, and the open pane's gauge read chat_usage at\nthe move and 2 s later: 12 -> 120 for one minute against ten. asks_waiting\ngrew the same way (14 -> 122), one read a project a settled burst.\n\n- ChatGauge: a move's read and its AFTER_A_MOVE_MS re-read go through\n  whenDrawing, so they are owed while the window is not drawn: one read a\n  gauge on the return.\n- asks.ts: a settled burst's read goes through whenDrawingOrHidden (new in\n  whenDrawing.ts). It waits while the window is visible but dark, and a\n  hidden window still reads, because the Dock badge (#5999) is in sight then.\n- awayAndBack: fake timers from before the mount (shouldAdvanceTime), the\n  real wait replaced, manual tick mode from there on, and real 10 s ticks.\n  The held store's module timer is cleared between cases (tellAll). The\n  bounds are now stated: one commit a telling while away, plus the hand's\n  due reminders; a hidden window's asks at most one a project a telling;\n  and the time-away summary's runners_away once a project past AWAY_AFTER_MS.\n- The shareTheReads wiring of the other six cost tests and the new\n  sharedReads test are reverted to main: FS-W4a (#7912) covers them.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JN8ZVC3DPE2M44GQ033BAE\nPurlis-Persona: steward\n\n* A hidden window's asks are pinned, and a read owed while dark runs as the window is hidden (#8063)\n\nwhenDrawingOrHidden runs what it owed while visible and dark on visibilitychange to hidden,\nso the Dock badge is not left stale. whenDrawing.test.ts pins whenDrawingOrHidden; awayAndBack's\nhidden case gets a lower bound on asks_waiting. Changelog fragment.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JSPSN9JD70ZSBA4RSFQ8Y8\nPurlis-Persona: steward\n\n* awayAndBack: each case's window forgets the read store, as a new window does (#8063)\n\nThe one-minute and ten-minute cases are one test and two windows. The\nstore's gcTime-0 drop of a key runs on a timer, which on the fake clock\nnever ran, so the ten-minute window was handed the one-minute window's\nsandboxState: following its settings through the first window's\nlisteners, and answered at a fake Date past the second window's mount,\nso fresh to it. Its sandbox notices asked nothing as they mounted, drew\nnothing, and drew all at once at the return: the extra commit in both\ndark cases, and sandbox_state asked once instead of twice. gone() now\ncalls forgetTheReads(), as test-setup.ts does after each test.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8KDT8HK2MDMFQ8BKXE0ZERW\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T11:46:35Z",
+          "tree_id": "a7896468b6f526e6a368c68022df8cb9ea5de219",
+          "url": "https://github.com/purlis/purlis/commit/000c16dbea5b106a6dc5e4ba3d9e60d78191d642"
+        },
+        "date": 1795956895991,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3717425,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.362, 0.368, 0.372, 0.377, 0.386 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.418757,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.257, 16.281, 16.419, 16.483, 16.486 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5343075,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.223, 101.239, 101.534, 101.641, 101.750 ms"
           }
         ]
       }
