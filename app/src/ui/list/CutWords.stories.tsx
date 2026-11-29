@@ -88,9 +88,22 @@ function expectCutAtWords(inside: HTMLElement, step: string): void {
     const shown = name.querySelector<HTMLElement>('[aria-hidden="true"]');
     const drawn = shown?.textContent ?? "";
     const words = whole.split(" ");
+    const clipped = name.dataset.clipped !== undefined;
+    // Whatever is drawn fits its box, but a first word wider than the box, clipped at its edge.
+    if (shown !== null && !clipped) {
+      const width = penFor(shown).measureText(drawn).width;
+      // Half a pixel is a rounding, not a cut (`drawnCut.ts`).
+      if (width > name.clientWidth + 0.5)
+        faults.push(`"${drawn}" takes ${width.toFixed(1)} px of ${name.clientWidth}`);
+    }
     if (drawn === whole) continue;
-    if (name.dataset.clipped !== undefined) {
-      if (drawn !== words[0]) faults.push(`"${drawn}" is clipped but is not "${words[0]}"`);
+    // A first word alone: wider than its box and clipped, or with no room for its "…".
+    if (drawn === words[0]) {
+      if (name.dataset.cut === undefined) faults.push(`"${drawn}" is cut but not said to be`);
+      continue;
+    }
+    if (clipped) {
+      faults.push(`"${drawn}" is clipped but is not "${words[0]}"`);
       continue;
     }
     if (!drawn.endsWith(ELLIPSIS)) {
@@ -105,12 +118,6 @@ function expectCutAtWords(inside: HTMLElement, step: string): void {
       i < last ? word === words[i] : words[i]?.replace(TRAILING_PUNCTUATION, "") === word,
     );
     if (!atWords) faults.push(`"${drawn}" ends inside a word of "${whole}"`);
-    if (shown !== null) {
-      const width = penFor(shown).measureText(drawn).width;
-      // Half a pixel is a rounding, not a cut (`drawnCut.ts`).
-      if (width > name.clientWidth + 0.5)
-        faults.push(`"${drawn}" takes ${width.toFixed(1)} px of ${name.clientWidth}`);
-    }
   }
   if (faults.length > 0) throw new Error(`${step}: ${faults.join("; ")}`);
 }
@@ -128,15 +135,26 @@ async function untilFitted(inside: HTMLElement): Promise<void> {
   );
 }
 
+/** **A geometry token in px**, as the theme resolves it now: the computed length of a padding
+ *  set to it, on an element no layout is asked of. */
+function tokenPx(token: string): number {
+  const probe = document.createElement("span");
+  probe.style.paddingInlineStart = `var(${token})`;
+  document.body.append(probe);
+  const px = parseFloat(getComputedStyle(probe).paddingInlineStart);
+  probe.remove();
+  return px;
+}
+
 /**
- * **What a dense list's row takes from its list's width around its parts**, in px: the list's
- * own padding (`--space-2`) and the row's (`--space-3`), at each end, at the root's text size.
- * Read once per story, from the root's size, never from a row's layout.
+ * **What a dense list's row takes from its list's width around its parts**, in px: the list
+ * body's own padding (`--space-2`) and the dense row's (`--space-3`) at each end, and the row's
+ * gap between parts (`--space-3`), read from the tokens `list.css` draws them with.
  */
 function denseRowInset(): { inset: number; gap: number } {
-  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-  const space = (n: number) => (n * rem) / 14;
-  return { inset: 2 * space(4) + 2 * space(6), gap: space(6) };
+  const body = tokenPx("--space-2");
+  const row = tokenPx("--space-3");
+  return { inset: 2 * body + 2 * row, gap: row };
 }
 
 /** A name in a box `width` px wide, on its own. */
@@ -358,11 +376,16 @@ export const ASidebarOf168Folders: Story = {
     const list = within(canvasElement).getByRole("grid", { name: "Folders" });
     await expect(within(list).getAllByRole("row")).toHaveLength(168);
     expectCutAtWords(canvasElement, "168 folders at 300 px");
-    // Sidebar names keep more than their first word or three (bug 13).
+    // Sidebar names keep more than their first word or three (bug 13): at 300 px, at least
+    // half the rows draw four words or more.
     const kept = [...canvasElement.querySelectorAll('[data-part="cut-words"] [aria-hidden]')].map(
       (one) => (one.textContent ?? "").split(" ").length,
     );
-    await expect(Math.max(...kept)).toBeGreaterThan(3);
+    const keepingFour = kept.filter((words) => words > 3).length;
+    await expect(
+      keepingFour / kept.length,
+      "rows that keep four words or more",
+    ).toBeGreaterThanOrEqual(0.5);
     await tabInto(() => list);
     const first = within(list).getAllByRole("row")[0];
     await untilFocused(() => first, "168 folders: Tab reaches the first row");

@@ -13,6 +13,7 @@
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { countReactsCommits, renderedBy } from "../../reactCommits.testkit";
+import { drawPerson, personInForce } from "../../theme/theme";
 import { A_VERY_LONG_BRANCH_NAME, NAMES, ROWS } from "./cutWords.testkit";
 import { CutRoom, CutWords } from "./CutWords";
 import { List, ListRow } from "./List";
@@ -202,6 +203,25 @@ describe("CutWords", () => {
     for (const name of NAMES) expect(timesMeasured(name), `${name}, after a face`).toBe(2);
     expect(drawnPer() - before).toBe(ROWS.length);
     expect(layoutReads).toBe(0);
+  });
+
+  it("measures every name once more when the person's layer is drawn again, where a font is chosen", () => {
+    render(
+      <CutRoom>
+        {ROWS.slice(0, 24).map((row) => (
+          <p key={row.id}>
+            <CutWords text={row.name} less={0} />
+          </p>
+        ))}
+      </CutRoom>,
+    );
+    act(() => room.widthTo(roomOf(), 200));
+    const names = [...new Set(ROWS.slice(0, 24).map((row) => row.name))];
+    const timesMeasured = (text: string) => room.measured.filter((one) => one === text).length;
+    for (const name of names) expect(timesMeasured(name), name).toBe(1);
+    // Settings draws the person's layer again (a font chosen): the widths kept are dropped.
+    act(() => drawPerson(personInForce()));
+    for (const name of names) expect(timesMeasured(name), `${name}, after the layer`).toBe(2);
   });
 
   it("listens with one observer a list and one font listener for every list (W2)", () => {

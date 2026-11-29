@@ -18,8 +18,9 @@ export type Measure = (text: string, font: string) => number;
 /** The mark a cut name ends on, U+2026. */
 export const ELLIPSIS = "…";
 
-/** What a cut never ends on before its "…": `,` `;` `:` `.` `–` `—` and white space. */
-const TRAILING = /[,;:.–—\s]+$/u;
+/** What a cut never ends on before its "…": `,` `;` `:` `.` `–` `—`, CJK and fullwidth
+ *  punctuation (`、` `。` `，` `；` `：` `！` `？`), a word's own `…`, and white space. */
+const TRAILING = /[,;:.–—、。，；：！？…\s]+$/u;
 
 /** A name as it is drawn in a box. */
 export interface Cut {
@@ -28,8 +29,8 @@ export interface Cut {
   /** Whether any of the name is not drawn, or is drawn past the box's edge: its tooltip and
    *  its reader then carry it whole. */
   cut: boolean;
-  /** Whether `drawn` is a first word wider than the box, drawn whole and clipped at its edge,
-   *  with no "…". */
+  /** Whether `drawn` is a first word wider than the box, drawn whole and clipped at its edge.
+   *  A first word drawn alone, with no "…", is either this or one with no room for its "…". */
   clipped: boolean;
   /** How wide `drawn` is. */
   width: number;
@@ -40,7 +41,8 @@ const wordsOf = (name: string): string[] => name.trim().split(/\s+/u).filter(Boo
 
 /**
  * **`name` cut to `room` px at a word**: whole while it fits; else the most whole words that fit
- * with "…" after them, their trailing punctuation trimmed; else its first word whole, clipped.
+ * with "…" after them, their trailing punctuation trimmed; else its first word whole, clipped
+ * where it is wider than the room.
  * Prefix widths only grow with the words in them, so the most that fit is found by halving, and
  * a measurer that keeps its answers is asked each text once however often the room changes.
  */
@@ -74,8 +76,12 @@ export function wordCut(name: string, room: number, measure: Measure, font: stri
     if (text !== "")
       return { drawn: `${text}${ELLIPSIS}`, cut: true, clipped: false, width: drawnWidth };
   }
+  // The first whole word is always drawn (D8.8): never "…" alone, which says nothing of the
+  // name. Clipped at the box's edge only where it is wider than the box; either way the name is
+  // cut, so its row says it whole in its tooltip, as its reader does.
   const first = words[0] ?? "";
-  return { drawn: first, cut: true, clipped: true, width: measure(first, font) };
+  const firstWidth = measure(first, font);
+  return { drawn: first, cut: true, clipped: firstWidth > room, width: firstWidth };
 }
 
 /**
