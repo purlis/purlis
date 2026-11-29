@@ -352,12 +352,21 @@ export function expectFocusInSight(): void {
 export function expectDrawnWhole(surface: HTMLElement, step: string): void {
   const box = surface.getBoundingClientRect();
   if (box.width === 0 || box.height === 0) throw new Error(`${step}: it is not drawn`);
-  const inset = 2;
+  // A rounded corner's point is taken inside its curve: a corner of radius r leaves r(1 - 1/√2)
+  // of its square outside the shape, and a point there is the page behind it.
+  const drawn = getComputedStyle(surface);
+  const inset = (radius: string) => Math.ceil((parseFloat(radius) || 0) * 0.3) + 2;
+  const [tl, tr, bl, br] = [
+    drawn.borderTopLeftRadius,
+    drawn.borderTopRightRadius,
+    drawn.borderBottomLeftRadius,
+    drawn.borderBottomRightRadius,
+  ].map(inset);
   const points: [string, number, number][] = [
-    ["its top left corner", box.left + inset, box.top + inset],
-    ["its top right corner", box.right - inset, box.top + inset],
-    ["its bottom left corner", box.left + inset, box.bottom - inset],
-    ["its bottom right corner", box.right - inset, box.bottom - inset],
+    ["its top left corner", box.left + tl, box.top + tl],
+    ["its top right corner", box.right - tr, box.top + tr],
+    ["its bottom left corner", box.left + bl, box.bottom - bl],
+    ["its bottom right corner", box.right - br, box.bottom - br],
     ["its centre", (box.left + box.right) / 2, (box.top + box.bottom) / 2],
   ];
   const was = surface.style.pointerEvents;

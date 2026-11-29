@@ -35,6 +35,10 @@
    The scrim: the window dimmed behind a modal, and the frame the dialog is placed in.
    --------------------------------------------------------------------------------------------- */
 
+/* **A dialog draws over every panel** (#8117, R-392, R-590, bug 2): it is portaled to the body,
+   after the window, and each panel is its own stacking context (`panel.css`), so no layer a
+   panel's parts set (a sticky group line, a selection bar, whatever its `z-index`) reaches above
+   it. It is given no number to win with (`App.css`, #1481). */
 [data-scope="dialog"][data-part="scrim"] {
   position: fixed;
   inset: 0;

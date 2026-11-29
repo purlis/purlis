@@ -186,6 +186,49 @@
   white-space: normal;
 }
 
+/* ---------------------------------------------------------------------------------------------
+   **The sticky group line** (#8117, R-392, R-452; design UI.7, UI.9, C96): a list in the scroller
+   its view holds it in (`listScroller()`), under a pinned block and over a selection bar that
+   scroll with it. The view gives the list their heights, `--list-pinned-size` and
+   `--list-bar-size`, each 0 while it has none.
+   --------------------------------------------------------------------------------------------- */
+
+/* **The scroller keeps the keyboard's row clear of every pinned part** (WCAG 2.4.11): a row
+   scrolled into sight, by React Aria or by the browser, stops below the pinned block and above
+   the bar; and below one group's line too, where one sticks. */
+[data-scope="list"][data-part="scroller"] {
+  /* A group's line, as tall as a fold's row is drawn. */
+  --list-group-line-size: var(--size-chrome);
+  overflow-y: auto;
+  scroll-padding-block: var(--list-pinned-size, 0px) var(--list-bar-size, 0px);
+}
+
+[data-scope="list"][data-part="scroller"]:has([data-sticky]) {
+  scroll-padding-block-start: calc(var(--list-pinned-size, 0px) + var(--list-group-line-size));
+}
+
+/* **A list drawn in part that tells its view which group is open** (`onGroupAtTop`) scrolls
+   itself, under the line its view pins over its top: a row the keyboard comes to stops below
+   that line, and above the bar. */
+[data-scope="list"][data-part="body"][data-tells] {
+  scroll-padding-block: var(--size-chrome) var(--list-bar-size, 0px);
+}
+
+/* **Only a group's own line sticks**, under the pinned block, while its group is in sight, on
+   its view's fill so the rows scroll under it; a sub-group's line (a run's) scrolls away with
+   its rows. Only where the list is drawn whole (`data-sticky`): a list drawn in part tells its
+   view which group is open at its top, and the view pins that line (`onGroupAtTop`). Its layer
+   counts only inside its Panel, which is its own stacking context (`panel.css`), so it is never
+   drawn over a dialog. Its words never wrap (the title is one line), so it is as tall as the
+   scroller keeps clear for it. */
+[data-scope="list"][data-part="scroller"] [data-scope="list"][data-part="header"][data-sticky] {
+  position: sticky;
+  inset-block-start: var(--list-pinned-size, 0px);
+  z-index: 1;
+  min-block-size: var(--list-group-line-size);
+  background-color: var(--panel-fill);
+}
+
 /* Under the pointer, a fold's row takes the pill; a run's closing line, which holds its own
    button, keeps the list's ground. */
 :is(

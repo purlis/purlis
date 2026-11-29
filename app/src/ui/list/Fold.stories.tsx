@@ -14,6 +14,7 @@ import { expect, waitFor, within } from "storybook/test";
 import { Sparkle } from "lucide-react";
 import {
   atTwiceTheText,
+  expectDrawnWhole,
   expectFocusInSight,
   expectReadableAtTwiceTheText,
   untilFocused,
@@ -1249,23 +1250,6 @@ export const no_dialog_is_covered: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "Remove 3…" }));
     const dialog = await within(document.body).findByRole("dialog", { name: "Remove 3 folders?" });
     await waitFor(() => expect(dialog).toBeVisible());
-    const box = boxOf(dialog);
-    const inset = 2;
-    const points: [string, number, number][] = [
-      ["its top left corner", box.left + inset, box.top + inset],
-      ["its top right corner", box.right - inset, box.top + inset],
-      ["its bottom left corner", box.left + inset, box.bottom - inset],
-      ["its bottom right corner", box.right - inset, box.bottom - inset],
-      ["its centre", (box.left + box.right) / 2, (box.top + box.bottom) / 2],
-    ];
-    const covered = points.flatMap(([where, x, y]) => {
-      const there = document.elementFromPoint(x, y);
-      return there !== null && dialog.contains(there)
-        ? []
-        : [
-            `${where} is under ${there?.getAttribute("data-testid") ?? there?.textContent ?? "nothing"}`,
-          ];
-    });
-    await expect(covered).toEqual([]);
+    expectDrawnWhole(dialog, "The dialog over the list");
   },
 };
