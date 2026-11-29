@@ -11,7 +11,7 @@
  * baseline in Chromium and WebKit (`docs/component-stories.md`).
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, within } from "storybook/test";
+import { expect, waitFor, within } from "storybook/test";
 import { agoSaid } from "../../ages";
 import { useNow } from "../../rowClock";
 import {
@@ -112,6 +112,30 @@ function expectCutAtWords(inside: HTMLElement, step: string): void {
   if (faults.length > 0) throw new Error(`${step}: ${faults.join("; ")}`);
 }
 
+/** **Every name in `inside` is drawn to its room**: its list's width and font are known. A room
+ *  hears its width from its observer a frame after it is drawn. */
+async function untilFitted(inside: HTMLElement): Promise<void> {
+  await waitFor(
+    () => {
+      const names = [...inside.querySelectorAll<HTMLElement>('[data-part="cut-words"]')];
+      expect(names.length).toBeGreaterThan(0);
+      expect(names.filter((one) => one.dataset.fitted === undefined)).toEqual([]);
+    },
+    { timeout: 3_000 },
+  );
+}
+
+/**
+ * **What a dense list's row takes from its list's width around its parts**, in px: the list's
+ * own padding (`--space-2`) and the row's (`--space-3`), at each end, at the root's text size.
+ * Read once per story, from the root's size, never from a row's layout.
+ */
+function denseRowInset(): { inset: number; gap: number } {
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+  const space = (n: number) => (n * rem) / 14;
+  return { inset: 2 * space(4) + 2 * space(6), gap: space(6) };
+}
+
 /** A name in a box `width` px wide, on its own. */
 function NameInABox({ text, width }: { text: string; width: number }) {
   return (
@@ -133,6 +157,7 @@ type Story = StoryObj<typeof meta>;
 /** **A name that fits is drawn whole.** */
 export const AWholeName: Story = {
   play: async ({ canvasElement }) => {
+    await untilFitted(canvasElement);
     const name = canvasElement.querySelector<HTMLElement>('[data-part="cut-words"]');
     await expect(name?.dataset.cut).toBeUndefined();
     await expect(
@@ -154,6 +179,7 @@ export const ACutNameInThreeBoxes: Story = {
   ),
   play: async ({ canvasElement }) => {
     // a_cut_name_ends_at_a_word_in_the_real_font (R-338, R-592)
+    await untilFitted(canvasElement);
     const names = canvasElement.querySelectorAll<HTMLElement>('[data-part="cut-words"]');
     await expect(names).toHaveLength(3);
     for (const name of names) {
@@ -171,6 +197,7 @@ export const ACutNameInThreeBoxes: Story = {
 export const AFirstWordWiderThanItsBox: Story = {
   args: { text: ONE_LONG_WORD, width: 120 },
   play: async ({ canvasElement }) => {
+    await untilFitted(canvasElement);
     const name = canvasElement.querySelector<HTMLElement>('[data-part="cut-words"]');
     await expect(name?.dataset.clipped).toBe("true");
     const drawn = name?.querySelector('[aria-hidden="true"]')?.textContent ?? "";
@@ -189,9 +216,7 @@ function GivenRow({ stamped }: { stamped: string }) {
   const room = useCutRoom();
   const nowMs = useNow();
   const age = agoSaid(Math.floor((nowMs - Date.parse(stamped)) / 1000), new Date(nowMs));
-  // A side view's dense row: its inline padding at each end, a gap between its parts.
-  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-  const gap = (6 * rem) / 14;
+  const { inset, gap } = denseRowInset();
   const given = giveWay(
     {
       name: "Guard, a path is no program at all",
@@ -202,7 +227,7 @@ function GivenRow({ stamped }: { stamped: string }) {
       size: "4.1 GB",
       gap,
     },
-    Math.max(0, room.width - 2 * gap),
+    Math.max(0, room.width - inset),
     room.measure,
     room.font,
   );
@@ -222,7 +247,7 @@ function GivenRow({ stamped }: { stamped: string }) {
 }
 
 /**
- * **A row's parts giving way at 520, 340 and 200 px** (R-503): the trail's words go first, then
+ * **A row's parts giving way at 720, 340 and 200 px** (R-503): the trail's words go first, then
  * the repo tag, then the age, then the name, down to its first whole word and "…"; the pull
  * request's number and the size stay at every width. The ages read a pinned now.
  */
@@ -230,7 +255,7 @@ export const GivingWayAtThreeWidths: Story = {
   decorators: [pinnedNow(NOW)],
   render: () => (
     <div style={{ display: "grid", gap: "var(--space-4)" }}>
-      {[520, 340, 200].map((width) => (
+      {[720, 340, 200].map((width) => (
         <div key={width} style={{ inlineSize: `${width}px` }}>
           <CutRoom>
             <List aria-label={`A row at ${width} px`} size="sm">
@@ -242,6 +267,7 @@ export const GivingWayAtThreeWidths: Story = {
     </div>
   ),
   play: async ({ canvasElement, userEvent }) => {
+    await untilFitted(canvasElement);
     const story = within(canvasElement);
     const [wide, middle, narrow] = story.getAllByRole("grid");
     for (const list of [wide, middle, narrow]) {
@@ -300,12 +326,11 @@ function SidebarRow({
   size: string;
 }) {
   const room = useCutRoom();
-  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-  const gap = (6 * rem) / 14;
+  const { inset, gap } = denseRowInset();
   const tag = repo === "purlis" ? undefined : repo;
   const given = giveWay(
     { name, trail: [], tag, size, gap },
-    Math.max(0, room.width - 2 * gap),
+    Math.max(0, room.width - inset),
     room.measure,
     room.font,
   );
@@ -326,6 +351,7 @@ export const ASidebarOf168Folders: Story = {
   render: () => <SidebarFolders />,
   play: async ({ canvasElement }) => {
     // no_name_ends_inside_a_word_or_on_punctuation (R-592)
+    await untilFitted(canvasElement);
     const list = within(canvasElement).getByRole("grid", { name: "Folders" });
     await expect(within(list).getAllByRole("row")).toHaveLength(168);
     expectCutAtWords(canvasElement, "168 folders at 300 px");
@@ -348,6 +374,7 @@ export const AtTwiceTheText: Story = {
   render: () => <SidebarFolders />,
   play: async ({ canvasElement }) => {
     await expect(getComputedStyle(document.documentElement).fontSize).toBe("28px");
+    await untilFitted(canvasElement);
     const list = within(canvasElement).getByRole("grid", { name: "Folders" });
     expectCutAtWords(canvasElement, "at twice the text");
     expectReadableAtTwiceTheText(within(list).getAllByRole("row").slice(0, 12));

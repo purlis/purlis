@@ -197,6 +197,7 @@ export function useCutWords(text: string, less: number): Cut {
  * giveWay(…).nameRoom`), so it is always said: 0 only for a name that spans the whole room.
  */
 export function CutWords({ text, less }: { text: string; less: number }) {
+  const room = useCutRoom();
   const { drawn, cut, clipped } = useCutWords(text, less);
   const sample = useContext(SampleOf);
   const own = useRef<HTMLSpanElement>(null);
@@ -210,6 +211,7 @@ export function CutWords({ text, less }: { text: string; less: number }) {
       data-part="cut-words"
       data-cut={cut || undefined}
       data-clipped={clipped || undefined}
+      data-fitted={(room.width > 0 && room.font !== "") || undefined}
     >
       <span className="sr-only">{text}</span>
       <span aria-hidden="true">{drawn}</span>
