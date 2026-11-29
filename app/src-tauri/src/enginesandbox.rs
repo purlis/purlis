@@ -191,7 +191,12 @@ pub fn shown_on_runner(pool: &str) -> EngineSandboxShown {
 #[tauri::command]
 #[specta::specta]
 pub async fn engine_sandbox() -> Result<Vec<EngineSandboxShown>, String> {
-    crate::off_the_window("reading why browsers cannot start", notice).await
+    crate::answer(
+        "engine_sandbox",
+        "reading why browsers cannot start",
+        notice,
+    )
+    .await
 }
 
 /// [`engine_sandbox`]'s work: the Notice for this machine's engine and its Chrome, while a start
@@ -225,18 +230,23 @@ pub fn notice() -> Result<Vec<EngineSandboxShown>, String> {
 #[tauri::command]
 #[specta::specta]
 pub async fn use_this_machines_chrome() -> Result<(), String> {
-    crate::off_the_window("choosing this machine's Chrome", || {
-        if purlis_core::browsers::machine_chrome().is_none() {
-            return Err(
-                "Nothing was changed: this machine has no Google Chrome or Chromium.".into(),
-            );
-        }
-        let config = purlis_core::machine::config_root()
-            .ok_or_else(|| "There is no config home on this machine to keep it in.".to_owned())?;
-        purlis_core::machine::set_machine_chrome(&config, true)?;
-        NEEDED.store(false, Ordering::SeqCst);
-        Ok(())
-    })
+    crate::answer(
+        "use_this_machines_chrome",
+        "choosing this machine's Chrome",
+        || {
+            if purlis_core::browsers::machine_chrome().is_none() {
+                return Err(
+                    "Nothing was changed: this machine has no Google Chrome or Chromium.".into(),
+                );
+            }
+            let config = purlis_core::machine::config_root().ok_or_else(|| {
+                "There is no config home on this machine to keep it in.".to_owned()
+            })?;
+            purlis_core::machine::set_machine_chrome(&config, true)?;
+            NEEDED.store(false, Ordering::SeqCst);
+            Ok(())
+        },
+    )
     .await
 }
 

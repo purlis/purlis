@@ -339,7 +339,9 @@ impl HeldActs {
     /// The forge and the clone are read again ([`prepare`]) and the ask is checked against what
     /// they say now:
     ///
-    /// - the act is no longer offered: the ask is gone, and nothing was done;
+    /// - the act is no longer offered: the ask is gone, and nothing was done; but where purlis
+    ///   could not look ([`Refused::CannotCheck`]) the ask waits as it was, so a press again is
+    ///   the retry;
     /// - the act is another (a tag now exists, a base moved, a repository is another): the ask is
     ///   replaced by one at what is true now, and nothing was done ([`NotDone::Changed`]);
     /// - the act is the same and what is shown differs: it is shown as it is now, and asks again
@@ -375,6 +377,9 @@ impl HeldActs {
         // The read just before the press: the only thing that can be performed is what it says.
         let fresh = match prepare(world, &held.requested) {
             Ok(fresh) => fresh,
+            // Nobody could look (a commit it is compared with could not be fetched): the ask
+            // waits as it was, with nothing done, and pressing again reads it again (#8243).
+            Err(why @ Refused::CannotCheck(_)) => return Err(NotDone::Refused(why)),
             Err(why) => {
                 let (why, answer) = withdrawn(world, &held.prepared.act, why);
                 if let Some(one) = self.drop_ask(id) {

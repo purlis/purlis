@@ -438,6 +438,10 @@ const NOT_FOLLOWED: Readonly<Record<string, string>> = {
     "a parameter: the closure `batches` runs over the batches held; it writes no words",
   "app/src-tauri/src/curation.rs: StartRefused::from":
     "carries the sentence it is handed into a start refusal's words, unchanged: it writes none",
+  "app/src-tauri/src/skilldrafts.rs: crate::curation::StartRefused::from":
+    "curation.rs's StartRefused::from, called where the door is now named: it writes none",
+  "app/src-tauri/src/themegallery.rs: crate::curation::StartRefused::from":
+    "curation.rs's StartRefused::from, called where the door is now named: it writes none",
 };
 
 /**

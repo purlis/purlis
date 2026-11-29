@@ -130,6 +130,14 @@ pub trait Code: Send + Sync + 'static {
         Err(moves_no_chat())
     }
 
+    /// **The branches and snapshots the repository at `repo` in the project at `project` holds**
+    /// (1.100, #7866): what [`Code::take`] answers after a take there, and none where no
+    /// repository is there yet. A binary that moves no code refuses it.
+    fn heads_held(&self, project: &Path, repo: &str) -> Result<Vec<CodeRef>, Refusal> {
+        let _ = (project, repo);
+        Err(moves_none())
+    }
+
     /// **A program is about to start on this host, which keeps its projects in `projects`**
     /// (#4781): told before each, so what a task leaves outside its project since the first is
     /// known as its own, after the host starts again too (#4933). Refused, the program does not
@@ -409,6 +417,20 @@ impl Hosting {
         })
         .await?;
         Ok(Answer::Clones { repos, origins })
+    }
+
+    /// **The branches and snapshots a project the host keeps holds in `repo`** (1.100, #7866): no
+    /// stream, only the refs the binary reads.
+    pub(crate) async fn heads_held(
+        &self,
+        project: &str,
+        repo: String,
+        peer: &Peer,
+    ) -> Result<Answer, Refusal> {
+        let at = self.kept_project_held(project, peer)?;
+        let code = self.code();
+        let heads = blocking(move || code.heads_held(&at, &repo)).await?;
+        Ok(Answer::Code { heads })
     }
 
     /// **Every repository in the projects the host keeps** (1.69, #4569): no stream, only what

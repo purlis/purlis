@@ -481,7 +481,7 @@ pub(crate) async fn tasks_used(
         return Err("Too many chats in one ask.".to_owned());
     }
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading what a tab's tasks used", move || {
+    crate::answer("tasks_used", "reading what a tab's tasks used", move || {
         Ok(of_held(&held, scope, own, &chats, &finished))
     })
     .await

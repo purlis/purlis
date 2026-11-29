@@ -60,7 +60,7 @@
 use std::cell::RefCell;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 /// The target of every step's line, so a filter or a test finds them alone.
@@ -312,6 +312,10 @@ macro_rules! at_level {
     };
 }
 
+/// **Every word a written line's `outcome` may be** (#7865): what a reader of a step's time, such
+/// as `purlis pool status`, checks one it was sent against.
+pub const OUTCOMES: [&str; 4] = ["done", "refused", "cancelled", "gave_up"];
+
 /// How a step ended, as its line says it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Outcome {
@@ -339,6 +343,36 @@ impl Outcome {
     }
 }
 
+/// **One step's time, as its line says it** (#7865): what a kept link tells of its last dial, so
+/// the window and `purlis pool status` show where a try spent its time without reading the log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Took {
+    /// The step's name, as [`Name::as_str`] says it.
+    pub step: &'static str,
+    /// How it ended: `done`, `refused`, `cancelled` or `gave_up`.
+    pub outcome: &'static str,
+    /// Its elapsed milliseconds.
+    pub ms: u64,
+}
+
+/// **The times of a step and of every step begun inside it** ([`Step::timed`]), in the order
+/// they ended, so each child comes before its parent. Kept whether or not the log writes them.
+#[derive(Clone, Debug, Default)]
+pub struct Times(Arc<Mutex<Vec<Took>>>);
+
+impl Times {
+    /// Every step's time so far.
+    pub fn taken(&self) -> Vec<Took> {
+        self.0.lock().map(|took| took.clone()).unwrap_or_default()
+    }
+
+    fn add(&self, took: Took) {
+        if let Ok(mut taken) = self.0.lock() {
+            taken.push(took);
+        }
+    }
+}
+
 /// A step that is running: its line is written when this is dropped, `refused` unless it was
 /// ended another way ([`Step::done`], [`Step::cancelled`], [`Step::gave_up`], [`Step::quiet`]).
 #[must_use = "a step is timed until its guard is dropped"]
@@ -353,6 +387,8 @@ pub struct Step {
     start: Option<ForStart>,
     debug: bool,
     outcome: Outcome,
+    /// Where this step's time goes as well as its line, and every step's inside it.
+    times: Option<Times>,
     /// Whether this step still runs, shared with every [`Context`] made inside it, so a context
     /// kept past its step names it no more.
     running: OnceLock<Arc<AtomicBool>>,
@@ -363,6 +399,7 @@ pub struct Step {
 struct Frame {
     name: &'static str,
     running: Arc<AtomicBool>,
+    times: Option<Times>,
 }
 
 /// The Start a piece of work is for, and whether it still runs for it (#7927): a [`Context`]
@@ -559,16 +596,18 @@ fn start(name: &'static str, pool: Option<String>, debug: bool) -> Step {
     } else {
         tracing::Span::none()
     };
-    let parent = if debug {
-        None
+    let (parent, times) = if debug {
+        (None, None)
     } else {
         INSIDE.with(|inside| {
-            inside
-                .borrow()
+            let inside = inside.borrow();
+            let mut running = inside
                 .iter()
                 .rev()
-                .find(|frame| frame.running.load(Ordering::Acquire))
-                .map(|frame| frame.name)
+                .filter(|frame| frame.running.load(Ordering::Acquire));
+            let parent = running.clone().next().map(|frame| frame.name);
+            let times = running.find_map(|frame| frame.times.clone());
+            (parent, times)
         })
     };
     Step {
@@ -582,6 +621,7 @@ fn start(name: &'static str, pool: Option<String>, debug: bool) -> Step {
         start: if debug { None } else { start_now() },
         debug,
         outcome: Outcome::Refused,
+        times,
         running: OnceLock::new(),
     }
 }
@@ -591,6 +631,16 @@ impl Step {
     /// say so, so its line names it and a sum can leave it out.
     pub fn under(mut self, parent: Name) -> Step {
         self.parent = Some(parent.as_str());
+        self
+    }
+
+    /// **Keeps this step's time in `into`**, and the time of every step begun inside it, as well
+    /// as writing their lines (#7865). Said before [`Step::context`] is taken, so work on another
+    /// thread keeps its times there too. A `docker` call's line ([`begin_debug`]) is kept nowhere.
+    pub fn timed(mut self, into: &Times) -> Step {
+        if !self.debug {
+            self.times = Some(into.clone());
+        }
         self
     }
 
@@ -657,6 +707,7 @@ impl Step {
         Frame {
             name: self.name,
             running: Arc::clone(self.running.get_or_init(|| Arc::new(AtomicBool::new(true)))),
+            times: self.times.clone(),
         }
     }
 
@@ -693,6 +744,14 @@ impl Drop for Step {
         if self.outcome == Outcome::Quiet {
             return;
         }
+        let ms = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if let Some(times) = &self.times {
+            times.add(Took {
+                step: self.name,
+                outcome: self.outcome.word(),
+                ms,
+            });
+        }
         let level = match (self.debug, self.outcome) {
             (true, _) => tracing::Level::DEBUG,
             (false, Outcome::Refused) => tracing::Level::WARN,
@@ -706,7 +765,6 @@ impl Drop for Step {
         if !at_level!(level, enabled_at) {
             return;
         }
-        let ms = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let step = self.name;
         let outcome = self.outcome.word();
         // A cause says why a step did not get done: a step that was done has none.

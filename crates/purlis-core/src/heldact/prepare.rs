@@ -454,6 +454,7 @@ fn ci_push(
         PushCheck::Hold(diff) => diff,
         PushCheck::NoCiFiles => return Err(Refused::NoCiFiles),
         PushCheck::Refuse(why) => return Err(Refused::CiDiff(why)),
+        PushCheck::CannotCheck(why) => return Err(Refused::CannotCheck(why)),
     };
     // The push is one commit parented on `base` with the files the tip changes against it. A tip
     // that lacks any commit of `base` would make that commit undo them (#7690): it is not offered,

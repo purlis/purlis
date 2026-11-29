@@ -8,6 +8,7 @@ import {
   watchTheFrames,
   watchTheFramesOutsideScenarioTests,
   whenDrawing,
+  whenDrawingOrHidden,
 } from "./whenDrawing";
 
 /**
@@ -137,6 +138,69 @@ describe("work asked for of a window", () => {
     const run = vi.fn();
     whenDrawing(run)();
     drawnFrom(at + 16);
+    expect(run).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * **What the Dock shows runs in a hidden window too** (`whenDrawingOrHidden`): the asks its badge
+ * counts (#5999). Only a window `visible` and dark, its display asleep or its screen locked, owes
+ * it, since then the Dock is not seen either.
+ */
+describe("work the Dock shows, asked for of a window", () => {
+  it("runs at once in a hidden window", () => {
+    drawnFrom(0);
+    hidden = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+    const run = vi.fn();
+    whenDrawingOrHidden(run);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits while the window is visible and dark, then runs once, after the paint", () => {
+    let at = drawnFrom(0);
+    const run = vi.fn();
+    for (let n = 0; n < 100; n++) {
+      drawAt((at += 700));
+      whenDrawingOrHidden(run);
+    }
+    expect(run).not.toHaveBeenCalled();
+    drawAt((at += 16));
+    expect(run).not.toHaveBeenCalled();
+    drawAt(at + 16);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("runs what it owed while dark as the window is hidden, and not again once it is drawn", () => {
+    const at = drawnFrom(0);
+    now = at + STOPPED_MS;
+    const run = vi.fn();
+    const drawingOnly = vi.fn();
+    for (let n = 0; n < 100; n++) whenDrawingOrHidden(run);
+    whenDrawing(drawingOnly);
+    expect(run).not.toHaveBeenCalled();
+    hidden = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(run).toHaveBeenCalledTimes(1);
+    // What only a drawn window needs still waits.
+    expect(drawingOnly).not.toHaveBeenCalled();
+    hidden = false;
+    document.dispatchEvent(new Event("visibilitychange"));
+    drawnFrom(at + 60_000);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(drawingOnly).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not run once called off, drawn or hidden", () => {
+    const at = drawnFrom(0);
+    now = at + STOPPED_MS;
+    const run = vi.fn();
+    whenDrawingOrHidden(run)();
+    hidden = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+    hidden = false;
+    document.dispatchEvent(new Event("visibilitychange"));
+    drawnFrom(at + 60_000);
     expect(run).not.toHaveBeenCalled();
   });
 });
