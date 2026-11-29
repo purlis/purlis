@@ -448,6 +448,11 @@ fn a_substituted_object_on_an_off_the_upstream_does_hold_calls_it_local() {
         std::fs::read(loose(root.path(), written.out.trim())).unwrap()
     };
     substitute(root.path(), &next, &reworded);
+    // What was verified is kept by the ids it was verified of, which name the bytes it read: a
+    // store changed under the same ids takes nothing back from it (#7901).
+    assert!(upstream(&team_off(root.path())).is_some());
+    // Read again, the substituted bytes are not the ones their id names.
+    kept::forget(root.path());
     let off = team_off(root.path());
     assert!(matches!(off, TeamOff::Asks(Arrival::Local)), "{off:?}");
 }
@@ -576,7 +581,7 @@ fn an_executable_manifest_is_read_as_the_file_it_is() {
     assert!(mode.out.starts_with("100755"), "{mode:?}");
     let path = vec!["charter.toml".to_owned()];
     assert_eq!(
-        written_off(root.path(), tree_of(root.path(), &sha), &path),
+        written_off(&History::of(root.path()), tree_of(root.path(), &sha), &path),
         Some(true)
     );
     fetched(root.path(), &sha);
@@ -615,7 +620,7 @@ fn a_symlinked_manifest_turns_nothing_off_in_the_history() {
     assert!(mode.out.starts_with("120000"), "{mode:?}");
     let path = vec!["charter.toml".to_owned()];
     assert_eq!(
-        written_off(root.path(), tree_of(root.path(), &sha), &path),
+        written_off(&History::of(root.path()), tree_of(root.path(), &sha), &path),
         Some(false)
     );
     fetched(root.path(), &sha);
@@ -634,8 +639,8 @@ fn a_sha_256_repository_s_off_is_called_local() {
     fetched(root.path(), &sha);
     let off = team_off(root.path());
     assert!(matches!(off, TeamOff::Asks(Arrival::Local)), "{off:?}");
-    assert!(!written_ancestor(root.path(), &sha, &sha));
-    assert_eq!(written_arrival(root.path(), &sha), None);
+    assert!(!written_ancestor(&History::of(root.path()), &sha, &sha));
+    assert_eq!(written_arrival(&History::of(root.path()), &sha), None);
 }
 
 /// Q241 (T1-24's review, 2): **setup's row is bounded before the project is there.** A project
@@ -697,4 +702,215 @@ fn the_policy_press_on_a_team_s_off_answers_its_ask_too() {
         .expect("pressed");
     assert!(matches!(team_off(root.path()), TeamOff::Accepted(_)));
     assert_eq!(allowed_levels(root.path()).clamp(None), Off);
+}
+
+/// What `team_off` answers for the project at `root`, and how many programs it started.
+fn team_off_counted(root: &Path) -> (TeamOff, usize) {
+    let (off, tally) = crate::forklock::counting::counted(|| team_off(root));
+    (off, tally.started)
+}
+
+/// #7901 (FS-C1b): **a committed off read again, unchanged, starts no program.** The arrival is
+/// kept by what it was read from (`HEAD`, the manifest's blob there, the upstream purlis
+/// fetched, whether the repository has grafts or is shallow), each read in-process.
+#[test]
+fn a_committed_off_read_again_unchanged_starts_no_program() {
+    let root = project(OFF, "Ada Lovelace");
+    let sha = head(root.path());
+    fetched(root.path(), &sha);
+    let (first, started) = team_off_counted(root.path());
+    assert!(upstream(&first).is_some(), "{first:?}");
+    assert!(started > 0, "the first read reads the history");
+    let (again, started) = team_off_counted(root.path());
+    assert_eq!(again, first);
+    assert_eq!(started, 0, "read again unchanged");
+}
+
+/// #7901: **a fetch that moves the upstream reads the arrival again**: a local off the app's
+/// fetch then finds on the upstream is named by its commit and author.
+#[test]
+fn a_fetch_that_moves_the_upstream_changes_the_answer() {
+    let root = project(OFF, "Ada Lovelace");
+    let sha = head(root.path());
+    assert!(matches!(
+        team_off(root.path()),
+        TeamOff::Asks(Arrival::Local)
+    ));
+    fetched(root.path(), &sha);
+    let off = team_off(root.path());
+    let arrived = upstream(&off).expect("named once fetched");
+    assert_eq!(arrived.commit, sha);
+    assert_eq!(arrived.author, "Ada Lovelace");
+}
+
+/// #7901: **grafts that appear under an unchanged `HEAD` read the arrival again**, and call the
+/// off local.
+#[test]
+fn grafts_that_appear_change_the_answer() {
+    let root = project(OFF, "Ada Lovelace");
+    let sha = head(root.path());
+    fetched(root.path(), &sha);
+    assert!(upstream(&team_off(root.path())).is_some());
+    let info = root.path().join(".git/info");
+    std::fs::create_dir_all(&info).unwrap();
+    std::fs::write(info.join("grafts"), format!("{sha}\n")).unwrap();
+    let off = team_off(root.path());
+    assert!(matches!(off, TeamOff::Asks(Arrival::Local)), "{off:?}");
+}
+
+/// #7901: **a commit that moves `HEAD` reads the arrival again**, the upstream fetched unchanged:
+/// an off turned on and off again locally is this clone's own.
+#[test]
+fn a_commit_that_moves_head_changes_the_answer() {
+    let root = project(OFF, "Ada Lovelace");
+    fetched(root.path(), &head(root.path()));
+    assert!(upstream(&team_off(root.path())).is_some());
+    commit(root.path(), "[sandbox]\nmode = \"on\"\n", "Bob");
+    commit(root.path(), OFF, "Carol");
+    let off = team_off(root.path());
+    assert!(matches!(off, TeamOff::Asks(Arrival::Local)), "{off:?}");
+}
+
+/// What a test does between an arrival's read and its second stamp.
+type AfterRead = Box<dyn Fn(&History<'_>)>;
+
+thread_local! {
+    static AFTER_READ: std::cell::RefCell<Option<AfterRead>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// [`arrival`]'s seam between its read and its second stamp.
+pub(super) fn after_read(history: &History<'_>) {
+    AFTER_READ.with_borrow(|hook| {
+        if let Some(hook) = hook {
+            hook(history);
+        }
+    });
+}
+
+/// `then`, with `hook` run on this thread between each arrival's read and its second stamp.
+fn with_after_read<T>(hook: impl Fn(&History<'_>) + 'static, then: impl FnOnce() -> T) -> T {
+    AFTER_READ.set(Some(Box::new(hook)));
+    let out = then();
+    AFTER_READ.set(None);
+    out
+}
+
+/// #7901 (review, B1): **a `shallow` file that changes under an unchanged `HEAD` reads the
+/// arrival again**: it says where the history read back stops, and no id names it.
+#[test]
+fn a_shallow_file_that_changes_under_an_unchanged_head_reads_again() {
+    let root = project(OFF, "Ada Lovelace");
+    let sha = head(root.path());
+    fetched(root.path(), &sha);
+    assert!(upstream(&team_off(root.path())).is_some());
+    assert_eq!(team_off_counted(root.path()).1, 0, "kept");
+    std::fs::write(root.path().join(".git/shallow"), format!("{sha}\n")).unwrap();
+    assert!(
+        team_off_counted(root.path()).1 > 0,
+        "a shallow file appeared"
+    );
+    assert_eq!(team_off_counted(root.path()).1, 0, "kept again");
+    std::fs::write(root.path().join(".git/shallow"), format!("{sha}\n{sha}\n")).unwrap();
+    assert!(
+        team_off_counted(root.path()).1 > 0,
+        "the shallow file changed"
+    );
+}
+
+/// #7901 (review, B1, SF3): **an ask git did not answer is noted**: no run, no exit code (git
+/// was stopped), or a refusal, which git also gives for passing reasons.
+#[test]
+fn an_ask_git_did_not_answer_is_noted_unanswered() {
+    let root = project(OFF, "Ada Lovelace");
+    let code = |run: &Option<i32>| *run;
+    let answered = |run: Option<Option<i32>>, any_exit_answers: bool| {
+        let history = History::of(root.path());
+        let kept = history.answer(run, code, any_exit_answers);
+        (kept, history.answered())
+    };
+    assert_eq!(answered(None, false), (None, false));
+    assert_eq!(answered(Some(None), false), (None, false));
+    assert_eq!(answered(Some(None), true), (None, false));
+    assert_eq!(answered(Some(Some(128)), false), (None, false));
+    assert_eq!(answered(Some(Some(128)), true), (Some(Some(128)), true));
+    assert_eq!(answered(Some(Some(0)), false), (Some(Some(0)), true));
+}
+
+/// #7901 (review, B1): **a read with an ask unanswered keeps nothing**, and the next read
+/// starts programs again.
+#[test]
+fn a_read_with_an_ask_unanswered_keeps_nothing() {
+    let root = project(OFF, "Ada Lovelace");
+    fetched(root.path(), &head(root.path()));
+    let off = with_after_read(
+        |history| history.unanswered.set(true),
+        || team_off(root.path()),
+    );
+    assert!(upstream(&off).is_some(), "{off:?}");
+    assert!(team_off_counted(root.path()).1 > 0, "nothing was kept");
+    assert_eq!(team_off_counted(root.path()).1, 0, "answered, it is kept");
+}
+
+/// #7901 (review, B2): **a change made while the arrival is read keeps nothing**, so its answer
+/// never comes back under the stamp it was not read from once the change is undone.
+#[test]
+fn a_change_made_while_the_arrival_is_read_keeps_nothing() {
+    let root = project(OFF, "Ada Lovelace");
+    let sha = head(root.path());
+    fetched(root.path(), &sha);
+    let shallow = root.path().join(".git/shallow");
+    let during = shallow.clone();
+    let off = with_after_read(
+        move |_| std::fs::write(&during, format!("{sha}\n")).unwrap(),
+        || team_off(root.path()),
+    );
+    assert!(upstream(&off).is_some(), "{off:?}");
+    std::fs::remove_file(&shallow).unwrap();
+    assert!(team_off_counted(root.path()).1 > 0, "nothing was kept");
+}
+
+/// #7901 (review, B2): **the read asks for the commit stamped**, by its id: `HEAD` moved since
+/// is not what it reads back from.
+#[test]
+fn the_read_asks_for_the_commit_stamped() {
+    let root = project(OFF, "Ada Lovelace");
+    let sha = head(root.path());
+    let stamp = kept::stamp(root.path()).unwrap();
+    commit(root.path(), "[sandbox]\nmode = \"on\"\n", "Bob");
+    commit(root.path(), OFF, "Carol");
+    let history = History::read_from(root.path(), Some(&stamp));
+    let arrived = arrived(&history).expect("off at the commit stamped");
+    assert_eq!(
+        (arrived.commit.as_str(), arrived.author.as_str()),
+        (sha.as_str(), "Ada Lovelace")
+    );
+    assert!(history.answered());
+}
+
+/// #7901 (review, SF3): **git's refusal of a read the stamp says has an answer is unanswered**:
+/// a `show` of a manifest the stamp holds, and a `log`. A `show` of a manifest the stamp says is
+/// not there is answered by the refusal.
+#[test]
+fn a_refused_show_or_log_is_unanswered() {
+    let root = project(OFF, "Ada Lovelace");
+    // A commit the repository does not hold: its show is refused.
+    let mut history = History::of(root.path());
+    history.head = "1".repeat(40);
+    assert_eq!(arrived(&history), None);
+    assert!(!history.answered(), "the stamp holds a manifest");
+    let mut history = History::of(root.path());
+    history.head = "1".repeat(40);
+    history.manifest_at_head = Some(false);
+    assert_eq!(arrived(&history), None);
+    assert!(history.answered(), "the stamp holds none");
+    // A parent git cannot read: `HEAD`'s manifest is shown, and the log refused.
+    let root = project("[sandbox]\nmode = \"on\"\n", "Bob");
+    let parent = head(root.path());
+    commit(root.path(), OFF, "Ada Lovelace");
+    std::fs::remove_file(loose(root.path(), &parent)).unwrap();
+    let history = History::of(root.path());
+    assert_eq!(history.manifest_at_head, Some(true));
+    assert_eq!(arrived(&history), None);
+    assert!(!history.answered(), "the log was refused");
 }
