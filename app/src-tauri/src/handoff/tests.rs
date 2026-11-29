@@ -3509,7 +3509,7 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
     ];
     let mut kinds: Vec<usize> = asks.iter().map(kind).collect();
     kinds.dedup();
-    assert_eq!(kinds, (0..=30).collect::<Vec<_>>(), "one of every kind");
+    assert_eq!(kinds, (0..=31).collect::<Vec<_>>(), "one of every kind");
     asks
 }
 
