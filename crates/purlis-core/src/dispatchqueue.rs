@@ -42,7 +42,8 @@ pub mod undelivered;
 /// The folder of the spool directory messages wait in.
 pub const DIR: &str = "messages";
 
-/// The most messages a chat may have waiting: one past it is refused, not queued.
+/// The most messages a chat may have waiting: one past it is refused, not queued, unless it is
+/// a note and older notes can be folded into it ([`queue`], #8260).
 pub const MOST_QUEUED: usize = 256;
 
 /// The version of a queued message's file.
@@ -309,6 +310,13 @@ fn spool_dir(socket: &Path) -> PathBuf {
 
 /// **Queues `what` from chat `chat`**, signed with `token`'s spool key, durable before it
 /// returns: the message's id.
+///
+/// **A full queue keeps the newest note** (#8260): where [`MOST_QUEUED`] wait already and `what`
+/// is a progress note, the chat's older plain notes (those that acknowledge nothing) are removed
+/// and `what` is queued in their place, saying how many it stands for. A note is a task's word
+/// on where it stands, so the newest says what the older ones did; a lane that kept refusing
+/// them went silent. Anything else past the bound is still refused, as is a note where no older
+/// note can be folded.
 pub fn queue(
     socket: &Path,
     chat: u32,
@@ -341,16 +349,25 @@ fn queued(
     crate::secrets::make_private_dir(&dir)?;
     crate::contain::no_link_on_the_way(&spool, &dir)?;
     let id = uuid::Uuid::new_v4().simple().to_string();
+    let mut what = what;
+    let mut numbers = numbers(&dir)?;
+    if numbers.len() >= MOST_QUEUED {
+        let folded = fold_older_notes(&spool, chat, &what);
+        if folded == 0 {
+            return Err(io::Error::from(io::ErrorKind::StorageFull));
+        }
+        what = with_folded(what, folded);
+        numbers = self::numbers(&dir)?;
+        if numbers.len() >= MOST_QUEUED {
+            return Err(io::Error::from(io::ErrorKind::StorageFull));
+        }
+    }
     let body = serde_json::to_string(&Body {
         id: id.clone(),
         at,
         what,
     })
     .map_err(io::Error::other)?;
-    let numbers = numbers(&dir)?;
-    if numbers.len() >= MOST_QUEUED {
-        return Err(io::Error::from(io::ErrorKind::StorageFull));
-    }
     // Past every number in the folder, and past the last one the app delivered: a number
     // never goes back.
     let start = numbers.iter().map(|(seq, _)| *seq).max().unwrap_or(0);
@@ -370,6 +387,90 @@ fn queued(
         },
     )?;
     Ok(id)
+}
+
+/// Whether a queued message is a note that may be folded into a newer one: a plain progress
+/// note, which acknowledges no instruction. An acknowledgement is kept, since a later note
+/// does not say it again.
+fn foldable(what: &Queued) -> bool {
+    matches!(
+        what,
+        Queued::Note {
+            text: Some(_),
+            ack: None
+        }
+    )
+}
+
+/// **Removes chat `chat`'s older plain notes, for `newer` to stand in for** (#8260): how many
+/// were removed. Nothing is removed unless `newer` is a note itself. Each is retired, never
+/// marked delivered, so the floor of the chat's numbers stays where it is.
+fn fold_older_notes(spool: &Path, chat: u32, newer: &Queued) -> usize {
+    if !matches!(newer, Queued::Note { .. }) {
+        return 0;
+    }
+    waiting_in(spool, chat)
+        .into_iter()
+        .filter_map(|found| match found {
+            Found::Message(message) if foldable(&message.what) => Some(message),
+            _ => None,
+        })
+        .filter(|message| std::fs::remove_file(&message.path).is_ok())
+        .count()
+}
+
+/// What a note that stands in for `folded` older ones says: its own words, and how many it
+/// stands for, where that still fits a message's bounds ([`crate::dispatchtalk::text`]).
+fn with_folded(what: Queued, folded: usize) -> Queued {
+    let Queued::Note { text, ack } = what else {
+        return what;
+    };
+    let said = folded_said(folded);
+    let text = match text {
+        Some(text) => {
+            let longer = format!("{text}\n\n{said}");
+            Some(if crate::dispatchtalk::text(&longer).is_ok() {
+                longer
+            } else {
+                text
+            })
+        }
+        None => Some(said),
+    };
+    Queued::Note { text, ack }
+}
+
+/// The line a folded note ends with: how many older notes it stands for.
+pub fn folded_said(folded: usize) -> String {
+    let notes = if folded == 1 {
+        "1 earlier note".to_owned()
+    } else {
+        format!("{folded} earlier notes")
+    };
+    format!(
+        "(purlis: {notes} from this task waited for the app and were folded into this one, the \
+         newest.)"
+    )
+}
+
+/// **How many progress notes chat `chat` has waiting for the app, and when the oldest was
+/// queued** (#8260): what its asking chat's task list says of a task whose notes are delayed.
+/// `None` where none waits.
+pub fn notes_waiting(socket: &Path, chat: u32) -> Option<(usize, i64)> {
+    if !holds(socket, chat) {
+        return None;
+    }
+    let notes: Vec<i64> = waiting(socket, chat)
+        .into_iter()
+        .filter_map(|found| match found {
+            Found::Message(message) if matches!(message.what, Queued::Note { .. }) => {
+                Some(message.at)
+            }
+            _ => None,
+        })
+        .collect();
+    let oldest = notes.iter().copied().min()?;
+    Some((notes.len(), oldest))
 }
 
 /// **Takes the next free number past `start` and past the floor** in `dir`, by making its `.part`

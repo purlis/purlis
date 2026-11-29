@@ -38,6 +38,7 @@ fn a_named_open(chat: u32, ticket: &str, message: String, name: Option<&str>) ->
 fn a_task_into_alpha(chat: u32, ticket: &str, name: Option<&str>) -> Ask {
     Ask::Dispatch(Box::new(DispatchAsk {
         runs_on: None,
+        start: None,
         chat,
         to: None,
         name: name.unwrap_or("ship it").to_owned(),
@@ -4148,6 +4149,7 @@ fn its_harness_reports(held: &Held, chat: u32, prompts_off: bool) {
 fn a_dispatch(chat: u32, ticket: &str, to: Option<&str>, name: &str) -> Ask {
     Ask::Dispatch(Box::new(DispatchAsk {
         runs_on: None,
+        start: None,
         chat,
         to: to.map(str::to_owned),
         name: name.to_owned(),
@@ -5053,6 +5055,7 @@ fn dispatch_in(
         1,
         Ask::Dispatch(Box::new(DispatchAsk {
             runs_on: None,
+            start: None,
             chat: asking,
             to: to.map(str::to_owned),
             name: name.to_owned(),
@@ -6237,6 +6240,7 @@ fn dispatch_with(
         1,
         Ask::Dispatch(Box::new(DispatchAsk {
             runs_on: None,
+            start: None,
             chat: asking,
             to: to.map(str::to_owned),
             name: name.to_owned(),
@@ -7053,6 +7057,7 @@ fn the_list_holds_a_handoff_the_person_s_ask_and_the_persona_s_own_profile() {
         let ask = if task {
             Ask::Dispatch(Box::new(DispatchAsk {
                 runs_on: None,
+                start: None,
                 to: Some("devops".to_owned()),
                 ..match a_task_into_alpha(asking, &ticket, None) {
                     Ask::Dispatch(dispatch) => *dispatch,
@@ -16137,4 +16142,45 @@ fn a_hook_asking_for_the_refs_of_a_chat_with_no_route_is_told_no() {
         remote_refs_answer(987_654, "https://github.com/acme/app.git"),
         Answer::No { .. }
     ));
+}
+
+/// **A dispatch asked again with its start token starts one task** (#8264, #7593): the app
+/// answers a token it started with the task it started, says nothing more was started, and
+/// starts no second chat; a dispatch with no token is started as before.
+#[test]
+fn a_dispatch_asked_again_with_its_start_token_is_answered_its_task_and_starts_nothing_more() {
+    let plane = Plane::new();
+    let host = Pretend::default();
+    let planes = planes_on(&host);
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = a_chat_on_work(&held, &plane.root);
+    let tickets = Tickets::default();
+    let token = "0123456789abcdef0123456789abcdef";
+    let dispatched = || {
+        let ticket = ticket(&held, &id, &tickets, asking);
+        let Ask::Dispatch(mut ask) = a_task_into_alpha(asking, &ticket, Some("lint")) else {
+            unreachable!("a dispatch");
+        };
+        ask.start = Some(token.to_owned());
+        answer(&held, &id, &tickets, 1, Ask::Dispatch(ask), &|_| {})
+    };
+
+    let Answer::Dispatched { chat: first, .. } = dispatched() else {
+        panic!("dispatched");
+    };
+    let before = held.chats().record().chats.len();
+    let again = dispatched();
+
+    let Answer::Dispatched {
+        chat,
+        note: Some(note),
+        ..
+    } = &again
+    else {
+        panic!("answered its task: {again:?}");
+    };
+    assert_eq!(*chat, first, "the task the first ask started");
+    assert!(note.contains("nothing more was started"), "{note}");
+    assert_eq!(held.chats().record().chats.len(), before, "no second chat");
 }

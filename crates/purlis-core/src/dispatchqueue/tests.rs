@@ -131,6 +131,78 @@ fn a_full_queue_refuses_one_more() {
     assert!(matches!(refused, Unqueued::Full));
 }
 
+fn note(text: &str) -> Queued {
+    Queued::Note {
+        text: Some(text.to_owned()),
+        ack: None,
+    }
+}
+
+/// #8260: a lane whose app has not answered for a while keeps its newest note, where it was
+/// refused before and went silent. Its older plain notes are folded into it, the note says how
+/// many, and an acknowledgement and a tell are kept.
+#[test]
+fn a_full_queue_keeps_the_newest_note_and_folds_the_older_ones_into_it() {
+    let (_root, socket, token) = project(3, "tok-three");
+    let ack = Queued::Note {
+        text: None,
+        ack: Some(7),
+    };
+    queue(&socket, 3, &token, ack.clone(), 1).expect("queued");
+    queue(&socket, 3, &token, tell(4, "a tell"), 1).expect("queued");
+    for n in 2..MOST_QUEUED {
+        queue(&socket, 3, &token, note(&format!("note {n}")), 1).expect("queued");
+    }
+
+    queue(&socket, 3, &token, note("the newest"), 2).expect("folded, not refused");
+
+    let left = messages(waiting(&socket, 3));
+    assert_eq!(left.len(), 3, "{left:?}");
+    assert_eq!(left[0].what, ack);
+    assert_eq!(left[1].what, tell(4, "a tell"));
+    let Queued::Note {
+        text: Some(text),
+        ack: None,
+    } = &left[2].what
+    else {
+        panic!("{:?}", left[2].what);
+    };
+    assert!(text.starts_with("the newest"), "{text}");
+    assert!(
+        text.contains(&folded_said(MOST_QUEUED - 2)),
+        "it says how many it stands for: {text}"
+    );
+    // And it numbers past every one it folded: nothing is read as delivered already.
+    assert!(left[2].seq > left[1].seq);
+}
+
+/// #8260: only a note folds older notes; a queue full of what is not a note still refuses one.
+#[test]
+fn a_full_queue_with_no_note_to_fold_still_refuses_a_note() {
+    let (_root, socket, token) = project(3, "tok-three");
+    for n in 0..MOST_QUEUED {
+        queue(&socket, 3, &token, tell(4, &n.to_string()), 1).expect("queued");
+    }
+
+    let refused = queue(&socket, 3, &token, note("a note"), 1).expect_err("full");
+
+    assert!(matches!(refused, Unqueued::Full));
+    assert_eq!(messages(waiting(&socket, 3)).len(), MOST_QUEUED);
+}
+
+/// #8260: what an asking chat's list says of a task whose notes wait for the app.
+#[test]
+fn the_notes_a_chat_has_waiting_are_counted_with_the_oldest_s_time() {
+    let (_root, socket, token) = project(3, "tok-three");
+    assert_eq!(notes_waiting(&socket, 3), None);
+    queue(&socket, 3, &token, tell(4, "not a note"), 5).expect("queued");
+    assert_eq!(notes_waiting(&socket, 3), None);
+    queue(&socket, 3, &token, note("one"), 20).expect("queued");
+    queue(&socket, 3, &token, note("two"), 30).expect("queued");
+
+    assert_eq!(notes_waiting(&socket, 3), Some((2, 20)));
+}
+
 #[test]
 fn a_copy_of_a_delivered_message_is_refused_and_numbers_never_go_back() {
     let (_root, socket, token) = project(3, "tok-three");

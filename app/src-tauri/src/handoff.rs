@@ -197,6 +197,94 @@ fn task_dispatched(
     }
 }
 
+/// What a chat is told where an earlier ask of the same dispatch is still starting it.
+const STILL_STARTING: &str = "this dispatch is still being started from an earlier ask of it, \
+     so nothing was started by this ask. Do not dispatch it again: its task is listed once it \
+     has started.";
+
+/// An answer to a dispatch asked before, as its ask again is told: a task it started is said
+/// to be the one that dispatch started, and that nothing more was started.
+fn asked_again(answer: Answer) -> Answer {
+    match answer {
+        Answer::Dispatched {
+            chat,
+            name,
+            persona,
+            note,
+            works,
+        } => {
+            let again = "this dispatch was asked before, and this is the task it started; \
+                         nothing more was started";
+            Answer::Dispatched {
+                chat,
+                name,
+                persona,
+                note: Some(match note {
+                    Some(note) => format!("{note}; {again}"),
+                    None => again.to_owned(),
+                }),
+                works,
+            }
+        }
+        other => other,
+    }
+}
+
+/// A chat's dispatch, its ticket spent: decided, and started, held or refused.
+fn dispatch_asked(
+    held: &Held,
+    plane: &PlaneId,
+    dispatch: &purlis_core::hookwire::DispatchAsk,
+    arrived: &(dyn Fn(Arrived) + Send + Sync),
+) -> Answer {
+    let mut wanted = match Wanted::of(dispatch) {
+        Ok(wanted) => wanted,
+        Err(why) => return no(why),
+    };
+    // **A pool this machine doesn't keep can't start anything** (#4965): refused now, as
+    // an unreadable word is, so nobody is asked to approve what no start could take.
+    if let Err(why) = names_a_pool_kept(held, &wanted) {
+        return no(why);
+    }
+    // Heard from a pool, it waits for the person, as an open does: a name purlis would
+    // not draw is refused first, so nothing the person could not start waits on them.
+    if let Some(pool) = crate::runnerdispatches::held_from_a_pool(held, wanted.chat) {
+        if let Err(why) = dispatchdecision::task_name(&wanted.name)
+            .and_then(|_| would_start(held, &wanted).map(|_| ()))
+        {
+            return no(why);
+        }
+        return crate::runnerdispatches::hold(held, Some(&pool), wanted);
+    }
+    // **A chat's dispatch that moves work needs the person's Ask** (#4536, the person's
+    // ruling of 2026-11-02): one that names a place to run other than where its target's
+    // own levels put it waits for their Approve, whatever grant or persona covers it.
+    // A pool for a task at the project's root can never start: said now, before anyone is
+    // asked about it.
+    if let (Some(purlis_core::machine::StartChoice::Pool(pool)), Ok(would)) =
+        (&wanted.runs_on, would_start(held, &wanted))
+        && would.workspace.is_none()
+    {
+        return no(format!(
+            "a chat at the project's root runs on this machine, so it can't run on pool \
+             {pool}. Nothing was started: dispatch it into a workspace with \
+             --in workspace:<name>, or leave out --pool."
+        ));
+    }
+    if moves_work(held, &wanted) {
+        if let Err(why) = dispatchdecision::task_name(&wanted.name)
+            .and_then(|_| would_start(held, &wanted).map(|_| ()))
+        {
+            return no(why);
+        }
+        return crate::runnerdispatches::hold(held, None, wanted);
+    }
+    // A place that is where the levels put it now is no choice of the chat's to keep: the
+    // task follows the levels, so a change the person makes before it starts still holds.
+    wanted.runs_on = None;
+    task_dispatched(held, plane, &wanted, arrived)
+}
+
 /// Answers one ask on the hook socket of `held`'s plane.
 ///
 /// `connection` is the listener's number for the connection the ask came on, which is what a
@@ -291,52 +379,30 @@ pub fn answer(
             if let Err(why) = tickets.spend(dispatch.chat, connection, &dispatch.ticket, now) {
                 return no(why);
             }
-            let mut wanted = match Wanted::of(&dispatch) {
-                Ok(wanted) => wanted,
-                Err(why) => return no(why),
+            // **Asked again, it starts once** (#8264, #7593): a start token answered before is
+            // answered the same, and one still being started is waited on.
+            let token = dispatch
+                .start
+                .as_deref()
+                .filter(|token| purlis_core::dispatchstart::well_formed(token));
+            let Some(token) = token else {
+                return dispatch_asked(held, plane, &dispatch, arrived);
             };
-            // **A pool this machine doesn't keep can't start anything** (#4965): refused now, as
-            // an unreadable word is, so nobody is asked to approve what no start could take.
-            if let Err(why) = names_a_pool_kept(held, &wanted) {
-                return no(why);
-            }
-            // Heard from a pool, it waits for the person, as an open does: a name purlis would
-            // not draw is refused first, so nothing the person could not start waits on them.
-            if let Some(pool) = crate::runnerdispatches::held_from_a_pool(held, wanted.chat) {
-                if let Err(why) = dispatchdecision::task_name(&wanted.name)
-                    .and_then(|_| would_start(held, &wanted).map(|_| ()))
-                {
-                    return no(why);
-                }
-                return crate::runnerdispatches::hold(held, Some(&pool), wanted);
-            }
-            // **A chat's dispatch that moves work needs the person's Ask** (#4536, the person's
-            // ruling of 2026-11-02): one that names a place to run other than where its target's
-            // own levels put it waits for their Approve, whatever grant or persona covers it.
-            // A pool for a task at the project's root can never start: said now, before anyone is
-            // asked about it.
-            if let (Some(purlis_core::machine::StartChoice::Pool(pool)), Ok(would)) =
-                (&wanted.runs_on, would_start(held, &wanted))
-                && would.workspace.is_none()
+            use purlis_core::dispatchstart::{A_START_IS_WAITED_ON_FOR, Begun};
+            match held
+                .starts()
+                .begin(dispatch.chat, token, A_START_IS_WAITED_ON_FOR)
             {
-                return no(format!(
-                    "a chat at the project's root runs on this machine, so it can't run on pool \
-                     {pool}. Nothing was started: dispatch it into a workspace with \
-                     --in workspace:<name>, or leave out --pool."
-                ));
-            }
-            if moves_work(held, &wanted) {
-                if let Err(why) = dispatchdecision::task_name(&wanted.name)
-                    .and_then(|_| would_start(held, &wanted).map(|_| ()))
-                {
-                    return no(why);
+                Begun::Known(answer) => asked_again(answer),
+                Begun::StillStarting => no(STILL_STARTING.to_owned()),
+                Begun::Fresh(starting) => {
+                    let answer = dispatch_asked(held, plane, &dispatch, arrived);
+                    // A refusal started nothing, so asking again is decided again.
+                    let keep = !matches!(answer, Answer::No { .. });
+                    starting.answered(answer.clone(), keep);
+                    answer
                 }
-                return crate::runnerdispatches::hold(held, None, wanted);
             }
-            // A place that is where the levels put it now is no choice of the chat's to keep: the
-            // task follows the levels, so a change the person makes before it starts still holds.
-            wanted.runs_on = None;
-            task_dispatched(held, plane, &wanted, arrived)
         }
         // A brokered write, not a handoff: no ticket, because a record is the chat's own to
         // write and the line can only name the chat whose token it carries (#1332).
