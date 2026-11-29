@@ -168,7 +168,19 @@ test("a point removed from the branch by hand is not brought back by a writer th
   assert.deepEqual(ids(remote), ["b1", "c2"]);
 });
 
-test("a point with no date is refused with an error naming it, and the branch keeps the first", () => {
+test("a data set emptied by hand stays purged: only the points added since come back", () => {
+  const [a0, b1] = [entry("a0", 1000, 1), entry("b1", 2000, 2)];
+  const { remote, seed, writers } = seeded([a0, b1], 1);
+  const [behind] = writers;
+  point(seed, "stress/data.js", "");
+  assert.equal(push(seed).status, 0);
+  point(behind, "stress/data.js", dataJs({ "stress (ubuntu-24.04)": [a0, b1, entry("c2", 3000, 3)] }, 3000));
+  const run = push(behind);
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.deepEqual(ids(remote), ["c2"]);
+});
+
+test("a point with no date is refused with one error naming the file and the point, and the branch keeps the first", () => {
   const a0 = entry("a0", 1000, 1);
   const { remote, writers } = seeded([a0], 2);
   const [first, undated] = writers;
@@ -178,7 +190,8 @@ test("a point with no date is refused with an error naming it, and the branch ke
   assert.equal(push(first).status, 0);
   const late = push(undated);
   assert.notEqual(late.status, 0);
-  assert.match(late.stdout, /::error title=[^:]+::.*c2.*date/);
+  assert.equal(late.stdout.match(/::error/g)?.length, 1, `one error, not one each from the driver and the script:\n${late.stdout}`);
+  assert.match(late.stdout, /::error title=[^:]+::.*stress\/data\.js.*c2.*date/);
   assert.deepEqual(ids(remote), ["a0", "b1"]);
 });
 
