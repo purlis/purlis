@@ -400,6 +400,10 @@ export function expectDrawnWhole(
   const takesNone = getComputedStyle(surface).pointerEvents === "none";
   const was = surface.style.pointerEvents;
   if (takesNone) surface.style.pointerEvents = "auto";
+  // Under a modal, React Aria makes the rest of the window inert, and an inert element is never
+  // found at a point: a part drawn over a dialog would go unseen. While measured, nothing is.
+  const inert = [...document.querySelectorAll<HTMLElement>("[inert]")];
+  for (const element of inert) element.inert = false;
   try {
     const cut = points.flatMap(([where, x, y]) => {
       const there = document.elementFromPoint(x, y);
@@ -420,6 +424,7 @@ export function expectDrawnWhole(
         `${step}: ${cut.join("; ")} (${boxSaid(box)}, corners ${drawn.borderRadius})`,
       );
   } finally {
+    for (const element of inert) element.inert = true;
     if (takesNone) surface.style.pointerEvents = was;
   }
 }
