@@ -147,7 +147,7 @@ fn masked(source: &str) -> String {
                     i += 1;
                 }
             }
-        } else if c == 'r' && (next == Some('"') || next == Some('#')) && !ident_before(&chars, i) {
+        } else if c == 'r' && (next == Some('"') || next == Some('#')) && raw_starts(&chars, i) {
             let mut hashes = 0;
             let mut j = i + 1;
             while chars.get(j) == Some(&'#') {
@@ -217,6 +217,11 @@ fn masked(source: &str) -> String {
 
 fn ident_before(chars: &[char], i: usize) -> bool {
     i > 0 && (chars[i - 1].is_alphanumeric() || chars[i - 1] == '_')
+}
+
+/// Whether the `r` at `i` opens a raw string: alone, or after a lone `b` or `c` (`br"…"`).
+fn raw_starts(chars: &[char], i: usize) -> bool {
+    !ident_before(chars, i) || (matches!(chars[i - 1], 'b' | 'c') && !ident_before(chars, i - 1))
 }
 
 /// A path written in code: its segments, where it starts, and whether a `.` comes before it
@@ -664,6 +669,8 @@ fn a_name_that_only_looks_like_a_banned_call_is_not_one() {
     assert_eq!(calls(r#"panic!("it called thread::sleep");"#), 0);
     assert_eq!(calls(r##"let s = r#"Instant::now"#;"##), 0);
     assert_eq!(calls("let q = '\"'; let s = \"Instant::now\";"), 0);
+    // A prefixed raw string ends at its own quote, so what follows it is still read.
+    assert_eq!(calls(r#"let b = br"\"; std::thread::sleep(d);"#), 1);
     // A use is not a call, and a local `sleep` nothing imports is the file's own.
     assert_eq!(calls("use std::thread::sleep;"), 0);
     assert_eq!(calls("fn sleep(d: u64) {}\nsleep(3);"), 0);
