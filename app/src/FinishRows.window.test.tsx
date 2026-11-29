@@ -42,7 +42,7 @@ beforeEach(() => {
   mockIPC((cmd, args) => {
     if (cmd !== "finished_turns") return null;
     asked.push(args);
-    return COUNTED;
+    return { turns: COUNTED, locks: "0" };
   });
 });
 

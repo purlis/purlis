@@ -647,6 +647,10 @@ export const commands = {
 	 *  the sent list Settings › You › Reports shows. Empty on a machine with no config home.
 	 */
 	reportsSent: () => typedError<SentReport[], string>(__TAURI_INVOKE("reports_sent")),
+	/**  Whether the detailed remote log is on, and until when. */
+	detailedRemoteLog: () => __TAURI_INVOKE<DetailedRemoteLog>("detailed_remote_log"),
+	/**  Turns the detailed remote log on, for an hour from now, or off now. */
+	setDetailedRemoteLog: (on: boolean) => __TAURI_INVOKE<DetailedRemoteLog>("set_detailed_remote_log", { on }),
 	/**
 	 *  **The bytes each kind of report sends**, made by the core's own envelope builders from a
 	 *  sample panic and a sample draft (`purlis_core::report::samples`), so what the window shows
@@ -812,6 +816,14 @@ export const commands = {
 	 *  asks. Evaluated first where it never was. Off the window's thread.
 	 */
 	projectPrerequisites: (plane: PlaneId) => typedError<Prerequisites, string>(__TAURI_INVOKE("project_prerequisites", { plane })),
+	/**
+	 *  **The answer that grants nothing**: "Work in strict mode" under Broken, "Keep my current
+	 *  rules" under Waiting (ADR 0130 §6). Kept in the app's memory for this run, against what was
+	 *  `shown`, and never written anywhere; the entry then reads deferred, a start the person made
+	 *  in the project and held on it starts, under the policy in force, and every window is told the
+	 *  new list. It grants nothing, so a linked page may give it too; Accept stays the window's.
+	 */
+	deferProjectPrerequisite: (plane: PlaneId, shown: ShownPrerequisite) => typedError<Prerequisites, string>(__TAURI_INVOKE("defer_project_prerequisite", { plane, shown })),
 	/**
 	 *  Whether chat `session` holds the asking chat's persona grants instead of its own, and whose
 	 *  (#1362): `null` for a chat that holds its own.
@@ -1292,6 +1304,11 @@ export const commands = {
 	 *  unsent text, held in memory, never lost (SC-4d, #7633). Absent where it typed nothing.
 	 */
 	unsent?: string | null,
+	/**
+	 *  Why purlis could not wake it when its pane typed into it or a tell reached it, in the
+	 *  core's words (SC-4j, #7639): what it holds stays unsent. Absent where nothing was refused.
+	 */
+	not_woken?: string | null,
 } | null, string>(__TAURI_INVOKE("chat_hibernated", { plane, session })),
 	/**
 	 *  **What hibernated chat `session` showed as it was hibernated** (SC-4b, #7631): what its pane
@@ -1311,6 +1328,18 @@ export const commands = {
 	 *  window's alone (`WINDOW_ONLY`).
 	 */
 	hibernateChat: (plane: PlaneId, session: number, ownWorkNamed: string[] | null) => typedError<Hibernation, string>(__TAURI_INVOKE("hibernate_chat", { plane, session, ownWorkNamed })),
+	/**
+	 *  **How long a chat of project `plane` nobody looks at rests before the app may hibernate it**
+	 *  (SC-4h, #7637): its `[chats] hibernate_after`, as the files spell it, `off` where it is off.
+	 *  What the row Settings › Project › Chats › Hibernate after draws.
+	 */
+	hibernateAfter: (plane: PlaneId) => typedError<string, string>(__TAURI_INVOKE("hibernate_after", { plane })),
+	/**
+	 *  **Sets project `plane`'s `[chats] hibernate_after` to `after`** (SC-4h, #7637), in its local
+	 *  file alone, and answers it as the files spell it. Refused for a value under 10 minutes or of
+	 *  another shape, with nothing written. The gate arms its one deadline anew.
+	 */
+	setHibernateAfter: (plane: PlaneId, after: string) => typedError<string, string>(__TAURI_INVOKE("set_hibernate_after", { plane, after })),
 	/**
 	 *  Chat `session`, where its program ended with its session host and the person has not put
 	 *  it away.
@@ -3785,9 +3814,10 @@ export const commands = {
 	/**
 	 *  **Each asked chat's finishes in the last day** (R-241, R-178): its turns that ended and its
 	 *  own runs that ended failed, each with its turn's blocks still unresolved at its end, from
-	 *  this machine's event log. Read as a chat's turn ends, off the window's thread.
+	 *  this machine's event log, with the stamp of the Locks their levels were read under (#8066).
+	 *  Read as a chat's turn ends, off the window's thread.
 	 */
-	finishedTurns: (plane: PlaneId, sessions: number[]) => typedError<FinishedTurn[], string>(__TAURI_INVOKE("finished_turns", { plane, sessions })),
+	finishedTurns: (plane: PlaneId, sessions: number[]) => typedError<FinishedTurns, string>(__TAURI_INVOKE("finished_turns", { plane, sessions })),
 	/**
 	 *  **What happened to a task's question** (#4567): the steps of the question chat `key` (a
 	 *  line's `from_key`) asked at `at` (the line's time), from this machine's event log, oldest
@@ -6360,6 +6390,10 @@ export const POOL_MINTS_WITHOUT_ASKING = "pool-mints-without-asking" as const;
 
 export const POOL_PIN_CHANGED = "pool-pin-changed" as const;
 
+export const POOL_SIGN_IN_NEXT_WITHIN_SECS = 60 as const;
+
+export const POOL_SIGN_IN_PAGE_WITHIN_SECS = 180 as const;
+
 export const PREREQUISITES_CHANGED = "prerequisites-changed" as const;
 
 export const PROJECT_READY = "project-ready" as const;
@@ -8119,8 +8153,8 @@ export type By =
 /**  The person did, from its row. */
 "operator" | 
 /**
- *  The app did, by itself, for a rested chat: read back from the record at a restart
- *  (SC-4e, #7634).
+ *  The app did, by itself, for a rested chat while the device was over its hot target
+ *  (SC-4g, #7636), or read back from the record at a restart (SC-4e, #7634).
  */
 "idle" | 
 /**
@@ -8218,6 +8252,12 @@ export type ChangeShown = {
 	hunks: GitHunk[],
 };
 
+/**
+ *  What the window is told when a chat is hibernated or woken, or its unsent text changes: what
+ *  [`CHANGED`] carries.
+ */
+export type Changed = Changed_Serialize | Changed_Deserialize;
+
 /**  The files a task changed in one repo's folder, or in one branch's. */
 export type ChangedIn = {
 	workspace: string,
@@ -8239,6 +8279,52 @@ export type ChangedIn = {
 	more: number,
 	/**  Why purlis could not read what changed there, where it could not. */
 	unread: string | null,
+};
+
+/**
+ *  What the window is told when a chat is hibernated or woken, or its unsent text changes: what
+ *  [`CHANGED`] carries.
+ */
+export type Changed_Deserialize = {
+	plane: PlaneId,
+	session: number,
+	/**  Whether it is hibernated now. */
+	hibernated: boolean,
+	/**
+	 *  **The run it was woken as**, where purlis woke it on its own: a message typed in its
+	 *  pane, or a parent's tell (SC-4j, #7639). The window draws that run in its place, as
+	 *  after a Resume. Absent otherwise.
+	 */
+	woken?: number | null,
+	/**
+	 *  **What its woken run never read, handed back to the person** (SC-4j, #7639), told in the
+	 *  event itself, for each session it names: the window keeps it from a listener that is
+	 *  always mounted, so it is not lost where no pane of the chat is. Absent otherwise.
+	 */
+	handed_back?: HandedBack | null,
+};
+
+/**
+ *  What the window is told when a chat is hibernated or woken, or its unsent text changes: what
+ *  [`CHANGED`] carries.
+ */
+export type Changed_Serialize = {
+	plane: PlaneId,
+	session: number,
+	/**  Whether it is hibernated now. */
+	hibernated: boolean,
+	/**
+	 *  **The run it was woken as**, where purlis woke it on its own: a message typed in its
+	 *  pane, or a parent's tell (SC-4j, #7639). The window draws that run in its place, as
+	 *  after a Resume. Absent otherwise.
+	 */
+	woken?: number | null,
+	/**
+	 *  **What its woken run never read, handed back to the person** (SC-4j, #7639), told in the
+	 *  event itself, for each session it names: the window keeps it from a listener that is
+	 *  always mounted, so it is not lost where no pane of the chat is. Absent otherwise.
+	 */
+	handed_back?: HandedBack | null,
 };
 
 /**
@@ -8515,6 +8601,11 @@ export type ChatHibernation_Deserialize = {
 	 *  unsent text, held in memory, never lost (SC-4d, #7633). Absent where it typed nothing.
 	 */
 	unsent?: string | null,
+	/**
+	 *  Why purlis could not wake it when its pane typed into it or a tell reached it, in the
+	 *  core's words (SC-4j, #7639): what it holds stays unsent. Absent where nothing was refused.
+	 */
+	not_woken?: string | null,
 };
 
 /**  Chat `session` as the window reads its hibernation. */
@@ -8525,6 +8616,11 @@ export type ChatHibernation_Serialize = {
 	 *  unsent text, held in memory, never lost (SC-4d, #7633). Absent where it typed nothing.
 	 */
 	unsent?: string | null,
+	/**
+	 *  Why purlis could not wake it when its pane typed into it or a tell reached it, in the
+	 *  core's words (SC-4j, #7639): what it holds stays unsent. Absent where nothing was refused.
+	 */
+	not_woken?: string | null,
 };
 
 /**  A chat's Chat log: whether purlis knows the chat, and its rows. */
@@ -8737,11 +8833,12 @@ export type ChatRestart = {
 	notices: string[],
 	not_yet: string | null,
 	/**
-	 *  **What its pane typed while it was hibernated, which no program read** (SC-4d, #7633):
-	 *  handed back with the woken run, for its pane to show unsent. Never typed into it: its
-	 *  delivery is SC-4j's (#7639). None where nothing was typed, or the chat was not woken.
+	 *  **Asked again at the chat's next pause** (#7950): the restart, at a pause, waited on the
+	 *  person's answer to what the project needs, while the chat ran on and could start a turn,
+	 *  so it was not made. Still owed, and the window asks for it again once the chat is at a
+	 *  pause, which may be now.
 	 */
-	unsent: string | null,
+	ask_again: boolean,
 };
 
 /**  **What the chat a `chat 641` link names is**, for its hover's second line. */
@@ -9351,6 +9448,12 @@ export type DeletesCutShort = {
 	unsettled: string[],
 };
 
+/**  What the switch says, as the window reads it. */
+export type DetailedRemoteLog = {
+	/**  When it turns itself off, in RFC 3339, while it is on; `null` while it is off. */
+	until: string | null,
+};
+
 /**  What Diagnostics says of the device's RAM class (ADR 0082 §3). */
 export type DeviceClass = 
 /**  The machine's memory is still being read. */
@@ -9406,7 +9509,8 @@ export type DiagnosticsHere = {
 	open: number,
 	/**
 	 *  The open chats whose run has a process (the glossary's **hot chat**): `starting`,
-	 *  `working`, `input-required` or `paused`. A queued or hibernated run is open, not hot.
+	 *  `working`, `input-required` or `paused`, on this device. A queued or hibernated run is
+	 *  open, not hot, and so is a runner's or a pool's chat, whose program runs elsewhere.
 	 */
 	hot: number,
 	/**  The device's RAM class and its hot target. */
@@ -10814,6 +10918,18 @@ export type FinishedTurn = {
 	blocks: FinishedBlock[],
 };
 
+/**
+ *  **The asked chats' finishes, and the stamp of the Locks their blocks' levels were read under**
+ *  (#8066). The window reads each chat again only as its turn ends (#7903), so a Locks change
+ *  would leave another chat's levels as they were: it holds each chat's answer with this stamp,
+ *  and asks again for a chat with blocks held under a stamp the newest answer no longer says.
+ */
+export type FinishedTurns = {
+	turns: FinishedTurn[],
+	/**  The stamp of the Locks every `allow_levels` here was read under. */
+	locks: LocksStamp,
+};
+
 /**  One ended task's tokens, by its dispatch record's id. */
 export type FinishedUsed = {
 	id: string,
@@ -11707,6 +11823,23 @@ export type Handed =
 { kind: "typed"; text: string } | 
 /**  Put on the clipboard instead, with the sentence saying why. */
 { kind: "copied"; text: string; why: string };
+
+/**
+ *  **What a woken chat's pane typed that its woken run never read** (SC-4j, #7639), handed back
+ *  to the person with why.
+ */
+export type HandedBack = {
+	/**  What was typed, as typed. */
+	text: string,
+	/**  Why it was not sent, as a sentence. */
+	why: string,
+	/**
+	 *  The sessions whose pane may show it: the woken run's, and the hibernated run's it woke
+	 *  from, where that is known. It rides the window's event ([`Changed::handed_back`]), and the
+	 *  window keeps it under each: the pane that swaps to the woken run still shows it.
+	 */
+	sessions: number[],
+};
 
 /**
  *  Where a chat another chat started came from, as the window draws it: its note, and its
@@ -12690,6 +12823,12 @@ export type LocalModelRow = {
 	/**  The harness that can use it with no account (`opencode`). */
 	harness: string,
 };
+
+/**
+ *  **A stamp of a project's policy Locks** (#8066): alike while they are, and apart once they
+ *  moved. It says nothing of what they are, and holds only for this run of the app.
+ */
+export type LocksStamp = string;
 
 /**
  *  **A suggested login, as its notice draws it** (#4595). The vault and key names, and never a
@@ -19379,6 +19518,15 @@ export type ShownPage = {
 };
 
 /**
+ *  **What the window showed when the person gave the answer that grants nothing**: the entry as
+ *  it was drawn, so the answer is kept against what the person saw, never against what is there
+ *  by the time it lands.
+ */
+export type ShownPrerequisite = 
+/**  The policy prerequisite, with the digest and the reasons it was shown with. */
+{ kind: "policy"; digest: string; reasons: PolicyReason[] };
+
+/**
  *  **What attaching would send**, shown to the person before anything goes, and handed back
  *  unchanged to [`attach_browser_proof`].
  */
@@ -22708,7 +22856,7 @@ export type WhatChanged = {
  *  [`NotRested`], one value for one reason, whose words are the window's
  *  (`app/src/hibernationWords.ts`, `docs/ui-copy.md`).
  */
-export type Why = "working" | "asking" | "paused" | "hibernated" | "ended" | "cannot_resume" | "cannot_see_its_own_work" | "own_work" | "line_coming" | "task_open" | "finished_task_open" | "report_owed" | "is_a_task" | "observed" | "on_a_runner" | "child_run" | "looked_at";
+export type Why = "working" | "asking" | "paused" | "hibernated" | "ended" | "cannot_resume" | "cannot_see_its_own_work" | "own_work" | "line_coming" | "task_open" | "report_owed" | "observed" | "on_a_runner" | "child_run" | "looked_at";
 
 /**
  *  A tint holds `token`, tinted, at least `distance` from `from` in OKLab, `from` as the tint

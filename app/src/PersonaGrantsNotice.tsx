@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { useOnShownAgain } from "./projectShown";
 import { commands, type GrantsHeld, type PlaneId } from "./bindings";
+import { READS, askRead } from "./reads";
 import { Notice } from "./Notice";
 
 /**
@@ -54,8 +55,7 @@ export function PersonaGrantsNotice({
   useOnShownAgain(() => setAgain((n) => n + 1));
   useEffect(() => {
     let live = true;
-    void commands
-      .personaGrantsHeld(plane, session)
+    void askRead(READS.personaGrantsHeld(plane, session))
       .then((said) => {
         if (live && said.status === "ok") setHeld(said.data ?? undefined);
       })

@@ -78,14 +78,10 @@
 /// The costs tests fail on a registered command missing here or listed twice, and on a class the
 /// command's own source contradicts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the answer spans of FS-M1a (#7893) carry it")
-)]
 pub(crate) enum Class {
     /// Answered on the window's own thread: the costs tests' `SYNCHRONOUS` says why it may.
     Window,
-    /// Through the door ([`crate::off_the_window`]), from what the app holds and the project's
+    /// Through the door ([`crate::answer`]), from what the app holds and the project's
     /// files: it starts no program. The count gate holds it to none, cold and warm.
     Model,
     /// Through the door, and it asks git: the count gate holds it to the programs its ceiling
@@ -101,10 +97,6 @@ pub(crate) enum Class {
 }
 
 /// Every command the window can invoke, by its class ([`answer_class`]).
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the answer spans of FS-M1a (#7893) carry it")
-)]
 pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
     (
         Class::Window,
@@ -117,6 +109,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "answer_ask",
             "answer_pause",
             "answer_pool_sign_in",
+            "answer_summary_take",
             "artifact_link_follow",
             "artifact_links_opened",
             "ask_chat_restart",
@@ -141,6 +134,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "choose_sandbox_block_target",
             "close_chat_tab",
             "close_session",
+            "detailed_remote_log",
             "diagnostics_here",
             "dismiss_sandbox_only",
             "dismiss_sign_in",
@@ -212,6 +206,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "session_drawn",
             "session_host_failing",
             "session_host_not_in_the_background",
+            "set_detailed_remote_log",
             "set_quiet_now",
             "show_window_holding",
             "skill_draft_redo_in",
@@ -354,6 +349,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "decline_project_dispatch",
             "decline_project_dispatch_in",
             "decline_project_expects",
+            "defer_project_prerequisite",
             "device_runner",
             "devices",
             "devices_disk",
@@ -395,6 +391,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "go_browser",
             "hand_back_browser",
             "hand_browser_to_chat",
+            "hibernate_after",
             "hibernated_chat_screen",
             "inbox_first_open",
             "inbox_seen",
@@ -543,6 +540,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "set_chats_run_on",
             "set_cluster_pool_owned",
             "set_dispatch_workspace",
+            "set_hibernate_after",
             "set_project_chats_run_on",
             "set_remote_pool_owned",
             "set_send_leaves_out",
@@ -704,6 +702,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "workspace_files_rename",
             "workspace_files_trash",
             "workspace_panels",
+            "workspace_remove",
             "workspace_save_with_the_project",
             "workspace_tree",
             "workspace_vision",
@@ -1052,7 +1051,6 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "what_changed",
             "workspace_live",
             "workspace_live_preview",
-            "workspace_remove",
             "workspace_rename",
             "workspace_repos",
             "workspace_saving",
@@ -1064,17 +1062,35 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
     ),
 ];
 
+impl Class {
+    /// Its name in an answer's span and in the slow log (FS-M1a, #7893).
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Class::Window => "window",
+            Class::Model => "model",
+            Class::Git => "git",
+            Class::Unmeasured => "unmeasured",
+            Class::Uncounted => "uncounted",
+        }
+    }
+}
+
 /// The class `command` answers in ([`Class`]). A name the app does not register is
-/// [`Class::Uncounted`]: nothing counts it.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the answer spans of FS-M1a (#7893) carry it")
-)]
+/// [`Class::Uncounted`]: nothing counts it. Looked up in a table made once, since every command
+/// the window sends asks it on the main thread ([`crate::mainwatch::timed`]).
 pub(crate) fn answer_class(command: &str) -> Class {
-    ANSWER_CLASSES
-        .iter()
-        .find(|(_, commands)| commands.contains(&command))
-        .map_or(Class::Uncounted, |(class, _)| *class)
+    static BY_NAME: std::sync::OnceLock<std::collections::HashMap<&str, Class>> =
+        std::sync::OnceLock::new();
+    BY_NAME
+        .get_or_init(|| {
+            ANSWER_CLASSES
+                .iter()
+                .flat_map(|(class, commands)| commands.iter().map(|command| (*command, *class)))
+                .collect()
+        })
+        .get(command)
+        .copied()
+        .unwrap_or(Class::Uncounted)
 }
 
 /// A test's hold on the work a command hands off the window (#1949): while a gate named for the
@@ -1162,12 +1178,20 @@ mod costs;
 mod counts;
 
 #[cfg(test)]
+#[path = "off_the_main_thread/tests/held_open.rs"]
+mod held_open;
+
+#[cfg(test)]
 #[path = "off_the_main_thread/tests/lane_writes.rs"]
 mod lane_writes;
 
 #[cfg(test)]
 #[path = "off_the_main_thread/tests/startup.rs"]
 mod startup;
+
+#[cfg(test)]
+#[path = "off_the_main_thread/tests/spans.rs"]
+mod spans;
 
 #[cfg(test)]
 pub(crate) mod tests;

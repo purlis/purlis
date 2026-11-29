@@ -134,6 +134,10 @@ const RETIRED: readonly { term: RegExp; fault: string }[] = [
   { term: /\bworktrees?\b/i, fault: "a retired term: say branch or folder, not worktree" },
   { term: /\bpieces?\b(?! of\b)/i, fault: "a retired term: say branch or folder, not piece" },
   { term: /\bsync(s|ed|ing)?\b/i, fault: "a retired term: sync is purlis sync's alone" },
+  // R-004's other two (R-608). "Landed" is retired of a branch: a change's member still lands,
+  // and `copy.rust.test.ts` spares the change's own files.
+  { term: /\blanded\b/i, fault: "a retired term: say on its base or carried, not landed" },
+  { term: /\bstale\b/i, fault: "a retired term: say when it was measured, not stale" },
 ];
 
 /** The two ways the window may say sync: the command, and its row's label, each as written. */

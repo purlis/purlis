@@ -15,7 +15,7 @@ import {
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "./App";
-import { findTasksButton } from "./paneTasks.testkit";
+import { openTasksMenu } from "./paneTasks.testkit";
 import type { FinishedTask, OpenChat, TaskEnding } from "./bindings";
 import { forgetKeyboard } from "./paneKeyboard";
 import { forgetThisLaunch } from "./regions";
@@ -883,10 +883,7 @@ describe("a task's two ways to end, while a pane shows it (#4760)", () => {
 describe("a tab chip's menu (#1487)", () => {
   it("lists the two ways to end each open task of its tab, in the catalogue's own words, and a press ends nothing", async () => {
     const { asked } = await drawn();
-    // Pressed plainly: a pointer event at 0,0 is read by the region dividers (see
-    // `TabChip.window.test.tsx`).
-    fireEvent.click(await findTasksButton("steward 1"));
-    const menu = await screen.findByRole("menu", { name: /^Tasks of steward 1/ });
+    const menu = await openTasksMenu("steward 1", "talk");
 
     // One line of the menu opens to them: never one stray press from a way to go to a chat.
     fireEvent.click(within(menu).getByRole("menuitem", { name: "End a task" }));
@@ -924,8 +921,7 @@ describe("a tab chip's menu (#1487)", () => {
 
   it("ends with Stop all tasks, which asks once naming how many and keeps the session (#1498)", async () => {
     const { asked } = await drawn();
-    fireEvent.click(await findTasksButton("steward 1"));
-    const menu = await screen.findByRole("menu", { name: /^Tasks of steward 1/ });
+    const menu = await openTasksMenu("steward 1", "talk");
     fireEvent.click(within(menu).getByRole("menuitem", { name: "End a task" }));
     const ways = await screen.findByRole("menu", { name: "End a task" });
 
@@ -977,8 +973,7 @@ describe("a tab chip's menu (#1487)", () => {
   it("says why a way cannot be taken, and takes no press on it", async () => {
     const { asked, stopping } = await drawn();
     await stopping(5);
-    fireEvent.click(await findTasksButton("steward 1"));
-    const menu = await screen.findByRole("menu", { name: /^Tasks of steward 1/ });
+    const menu = await openTasksMenu("steward 1", "talk");
     fireEvent.click(within(menu).getByRole("menuitem", { name: "End a task" }));
     const ways = await screen.findByRole("menu", { name: "End a task" });
 

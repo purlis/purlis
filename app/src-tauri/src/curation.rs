@@ -158,14 +158,13 @@ impl StartRefused {
     }
 }
 
-/// `work` off the window's thread, its refusal kept whole.
-pub(crate) async fn off_the_window_refused<T: Send + 'static>(
-    what: &'static str,
-    work: impl FnOnce() -> Result<T, StartRefused> + Send + 'static,
-) -> Result<T, StartRefused> {
-    crate::off_the_window(what, move || Ok(work()))
-        .await
-        .map_err(StartRefused::from)?
+/// `work`'s refusal kept whole as the door's answer: the door's own error is a word, so a
+/// command that refuses with a [`StartRefused`] answers with it inside, and takes it out again
+/// once the door has answered (`.map_err(StartRefused::from)?`).
+pub(crate) fn kept_whole<T>(
+    work: impl FnOnce() -> Result<T, StartRefused>,
+) -> Result<Result<T, StartRefused>, String> {
+    Ok(work())
 }
 
 /// What each subject the window names is offered (`subjects` in the core's spelling:
@@ -181,9 +180,11 @@ pub async fn curation_offers(
     subjects: Vec<String>,
 ) -> Result<Curations, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window("reading the curation actions", move || {
-        Ok(offers(&root, &subjects))
-    })
+    crate::answer(
+        "curation_offers",
+        "reading the curation actions",
+        move || Ok(offers(&root, &subjects)),
+    )
     .await
 }
 
@@ -204,10 +205,11 @@ pub async fn curate(
     rows: u16,
 ) -> Result<Curating, StartRefused> {
     let held = planes.held(&plane)?;
-    off_the_window_refused("starting the curation chat", move || {
-        open(&held, &subject, &action, Size { columns, rows })
+    crate::answer("curate", "starting the curation chat", move || {
+        kept_whole(move || open(&held, &subject, &action, Size { columns, rows }))
     })
     .await
+    .map_err(StartRefused::from)?
 }
 
 /// Every subject's list, against a root the registry has already vouched for.
@@ -544,6 +546,8 @@ pub fn start_typed_where_it_can_be(
     ) -> Result<Option<ReadyToType>, String>,
     not_drawn: impl FnOnce(String) -> String,
 ) -> Result<StartedTyped, String> {
+    // The person's chat, from the window: it waits while a prerequisite is open (ADR 0130 §5).
+    crate::prerequisites::hold_a_start(held, &purlis_core::sandbox::Made::Window)?;
     let root = held.root().to_path_buf();
     let number = held.chats().sessions().deal();
     let name = number.to_string();
@@ -739,6 +743,8 @@ fn sent(
     if let Some(bad) = purlis_core::handoff::bad_message(&chat.prompt) {
         return Err(bad.say());
     }
+    // The person's chat, from the window: it waits while a prerequisite is open (ADR 0130 §5).
+    crate::prerequisites::hold_a_start(held, &purlis_core::sandbox::Made::Window)?;
     let root = held.root().to_path_buf();
     let number = held.chats().sessions().deal();
     let name = number.to_string();

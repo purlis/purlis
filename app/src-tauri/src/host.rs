@@ -155,10 +155,48 @@ pub struct Named {
     /// Whether the plane's skills reach it, as this window read the Skill studio's flag: what a
     /// runner arms it by (1.62, SK-20b #3084).
     pub plane_skills: bool,
+    /// What its runner must still hold of its profile's settings, where its keep there was
+    /// skipped or can be held to (1.99, #7863), and how to keep it again where it does not.
+    pub profile_held: Option<ProfileHeld>,
     pub alone: Vec<u16>,
     pub size: Size,
     /// Marked as its program is asked to run there (#4781), shared with whoever started it.
     pub asked_to_run: AskedToRun,
+}
+
+/// **What a chat's start on a runner names of its profile's settings** (1.99, #7863, ADR 0078 as
+/// amended 2026-11-27): the digest the runner must still hold, and the keep made again where the
+/// runner refuses the start as [`purlis_session_protocol::session::PROFILE_CHANGED`], after
+/// which the chat starts.
+#[derive(Clone)]
+pub struct ProfileHeld {
+    pub digest: String,
+    keep_again: std::sync::Arc<dyn Fn() -> Result<(), String> + Send + Sync>,
+}
+
+impl ProfileHeld {
+    pub fn new(
+        digest: String,
+        keep_again: impl Fn() -> Result<(), String> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            digest,
+            keep_again: std::sync::Arc::new(keep_again),
+        }
+    }
+
+    /// The profile kept on the runner again, its settings put back as this machine has them.
+    pub fn keep_again(&self) -> Result<(), String> {
+        (self.keep_again)()
+    }
+}
+
+impl std::fmt::Debug for ProfileHeld {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProfileHeld")
+            .field("digest", &self.digest)
+            .finish_non_exhaustive()
+    }
 }
 
 /// **Whether a start's program was asked to run** (#4781): marked before the host's answer, so
@@ -1161,6 +1199,8 @@ pub(crate) mod pretend {
         ends: Mutex<Option<Ends>>,
         /// Why it starts nothing, while a test has it refuse ([`Pretend::refuses`]).
         refusing: Mutex<Option<String>>,
+        /// Why it types nothing, while a test has it refuse input ([`Pretend::refuses_input`]).
+        refusing_input: Mutex<Option<String>>,
         /// The numbers it starts nothing under, and why ([`Pretend::refuses_number`]).
         refusing_numbers: Mutex<Vec<(u32, String)>>,
         /// How long each start takes ([`Pretend::takes`]).
@@ -1213,6 +1253,9 @@ pub(crate) mod pretend {
         /// Why a hibernation fails, while a test says one does, and whether its program has
         /// ended by then ([`Pretend::hibernates_none`], [`Pretend::hibernates_unanswered`]).
         hibernate_fails: Mutex<Option<(String, bool)>>,
+        /// The chats whose hibernation fails, each with why, before its program ends
+        /// ([`Pretend::hibernates_not`]).
+        hibernate_fails_of: Mutex<std::collections::HashMap<u32, String>>,
         /// What happens while a hibernation takes its chat's screen, once ([`Pretend::at_the_screen`]).
         at_the_screen: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         /// What happens once a hibernation is asked of the host, before its program ends, once
@@ -1519,6 +1562,16 @@ pub(crate) mod pretend {
             *lock(&self.seen.hibernate_fails) = why.map(|why| (why.to_owned(), false));
         }
 
+        /// Fails chat `id`'s hibernation from now with `why`, before its program ends; `None`
+        /// hibernates it again (SC-4g, #7636).
+        pub fn hibernates_not(&self, id: u32, why: Option<&str>) {
+            let mut fails = lock(&self.seen.hibernate_fails_of);
+            match why {
+                Some(why) => fails.insert(id, why.to_owned()),
+                None => fails.remove(&id),
+            };
+        }
+
         /// Ends the program of every hibernation from now, then fails to answer with `why`: a
         /// link that went down after the host had acted (#7630).
         pub fn hibernates_unanswered(&self, why: &str) {
@@ -1547,6 +1600,12 @@ pub(crate) mod pretend {
         /// does; `None` starts them again.
         pub fn refuses(&self, why: Option<&str>) {
             *lock(&self.seen.refusing) = why.map(str::to_owned);
+        }
+
+        /// Refuses everything typed from now with `why`, as a host whose terminal went away
+        /// does; `None` takes it again.
+        pub fn refuses_input(&self, why: Option<&str>) {
+            *lock(&self.seen.refusing_input) = why.map(str::to_owned);
         }
 
         /// Refuses a start asked for under `number` with `why`, and starts every other: what
@@ -1882,6 +1941,9 @@ pub(crate) mod pretend {
         }
         fn input(&self, id: u32, bytes: &[u8]) -> Result<(), String> {
             self.here(id)?;
+            if let Some(why) = lock(&self.seen.refusing_input).clone() {
+                return Err(why);
+            }
             self.reached(format!("typed {id} {}", String::from_utf8_lossy(bytes)));
             lock(&self.seen.typed).push((id, bytes.to_vec()));
             Ok(())
@@ -1979,6 +2041,9 @@ pub(crate) mod pretend {
                 then();
             }
             self.here(id)?;
+            if let Some(why) = lock(&self.seen.hibernate_fails_of).get(&id).cloned() {
+                return Err(why);
+            }
             let fails = lock(&self.seen.hibernate_fails).clone();
             if let Some((why, false)) = fails {
                 return Err(why);

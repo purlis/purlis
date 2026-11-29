@@ -57,6 +57,7 @@ import {
 import { refusalsAnswered } from "./vaultRefusals";
 import { asDrawn, asNamed } from "./projectExpects";
 import { concerns, followPlaneChanged, SETTINGS } from "./planeChanged";
+import { whenDrawingOrHidden } from "./whenDrawing";
 
 /** The event the core sends each time a command's confirmation comes or goes (`poolsignin_confirm`). */
 export const POOL_SIGN_IN_CONFIRM = "pool-sign-in-confirm";
@@ -331,13 +332,34 @@ function listReader(
       }, wait),
     );
   };
+  /** Each project's read, one function a project, so a read owed many times is owed once. */
+  const readers = new Map<string, () => void>();
+  /** The reads owed until the window is drawn again, as calls to call them off. */
+  const owed = new Map<string, () => void>();
+  /**
+   * **A burst's read waits while the window is visible and not drawn** (H11, `whenDrawing.ts`):
+   * a display asleep or a screen locked, while its chats move every few seconds. Then nothing is
+   * seen, the Dock badge no more than the window, and each burst read the list for nobody, a
+   * read a burst to be answered as the person came back. Owed, it is one read a project once the
+   * window is drawn again. **A hidden window reads still, once a burst** (`whenDrawingOrHidden`):
+   * its Dock badge is in sight, and counts what waits on the person (#5999).
+   */
+  const settled = (plane: string) => {
+    let reader = readers.get(plane);
+    if (reader === undefined) {
+      reader = () => read(plane);
+      readers.set(plane, reader);
+    }
+    owed.get(plane)?.();
+    owed.set(plane, whenDrawingOrHidden(reader));
+  };
   const soon = (plane: string) => {
     if (timers.has(plane)) return;
     timers.set(
       plane,
       setTimeout(() => {
         timers.delete(plane);
-        read(plane);
+        settled(plane);
       }, SETTLE_MS),
     );
   };
@@ -361,6 +383,8 @@ function listReader(
       for (const timer of [...timers.values(), ...holds.values(), ...snoozes.values()])
         clearTimeout(timer);
       timers.clear();
+      for (const off of owed.values()) off();
+      owed.clear();
       holds.clear();
       snoozes.clear();
     },

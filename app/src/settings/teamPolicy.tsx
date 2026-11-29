@@ -1,9 +1,10 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState } from "react";
-import { commands, type PlaneId, type SandboxState } from "../bindings";
+import { useState } from "react";
+import { commands, type PlaneId } from "../bindings";
 import { inTheWindow } from "../personaHostsAllow";
+import { READS, useRead, wroteThrough } from "../reads";
 import { sandboxCommandReturned } from "../sandboxAsked";
 import { inertly } from "../sandboxBlocks";
 import type { RowIds } from "./components";
@@ -17,21 +18,9 @@ import { Button, ButtonRow } from "../ui/button/Button";
  * it, and the project's sandbox off with how you answered it, and the other answer.
  */
 export function TeamPolicy({ plane, ids }: { plane: PlaneId; ids: RowIds }) {
-  const [state, setState] = useState<SandboxState>();
+  const state = useRead(READS.sandboxState(plane));
   const [said, setSaid] = useState<string>();
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    let live = true;
-    void commands
-      .sandboxState(plane)
-      .then((answer) => {
-        if (live && answer.status === "ok") setState(answer.data);
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [plane]);
   const off = state?.team_off ?? null;
   const answer = (accept: boolean) => {
     if (off === null || busy) return;
@@ -42,7 +31,7 @@ export function TeamPolicy({ plane, ids }: { plane: PlaneId; ids: RowIds }) {
       .then((done) => {
         if (done.status !== "ok") setSaid(done.error);
         else {
-          setState(done.data);
+          wroteThrough(READS.sandboxState(plane), done.data);
           sandboxCommandReturned();
         }
       })

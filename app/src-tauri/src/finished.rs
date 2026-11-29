@@ -819,20 +819,25 @@ pub(crate) fn reopen(
     if !held.tasks().reopen_begins(id) {
         return Err("That task is being reopened already: its chat is starting.".to_owned());
     }
-    let started = match dispatchrecord::read(held.root(), id) {
-        Some(record) if record.cleared => Err(
-            "That task was reopened or cleared already, so there is no row to reopen.".to_owned(),
-        ),
-        _ => reopening(held, id).and_then(|(chat, ready)| {
-            // The reports of the tasks it asked for, kept because it had gone (#1546).
-            match chat.identity.resumed_from.clone() {
-                Some(was) => crate::restored::reopening(held, &was, || {
-                    held.chats().start_ready(&chat, &ready, size)
-                }),
-                None => held.chats().start_ready(&chat, &ready, size),
-            }
-        }),
-    };
+    // The person's Reopen is a chat they start: it waits while a prerequisite is open, before
+    // the record or anything else is read, so every check below and the launch are what is
+    // there once they answer (ADR 0130 §5).
+    let started = crate::prerequisites::hold_a_start(held, &purlis_core::sandbox::Made::Window)
+        .and_then(|_| match dispatchrecord::read(held.root(), id) {
+            Some(record) if record.cleared => Err(
+                "That task was reopened or cleared already, so there is no row to reopen."
+                    .to_owned(),
+            ),
+            _ => reopening(held, id).and_then(|(chat, ready)| {
+                // The reports of the tasks it asked for, kept because it had gone (#1546).
+                match chat.identity.resumed_from.clone() {
+                    Some(was) => crate::restored::reopening(held, &was, || {
+                        held.chats().start_ready(&chat, &ready, size)
+                    }),
+                    None => held.chats().start_ready(&chat, &ready, size),
+                }
+            }),
+        });
     match started {
         Ok(session) => {
             held.tasks().reopen_started(id, session);
@@ -854,7 +859,10 @@ pub(crate) async fn finished_tasks(
     plane: crate::planes::PlaneId,
 ) -> Result<Vec<FinishedTask>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading the finished tasks", move || Ok(listed(&held))).await
+    crate::answer("finished_tasks", "reading the finished tasks", move || {
+        Ok(listed(&held))
+    })
+    .await
 }
 
 /// **Clear finished** (#1485): takes the rows of the finished tasks `ids` off their chat's
@@ -868,9 +876,11 @@ pub(crate) async fn clear_finished_tasks(
     ids: Vec<String>,
 ) -> Result<u32, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("clearing the finished tasks", move || {
-        Ok(clear(&held, &ids))
-    })
+    crate::answer(
+        "clear_finished_tasks",
+        "clearing the finished tasks",
+        move || Ok(clear(&held, &ids)),
+    )
     .await
 }
 

@@ -270,7 +270,7 @@ fn a_claude_code_chat_on_a_runner_holds_as_they_do() {
         let Form::ClaudeWrapped(wrap) = applied.form() else {
             panic!("not wrapped: {:?}", applied.form());
         };
-        sandbox::claude_wrap::prepare(wrap, &root);
+        sandbox::claude_wrap::prepare(wrap, &root).expect("readied");
         let profile =
             sandbox::claude_wrap::profile(wrap, &root, &tmp, &[4040], None).expect("a profile");
         let home_of = |what: &str| format!("{}/{what}", claude.display());

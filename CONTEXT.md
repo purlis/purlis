@@ -153,11 +153,21 @@ pull request the forge says merged; no ignored files beyond the folders only a b
 harness writes, and links; its task, if any, ended (done, failed, blocked, cancelled, stopped or
 ended without a report; working, needs you, asking and idle are not ended); no open chat that
 has declared neither `done` nor `abandoned` holds it; and no other remaining folder links into
-it. `purlis worktree remove` takes one without `--force`, a task's folder too, and `purlis
-worktree prune` removes every one, and deletes each branch purlis cut whose folder is gone
-where that loses nothing (ADR 0110, amended 2026-11-06).
+it. `purlis worktree remove` and the explorer's Remove take one without `--force`, a task's
+folder too; an ended task's folder is taken away by itself once its chat closes, its task merges
+or its project opens; and `purlis worktree prune` removes every one, and deletes each branch
+purlis cut whose folder is gone where that loses nothing. Each reads the same test (ADR 0110,
+amended 2026-11-06 and 2026-11-28).
 _Avoid_: landed (for a branch: that is a change member's word; say *on its base* or *carried*),
 merged (git's `-d` does not find a carried branch merged), clean (that is only its files)
+
+**Dormant branch**:
+A branch whose folder holds commits its base does not have, with no open pull request, no chat
+holding it, and **silent** for more than 7 days. It is not a **finished folder**: its commits may
+be nowhere else. purlis suggests it for the person to review, and never removes it by itself
+(wayfinder map #7990, decision #7991).
+_Avoid_: stale (says nothing of what it holds), abandoned (that is a piece's declaration),
+finished
 
 **Branch** (of a chat):
 What the window shows for a piece: one row per repo a chat works in, reading _`<branch>` in
@@ -389,11 +399,11 @@ performance budgets, so that one machine's timings make each series. No pull req
 (ADR 0086, amended 2026-11-27).
 _Avoid_: CI Mac, runner (alone)
 
-**Budget run**:
-The job on the **Benchmark Mac** that measures the window and felt rows after each push to `main`
-and nightly, and records each as a point of its series. It judges nothing as it runs: a
+**Performance budget run**:
+The job on the **Benchmark Mac** that measures the window and felt rows of the **performance
+budgets** after each push to `main` and nightly, and records each as a point of its series. It judges nothing as it runs: a
 regression is detected from the series, after the merge that caused it.
-_Avoid_: benchmark (alone), perf job, bench run
+_Avoid_: budget run (alone), benchmark (alone), perf job, bench run
 
 **Gating row**:
 A performance budget's row whose series has become steady enough (five consecutive points on

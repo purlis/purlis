@@ -750,7 +750,7 @@ pub async fn proposed_change(
     id: u32,
 ) -> Result<ProposedWhole, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading a proposed change", move || {
+    crate::answer("proposed_change", "reading a proposed change", move || {
         let one = held.proposals().get(id).ok_or(WAITS_NO_MORE)?;
         Ok(whole_of(&one, &now_of(held.root(), &one)))
     })
@@ -843,9 +843,11 @@ pub async fn apply_proposed_change(
         ),
         None => None,
     };
-    crate::off_the_window("applying a proposed change", move || {
-        applied(&held, id, from, to.as_deref())
-    })
+    crate::answer(
+        "apply_proposed_change",
+        "applying a proposed change",
+        move || applied(&held, id, from, to.as_deref()),
+    )
     .await
 }
 
@@ -1184,7 +1186,12 @@ pub async fn dismiss_proposed_change(
     id: u32,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("dismissing a proposed change", move || dismissed(&held, id)).await
+    crate::answer(
+        "dismiss_proposed_change",
+        "dismissing a proposed change",
+        move || dismissed(&held, id),
+    )
+    .await
 }
 
 /// [`dismiss_proposed_change`]'s work, for project `held`.
@@ -1484,9 +1491,11 @@ pub async fn secret_need_personas(
 ) -> Result<Vec<NeedPersona>, String> {
     let held = planes.held(&plane)?;
     // Off the window: each persona's needs are read from git (`needs::of`).
-    crate::off_the_window("reading which personas may keep a Secret need", move || {
-        Ok(need_personas_in(held.root(), &vault))
-    })
+    crate::answer(
+        "secret_need_personas",
+        "reading which personas may keep a Secret need",
+        move || Ok(need_personas_in(held.root(), &vault)),
+    )
     .await
 }
 
@@ -1554,22 +1563,26 @@ pub async fn remember_secret_need(
     purpose: String,
 ) -> Result<String, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("remembering a Secret need", move || {
-        let root = held.root();
-        let audit = |applied: &proposed::Applied<'_>| {
-            held.hooks().record_proposed(root, BY_PURLIS, applied)
-        };
-        let said = need_remembered_in(
-            root,
-            held.proposals(),
-            &vault,
-            &persona,
-            &key,
-            &purpose,
-            &audit,
-        )?;
-        told_written(&held, &persona);
-        Ok(said)
-    })
+    crate::answer(
+        "remember_secret_need",
+        "remembering a Secret need",
+        move || {
+            let root = held.root();
+            let audit = |applied: &proposed::Applied<'_>| {
+                held.hooks().record_proposed(root, BY_PURLIS, applied)
+            };
+            let said = need_remembered_in(
+                root,
+                held.proposals(),
+                &vault,
+                &persona,
+                &key,
+                &purpose,
+                &audit,
+            )?;
+            told_written(&held, &persona);
+            Ok(said)
+        },
+    )
     .await
 }

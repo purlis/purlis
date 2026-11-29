@@ -4,9 +4,10 @@
 //! **What a forge refusal says** (#7779; ADR 0128, amended 2026-11-27, §10): which of two kinds
 //! it is, the act, the repo and why, in words the chat and the person can both read.
 //!
-//! - **No action**: a request purlis doesn't carry, which no setting can allow. A floor act (one
-//!   of the deny-by-name lists: administration, a rule over the repo, an approval) also says what
-//!   it is, and that it's the person's to do on the forge.
+//! - **No action**: a request purlis doesn't carry, which no setting can allow: only a change to
+//!   purlis can, and the refusal says so (#8022). A floor act (one of the deny-by-name lists:
+//!   administration, a rule over the repo, an approval) also says what it is, and that it's the
+//!   person's to do on the forge.
 //! - **A known act the policy doesn't allow**: a merge, a release or tag, a fork, read from the
 //!   act's own route, with the repo and why. A merge held only because this machine has not
 //!   accepted the project's policy says so, and names no family to loosen (ADR 0130 §7), on a
@@ -128,6 +129,17 @@ impl Act {
     }
 }
 
+/// What a chat is told when `host`'s credential is renewing ([`Refusal::CredentialRenewing`],
+/// #8025): that nothing was sent, and when to try again, in whole seconds, never fewer than one.
+pub(super) fn renewing(host: &str, wait: std::time::Duration) -> String {
+    let seconds = (wait.as_secs() + u64::from(wait.subsec_nanos() > 0)).max(1);
+    let unit = if seconds == 1 { "second" } else { "seconds" };
+    format!(
+        "purlis is renewing its sign-in to {host}, so this request was not sent. Try again in \
+         {seconds} {unit}; if it goes on, check Settings › You › Accounts."
+    )
+}
+
 /// Whether `refusal` is one of the two kinds a forge refusal says, wherever it was going.
 pub(super) fn is_said(refusal: Refusal) -> bool {
     matches!(
@@ -181,7 +193,7 @@ pub(super) fn said(refusal: Refusal, place: &Place, merge: MergeHeld) -> Option<
     Some(match act {
         Act::Unknown => format!(
             "purlis doesn't carry this request (`{}` on `{on}`), so it was refused. No setting \
-             can allow it.",
+             can allow it: only purlis's maintainers can, by changing purlis.",
             request(place)
         ),
         Act::Floor(what, _) => format!(

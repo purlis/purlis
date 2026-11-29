@@ -60,28 +60,6 @@ jobs:
         shell: bash
         run: |
           echo "**Measured on a self-hosted runner** ($RUNNER_NAME, $RUNNER_OS $RUNNER_ARCH): the budget run's \`macos-max\` series, this machine's numbers alone (ADR 0086, amended 2026-11-27)." >> "$GITHUB_STEP_SUMMARY"
-      # **The window the bench drives has to paint** (#7738): `outcome-bars.yml`'s check. Before
-      # the build, so a locked Mac fails in seconds and not after it.
-      - name: A self-hosted Mac's window can be painted
-        if: runner.environment == 'self-hosted'
-        shell: bash
-        run: |
-          set -uo pipefail
-          mine=$(ioreg -n Root -d1 | grep '"IOConsoleUsers"' | tr '{' '\n' | grep -F "\"kCGSSessionUserNameKey\"=\"$USER\"" || true)
-          displays=$(system_profiler SPDisplaysDataType 2>/dev/null | grep -c 'Resolution:' || true)
-          displaysleep=$(pmset -g 2>/dev/null | awk '$1 == "displaysleep" { print $2 }')
-          echo "$USER's session: ${mine:-none}"
-          echo "displays: $displays; display sleep after: ${displaysleep:-unknown} min (0 is never)"
-          said="docs/updating.md, \"The outcome bars on a self-hosted Mac\""
-          case "$mine" in
-            "") echo "::error title=No session::$USER has no login session on this Mac, so the app's window is drawn nowhere ($said)"; exit 1 ;;
-            *'"CGSSessionScreenIsLocked"=Yes'*) echo "::error title=Screen locked::$USER's screen is locked, so WebKit paints no frame of the app's window ($said)"; exit 1 ;;
-            *'"kCGSSessionOnConsoleKey"=Yes'*) ;;
-            *) echo "::error title=Not on the console::$USER's session is not the one on the display, so the app's window is drawn nowhere ($said)"; exit 1 ;;
-          esac
-          [ "$displays" = 0 ] && echo "::warning title=No display::system_profiler lists no display: without one (or a dummy one) WebKit paints no frame ($said)"
-          [ -n "$displaysleep" ] && [ "$displaysleep" != 0 ] && echo "::notice title=Display sleep::the display sleeps after $displaysleep min; the bench keeps it awake with caffeinate, but a Mac that locks as it sleeps locks between runs ($said)"
-          exit 0
       # **A persistent runner starts from nothing**, as `release.yml`'s build does.
       - name: A self-hosted runner's workspace starts empty
         if: runner.environment == 'self-hosted'
@@ -104,25 +82,22 @@ jobs:
           sparse-checkout: |
             /*
             !**/__screenshots__/
-      # **Cargo's, rustup's, npm's and the temporary folder of a persistent runner are this job's
-      # own**, as in `release.yml`'s build: under `$RUNNER_TEMP/job-home`, which the last step
-      # removes. Before the toolchain and rust-cache, which read `CARGO_HOME` and `RUSTUP_HOME`.
-      - name: A self-hosted runner's Cargo, rustup and temporary folder are this job's own
+      # **The window the bench drives has to paint** (#7738): `.github/actions/mac-paint-check`.
+      # Before the build, so a locked Mac fails in seconds and not after it; after the checkout
+      # that brings the action (#8012).
+      - name: A self-hosted Mac's window can be painted
         if: runner.environment == 'self-hosted'
-        shell: bash
-        run: |
-          set -euo pipefail
-          home="$RUNNER_TEMP/job-home"
-          mkdir -p "$home/crate_home/bin" "$home/rustup_home" "$home/tmp" "$home/npm" "$home/cache"
-          {
-            echo "CARGO_HOME=$home/crate_home"
-            echo "RUSTUP_HOME=$home/rustup_home"
-            echo "TMPDIR=$home/tmp"
-            echo "npm_config_cache=$home/npm"
-            echo "XDG_CACHE_HOME=$home/cache"
-          } >> "$GITHUB_ENV"
-          echo "$home/crate_home/bin" >> "$GITHUB_PATH"
-          echo "job home: $home"
+        uses: ./.github/actions/mac-paint-check
+        with:
+          runbook: The budget run on the benchmark Mac
+          keeps-awake: The bench keeps the display awake with caffeinate.
+      # **Cargo's, rustup's, npm's and the temporary folder of a persistent runner are this job's
+      # own** (`.github/actions/job-home`): under the folder it names as `outputs.path`, which the
+      # last step removes. Before the toolchain and rust-cache, which read `CARGO_HOME` and `RUSTUP_HOME`.
+      - name: A self-hosted runner's Cargo, rustup and temporary folder are this job's own
+        id: job-home
+        if: runner.environment == 'self-hosted'
+        uses: ./.github/actions/job-home
       - uses: ./.github/actions/rust-toolchain
       # The dependencies of the `dev-release` build, written by main's runs (no other ref starts
       # this workflow).
@@ -130,32 +105,12 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           key: dev-release-no-line-tables
-      # The workspace's own crates through sccache, as `outcome-bars.yml` has them; a cache that
-      # does not answer is a slower job, never a failed one.
-      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-        id: sccache
-        continue-on-error: true
-        with:
-          version: v0.18.0
+      # **sccache for the workspace's own crates, on macOS**, writing the Actions cache on main
+      # alone: `.github/actions/sccache` (#8012). After rust-cache, which keys its cache on every
+      # RUST* and CARGO* variable (#1826).
       - name: Compile through sccache
-        env:
-          MODE: ${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
-          ARRIVED: ${{ steps.sccache.outcome }}
-        run: |
-          export SCCACHE_GHA_ENABLED=true SCCACHE_GHA_RW_MODE="$MODE" SCCACHE_IDLE_TIMEOUT=0
-          if sccache --start-server >/dev/null 2>&1 && sccache --show-stats >/dev/null 2>&1; then
-            {
-              echo "RUSTC_WRAPPER=sccache"
-              echo "SCCACHE_GHA_ENABLED=true"
-              echo "SCCACHE_GHA_RW_MODE=$MODE"
-              echo "SCCACHE_IGNORE_SERVER_IO_ERROR=1"
-              echo "SCCACHE_IDLE_TIMEOUT=0"
-            } >> "$GITHUB_ENV"
-          elif [ "$ARRIVED" = success ]; then
-            echo "::warning title=sccache::the build cache did not answer, so this job compiles without it"
-          else
-            echo "::warning title=sccache::sccache could not be downloaded, so this job compiles without it"
-          fi
+        id: sccache
+        uses: ./.github/actions/sccache
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
@@ -221,10 +176,14 @@ jobs:
       - name: A self-hosted runner keeps no job folder
         if: always() && runner.environment == 'self-hosted'
         shell: bash
+        env:
+          JOB_HOME: ${{ steps.job-home.outputs.path }}
         run: |
           set -uo pipefail
           sccache --stop-server >/dev/null 2>&1 || true
-          rm -rf "$RUNNER_TEMP/job-home"
+          if [ -n "$JOB_HOME" ]; then
+            rm -rf "$JOB_HOME"
+          fi
 
   budget-record:
     # **The points, appended to github-action-benchmark's data on the `benchmarks` branch**, under
@@ -240,12 +199,22 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
-    concurrency:
-      group: budget-record
-      cancel-in-progress: false
+    # **No concurrency group** (#7944): GitHub keeps one pending job per group, so a third record
+    # job queued in one would replace the one waiting and lose its point. The action commits with
+    # `auto-push: false` (its own retry of a rejected push was never shown to cover a lost race,
+    # #8014), and `tools/benchmarks-push.sh` pushes: a push that lost the race to another writer
+    # of the branch fetches, rebases and pushes again. A point of ci.yml's bench-record or
+    # stress.yml's stress-record is another data set, so that rebase is clean; one of this job's
+    # own next run writes `macos-max/data.js` too, and the rebase merges the two points into it
+    # (#8041). Only a clash that merge cannot settle loses this run's point, with an `::error`.
     # No cache: the job that writes restores nothing another job saved.
     steps:
+      # **The token is never left in `.git/config`** (#7944), beside the artifact this job
+      # downloads: the step that makes the branch hands it to its one push, and
+      # github-action-benchmark pushes with the token it is given.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: budget-run
@@ -258,12 +227,30 @@ jobs:
           GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
           GIT_COMMITTER_NAME: github-actions[bot]
           GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           if ! git ls-remote --exit-code --heads origin benchmarks; then
             empty=$(git hash-object -t tree /dev/null)
             root=$(git commit-tree "$empty" -m "benchmarks: github-action-benchmark's data for ADR 0086's CI relative rows")
-            git push origin "$root:refs/heads/benchmarks"
+            auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+            echo "::add-mask::$auth"
+            # A record job beside this one may have made it first: then it is there, which is all
+            # this step is for. The token goes to that one push through git's environment, not
+            # its arguments (#8041).
+            GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+              GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" git push origin "$root:refs/heads/benchmarks" \
+              || git ls-remote --exit-code --heads origin benchmarks
           fi
+      # **One data set per run** (#8041): each action fetches `benchmarks` and commits onto it, so
+      # a second after a first, whose commit is not pushed yet, is refused as non-fast-forward.
+      # `tools/budget-series.mjs` writes one file of the two; a run that brought both is an error
+      # here, and records neither.
+      - name: One data set per run
+        if: hashFiles('budget/series.json') != '' && hashFiles('budget/evidence.json') != ''
+        run: |
+          echo "::error title=Budget point not recorded::the run wrote both budget/series.json and budget/evidence.json; tools/budget-series.mjs writes one"
+          exit 1
       - if: hashFiles('budget/series.json') != ''
         uses: benchmark-action/github-action-benchmark@4322e5726e6334590d251fc4f92bec0efafc45dc # v1.22.2
         with:
@@ -274,7 +261,7 @@ jobs:
           benchmark-data-dir-path: macos-max
           github-token: ${{ secrets.GITHUB_TOKEN }}
           ref: ${{ github.sha }}
-          auto-push: true
+          auto-push: false
           alert-threshold: "120%"
           fail-on-alert: false
           comment-on-alert: false
@@ -289,8 +276,19 @@ jobs:
           benchmark-data-dir-path: macos-max
           github-token: ${{ secrets.GITHUB_TOKEN }}
           ref: ${{ github.sha }}
-          auto-push: true
+          auto-push: false
           alert-threshold: "120%"
           fail-on-alert: false
           comment-on-alert: false
           summary-always: true
+      # Pushed over a point another record pushed meanwhile (#8014), with the token handed to its
+      # push and fetch alone.
+      - name: Push the point, rebased onto any other writer's
+        if: hashFiles('budget/series.json') != '' || hashFiles('budget/evidence.json') != ''
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: tools/benchmarks-push.sh

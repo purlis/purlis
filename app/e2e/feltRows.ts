@@ -10,6 +10,8 @@
  * way). Each limit is the one an existing row already holds the same thing to, named beside it.
  */
 
+import type { SlowMoment } from "../src/bindings.ts";
+
 /** A row held to a time at the p95 of its samples. */
 export type Row = { id: string; budgetMs: number };
 
@@ -173,4 +175,196 @@ export function lateAnswers(
       });
   }
   return { met: answers.length === 0, logWritten: true, answers, stalls };
+}
+
+/**
+ * L16: a frame this long is a freeze by the person's target (#7889, FS-G3 #7896): stricter than
+ * L11's {@link STALL_MS}, which stays the row of record (ADR 0086, amended 2026-11-27).
+ */
+export const FREEZE_MS = 100;
+
+/** One phase's frames, as `frames` took them since `watchFrames`: each gap, and the longest. */
+export type Watched = { phase: string; gapsMs: readonly number[]; longestGapMs: number };
+
+/** A phase's longest frame against {@link FREEZE_MS}. */
+export type LongestFrame = { phase: string; frames: number; longestMs: number; met: boolean };
+
+/**
+ * **L16, the longest frame of each phase** (#7896): evidence only, so a miss is reported and the
+ * run never fails for it. A phase met has drawn frames and none of {@link FREEZE_MS} or longer;
+ * one that drew none measured nothing, and is not met.
+ */
+export function longestFrames(watched: readonly Watched[]): {
+  evidence: true;
+  budgetMs: number;
+  met: boolean;
+  phases: LongestFrame[];
+} {
+  const phases = watched.map(({ phase, gapsMs, longestGapMs }) => ({
+    phase,
+    frames: gapsMs.length,
+    longestMs: longestGapMs,
+    met: gapsMs.length > 0 && longestGapMs < FREEZE_MS,
+  }));
+  return {
+    evidence: true,
+    budgetMs: FREEZE_MS,
+    met: phases.every((one) => one.met),
+    phases,
+  };
+}
+
+/** L17: what each command's reads are held to (#7889): its p50 and p99 stay under these. */
+export const READ_BUDGET = { p50Ms: 50, p99Ms: 200 } as const;
+
+/**
+ * A summary row of the core's answers, as the slow log holds it (FS-M1a, #7893), with a time at
+ * each end: the bindings allow `null` there, which JSON writes for a number it cannot hold.
+ */
+type AnswerSummary = Extract<SlowMoment, { kind: "answer_summary" }> & {
+  at: number;
+  since: number;
+};
+
+/** One command's answers over a summary, held to {@link READ_BUDGET}. */
+export type CommandReads = {
+  command: string;
+  class: string;
+  n: number;
+  p50Ms: number;
+  p99Ms: number;
+  met: boolean;
+};
+
+/** What one summary row says, from `since` to `at` (ms since the epoch). */
+export type Summary = { since: number; at: number; commands: CommandReads[] };
+
+/**
+ * What the bench's last take of the core's summary (`answer_summary_take`) answered: the
+ * summary, `null` where no answer closed since the one before, or why the ask failed.
+ */
+export type Taken = { summary: unknown } | { trouble: string };
+
+/** Whether `value` has every field of {@link AnswerSummary}, each of its type. */
+function anAnswerSummary(value: unknown): value is AnswerSummary {
+  if (typeof value !== "object" || value === null) return false;
+  const { kind, at, since, commands } = value as Record<string, unknown>;
+  return (
+    kind === "answer_summary" &&
+    typeof at === "number" &&
+    typeof since === "number" &&
+    Array.isArray(commands) &&
+    commands.every((spread: unknown) => {
+      if (typeof spread !== "object" || spread === null) return false;
+      const one = spread as Record<string, unknown>;
+      return (
+        typeof one.command === "string" &&
+        typeof one.class === "string" &&
+        typeof one.n === "number" &&
+        typeof one.p50_ms === "number" &&
+        typeof one.p99_ms === "number"
+      );
+    })
+  );
+}
+
+/** A line of the slow log, as the summary it holds, if it holds one. */
+function aSummaryLine(line: string): AnswerSummary | undefined {
+  try {
+    const moment: unknown = JSON.parse(line);
+    return anAnswerSummary(moment) ? moment : undefined;
+  } catch {
+    // A line cut short by a write in progress, or the empty one after the last newline.
+    return undefined;
+  }
+}
+
+/**
+ * The bench's own command for taking the summary: a window read itself (`Class::Window`), so a
+ * take would show in the summary it answers as a read of 1, the take measuring itself.
+ */
+const THE_TAKE = "answer_summary_take";
+
+/** A summary's commands, each held to {@link READ_BUDGET}, but the take's own. */
+function heldToTheBudget({ since, at, commands }: AnswerSummary): Summary {
+  return {
+    since,
+    at,
+    commands: commands
+      .filter((spread) => spread.command !== THE_TAKE)
+      .map((spread) => ({
+        command: spread.command,
+        class: spread.class,
+        n: spread.n,
+        p50Ms: spread.p50_ms,
+        p99Ms: spread.p99_ms,
+        met: spread.p50_ms < READ_BUDGET.p50Ms && spread.p99_ms < READ_BUDGET.p99Ms,
+      })),
+  };
+}
+
+/**
+ * **L17, window reads** (#7896): each command's p50 and p99 from the core's own histogram
+ * (FS-M1a), over the bench's phases alone. Evidence only: a miss is reported and the run never
+ * fails for it.
+ *
+ * The bench takes the core's summary once at its start and throws it away, which starts the
+ * count again there and leaves its setup out, and once more at its end (`taken`). An hour's
+ * summary the core wrote to `slow.jsonl` in between counted from the start too, so it is read
+ * beside the last take: each row counts from `since` to `at`, and the rows do not overlap.
+ *
+ * @param log the slow log's text, or `undefined` where none was written.
+ * @param taken what the last take answered.
+ * @param since when the first take was asked (ms since the epoch): a row counting from before it
+ *   has the bench's setup in it, or is another run's, and is left out; a last take counting from
+ *   before it (the first take having failed) leaves the run not measured. No summary at all is
+ *   not met: the run measured no read (ADR 0086, amended 2026-11-27 and 2026-11-29).
+ */
+export function readTimes(
+  log: string | undefined,
+  taken: Taken,
+  since: number,
+): {
+  evidence: true;
+  budget: typeof READ_BUDGET;
+  measured: boolean;
+  met: boolean;
+  summaries: Summary[];
+  trouble?: string;
+} {
+  const found = (log?.split("\n") ?? [])
+    .map(aSummaryLine)
+    .filter((row): row is AnswerSummary => row !== undefined && row.since >= since);
+  let trouble: string | undefined;
+  if ("trouble" in taken) trouble = `the last summary was not taken: ${taken.trouble}`;
+  else if (anAnswerSummary(taken.summary)) {
+    // A first take that failed left the count running from the app's launch, setup included.
+    if (taken.summary.since < since) trouble = "the last take counts from before the bench began";
+    else found.push(taken.summary);
+  } else if (taken.summary !== null)
+    trouble = "the last take answered something other than a summary";
+  const summaries = found.map(heldToTheBudget);
+  const measured = summaries.length > 0 && trouble === undefined;
+  return {
+    evidence: true,
+    budget: READ_BUDGET,
+    measured,
+    met: measured && summaries.every(({ commands }) => commands.every(({ met }) => met)),
+    summaries,
+    ...(trouble === undefined ? {} : { trouble }),
+  };
+}
+
+/**
+ * **The rows a run missed**, by name, for the spec to fail on: every row recorded with `met`
+ * false, but an evidence row (`evidence: true`), whose miss is reported and never fails the run
+ * (ADR 0086, amended 2026-10-04 and 2026-11-27).
+ */
+export function missedRows(results: Record<string, unknown>): string[] {
+  return Object.entries(results)
+    .filter(([, row]) => {
+      const held = row as { met?: unknown; evidence?: unknown };
+      return held.evidence !== true && held.met !== true;
+    })
+    .map(([name]) => name);
 }

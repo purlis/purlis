@@ -212,7 +212,7 @@ fn root_of(planes: &Planes, plane: &PlaneId) -> Result<PathBuf, String> {
 }
 
 /// What this file's work through the app's one door is called where it did not finish
-/// ([`crate::off_the_window`]).
+/// ([`crate::answer`]).
 const INBOX_UPDATES: &str = "reading the Inbox's updates";
 
 /// [`Store::read`] as the window draws it.
@@ -263,7 +263,7 @@ pub async fn inbox_updates(
     plane: PlaneId,
 ) -> Result<Vec<InboxUpdate>, String> {
     let root = root_of(&planes, &plane)?;
-    crate::off_the_window(INBOX_UPDATES, move || {
+    crate::answer("inbox_updates", INBOX_UPDATES, move || {
         Ok(read_in(
             Store::here().as_ref(),
             &root,
@@ -284,7 +284,7 @@ pub async fn note_inbox_updates(
     noted: Vec<UpdateNoted>,
 ) -> Result<Vec<InboxUpdate>, String> {
     let root = root_of(&planes, &plane)?;
-    crate::off_the_window(INBOX_UPDATES, move || {
+    crate::answer("note_inbox_updates", INBOX_UPDATES, move || {
         note_in(
             Store::here().as_ref(),
             &root,
@@ -307,7 +307,7 @@ pub async fn settle_inbox_updates(
     how: UpdateSettled,
 ) -> Result<Vec<InboxUpdate>, String> {
     let root = root_of(&planes, &plane)?;
-    crate::off_the_window(INBOX_UPDATES, move || {
+    crate::answer("settle_inbox_updates", INBOX_UPDATES, move || {
         settle_in(
             Store::here().as_ref(),
             &root,
@@ -340,7 +340,7 @@ pub async fn snooze_inbox_asks(
     until: Option<u32>,
 ) -> Result<(), String> {
     let root = root_of(&planes, &plane)?;
-    crate::off_the_window(INBOX_UPDATES, move || {
+    crate::answer("snooze_inbox_asks", INBOX_UPDATES, move || {
         let store = Store::here().ok_or_else(|| NOWHERE.to_owned())?;
         store
             .snooze(
@@ -367,7 +367,7 @@ pub async fn wake_inbox_asks(
     sessions: Option<Vec<u32>>,
 ) -> Result<(), String> {
     let root = root_of(&planes, &plane)?;
-    crate::off_the_window(INBOX_UPDATES, move || {
+    crate::answer("wake_inbox_asks", INBOX_UPDATES, move || {
         let store = Store::here().ok_or_else(|| NOWHERE.to_owned())?;
         store
             .wake(&root, sessions.as_deref())
@@ -387,7 +387,7 @@ pub async fn inbox_seen(
     plane: PlaneId,
 ) -> Result<Vec<String>, String> {
     let root = root_of(&planes, &plane)?;
-    crate::off_the_window(INBOX_UPDATES, move || {
+    crate::answer("inbox_seen", INBOX_UPDATES, move || {
         Ok(seen_in(Store::here().as_ref(), &root))
     })
     .await
@@ -406,7 +406,7 @@ pub async fn see_inbox(
     asks: Option<Vec<String>>,
 ) -> Result<Vec<String>, String> {
     let root = root_of(&planes, &plane)?;
-    crate::off_the_window(INBOX_UPDATES, move || {
+    crate::answer("see_inbox", INBOX_UPDATES, move || {
         see_in(
             Store::here().as_ref(),
             &root,
@@ -494,7 +494,7 @@ pub async fn inbox_first_open(
     plane: PlaneId,
 ) -> Result<InboxBaseline, String> {
     let root = root_of(&planes, &plane)?;
-    crate::off_the_window(INBOX_UPDATES, move || {
+    crate::answer("inbox_first_open", INBOX_UPDATES, move || {
         first_open_in(Store::here().as_ref(), &root, crate::sandboxing::now_secs())
     })
     .await
@@ -511,7 +511,7 @@ pub async fn set_aside_inbox_findings(
     keys: Vec<String>,
 ) -> Result<Vec<InboxUpdate>, String> {
     let root = root_of(&planes, &plane)?;
-    crate::off_the_window(INBOX_UPDATES, move || {
+    crate::answer("set_aside_inbox_findings", INBOX_UPDATES, move || {
         let store = Store::here().ok_or_else(|| NOWHERE.to_owned())?;
         store
             .set_aside_findings(&root, &keys, crate::sandboxing::now_secs())

@@ -1050,7 +1050,7 @@ jobs:
           fi
           changed=$(git diff --name-only "$BASE" HEAD)
           echo "$changed"
-          if echo "$changed" | grep -qE '^(crates/(host|session-protocol|linux-sandbox|browser-engine|fake-harness|terminal|stand-in)/|crates/purlis-core/src/(sandbox|browser|hook|runner|eventlog|linkkey|host|dockerpool|dockercontext|pools|poolsetup|sshroute|tlsroute|codelink|session)[^/]*(\.rs$|/)|crates/purlis-core/tests/it/a_remote_(docker|podman)_pool_(is_reached_(over_(ssh|tls)|through_a_docker_context)|doctor_names_each_fault)\.rs$|crates/purlis-core/tests/it/an_ssh_runner_(takes_a_new_version_beside_the_old|host_outlives_the_sign_out_and_a_restart)\.rs$|crates/purlis-core/tests/it/(a_live_remote_chat_survives_the_faults_that_define_trust|a_missing_real_infra_fixture_fails_in_ci|a_chat_moves_to_a_docker_pools_runner_and_back|a_docker_pool_runner_is_linked_through_docker_exec|a_killed_docker_exec_closes_what_it_ran_on_a_runner|code_crosses_to_a_docker_pools_runner_and_back)\.rs$|crates/purlis-core/tests/support/(outage|real_infra|remote_rig)\.rs$|crates/purlis-cli/src/(bridge|mcp|hooks|browsing|main)[^/]*(\.rs$|/)|app/src-tauri/plugin/|app/src-tauri/src/(behaviour|host|session|hooks|killswitch|browser|chatbrowsers|routedsessions|runner|dockerpools|poolsetuptab|sandboxing|poolfollow)[^/]*(\.rs$|/)|runner-image/|tests/(parity|remote-docker|remote-podman|ssh-runner|remote-faults)/|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'; then
+          if echo "$changed" | grep -qE '^(crates/(host|session-protocol|linux-sandbox|browser-engine|fake-harness|terminal|stand-in)/|crates/purlis-core/src/(sandbox|browser|hook|runner|eventlog|linkkey|host|dockerpool|dockercontext|pools|poolsetup|sshroute|tlsroute|codelink|session)[^/]*(\.rs$|/)|crates/purlis-core/tests/it/a_remote_(docker|podman)_pool_(is_reached_(over_(ssh|tls)|through_a_docker_context)|doctor_names_each_fault)\.rs$|crates/purlis-core/tests/it/an_ssh_runner_(takes_a_new_version_beside_the_old|host_outlives_the_sign_out_and_a_restart)\.rs$|crates/purlis-core/tests/it/(a_live_remote_chat_survives_the_faults_that_define_trust|a_missing_real_infra_fixture_fails_in_ci|a_chat_moves_to_a_docker_pools_runner_and_back|a_docker_pool_runner_is_linked_through_docker_exec|a_killed_docker_exec_closes_what_it_ran_on_a_runner|code_crosses_to_a_docker_pools_runner_and_back)\.rs$|crates/purlis-core/tests/support/(outage|real_infra|remote_rig)\.rs$|crates/purlis-cli/src/(bridge|mcp|hooks|browsing|main)[^/]*(\.rs$|/)|app/src-tauri/plugin/|app/src-tauri/src/(behaviour|host|session|hooks|killswitch|browser|chatbrowsers|routedsessions|runner|dockerpools|poolsetuptab|sandboxing|poolfollow)[^/]*(\.rs$|/)|runner-image/|tests/(parity|remote-docker|remote-podman|ssh-runner|remote-faults)/|tools/fixture-images\.mjs$|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "::notice::nothing of the host, the protocol, the sandbox or the browsers has changed; the parity suite is not run against Docker"
@@ -1084,7 +1084,8 @@ jobs:
       - name: The runner image of this build, and the parity suite's around it, by digest
         if: steps.scope.outputs.run == 'true'
         env:
-          # runner-image/fetch-forge-programs.sh fetches gh's package through the API with it.
+          # runner-image/fetch-forge-programs.sh fetches gh's package through the API with it,
+          # when the runner image's base is built here (runner-image/build-here.sh).
           GH_TOKEN: ${{ github.token }}
         run: tests/parity/build-images.sh
       # The Linux wrap's listen in a container, as a Docker pool runs one: the runner's seccomp
@@ -1191,7 +1192,7 @@ jobs:
             exit 0
           fi
           changed=$(git diff --name-only "$BASE" HEAD)
-          if echo "$changed" | grep -qE '^(crates/(host|session-protocol|linux-sandbox|browser-engine|fake-harness|terminal|stand-in)/|crates/purlis-core/src/(sandbox|browser|hook|runner|eventlog|linkkey|host|dockerpool|dockercontext|pools|poolsetup|sshroute|tlsroute|codelink|session)[^/]*(\.rs$|/)|crates/purlis-core/tests/it/a_remote_(docker|podman)_pool_(is_reached_(over_(ssh|tls)|through_a_docker_context)|doctor_names_each_fault)\.rs$|crates/purlis-core/tests/it/an_ssh_runner_(takes_a_new_version_beside_the_old|host_outlives_the_sign_out_and_a_restart)\.rs$|crates/purlis-core/tests/it/(a_live_remote_chat_survives_the_faults_that_define_trust|a_missing_real_infra_fixture_fails_in_ci|a_chat_moves_to_a_docker_pools_runner_and_back|a_docker_pool_runner_is_linked_through_docker_exec|a_killed_docker_exec_closes_what_it_ran_on_a_runner|code_crosses_to_a_docker_pools_runner_and_back)\.rs$|crates/purlis-core/tests/support/(outage|real_infra|remote_rig)\.rs$|crates/purlis-cli/src/(bridge|mcp|hooks|browsing|main)[^/]*(\.rs$|/)|app/src-tauri/plugin/|app/src-tauri/src/(behaviour|host|session|hooks|killswitch|browser|chatbrowsers|routedsessions|runner|dockerpools|poolsetuptab|sandboxing|poolfollow)[^/]*(\.rs$|/)|runner-image/|tests/(parity|remote-docker|remote-podman|ssh-runner|remote-faults)/|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'; then
+          if echo "$changed" | grep -qE '^(crates/(host|session-protocol|linux-sandbox|browser-engine|fake-harness|terminal|stand-in)/|crates/purlis-core/src/(sandbox|browser|hook|runner|eventlog|linkkey|host|dockerpool|dockercontext|pools|poolsetup|sshroute|tlsroute|codelink|session)[^/]*(\.rs$|/)|crates/purlis-core/tests/it/a_remote_(docker|podman)_pool_(is_reached_(over_(ssh|tls)|through_a_docker_context)|doctor_names_each_fault)\.rs$|crates/purlis-core/tests/it/an_ssh_runner_(takes_a_new_version_beside_the_old|host_outlives_the_sign_out_and_a_restart)\.rs$|crates/purlis-core/tests/it/(a_live_remote_chat_survives_the_faults_that_define_trust|a_missing_real_infra_fixture_fails_in_ci|a_chat_moves_to_a_docker_pools_runner_and_back|a_docker_pool_runner_is_linked_through_docker_exec|a_killed_docker_exec_closes_what_it_ran_on_a_runner|code_crosses_to_a_docker_pools_runner_and_back)\.rs$|crates/purlis-core/tests/support/(outage|real_infra|remote_rig)\.rs$|crates/purlis-cli/src/(bridge|mcp|hooks|browsing|main)[^/]*(\.rs$|/)|app/src-tauri/plugin/|app/src-tauri/src/(behaviour|host|session|hooks|killswitch|browser|chatbrowsers|routedsessions|runner|dockerpools|poolsetuptab|sandboxing|poolfollow)[^/]*(\.rs$|/)|runner-image/|tests/(parity|remote-docker|remote-podman|ssh-runner|remote-faults)/|tools/fixture-images\.mjs$|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "::notice::nothing of the pools or the SSH route has changed; the parity suite is not run against Docker on another machine"
@@ -1226,8 +1227,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: tests/parity/build-images.sh
-      - name: Docker on another machine, behind an sshd, with latency and loss
+      # **The other machines' images, by digest** (#7983): the sshd, rootless Podman's sshd, the
+      # machine without Docker and the machine that boots systemd, pulled by the digest
+      # `tests/parity/fixture-images.json` pins (`parity-fixture-images.yml` builds and pushes
+      # them from main), so no run asks Alpine's CDN or Ubuntu's mirror for a package. One whose
+      # files this change moved past its pin, or one not pinned yet, is built here and warns. One
+      # that can be had neither way is one error naming it and its image, and then every machine
+      # and both suites are skipped, not only what needs it, rather than their tests failing as
+      # "the fixture is missing" (ADR 0123, amended 2026-11-28, says why the gate is one step).
+      - name: The other machines' images, by digest
+        id: images
         if: steps.scope.outputs.run == 'true'
+        run: node tools/fixture-images.mjs prepare-all
+      - name: Docker on another machine, behind an sshd, with latency and loss
+        id: machine
+        if: steps.scope.outputs.run == 'true' && steps.images.outcome == 'success'
         run: tests/remote-docker/up.sh localhost:5000/purlis-runner-parity:candidate DOCKER_POOL_TEST_IMAGE
       - name: The SSH route against that machine
         if: steps.scope.outputs.run == 'true'
@@ -1264,7 +1278,8 @@ jobs:
       # Podman, the pin is its socket and graph root, a runner is made and checked there as
       # rootless Podman's measured words hold it, and another graph root is a pin change.
       - name: Rootless Podman on another machine, behind an sshd, with latency and loss
-        if: steps.scope.outputs.run == 'true'
+        id: podman
+        if: ${{ !cancelled() && steps.scope.outputs.run == 'true' && steps.machine.outcome == 'success' }}
         run: >-
           tests/remote-podman/up.sh
           "$(docker image inspect --format '{{index .RepoDigests 0}}' localhost:5000/purlis-runner-parity:candidate)"
@@ -1283,8 +1298,11 @@ jobs:
       # refused where the machine reports another digest, installed as version 1 with five chats
       # on its host, then as version 2 beside it: version 1's chats keep running and new chats
       # run on version 2.
+      # Each machine below comes up after a test above failed too, so the suites that follow it
+      # run on it and say what they find; a machine that did not come up skips what needs it.
       - name: A machine without Docker, behind an sshd, with latency and loss
-        if: steps.scope.outputs.run == 'true'
+        id: runner
+        if: ${{ !cancelled() && steps.scope.outputs.run == 'true' && steps.images.outcome == 'success' }}
         run: tests/ssh-runner/up.sh target/debug/purlis
       - name: purlis installed there over SSH, a new version beside the old
         if: steps.scope.outputs.run == 'true'
@@ -1301,7 +1319,8 @@ jobs:
       # stops itself once idle and the next install prunes it, and one with a live chat is kept
       # (#6704).
       - name: A machine that boots systemd, behind an sshd
-        if: steps.scope.outputs.run == 'true'
+        id: systemd
+        if: ${{ !cancelled() && steps.scope.outputs.run == 'true' && steps.runner.outcome == 'success' }}
         run: tests/ssh-runner/up-systemd.sh
       - name: A runner's host outlives the sign-out and comes back after a restart
         if: steps.scope.outputs.run == 'true'
@@ -1317,7 +1336,7 @@ jobs:
       # waits on train A (#7187) or D (#7190) is `#[ignore]`d with the reason; list them with
       # `cargo nextest list --run-ignored only`.
       - name: The fault suite, on the pool and the systemd machine
-        if: ${{ !cancelled() && steps.scope.outputs.run == 'true' }}
+        if: ${{ !cancelled() && steps.scope.outputs.run == 'true' && steps.images.outcome == 'success' && steps.machine.outcome == 'success' && steps.systemd.outcome == 'success' }}
         # The cases one at a time, each at its worst (every wait at its limit: 3 minutes for the host
         # to answer and link, up to 3 for the link after a fault, the fault's own 90 s or reboot):
         # 1 drop 5 s 6, 1 drop 90 s 7.5, 2 sshd 6, 6 app restart 8, 8 slow link 7.5, 9 registry 2,
@@ -1337,7 +1356,7 @@ jobs:
       # rule is lifted here, for the rest of the job, for the other machine to be that machine: what
       # a runner there sees is printed first, so a refusal still to come names its cause.
       - name: The behaviour suite on its remote Docker pool target
-        if: ${{ !cancelled() && steps.scope.outputs.run == 'true' }}
+        if: ${{ !cancelled() && steps.scope.outputs.run == 'true' && steps.machine.outcome == 'success' }}
         run: |
           label=$(docker exec dind docker run --rm --entrypoint sh "$DOCKER_POOL_TEST_IMAGE" -c \
             'cat /proc/self/attr/apparmor/current 2>/dev/null || cat /proc/self/attr/current' | tr -d '\0') || label="not read"
@@ -1689,11 +1708,24 @@ jobs:
           gh-pages-branch: benchmarks
           benchmark-data-dir-path: bench
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          auto-push: true
+          # Committed here and pushed by the next step, which settles a race with the other
+          # writers to the branch (#8014).
+          auto-push: false
           alert-threshold: "120%"
           fail-on-alert: false
           comment-on-alert: false
           summary-always: true
+      # **Pushed over a point another workflow's record pushed meanwhile** (#8014): stress.yml's
+      # and budget-run.yml's records write the same branch, each its own data set, and nothing
+      # orders the three. A concurrency group shared by all three would lose a point: GitHub
+      # keeps one pending run per group.
+      - name: Push the point, rebased onto any other writer's
+        env:
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: tools/benchmarks-push.sh
 
   # The desktops `docs/platforms.md` lists (FR-25): the two latest macOS majors and the two
   # Ubuntu LTS releases, in two jobs with one list of steps. `macos-latest` is macOS 26 and
@@ -2489,57 +2521,13 @@ jobs:
           # `-no-line-tables` since the build below drops them: rust-cache writes nothing over an
           # exact hit, so the old key's dependencies, built with them, would be rebuilt every run.
           key: ${{ matrix.outcome && 'dev-release-no-line-tables' || '' }}
-      # **sccache for the workspace's own crates, on macOS** (2026-10-12, an experiment kept only
-      # if it pays). rust-cache keeps the dependencies but never the workspace's crates, so each
-      # macOS part compiled purlis-core and the app afresh: 3.5 to 4 of its minutes on the
-      # slowest runners. sccache keeps each compiled crate in the Actions cache, written by
-      # `main` and only read by a pull request, as rust-cache's is (#1547). Turned on AFTER
-      # rust-cache: rust-cache keys its cache on every RUST* and CARGO* variable, and a
-      # RUSTC_WRAPPER set before it would key it apart from the one `stress` restores (#1826).
-      # Its own download of sccache from GitHub's releases is never fatal either (#5403): it
-      # asks three times, and a 504 on all three failed two merge groups on 2026-11-05. A job
-      # whose sccache did not arrive compiles without it: the next step finds no `sccache` to
-      # start and takes the same way as a cache that does not answer.
-      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      # **sccache for the workspace's own crates, on macOS**, writing the Actions cache on main
+      # alone: `.github/actions/sccache` (#8012). After rust-cache, which keys its cache on every
+      # RUST* and CARGO* variable (#1826).
+      - name: Compile through sccache
         id: sccache
         if: runner.os == 'macOS'
-        continue-on-error: true
-        with:
-          version: v0.18.0
-      # A cache that does not answer is a slower job, never a failed one: the storage behind
-      # the Actions cache refuses reads once the account's egress is over its limit
-      # ("ServerBusy"), and sccache then failed `rustc -vV` and the whole job with it
-      # (2026-10-30, three merge-queue drops). The server is started here; only one that comes
-      # up is put in front of rustc, and SCCACHE_IGNORE_SERVER_IO_ERROR has a later failure
-      # compile without it.
-      #
-      # `SCCACHE_IDLE_TIMEOUT=0`: the server lives as long as the job, and so does one the wrapper
-      # starts again after a failure (it is in `$GITHUB_ENV` too). With sccache's default of
-      # 600 s it stopped in every one of 8 outcome-bars runs on 2026-11-25/26, about ten minutes
-      # into purlis-core's release compile, during which no new request came ("The server looks
-      # like it shut down unexpectedly, compiling locally instead"). Every crate after that
-      # compiled without it, and its notice counted one request. A hosted runner is discarded with
-      # the job; on a self-hosted one, `outcome-bars.yml`'s last step stops the server.
-      - name: Compile through sccache
-        if: runner.os == 'macOS'
-        env:
-          MODE: ${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
-          ARRIVED: ${{ steps.sccache.outcome }}
-        run: |
-          export SCCACHE_GHA_ENABLED=true SCCACHE_GHA_RW_MODE="$MODE" SCCACHE_IDLE_TIMEOUT=0
-          if sccache --start-server >/dev/null 2>&1 && sccache --show-stats >/dev/null 2>&1; then
-            {
-              echo "RUSTC_WRAPPER=sccache"
-              echo "SCCACHE_GHA_ENABLED=true"
-              echo "SCCACHE_GHA_RW_MODE=$MODE"
-              echo "SCCACHE_IGNORE_SERVER_IO_ERROR=1"
-              echo "SCCACHE_IDLE_TIMEOUT=0"
-            } >> "$GITHUB_ENV"
-          elif [ "$ARRIVED" = success ]; then
-            echo "::warning title=sccache::the build cache did not answer, so this job compiles without it"
-          else
-            echo "::warning title=sccache::sccache could not be downloaded, so this job compiles without it"
-          fi
+        uses: ./.github/actions/sccache
       # Whether macOS's sandbox matches a name as typed or as it is on disk, measured; that the
       # case-classed rules purlis writes for Claude Code hold every spelling (#2071, #2107); and
       # the profiles a wrapped chat starts under, at the full sandbox and at the floor, built by
@@ -2671,53 +2659,22 @@ jobs:
       # its chat's start (`app/e2e/pool-runner.Dockerfile`), pushed to a registry of this job's
       # own: a pool names its image by digest alone.
       #
-      # Its job is a required check (#5176), and each of these fetches from the network: the
-      # registry's image, gh's and glab's packages, Ubuntu's archive. So each command that fetches
-      # is asked up to four times, 30 s more apart each time, before it fails the job; a build
-      # asked again starts from the layers its last try finished, so only what failed is fetched
-      # again. apt asks each of its own files again too (`Acquire::Retries`).
-      #
-      # Its apt layer comes from the Actions cache (#7781), as the operator's kind run takes its
-      # own (`operator.yml`, which says why): built here around an empty binary and plugin, so
-      # the cache holds the base and that layer and never this build's binary, on the builder the
-      # image's own build then uses. A failure here is not the job's: that build runs apt itself.
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        if: matrix.pool
-        id: buildx
-        # Without it the image is built on Docker's own builder, as before (no cache).
-        continue-on-error: true
-        with:
-          use: false
-      - name: gh's and glab's packages, checked, and an empty context for the apt layer
-        if: matrix.pool
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          runner-image/fetch-forge-programs.sh "$(dpkg --print-architecture)" "$RUNNER_TEMP/forge-programs"
-          mkdir -p "$RUNNER_TEMP/apt-layer/plugin" && touch "$RUNNER_TEMP/apt-layer/purlis"
-          echo "RUNNER_IMAGE_ARCH=$(dpkg --print-architecture)" >> "$GITHUB_ENV"
-      - name: The runner image's apt layer, for Pool setup's run
-        if: matrix.pool && steps.buildx.outputs.name != ''
-        continue-on-error: true
-        timeout-minutes: 15
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          builder: ${{ steps.buildx.outputs.name }}
-          context: ${{ runner.temp }}/apt-layer
-          file: runner-image/Dockerfile
-          build-contexts: forge-programs-${{ env.RUNNER_IMAGE_ARCH }}=${{ runner.temp }}/forge-programs
-          provenance: false
-          outputs: type=cacheonly
-          cache-from: type=gha,scope=runner-image-apt-pool-setup-${{ env.RUNNER_IMAGE_ARCH }}
-          # Only main saves (#5858); every ref reads.
-          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,mode=min,scope=runner-image-apt-pool-setup-{0},ignore-error=true', env.RUNNER_IMAGE_ARCH) || '' }}
+      # Its job is a required check (#5176). The image is built on the base
+      # `runner-image/base.json` pins, pulled by digest, so Ubuntu's archive is never asked
+      # (#8248); only a change to the base's own stage builds it here, from the archive, and an
+      # apt that could not reach the archive is then the step's one cause
+      # (`runner-image/build-here.sh`). Each command that fetches is asked up to four times, 30 s
+      # more apart each time, before it fails the job.
       - name: The runner image of this build, for Pool setup's run, by digest
+        id: runner-image
         if: matrix.pool
         # It takes 1-17 min. A stalled pull or build held the queue head for the job's whole 60 min
         # (2026-11-10, #6094), so it fails here and frees the queue sooner.
         timeout-minutes: 20
         env:
-          BUILDER: ${{ steps.buildx.outputs.name }}
+          # runner-image/fetch-forge-programs.sh fetches gh's package through the API with it,
+          # when the base is built here.
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           again() {
@@ -2734,10 +2691,7 @@ jobs:
           docker run --detach --publish 127.0.0.1:5000:5000 --name registry "$registry"
           context="$RUNNER_TEMP/runner"
           cp -R app/src-tauri/plugin "$context/plugin"
-          # On the apt layer's builder (Docker's own when buildx's setup failed), loaded into
-          # Docker, where the build below starts from it.
-          again docker buildx build ${BUILDER:+--builder "$BUILDER"} --load --file runner-image/Dockerfile \
-            --build-context "forge-programs-$RUNNER_IMAGE_ARCH=$RUNNER_TEMP/forge-programs" --tag purlis-runner:scenario "$context"
+          runner-image/build-here.sh "$context" purlis-runner:scenario
           # Its Dockerfile copies nothing in, so its context is an empty folder: stdin, as before,
           # would be read once and empty on a second try.
           mkdir -p "$RUNNER_TEMP/pool-runner"
@@ -2748,6 +2702,12 @@ jobs:
           image=$(docker image inspect --format '{{index .RepoDigests 0}}' localhost:5000/purlis-runner-scenario:candidate)
           echo "image $image"
           echo "PURLIS_E2E_POOL_IMAGE=$image" >> "$GITHUB_ENV"
+      # **The other machines' images, by digest** (#7983): the sshd images the two machines below run,
+      # pulled by their pinned digest (or built, where a pin is stale), as the remote parity job does.
+      - name: The other machines' images, by digest, for Pool setup's run
+        if: matrix.pool
+        timeout-minutes: 10
+        run: node tools/fixture-images.mjs prepare-all
       # **Docker on another machine, behind an sshd, for Pool setup's walk there** (#6266): the
       # same runner image copied into docker:dind, reached over a dockerised sshd with latency
       # and loss (`tests/remote-docker/up.sh`), as the remote parity job serves it.
@@ -2781,7 +2741,7 @@ jobs:
           tests/kind-cluster/up.sh operator/target/debug/purlis-cluster-operator registry 5000
       # What sccache found, as a notice: whether the experiment pays, without the log.
       - name: sccache's hits and misses
-        if: runner.os == 'macOS' && !cancelled() && steps.sccache.outcome == 'success'
+        if: runner.os == 'macOS' && !cancelled() && steps.sccache.outputs.arrived == 'success'
         continue-on-error: true
         # Its whole report, or what it said instead: the first version filtered it to five lines
         # and #1829's run showed no notice at all.
@@ -3032,8 +2992,9 @@ jobs:
           retention-days: 14
       # Each failed test as an annotation on its spec's line, with its assertion: the checks API
       # carries annotations, so a failure reads there without the log or the artifact.
+      # Not after the runner image's build failed: that step names its own cause (#8248).
       - name: The failed scenario tests, as annotations
-        if: failure()
+        if: failure() && steps.runner-image.outcome != 'failure'
         run: node ../tools/e2e-annotations.mjs logs/failures.jsonl
         working-directory: app
       - if: failure()
