@@ -62,7 +62,7 @@ const TITLES = [
   "Skill studio: preview a chat started in a clone",
   "One settings search across every level, with Set here; every setting a palette row",
   "Narrow windows fold panes to rails",
-  "Theme check: hard-floor findings name a pair's second layer",
+  "Status bar: the Notices dot sits at the bell's corner again",
   "Pane links: OSC 8 hyperlinks, with an ask when their words name another target",
   "Release: a red main ci stops the dev build without a red job",
   "While you were away: one summary of what happened",

@@ -127,7 +127,11 @@ export function ConfirmList({
   }, []);
   // Made once for the lists it is given, so a press draws no item again.
   const going = useMemo<Item[]>(
-    () => goesInOrder(goes).map((one) => ({ ...one, going: true })),
+    // Under a caller's heads, the heads keep its order and each sorts its own.
+    () =>
+      groupsOf(goes).flatMap(([, members]) =>
+        goesInOrder(members).map((one) => ({ ...one, going: true as const })),
+      ),
     [goes],
   );
   const staying = useMemo<Item[]>(() => stays.map((one) => ({ ...one, going: false })), [stays]);
@@ -152,6 +156,11 @@ export function ConfirmList({
       title={title}
       description={description}
       onClose={onClose}
+      // On the first item of its first list, under a head too: the first stop the family finds
+      // there is not an item.
+      initialFocus={(dialog) =>
+        dialog.querySelector<HTMLElement>('[data-scope="confirm-list"] [data-confirm-item]')
+      }
       summary={summarySaid({ goes: goes.length, stays: stays.length, bytes, unmeasured })}
       main={{
         children: act,
@@ -324,13 +333,7 @@ function Items({ head, items }: { head: string; items: readonly Item[] }) {
           group === undefined ? (
             members.map((one) => <ItemRow key={one.id} item={one} />)
           ) : (
-            <ListRowSection
-              key={group}
-              id={`group:${group}`}
-              title={group}
-              named
-              aria-label={group}
-            >
+            <ListRowSection key={group} id={`group:${group}`} title={group} named>
               {members.map((one) => (
                 <ItemRow key={one.id} item={one} />
               ))}
@@ -348,8 +351,8 @@ function Items({ head, items }: { head: string; items: readonly Item[] }) {
 }
 
 /** `items` under their caller's heads, in the order the heads first come; none, one run. */
-function groupsOf(items: readonly Item[]): [string | undefined, Item[]][] {
-  const groups = new Map<string | undefined, Item[]>();
+function groupsOf<T extends { group?: string }>(items: readonly T[]): [string | undefined, T[]][] {
+  const groups = new Map<string | undefined, T[]>();
   for (const one of items) {
     const members = groups.get(one.group) ?? [];
     members.push(one);
