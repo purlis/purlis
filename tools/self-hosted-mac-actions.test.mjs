@@ -78,6 +78,18 @@ test("the paint check names the runbook section of the job that runs it", () => 
   for (const file of ["budget-run.yml", "outcome-bars.yml"]) assert.match(updating, new RegExp(`^#+ ${section(file)}$`, "m"));
 });
 
+test("the paint check is told what keeps the display awake in a sentence of its own", () => {
+  // The notice once spliced a fragment ("the bars keep") into its own sentence (#8095).
+  const action = read(".github/actions/mac-paint-check/action.yml");
+  assert.doesNotMatch(action, /\$KEEPS_AWAKE it awake/, "the notice finishes the input's sentence");
+  for (const file of ["budget-run.yml", "outcome-bars.yml"]) {
+    const step = code(read(`.github/workflows/${file}`))
+      .split(/\n(?= {6}- )/)
+      .find((s) => s.includes("uses: ./.github/actions/mac-paint-check"));
+    assert.match(/^ {10}keeps-awake: (.*)$/m.exec(step)?.[1] ?? "", /^[A-Z][^.]* caffeinate\b[^.]*\.$/, file);
+  }
+});
+
 test("sccache says whether it arrived, for the notice of its hits", () => {
   const action = read(".github/actions/sccache/action.yml");
   assert.match(action, /^ {2}arrived:\n {4}description: .*\n {4}value: \$\{\{ steps\.sccache\.outcome \}\}$/m);
@@ -85,5 +97,23 @@ test("sccache says whether it arrived, for the notice of its hits", () => {
     const text = code(read(`.github/workflows/${file}`));
     assert.doesNotMatch(text, /steps\.sccache\.outcome/, file);
     assert.match(text, /if: runner\.os == 'macOS' && !cancelled\(\) && steps\.sccache\.outputs\.arrived == 'success'/, file);
+  }
+});
+
+test("the job's home is named once, as job-home's output, and every step after it reads that", () => {
+  // `$RUNNER_TEMP/job-home` was spelled again in each step that used or removed it (#8095).
+  const action = read(".github/actions/job-home/action.yml");
+  assert.match(action, /^ {2}path:\n {4}description: .*\n {4}value: \$\{\{ steps\.home\.outputs\.path \}\}$/m);
+  assert.match(code(action), /echo "path=\$home" >> "\$GITHUB_OUTPUT"/);
+  for (const file of ["budget-run.yml", "outcome-bars.yml", "release.yml"]) {
+    const text = code(read(`.github/workflows/${file}`));
+    assert.doesNotMatch(text, /job-home["/]/, `${file} spells the job's home itself`);
+    const steps = text.split(/\n(?= {6}- )/);
+    const homes = steps.find((s) => /uses: \.\/\.github\/actions\/job-home$/m.test(s));
+    assert.match(homes, /^ {8}id: job-home$/m, `${file}: job-home has no id to read its path by`);
+    const cleans = steps.filter((s) => /keeps no .*job folder/.test(s));
+    assert.equal(cleans.length, 1, `${file}: one step removes the job's home`);
+    assert.match(cleans[0], /^ {10}JOB_HOME: \$\{\{ steps\.job-home\.outputs\.path \}\}$/m, file);
+    assert.match(cleans[0], /rm -rf "\$JOB_HOME"/, file);
   }
 });

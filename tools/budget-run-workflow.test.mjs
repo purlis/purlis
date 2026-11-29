@@ -85,7 +85,7 @@ test("the Mac job has release.yml's steps for a persistent runner and outcome-ba
   }
   assert.match(named("Say that these rows ran on the benchmark Mac"), /GITHUB_STEP_SUMMARY/);
   assert.match(named("A self-hosted runner keeps no job folder"), /if: always\(\) && runner\.environment == 'self-hosted'/);
-  assert.match(named("A self-hosted runner keeps no job folder"), /rm -rf "\$RUNNER_TEMP\/job-home"/);
+  assert.match(named("A self-hosted runner keeps no job folder"), /rm -rf "\$JOB_HOME"/);
   // The workspace is emptied before the checkout, and the job's homes set before the toolchain.
   const order = macSteps().map((s) => /^ {6}- (?:name|uses): (.*)$/m.exec(s)?.[1] ?? s);
   const at = (what) => order.findIndex((n) => n.startsWith(what));

@@ -90,11 +90,12 @@ jobs:
         uses: ./.github/actions/mac-paint-check
         with:
           runbook: The budget run on the benchmark Mac
-          keeps-awake: the bench keeps
+          keeps-awake: The bench keeps the display awake with caffeinate.
       # **Cargo's, rustup's, npm's and the temporary folder of a persistent runner are this job's
-      # own** (`.github/actions/job-home`): under `$RUNNER_TEMP/job-home`, which the last step
-      # removes. Before the toolchain and rust-cache, which read `CARGO_HOME` and `RUSTUP_HOME`.
+      # own** (`.github/actions/job-home`): under the folder it names as `outputs.path`, which the
+      # last step removes. Before the toolchain and rust-cache, which read `CARGO_HOME` and `RUSTUP_HOME`.
       - name: A self-hosted runner's Cargo, rustup and temporary folder are this job's own
+        id: job-home
         if: runner.environment == 'self-hosted'
         uses: ./.github/actions/job-home
       - uses: ./.github/actions/rust-toolchain
@@ -175,10 +176,12 @@ jobs:
       - name: A self-hosted runner keeps no job folder
         if: always() && runner.environment == 'self-hosted'
         shell: bash
+        env:
+          JOB_HOME: ${{ steps.job-home.outputs.path }}
         run: |
           set -uo pipefail
           sccache --stop-server >/dev/null 2>&1 || true
-          rm -rf "$RUNNER_TEMP/job-home"
+          [ -z "$JOB_HOME" ] || rm -rf "$JOB_HOME"
 
   budget-record:
     # **The points, appended to github-action-benchmark's data on the `benchmarks` branch**, under

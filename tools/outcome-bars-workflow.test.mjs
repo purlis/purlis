@@ -113,9 +113,9 @@ test("outcome-bars.yml's own steps are for a self-hosted runner alone, where a p
   assert.ok(names.indexOf(awake) < names.indexOf("The Skill studio's outcome bars on claude's stand-in"));
   assert.equal(names.at(-1), cleans);
   assert.match(conditionOf(steps.at(-1)), /^always\(\) && runner\.environment == 'self-hosted'$/);
-  assert.match(steps.at(-1), /rm -rf "\$RUNNER_TEMP\/job-home"/);
+  assert.match(steps.at(-1), /rm -rf "\$JOB_HOME"/);
   assert.match(steps.at(-1), /sccache --stop-server/);
-  assert.match(steps.at(-1), /kill "\$\(cat "\$RUNNER_TEMP\/job-home\/caffeinate\.pid"\)"/);
+  assert.match(steps.at(-1), /kill "\$\(cat "\$JOB_HOME\/caffeinate\.pid"\)"/);
   // The variable picks the runner, and unset it is GitHub's.
   assert.match(read(".github/workflows/outcome-bars.yml"), /\n {4}runs-on: \$\{\{ fromJSON\(vars\.OUTCOME_BARS_RUNNER \|\| '"macos-latest"'\) \}\}\n/);
 });

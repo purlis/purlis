@@ -456,12 +456,21 @@ fn saves_off_main(step: &[String]) -> Option<String> {
                 "sccache's GitHub cache writes unless `SCCACHE_GHA_RW_MODE` says READ_ONLY".into(),
             );
         }
-        let guarded = format!("{ON_MAIN} && 'READ_WRITE'");
+        // The whole expression, not its guarded prefix (#8095): `… && 'READ_WRITE' || 'READ_WRITE'`
+        // writes everywhere, and `… && 'READ_WRITE'` alone hands any other ref `false`.
+        let guarded = format!("{ON_MAIN} && 'READ_WRITE' || 'READ_ONLY'");
+        let only_guarded = |l: &str| {
+            l.split_once("${{")
+                .and_then(|(_, rest)| rest.split_once("}}"))
+                .is_some_and(|(expr, after)| {
+                    expr.trim() == guarded && !after.contains("READ_WRITE")
+                })
+        };
         if lines
             .iter()
-            .any(|l| l.contains("READ_WRITE") && !l.contains(&guarded))
+            .any(|l| l.contains("READ_WRITE") && !only_guarded(l))
         {
-            return Some(format!("sccache writes only as `{guarded} || 'READ_ONLY'`"));
+            return Some(format!("sccache writes only as `${{{{ {guarded} }}}}`"));
         }
     }
     let action = step_uses(step)?.split('@').next().unwrap_or_default();
@@ -627,6 +636,24 @@ fn sccache_writes_only_on_main() {
         ]))
         .is_some()
     );
+    // The guarded prefix alone is not the guard (#8095): what follows it decides any other ref.
+    for mode in [
+        "${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_WRITE' }}",
+        "${{ github.ref == 'refs/heads/main' && 'READ_WRITE' }}",
+        "${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' || 'READ_WRITE' }}",
+    ] {
+        assert!(
+            saves_off_main(&written(&[
+                "      - name: Compile through sccache",
+                "        env:",
+                &format!("          MODE: {mode}"),
+                "        run: |",
+                "          export SCCACHE_GHA_ENABLED=true SCCACHE_GHA_RW_MODE=\"$MODE\"",
+            ]))
+            .is_some(),
+            "MODE: {mode} writes off main"
+        );
+    }
 }
 
 #[test]

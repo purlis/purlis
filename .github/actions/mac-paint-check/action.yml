@@ -16,7 +16,7 @@ inputs:
     description: The section of docs/updating.md that says how to set this Mac up.
     required: true
   keeps-awake:
-    description: What keeps the display awake, as the start of a sentence ("the bars keep").
+    description: A sentence that says what keeps the display awake while the job runs ("The bars keep the display awake with caffeinate.").
     required: true
 runs:
   using: composite
@@ -40,5 +40,5 @@ runs:
           *) echo "::error title=Not on the console::$USER's session is not the one on the display, so the app's window is drawn nowhere ($said)"; exit 1 ;;
         esac
         [ "$displays" = 0 ] && echo "::warning title=No display::system_profiler lists no display: without one (or a dummy one) WebKit paints no frame ($said)"
-        [ -n "$displaysleep" ] && [ "$displaysleep" != 0 ] && echo "::notice title=Display sleep::the display sleeps after $displaysleep min; $KEEPS_AWAKE it awake with caffeinate, but a Mac that locks as it sleeps locks between runs ($said)"
+        [ -n "$displaysleep" ] && [ "$displaysleep" != 0 ] && echo "::notice title=Display sleep::the display sleeps after $displaysleep min. $KEEPS_AWAKE A Mac that locks as it sleeps still locks between runs ($said)"
         exit 0
