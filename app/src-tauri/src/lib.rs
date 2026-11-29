@@ -211,6 +211,7 @@ mod poolfollow;
 mod poolprofiles;
 mod poolsetuptab;
 mod poolsignin_confirm;
+mod poolstatus;
 mod pooltools;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod portal;

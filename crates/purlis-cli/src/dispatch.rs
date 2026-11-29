@@ -520,6 +520,7 @@ pub fn send(
             | Answer::Working(_)
             | Answer::Chats { .. }
             | Answer::Prerequisites { .. }
+            | Answer::PoolStatus(_)
             | Answer::Pointed { .. }
             | Answer::Task(_),
         )
@@ -792,6 +793,7 @@ pub fn report(outcome: &str, text: &str, changed: Option<&str>) -> Result<String
             | Answer::Working(_)
             | Answer::Chats { .. }
             | Answer::Prerequisites { .. }
+            | Answer::PoolStatus(_)
             | Answer::Pointed { .. }
             | Answer::Dispatched { .. }
             | Answer::NeedsGrant { .. }
