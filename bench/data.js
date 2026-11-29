@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795911775795,
+  "lastUpdate": 1795917577146,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -59892,6 +59892,48 @@ window.BENCHMARK_DATA = {
             "value": 101.63393099999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.014, 101.451, 101.634, 101.715, 104.066 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "fc67146d4b644f313e61ec0dd3b576627670fb7f",
+          "message": "CI: three-way benchmarks merge, full sccache MODE guard, job-home path defined once (#8095) (#8098)\n\n* CI follow-ups from #8093's review: three-way benchmarks merge, sccache MODE guard, job-home one definition (#8095)\n\n- benchmarks-data-merge.mjs reads the merge base (%O): a point one side trimmed or one\n  removed by hand stays gone. A point with no date is refused with an ::error naming the\n  file and commit (%P). benchmarks-push.test.mjs covers both, and a push of the later\n  point last catches a merge that keeps ours' lastUpdate.\n- the_workflows_run_only_what_they_pinned.rs asserts sccache's whole MODE expression;\n  '|| READ_WRITE' and a dropped '|| READ_ONLY' both fail it.\n- .github/actions/job-home names the folder once, as outputs.path; outcome-bars.yml,\n  budget-run.yml and release.yml read it as steps.job-home.outputs.path.\n- mac-paint-check's keeps-awake is a sentence of its own, not a spliced fragment.\n- Item 1: main's bench-record log (run 46196860071) shows github-action-benchmark at\n  4322e572 fetching and committing with auto-push off, and our script pushing.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JBF9134A9MMY4Q86QGDSQG\nPurlis-Persona: steward\n\n* release-manifest: the sccache MODE guard as rustfmt writes it\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T01:28:05Z",
+          "tree_id": "274a35c9a722ee3d1a32467b76249e30c23e2459",
+          "url": "https://github.com/purlis/purlis/commit/fc67146d4b644f313e61ec0dd3b576627670fb7f"
+        },
+        "date": 1795917569157,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6908565,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.688, 0.689, 0.691, 0.714, 0.714 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4993665,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.313, 16.330, 16.499, 16.684, 16.834 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.961857,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.291, 101.295, 101.962, 102.090, 102.926 ms"
           }
         ]
       }
