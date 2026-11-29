@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795935332564,
+  "lastUpdate": 1795937451609,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -60270,6 +60270,48 @@ window.BENCHMARK_DATA = {
             "value": 100.9894855,
             "unit": "ms",
             "extra": "median of 5 runs: 100.702, 100.948, 100.989, 102.900, 102.954 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9273248024c75df2c1fe559d9952adc0fafdb79c",
+          "message": "FS-C3 follow-up: a finish row's allowed levels follow a Locks change (#8066) (#8108)\n\n* FS-C3 follow-up: a finish row's allowed levels follow a Locks change (#8066)\n\nfinished_turns now answers its turns with a typed stamp of the policy\nLocks their allow_levels were read under (Locks::stamp, a hash of the\nlocks). The window holds each chat's answer with its stamp and, once the\nnewest read's answer says another, asks again only the chats holding a\nblock read under an older one. The stamp is validated on read, never\ntaken from an event. While the Locks stay put, a turn's end still names\none chat (G1b unchanged).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JH2AAQVGXEQ574Z95B1X1G\nPurlis-Persona: steward\n\n* Changelog fragment for #8066\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JH2AAQVGXEQ574Z95B1X1G\nPurlis-Persona: steward\n\n* Review round 1 nits for #8066: a Locks stamp differs almost surely; the app test parses its policy twice\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JSC91R77FNQNQND3VEJHCM\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T06:54:13Z",
+          "tree_id": "8c90d40ad3f91a232022f33287425490220b05d1",
+          "url": "https://github.com/purlis/purlis/commit/9273248024c75df2c1fe559d9952adc0fafdb79c"
+        },
+        "date": 1795937443560,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3710365,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.357, 0.366, 0.371, 0.376, 0.384 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.359163000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.251, 16.346, 16.359, 16.485, 16.533 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.59130099999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.236, 101.190, 101.591, 101.722, 101.868 ms"
           }
         ]
       }
