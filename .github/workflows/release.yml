@@ -757,6 +757,7 @@ jobs:
       # installed per user into this job's `RUSTUP_HOME`. Nothing here writes outside the runner's user
       # or its work folder.
       - name: A self-hosted runner's Cargo, rustup and temporary folder are this job's own
+        id: job-home
         if: runner.environment == 'self-hosted'
         uses: ./.github/actions/job-home
 
@@ -1575,6 +1576,8 @@ jobs:
       - name: A self-hosted runner keeps no keychain, certificate or job folder
         if: steps.ci.outputs.green == 'true' && always() && runner.environment == 'self-hosted' && runner.os == 'macOS'
         shell: bash
+        env:
+          JOB_HOME: ${{ steps.job-home.outputs.path }}
         run: |
           set -uo pipefail
           login="$HOME/Library/Keychains/login.keychain-db"
@@ -1586,7 +1589,7 @@ jobs:
           done
           if [ -e "$login" ]; then security list-keychains -d user -s "$login" || true; fi
           find "$RUNNER_TEMP" -name '*.keychain*' -exec rm -rf {} + 2>/dev/null || true
-          rm -rf "$RUNNER_TEMP/job-home"
+          [ -z "$JOB_HOME" ] || rm -rf "$JOB_HOME"
           security list-keychains -d user
 
   # **The updater archive's signer, compiled where no key is** (ADR 0042, amended 2026-11-25).

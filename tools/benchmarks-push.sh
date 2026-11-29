@@ -13,8 +13,8 @@
 # A writer keeps its own data set, its own `<dir>/data.js`, so the rebase over another writer's
 # point is clean. Two points of the same data set at once (two legs of stress.yml, or two runs of
 # one record job) both append to it, and the rebase merges the file with
-# `tools/benchmarks-data-merge.mjs` (#8041), which keeps both sides' points in the order they were
-# taken. A clash that driver cannot settle, or a rebase that fails for any other reason, is one
+# `tools/benchmarks-data-merge.mjs` (#8041), which keeps the points either side added and drops the
+# ones either side removed (#8095), in the order they were taken. A clash that driver cannot settle, or a rebase that fails for any other reason, is one
 # `::error::` naming the file, and the branch keeps the first.
 #
 #   tools/benchmarks-push.sh      from the checkout the action committed in
@@ -41,7 +41,7 @@ config() {
 }
 config core.attributesFile "$scratch/attributes"
 config merge.benchmark-data.name "github-action-benchmark's data.js, both sides' points"
-config merge.benchmark-data.driver "node '$scratch/benchmarks-data-merge.mjs' %O %A %B"
+config merge.benchmark-data.driver "node '$scratch/benchmarks-data-merge.mjs' %O %A %B %P"
 if [ -n "${TOKEN:-}" ]; then
   auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
   echo "::add-mask::$auth"

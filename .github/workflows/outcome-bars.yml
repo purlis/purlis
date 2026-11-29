@@ -117,11 +117,12 @@ jobs:
         uses: ./.github/actions/mac-paint-check
         with:
           runbook: The outcome bars on a self-hosted Mac
-          keeps-awake: the bars keep
+          keeps-awake: The bars keep the display awake with caffeinate.
       # **Cargo's, rustup's, npm's and the temporary folder of a persistent runner are this job's
-      # own** (`.github/actions/job-home`): under `$RUNNER_TEMP/job-home`, which the last step
-      # removes. Before the toolchain and rust-cache, which read `CARGO_HOME` and `RUSTUP_HOME`.
+      # own** (`.github/actions/job-home`): under the folder it names as `outputs.path`, which the
+      # last step removes. Before the toolchain and rust-cache, which read `CARGO_HOME` and `RUSTUP_HOME`.
       - name: A self-hosted runner's Cargo, rustup and temporary folder are this job's own
+        id: job-home
         if: runner.environment == 'self-hosted'
         uses: ./.github/actions/job-home
       - uses: ./.github/actions/rust-toolchain
@@ -232,10 +233,12 @@ jobs:
       - name: A self-hosted Mac keeps its display awake for the bars
         if: runner.environment == 'self-hosted'
         shell: bash
+        env:
+          JOB_HOME: ${{ steps.job-home.outputs.path }}
         run: |
           set -euo pipefail
           nohup caffeinate -d -i -u -t 7800 >/dev/null 2>&1 &
-          echo $! > "$RUNNER_TEMP/job-home/caffeinate.pid"
+          echo $! > "$JOB_HOME/caffeinate.pid"
           echo "caffeinate: pid $!"
       # What GitHub's macOS image is busy with around each harness's bars (#4351), to read beside
       # their numbers. Spotlight went off before the build. Nothing waits for the runner: waiting
@@ -314,8 +317,11 @@ jobs:
       - name: A self-hosted runner keeps no job folder
         if: always() && runner.environment == 'self-hosted'
         shell: bash
+        env:
+          JOB_HOME: ${{ steps.job-home.outputs.path }}
         run: |
           set -uo pipefail
           sccache --stop-server >/dev/null 2>&1 || true
-          [ -f "$RUNNER_TEMP/job-home/caffeinate.pid" ] && kill "$(cat "$RUNNER_TEMP/job-home/caffeinate.pid")" 2>/dev/null || true
-          rm -rf "$RUNNER_TEMP/job-home"
+          [ -n "$JOB_HOME" ] || exit 0
+          [ -f "$JOB_HOME/caffeinate.pid" ] && kill "$(cat "$JOB_HOME/caffeinate.pid")" 2>/dev/null || true
+          rm -rf "$JOB_HOME"
