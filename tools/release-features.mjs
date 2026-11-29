@@ -556,8 +556,17 @@ export function tauriConfigFeatures(config) {
 
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * Cargo's answer, uncoloured whatever `CARGO_TERM_COLOR` says (CI sets `always`), so
+ * `notInTheGraph` reads its words. Its stderr is kept from the log: a refusal this check
+ * expects is not printed beside a passing check.
+ */
 function cargo(args) {
-  return execFileSync("cargo", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  return execFileSync("cargo", ["--color", "never", ...args], {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
 }
 
 function tree({ manifest, packages, crate, edges, features = [] }) {
