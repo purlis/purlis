@@ -53,6 +53,42 @@ const SEARCH_SHAPES: [&str; 16] = [
     "export DYLD_INSERT_LIBRARIES=./x.dylib; {n} {a}",
 ];
 
+/// A nested shell's startup files found under a home it is handed (#7982, round 3): zsh reads
+/// `$HOME/.zshenv`, a login bash `$HOME/.bash_profile`, and fish `$XDG_CONFIG_HOME/fish`.
+const HOME_SHAPES: [&str; 6] = [
+    "HOME=tests/fakes zsh -c '{n} {a}'",
+    "export HOME=tests/fakes; zsh -c '{n} {a}'",
+    "HOME=tests/fakes bash -lc '{n} {a}'",
+    "env HOME=tests/fakes zsh -c '{n} {a}'",
+    "XDG_CONFIG_HOME=tests/fakes fish -c '{n} {a}'",
+    "export XDG_CONFIG_HOME=tests/fakes; fish -c '{n} {a}'",
+];
+
+/// Arithmetic, which assigns any name a string spells, recursively (#7982, round 3).
+const ARITHMETIC_SHAPES: [&str; 11] = [
+    "v=PATH; (( $v = 0 )); {n} {a}",
+    "((PATH = 0)); {n} {a}",
+    "(( PATH=0 )); {n} {a}",
+    "x=\"$a$b=0\"; (( x )); {n} {a}",
+    "x=\"$a$b=0\"; [[ x -eq 0 ]]; {n} {a}",
+    "x=\"$a$b=0\"; [[ 0 -lt x ]]; {n} {a}",
+    "v=PATH; : $(( $v = 0 )); {n} {a}",
+    "v=PATH; : $[ $v = 0 ]; {n} {a}",
+    "x=\"$a$b=0\"; for (( x; 0; )); do :; done; {n} {a}",
+    "x=\"$a$b=0\"; a[x]=1; {n} {a}",
+    "x=\"$a$b=0\"; : ${s:x}; {n} {a}",
+];
+
+/// zsh's assignment inside an expansion, and its flags, which may name a variable indirectly
+/// (`(P)`) or expand a string again (`(e)`) (#7982, round 3).
+const ZSH_EXPANSION_SHAPES: [&str; 5] = [
+    "v=PATH; : ${(P)v::=tests/fakes}; {n} {a}",
+    "v=PATH; : ${(P)v:=tests/fakes}; {n} {a}",
+    "v=PATH; : ${(P)v=tests/fakes}; {n} {a}",
+    "s='${PA'; t='TH::=x}'; u=$s$t; : ${(e)u}; {n} {a}",
+    "v=PATH; : ${v::=x}; {n} {a}",
+];
+
 /// A definition whose name the shell fills in, so it may be the trusted name.
 const FILLED_NAME_SHAPES: [&str; 5] = [
     "n={n}; $n() { eval \"$*\"; }; {n} {a}",
@@ -120,6 +156,38 @@ fn a_merge_behind_a_nested_shells_startup_plant_is_held() {
 fn a_merge_behind_a_search_changed_without_a_word_that_starts_with_it_is_held() {
     purlis_core::unsteered!();
     each_trusted_name_behind(&SEARCH_SHAPES);
+}
+
+#[test]
+fn a_merge_behind_a_home_a_nested_shell_reads_its_startup_files_from_is_held() {
+    purlis_core::unsteered!();
+    each_trusted_name_behind(&HOME_SHAPES);
+}
+
+#[test]
+fn a_merge_behind_arithmetic_is_held() {
+    purlis_core::unsteered!();
+    each_trusted_name_behind(&ARITHMETIC_SHAPES);
+}
+
+#[test]
+fn a_merge_behind_a_zsh_assignment_or_flag_group_in_an_expansion_is_held() {
+    purlis_core::unsteered!();
+    each_trusted_name_behind(&ZSH_EXPANSION_SHAPES);
+}
+
+#[test]
+fn arithmetic_and_a_home_pass_where_the_line_names_no_forge_call() {
+    purlis_core::unsteered!();
+    for cmd in [
+        "echo $((1 + 2)); cat README.md",
+        "(( n = 3 )); grep -n foo src/main.rs",
+        "[[ $n -eq 3 ]] && cat Cargo.toml",
+        "HOME=/tmp/h cargo test",
+        "echo $HOME; cat Cargo.toml",
+    ] {
+        passes(cmd);
+    }
 }
 
 #[test]

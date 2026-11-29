@@ -327,7 +327,7 @@ impl MayPlant {
 /// reading of the line as commands: a word that may plant, wherever it stands, counts, so it errs
 /// toward trusting nothing.
 fn a_fed_line_plants(line: &str) -> bool {
-    the_text_assigns_what_a_name_runs(line)
+    the_text_may_plant(line)
         || line
             .split(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|' | '{' | '}' | '`'))
             .map(|w| w.trim_matches(|c| matches!(c, '\'' | '"' | '(' | ')')))
@@ -353,8 +353,11 @@ impl Drop for MayPlant {
 
 /// Names whose value says where a program is found or what a name runs: the search path (zsh's
 /// `path` array is tied to it), the shells' tables of commands, functions and aliases, and the
-/// startup file a nested shell reads before its script (`BASH_ENV`, `ENV`, `ZDOTDIR`).
-const WHAT_A_NAME_RUNS: [&str; 13] = [
+/// startup file a nested shell reads before its script (`BASH_ENV`, `ENV`, `ZDOTDIR`), and the
+/// home it finds its startup files under (zsh's `$HOME/.zshenv`, a login bash's
+/// `$HOME/.bash_profile`, fish's `$XDG_CONFIG_HOME/fish`; round 3). No list of names is
+/// complete: it holds the common routes, not every spelling a shell accepts.
+const WHAT_A_NAME_RUNS: [&str; 15] = [
     "PATH",
     "path",
     "commands",
@@ -368,6 +371,8 @@ const WHAT_A_NAME_RUNS: [&str; 13] = [
     "BASH_ENV",
     "ENV",
     "ZDOTDIR",
+    "HOME",
+    "XDG_CONFIG_HOME",
 ];
 
 /// Prefixes of names that do the same: a function bash exports to the shells it starts
@@ -427,9 +432,12 @@ fn the_shell_fills_in(word: &str) -> bool {
 fn plants_a_program(toks: &[String]) -> bool {
     let names = toks.iter().any(|w| {
         let name = w.split(['=', '+', '[']).next().unwrap_or(w);
-        names_what_a_name_runs(name) || w.starts_with("--rcfile") || w.starts_with("--init-file")
+        names_what_a_name_runs(name)
+            || w.starts_with("--rcfile")
+            || w.starts_with("--init-file")
+            || the_text_assigns_a_name_it_spells(w)
     });
-    if names {
+    if names || a_test_does_arithmetic(toks.iter().map(String::as_str)) {
         return true;
     }
     // The program is placed only where a word could be one: placing it costs a pass over the
@@ -515,14 +523,85 @@ fn the_text_assigns_what_a_name_runs(text: &str) -> bool {
             .iter()
             .any(|p| kept.starts_with(p.as_bytes()));
         let named = len <= LONGEST && WHAT_A_NAME_RUNS.iter().any(|n| n.as_bytes() == kept);
+        // Arithmetic allows blanks before its `=` (`(( PATH = 0 ))`).
+        let mut after = i;
+        while matches!(bytes.get(after), Some(b' ' | b'\t')) {
+            after += 1;
+        }
         let assigned = opened_by_brace
-            || matches!(bytes.get(i), Some(b'=' | b'[' | b',' | b'}'))
-            || (bytes.get(i) == Some(&b'+') && bytes.get(i + 1) == Some(&b'='));
+            || matches!(bytes.get(i), Some(b'[' | b',' | b'}'))
+            || bytes.get(after) == Some(&b'=')
+            || (bytes.get(after) == Some(&b'+') && bytes.get(after + 1) == Some(&b'='));
         if prefixed || (named && assigned) {
             return true;
         }
     }
     false
+}
+
+/// The operators of `[[ … ]]` whose sides are arithmetic, which bash evaluates as it does `(( ))`.
+const ARITHMETIC_TESTS: [&str; 6] = ["-eq", "-ne", "-lt", "-le", "-gt", "-ge"];
+
+/// Whether `words` hold a `[[` and one of [`ARITHMETIC_TESTS`]: `[[ x -eq 0 ]]` evaluates `x`,
+/// whose value may assign any name (#7982, round 3).
+fn a_test_does_arithmetic<'a>(mut words: impl Iterator<Item = &'a str>) -> bool {
+    let (mut opened, mut compared) = (false, false);
+    words.any(|w| {
+        opened |= w == "[[";
+        compared |= ARITHMETIC_TESTS.contains(&w);
+        opened && compared
+    })
+}
+
+/// **Whether the text holds what may assign a name it spells, which the floor can't read**
+/// (#7982, round 3): arithmetic (`((`, `$((`, `$[`, a subscript `a[x]` or an offset `${s:x}`
+/// that is not a number), whose names are read again as arithmetic, so `x='PATH=0'; (( x ))`
+/// sets `PATH`; zsh's `::=`, which assigns where it stands; and zsh's flag groups (`${(P)v}`,
+/// `${(e)u}`), which name a variable indirectly or expand a string again. One pass that stops
+/// only at a `(`, a `[` or a `:`, no allocation: it is asked of every word at every level.
+fn the_text_assigns_a_name_it_spells(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let at = |k: Option<usize>| k.and_then(|k| bytes.get(k)).copied();
+    bytes.iter().enumerate().any(|(k, &b)| {
+        let (before, after) = (at(k.checked_sub(1)), at(Some(k + 1)));
+        match b {
+            // `((`, `$((`, and zsh's flag group `${(`.
+            b'(' => {
+                before == Some(b'(') || (before == Some(b'{') && at(k.checked_sub(2)) == Some(b'$'))
+            }
+            // `$[`, or a subscript that is not a number (`a[x]`, `a[$v]`).
+            b'[' => {
+                before == Some(b'$')
+                    || (before.is_some_and(an_identifier_byte)
+                        && !matches!(after, Some(b'0'..=b'9' | b'@' | b'*' | b']') | None))
+            }
+            // zsh's `::=`, or an offset that is not a number (`${s:x}`): the name before the `:`
+            // is opened by `${`. The name's run is walked back once, as only one `:` follows it.
+            b':' => {
+                (after == Some(b':') && at(Some(k + 2)) == Some(b'='))
+                    || (!matches!(after, Some(b'-' | b'=' | b'+' | b'?' | b':') | None) && {
+                        let start = bytes[..k]
+                            .iter()
+                            .rposition(|&c| !an_identifier_byte(c))
+                            .map_or(0, |p| p + 1);
+                        start < k
+                            && start >= 2
+                            && bytes[start - 1] == b'{'
+                            && bytes[start - 2] == b'$'
+                    })
+            }
+            _ => false,
+        }
+    })
+}
+
+/// Whether the text, read whole, may change what a name runs where no word starts with the name
+/// ([`the_text_assigns_what_a_name_runs`], [`the_text_assigns_a_name_it_spells`], and a test
+/// that does arithmetic).
+fn the_text_may_plant(text: &str) -> bool {
+    the_text_assigns_what_a_name_runs(text)
+        || the_text_assigns_a_name_it_spells(text)
+        || (text.contains("[[") && a_test_does_arithmetic(text.split_whitespace()))
 }
 
 /// A handler a shell runs for a name it can't find, with that name and its words (zsh's, and
@@ -974,7 +1053,12 @@ pub(crate) fn floor(cmd: &str, unattended: bool, depth: usize) -> Option<String>
     if said.is_some() || !unattended || depth > MAX_DEPTH {
         return said;
     }
-    rewrite_backticks(cmd).and_then(|rewritten| floor(&rewritten, unattended, depth + 1))
+    rewrite_backticks(cmd).and_then(|rewritten| {
+        // The rewritten reading is one level in, where the text is not read whole again: it
+        // keeps what the text as written may plant (#7982, round 3).
+        let _plants = MayPlant::on(depth == 0 && the_text_may_plant(cmd));
+        floor(&rewritten, unattended, depth + 1)
+    })
 }
 
 /// [`floor`] of the line as written.
@@ -1030,8 +1114,9 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
     let defined = stand_ins.iter().find_map(|s| s.names.first());
     let _plants = MayPlant::on(
         defined.is_some()
+            || stand_ins.iter().any(|s| s.filled)
             || segments.iter().any(|toks| plants_a_program(toks))
-            || (depth == 0 && the_text_assigns_what_a_name_runs(cmd)),
+            || (depth == 0 && the_text_may_plant(cmd)),
     );
     if speculates && stand_ins.iter().any(|s| s.filled) {
         return Some(format!(
@@ -3610,7 +3695,14 @@ mod tests {
             assert!(refused_for_a_built_program(&after), "{after}");
             // A `<<` in an arithmetic expansion that a shell reads as a shift.
             let shift = format!("echo $((1<<2))\n{built}\ntrue\n2\n");
-            assert!(refused_for_a_built_program(&shift), "{shift}");
+            // Arithmetic may assign any name, so since #7982's round 3 the line trusts no name,
+            // and `echo` in front of `gh` is refused before the program it builds is.
+            assert!(
+                refused_for_a_built_program(&shift)
+                    || merge_reason(&shift)
+                        .is_some_and(|said| said.contains("A program in front of `gh`")),
+                "{shift}"
+            );
         }
     }
 
