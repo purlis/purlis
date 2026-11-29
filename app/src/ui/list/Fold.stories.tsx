@@ -1211,44 +1211,83 @@ async function untilOnAndClear(scroller: HTMLElement, row: Element, step: string
   throw new Error(`${step}: ${why instanceof Error ? why.message : String(why)}`);
 }
 
+/** The rows of the list, and the plain row (never a line that folds) nearest its middle, where
+ *  one half of a walk ends and the other begins. */
+function rowsAndMiddle(grid: HTMLElement): { rows: HTMLElement[]; middle: number } {
+  const rows = within(grid).getAllByRole("row");
+  let middle = Math.floor(rows.length / 2);
+  while (rows[middle].hasAttribute("data-fold")) middle += 1;
+  return { rows, middle };
+}
+
+/**
+ * **Walks the keyboard from row `from` to row `to`**, one ↓ or ↑ at a time, the keyboard brought
+ * to `from` by Home, by End or by a press on it; after each key, the row it is on lies clear of
+ * the pinned block, of every group's line and of the bar (R-392, WCAG 2.4.11). A walk of half
+ * the list, so each stays inside a story's time.
+ */
+async function walk(
+  scroller: HTMLElement,
+  rows: readonly HTMLElement[],
+  from: number,
+  to: number,
+  userEvent: {
+    tab: () => Promise<void>;
+    keyboard: (keys: string) => Promise<void>;
+    click: (element: Element) => Promise<void>;
+  },
+): Promise<void> {
+  await userEvent.tab();
+  if (from === 0) await userEvent.keyboard("{Home}");
+  else if (from === rows.length - 1) await userEvent.keyboard("{End}");
+  else await userEvent.click(rows[from]);
+  // Where the walk starts: brought there by a press, perhaps, not by a key, so only on it.
+  await untilFocused(() => rows[from], `Focus: on row ${from + 1}`);
+  const step = to > from ? 1 : -1;
+  for (let at = from + step; at !== to + step; at += step) {
+    await userEvent.keyboard(step > 0 ? "{ArrowDown}" : "{ArrowUp}");
+    await untilOnAndClear(scroller, rows[at], `Focus: ${step > 0 ? "↓" : "↑"} to row ${at + 1}`);
+  }
+}
+
 /**
  * **The focused row is never under the sticky line or the bar** (R-392, WCAG 2.4.11): 168
- * folders under a pinned block, the selection bar up. ↓ from the first row to the last: after
- * each key the row the keyboard is on lies clear of the pinned block, of every group's line and
- * of the bar. Its picture is the list at its end.
+ * folders under a pinned block, the selection bar up. ↓ from the first row to the middle of the
+ * list; the walk goes on in the three stories after it, to the last row and ↑ back. Its picture
+ * is the list at its middle.
  */
 export const the_focused_row_is_never_under_the_sticky_line_or_the_bar: Story = {
   render: () => <FoldersUnderAPinnedBlock count={168} />,
   play: async ({ canvas, userEvent }) => {
-    const scroller = canvas.getByTestId("scroller");
-    const rows = within(canvas.getByRole("grid", { name: "Folders" })).getAllByRole("row");
-    await userEvent.tab();
-    await untilOnAndClear(scroller, rows[0], "Focus: Tab lands on the first group's line");
-    for (let at = 1; at < rows.length; at++) {
-      await userEvent.keyboard("{ArrowDown}");
-      await untilOnAndClear(scroller, rows[at], `Focus: ↓ to row ${at + 1}`);
-    }
+    const { rows, middle } = rowsAndMiddle(canvas.getByRole("grid", { name: "Folders" }));
+    await walk(canvas.getByTestId("scroller"), rows, 0, middle, userEvent);
   },
 };
 
-/**
- * **…and ↑ back** (R-392, WCAG 2.4.11): End to the last of the 168 folders, then ↑ to the
- * first: after each key the row the keyboard is on lies clear of the pinned block, of every
- * group's line and of the bar. Its picture is the list back at its top.
- */
-export const the_focused_row_is_never_under_the_sticky_line_or_the_bar_going_up: Story = {
+/** **…on ↓ from the middle of the list to its last row** (R-392). Its picture is the list's end. */
+export const the_focused_row_is_never_under_the_sticky_line_or_the_bar_down_to_the_last: Story = {
   render: () => <FoldersUnderAPinnedBlock count={168} />,
   play: async ({ canvas, userEvent }) => {
-    const scroller = canvas.getByTestId("scroller");
-    const rows = within(canvas.getByRole("grid", { name: "Folders" })).getAllByRole("row");
-    await userEvent.tab();
-    await untilOnAndClear(scroller, rows[0], "Focus: Tab lands on the first group's line");
-    await userEvent.keyboard("{End}");
-    await untilOnAndClear(scroller, rows[rows.length - 1], "Focus: End to the last row");
-    for (let at = rows.length - 2; at >= 0; at--) {
-      await userEvent.keyboard("{ArrowUp}");
-      await untilOnAndClear(scroller, rows[at], `Focus: ↑ to row ${at + 1}`);
-    }
+    const { rows, middle } = rowsAndMiddle(canvas.getByRole("grid", { name: "Folders" }));
+    await walk(canvas.getByTestId("scroller"), rows, middle, rows.length - 1, userEvent);
+  },
+};
+
+/** **…and ↑ back from the last row to the middle** (R-392). Its picture is the list's middle. */
+export const the_focused_row_is_never_under_the_sticky_line_or_the_bar_up_from_the_last: Story = {
+  render: () => <FoldersUnderAPinnedBlock count={168} />,
+  play: async ({ canvas, userEvent }) => {
+    const { rows, middle } = rowsAndMiddle(canvas.getByRole("grid", { name: "Folders" }));
+    await walk(canvas.getByTestId("scroller"), rows, rows.length - 1, middle, userEvent);
+  },
+};
+
+/** **…and ↑ from the middle to the first row** (R-392). Its picture is the list at its top. */
+export const the_focused_row_is_never_under_the_sticky_line_or_the_bar_up_to_the_first: Story = {
+  render: () => <FoldersUnderAPinnedBlock count={168} />,
+  play: async ({ canvas, userEvent }) => {
+    const { rows, middle } = rowsAndMiddle(canvas.getByRole("grid", { name: "Folders" }));
+    await walk(canvas.getByTestId("scroller"), rows, middle, 0, userEvent);
   },
 };
 
