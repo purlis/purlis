@@ -111,7 +111,10 @@ type Ask = fn(&tauri::AppHandle<MockRuntime>, &PlaneId) -> Tally;
 /// The reads the window makes as a project comes in front, each as its command asks it. A
 /// chat-keyed one names chat 1, which is not open: it measures what the command reads before it
 /// looks for the chat. `chat_usage` and `finished_turns` answer such a chat before the door, so
-/// they wait, `Unmeasured`, for a fixture with a chat on the board.
+/// they wait, `Unmeasured`, for a fixture with a chat on the board. `chats_on_older_sandbox` and
+/// `chats_level_why` ask git for each open chat, and these fixtures open none, so a count here
+/// would be the loop not running: they wait, `Unmeasured`, for a fixture with an open sandboxed
+/// chat.
 const MEASURED: &[(&str, Ask)] = &[
     ("sandbox_state", |app, plane| {
         counted(crate::sandboxing::sandbox_state(app.state(), plane.clone()))
@@ -218,12 +221,6 @@ const MEASURED: &[(&str, Ask)] = &[
     }),
     ("plane_sidebar", |app, plane| {
         counted(crate::plane_sidebar(app.state(), plane.clone()))
-    }),
-    ("chats_on_older_sandbox", |app, plane| {
-        counted(crate::chats_on_older_sandbox(app.state(), plane.clone()))
-    }),
-    ("chats_level_why", |app, plane| {
-        counted(crate::chats_level_why(app.state(), plane.clone()))
     }),
 ];
 
