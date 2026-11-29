@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795923616487,
+  "lastUpdate": 1795924893040,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -60060,6 +60060,48 @@ window.BENCHMARK_DATA = {
             "value": 101.461642,
             "unit": "ms",
             "extra": "median of 5 runs: 99.786, 100.176, 101.462, 102.214, 103.036 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "844149ae7fc2bcbd1e7166475b276e24ea461bf1",
+          "message": "CI: sccache guard refuses READ_WRITE before the MODE expression, an emptied data.js purges, one error per refused merge, one JOB_HOME guard (#8099) (#8104)\n\n- only_guarded also refuses READ_WRITE before ${{ }}; X=READ_WRITE ${{ <guarded> }} added to the mutation loop.\n- benchmarks-data-merge: a side emptied to \"\" removes every base point, as a hand purge does.\n- A refused merge is one ::error: the driver hands its reason to the script through BENCHMARKS_MERGE_REFUSALS.\n- job-home's comment says what holds; the cleanup steps share one if [ -n \"$JOB_HOME\" ] guard, tested by running them.\n- The driver's display name, the wrapped comment, and a behaviour test for the paint check's notice.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JJAWDXTA40PTEBMFRM829Q\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T03:15:55Z",
+          "tree_id": "e81a2490e657230caca817bb11faa714422f988c",
+          "url": "https://github.com/purlis/purlis/commit/844149ae7fc2bcbd1e7166475b276e24ea461bf1"
+        },
+        "date": 1795924884597,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5821959999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.561, 0.581, 0.582, 0.589, 0.593 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.348313,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.288, 16.324, 16.348, 16.407, 16.475 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.67513500000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.400, 100.563, 100.675, 102.399, 102.932 ms"
           }
         ]
       }
