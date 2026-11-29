@@ -409,6 +409,19 @@ describe("every string in app/src", () => {
     ]);
   });
 
+  it("the copy lint refuses a planted landed and a planted stale (R-608)", () => {
+    // R-004's other two words: a branch is on its base or carried, and a size says when it
+    // was measured.
+    const planted = uiStrings(
+      `const row = { label: "Its branch landed" };
+       <Tooltip>Size is stale</Tooltip>`,
+    );
+    expect(planted.map(({ text, seen }) => retiredTerms(text, seen))).toEqual([
+      ["a retired term: say on its base or carried, not landed"],
+      ["a retired term: say when it was measured, not stale"],
+    ]);
+  });
+
   it("keeps the retired terms among the first hour's (ADR 0072 §3)", () => {
     // FR-3's three words are retired everywhere on screen, so the first hour never says them
     // either: one family of lists, not two that drift.
