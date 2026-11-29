@@ -12233,6 +12233,12 @@ export type Kept =
 "missing";
 
 /**
+ *  Why purlis's last look kept a task's folder ([`purlis_core::dispatchrecord::Kept`],
+ *  mirrored for the bindings). The window says each in its words.
+ */
+export type KeptBecause = "chat_open" | "uncommitted" | "ahead" | "unasked" | "closed_not_on_origin" | "ignored" | "linked_into" | "own_git_state" | "other_branch" | "unread";
+
+/**
  *  One **Keep blocked** a person answered here (#1700): what the Inbox's look back lists beside
  *  what was allowed, since a no leaves no grant behind.
  */
@@ -17711,6 +17717,11 @@ export type RowWorktree = {
 	 *  still stands in it.
 	 */
 	discard: boolean,
+	/**
+	 *  Why purlis's last look kept its folder, as its record says (#8021, D26.7). Empty once
+	 *  it is taken away, and where no look kept it.
+	 */
+	kept: KeptBecause[],
 };
 
 /**  **A rule an offer made**, as the window tells it once the ask's answer went through. */
@@ -21703,14 +21714,12 @@ export type TaskFile = {
 	also: string[],
 };
 
-/**  What a merge did. */
+/**
+ *  What a merge did: the branch it merged. What becomes of the task's folder is not known yet:
+ *  its tidy runs after the merge has answered (#8021), and its record says.
+ */
 export type TaskMerged = {
 	branch: string,
-	/**
-	 *  Whether the task's folder was taken away now that its branch is merged: it held
-	 *  nothing else. One holding an ignored file of the task's stays, with Discard.
-	 */
-	folder_removed: boolean,
 };
 
 /**  A question a task is paused on, as the window shows it to be answered (#1496). */

@@ -19,7 +19,7 @@ use purlis_core::pieces::{self, Event, Who};
 use purlis_core::prune::{self, Asked, Asker};
 use purlis_core::worktree::git::Isolated;
 
-use support::folders::{excluding, has_branch, spoken, task_folder};
+use support::folders::{excluding, has_branch, spoken, squash_merged_past, task_folder};
 use support::git;
 
 /// A plain folder `name`, cut from the clone's HEAD as the terminal cuts one.
@@ -464,19 +464,7 @@ fn a_lane_inside_a_merged_head(f: &support::Fixture) -> (PathBuf, String) {
     let lane = plain(f, "lane");
     f.commit(&lane, "one");
     f.commit(&lane, "two");
-    // The request's head: one commit more, made where the lane's folder does not see it.
-    git(&f.clone, &["branch", "-q", "pr-head", "lane"]);
-    let head_tree = f.workspace().join("pr-head-tree");
-    let at = head_tree.to_str().unwrap();
-    git(&f.clone, &["worktree", "add", "-q", at, "pr-head"]);
-    // It changes a file the tip has, so the tip's files are not what landed.
-    std::fs::write(head_tree.join("two"), "two, reviewed\n").unwrap();
-    f.commit(&head_tree, "three");
-    let head = sha(&head_tree, "HEAD");
-    git(&f.clone, &["merge", "-q", "--squash", "pr-head"]);
-    git(&f.clone, &["commit", "-q", "-m", "squashed request 7"]);
-    git(&f.clone, &["worktree", "remove", "--force", at]);
-    git(&f.clone, &["branch", "-q", "-D", "pr-head"]);
+    let head = squash_merged_past(f, "lane", "two", "three");
     (lane, head)
 }
 
@@ -636,18 +624,7 @@ fn a_task_folder_inside_a_merged_head_is_finished_for_its_removal() {
     let f = support::plane_with_clone("api");
     let cut = task_folder(&f, "lands through a request", true);
     f.commit(&cut.path, "one");
-    // The request's last commit, made where the folder does not see it, changes the tip's file.
-    git(&f.clone, &["branch", "-q", "pr-head", &cut.branch]);
-    let head_tree = f.workspace().join("pr-head-tree");
-    let at = head_tree.to_str().unwrap();
-    git(&f.clone, &["worktree", "add", "-q", at, "pr-head"]);
-    std::fs::write(head_tree.join("one"), "one, reviewed\n").unwrap();
-    f.commit(&head_tree, "two");
-    let head = sha(&head_tree, "HEAD");
-    git(&f.clone, &["merge", "-q", "--squash", "pr-head"]);
-    git(&f.clone, &["commit", "-q", "-m", "squashed request 7"]);
-    git(&f.clone, &["worktree", "remove", "--force", at]);
-    git(&f.clone, &["branch", "-q", "-D", "pr-head"]);
+    let head = squash_merged_past(&f, &cut.branch, "one", "two");
     let branch = cut.branch.clone();
     let forge = move |_: &str, asked: &str| {
         if asked == branch {
@@ -719,17 +696,7 @@ fn the_explorer_s_remove_takes_a_task_folder_inside_a_merged_requests_head() {
     let f = support::plane_with_clone("api");
     let cut = task_folder(&f, "merges through a request", true);
     f.commit(&cut.path, "one");
-    git(&f.clone, &["branch", "-q", "pr-head", &cut.branch]);
-    let head_tree = f.workspace().join("pr-head-tree");
-    let at = head_tree.to_str().unwrap();
-    git(&f.clone, &["worktree", "add", "-q", at, "pr-head"]);
-    std::fs::write(head_tree.join("one"), "one, reviewed\n").unwrap();
-    f.commit(&head_tree, "two");
-    let head = sha(&head_tree, "HEAD");
-    git(&f.clone, &["merge", "-q", "--squash", "pr-head"]);
-    git(&f.clone, &["commit", "-q", "-m", "squashed request 7"]);
-    git(&f.clone, &["worktree", "remove", "--force", at]);
-    git(&f.clone, &["branch", "-q", "-D", "pr-head"]);
+    let head = squash_merged_past(&f, &cut.branch, "one", "two");
     let branch = cut.branch.clone();
     let forge = move |_: &str, asked: &str| {
         if asked == branch {

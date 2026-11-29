@@ -254,8 +254,16 @@ describe("a task's own Changes tab, merged and discarded", function () {
       interval: 250,
       timeoutMsg: "main never reached the task's commit",
     });
-    // Said where it was pressed.
-    await expect($(changesTab)).toHaveText(expect.stringContaining(`${MERGED.piece} is merged`));
+    // Said where it was pressed: merged, and what purlis does with the folder after (#8021).
+    await expect($(changesTab)).toHaveText(
+      expect.stringContaining(
+        `“${MERGED.piece}” is merged. purlis removes its folder if nothing is left in it.`,
+      ),
+    );
+    // The tidy ran after the answer, and the tab read the record again when it ended.
+    await expect($(changesTab)).toHaveText(
+      expect.stringContaining(`Its own branch, ${MERGED.piece} in svc, is merged.`),
+    );
   });
 
   it("discards the other task's folder from its Dispatches row, once asked", async () => {
