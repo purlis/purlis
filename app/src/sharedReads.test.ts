@@ -157,6 +157,27 @@ describe("a read in a lane", () => {
     core.release("sandbox_state", { offer: false });
     expect(await afterAnswer).toEqual({ status: "ok", data: { offer: false } });
   });
+
+  // In one tick, so the tick-end drop (`withinOneTick`) cannot tell the two reads apart: only
+  // the count of the lane's changes in the share key does.
+  it("asked after a change in the same tick waits for the change and is sent afresh", async () => {
+    const core = aCoreAnsweringWhenTold();
+    const before = commands.sandboxState("/p");
+    const change = commands.answerSandboxOffer("/p", true);
+    const after = commands.sandboxState("/p");
+    await tick();
+    expect(core.count("sandbox_state")).toBe(1);
+    core.release("sandbox_state", { offer: true });
+    expect(await before).toEqual({ status: "ok", data: { offer: true } });
+    await tick();
+    expect(core.count("sandbox_state")).toBe(1);
+    core.release("answer_sandbox_offer", { offer: false });
+    await change;
+    await tick();
+    expect(core.count("sandbox_state")).toBe(2);
+    core.release("sandbox_state", { offer: false });
+    expect(await after).toEqual({ status: "ok", data: { offer: false } });
+  });
 });
 
 describe("a read shared within one tick", () => {

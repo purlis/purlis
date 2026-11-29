@@ -5,13 +5,17 @@ import { appendFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
-import { aWindow, rootOf, settled } from "./projectSwitch.testkit";
+import { aWindow, rootOf } from "./projectSwitch.testkit";
 import { keepTheirOrder } from "./commandOrder";
+import { shareTheReads } from "./sharedReads";
 import { countReactsCommits, counts } from "./reactCommits.testkit";
 import { STOPPED_MS, watchTheFrames } from "./whenDrawing";
 import { AFTER_A_MOVE_MS } from "./ChatGauge";
 
+// As `main.tsx` wires them: the lanes, then the sharing outermost, so a read asked by several
+// parts at once is counted as the one ask the core is sent.
 keepTheirOrder();
+shareTheReads();
 countReactsCommits();
 
 vi.mock("./SessionPane", async () => ({
@@ -41,6 +45,7 @@ vi.mock("./afterGitMoved", () => ({
 }));
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   clearMocks();
   vi.restoreAllMocks();
@@ -69,6 +74,9 @@ const ANSWERS = ["sidebar", "instructions", "git", "settings"];
 
 /** How far apart the engine draws frames while the display is asleep, as our stall log saw. */
 const DARK_FRAME_MS = 700;
+
+/** A few frames of a window drawn as it should be. */
+const FRAMES_MS = 100;
 
 /**
  * How the window is away: hidden (minimised, another desktop), or still `visible` with the
@@ -100,25 +108,55 @@ async function away(how: How, minutes: number): Promise<Away> {
   vi.spyOn(document, "visibilityState", "get").mockImplementation(() =>
     hidden ? "hidden" : "visible",
   );
+  // The gauge reads a chat's usage as its pane opens and again `AFTER_A_MOVE_MS` later
+  // (`ChatGauge.tsx`). Both reads of the opening are behind us before anything is counted.
+  await act(() => new Promise((done) => setTimeout(done, AFTER_A_MOVE_MS + 100)));
+
+  // **From the leaving on, the window's clocks are the test's** (#8063): its frames, its
+  // timers and `performance.now`, which tells it it is away (`whenDrawing.ts`). On the wall
+  // clock, how long a busy runner took to tell ten minutes of moves and to settle the return
+  // decided which reads fell inside the count: the gauge's read `AFTER_A_MOVE_MS` after the
+  // return's move, and a sandbox notice's, came in the ten minutes' count now and then and not
+  // in the one minute's. Here time moves only as the test moves it, by the same steps in both
+  // cases, and the tellings of the time away come with none between them. The mount stays on
+  // the real clock: Testing Library's `waitFor` polls on it.
+  vi.useFakeTimers({
+    toFake: [
+      "setTimeout",
+      "clearTimeout",
+      "setInterval",
+      "clearInterval",
+      "requestAnimationFrame",
+      "cancelAnimationFrame",
+      "performance",
+      "Date",
+    ],
+  });
+  const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
   // Away, the window draws no frames, or draws them slowly: what asked for one waits.
   const frame = window.requestAnimationFrame.bind(window);
+  const cancelFrame = window.cancelAnimationFrame.bind(window);
   const waiting: FrameRequestCallback[] = [];
+  /** The slow frames asked for, each a timer, so one called off is a timer cleared. */
+  const slow = new Set<number>();
   vi.spyOn(window, "requestAnimationFrame").mockImplementation((then) => {
     if (!hidden && !dark) return frame(then);
-    if (how === "dark, slow frames")
-      return setTimeout(() => then(performance.now()), DARK_FRAME_MS) as unknown as number;
+    if (how === "dark, slow frames") {
+      const id = setTimeout(() => then(performance.now()), DARK_FRAME_MS) as unknown as number;
+      slow.add(id);
+      return id;
+    }
     waiting.push(then);
     return 0;
   });
+  vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) =>
+    slow.delete(id) ? clearTimeout(id) : cancelFrame(id),
+  );
 
   // As the window watches its frames (`main.tsx`), through the engine's frames above.
   const stopWatching = watchTheFrames();
-  // The gauge reads a chat's usage as its pane opens and again `AFTER_A_MOVE_MS` later, on the
-  // wall clock from the mount (`ChatGauge.tsx`). Counted from 100 ms after a cold first mount
-  // (the case run first takes about twice as long to mount), that second read fell before the
-  // count on a slow runner and inside it on a quick one, so the one minute away read once fewer
-  // than the ten. Both reads of the opening are behind us before anything is counted.
-  await act(() => new Promise((done) => setTimeout(done, AFTER_A_MOVE_MS + 100)));
+  await wait(FRAMES_MS);
 
   Object.assign(counts, { rendered: 0, mounted: 0, unmounted: 0, commits: 0 });
   const from = core.asked.length;
@@ -130,7 +168,7 @@ async function away(how: How, minutes: number): Promise<Away> {
   });
   // Time away is minutes, and the window can tell it is away within a second of it: the
   // first slow frame, or none for `STOPPED_MS` (`whenDrawing.ts`). What it is told comes after.
-  await act(() => new Promise((done) => setTimeout(done, STOPPED_MS + DARK_FRAME_MS)));
+  await wait(STOPPED_MS + DARK_FRAME_MS);
 
   let sequence = 10_000;
   for (let tick = 0; tick < minutes * 6; tick++) {
@@ -159,10 +197,17 @@ async function away(how: How, minutes: number): Promise<Away> {
     if (how === "hidden") document.dispatchEvent(new Event("visibilitychange"));
     for (const then of waiting.splice(0)) frame(then);
   });
-  // A slow frame asked for before the return still comes that late.
-  await act(() => new Promise((done) => setTimeout(done, DARK_FRAME_MS * 2)));
-  await settled(core.asked);
+  // A slow frame asked for before the return still comes that late, and everything the return
+  // starts on a timer comes inside the count, the gauge's second read the latest.
+  await wait(DARK_FRAME_MS * 2 + AFTER_A_MOVE_MS * 2);
+  // Then until a few frames go by that ask and draw nothing.
+  for (let seen = "", rounds = 0; seen !== `${core.asked.length}:${counts.commits}`; rounds++) {
+    if (rounds > 200) throw new Error(`the window never settled: ${core.asked.at(-1)?.cmd}`);
+    seen = `${core.asked.length}:${counts.commits}`;
+    await wait(FRAMES_MS);
+  }
   stopWatching();
+  vi.useRealTimers();
 
   const invokes: Record<string, number> = {};
   for (const one of core.asked.slice(from)) invokes[one.cmd] = (invokes[one.cmd] ?? 0) + 1;
@@ -212,7 +257,7 @@ describe("a window come back to after time away", () => {
       );
       // Nor drawn for each telling while away: ten times the tellings, and what is drawn then is
       // on the clock alone (the chats' store tells its readers at most every 250 ms with no
-      // frame, `heldStore.ts`), which a slow runner's ten minutes take longer over.
-      expect(tenMinutes.commits).toBeLessThan(minute.commits * 2);
+      // frame, `heldStore.ts`), which stands still while the tellings come.
+      expect(tenMinutes.commits).toBeLessThanOrEqual(minute.commits);
     }, 300_000);
 });

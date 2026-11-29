@@ -6,9 +6,13 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { aWindow, rootOf, settled, windowCommits, type Asked } from "./projectSwitch.testkit";
 import { keepTheirOrder } from "./commandOrder";
+import { shareTheReads } from "./sharedReads";
 import { askToEnd } from "./menus.testkit";
 
+// As `main.tsx` wires them: the lanes, then the sharing outermost, so a read asked by several
+// parts at once is counted as the one ask the core is sent.
 keepTheirOrder();
+shareTheReads();
 
 /**
  * **The sidebar is read again only when what it answers can have changed** (#4729).
