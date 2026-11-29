@@ -137,8 +137,14 @@ impl Record {
 
     /// **The asks the last run left waiting, each with its chat's session number now**, where
     /// that chat is open again; the record is emptied, and from now on it follows the asks.
+    ///
+    /// **Once per run**: a put back retried in the same run reopens again, and by then the record
+    /// is this run's own asks, which wait and are not lost.
     pub fn told(&self, session_of: impl Fn(&str) -> Option<u32>) -> Vec<(u32, Waiting)> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.0 {
+            return Vec::new();
+        }
         let lost = take(&self.root);
         state.0 = true;
         state.1.clear();

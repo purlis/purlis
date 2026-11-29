@@ -112,7 +112,10 @@ pub type SignInCheck =
 pub enum HeldPress {
     /// The first press: the forge was read again and the ask is as shown. Press again, naming
     /// `nonce`, to perform it.
-    AsksOnceMore { shown: HeldActShown, nonce: String },
+    AsksOnceMore {
+        shown: Box<HeldActShown>,
+        nonce: String,
+    },
     /// The second press: the act was performed. `said` is what was made.
     Done { said: String },
 }
@@ -346,7 +349,10 @@ impl HeldActState {
                 if session.2 {
                     shown.ci_sign_in = self.sign_in_of(&session.1);
                 }
-                Ok(HeldPress::AsksOnceMore { shown, nonce })
+                Ok(HeldPress::AsksOnceMore {
+                    shown: Box::new(shown),
+                    nonce,
+                })
             }
             Pressed::Done(done) => Ok(HeldPress::Done {
                 said: made(&done.act, done.forked.as_ref()),

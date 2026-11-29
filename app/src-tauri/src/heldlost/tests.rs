@@ -112,3 +112,17 @@ fn a_chat_with_no_lasting_id_is_left_out_and_a_record_that_does_not_read_names_n
     std::fs::write(path_of(dir.path()), b"{ not json").unwrap();
     assert!(record(dir.path()).told(|_| Some(1)).is_empty());
 }
+
+#[test]
+fn a_second_put_back_in_the_same_run_tells_nothing_of_the_asks_that_wait_now() {
+    purlis_core::unsteered!();
+    let dir = project();
+    let one = record(dir.path());
+    one.told(|_| None);
+    // An ask raised in this run, which waits.
+    one.keep(&[push(1, 5, "t1")]);
+    // A put back retried in the same run (`PutBack::Unread`) runs the reopen again: the ask
+    // that waits now is not lost, and is not told so.
+    assert!(one.told(|_| Some(1)).is_empty());
+    assert!(path_of(dir.path()).exists(), "it is still recorded");
+}
