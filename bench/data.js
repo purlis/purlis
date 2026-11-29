@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795961872704,
+  "lastUpdate": 1795962493101,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -60816,6 +60816,48 @@ window.BENCHMARK_DATA = {
             "value": 101.655131,
             "unit": "ms",
             "extra": "median of 5 runs: 100.091, 101.557, 101.655, 101.868, 102.407 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "692bedf1a396598226741241623edd1c679658b0",
+          "message": "worktree remove: a branch moved ahead under its folder is not uncommitted work (#8089) (#8097)\n\n* worktree remove: a branch moved ahead under its folder is not uncommitted work (#8089)\n\nA folder whose branch was moved ahead with update-ref still holds the commit\nit last checked out, and git status read the move as staged changes. Where the\nfolder's own HEAD reflog names a commit that is an ancestor of HEAD and the\nindex reads exactly as that commit, the index-only lines are set aside; edits\nin the working tree, new files, conflicts and any other index are still named.\nA removal then detaches the folder at that commit so git's own guard reads it\nas it is.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HZ0MM2AMEF2D4ZMS1HEA4D\nPurlis-Persona: steward\n\n* A moved branch is found by the folder's index, not its HEAD reflog (#8089)\n\nmoved_from() read HEAD@{0}, the newest entry of the folder's HEAD reflog,\nwhich the Linux runner's git does not answer as Apple git 2.39 does, so CI\nread a folder whose branch moved under it as holding a staged deletion.\n\nIt now walks HEAD's first parents (at most 16) for the nearest ancestor the\nindex reads exactly as (git diff --cached --quiet), by reads only, and skips\nthe walk where the index reads as HEAD or no line is index-only. The safety\nrule is unchanged: only an index equal to an ancestor of HEAD, and only\nindex-only lines, are set aside. Tests cover core.logAllRefUpdates false and\nalways.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8K42NDWJ4HEF2SBMKQEYQJ4\nPurlis-Persona: steward\n\n* Changelog: say a staged undo of the branch's recent commits reads as clean (#8089, review)\n\nAssisted-by: claude-code\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T12:57:19Z",
+          "tree_id": "6416b593861024405b3b04b9c7a91600a4b62ddb",
+          "url": "https://github.com/purlis/purlis/commit/692bedf1a396598226741241623edd1c679658b0"
+        },
+        "date": 1795962484330,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.352275,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.337, 0.348, 0.352, 0.367, 0.378 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2935685,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.208, 16.291, 16.294, 16.318, 16.972 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.29126049999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.181, 101.233, 101.291, 101.464, 101.848 ms"
           }
         ]
       }
