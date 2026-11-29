@@ -149,6 +149,15 @@ impl TokenSource for Fixed {
     }
 }
 
+/// Why a held CI-file push waits: the second sign-in is not made yet.
+const NEEDS_SECOND_SIGN_IN: &str = "pushing a CI file needs a second sign-in that grants the \
+    workflow permission; press Allow CI files on this ask, or in Settings › You › Accounts, then \
+    press again";
+
+/// Why a CI-file push is not offered: GitHub folded `workflow` into the everyday sign-in.
+const NOT_OFFERED: &str = "this account's everyday sign-in already holds the workflow permission, \
+    so purlis does not push CI files for it: push this one from your own terminal";
+
 /// **Slice G's second token** as the transport of a held CI-file push.
 struct WorkflowOver {
     config_root: PathBuf,
@@ -161,16 +170,23 @@ impl WorkflowCredential for WorkflowOver {
         let keyring = accounts::keyring_at(&self.config_root);
         match availability(keyring.as_ref(), &self.account) {
             Availability::Ready => Ok(()),
-            Availability::NeedsPress => Err(Unavailable(
-                "pushing a CI file needs a second sign-in that grants the workflow permission; \
-                 make it in Settings › You › Accounts, then try again"
-                    .to_owned(),
-            )),
-            Availability::NotOffered => Err(Unavailable(
-                "this account's everyday sign-in already holds the workflow permission, so purlis \
-                 does not push CI files for it: push this one from your own terminal"
-                    .to_owned(),
-            )),
+            Availability::NeedsPress => Err(Unavailable(NEEDS_SECOND_SIGN_IN.to_owned())),
+            Availability::NotOffered => Err(Unavailable(NOT_OFFERED.to_owned())),
+            // Never said as a sign-in not made (#8265): the person made it, and the keychain
+            // did not answer this time.
+            Availability::Unreadable(why) => Err(Unavailable(format!(
+                "{why}; unlock the keychain if it is locked, then press again. If it still \
+                 cannot be read, allow CI files again in Settings › You › Accounts"
+            ))),
+        }
+    }
+
+    fn offered(&self, _: &str) -> Result<(), Unavailable> {
+        use accounts::workflow::{Availability, availability};
+        let keyring = accounts::keyring_at(&self.config_root);
+        match availability(keyring.as_ref(), &self.account) {
+            Availability::NotOffered => Err(Unavailable(NOT_OFFERED.to_owned())),
+            _ => Ok(()),
         }
     }
 
@@ -181,9 +197,8 @@ impl WorkflowCredential for WorkflowOver {
         let keyring = accounts::keyring_at(&self.config_root);
         match for_ci_push(&scope, keyring.as_ref(), &self.account) {
             Ok(CiPushCredential::Token(token)) => Ok(Secret::new(token.expose_secret().to_owned())),
-            Ok(_) => Err(Unavailable(
-                "the CI permission is not made for this account".to_owned(),
-            )),
+            Ok(CiPushCredential::NeedsPress) => Err(Unavailable(NEEDS_SECOND_SIGN_IN.to_owned())),
+            Ok(CiPushCredential::NotOffered) => Err(Unavailable(NOT_OFFERED.to_owned())),
             Err(why) => Err(Unavailable(why)),
         }
     }
@@ -815,6 +830,28 @@ impl CiPushGate {
 }
 
 impl ProjectContext {
+    /// **The second sign-in a held CI-file push of `repo` waits on** (#8265), read now: the
+    /// account the person chose for the repo, where it is GitHub's and its sign-in that allows
+    /// CI files cannot be had. `None` where it can, or where the repo is not served now (the
+    /// press says why).
+    fn ci_sign_in(&self, repo: &Repo) -> Option<crate::heldacts::HeldCiSignIn> {
+        let served = self.served(repo).ok()?;
+        if served.account.kind != purlis_core::forge::Kind::GitHub {
+            return None;
+        }
+        let over = WorkflowOver {
+            config_root: self.config_root.clone(),
+            account: served.account.clone(),
+        };
+        let Unavailable(said) = over.available(&served.account.host).err()?;
+        Some(crate::heldacts::HeldCiSignIn {
+            account_id: served.account.id,
+            login: served.account.login,
+            host: served.account.host,
+            said,
+        })
+    }
+
     /// Whether a held act of chat `session` in `repo` waits on the person in this project.
     fn waits_in(&self, session: u32, repo: &Repo) -> bool {
         self.held
@@ -900,6 +937,9 @@ impl AppHeldSinks {
             held: Arc::downgrade(&held),
         });
         held.held_acts().set_context(context.clone());
+        let reads = context.clone();
+        held.held_acts()
+            .set_sign_in_check(Arc::new(move |repo: &Repo| reads.ci_sign_in(repo)));
         Some((held, context))
     }
 }

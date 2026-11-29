@@ -211,6 +211,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`harnesses/<name>.toml` — a harness declaration](#harnessesnametoml--a-harness-declaration)
   - [`.charter/harness-declarations-approved.json`](#charterharness-declarations-approvedjson)
   - [`.charter/unattended-logins.json`](#charterunattended-loginsjson)
+  - [`.charter/held-acts-waiting.json`](#charterheld-acts-waitingjson)
   - [`.gitignore` (plane root)](#gitignore-plane-root)
   - [`.gitattributes` (plane root)](#gitattributes-plane-root)
   - [Baseline directories: `personas/`, `inventory/`, `workspaces/`](#baseline-directories-personas-inventory-workspaces)
@@ -1178,6 +1179,25 @@ key refuses.
 - **Tier:** Clone state — the operator's consent on this clone, like the profile record above.
 - **Written by:** `purlisd`, from the operator's answer on a human scope (SD-28). Chats are
   denied it.
+- **Git:** gitignored (inside `/.charter/`).
+
+---
+
+### `.charter/held-acts-waiting.json`
+
+- **Format:** written since #8265. JSON: `{"version": 1, "waiting": [{"chat", "ask", "act",
+  "repo", "named"}]}`, one entry per held forge act (ADR 0128 D8) that waits on the person's
+  press: the chat's lasting id (ADR 0066), the ask's number, the act's word (`CI-file push`,
+  `tag`, `release`, `fork`), the repo and what it names (its branch, tag or source). Written whole
+  each time what waits changes, through a `.json.new` beside it, and removed when none waits.
+  **No fact a press reads and no secret**: the held acts themselves stay in the app's memory.
+- **Status:** **internal** — only the app reads it. At the next launch, once the project's chats
+  are put back, each chat it names that is open again is told, as an Ask's answer, that its ask
+  was lost and that asking again asks the person again; the file is then removed. Nothing is
+  asked or pushed from it. A file that does not read names nobody.
+- **Tier:** Clone state, transient — what this clone's app held when it stopped; a lost file
+  only means a chat is not told.
+- **Written by:** the app (`app/src-tauri/src/heldlost.rs`). Chats are denied it.
 - **Git:** gitignored (inside `/.charter/`).
 
 ---

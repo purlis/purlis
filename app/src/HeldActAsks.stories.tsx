@@ -11,7 +11,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, waitFor } from "storybook/test";
 import type { HeldActShown } from "./bindings";
 import { HeldActRow, onceMoreSaid, type FirstPress } from "./HeldActAsks";
-import { CI_PUSH, FORK, RELEASE, TAG } from "./HeldActAsks.fixtures";
+import { CI_PUSH, CI_PUSH_NEEDS_SIGN_IN, FORK, RELEASE, TAG } from "./HeldActAsks.fixtures";
 import { expectFocusInSight } from "./stories.testkit";
 
 /** One ask, as Asks draws it, with the two presses walked: what it said last is written beside it. */
@@ -85,6 +85,26 @@ export const CiFilePush: Story = {
       "+++ b/.github/workflows/ci.yml",
     );
     await expect(canvas.getByRole("button", { name: "Push the branch" })).toBeInTheDocument();
+  },
+};
+
+/**
+ * A CI-file push that waits on the second sign-in (#8265): the row says why, Tab reaches Allow
+ * CI files first, and the push waits, so Tab goes past it to Don't.
+ */
+export const CiFilePushWaitsOnTheSignIn: Story = {
+  args: { act: CI_PUSH_NEEDS_SIGN_IN },
+  play: async ({ canvas, userEvent }) => {
+    await expect(
+      canvas.getByText(/waits on the sign-in that allows CI files for octocat/),
+    ).toBeInTheDocument();
+    await expect(canvas.getByRole("button", { name: "Push the branch" })).toBeDisabled();
+    await userEvent.tab();
+    await expect(canvas.getByRole("button", { name: "Allow CI files" })).toHaveFocus();
+    expectFocusInSight();
+    await userEvent.tab();
+    await expect(canvas.getByRole("button", { name: "Don't" })).toHaveFocus();
+    expectFocusInSight();
   },
 };
 

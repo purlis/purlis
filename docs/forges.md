@@ -106,9 +106,10 @@ On GitLab that means a push that only edits a YAML file nothing includes (a data
 values, an OpenAPI document) asks too. purlis accepts the extra ask because a pipeline file read
 two ways by two parsers is worse, and it asks for every YAML edit rather than guess.
 
-**GitHub's CI-file push needs a second sign-in.** The first time one is asked for, the window
-offers **Allow CI files** in Settings › You › Accounts: a second GitHub sign-in that asks for
-`workflow`, kept apart from your everyday one and used only for a push you approved. If GitHub
+**GitHub's CI-file push needs a second sign-in.** The first time one is asked for, its Ask
+offers **Allow CI files** (so does Settings › You › Accounts): a second GitHub sign-in that asks
+for `workflow`, kept apart from your everyday one and used only for a push you approved. The push
+waits in Asks until you have made it, and nothing is pushed before. If GitHub
 adds that permission to your everyday sign-in instead, purlis shows a Notice, serves that account
 to no chat until you sign in again without it, and does not offer the push; push it from your
 terminal. GitLab has no second sign-in: its `api` permission covers CI files, so the Ask is the

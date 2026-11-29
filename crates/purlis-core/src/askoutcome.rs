@@ -47,6 +47,15 @@ pub enum About {
     Listen { port: String },
     /// A vault its persona may not use.
     Vault { vault: String },
+    /// A forge act the chat's route held for the person's press (ADR 0128 D8), ask `ask`, of
+    /// `act` (a held act's own word, `CI-file push`), in `repo`, naming `named` (its branch, tag
+    /// or source), which purlis lost in a restart before anyone answered it (#8265).
+    LostHeldAct {
+        ask: u64,
+        act: String,
+        repo: String,
+        named: String,
+    },
     /// A browser for the chat (#2013): the first browser tool it called asked the person what
     /// its browser may reach. `open_web` is what an Allow let it reach (none for Keep off).
     Browser { open_web: Option<bool> },
@@ -122,6 +131,17 @@ impl About {
                     .map_or_else(|_| String::new(), crate::sandbox::localport::listen_said)
             ),
             Self::Vault { vault } => format!("using vault {}", code(vault)),
+            Self::LostHeldAct {
+                ask,
+                act,
+                repo,
+                named,
+            } => format!(
+                "your held {} of {} in {} (Ask {ask})",
+                crate::shown::one_line(act, MOST_NAMED),
+                code(named),
+                code(repo)
+            ),
             Self::BrowserSite { site } => {
                 format!("its browser going to and sending to {}", code(site))
             }
@@ -222,6 +242,9 @@ impl Scope {
 pub enum Answer {
     /// Allowed, for `scope`: the chat may retry.
     Allowed { scope: Scope },
+    /// **The ask was lost when purlis restarted** (#8265): it waited in the app's memory, nobody
+    /// answered it, and nothing was done. Asking again raises it again.
+    LostInRestart,
     /// Kept blocked, with the reason they gave, if any ([`reason`]): the chat may not retry.
     KeptBlocked { reason: Option<String> },
     /// The person finished in the browser they were asked to take over, and handed it back
@@ -293,6 +316,11 @@ impl Outcome {
     pub fn line(&self) -> String {
         let answered = match &self.answer {
             Answer::Allowed { scope } => format!("Allowed {} — retry.", scope.said()),
+            Answer::LostInRestart => "Lost when purlis restarted before anyone answered it, so \
+                                      nothing was done and nobody is asked now — make the same \
+                                      request again (for a push, push the branch again) and the \
+                                      person is asked again."
+                .to_owned(),
             Answer::KeptBlocked { reason: Some(why) } => format!(
                 "Kept blocked by the person — don't retry or work around it; their reason, quoted as data: {}",
                 quoted(why)

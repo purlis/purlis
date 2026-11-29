@@ -28,6 +28,8 @@
 //! the window does not have open is withdrawn, and the chat is told nobody was asked.
 //!
 //! **Tier** (ADR 0069): memory only; a relaunch holds none and the chat's next try asks again.
+//! Which asks wait, and for which chat, is also kept in the project's state folder
+//! (`crate::heldlost`, #8265), so a relaunch tells each chat its ask was lost.
 
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
@@ -43,6 +45,9 @@ use crate::planes::{Held, PlaneId, Planes};
 pub struct HeldActState {
     acts: Arc<HeldActs>,
     context: Mutex<Option<Arc<dyn HeldContext>>>,
+    sign_in: Mutex<Option<SignInCheck>>,
+    /// The project's record of the asks that wait, for a restart to tell their chats (#8265).
+    record: Mutex<Option<Arc<crate::heldlost::Record>>>,
 }
 
 impl std::fmt::Debug for HeldActState {
@@ -79,7 +84,27 @@ pub struct HeldActShown {
     pub body: Option<HeldBodyShown>,
     /// What a press names, so it performs only what was drawn.
     pub digest: String,
+    /// **A CI-file push that waits on the second sign-in** (#8265): the account whose sign-in
+    /// that allows CI files is not there now, and why, so the row offers Allow CI files. Read
+    /// afresh each time the asks are listed, and never part of `digest`: making the sign-in
+    /// changes nothing the press makes.
+    pub ci_sign_in: Option<HeldCiSignIn>,
 }
+
+/// **The second sign-in a held CI-file push waits on** (#8265).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct HeldCiSignIn {
+    pub account_id: String,
+    pub login: String,
+    pub host: String,
+    /// Why it cannot be had now: not made yet, or the keychain did not answer.
+    pub said: String,
+}
+
+/// What reads, for a held CI-file push of `repo`, the second sign-in it waits on: `None` where
+/// it is there (or the repo is not GitHub's).
+pub type SignInCheck =
+    Arc<dyn Fn(&purlis_core::mergehold::Repo) -> Option<HeldCiSignIn> + Send + Sync>;
 
 /// **What a press did.**
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
@@ -111,6 +136,7 @@ fn shown_of(ask: u64, session: u32, shown: &Shown, digest: String) -> Option<Hel
             text: body.text.clone(),
         }),
         digest,
+        ci_sign_in: None,
     })
 }
 
@@ -156,6 +182,68 @@ impl HeldActState {
         *self.context.lock().unwrap_or_else(PoisonError::into_inner) = Some(context);
     }
 
+    /// The project's record of the asks that wait (#8265): kept from now on as they change.
+    pub fn keep_record_in(&self, record: Arc<crate::heldlost::Record>) {
+        *self.record.lock().unwrap_or_else(PoisonError::into_inner) = Some(record);
+        self.keep_record();
+    }
+
+    /// **The asks the last run left waiting** (#8265), each with its chat's session number now
+    /// where that chat is open again: the record is emptied, and follows the asks from now on.
+    pub fn told_lost(
+        &self,
+        session_of: impl Fn(&str) -> Option<u32>,
+    ) -> Vec<(u32, crate::heldlost::Waiting)> {
+        let Some(record) = self
+            .record
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        else {
+            return Vec::new();
+        };
+        let lost = record.told(session_of);
+        self.keep_record();
+        lost
+    }
+
+    /// **The record made what waits now** (#8265): written only where it changed.
+    pub fn keep_record(&self) {
+        let Some(record) = self
+            .record
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        else {
+            return;
+        };
+        let now: Vec<_> = self
+            .acts
+            .every()
+            .iter()
+            .filter_map(|one| {
+                let (shown, _) = self.acts.shown(one.id)?;
+                let named = ["Branch", "Tag", "Source"]
+                    .iter()
+                    .find_map(|label| shown.rows.iter().find(|row| row.label == *label))
+                    .map_or_else(String::new, |row| row.value.clone());
+                Some((
+                    one.session,
+                    one.id,
+                    shown.kind.to_owned(),
+                    shown.repo.clone(),
+                    named,
+                ))
+            })
+            .collect();
+        record.keep(&now);
+    }
+
+    /// What reads the second sign-in a held CI-file push waits on (#8265), set with the context.
+    pub fn set_sign_in_check(&self, check: SignInCheck) {
+        *self.sign_in.lock().unwrap_or_else(PoisonError::into_inner) = Some(check);
+    }
+
     fn context(&self) -> Option<Arc<dyn HeldContext>> {
         self.context
             .lock()
@@ -172,6 +260,7 @@ impl HeldActState {
     /// Chat `session` has closed: none of its held acts waits.
     pub fn forget(&self, session: u32) {
         self.acts.forget(session);
+        self.keep_record();
     }
 
     /// Whether a held act of chat `session` waits: its pane draws none, Asks alone does.
@@ -197,14 +286,29 @@ impl HeldActState {
     /// [`Self::waiting`], each with when it was asked (seconds since 1970): what the asks
     /// registry lists.
     pub fn waiting_since(&self) -> Vec<(HeldActShown, u64)> {
+        self.keep_record();
         self.acts
             .every()
             .iter()
             .filter_map(|one| {
                 let (shown, digest) = self.acts.shown(one.id)?;
-                Some((shown_of(one.id, one.session, &shown, digest)?, one.since))
+                let mut drawn = shown_of(one.id, one.session, &shown, digest)?;
+                if let Act::CiPush { repo, .. } = &one.prepared.act {
+                    drawn.ci_sign_in = self.sign_in_of(repo);
+                }
+                Some((drawn, one.since))
             })
             .collect()
+    }
+
+    /// The second sign-in a held CI-file push of `repo` waits on, read now (#8265).
+    fn sign_in_of(&self, repo: &purlis_core::mergehold::Repo) -> Option<HeldCiSignIn> {
+        let check = self
+            .sign_in
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()?;
+        check(repo)
     }
 
     /// **The person's press** of ask `ask`, of the row whose digest is `digest`.
@@ -216,25 +320,32 @@ impl HeldActState {
             .every()
             .iter()
             .find(|one| one.id == id)
-            .map(|one| (one.session, one.prepared.act.repo().clone()))
+            .map(|one| {
+                (
+                    one.session,
+                    one.prepared.act.repo().clone(),
+                    matches!(one.prepared.act, Act::CiPush { .. }),
+                )
+            })
             .ok_or_else(|| NotDone::NotHeld.to_string())?;
         let context = self.context().ok_or_else(|| {
             "held acts are not turned on for this project, so nothing was done".to_owned()
         })?;
         let world = context.world(session.0, &session.1)?;
         let borrowed: World<'_> = world.as_world();
-        match self
-            .acts
-            .press(&borrowed, id, digest, nonce, by)
-            .map_err(|why| why.to_string())?
-        {
+        let pressed = self.acts.press(&borrowed, id, digest, nonce, by);
+        self.keep_record();
+        match pressed.map_err(|why| why.to_string())? {
             Pressed::AsksOnceMore { nonce, .. } => {
                 let (shown, digest) = self
                     .acts
                     .shown(id)
                     .ok_or_else(|| NotDone::NotHeld.to_string())?;
-                let shown = shown_of(id, session.0, &shown, digest)
+                let mut shown = shown_of(id, session.0, &shown, digest)
                     .ok_or_else(|| "the ask's number is out of range".to_owned())?;
+                if session.2 {
+                    shown.ci_sign_in = self.sign_in_of(&session.1);
+                }
                 Ok(HeldPress::AsksOnceMore { shown, nonce })
             }
             Pressed::Done(done) => Ok(HeldPress::Done {
@@ -246,9 +357,9 @@ impl HeldActState {
     /// **Don't**: the ask is put away and nothing is done. Whether it was waiting.
     pub fn dont(&self, ask: u32) -> Result<bool, String> {
         let by = the_window()?;
-        self.acts
-            .dont(u64::from(ask), by)
-            .map_err(|why| why.to_string())
+        let was = self.acts.dont(u64::from(ask), by);
+        self.keep_record();
+        was.map_err(|why| why.to_string())
     }
 }
 
@@ -262,7 +373,10 @@ impl AsksWindow for InTheWindow {
             .0
             .upgrade()
             .ok_or_else(|| "this project is not open in the window".to_owned())?;
-        shown_in(held.as_ref(), session)
+        shown_in(held.as_ref(), session)?;
+        // The ask waits from now: a restart before it is answered tells its chat (#8265).
+        held.held_acts().keep_record();
+        Ok(())
     }
 }
 

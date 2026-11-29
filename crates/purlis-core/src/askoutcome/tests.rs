@@ -8,6 +8,15 @@ use super::*;
 fn every_kind() -> Vec<(About, &'static str)> {
     vec![
         (
+            About::LostHeldAct {
+                ask: 5,
+                act: "CI-file push".to_owned(),
+                repo: "acme/app".to_owned(),
+                named: "ci-speed".to_owned(),
+            },
+            "your held CI-file push of `ci-speed` in `acme/app` (Ask 5)",
+        ),
+        (
             About::Host {
                 host: "api.example.com:443".to_owned(),
             },
@@ -88,6 +97,12 @@ fn every_kind() -> Vec<(About, &'static str)> {
 /// Every answer a person gives an Ask, with the words its line ends in.
 fn every_answer() -> Vec<(Answer, &'static str)> {
     vec![
+        (
+            Answer::LostInRestart,
+            "Lost when purlis restarted before anyone answered it, so nothing was done and nobody \
+             is asked now — make the same request again (for a push, push the branch again) and \
+             the person is asked again.",
+        ),
         (
             Answer::Allowed { scope: Scope::Once },
             "Allowed once, for this chat's next run — retry.",

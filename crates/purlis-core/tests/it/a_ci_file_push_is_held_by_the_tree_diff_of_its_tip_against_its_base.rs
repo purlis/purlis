@@ -348,14 +348,84 @@ fn a_diff_too_large_to_show_refuses_the_push() {
 }
 
 #[test]
-fn without_the_second_credential_the_act_is_not_offered_and_says_why() {
+fn without_the_second_sign_in_the_push_is_asked_and_its_press_pushes_nothing_until_it_is_made() {
     purlis_core::unsteered!();
     let clone = Clone::new();
     let tip = evil_workflow(&clone, "feature");
     let (forge, held) = (forge_at(&clone), HeldActs::default());
-    let (second, rec) = (Second::missing(), Rec::acme());
+    let (missing, rec) = (Second::missing(), Rec::acme());
     let trees = clone.trees();
-    let world = world(&forge, &trees, &second, &rec);
+    let world = world(&forge, &trees, &missing, &rec);
+    // Asked, not refused outright with nobody told (#8265): the window offers the second sign-in
+    // on the ask.
+    let Asked::Held { id, .. } = held.ask(&world, 1, true, &push("feature", &tip), 10) else {
+        panic!("the push is asked while the second sign-in is not made yet");
+    };
+    let (_, digest) = held.shown(id).unwrap();
+    assert!(matches!(
+        press(&held, &world, id, &digest),
+        Ok(Pressed::AsksOnceMore { .. })
+    ));
+    // The press reads the credential, and pushes nothing without it. The ask waits again.
+    let refused = press(&held, &world, id, &digest).unwrap_err();
+    let NotDone::WorkflowCredential(why) = &refused else {
+        panic!("{refused:?}")
+    };
+    assert!(why.contains("second sign-in"), "{why}");
+    assert!(forge.log().is_empty(), "nothing reached the forge");
+    assert_eq!(missing.reads(), 0);
+    assert_eq!(held.every().len(), 1, "the ask waits again");
+    // Once the person has made it, the same ask's two presses make the push with it.
+    let there = Second::there();
+    let world = crate::support::held_acts::world(&forge, &trees, &there, &rec);
+    assert!(matches!(
+        press(&held, &world, id, &digest),
+        Ok(Pressed::AsksOnceMore { .. })
+    ));
+    assert!(matches!(
+        press(&held, &world, id, &digest),
+        Ok(Pressed::Done(_))
+    ));
+    assert_eq!(there.reads(), 1);
+}
+
+/// A second sign-in no press can make: GitHub folded `workflow` into the everyday sign-in.
+struct NotOffered;
+
+impl purlis_core::heldact::WorkflowCredential for NotOffered {
+    fn available(&self, _: &str) -> Result<(), purlis_core::heldact::Unavailable> {
+        self.offered("")
+    }
+
+    fn offered(&self, _: &str) -> Result<(), purlis_core::heldact::Unavailable> {
+        Err(purlis_core::heldact::Unavailable(
+            "push this one from your own terminal".to_owned(),
+        ))
+    }
+
+    fn secret(
+        &self,
+        host: &str,
+    ) -> Result<purlis_core::secrets::keyring::Secret, purlis_core::heldact::Unavailable> {
+        self.offered(host)
+            .map(|()| purlis_core::secrets::keyring::Secret::new(String::new()))
+    }
+}
+
+#[test]
+fn a_push_no_second_sign_in_could_make_is_not_offered_and_says_why() {
+    purlis_core::unsteered!();
+    let clone = Clone::new();
+    let tip = evil_workflow(&clone, "feature");
+    let (forge, held) = (forge_at(&clone), HeldActs::default());
+    let rec = Rec::acme();
+    let trees = clone.trees();
+    let world = purlis_core::heldact::World {
+        forge: &forge,
+        trees: &trees,
+        workflow: &NotOffered,
+        recorded: &rec,
+    };
     let asked = held.ask(&world, 1, true, &push("feature", &tip), 10);
     let Asked::Refused(why) = asked else {
         panic!("not offered")
@@ -363,15 +433,14 @@ fn without_the_second_credential_the_act_is_not_offered_and_says_why() {
     let Refused::NoWorkflowCredential(reason) = &why else {
         panic!("{why:?}")
     };
-    assert!(reason.contains("second sign-in"));
+    assert!(reason.contains("own terminal"));
     // The chat is told, in words, and the window has the same sentence.
     let said = said::not_asked(&push("feature", &tip), &why);
     assert!(
-        said.contains("Nobody was asked") && said.contains("second sign-in"),
+        said.contains("Nobody was asked") && said.contains("own terminal"),
         "{said}"
     );
     assert!(held.every().is_empty());
-    assert_eq!(second.reads(), 0);
 }
 
 #[test]

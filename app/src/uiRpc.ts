@@ -8329,12 +8329,28 @@ export type HeldActShown = {
 	body: HeldBodyShown | null,
 	/**  What a press names, so it performs only what was drawn. */
 	digest: string,
+	/**
+	 *  **A CI-file push that waits on the second sign-in** (#8265): the account whose sign-in
+	 *  that allows CI files is not there now, and why, so the row offers Allow CI files. Read
+	 *  afresh each time the asks are listed, and never part of `digest`: making the sign-in
+	 *  changes nothing the press makes.
+	 */
+	ci_sign_in: HeldCiSignIn | null,
 };
 
 /**  **A long text an ask shows whole**: a release's notes, a CI file's diff. */
 export type HeldBodyShown = {
 	label: string,
 	text: string,
+};
+
+/**  **The second sign-in a held CI-file push waits on** (#8265). */
+export type HeldCiSignIn = {
+	account_id: string,
+	login: string,
+	host: string,
+	/**  Why it cannot be had now: not made yet, or the keychain did not answer. */
+	said: string,
 };
 
 /**  **What a press did.** */

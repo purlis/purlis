@@ -776,3 +776,34 @@ fn a_refused_second_sign_in_is_deleted_from_the_keychain_so_no_ask_offers_it_aga
             .is_some()
     );
 }
+
+#[test]
+fn a_ci_file_push_is_offered_without_the_second_sign_in_and_waits_on_it_by_name() {
+    use purlis_core::forge::accounts::{Method, State};
+    let home = tempfile::tempdir().unwrap();
+    let account = ForgeAccount {
+        id: "01J9WORKFLOWNONE".into(),
+        kind: Kind::GitHub,
+        host: "github.com".into(),
+        login: "octocat".into(),
+        method: Method::Device,
+        state: State::SignedIn,
+        scopes: Some(vec!["repo".into(), "read:org".into()]),
+        client_id: None,
+    };
+    let over = WorkflowOver {
+        config_root: home.path().to_path_buf(),
+        account,
+    };
+    // Asked (#8265): the second sign-in not made yet is no reason to ask nobody.
+    assert_eq!(over.offered("github.com"), Ok(()));
+    let Err(Unavailable(why)) = over.available("github.com") else {
+        panic!("no second sign-in is there");
+    };
+    assert!(why.contains("Allow CI files"), "the way to make it: {why}");
+    // And the press is handed nothing to push with.
+    assert!(
+        over.secret("github.com").is_err(),
+        "no credential without the second sign-in"
+    );
+}

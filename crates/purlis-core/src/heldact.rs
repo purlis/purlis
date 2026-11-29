@@ -47,8 +47,11 @@
 //!
 //! On GitHub a push that changes a workflow needs the `workflow` scope, which lives on **a second
 //! credential, made by its own sign-in, used only for a held push and for no route of a chat**.
-//! Slice C makes it; [`WorkflowCredential`] is the seam, and until it lands [`NoWorkflowCredential`]
-//! says it is not there. Where it is not, the CI-file act is not offered and the chat and the
+//! Slice C makes it; [`WorkflowCredential`] is the seam, and [`NoWorkflowCredential`] says it is
+//! not there. **Where it is not made yet, the push is still asked** (#8265): the ask waits in Asks,
+//! the window offers the second sign-in on it, and the press pushes nothing until it is made
+//! ([`NotDone::WorkflowCredential`], the ask waiting again). Only a push no sign-in could make
+//! (GitHub folded `workflow` into the everyday sign-in) is not offered, and the chat and the
 //! window are told why ([`Refused::NoWorkflowCredential`]).
 //!
 //! # How the proxy hands a request over
@@ -354,9 +357,17 @@ pub struct Unavailable(pub String);
 /// used only for a held CI-file push. Slice C provides it, in the keyring; **it is never injected
 /// on a chat's route**. Reading it hands back a [`Secret`], whose `Debug` never prints it.
 pub trait WorkflowCredential: Send + Sync {
-    /// Whether the credential for `host` can be had, without reading it: what decides whether the
-    /// act is offered.
+    /// Whether the credential for `host` can be had now, without reading it. **It does not decide
+    /// whether the act is asked** (#8265): a push asked while the person has not made the second
+    /// sign-in yet waits in Asks, which offers it, and its press pushes nothing until it is made
+    /// ([`Self::secret`]). The window reads this to say so.
     fn available(&self, host: &str) -> Result<(), Unavailable>;
+    /// Whether a CI-file push is offered for `host` at all: `Err` where no sign-in the person can
+    /// make would let purlis push it (GitHub folded the permission into the everyday sign-in),
+    /// and the push is refused with this reason, nobody asked. Offered by default.
+    fn offered(&self, _host: &str) -> Result<(), Unavailable> {
+        Ok(())
+    }
     /// The credential, for one push.
     fn secret(&self, host: &str) -> Result<Secret, Unavailable>;
     /// The forge refused the credential `secret` handed out (401): it is dead. Mark it no longer

@@ -8,7 +8,14 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { HeldActAsks, HeldActRow, onceMoreSaid } from "./HeldActAsks";
 import { asksMoved } from "./asks";
 import type { HeldActShown } from "./bindings";
-import { CI_PUSH, EVERY_KIND, FORK, RELEASE, TAG } from "./HeldActAsks.fixtures";
+import {
+  CI_PUSH,
+  CI_PUSH_NEEDS_SIGN_IN,
+  EVERY_KIND,
+  FORK,
+  RELEASE,
+  TAG,
+} from "./HeldActAsks.fixtures";
 
 /**
  * **Held forge acts in Asks** (one login F2; ADR 0128 D8): each ask shows every field the digest
@@ -23,6 +30,46 @@ afterEach(() => {
 
 const PLANE = "/home/dev/plane";
 const noop = () => undefined;
+
+describe("a CI-file push that waits on the second sign-in (#8265)", () => {
+  it("says why, holds the push, and its Allow CI files starts that account's second sign-in", async () => {
+    const sent: { cmd: string; args: Record<string, unknown> }[] = [];
+    mockIPC((cmd, args) => {
+      sent.push({ cmd, args: (args ?? {}) as Record<string, unknown> });
+      if (cmd === "forge_ci_permission_start") return new Promise(() => undefined);
+      return null;
+    });
+    const onPress = vi.fn();
+    render(
+      <ul>
+        <HeldActRow act={CI_PUSH_NEEDS_SIGN_IN} onPress={onPress} onCancel={noop} onDont={noop} />
+      </ul>,
+    );
+    expect(
+      screen.getByText(/waits on the sign-in that allows CI files for octocat on github\.com/),
+    ).toBeTruthy();
+    const push = screen.getByRole("button", { name: "Push the branch" });
+    expect(push).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Allow CI files" }));
+    expect(await screen.findByRole("dialog", { name: /Allow CI files/ })).toBeTruthy();
+    await waitFor(() =>
+      expect(sent.find((one) => one.cmd === "forge_ci_permission_start")?.args).toMatchObject({
+        accountId: "01ACCOUNT",
+      }),
+    );
+    expect(onPress).not.toHaveBeenCalled();
+  });
+
+  it("offers no second sign-in on a push whose sign-in is there", () => {
+    render(
+      <ul>
+        <HeldActRow act={CI_PUSH} onPress={noop} onCancel={noop} onDont={noop} />
+      </ul>,
+    );
+    expect(screen.queryByRole("button", { name: "Allow CI files" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Push the branch" })).toBeEnabled();
+  });
+});
 
 describe("what an ask shows", () => {
   it.each(EVERY_KIND.map((act) => [act.kind, act] as const))(
