@@ -3530,6 +3530,9 @@ pub struct Planes {
     /// make one project's opening slow.
     #[cfg(test)]
     building: Sweep,
+    /// Warms the pools a plane's workspaces run on as it opens, with the config root its pools
+    /// are kept in (#7866): [`crate::poolwarm::warm_on_open`], or a test's stand-in.
+    warm: Warm,
     /// The projects an open is between its sweep and holding them (#1027), or a close between
     /// taking them out and having let go of them (#1949), so an open of one waits for it: see
     /// [`Planes::opening`].
@@ -3665,6 +3668,9 @@ const QUIT_WAITS_FOR_TURNS: std::time::Duration = std::time::Duration::from_secs
 
 /// What collects a plane's month-old per-session files as [`Planes::open`] opens it.
 type Sweep = Arc<dyn Fn(&Path) + Send + Sync>;
+
+/// What warms a plane's pools as it opens: the config root they are kept in, and the plane.
+type Warm = Arc<dyn Fn(&Path, &Path) + Send + Sync>;
 
 /// Told the root of a plane the app let go of.
 pub type Released = Arc<dyn Fn(&Path) + Send + Sync>;
@@ -3814,6 +3820,7 @@ impl Planes {
             }),
             #[cfg(test)]
             building: Arc::new(|_| {}),
+            warm: Arc::new(crate::poolwarm::warm_on_open),
             turns: Arc::default(),
             letting_go: Arc::default(),
             quit_waits: QUIT_WAITS_FOR_TURNS,
@@ -3868,6 +3875,14 @@ impl Planes {
     #[cfg(test)]
     pub(crate) fn sweeping_with(mut self, sweep: Sweep) -> Self {
         self.sweep = sweep;
+        self
+    }
+
+    /// Warms the pools of each plane it opens with `warm` in place of reaching their machines: for
+    /// a test of what an open warms (#7866).
+    #[cfg(test)]
+    pub(crate) fn warming_pools_with(mut self, warm: Warm) -> Self {
+        self.warm = warm;
         self
     }
 
@@ -4327,6 +4342,15 @@ impl Planes {
                         held.read_start_first_ahead();
                     }
                 });
+        }
+        // **Its pools warm as it opens** (#7866, #7186 Q5): each pool over SSH a workspace of it
+        // runs on, unless the person turned that pool's warming off, on a thread of its own so
+        // the open waits for no machine. Only where this registry keeps pools.
+        if let Some(config) = self.pools_in.clone() {
+            let (warm, root) = (Arc::clone(&self.warm), held.root.clone());
+            let _ = std::thread::Builder::new()
+                .name("purlis-pool-warm".into())
+                .spawn(move || warm(&config, &root));
         }
         // Stuck? and work left behind (#6014): told to the window with the chats' other news.
         held.noticed

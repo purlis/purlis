@@ -11609,6 +11609,60 @@ fn a_runner_s_and_a_pool_s_chat_are_open_and_not_hot() {
     assert_eq!(crate::diagnostics::hot_in(&held), 1);
 }
 
+/// **A project warms its pools as it opens** (#7866, #7186 Q5): the warm is asked once, with the
+/// config root its pools are kept in, and an open of a project already open asks nothing again.
+#[test]
+fn a_project_warms_its_pools_once_as_it_opens() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let root = a_plane(&dir.path().join("plane"))
+        .canonicalize()
+        .expect("resolved");
+    let config = dir.path().join("config");
+    let (warmed, warms) = std::sync::mpsc::channel::<(PathBuf, PathBuf)>();
+    let warmed = Mutex::new(warmed);
+    let planes = planes()
+        .keeping_pools_in(Some(config.clone()))
+        .warming_pools_with(Arc::new(move |config, plane| {
+            let _ = warmed
+                .lock()
+                .expect("the channel")
+                .send((config.to_path_buf(), plane.to_path_buf()));
+        }));
+
+    planes.open(&root);
+    planes.open(&root);
+
+    assert_eq!(
+        warms.recv_timeout(std::time::Duration::from_secs(30)),
+        Ok((config, root))
+    );
+    assert!(
+        warms
+            .recv_timeout(std::time::Duration::from_millis(300))
+            .is_err(),
+        "a project already open is not warmed again"
+    );
+}
+
+/// **A registry that keeps no pools warms none** (#7866): nothing reaches any machine.
+#[test]
+fn a_project_opened_where_no_pools_are_kept_warms_nothing() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let root = a_plane(&dir.path().join("plane"));
+    let warms = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let planes = planes().warming_pools_with(Arc::new({
+        let warms = Arc::clone(&warms);
+        move |_, _| {
+            warms.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }));
+
+    planes.open(&root);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+
+    assert_eq!(warms.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
 // ---- SC-4j (#7639): typing, or a parent's tell, wakes a hibernated chat ----------------------
 
 /// What the window was told of a chat's hibernation: the chat, whether it is hibernated, and the

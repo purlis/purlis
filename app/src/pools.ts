@@ -424,6 +424,15 @@ export async function markRemotePoolOwned(
   return said.status === "error" ? said.error : undefined;
 }
 
+/** Has pool `name` warm when a project that uses it opens, or not (#7866): its forward opened
+ *  and its engine checked ahead of the first chat. `undefined` once it is kept, else why not. The
+ *  window's alone. */
+export async function setPoolWarmsOnOpen(name: string, on: boolean): Promise<string | undefined> {
+  const said = await caught(commands.setPoolWarmsOnOpen(name, on));
+  await rereadPools();
+  return said.status === "error" ? said.error : undefined;
+}
+
 /** What a pool's runner keeps of this machine's profiles, as last asked: the ones chosen for
  *  it and the others Add a profile… offers (#4047), that they are being asked, or why not. */
 export type PoolProfiles = PoolProfilesAnswered | "asking" | { trouble: string };

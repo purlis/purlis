@@ -15,6 +15,7 @@ import {
   makeRunnerAgain,
   removedSaid,
   removePool,
+  setPoolWarmsOnOpen,
   forgetPool,
   dismissUnreachable,
   openSetupOf,
@@ -459,6 +460,46 @@ function NamedByLine({ named }: { named: NamedBy }) {
   );
 }
 
+/** What a pool's warming says, for its machine `host`, on or off (#7866). */
+export function warmsSaid(host: string, on: boolean): string {
+  return on
+    ? `When a project that runs chats here opens, purlis connects to ${host} and checks its engine, so the first chat starts sooner.`
+    : `purlis connects to ${host} only when a chat needs it, so the first chat after a project opens waits for the connection.`;
+}
+
+/**
+ * **Whether a pool over SSH warms as a project that uses it opens** (#7866, #7186 Q5): on by
+ * default, its connection opened and its engine checked ahead of the first chat; off, nothing
+ * reaches its machine until a chat needs it.
+ */
+export function WarmsOnOpen({
+  host,
+  on,
+  onSet,
+}: {
+  host: string;
+  on: boolean;
+  onSet: (on: boolean) => Promise<void>;
+}) {
+  const said = useId();
+  return (
+    <>
+      <Switch
+        isSelected={on}
+        aria-describedby={said}
+        onChange={(now) => {
+          void onSet(now);
+        }}
+      >
+        {`Connect to ${host} when a project opens`}
+      </Switch>
+      <p className="ui-setting-help ui-text-secondary" id={said}>
+        {warmsSaid(host, on)}
+      </p>
+    </>
+  );
+}
+
 /**
  * **Discard runner {name}'s conversations?**, asked twice before a held runner goes with what its
  * chats left (#4633, ruled 2026-11-02): `first`, then `again`, each with Cancel as the way back.
@@ -601,6 +642,14 @@ function PoolEntry({
                 onSave={answer}
                 forgetsLoginsOf={pool.name}
                 onARow
+              />
+            )}
+            {/* A pool over SSH opens its connection as a project that uses it opens (#7866). */}
+            {typeof pool.warms_on_open === "boolean" && typeof pool.machine === "string" && (
+              <WarmsOnOpen
+                host={pool.machine}
+                on={pool.warms_on_open}
+                onSet={(on) => setPoolWarmsOnOpen(pool.name, on).then(setRefused)}
               />
             )}
             {refused !== undefined && (

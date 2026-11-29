@@ -213,6 +213,7 @@ mod poolsetuptab;
 mod poolsignin_confirm;
 mod poolstatus;
 mod pooltools;
+mod poolwarm;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod portal;
 mod prerequisites;

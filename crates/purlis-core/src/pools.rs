@@ -851,6 +851,22 @@ pub fn workspaces_to_fetch(
     on_pools(config_root, plane, true)
 }
 
+/// **The pools to warm as the project at `plane` opens** (#7866, #7186 Q5): each pool a workspace
+/// of it runs its chats on ([`workspaces_on_pools`]) that this machine keeps and that warms on
+/// open ([`runners::Pool::warms_on_open`]): reached over SSH, with warming left on. A pool turned
+/// off is reached first by a chat that needs it, and nothing reaches its machine before.
+pub fn to_warm_on_open(config_root: &Path, plane: &Path) -> Vec<runners::Pool> {
+    let named = workspaces_on_pools(config_root, plane);
+    if named.is_empty() {
+        return Vec::new();
+    }
+    runners::pools(config_root)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|pool| named.contains_key(pool.name()) && pool.warms_on_open())
+        .collect()
+}
+
 fn on_pools(
     config_root: &Path,
     plane: &Path,

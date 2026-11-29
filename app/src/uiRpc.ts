@@ -2172,6 +2172,7 @@ export const commands = {
 	addClusterPool: __WINDOW_ONLY_LIMIT_REFUSED,
 	setClusterPoolOwned: __WINDOW_ONLY_RESULT,
 	setRemotePoolOwned: __WINDOW_ONLY_RESULT,
+	setPoolWarmsOnOpen: __WINDOW_ONLY_RESULT,
 	poolsMintingWithoutAsking: __WINDOW_ONLY_RESULT,
 	putAwayPoolMintingNotice: __WINDOW_ONLY_RESULT,
 	poolProfiles: __WINDOW_ONLY_RESULT,
@@ -12038,6 +12039,12 @@ export type PoolRow = {
 	 *  which is refused where the machine was trusted again since.
 	 */
 	pin?: string | null,
+	/**
+	 *  **Whether it warms as a project that uses it opens** (#7866, #7186 Q5): its forward opened
+	 *  and its engine's pin checked, so the first start skips both. Only a pool reached over SSH
+	 *  has it; left out for the rest, which have no forward to open.
+	 */
+	warms_on_open?: boolean | null,
 };
 
 /**  One step's next action. */
