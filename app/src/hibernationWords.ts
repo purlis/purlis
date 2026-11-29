@@ -21,7 +21,7 @@ export const NOT_HIBERNATED: Record<Why, string> = {
     "Not hibernated: purlis cannot see the background work this chat's harness leaves running.",
   own_work: "Not hibernated: this chat has background work running. Wait for it to finish.",
   line_coming:
-    "Not hibernated: purlis is about to type a line into this chat, such as a task's report. Hibernate it once that turn ends.",
+    "Not hibernated: purlis's line for this chat, such as a task's report, has not begun its turn. Hibernate it once that turn ends.",
   task_open:
     "Not hibernated: a task this chat dispatched is still running or has not reported. Wait for its report.",
   finished_task_open:

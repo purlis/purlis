@@ -1201,6 +1201,8 @@ pub(crate) mod pretend {
         refusing: Mutex<Option<String>>,
         /// The numbers it starts nothing under, and why ([`Pretend::refuses_number`]).
         refusing_numbers: Mutex<Vec<(u32, String)>>,
+        /// Why it sends nothing typed, while a test has it refuse ([`Pretend::refuses_input`]).
+        refusing_input: Mutex<Option<String>>,
         /// How long each start takes ([`Pretend::takes`]).
         taking: Mutex<Duration>,
         /// The numbers whose start does not return until let go ([`Pretend::hangs_number`]).
@@ -1600,6 +1602,12 @@ pub(crate) mod pretend {
             *lock(&self.seen.refusing) = why.map(str::to_owned);
         }
 
+        /// Refuses every send of what is typed from now with `why`, as a host whose link broke
+        /// mid-write does; `None` sends them again.
+        pub fn refuses_input(&self, why: Option<&str>) {
+            *lock(&self.seen.refusing_input) = why.map(str::to_owned);
+        }
+
         /// Refuses a start asked for under `number` with `why`, and starts every other: what
         /// a launch meets when one chat's program will not start and the rest do.
         pub fn refuses_number(&self, number: u32, why: &str) {
@@ -1669,6 +1677,12 @@ pub(crate) mod pretend {
         pub fn program_exits(&self, id: u32, exit: Exit) {
             lock(&self.seen.running).retain(|running| *running != id);
             self.program_ends(id, exit);
+        }
+
+        /// Session `id`'s program is gone from the host, and nobody has been told: an end still
+        /// on its way.
+        pub fn program_gone_untold(&self, id: u32) {
+            lock(&self.seen.running).retain(|running| *running != id);
         }
 
         /// Session `id`'s program ends with `exit`, and whoever asked is told.
@@ -1933,6 +1947,9 @@ pub(crate) mod pretend {
         }
         fn input(&self, id: u32, bytes: &[u8]) -> Result<(), String> {
             self.here(id)?;
+            if let Some(why) = lock(&self.seen.refusing_input).clone() {
+                return Err(why);
+            }
             self.reached(format!("typed {id} {}", String::from_utf8_lossy(bytes)));
             lock(&self.seen.typed).push((id, bytes.to_vec()));
             Ok(())

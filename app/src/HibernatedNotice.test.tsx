@@ -12,6 +12,7 @@ import {
   HibernatedNotice,
   UnsentNotice,
   hibernateRefused,
+  hibernateRefusedFor,
   unsentHandedBack,
 } from "./HibernatedNotice";
 import type { ChatHibernation } from "./bindings";
@@ -140,6 +141,30 @@ describe("why a chat was not hibernated (#7677)", () => {
     });
     expect(await screen.findByRole("status", { name: "Hibernated" })).toBeVisible();
     expect(screen.queryByRole("status", { name: "Not hibernated" })).toBeNull();
+  });
+
+  it("is never said for a chat already hibernated: its pane reads it again and shows the band", async () => {
+    // #8235: no hibernation moved, so the core tells the window nothing to read again by.
+    const held = core(null);
+    render(
+      <>
+        <HibernatedNotice plane={PLANE} session={7} onResume={() => {}} />
+        <HibernateRefusedNotice plane={PLANE} session={7} />
+      </>,
+    );
+    held.hibernate(BY_YOU);
+    act(() => hibernateRefusedFor(PLANE, 7, "hibernated"));
+    expect(await screen.findByRole("status", { name: "Hibernated" })).toBeVisible();
+    expect(screen.queryByRole("status", { name: "Not hibernated" })).toBeNull();
+  });
+
+  it("says any other reason in its words", async () => {
+    core(null);
+    render(<HibernateRefusedNotice plane={PLANE} session={9} />);
+    act(() => hibernateRefusedFor(PLANE, 9, "paused"));
+    expect(await screen.findByRole("status", { name: "Not hibernated" })).toHaveTextContent(
+      "this chat is paused",
+    );
   });
 
   it("stays on the pane of a chat that is still not hibernated, until it is put away", async () => {

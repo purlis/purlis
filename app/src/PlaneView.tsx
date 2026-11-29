@@ -233,7 +233,7 @@ import { usePlaneUpdated } from "./PlaneUpdated";
 import { useHarnessCards } from "./harnessCards";
 import { useEditorTabs, type EditorTabOpened } from "./editorTab";
 import type { NoticesDot } from "./Notice";
-import { hibernateRefused, unsentHandedBack } from "./HibernatedNotice";
+import { hibernateRefused, hibernateRefusedFor, unsentHandedBack } from "./HibernatedNotice";
 import { NOT_HIBERNATED } from "./hibernationWords";
 import { useAskedControl } from "./windowControls";
 import { ReadOnlyLine, ReadOnlyMendable, ReadOnlySaid, useReadOnly } from "./ReadOnlyLine";
@@ -8231,7 +8231,7 @@ export const PlaneView = memo(function PlaneView({
         .then((done) => {
           if (done.status === "error") hibernateRefused(plane, session, done.error);
           else if (done.data.outcome === "refused")
-            hibernateRefused(plane, session, NOT_HIBERNATED[done.data.why]);
+            hibernateRefusedFor(plane, session, done.data.why);
         })
         .catch((err: unknown) =>
           hibernateRefused(plane, session, `purlis could not hibernate the chat: ${String(err)}`),
