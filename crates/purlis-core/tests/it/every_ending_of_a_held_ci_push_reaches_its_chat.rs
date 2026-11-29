@@ -295,7 +295,7 @@ fn an_approved_push_the_forge_could_not_take_this_time_waits_again_and_ends_noth
         assert!(matches!(refused, NotDone::Forge(_)), "{why}: {refused:?}");
         assert!(refused.to_string().contains(why), "{refused}");
         assert!(
-            refused.to_string().contains("the ask waits"),
+            refused.to_string().contains("The ask waits"),
             "the person is told they can press again: {refused}"
         );
         assert!(s.held.shown(id).is_some(), "{why}: the ask waits again");

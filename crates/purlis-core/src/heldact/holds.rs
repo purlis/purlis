@@ -139,8 +139,13 @@ pub enum NotDone {
     /// The second sign-in is not there.
     #[error("{0}")]
     WorkflowCredential(String),
-    /// The forge refused it, in its words. The ask waits.
-    #[error("the forge did not do it: {0}. Nothing was done, and the ask waits: press it again")]
+    /// The forge did not say it was done, in its words, and the ask waits. A tag, release or
+    /// fork call that got no answer may have been done after all (#8254), so this never claims
+    /// it was not.
+    #[error(
+        "the forge did not confirm it: {0}. The ask waits: check the forge, and if it was not \
+         done, press it again"
+    )]
     Forge(String),
     /// The forge answered 401 to the second sign-in: it is dead and sending the push again can
     /// never work, so the ask ends. Carries the host and the forge's words.

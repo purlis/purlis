@@ -573,7 +573,7 @@ struct Watching {
 const ANSWERED: u8 = 0;
 /// The forge did not take the call (a rate limit, a request held back): nothing it did changed.
 const NOT_TAKEN: u8 = 1;
-/// The forge may or may not have done it: no answer in time, or a server error.
+/// The forge may or may not have done it: no HTTP answer at all, or a server error.
 const LOST: u8 = 2;
 
 impl Watching {
@@ -615,10 +615,14 @@ impl Transport for Watching {
         let reply = match self.inner.send(forge, call) {
             Ok(reply) => reply,
             Err(why) => {
+                // `Http` says every timeout, reset, DNS or TLS error as `Missing` (#8254): no
+                // HTTP answer came, so the forge may have done it. A call never sent is lost too,
+                // which is no worse: before the branch moves it waits, and on the move it is
+                // checked. Only a call purlis itself refused is a definite no.
                 let last = match &why {
-                    NoAnswer::Timeout(_) => LOST,
+                    NoAnswer::Timeout(_) | NoAnswer::Missing(_) => LOST,
                     NoAnswer::HeldBack { .. } => NOT_TAKEN,
-                    NoAnswer::Missing(_) | NoAnswer::Refused(_) => ANSWERED,
+                    NoAnswer::Refused(_) => ANSWERED,
                 };
                 self.last.store(last, Ordering::Relaxed);
                 return Err(why);

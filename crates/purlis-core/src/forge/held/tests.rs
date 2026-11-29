@@ -43,6 +43,14 @@ impl Transport for Fake {
                 "the forge did not answer in time".to_owned(),
             ));
         }
+        // Status 1 stands for a call that got no HTTP answer at all, failing the way the
+        // production transport fails (`Http::send`): a timeout, a reset, a DNS or TLS error,
+        // all as `NoAnswer::Missing` with the transport's words.
+        if status == 1 {
+            return Err(NoAnswer::Missing(format!(
+                "{method} https://api.github.com failed: io: Connection reset by peer (os error 54)"
+            )));
+        }
         let ok = status < 400;
         Ok(Reply {
             code: i32::from(!ok),
@@ -1103,7 +1111,7 @@ fn both_adapters_send_only_the_branchs_own_files_once_it_contains_the_base() {
 // A push that fails says whether pressing again may work (#7691) --------------------------
 
 /// GitHub's push forge, with the call of `method` to `path` answered `status` instead: `0` for
-/// one never answered in time.
+/// one never answered in time, `1` for one that got no HTTP answer at all, as `Http` fails.
 fn github_push_failing_at(
     method: &'static str,
     path: &'static str,
@@ -1195,6 +1203,27 @@ fn a_github_push_that_times_out_moving_the_branch_cannot_say_whether_it_was_push
 }
 
 #[test]
+fn a_github_push_whose_connection_fails_before_the_branch_moves_may_be_pressed_again() {
+    // The production transport says a timeout or a reset as `Missing`, not `Timeout` (#8254).
+    let said = push_to_ci(&*github_push_failing_at(
+        "POST",
+        "repos/acme/app/git/commits",
+        1,
+    ));
+    assert!(matches!(said, PushError::Again(_)), "{said:?}");
+}
+
+#[test]
+fn a_github_push_whose_connection_fails_moving_the_branch_cannot_say_whether_it_was_pushed() {
+    let said = push_to_ci(&*github_push_failing_at(
+        "PATCH",
+        "repos/acme/app/git/refs/heads/ci",
+        1,
+    ));
+    assert!(matches!(said, PushError::Unknown(_)), "{said:?}");
+}
+
+#[test]
 fn a_github_push_whose_branch_update_the_forge_refuses_has_failed() {
     // A push rule or a protected branch: a definite answer, which pressing again cannot change.
     let said = push_to_ci(&*github_push_failing_at(
@@ -1229,6 +1258,52 @@ fn a_gitlab_push_whose_commit_times_out_cannot_say_whether_it_was_pushed() {
         )
         .unwrap_err();
     assert!(matches!(said, PushError::Unknown(_)), "{said:?}");
+}
+
+#[test]
+fn a_gitlab_push_whose_commit_connection_fails_cannot_say_whether_it_was_pushed() {
+    let (forge, _, _) = build(
+        Kind::GitLab,
+        |method, path, _| match (method, path) {
+            ("GET", "projects/acme%2Fapp/repository/branches/ci") => {
+                Some((200, json!({"commit": {"id": sha('1').as_str()}})))
+            }
+            ("POST", "projects/acme%2Fapp/repository/commits") => Some((1, json!({}))),
+            _ => None,
+        },
+        workflow_file(),
+    );
+    let said = forge
+        .push_tip(
+            &repo("acme/app"),
+            &Base::try_from("ci").unwrap(),
+            &sha('9'),
+            &sha('1'),
+            false,
+            None,
+        )
+        .unwrap_err();
+    assert!(matches!(said, PushError::Unknown(_)), "{said:?}");
+}
+
+#[test]
+fn a_gitlab_push_whose_branch_read_connection_fails_may_be_pressed_again() {
+    let (forge, _, _) = build(
+        Kind::GitLab,
+        |_, _, _| Some((1, json!({}))),
+        workflow_file(),
+    );
+    let said = forge
+        .push_tip(
+            &repo("acme/app"),
+            &Base::try_from("ci").unwrap(),
+            &sha('9'),
+            &sha('1'),
+            false,
+            None,
+        )
+        .unwrap_err();
+    assert!(matches!(said, PushError::Again(_)), "{said:?}");
 }
 
 #[test]
