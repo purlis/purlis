@@ -292,6 +292,136 @@ impl Drop for NotItsWords {
     }
 }
 
+std::thread_local! {
+    /// Whether a line the floor is reading, at this level or one around it, may change what a
+    /// program's name runs ([`MayPlant`], #7982).
+    static MAY_PLANT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the line being read may change what a name runs, so no name is trusted never to run
+/// its words ([`exact`]'s `never_executes`): a `PATH` it changes, or a program it plants.
+fn the_line_may_plant_a_program() -> bool {
+    MAY_PLANT.get()
+}
+
+/// **The line being read, or one around it, may change what a name runs**, while this lives:
+/// what an outer line plants reaches the lines it runs (`export PATH=x; sh -c 'cat …'`), so a
+/// level only adds to the flag, and puts it back as it was once dropped.
+struct MayPlant {
+    outer: bool,
+}
+
+impl MayPlant {
+    fn on(plants: bool) -> Self {
+        let outer = MAY_PLANT.get();
+        MAY_PLANT.set(outer || plants);
+        Self { outer }
+    }
+}
+
+impl Drop for MayPlant {
+    fn drop(&mut self) {
+        MAY_PLANT.set(self.outer);
+    }
+}
+
+/// Names whose value says where a program is found or what a name runs: the search path (zsh's
+/// `path` array is tied to it), and the shells' tables of commands, functions and aliases.
+const WHAT_A_NAME_RUNS: [&str; 10] = [
+    "PATH",
+    "path",
+    "commands",
+    "functions",
+    "aliases",
+    "galiases",
+    "BASH_CMDS",
+    "BASH_ALIASES",
+    "fpath",
+    "FPATH",
+];
+
+/// Programs that change what a name runs, in the shell that runs them: a hashed path, a builtin
+/// loaded from a file, a file or a string of definitions read in.
+const PLANTERS: [&str; 7] = [
+    "hash", "enable", "source", ".", "eval", "autoload", "zmodload",
+];
+
+/// Whether a segment may change what a later name runs (#7982): a word that assigns or names one
+/// of [`WHAT_A_NAME_RUNS`] (`PATH=x`, `export PATH`, `path+=(x)`, `read -r PATH`), or a program
+/// of [`PLANTERS`]. Read as words, wherever they stand, so it errs toward trusting nothing.
+fn plants_a_program(toks: &[String]) -> bool {
+    let names = toks.iter().any(|w| {
+        let name = w.split(['=', '+', '[']).next().unwrap_or(w);
+        WHAT_A_NAME_RUNS.contains(&name)
+    });
+    // The program is placed only where a word could be one: placing it costs a pass over the
+    // segment, and the floor reads every segment at every level.
+    names
+        || (toks.iter().any(|w| {
+            let base = shellwrap::basename(w);
+            PLANTERS.iter().any(|p| base.eq_ignore_ascii_case(p))
+        }) && PLANTERS.contains(&base_lower(&shellwrap::split_env(toks).0).as_str()))
+}
+
+/// The names a segment defines as a function or an alias that the floor trusts never to run
+/// their words, or steps over on the way to one ([`exact::is_a_trusted_name`]), each a stand-in
+/// that may run them (#7982): `cat() { eval "$*"; }`, `function git { … }`, zsh's `function cat
+/// grep { … }` and `cat grep () { … }`, `alias purlis='sh -c'`.
+fn trusted_names_it_defines(toks: &[String]) -> Vec<String> {
+    let word = |k: usize| toks.get(k).map(String::as_str);
+    let keyword = |k: usize| {
+        word(k).is_some_and(|w| w != "function" && shellwrap::SHELL_KEYWORDS.contains(&w))
+    };
+    let mut names: Vec<&str> = Vec::new();
+    let mut at = 0;
+    loop {
+        while keyword(at) {
+            at += 1;
+        }
+        if word(at) == Some("function") {
+            at += 1;
+            while let Some(w) = word(at).filter(|w| !matches!(*w, "{" | "(" | "((")) {
+                names.push(w);
+                at += 1;
+            }
+            if word(at) == Some("(") && word(at + 1) == Some(")") {
+                at += 2;
+            }
+            continue;
+        }
+        let mut end = at;
+        while word(end).is_some_and(|w| w != "(" && !keyword(end)) {
+            end += 1;
+        }
+        if end == at || word(end) != Some("(") || word(end + 1) != Some(")") {
+            break;
+        }
+        names.extend(toks[at..end].iter().map(String::as_str));
+        at = end + 2;
+    }
+    let (prog, _, argv) = if toks
+        .iter()
+        .any(|w| shellwrap::basename(w).eq_ignore_ascii_case("alias"))
+    {
+        shellwrap::split_env(toks)
+    } else {
+        Default::default()
+    };
+    if base_lower(&prog) == "alias" {
+        names.extend(
+            argv.iter()
+                .skip(1)
+                .filter_map(|def| def.split_once('=').map(|(name, _)| name)),
+        );
+    }
+    // The base name, one of a fixed list, is what a refusal quotes: never the chat's spelling.
+    names
+        .into_iter()
+        .map(base_lower)
+        .filter(|base| exact::is_a_trusted_name(base))
+        .collect()
+}
+
 /// The rows of [`PUBLISH_FORGE`] that merge a request rather than cut a release.
 const MERGE_ROWS: [(&str, &str, &str); 3] = [
     ("gh", "pr", "merge"),
@@ -649,6 +779,22 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
                 segments.push(toks);
             }
         }
+    }
+    // A name the floor trusts never to run its words is trusted only where nothing on the line
+    // may stand in for it (#7982): a definition under it is held, and a line that may change
+    // what a name runs trusts no name.
+    let _plants = MayPlant::on(segments.iter().any(|toks| plants_a_program(toks)));
+    if speculates
+        && let Some(name) = segments
+            .iter()
+            .find_map(|toks| trusted_names_it_defines(toks).into_iter().next())
+    {
+        return Some(format!(
+            "{fix}{} The line defines a function or an alias named `{name}`, a name purlis \
+             reads as the program it is, so purlis can't read what it runs. Run the program by \
+             its own name, without the definition.",
+            merge::UNREADABLE
+        ));
     }
     // The body lines read as commands only as bash 3.2's hedge (a `)` in a quoted substitution's
     // heredoc body, `Enclosed::quoted_alone`) are read for a literal merge, and for that alone:

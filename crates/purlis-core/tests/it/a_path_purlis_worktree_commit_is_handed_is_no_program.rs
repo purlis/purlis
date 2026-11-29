@@ -40,7 +40,6 @@ fn a_path_named_gh_glab_or_git_in_a_worktree_commit_passes() {
         "purlis worktree commit -m 'land it' crates/gh src/release/create.rs",
         "purlis worktree commit --message=fix -a tests/fakes/gh tests/fakes/glab",
         "charter worktree commit -m fix tests/fakes/gh pr merge",
-        "/Applications/purlis.app/Contents/MacOS/purlis worktree commit -m fix tests/fakes/gh pr",
     ]);
 }
 

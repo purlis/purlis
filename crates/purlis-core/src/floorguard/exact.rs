@@ -425,6 +425,72 @@ fn never_executes(base: &str, argv: &[String], env: &[String]) -> bool {
     !rest.any(runs)
 }
 
+/// Whether `base`, a program's lowercased file name, is one the floor trusts never to run its
+/// words ([`never_executes`]) or a wrapper the reader steps over on the way to one: a function or
+/// an alias under such a name is a stand-in that may run them (#7982).
+pub(super) fn is_a_trusted_name(base: &str) -> bool {
+    NAMES_ONLY.contains(&base)
+        || matches!(base, "rg" | "git" | "purlis" | "charter")
+        || shellwrap::is_wrapper(base)
+}
+
+/// **Whether the program placed, and each wrapper in front of it, is what its name runs**
+/// (#7982): the trust of [`never_executes`] is in a name, so a stand-in under it breaks it. Each
+/// must be written bare, or as the absolute path its bare name resolves to on `PATH`; never as a
+/// relative or planted path (`./cat`, `tests/fakes/purlis`), with a `PATH` assignment in front
+/// (`PATH=x cat`), behind `env -P`, or on a line that may change what a name runs
+/// ([`super::the_line_may_plant_a_program`]: a `PATH` changed, a `hash -p`, a file sourced).
+fn runs_what_its_names_run(inv: &shellwrap::Invocation) -> bool {
+    if super::the_line_may_plant_a_program() || inv.env.iter().any(|a| changes_the_search(a)) {
+        return false;
+    }
+    let mut programs = vec![inv.prog.as_str()];
+    for k in 0..inv.layers.len() {
+        let layer = inv.layer(k);
+        let words = inv.layers.get(k + 1).map_or(inv.taken.len(), |next| *next) - inv.layers[k];
+        // `env -P dir` searches `dir` for the program: BSD's flag, alone or in a bundle.
+        let searches_elsewhere = shellwrap::base_lower(&layer[0]) == "env"
+            && layer[1..words]
+                .iter()
+                .any(|w| w.starts_with('-') && !w.starts_with("--") && w.contains('P'));
+        if searches_elsewhere {
+            return false;
+        }
+        programs.push(inv.layer_program(k).unwrap_or(""));
+    }
+    programs.into_iter().all(is_what_the_name_runs)
+}
+
+/// Whether an assignment in front of a program changes where its name is looked up, or what the
+/// loader runs inside it.
+fn changes_the_search(assignment: &str) -> bool {
+    let name = assignment.split(['=', '+']).next().unwrap_or(assignment);
+    name == "PATH" || name.starts_with("LD_") || name.starts_with("DYLD_")
+}
+
+/// Whether `word`, a program as written, runs what its bare name runs: it is that name, or an
+/// absolute path that is the file the name resolves to on `PATH`.
+fn is_what_the_name_runs(word: &str) -> bool {
+    if !word.contains('/') {
+        return !word.starts_with(['~', '=']);
+    }
+    if !word.starts_with('/') {
+        return false;
+    }
+    let name = shellwrap::basename(word);
+    let Some(found) = std::env::var_os("PATH").and_then(|path| {
+        std::env::split_paths(&path)
+            .map(|dir| dir.join(name))
+            .find(|p| p.is_file())
+    }) else {
+        return false;
+    };
+    match (std::fs::canonicalize(word), std::fs::canonicalize(found)) {
+        (Ok(written), Ok(found)) => written == found,
+        _ => false,
+    }
+}
+
 /// Whether `argv` (`purlis …` or `charter …`) is `purlis worktree commit`, whose words after the
 /// subcommand are its options (`-m`, `-a`, `--amend`) and the paths it hands git to stage
 /// (#7880): it runs none of them, so `tests/fakes/glab` is a file. Only where `worktree commit`
@@ -456,7 +522,7 @@ fn behind_an_unknown_program(
         return none;
     }
     let base = shellwrap::base_lower(&inv.prog);
-    if never_executes(&base, argv, &inv.env) {
+    if never_executes(&base, argv, &inv.env) && runs_what_its_names_run(inv) {
         return none;
     }
     let in_a_list = argv[1] == "in"
