@@ -35,10 +35,11 @@ import type { Write } from "./paneWrites";
  *   (felt speed round 4, H9; #7891), so its causes can be told apart: `render_ms`, what React's
  *   renders of the measured regions took of the gap, `terminal_ms`, what the terminals took to
  *   parse what they were written ({@link timedTerminalWrites}, #7899), and the top {@link TOP}
- *   of each: `react`, each region rendered ({@link Measured}) by its own time, with the time of the regions in it
- *   and its commits; `events`, the core's events handled, each once, and `listeners`, the calls
- *   of the window's listeners they made ({@link listenerCalled}); `answers`, the commands whose
- *   answers were handled; and `marks`, what happened that costs a frame ({@link marked}).
+ *   of each: `react`, each region rendered ({@link Measured}) by its own time, with the time of
+ *   the regions in it and its commits; `events`, the core's events handled, each once, and
+ *   `listeners`, the calls of the window's listeners they made ({@link listenerCalled});
+ *   `answers`, the commands whose answers were handled; and `marks`, what happened that costs a
+ *   frame ({@link marked}).
  * - **The window's visibility**: whether it is visible as it starts watching, then each change
  *   to hidden or shown, with when ({@link watchForStalls}).
  *
@@ -132,12 +133,15 @@ function top(tally: Map<string, number>): { name: string; n: number }[] {
 /** What the terminals took to parse what they were written since the last frame, in ms. */
 let terminalMs = 0;
 
+/** How many frames have been drawn: a terminal's start is kept only for the frame it is in. */
+let framesDrawn = 0;
+
 function startFrameAgain(): void {
   for (const tally of Object.values(sinceLastFrame)) tally.clear();
   terminalMs = 0;
-  // A frame was drawn since: what a terminal parses next is timed from its own start, never
-  // from the last terminal's end, with the drawing between.
-  parseFrom = undefined;
+  // A frame was drawn since: what a terminal parses next is never timed from before it, with
+  // the drawing between.
+  framesDrawn += 1;
 }
 
 /**
@@ -157,53 +161,59 @@ export function namedWork(): void {
 }
 
 /**
- * When the terminal parsing now began, as near as the thread can tell: when the timer asked for
- * before the frame's first write ran, or when the terminal before it finished. `undefined` once a
- * frame is drawn, until the next write asks again.
- */
-let parseFrom: number | undefined;
-
-/** Whether the timer that says when the terminals start parsing is asked for and yet to run. */
-let startAsked = false;
-
-/**
  * **What a terminal takes to parse what it is written, timed for the stall it falls in** (FS-W9,
- * #7899): `write`, a pane's own write to its terminal, with each write's parse added to the
+ * #7899): `write`, one pane's own write to its terminal, with each write's parse added to the
  * frame's `terminal_ms`. The half of a stall that is not React's render was named by nothing,
  * and a terminal's parse is the part of it the window can time itself (#7889).
  *
- * xterm parses a write in a task of its own, a timer it asks for as it is written, unless the
- * person has just typed, when it parses at once; it calls the write's callback the moment that
- * write is parsed. Its task starts after the frame it was written in is drawn, and nothing
- * public says when. So the first write of a frame first asks for a timer of its own: asked for
- * first, it runs first, just before the terminals' (timers asked for alike run in the order
- * asked), and says when they start. Each terminal after it starts as the one before it ends.
- * A parse is timed from the latest of those and the last work this log names otherwise
- * ({@link namedWork}): a React commit or a listener run between two terminals' tasks is not
- * the second terminal's. One timer per frame that writes, and nothing in a frame that does not.
+ * xterm parses what it is written in a task of its own: a timer it asks for when it is written
+ * with nothing left to parse, unless the person has just typed, when it parses at once. Each
+ * write after that, until all is parsed, waits in the same task. It calls a write's callback
+ * the moment that write is parsed, and nothing public says when its task starts. So a write
+ * this terminal has nothing left to parse of first asks for a timer of its own, just before
+ * xterm asks for its: asked for first, it runs first (timers asked for alike run in the order
+ * asked), and says when this terminal's task starts. Each write after it in that task starts as
+ * the one before it ends. A parse is timed from the latest of those and the last work this log
+ * names otherwise ({@link namedWork}): an event the webview delivers between the two timers is
+ * not the terminal's, nor is any task between two terminals' tasks. One timer for each xterm
+ * asks for, and nothing in a frame that writes to no terminal.
  *
- * What a write's own callback then does is the pane's, not the terminal's, and not counted. A
- * terminal's drawing is in a frame of its own, as layout and paint are: a timeline of the webview
- * names those (`tools/stall-causes.mjs`).
+ * What it cannot tell, and so counts: a task the webview runs between the two timers that this
+ * log does not name. What it cannot time, and so drops: a parse xterm goes on with in a later
+ * task once it has parsed for a while, after a frame is drawn, an undercount by design (a
+ * continuation before any frame is timed from the parse before it). What a write's own callback
+ * then does is the pane's, not the terminal's, and not counted. A terminal's drawing is in a
+ * frame of its own, as layout and paint are: a timeline of the webview names those
+ * (`tools/stall-causes.mjs`).
  */
 export function timedTerminalWrites(write: Write): Write {
+  // Writes handed to the terminal and not yet parsed: none, and xterm asks for a timer.
+  let pending = 0;
+  // Which of this terminal's start timers is the one xterm's follows.
+  let asked = 0;
+  // When this terminal's parsing now began, as near as the thread can tell, and in which frame.
+  let from: { at: number; frame: number } | undefined;
   return (bytes, parsed) => {
-    if (!startAsked) {
-      startAsked = true;
+    if (pending === 0) {
+      const mine = (asked += 1);
       setTimeout(() => {
-        startAsked = false;
-        parseFrom = performance.now();
+        if (mine === asked) from = { at: performance.now(), frame: framesDrawn };
       });
     }
+    pending += 1;
     const handed = performance.now();
     let writing = true;
     write(bytes, () => {
+      pending -= 1;
       // Parsed at once, as it was written: from the moment it was handed over.
-      const from = Math.max(writing ? handed : (parseFrom ?? Infinity), namedWorkAt);
-      const now = performance.now();
-      if (now > from) terminalMs += now - from;
+      const start = writing ? handed : from?.frame === framesDrawn ? from.at : undefined;
+      if (start !== undefined) {
+        const begun = Math.max(start, namedWorkAt);
+        const now = performance.now();
+        if (now > begun) terminalMs += now - begun;
+      }
       parsed?.();
-      parseFrom = performance.now();
+      from = { at: performance.now(), frame: framesDrawn };
     });
     writing = false;
   };

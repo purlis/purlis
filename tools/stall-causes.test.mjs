@@ -39,7 +39,13 @@ const log = (...lines) => `${lines.join("\n")}\n`;
  * A timeline as Web Inspector exports one: records and markers, times in seconds since the
  * recording's own start. `stamps` are the window's, `{ at, time }`.
  */
-function timeline({ stamps = [], layout = [], gc = [], other = [] }) {
+function timeline({
+  stamps = [],
+  layout = [],
+  gc = [],
+  other = [],
+  gcEvent = "garbage-collected",
+}) {
   const span =
     (type, eventType) =>
     ([startTime, endTime]) => ({ type, eventType, startTime, endTime });
@@ -50,7 +56,7 @@ function timeline({ stamps = [], layout = [], gc = [], other = [] }) {
       displayName: "Timeline Recording 1",
       records: [
         ...layout.map(span("timeline-record-type-layout", "layout")),
-        ...gc.map(span("timeline-record-type-script", "garbage-collected")),
+        ...gc.map(span("timeline-record-type-script", gcEvent)),
         ...other.map(span("timeline-record-type-script", "timer-fired")),
       ],
       markers: stamps.map(({ at, time }) => ({
@@ -200,6 +206,60 @@ describe("with a timeline of the webview", () => {
       ],
     );
     assert.deepEqual(result.notMeasured, ["layout", "GC"]);
+  });
+
+  test("the collector's records are read by the ending of their event type, as the UI may prefix it", () => {
+    const result = stallCauses(log(stall(at, 400)), {
+      timeline: timeline({
+        stamps: [{ at, time: 10 }],
+        layout: [[1, 2]],
+        gc: [[9.7, 10]],
+        gcEvent: "script-timeline-record-garbage-collected",
+      }),
+    });
+    assert.equal(result.rows[0].cause, "GC");
+    assert.equal(result.rows[0].shares.GC, 300);
+  });
+
+  test("a timeline with no layout record, or none of the collector, has not measured it, and says so", () => {
+    const noLayout = stallCauses(log(stall(at, 400)), {
+      timeline: timeline({ stamps: [{ at, time: 10 }], gc: [[1, 2]] }),
+    });
+    assert.deepEqual(noLayout.notMeasured, ["layout"]);
+    assert.deepEqual(noLayout.rows[0].shares, {
+      "react render": 0,
+      xterm: 0,
+      GC: 0,
+    });
+    assert.match(
+      causeLines(noLayout).join("\n"),
+      /layout not measured: the timeline holds no layout record/,
+    );
+
+    const neither = stallCauses(log(stall(at, 400)), {
+      timeline: timeline({ stamps: [{ at, time: 10 }], other: [[9.6, 10]] }),
+    });
+    assert.deepEqual(neither.notMeasured, ["layout", "GC"]);
+    assert.ok(!("layout" in neither.rows[0].shares));
+    assert.ok(!("GC" in neither.rows[0].shares));
+    assert.match(causeLines(neither).join("\n"), /GC not measured/);
+  });
+
+  test("records that overlap count their time once, and never more than the gap", () => {
+    const result = stallCauses(log(stall(at, 400)), {
+      timeline: timeline({
+        stamps: [{ at, time: 10 }],
+        // Two records over the same 400 ms, a third inside them, and one past both ends.
+        layout: [
+          [9.6, 10],
+          [9.6, 10],
+          [9.7, 9.8],
+        ],
+        gc: [[9, 11]],
+      }),
+    });
+    assert.equal(result.rows[0].shares.layout, 400);
+    assert.equal(result.rows[0].shares.GC, 400);
   });
 
   test("a file that is not a Web Inspector timeline is refused, never read as one where nothing happened", () => {

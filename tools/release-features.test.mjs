@@ -8,6 +8,7 @@ import { test } from "node:test";
 
 import {
   CANARY,
+  NEVER_SHIPPED,
   SHIPPING_WORKFLOWS,
   TAURI_PROJECT,
   TEST_ONLY,
@@ -15,6 +16,7 @@ import {
   builds,
   enablers,
   listErrors,
+  notInTheGraph,
   tauriConfigFeatures,
   NOT_SHIPPING,
   workflowErrors,
@@ -412,6 +414,45 @@ test("a listed feature no package has any more, or one with no canary, is an err
   const unwatched = [...TEST_ONLY, { crate: "purlis-cli", feature: "test-support" }];
   const withIt = workspace.map((p) => (p.name === "purlis-cli" ? { ...p, features: { "test-support": [] } } : p));
   assert.deepEqual(listErrors(withIt, unwatched), ["TEST_ONLY lists purlis-cli/test-support with no CANARY to show this check still sees it"]);
+});
+
+test("a build whose graph has no crate of the list is told apart from cargo failing", () => {
+  // As cargo 1.100 printed it for `cargo tree -i tauri -p release-manifest`, on 2026-11-29.
+  const absent = "error: package ID specification `tauri` did not match any packages\n\nhelp: a package with a similar name exists: `tar`\n";
+  assert.equal(notInTheGraph(absent, "tauri"), true);
+  assert.equal(notInTheGraph(absent, "purlis-core"), false);
+  assert.equal(notInTheGraph("error: failed to parse lock file\n", "tauri"), false);
+});
+
+test("a release build that turns on Tauri's Web Inspector is an error on the manifest that did, directly or through a feature", () => {
+  const [devtools] = NEVER_SHIPPED;
+  assert.deepEqual([devtools.crate, devtools.feature], ["tauri", "devtools"]);
+  assert.deepEqual(devtools.canary, { package: "purlis-app", features: ["inspect"] });
+  const manifests = new Map([["purlis-app", "/w/app/src-tauri/Cargo.toml"]]);
+  // `purlis-app`'s [dependencies] asking Tauri for it, and a default feature that does.
+  const direct = [
+    "0tauri v2.9.0",
+    '1tauri feature "devtools"',
+    "2purlis-app v0.4.2 (/w/app/src-tauri)",
+    '1tauri feature "default"',
+    "2purlis-app v0.4.2 (/w/app/src-tauri) (*)",
+  ].join("\n");
+  const byDefault = [
+    "0tauri v2.9.0",
+    '1tauri feature "devtools"',
+    '2purlis-app feature "x"',
+    '3purlis-app feature "default" (command-line)',
+    '1tauri feature "default"',
+    "2purlis-app v0.4.2 (/w/app/src-tauri)",
+  ].join("\n");
+  const said = (tree) =>
+    annotations({ found: enablers(tree, devtools), test: devtools, build: "the build at release.yml:9 (purlis-app)", manifests, root: "/w" });
+  assert.deepEqual(said(direct), [
+    "::error file=app/src-tauri/Cargo.toml,title=a feature that never ships in a release build::" +
+      "purlis-app turns on tauri's `devtools` in its [dependencies], so the build at release.yml:9 (purlis-app) carries it. " +
+      "Turn it on only from a feature no release build names, as purlis-app's `inspect` does.",
+  ]);
+  assert.match(said(byDefault)[0], /purlis-app turns on tauri's `devtools` from its feature `x` \(asked for by purlis-app feature `default`\)/);
 });
 
 test("a release build that turns on any listed test-only feature is an error on the manifest that did", () => {

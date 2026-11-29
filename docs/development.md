@@ -347,3 +347,9 @@ that one for hooks and deliberately does not look at `PATH`. It is staged as a T
 the workflow and declared in `app/src-tauri/tauri.release.conf.json`, which exists only so that
 a plain checkout — where the sidecar has not been built — still builds in CI.
 
+**A build with Web Inspector** (FS-W9, #7899): `cd app && npx tauri build --no-bundle --features
+inspect` turns on Tauri's `devtools`, so Safari's Develop menu can record a timeline of the window
+for `tools/stall-causes.mjs`. It is for a build measured on your own machine and never ships: on
+macOS it uses a private API, and `no_release_build_turns_on_the_test_fence` and
+`tools/release-features.mjs` fail a release build that carries it.
+

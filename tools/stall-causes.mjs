@@ -18,7 +18,17 @@
 //   the timeline at the very place the slow log says it was.
 //
 // Without a timeline, layout and the collector are not measured: a stall they held is counted
-// as unattributed, and the reading says that they were not measured.
+// as unattributed, and the reading says that they were not measured. A timeline that holds no
+// layout record, or no record of the collector, has not measured that one either, and is read
+// so, never as a run where it took nothing.
+//
+// **The export's shape is unverified against a real export.** It is read as WebKit's Web
+// Inspector UI is believed to write one, not yet seen in a file:
+// `{ recording: { records, markers } }`, each record with `type`, `eventType`, `startTime` and
+// `endTime` in seconds, each timestamp marker with its label in `details`. The collector's
+// event type is matched by its ending (`garbage-collected`), as the UI may prefix it. Until a
+// timeline exported on the benchmark Mac has been read, a mismatch is fixed in `readTimeline`,
+// and the reading's `notMeasured` says which cause a timeline did not show.
 //
 // What is printed is this code's names and numbers, never a chat's content or a tab's name.
 //
@@ -42,9 +52,15 @@ export const CAUSES = ["pane mount", "react render", "xterm", "layout", "GC"];
 /** Web Inspector's types of what costs layout: style, layout, paint and compositing alike. */
 const LAYOUT = "timeline-record-type-layout";
 
-/** Web Inspector's record of a run of the collector: a script record of this event type. */
+/**
+ * Web Inspector's record of a run of the collector: a script record whose event type ends so
+ * (`garbage-collected`, or as the UI names it, `script-timeline-record-garbage-collected`).
+ */
 const SCRIPT = "timeline-record-type-script";
 const COLLECTED = "garbage-collected";
+
+/** A stall's stamp in a timeline: {@link STAMP} and the stall's `at`. */
+const STAMPED = new RegExp(`^${STAMP} (\\d+)$`);
 
 /**
  * The stalls of a slow log's `text`, oldest first: each a gap of {@link STALL_MS} or longer the
@@ -95,7 +111,7 @@ export function readTimeline(json) {
   const stamps = new Map();
   for (const marker of recording.markers) {
     const label = typeof marker?.details === "string" ? marker.details : "";
-    const at = new RegExp(`^${STAMP} (\\d+)$`).exec(label)?.[1];
+    const at = STAMPED.exec(label)?.[1];
     if (at !== undefined && typeof marker.time === "number")
       stamps.set(Number(at), marker.time);
   }
@@ -112,23 +128,40 @@ export function readTimeline(json) {
     stamps,
     layout: spans((record) => record.type === LAYOUT),
     gc: spans(
-      (record) => record.type === SCRIPT && record.eventType === COLLECTED,
+      (record) =>
+        record.type === SCRIPT &&
+        typeof record.eventType === "string" &&
+        record.eventType.endsWith(COLLECTED),
     ),
   };
 }
 
-/** The ms of `spans` inside `[from, to]` (seconds), and the records that held most of it. */
+/**
+ * The ms of `[from, to]` (seconds) that `spans` held, and the records that held most of it. Each
+ * span is clipped to the gap and overlapping ones are merged, so a record inside another (a
+ * paint inside a layout, two records of the same work) counts its time once, and the whole is
+ * never more than the gap.
+ */
 function within(spans, from, to) {
   const held = spans
     .map(({ index, start, end }) => ({
       index,
-      ms: (Math.min(end, to) - Math.max(start, from)) * 1000,
+      start: Math.max(start, from),
+      end: Math.min(end, to),
     }))
-    .filter(({ ms }) => ms > 0)
-    .sort((a, b) => b.ms - a.ms);
+    .filter(({ start, end }) => end > start);
+  let seconds = 0;
+  let reached = -Infinity;
+  for (const { start, end } of [...held].sort((a, b) => a.start - b.start)) {
+    seconds += Math.max(0, end - Math.max(start, reached));
+    reached = Math.max(reached, end);
+  }
   return {
-    ms: held.reduce((sum, { ms }) => sum + ms, 0),
-    records: held.slice(0, 3).map(({ index }) => index),
+    ms: seconds * 1000,
+    records: held
+      .sort((a, b) => b.end - b.start - (a.end - a.start))
+      .slice(0, 3)
+      .map(({ index }) => index),
   };
 }
 
@@ -139,7 +172,7 @@ function within(spans, from, to) {
  * render, the terminal's setting up and layout, and is told beside it. Any other is named to the
  * cause that held at least {@link NAMED_SHARE} of its gap, and is unattributed (`cause` null)
  * when none did. Layout and the collector are measured only where the timeline has the stall's
- * stamp.
+ * stamp, and each only when the timeline holds records of it.
  */
 export function nameStall(stall, timeline) {
   const shares = {
@@ -150,11 +183,17 @@ export function nameStall(stall, timeline) {
   const stamped = timeline?.stamps.get(stall.at);
   if (stamped !== undefined) {
     const from = stamped - stall.ms / 1000;
-    const layout = within(timeline.layout, from, stamped);
-    const gc = within(timeline.gc, from, stamped);
-    shares.layout = layout.ms;
-    shares.GC = gc.ms;
-    const records = [...layout.records, ...gc.records];
+    const records = [];
+    // A cause the timeline holds no record of was not measured: never read as 0.
+    for (const [cause, spans] of [
+      ["layout", timeline.layout],
+      ["GC", timeline.gc],
+    ]) {
+      if (spans.length === 0) continue;
+      const held = within(spans, from, stamped);
+      shares[cause] = held.ms;
+      records.push(...held.records);
+    }
     ref.push(
       `timeline stamp at ${stamped.toFixed(3)} s` +
         (records.length > 0
@@ -199,11 +238,21 @@ export function stallCauses(log, { phases, timeline } = {}) {
     stalls: stalls.length,
     named,
     unattributed: stalls.filter(({ cause }) => cause === null).length,
-    notMeasured: stalls.every(({ timeline }) => timeline)
-      ? []
-      : ["layout", "GC"],
+    notMeasured: notMeasured(read, stalls),
     rows: stalls,
   };
+}
+
+/**
+ * The causes not measured for some stall: layout and GC with no timeline, or for a stall it has
+ * no stamp of, and each one a timeline holds no record of.
+ */
+function notMeasured(timeline, stalls) {
+  if (!stalls.every(({ timeline }) => timeline)) return ["layout", "GC"];
+  return [
+    ...(timeline?.layout.length === 0 ? ["layout"] : []),
+    ...(timeline?.gc.length === 0 ? ["GC"] : []),
+  ];
 }
 
 /** The reading as a person reads it: the counts, then one line per stall. */
@@ -218,6 +267,11 @@ export function causeLines(result) {
     lines.push(
       `layout and GC not measured for ${unstamped} of them: no timeline stamp of theirs was given`,
     );
+  else
+    for (const cause of result.notMeasured)
+      lines.push(
+        `${cause} not measured: the timeline holds no ${cause} record (its export's shape is unverified)`,
+      );
   for (const row of result.rows) {
     const shares = Object.entries(row.shares)
       .map(([cause, ms]) => `${cause} ${ms} ms`)
