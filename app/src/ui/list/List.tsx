@@ -788,7 +788,7 @@ export function ListRow<T extends object>({
       {(state) => (
         <RowHeard.Provider value={heard}>
           {hold(rowHolds(children, own, tipped)(state))}
-          <HoldsListState held={held} state={state.state} />
+          <HoldsListState heldRef={held} state={state.state} />
         </RowHeard.Provider>
       )}
     </AriaGridListItem>
@@ -846,7 +846,7 @@ export function ListRowDrawn<T extends object>({
       {({ state }) => (
         <>
           {children}
-          <HoldsListState held={held} state={state} />
+          <HoldsListState heldRef={held} state={state} />
           {onDrawn !== undefined && <Drawn then={onDrawn} />}
         </>
       )}
@@ -973,14 +973,14 @@ function backToTheRow(
  * the list's handlers read it only once a row is drawn to be pressed or keyed. Draws nothing.
  */
 function HoldsListState({
-  held,
+  heldRef,
   state,
 }: {
-  held: { current: ListStateOf | null } | null;
+  heldRef: { current: ListStateOf | null } | null;
   state: ListStateOf;
 }) {
   useLayoutEffect(() => {
-    if (held !== null) held.current = state;
+    if (heldRef !== null) heldRef.current = state;
   });
   return null;
 }
