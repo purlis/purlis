@@ -534,12 +534,12 @@ export function listScroller() {
 }
 
 /**
- * **The element `list` scrolls in**: its nearest ancestor that scrolls, or the page's. A list
- * drawn in part is laid out by React Aria's virtualizer in whatever scrolls it (its view's
- * `listScroller()`, say), never in itself.
+ * **The element `list` scrolls in**: itself where it scrolls (a list drawn in part given a
+ * height), else its nearest ancestor that scrolls, else the page. React Aria's virtualizer lays
+ * the rows out in whichever it is.
  */
 function scrollerOf(list: HTMLElement): HTMLElement {
-  for (let at = list.parentElement; at !== null; at = at.parentElement) {
+  for (let at: HTMLElement | null = list; at !== null; at = at.parentElement) {
     const { overflowY } = getComputedStyle(at);
     if (overflowY === "auto" || overflowY === "scroll") return at;
   }

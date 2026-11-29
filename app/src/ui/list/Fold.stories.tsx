@@ -1042,47 +1042,27 @@ function FoldersUnderAPinnedBlock({ count }: { count: number }) {
   );
 }
 
-/** **A list of `count` folders drawn in part**, in its view's scroller, under a stand-in pinned
- *  block, saying which group it told its caller is open at its top, in the order it told them. */
+/** **A list of `count` folders drawn in part**, its own scroller of a fixed height, as the
+ *  window gives a long list (`AllChats`), saying which group it told its caller is open at its
+ *  top, in the order it told them. */
 function FoldersDrawnInPart({ count }: { count: number }) {
   const [told, setTold] = useState<readonly string[]>([]);
   return (
     <Panel variant="side">
-      <div
-        {...listScroller()}
-        data-testid="scroller"
-        style={
-          {
-            inlineSize: "22rem",
-            blockSize: "24rem",
-            "--list-pinned-size": PINNED_SIZE,
-          } as CSSProperties
-        }
-      >
-        <div
-          data-testid="pinned"
-          style={{
-            position: "sticky",
-            insetBlockStart: 0,
-            zIndex: 2,
-            blockSize: PINNED_SIZE,
-            backgroundColor: "var(--surface-base)",
-          }}
-        >
-          <p style={{ margin: 0 }}>300 folders</p>
-        </div>
+      <div style={{ inlineSize: "22rem" }}>
         <List
           aria-label="Folders"
           size="sm"
           drawnInPart
+          className="max-h-96 overflow-y-auto"
           onGroupAtTop={(group) => setTold((was) => [...was, group ?? "none"])}
         >
           <FolderGroups folders={foldersOf(count)} />
         </List>
+        <p role="status" style={{ margin: 0 }}>
+          {`Told: ${told.join(", ")}`}
+        </p>
       </div>
-      <p role="status" style={{ margin: 0 }}>
-        {`Told: ${told.join(", ")}`}
-      </p>
     </Panel>
   );
 }
@@ -1112,22 +1092,6 @@ function coveringTheFocus(scroller: HTMLElement): string[] {
   return parts
     .filter(([, part]) => intersect(row, boxOf(part)))
     .map(([name]) => `${focused.textContent ?? "the row"} is under ${name}`);
-}
-
-/** **Waits for the focused row to lie clear of every pinned part** (`step` says where). */
-async function untilTheFocusIsClear(scroller: HTMLElement, step: string): Promise<void> {
-  let why: unknown;
-  try {
-    await waitFor(() => {
-      const under = coveringTheFocus(scroller);
-      if (under.length > 0) throw new Error(under.join("; "));
-    });
-    return;
-  } catch (error) {
-    why = error;
-  }
-  // Said after the step, with what the check last found.
-  throw new Error(`${step}: ${why instanceof Error ? why.message : String(why)}`);
 }
 
 /** **Scrolls `scroller` until `element`'s top is `past` px above its top.** */
@@ -1202,8 +1166,8 @@ export const only_a_group_s_own_line_sticks_at_twice_the_text: Story = {
 export const above_250_rows_the_list_tells_which_group_is_open: Story = {
   render: () => <FoldersDrawnInPart count={300} />,
   play: async ({ canvas }) => {
-    const scroller = canvas.getByTestId("scroller");
     const list = canvas.getByRole("grid", { name: "Folders" });
+    const scroller = list;
     const status = canvas.getByRole("status");
     await waitFor(() => expect(within(list).getAllByRole("row").length).toBeGreaterThan(0));
     await expect(within(list).getAllByRole("row").length).toBeLessThan(100);
@@ -1226,29 +1190,64 @@ export const above_250_rows_the_list_tells_which_group_is_open: Story = {
   },
 };
 
+/** **Waits for the keyboard to be on `row`, then for that row to lie clear of every pinned
+ *  part** (`step` says where). */
+async function untilOnAndClear(scroller: HTMLElement, row: Element, step: string): Promise<void> {
+  await untilFocused(() => row, step);
+  let why: unknown;
+  try {
+    await waitFor(
+      () => {
+        const under = coveringTheFocus(scroller);
+        if (under.length > 0) throw new Error(under.join("; "));
+      },
+      { interval: 10 },
+    );
+    return;
+  } catch (error) {
+    why = error;
+  }
+  // Said after the step, with what the check last found.
+  throw new Error(`${step}: ${why instanceof Error ? why.message : String(why)}`);
+}
+
 /**
  * **The focused row is never under the sticky line or the bar** (R-392, WCAG 2.4.11): 168
- * folders under a pinned block, the selection bar up. ↓ from the first row to the last and ↑
- * back: after each key the row the keyboard is on lies clear of the pinned block, of every
- * group's line and of the bar. Its picture is the list back at its top.
+ * folders under a pinned block, the selection bar up. ↓ from the first row to the last: after
+ * each key the row the keyboard is on lies clear of the pinned block, of every group's line and
+ * of the bar. Its picture is the list at its end.
  */
 export const the_focused_row_is_never_under_the_sticky_line_or_the_bar: Story = {
   render: () => <FoldersUnderAPinnedBlock count={168} />,
   play: async ({ canvas, userEvent }) => {
     const scroller = canvas.getByTestId("scroller");
-    const list = canvas.getByRole("grid", { name: "Folders" });
-    const rows = within(list).getAllByRole("row");
+    const rows = within(canvas.getByRole("grid", { name: "Folders" })).getAllByRole("row");
     await userEvent.tab();
-    await untilFocused(() => rows[0], "Focus: Tab lands on the first group's line");
+    await untilOnAndClear(scroller, rows[0], "Focus: Tab lands on the first group's line");
     for (let at = 1; at < rows.length; at++) {
       await userEvent.keyboard("{ArrowDown}");
-      await untilFocused(() => rows[at], `Focus: ↓ to row ${at + 1}`);
-      await untilTheFocusIsClear(scroller, `Focus: ↓ to row ${at + 1}`);
+      await untilOnAndClear(scroller, rows[at], `Focus: ↓ to row ${at + 1}`);
     }
+  },
+};
+
+/**
+ * **…and ↑ back** (R-392, WCAG 2.4.11): End to the last of the 168 folders, then ↑ to the
+ * first: after each key the row the keyboard is on lies clear of the pinned block, of every
+ * group's line and of the bar. Its picture is the list back at its top.
+ */
+export const the_focused_row_is_never_under_the_sticky_line_or_the_bar_going_up: Story = {
+  render: () => <FoldersUnderAPinnedBlock count={168} />,
+  play: async ({ canvas, userEvent }) => {
+    const scroller = canvas.getByTestId("scroller");
+    const rows = within(canvas.getByRole("grid", { name: "Folders" })).getAllByRole("row");
+    await userEvent.tab();
+    await untilOnAndClear(scroller, rows[0], "Focus: Tab lands on the first group's line");
+    await userEvent.keyboard("{End}");
+    await untilOnAndClear(scroller, rows[rows.length - 1], "Focus: End to the last row");
     for (let at = rows.length - 2; at >= 0; at--) {
       await userEvent.keyboard("{ArrowUp}");
-      await untilFocused(() => rows[at], `Focus: ↑ to row ${at + 1}`);
-      await untilTheFocusIsClear(scroller, `Focus: ↑ to row ${at + 1}`);
+      await untilOnAndClear(scroller, rows[at], `Focus: ↑ to row ${at + 1}`);
     }
   },
 };

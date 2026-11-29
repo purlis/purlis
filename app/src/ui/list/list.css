@@ -207,6 +207,12 @@
   scroll-padding-block-start: calc(var(--list-pinned-size, 0px) + var(--list-group-line-size));
 }
 
+/* **A list drawn in part that scrolls itself and tells its view which group is open**
+   (`onGroupAtTop`): a row the keyboard comes to stops below the line its view pins over it. */
+[data-scope="list"][data-part="body"][data-tells] {
+  scroll-padding-block-start: var(--size-chrome);
+}
+
 /* **Only a group's own line sticks**, under the pinned block, while its group is in sight, on
    its view's fill so the rows scroll under it; a sub-group's line (a run's) scrolls away with
    its rows. Only where the list is drawn whole (`data-sticky`): a list drawn in part tells its
