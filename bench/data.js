@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795923161908,
+  "lastUpdate": 1795923616487,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -60018,6 +60018,48 @@ window.BENCHMARK_DATA = {
             "value": 102.0176515,
             "unit": "ms",
             "extra": "median of 5 runs: 100.579, 101.275, 102.018, 102.609, 103.143 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "f591e046b5bf11bfb2a3d2649d8b85bc8e00b957",
+          "message": "FS-M1b (3/4): the pools, browsers and grading answers under their own names (#7897) (#8101)\n\n116 calls of the unnamed door in 12 files (Pool setup, Docker and cluster\npools, browsers, chat browsers, browser limits, skill and router grades) now\ngo through crate::answer with their command's name. Each is the one door\ncall in its own command's body; no command calls it twice, and each keeps\nthe class it had. The ratchet's ceiling goes 191 -> 75.\n\nThe name gate, from batch 2's review: it fails on a crate::answer( whose\nname is not a string literal (the wrapper's answer(UNNAMED in lib.rs is the\none exemption); it takes a bare answer( in lib.rs alone, so a module's own\nfn answer cannot go falsely red; and the scans read only code, with\ntrailing // and /* */ comments cut (code(), string- and char-aware), so a\ncommented-out call neither counts nor fails. No behaviour change.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8J7RK7YGQH97T3QR075236J\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T02:58:42Z",
+          "tree_id": "2466b62897228f6412b42fb6d56d2d52104ebcdc",
+          "url": "https://github.com/purlis/purlis/commit/f591e046b5bf11bfb2a3d2649d8b85bc8e00b957"
+        },
+        "date": 1795923606279,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5518799999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.544, 0.551, 0.552, 0.559, 0.577 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.27762,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.236, 16.252, 16.278, 16.293, 16.787 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.461642,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.786, 100.176, 101.462, 102.214, 103.036 ms"
           }
         ]
       }
