@@ -157,6 +157,15 @@ fn a_chat_holds_none_of_the_pools_powers() {
         "{:?}",
         denied.paths
     );
+    // Which pools warm as a project opens (#7866): denied as the runners file beside it is.
+    assert!(
+        denies(
+            &home.join(crate::runners::NOT_WARMED_FILE),
+            Access::ReadWrite
+        ),
+        "{:?}",
+        denied.paths
+    );
     assert!(
         denies(
             &home.join(crate::machine::CLUSTER_KUBECONFIGS_DIR),
