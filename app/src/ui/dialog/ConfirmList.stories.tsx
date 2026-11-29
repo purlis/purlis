@@ -491,11 +491,16 @@ export const LongLists: Story = {
       await userEvent.keyboard("{ArrowDown}");
       await expect(document.activeElement).toBe(items[step]);
     }
-    await userEvent.keyboard("{ArrowDown}");
+    // Under the seventh: the 35 below the box.
     const more = within(goes).getByRole("row", { name: "35 more: scroll the list" });
+    await userEvent.keyboard("{ArrowDown}");
     await expect(document.activeElement).toBe(more);
-    // Focus on it scrolls the next items into sight.
+    // Focus on it scrolls the next items into sight, and it counts what is still below.
     await waitFor(() => expect(inSight(goes, items[7])).toBe(true));
+    await waitFor(() => expect(more).toHaveAccessibleName("28 more: scroll the list"));
+    // ↓ from it goes on to the first item it brought into sight.
+    await userEvent.keyboard("{ArrowDown}");
+    await expect(document.activeElement).toBe(items[7]);
     await userEvent.keyboard("{End}");
     await expect(document.activeElement).toBe(items[41]);
     await waitFor(() =>
