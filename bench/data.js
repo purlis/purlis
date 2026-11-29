@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795992342418,
+  "lastUpdate": 1795993290827,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -61404,6 +61404,48 @@ window.BENCHMARK_DATA = {
             "value": 100.94219749999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.877, 100.930, 100.942, 101.782, 102.017 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b0edfa3adccfafb097b15ca937843d8aa91c2e5c",
+          "message": "A held CI-file push tells its chat every way it ends (#7691) (#8254)\n\n* A held CI-file push tells its chat every way it ends (#7691)\n\nWhenever a held act's Ask ends, the chat that asked is told how and why, on the\naskoutcome road the other Asks use (the chat's next turn), and its next push of\nthe branch hears it first:\n\n- approved and pushed: fetch the branch before pushing to it again;\n- approved but failed: 'failed: <reason>' in the Ask, and the Ask ends rather\n  than offering the same pinned push once more (an expired CI-file sign-in, 401,\n  included);\n- withdrawn at the press because the branch is behind its base, also where the\n  quarantine lacks main's new tip: the chat is told to run\n  'purlis worktree update --merge', then push again;\n- the person's Don't;\n- unanswered for MOST_WAIT (4 hours): the Ask goes and the chat is told.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8K84SETS3YS0P6FT97KTX1Q\nPurlis-Persona: steward\n\n* WIP #8254 round 2: red tests for transient push failures, expiry and wording; push-error variants; app press expires first\n\nNot finished: waits on #8249 merging. The classification of push failures\n(forge/held.rs), the holds.rs press arms, MOST_KEPT, NotDone::Waits /\nPushUnknown, Answer::Unknown and the changelog fragment are still to do.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8KJWWTEJ43804EDTRX2QW2Q\nPurlis-Persona: steward\n\n* #8254 round 2: transient push failures keep the Ask, unknown outcomes say fetch and check, a hard 4 h wait\n\n- Built on #8249: its can't-check arm stays first, now NotDone::Waits with its\n  own words, beside a missing CI-file sign-in; neither is told as withdrawn.\n- Push failures told apart by status and timeout alone (a watching transport\n  replaces Watching401): a 5xx, timeout or rate limit before the branch moves\n  waits again; a timeout or 5xx moving it is Unknown, which ends the Ask and\n  tells the chat to fetch and check; a definite refusal ends it, failed.\n- After a failure the chat is told to tell the person, or push again once it\n  is resolved, never to act on the forge's words.\n- The app's press expires asks first; a repeat ask restarts the wait; a kept\n  ending is dropped after MOST_KEPT.\n- moved_base is gone: #8249's fetch gives the real Behind verdict.\n- Changelog fragment; docs corrected; bindings.ts regenerated.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8KJWWTEJ43804EDTRX2QW2Q\nPurlis-Persona: steward\n\n* #8254: changelog fragment for every ending of a held CI-file push\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8KJWWTEJ43804EDTRX2QW2Q\nPurlis-Persona: steward\n\n* #8254 round 3: a held push that got no HTTP answer may have been done\n\nHttp::send says every timeout, reset, DNS or TLS error as NoAnswer::Missing,\nnever Timeout, so the push's watching transport took a real timeout for a\ndefinite answer: PushFailed, and on the ref move the chat was told it failed\nalthough the branch may have moved. Missing is now LOST: Again before the\nbranch moves (the ask waits), Unknown on the move (the chat fetches and checks).\n\nNotDone::Forge, also used for tag, release and fork calls that may have been\ndone after all, no longer says nothing was done.\n\nA stale test still expected an ask's wait to count from its first ask; it\ncounts from the latest (#7691).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8M7CF5NYGJDCGNWMVW0QYBN\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T20:54:27Z",
+          "tree_id": "5a381c928628741cba578823a2e8cb06ac43014d",
+          "url": "https://github.com/purlis/purlis/commit/b0edfa3adccfafb097b15ca937843d8aa91c2e5c"
+        },
+        "date": 1795993282398,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5702775,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.559, 0.565, 0.570, 0.572, 0.577 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2759455,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.271, 16.273, 16.276, 16.305, 16.337 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.7141935,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.844, 101.606, 101.714, 102.170, 102.488 ms"
           }
         ]
       }
