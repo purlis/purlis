@@ -108,7 +108,10 @@ describe("giving way", () => {
       age: "2d",
     });
     // The narrowest: the name down to its first whole word, trimmed, and "…".
-    expect(seen.at(-1)).toMatchObject({ trail: [], tag: undefined, age: undefined });
+    const narrowest = seen.at(-1);
+    expect(narrowest?.trail).toEqual([]);
+    expect(narrowest?.tag).toBeUndefined();
+    expect(narrowest?.age).toBeUndefined();
     expect(seen.at(-1)?.name.drawn).toMatch(/^Guard(…)?,?$/u);
     expect(seen.some((one) => one.name.drawn === "Guard…")).toBe(true);
     for (const one of seen) {
