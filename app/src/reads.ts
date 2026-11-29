@@ -3,6 +3,7 @@
 
 import { useEffect, useRef } from "react";
 import {
+  CancelledError,
   QueryClient,
   hashKey,
   isCancelledError,
@@ -143,8 +144,17 @@ function readOf<K extends keyof Commands>(name: K, sharing: Sharing, heard: read
     queryOptions({
       queryKey: [name, ...args] as const,
       queryFn: async ({ queryKey }): Promise<Answer<K>> => {
-        // Asked again for a reason since the last paint: sent once the window is painted.
-        if (untilPainted.has(hashKey(queryKey))) await painted;
+        // Asked again for a reason since the last paint: sent once the window is painted, unless
+        // it was dropped meanwhile (`askNow`), whose read after it is the one sent. Never by its
+        // `signal`: reading it changes what the last reader's unmount does to a read in flight.
+        const hash = hashKey(queryKey);
+        if (untilPainted.has(hash)) {
+          const waiting = { dropped: false };
+          waitingForPaint.set(hash, waiting);
+          await painted;
+          if (waitingForPaint.get(hash) === waiting) waitingForPaint.delete(hash);
+          if (waiting.dropped) throw new CancelledError({ silent: true });
+        }
         sent(queryKey);
         // Looked up as it is asked: `keepTheirOrder` and the answers' timing wrap `commands`.
         const said = await (commands[name] as unknown as Ask)(...args);
@@ -207,6 +217,12 @@ type ReadOptions<T, K extends QueryKey> = UseQueryOptions<T, Error, T, K> & {
 
 /** The keys asked again for a reason since the last paint, each sent once the window is painted. */
 const untilPainted = new Set<string>();
+/**
+ * The read of each key that waits for the paint, until it is sent: `dropped` once it is cancelled
+ * meanwhile, so it is never sent. Its own, not {@link untilPainted}'s, which the paint clears before
+ * the reads waiting for it go on.
+ */
+const waitingForPaint = new Map<string, { dropped: boolean }>();
 /** Settled once the window is next painted, when one of {@link untilPainted} is owed. */
 let painted: Promise<void> = Promise.resolve();
 let owing: (() => void) | undefined;
@@ -245,22 +261,27 @@ function askAgain(query: Query, atOnce = false): void {
  * **Asks `query` now**: the read in flight, if any, is dropped and a new one is sent, whose answer
  * is handed to whoever waited for the one dropped. Not where the read in flight may be shared:
  * one sent in this tick, which started after whatever moved in it, or one yet to be sent after
- * the paint, unless `atOnce`; nor, where `held` (asked after another read's answer, which a
- * reader only holds), one that its {@link Sharing} shares while in flight. Asked only for a
- * reader drawn, or one waiting, unless `held`.
+ * the paint, unless `atOnce`. Asked only for a reader drawn, or one waiting, unless `held` (asked
+ * after another read's answer, which a reader only holds). A read dropped while it waits for the
+ * paint is never sent.
  */
 function askNow(query: Query, { atOnce = false, held = false } = {}): void {
   const inFlight = query.state.fetchStatus !== "idle";
   if (
     inFlight &&
     !atOnce &&
-    (sentThisTick.has(query.queryHash) ||
-      untilPainted.has(query.queryHash) ||
-      (held && query.meta?.sharing === "whileInFlight"))
+    (sentThisTick.has(query.queryHash) || untilPainted.has(query.queryHash))
   )
     return;
   if (!inFlight && !held && !query.isActive()) return;
-  if (inFlight) void query.cancel({ silent: true });
+  if (inFlight) {
+    const waiting = waitingForPaint.get(query.queryHash);
+    if (waiting !== undefined) {
+      waiting.dropped = true;
+      waitingForPaint.delete(query.queryHash);
+    }
+    void query.cancel({ silent: true });
+  }
   void query.fetch().catch(() => undefined);
 }
 
@@ -337,7 +358,9 @@ reads.getQueryCache().subscribe((event) => {
 
 /**
  * **The core's answer to `read`, as the command answers it**, shared with every ask of its key
- * its {@link Sharing} allows: for a caller outside a component, or one that reads once.
+ * its {@link Sharing} allows: for a caller outside a component, or one that reads once. Asked
+ * after a reason to ask the key again and before the window is next painted, it is handed the
+ * read sent after that paint, so it waits for the paint too.
  */
 export function askRead<T, K extends QueryKey>(
   read: ReadOptions<T, K>,
@@ -360,8 +383,8 @@ export function askRead<T, K extends QueryKey>(
  * **`read`'s answer, for a component that draws it**: `undefined` until the first answer to an
  * ask made since it mounted, then the newest. A reader that mounts onto a key another reader
  * holds draws what is held at once where its {@link Sharing} is `whileInFlight`; where it is
- * `withinOneTick`, nothing until its own ask is answered, as no ask is handed a read from before
- * it (H15). Asked as the reader mounts, and only while its project is in front and painted
+ * `withinOneTick`, nothing until an answer since it mounted, as no ask is handed a read from
+ * before it (H15). Asked as the reader mounts, and only while its project is in front and painted
  * (`projectShown.tsx`): a project behind asks nothing, and asks once as it is shown again. The
  * store asks again for what the read follows; `again` is a reason of this reader's own, such as
  * a chat started or a press that was refused: each time it moves, the key is asked again, for
@@ -457,6 +480,7 @@ export function forgetTheReads(): void {
   owing?.();
   owing = undefined;
   untilPainted.clear();
+  waitingForPaint.clear();
   reads.clear();
   sentThisTick.clear();
 }

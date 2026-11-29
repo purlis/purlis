@@ -8,8 +8,17 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { commands } from "./bindings";
 import { LANES, WRITERS, keepTheirOrder } from "./commandOrder";
 import { WAITS_BY_DESIGN, watchTheAnswers } from "./answerWatch";
-import { ProjectShownProvider } from "./projectShown";
-import { READS, askRead, followTheLanes, reads, useHeld, useRead, wroteThrough } from "./reads";
+import { ProjectShownProvider, afterPaint } from "./projectShown";
+import {
+  READS,
+  askRead,
+  followTheLanes,
+  readAgain,
+  reads,
+  useHeld,
+  useRead,
+  wroteThrough,
+} from "./reads";
 
 /** Every answer the window times, so a test can count how many asks were timed. */
 const timings = vi.hoisted(() => [] as string[]);
@@ -299,6 +308,38 @@ describe("a read in flight at a reason to ask it again", () => {
     core.releaseOldest("sandbox_state", { offer: "before the focus" });
     core.releaseOldest("sandbox_state", { offer: false });
     expect(await waited).toEqual({ status: "ok", data: { offer: false } });
+  });
+
+  it("is never sent once a change in its lane dropped it before the paint (probe H)", async () => {
+    const core = aCoreAnsweringWhenTold();
+    render(<Offer />);
+    await tick();
+    expect(core.count("sandbox_state")).toBe(1);
+    act(() => void window.dispatchEvent(new Event("focus")));
+    // The focus's read waits for the paint; the change drops it and asks again behind itself.
+    const answer = commands.answerSandboxOffer("/p", true);
+    core.releaseOldest("sandbox_state", { offer: "before the focus" });
+    await vi.waitFor(() => expect(core.count("answer_sandbox_offer")).toBe(1));
+    core.release("answer_sandbox_offer", { offer: true });
+    await answer;
+    await painted();
+    await painted();
+    // The mount's and the one behind the change: the dropped read is not sent after the paint.
+    expect(core.count("sandbox_state")).toBe(2);
+  });
+
+  it("is never sent once a second reason, in the task after the paint, dropped it", async () => {
+    const core = aCoreAnsweringWhenTold();
+    render(<Offer />);
+    await tick();
+    act(() => void window.dispatchEvent(new Event("focus")));
+    // Run in the same task as the store's own after-paint, behind it: the focus's read, let go
+    // by the paint, is dropped before it is sent, and the next paint sends the newer one.
+    afterPaint(() => readAgain(READS.sandboxState("/p")));
+    await painted();
+    expect(core.count("sandbox_state")).toBe(1);
+    await painted();
+    expect(core.count("sandbox_state")).toBe(2);
   });
 });
 
