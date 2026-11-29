@@ -1,0 +1,86 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+// Bringing the bench's window in front without Apple Events (run 46263494936). Run with
+// `node --test tools/`.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { bringToFront, frontPid, pidOf } from "./front-window.mjs";
+
+/**
+ * A stand-in for `spawnSync` on a Mac where `front()` is the pid in front: `lsappinfo` answers as
+ * macOS prints it, and `osascript` as `osascript` says, recording every call.
+ */
+function mac({ front, osascript = () => ({ status: 0 }) }) {
+  const calls = [];
+  const run = (command, args) => {
+    calls.push([command, ...args].join(" "));
+    if (command === "lsappinfo" && args[0] === "front") return { status: 0, stdout: "ASN:0x0-0x30030:\n" };
+    if (command === "lsappinfo" && args[0] === "info") {
+      const pid = front();
+      return { status: 0, stdout: pid === undefined ? '"pid"=[ NULL ] \n' : `"pid"=${pid}\n` };
+    }
+    if (command === "osascript") return osascript();
+    throw new Error(`unexpected ${command}`);
+  };
+  return { run, calls };
+}
+
+const settle = async () => {};
+
+test("the pid in front is read from LaunchServices' answer, and none from a null one", () => {
+  assert.equal(pidOf('"pid"=845\n'), 845);
+  assert.equal(pidOf('"pid"=[ NULL ] \n'), undefined);
+  assert.equal(frontPid(mac({ front: () => 73093 }).run), 73093);
+  assert.equal(frontPid(mac({ front: () => undefined }).run), undefined);
+});
+
+test("an app already in front is left alone, with no Apple Event sent", async () => {
+  const { run, calls } = mac({ front: () => 73093 });
+  let asked = false;
+  const how = await bringToFront(73093, { run, settle, focusItself: async () => (asked = true) });
+  assert.equal(how, "already in front");
+  assert.equal(asked, false);
+  assert.ok(!calls.some((c) => c.startsWith("osascript")), calls.join("\n"));
+});
+
+test("an app behind another activates itself, and System Events is never told", async () => {
+  let front = 845;
+  const { run, calls } = mac({ front: () => front });
+  const how = await bringToFront(73093, { run, settle, focusItself: async () => (front = 73093) });
+  assert.equal(how, "activated itself");
+  assert.ok(!calls.some((c) => c.startsWith("osascript")), calls.join("\n"));
+});
+
+test("where the app cannot bring itself forward, System Events is the last resort", async () => {
+  let front = 845;
+  const { run } = mac({ front: () => front, osascript: () => ((front = 73093), { status: 0 }) });
+  const how = await bringToFront(73093, { run, settle, focusItself: async () => {} });
+  assert.equal(how, "brought forward by System Events");
+});
+
+test("with no Automation grant and no way forward, it fails naming every way it tried", async () => {
+  const { run } = mac({
+    front: () => 845,
+    // What osascript says to a user without the grant.
+    osascript: () => ({ status: 1, stderr: "execution error: Not authorized to send Apple events to System Events. (-1743)\n" }),
+  });
+  await assert.rejects(
+    bringToFront(73093, { run, settle, focusItself: async () => {} }),
+    (error) => {
+      assert.match(error.message, /the app \(pid 73093\) is not in front/);
+      assert.match(error.message, /it asked to be activated, and pid 845 stayed in front/);
+      assert.match(error.message, /System Events refused \(execution error: Not authorized .*\(-1743\)\), which needs this user's Automation grant/);
+      return true;
+    },
+  );
+});
+
+test("a page that cannot be asked to activate falls through to System Events, and says so", async () => {
+  const { run } = mac({ front: () => 845, osascript: () => ({ status: 1, stderr: "(-1743)" }) });
+  await assert.rejects(
+    bringToFront(73093, { run, settle, focusItself: async () => { throw new Error("set_focus not allowed"); } }),
+    /it could not be asked to activate itself \(set_focus not allowed\)/,
+  );
+});
