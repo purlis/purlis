@@ -389,7 +389,6 @@ trash = { version = "5", default-features = false, features = ["freedesktop"] }
 # so the modules behind them compile and their errors are counted.
 [target."cfg(windows)".dependencies]
 purlis-browser-engine.workspace = true
-purlis-host.workspace = true
 bytes = "1"
 purlis-same-user.workspace = true
 
