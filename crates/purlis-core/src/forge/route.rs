@@ -161,7 +161,7 @@ impl Resolver {
             prefer_cli: Vec::new(),
             cli: Arc::new(Cli::default()),
             etags: Etags::Memory(Mutex::new(HashMap::new())),
-            clock: Arc::new(SystemClock),
+            clock: Arc::new(SystemClock::new()),
             budgets: None,
             meters: Mutex::new(HashMap::new()),
             feature: crate::netlog::Feature::Forge,

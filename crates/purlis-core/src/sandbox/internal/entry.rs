@@ -10,7 +10,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use super::super::hosts::{Host, port_of};
 
 /// One internal service, or range of them, a relayed chat may reach.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Entry {
     /// A host, as `hosts` lists one.
     Host(Host),
@@ -20,7 +20,7 @@ pub enum Entry {
 
 /// A range of addresses: its network, the length of its prefix, and the one port it is held to,
 /// where it has one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Range {
     network: IpAddr,
     prefix: u8,
