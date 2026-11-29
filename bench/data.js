@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795926597459,
+  "lastUpdate": 1795934679232,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -60186,6 +60186,48 @@ window.BENCHMARK_DATA = {
             "value": 101.95935300000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.548, 101.736, 101.959, 102.086, 102.624 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "712699c122b2d65b711f09c0a2df758fb742a6bf",
+          "message": "Tab chip menu tests wait for the keyboard's landing before acting on the menu (#8234)\n\nA click with no pointer opens a chat's tasks menu as the keyboard does:\nTabChip draws it, and one animation frame later moves the keyboard to the\nfirst task (#5058, #5341). A test that acted on the menu before that frame\nlost to it. In TaskEnd's tab chip tests, the frame took the keyboard out of\nthe End a task submenu it had just opened, which closed it, so the press on\nClose now: sweep (or Stop all tasks) asked nothing (main red at 483551845,\nrun 46223853105). In TabChip's 'closes on Escape', Escape went to the pane\nbefore the menu had the keyboard, and the menu stayed open.\n\npaneTasks.testkit.ts now has openTasksMenu(name, landsOn), which presses the\ntasks button, finds the menu and waits with Testing Library's waitFor for the\nlanding, and lineOf(menu, name). Every press-opened tasks menu a window test\nacts on uses it, TaskOwnTab's inline wait from #8050 among them.\n\nBefore, under --repeats: TaskEnd's two tab chip tests red in 8 and 6 of 31\nruns; TabChip's Escape test red in 15 of 15 (and 1 of 3 plain runs). After:\nTaskEnd, TabChip, TaskOwnTab, WaitingOnTasks, ChipExplained and ChatTasksMenu\neach 15 of 15 green.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JTZ2QS0FQBMW3MBTMNP1JP\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T06:13:13Z",
+          "tree_id": "d86869bae65fe55ed8216ee39f591cc60e38024c",
+          "url": "https://github.com/purlis/purlis/commit/712699c122b2d65b711f09c0a2df758fb742a6bf"
+        },
+        "date": 1795934671236,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3606465,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.356, 0.358, 0.361, 0.364, 0.367 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3707925,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.193, 16.308, 16.371, 16.422, 16.674 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.50591700000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.105, 101.482, 101.506, 102.110, 102.238 ms"
           }
         ]
       }
