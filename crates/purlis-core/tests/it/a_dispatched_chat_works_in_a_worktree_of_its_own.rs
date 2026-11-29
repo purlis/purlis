@@ -766,19 +766,7 @@ fn a_task_folder_inside_a_merged_requests_head_is_taken_away_and_its_branch_kept
     let iso = Isolated::default();
     let lane = cut(&f, "merges through a request");
     f.commit(&lane.path, "one");
-    support::git(&f.clone, &["branch", "-q", "pr-head", &lane.branch]);
-    let head_tree = f.workspace().join("pr-head-tree");
-    let at = head_tree.to_str().unwrap();
-    support::git(&f.clone, &["worktree", "add", "-q", at, "pr-head"]);
-    std::fs::write(head_tree.join("one"), "one, reviewed\n").unwrap();
-    f.commit(&head_tree, "two");
-    let head = String::from_utf8_lossy(&support::git(&head_tree, &["rev-parse", "HEAD"]).stdout)
-        .trim()
-        .to_owned();
-    support::git(&f.clone, &["merge", "-q", "--squash", "pr-head"]);
-    support::git(&f.clone, &["commit", "-q", "-m", "squashed request 7"]);
-    support::git(&f.clone, &["worktree", "remove", "--force", at]);
-    support::git(&f.clone, &["branch", "-q", "-D", "pr-head"]);
+    let head = support::folders::squash_merged_past(&f, &lane.branch, "one", "two");
     let branch = lane.branch.clone();
     let ws = f.ws.clone();
     let forge = move |asked_ws: &str, _: &str, asked: &str| {

@@ -19,7 +19,7 @@ use purlis_core::pieces::{self, Event, Who};
 use purlis_core::prune::{self, Asked, Asker};
 use purlis_core::worktree::git::Isolated;
 
-use support::folders::{excluding, has_branch, spoken, task_folder};
+use support::folders::{excluding, has_branch, spoken, squash_merged_past, task_folder};
 use support::git;
 
 /// A plain folder `name`, cut from the clone's HEAD as the terminal cuts one.
@@ -464,19 +464,7 @@ fn a_lane_inside_a_merged_head(f: &support::Fixture) -> (PathBuf, String) {
     let lane = plain(f, "lane");
     f.commit(&lane, "one");
     f.commit(&lane, "two");
-    // The request's head: one commit more, made where the lane's folder does not see it.
-    git(&f.clone, &["branch", "-q", "pr-head", "lane"]);
-    let head_tree = f.workspace().join("pr-head-tree");
-    let at = head_tree.to_str().unwrap();
-    git(&f.clone, &["worktree", "add", "-q", at, "pr-head"]);
-    // It changes a file the tip has, so the tip's files are not what landed.
-    std::fs::write(head_tree.join("two"), "two, reviewed\n").unwrap();
-    f.commit(&head_tree, "three");
-    let head = sha(&head_tree, "HEAD");
-    git(&f.clone, &["merge", "-q", "--squash", "pr-head"]);
-    git(&f.clone, &["commit", "-q", "-m", "squashed request 7"]);
-    git(&f.clone, &["worktree", "remove", "--force", at]);
-    git(&f.clone, &["branch", "-q", "-D", "pr-head"]);
+    let head = squash_merged_past(f, "lane", "two", "three");
     (lane, head)
 }
 

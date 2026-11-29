@@ -639,6 +639,27 @@ pub(crate) fn tidy_open_chats(held: &Held) -> purlis_core::dispatchplace::OpenCh
     }
 }
 
+/// How a tidy asks the forges of a branch: given a workspace, a repo of it and a branch of that,
+/// what the forge says of the newest request whose head is that branch
+/// (`purlis_core::finished::Forges`). Shared with the thread a tidy runs on.
+pub(crate) type ForgeAsk =
+    std::sync::Arc<dyn Fn(&str, &str, &str) -> purlis_core::finished::merged::Request + Send + Sync>;
+
+/// How the forges a tidy asks are set up, given the project's folder: [`forges_of`], or a
+/// test's own (`Planes::setting_up_forges_with`).
+pub(crate) type SetsUpForges = std::sync::Arc<dyn Fn(&Path) -> ForgeAsk + Send + Sync>;
+
+/// **The forges every tidy of the project at `root` asks** (#8006): the forge of each clone of
+/// every workspace, as its `origin` names it and the plane declares it, asked as the window
+/// asks it. The one setup a close's tidy, an open's and a merge's share.
+pub(crate) fn forges_of(root: &Path) -> ForgeAsk {
+    let root = root.to_owned();
+    let caller = purlis_core::forge::Caller::window();
+    std::sync::Arc::new(move |ws, repo, branch| {
+        purlis_core::finished::merged::of_every_workspace(&root, &caller)(ws, repo, branch)
+    })
+}
+
 /// Chat `session` is closed, and dispatch `id` was what it worked on: where its worktree's
 /// branch is merged, the worktree is taken away and its record says so
 /// (`purlis_core::dispatchplace::tidy_recorded`). Anything else leaves it listed, with
@@ -653,14 +674,13 @@ pub(crate) fn tidy_closed(
         Some(record) => {
             // A folder inside a merged request's head is finished too (ADR 0110, amended
             // 2026-11-28), so the forge is asked, as the window asks it.
-            let caller = purlis_core::forge::Caller::window();
-            let ask = purlis_core::finished::merged::of_every_workspace(root, &caller);
+            let ask = forges_of(root);
             purlis_core::dispatchplace::tidy_recorded(
                 root,
                 &record,
                 open,
                 &crate::gitbroker::isolation(),
-                purlis_core::finished::Forges::asking(&ask),
+                purlis_core::finished::Forges::asking(&*ask),
             )
         }
         None => purlis_core::dispatchplace::Tidied::Kept,
@@ -681,13 +701,12 @@ pub(crate) fn tidy_opened(root: &Path, at_open: &purlis_core::dispatchplace::AtO
             .is_some_and(|tree| tree.removed.is_none())
     });
     if any {
-        let caller = purlis_core::forge::Caller::window();
-        let ask = purlis_core::finished::merged::of_every_workspace(root, &caller);
+        let ask = forges_of(root);
         purlis_core::dispatchplace::tidy_at_open(
             root,
             at_open,
             &crate::gitbroker::isolation(),
-            purlis_core::finished::Forges::asking(&ask),
+            purlis_core::finished::Forges::asking(&*ask),
         );
     }
 }

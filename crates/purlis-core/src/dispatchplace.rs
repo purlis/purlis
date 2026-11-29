@@ -1249,17 +1249,12 @@ pub fn kept_from_the_explorer(
     no_discard_there: impl FnOnce() -> bool,
     forge: crate::finished::Forge<'_>,
 ) -> Option<String> {
-    explorer_reads(
-        root,
-        workspace,
-        repo,
-        piece,
-        merging,
-        force,
-        no_discard_there,
-        forge,
-    )
-    .err()
+    let at = worktree::Located {
+        workspace: workspace.to_owned(),
+        repo: repo.to_owned(),
+        piece: piece.to_owned(),
+    };
+    explorer_reads(root, &at, merging, force, no_discard_there, forge).err()
 }
 
 /// What [`kept_from_the_explorer`] reads of `piece`, where it does not keep it.
@@ -1272,17 +1267,15 @@ enum ExplorerRead {
     Goes,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn explorer_reads(
     root: &Path,
-    workspace: &str,
-    repo: &str,
-    piece: &str,
+    at: &worktree::Located,
     merging: bool,
     force: bool,
     no_discard_there: impl FnOnce() -> bool,
     forge: crate::finished::Forge<'_>,
 ) -> Result<ExplorerRead, String> {
+    let (workspace, repo, piece) = (&*at.workspace, &*at.repo, &*at.piece);
     let held = if merging {
         held_in_folder(root, workspace, repo, piece).map(|held| (held, false))
     } else {
@@ -1334,26 +1327,17 @@ pub fn remove_from_the_explorer(
     no_discard_there: impl FnOnce() -> bool,
     forge: crate::finished::Forge<'_>,
 ) -> Result<(), String> {
-    let commits = match explorer_reads(
-        root,
-        workspace,
-        repo,
-        piece,
-        false,
-        force,
-        no_discard_there,
-        forge,
-    )? {
+    let at = worktree::Located {
+        workspace: workspace.to_owned(),
+        repo: repo.to_owned(),
+        piece: piece.to_owned(),
+    };
+    let commits = match explorer_reads(root, &at, false, force, no_discard_there, forge)? {
         ExplorerRead::Finished(commits) => Some(commits),
         // A plain folder goes past git's guard only where nothing else keeps it: a chat that
         // holds it (asked as a terminal asks, with no word of which chats are open) or a
         // folder that links into it leaves it to git's guard, as before.
         ExplorerRead::NotATask if !force => {
-            let at = worktree::Located {
-                workspace: workspace.to_owned(),
-                repo: repo.to_owned(),
-                piece: piece.to_owned(),
-            };
             if crate::piececlaim::held_open(root, &at, None, None).is_some() {
                 None
             } else {
