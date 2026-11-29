@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795917577146,
+  "lastUpdate": 1795921586732,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -59934,6 +59934,48 @@ window.BENCHMARK_DATA = {
             "value": 101.961857,
             "unit": "ms",
             "extra": "median of 5 runs: 100.291, 101.295, 101.962, 102.090, 102.926 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "f50c2ef6063b58dd3cc17ffd291ec51819cdd5cc",
+          "message": "FS-G3: felt.bench reports the day (#8069)\n\n* FS-G3: felt.bench reports the day (#7896)\n\nNew phases beside L11 and L12, which stay unchanged: chat starts, plane-changed\nbursts and a settings change. L16 reports the longest frame of each phase against\nthe person's 100 ms; L17 reports each command's p50 and p99 from FS-M1a's answer\nsummary, which the bench now gets by quitting the app through the window's Quit.\nBoth are evidence only: reported within or missed, warned of, never failing the run.\n\nPart of #7889.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HW019E2A08QG0VTJ1RP7PE\nPurlis-Persona: steward\n\n* FS-G3 review round: L17 taken over the phases, never a quit (#7896)\n\nThe bench's driver lives in the app, so quitting inside the session\nfailed every run at wdio's session end. The e2e build gets\nanswer_summary_take (the core's summary now, its count started again);\nfelt.bench.ts takes one at its start and throws it away, and one before\nit closes its chats. A failed take is L17 not measured, with its reason.\nThe gated-rows filter moves to feltRows.ts (missedRows), the summary's\nwindow is printed, evidence lines survive a row of another shape, and\nanAnswerSummary checks every field. ADR 0086 amended 2026-11-29.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HXYR5DAN7776S3ZGW47574\nPurlis-Persona: steward\n\n* FS-G3 review round 2: L17 holds the last take to the bench's start and leaves the take out (#7896)\n\n- readTimes: a last take counting from before the bench began (the first\n  take failed, so it counts from launch, setup included) is trouble, not a\n  summary.\n- heldToTheBudget drops answer_summary_take, a Class::Window read that\n  would show the take measuring itself.\n- spec L17: taken with answer_summary_take over the phases; cites the\n  2026-11-29 amendment.\n- felt.bench.ts: the first take throws away what the core answered\n  before it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JEBRCPR21QJ4P9RT0CJ8FE\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T02:30:10Z",
+          "tree_id": "90de8a5f244632b99bba76f379ad40a875b7d1aa",
+          "url": "https://github.com/purlis/purlis/commit/f50c2ef6063b58dd3cc17ffd291ec51819cdd5cc"
+        },
+        "date": 1795921580279,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5518265,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.539, 0.541, 0.552, 0.557, 0.566 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3431925,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.282, 16.317, 16.343, 16.394, 16.464 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.6997125,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.059, 101.562, 101.700, 102.388, 102.586 ms"
           }
         ]
       }
