@@ -624,47 +624,29 @@ mod tests {
         // `generate_context!` reads the config handed to `tauri build --config` (TAURI_CONFIG)
         // and the capabilities and permissions in OUT_DIR without telling rustc, so a cache
         // answered a build whose e2e capability had changed with the ACL before it (run
-        // 46275248229: `set_focus not allowed by ACL`). This test's own dep-info is the crate's.
-        let exe = std::env::current_exe().expect("the test binary");
-        let dep_info = std::fs::read_to_string(exe.with_extension("d"))
-            .unwrap_or_else(|why| panic!("{}'s dep-info: {why}", exe.display()));
-        let workspace = src_tauri()
-            .ancestors()
-            .nth(2)
-            .expect("app/src-tauri is in the workspace")
-            .to_owned();
-        let listed: BTreeSet<PathBuf> = dep_info
-            .lines()
-            .filter(|line| !line.starts_with('#'))
-            .filter_map(|line| line.split_once(": "))
-            // Make's syntax: a space inside a path is written `\ `.
-            .flat_map(|(_, inputs)| {
-                inputs
-                    .replace("\\ ", "\u{0}")
-                    .split(' ')
-                    .map(|input| input.replace('\u{0}', " "))
-                    .collect::<Vec<_>>()
-            })
-            .filter(|input| !input.is_empty())
-            // A relative one is the workspace's, where Cargo runs rustc. Only these paths are
-            // read, never the tree.
-            .map(|input| workspace.join(input))
-            .map(|input| std::fs::canonicalize(&input).unwrap_or(input))
-            .collect();
-        let out = PathBuf::from(env!("OUT_DIR"));
-        for input in [
-            src_tauri().join("tauri.conf.json"),
-            out.join("tauri-config.json"),
-            out.join("capabilities.json"),
-            out.join("acl-manifests.json"),
+        // 46275248229: `set_focus not allowed by ACL`). `lib.rs` includes each of them with
+        // `include_bytes!`, and rustc names every file a crate includes in its dep-info. The
+        // test reads the source rather than the dep-info itself: a test run from a nextest
+        // archive has no `.d` beside its binary (#8296's first CI run).
+        let lib = std::fs::read_to_string(src_tauri().join("src/lib.rs")).expect("lib.rs");
+        for include in [
+            r#"include_bytes!("../tauri.conf.json")"#,
+            r#"include_bytes!(concat!(env!("OUT_DIR"), "/tauri-config.json"))"#,
+            r#"include_bytes!(concat!(env!("OUT_DIR"), "/capabilities.json"))"#,
+            r#"include_bytes!(concat!(env!("OUT_DIR"), "/acl-manifests.json"))"#,
         ] {
-            let input = std::fs::canonicalize(&input).unwrap_or(input);
             assert!(
-                listed.contains(&input),
-                "rustc is not told of {}, which tauri::generate_context! reads",
-                input.display()
+                lib.contains(include),
+                "lib.rs no longer has {include}, so rustc is not told of an input \
+                 tauri::generate_context! reads"
             );
         }
+        // And the merged config the second one includes is the one build.rs writes.
+        let out = PathBuf::from(env!("OUT_DIR"));
+        assert!(
+            out.join("tauri-config.json").is_file(),
+            "build.rs wrote no tauri-config.json to OUT_DIR"
+        );
     }
 
     /// The directives of `tauri.conf.json`'s Content-Security-Policy, by name.
