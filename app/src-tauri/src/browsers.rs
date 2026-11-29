@@ -2182,7 +2182,7 @@ pub async fn open_browser(
     #[cfg(unix)]
     {
         let browsers = browsers(&app)?;
-        crate::off_the_window("starting a browser", move || {
+        crate::answer("open_browser", "starting a browser", move || {
             // It reaches what the project's browsers reach, and asks of a new site (#2176).
             let reach = crate::chatbrowsers::person_reach(&held);
             let program = browsers.open_for_the_person(held.root(), Some(reach))?;
@@ -2241,7 +2241,7 @@ pub async fn go_browser(
         if !browsers.started_in(held.root(), &program) {
             return Err(NOT_THIS_PROJECTS.to_owned());
         }
-        crate::off_the_window("sending a browser to an address", move || {
+        crate::answer("go_browser", "sending a browser to an address", move || {
             let address = purlis_core::browsers::typed::address_of(&address)?;
             let reach = match handed {
                 Some(session) => {
@@ -2341,7 +2341,7 @@ pub async fn watch_browser(
         let said = frames.clone();
         let paged = frames.clone();
         let told = frames.clone();
-        crate::off_the_window("opening a browser view", move || {
+        crate::answer("watch_browser", "opening a browser view", move || {
             browsers
                 .watch(
                     &program,
@@ -2419,7 +2419,7 @@ pub async fn unwatch_browser(
     #[cfg(unix)]
     {
         let browsers = browsers(&app)?;
-        crate::off_the_window("closing a browser view", move || {
+        crate::answer("unwatch_browser", "closing a browser view", move || {
             browsers.unwatch(&program, view)
         })
         .await
@@ -2445,7 +2445,7 @@ pub async fn take_over_browser(
     #[cfg(unix)]
     {
         let browsers = browsers(&app)?;
-        crate::off_the_window("taking a browser over", move || {
+        crate::answer("take_over_browser", "taking a browser over", move || {
             crate::chatbrowsers::person_will_drive(&projects, &program);
             browsers.take_over(&program)?;
             crate::browserneedsyou::taken_over(&projects, &program);
@@ -2475,7 +2475,7 @@ pub async fn hand_back_browser(
     #[cfg(unix)]
     {
         let browsers = browsers(&app)?;
-        crate::off_the_window("handing a browser back", move || {
+        crate::answer("hand_back_browser", "handing a browser back", move || {
             browsers.hand_back(&program)?;
             crate::chatbrowsers::person_drove(&projects, &program, false);
             crate::browserneedsyou::handed_back(&projects, &program);
@@ -2501,7 +2501,7 @@ pub async fn browser_input(
     #[cfg(unix)]
     {
         let browsers = browsers(&app)?;
-        crate::off_the_window("sending input to a browser", move || {
+        crate::answer("browser_input", "sending input to a browser", move || {
             browsers.input(&program, input)
         })
         .await
@@ -2525,7 +2525,7 @@ pub async fn size_browser(
     #[cfg(unix)]
     {
         let browsers = browsers(&app)?;
-        crate::off_the_window("sizing a browser", move || {
+        crate::answer("size_browser", "sizing a browser", move || {
             browsers.size(&program, width, height)
         })
         .await
@@ -2555,7 +2555,7 @@ pub async fn inspect_browser(
     #[cfg(unix)]
     {
         let browsers = browsers(&app)?;
-        crate::off_the_window("opening DevTools", move || {
+        crate::answer("inspect_browser", "opening DevTools", move || {
             browsers.inspect(&program, width, height)
         })
         .await
@@ -2581,7 +2581,7 @@ pub async fn watch_inspector(
         use base64::Engine as _;
         let browsers = browsers(&app)?;
         let said = frames.clone();
-        crate::off_the_window("opening a DevTools view", move || {
+        crate::answer("watch_inspector", "opening a DevTools view", move || {
             browsers.watch_inspector(
                 &program,
                 Box::new(move |aim, image| {
@@ -2627,7 +2627,7 @@ pub async fn inspector_input(
     #[cfg(unix)]
     {
         let browsers = browsers(&app)?;
-        crate::off_the_window("sending input to DevTools", move || {
+        crate::answer("inspector_input", "sending input to DevTools", move || {
             browsers.inspector_input(&program, input)
         })
         .await
@@ -2661,7 +2661,7 @@ pub async fn close_browser(
     #[cfg(unix)]
     {
         let browsers = browsers(&app)?;
-        crate::off_the_window("ending a browser", move || {
+        crate::answer("close_browser", "ending a browser", move || {
             browsers.closed_by(&program, purlis_core::eventlog::browsing::Closer::Person);
             browsers.close(&program)?;
             // A pinned one whose chat closed leaves its rows (#2022).
@@ -2700,9 +2700,11 @@ pub async fn hand_browser_to_chat(
         let opened_here = browsers(&app)
             .map(|browsers| browsers.started_in(held.root(), &program))
             .unwrap_or(false);
-        crate::off_the_window("handing a browser to a chat", move || {
-            crate::chatbrowsers::handed(&held, &program, session, opened_here)
-        })
+        crate::answer(
+            "hand_browser_to_chat",
+            "handing a browser to a chat",
+            move || crate::chatbrowsers::handed(&held, &program, session, opened_here),
+        )
         .await
     }
     #[cfg(not(unix))]

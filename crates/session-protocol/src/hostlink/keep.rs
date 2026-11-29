@@ -217,18 +217,19 @@ pub fn keep_linked<C: Connector>(
     let woken = std::sync::Arc::clone(&wake);
     // The steps the caller is inside, so a link made for a step names it (`steps`, #7182): a step
     // that has ended is named no more, so one kept past it, linking again, is inside nothing.
-    // The Start it was made for is named until the link first comes up (#7864): a redial after
-    // that is for no Start, and joins no Start's lines.
+    // The Start it was made for is named by its first dial alone, and only while that Start
+    // still runs (#7864, #7927): every redial, whether the link dropped or never came up, is for
+    // no Start, and joins no Start's lines; so is a first dial after the Start was cancelled.
     let made_for = crate::steps::current();
     tokio::spawn(made_for.clone().without_start().future(async move {
         let mut ups: u64 = 0;
         // Each try since the link was last up, for its `link_dial` line (#7864).
         let tries = std::sync::atomic::AtomicU32::new(0);
-        let came_up = std::sync::atomic::AtomicBool::new(false);
+        let dialled = std::sync::atomic::AtomicBool::new(false);
         let dial = || async {
             let attempt = tries.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
             let begun = || crate::steps::begin(crate::steps::Name::LinkDial).attempt(attempt);
-            let mut step = if came_up.load(std::sync::atomic::Ordering::Relaxed) {
+            let mut step = if dialled.swap(true, std::sync::atomic::Ordering::Relaxed) {
                 begun()
             } else {
                 made_for.run(begun)
@@ -279,7 +280,6 @@ pub fn keep_linked<C: Connector>(
             match &linked {
                 Ok(_) => {
                     tries.store(0, std::sync::atomic::Ordering::Relaxed);
-                    came_up.store(true, std::sync::atomic::Ordering::Relaxed);
                     step.done();
                 }
                 Err(down) => step.found(cause_of(down, handshake_cause)),

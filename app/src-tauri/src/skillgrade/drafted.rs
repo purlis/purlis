@@ -127,7 +127,7 @@ pub(crate) async fn skill_draft_grade(
     draft: String,
 ) -> Result<SkillDraftGrade, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading a draft's grade", move || {
+    crate::answer("skill_draft_grade", "reading a draft's grade", move || {
         flag_on()?;
         let one = drafts::one(held.root(), &draft)?;
         Ok(SkillDraftGrade::of(
@@ -178,17 +178,21 @@ pub(crate) async fn skill_draft_grade_plan(
 ) -> Result<SkillGradePlan, String> {
     let held = planes.held(&plane)?;
     let executor = views.executor();
-    crate::off_the_window("reading what a grade runs", move || {
-        flag_on()?;
-        plan_of_draft(
-            held.root(),
-            &plane,
-            &draft,
-            (profile, model),
-            &evals,
-            (graders_here(&executor, held.root()), grader.as_deref()),
-        )
-    })
+    crate::answer(
+        "skill_draft_grade_plan",
+        "reading what a grade runs",
+        move || {
+            flag_on()?;
+            plan_of_draft(
+                held.root(),
+                &plane,
+                &draft,
+                (profile, model),
+                &evals,
+                (graders_here(&executor, held.root()), grader.as_deref()),
+            )
+        },
+    )
     .await
 }
 
@@ -211,18 +215,22 @@ pub(crate) async fn skill_draft_grade_set_cap(
 ) -> Result<SkillGradePlan, String> {
     let held = planes.held(&plane)?;
     let executor = views.executor();
-    crate::off_the_window("setting a grade's cap", move || {
-        flag_on()?;
-        set_cap(held.root(), tokens)?;
-        plan_of_draft(
-            held.root(),
-            &plane,
-            &draft,
-            (profile, model),
-            &evals,
-            (graders_here(&executor, held.root()), grader.as_deref()),
-        )
-    })
+    crate::answer(
+        "skill_draft_grade_set_cap",
+        "setting a grade's cap",
+        move || {
+            flag_on()?;
+            set_cap(held.root(), tokens)?;
+            plan_of_draft(
+                held.root(),
+                &plane,
+                &draft,
+                (profile, model),
+                &evals,
+                (graders_here(&executor, held.root()), grader.as_deref()),
+            )
+        },
+    )
     .await
 }
 
@@ -245,7 +253,7 @@ pub(crate) async fn skill_draft_grade_start(
 ) -> Result<String, String> {
     let held = planes.held(&plane)?;
     let executor = app.state::<crate::views::Views>().executor();
-    crate::off_the_window("starting a grade", move || {
+    crate::answer("skill_draft_grade_start", "starting a grade", move || {
         flag_on()?;
         let one = drafts::one(held.root(), &draft)?;
         let on = chats_on(held.root(), profile.clone(), model.clone());

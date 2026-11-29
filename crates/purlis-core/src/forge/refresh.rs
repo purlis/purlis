@@ -65,6 +65,26 @@ use super::{Failure, ForgeError};
 /// How long before its expiry a token is renewed (ADR 0077 §3).
 pub const AHEAD: Duration = Duration::from_secs(5 * 60);
 
+/// The least a chat is told to wait before it tries again, while a sign-in renews.
+pub const LEAST_RETRY: Duration = Duration::from_secs(15);
+
+/// The least time between two renewals the forge's `401` forces on one account, whatever its
+/// expiry says: a forge that refuses even a token it just issued is not asked for a new pair on
+/// every request (#8025).
+pub const FORCED_GAP: Duration = Duration::from_secs(60);
+
+/// What a token the forge refused comes to ([`Refresher::renew_refused`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AfterRefusal {
+    /// Another token is kept now: the request may be sent again with it.
+    Renewed,
+    /// The token could not be renewed now. A renewal is tried again after this.
+    RetryIn(Duration),
+    /// Nothing will renew it: a token the person gave purlis, a grant with no refresh token, or
+    /// a sign-in the forge ended. The person signs in again.
+    SignInAgain,
+}
+
 /// One refresh at a time in this process, whatever the account.
 pub(super) static REFRESHING: Mutex<()> = Mutex::new(());
 
@@ -130,6 +150,8 @@ pub fn tell_of_trouble(
 #[derive(Default)]
 struct Going {
     failures: u32,
+    /// When a `401` last forced a renewal (seconds since the epoch), [`FORCED_GAP`].
+    forced_at: Option<u64>,
     /// Not before this (seconds since the epoch).
     retry_at: u64,
     told_failing: bool,
@@ -285,9 +307,77 @@ impl Refresher {
         now: u64,
         ahead: Duration,
     ) -> Result<SecretString, ForgeError> {
+        self.token_with(account, now, ahead, None)
+    }
+
+    /// **The forge answered `401` to `refused`**, a token this process handed out for `account`
+    /// (#8025). What this process remembers of the item is forgotten, and the item is read afresh
+    /// under the renewal's locks: a token another process renewed since is used as it is, and one
+    /// that is still the refused one is renewed **once**, now, whatever its expiry says. A renewal
+    /// already under way is waited for, not repeated: the lock is one, and the one that waited
+    /// reads the new pair. A renewal is forced at most once in [`FORCED_GAP`] for one account.
+    /// Answers [`AfterRefusal::Renewed`] when a token other than the refused one is now kept;
+    /// [`AfterRefusal::SignInAgain`] when nothing will renew it; and otherwise how long until a
+    /// renewal is tried again. Nothing here ends the sign-in but the forge's own word that the
+    /// grant is over, as for any renewal.
+    pub fn renew_refused(&self, account: &ForgeAccount, refused: &[u8], now: u64) -> AfterRefusal {
+        let keyring = accounts::keyring_at(&self.config_root);
+        accounts::forget(keyring.as_ref(), account);
+        let gap_ends =
+            going(&account.id, |g| g.forced_at).map(|at| at.saturating_add(FORCED_GAP.as_secs()));
+        let forcing = gap_ends.is_none_or(|ends| now >= ends);
+        let token = self.token_with(account, now, AHEAD, forcing.then_some(refused));
+        if forcing {
+            going(&account.id, |g| g.forced_at = Some(now));
+        }
+        match token {
+            Ok(token) if token.expose_secret().as_bytes() != refused => AfterRefusal::Renewed,
+            Err(why) if why.failure() == &Failure::Auth => AfterRefusal::SignInAgain,
+            Err(_) => AfterRefusal::RetryIn(self.retry_in(account, now)),
+            Ok(_) => {
+                let renewable = matches!(account.method, Method::Device | Method::Pkce)
+                    && self
+                        .read(keyring.as_ref(), account)
+                        .is_ok_and(|kept| kept.refresh.is_some());
+                match (renewable, gap_ends) {
+                    (false, _) => AfterRefusal::SignInAgain,
+                    (true, Some(ends)) if !forcing => AfterRefusal::RetryIn(
+                        Duration::from_secs(ends.saturating_sub(now)).max(LEAST_RETRY),
+                    ),
+                    (true, _) => AfterRefusal::RetryIn(self.retry_in(account, now)),
+                }
+            }
+        }
+    }
+
+    /// How long until a renewal of `account` is tried again, at `now`: the backoff after a forge
+    /// that could not be reached, and never less than [`LEAST_RETRY`].
+    pub fn retry_in(&self, account: &ForgeAccount, now: u64) -> Duration {
+        let at = going(&account.id, |g| g.retry_at);
+        Duration::from_secs(at.saturating_sub(now)).max(LEAST_RETRY)
+    }
+
+    /// [`Self::token_ahead`], renewing also a token that is `refused`, one the forge answered
+    /// `401` to.
+    fn token_with(
+        &self,
+        account: &ForgeAccount,
+        now: u64,
+        ahead: Duration,
+        refused: Option<&[u8]>,
+    ) -> Result<SecretString, ForgeError> {
+        // Only a grant purlis made is renewed; a token the forge refused is otherwise kept as it
+        // is, and the caller sends nothing more with it.
+        let stale = |kept: &Kept| {
+            matches!(account.method, Method::Device | Method::Pkce)
+                && refused.is_some_and(|r| kept.access.expose_secret().as_bytes() == r)
+        };
         let keyring = accounts::keyring_at(&self.config_root);
         let kept = self.read(keyring.as_ref(), account)?;
-        if !due(account, &kept, now, ahead) && !pending(|all| all.contains_key(&account.id)) {
+        if !due(account, &kept, now, ahead)
+            && !stale(&kept)
+            && !pending(|all| all.contains_key(&account.id))
+        {
             return Ok(kept.access);
         }
         let _one = REFRESHING.lock().unwrap_or_else(|e| e.into_inner());
@@ -330,7 +420,7 @@ impl Refresher {
         // process (the session host, the window) may have: read afresh, past this process's
         // memory, so a spent refresh token is never sent (#2656).
         let kept = self.read_afresh(keyring.as_ref(), account)?;
-        if !due(account, &kept, now, ahead) {
+        if !due(account, &kept, now, ahead) && !stale(&kept) {
             return Ok(kept.access);
         }
         let expired = kept.expires_at.is_some_and(|at| at <= now);
@@ -1791,5 +1881,190 @@ pub(crate) mod tests {
 
         assert!(!told(&Trouble::SecondSignInRefused));
         assert!(told(&Trouble::ScopesUnknown), "another kind must stay told");
+    }
+
+    // ---- a token the forge refused (#8025) ----------------------------------------------------
+
+    #[test]
+    fn a_token_past_its_expiry_is_renewed_before_it_is_handed_out() {
+        for past in [0, 1, LASTS] {
+            let machine = machine(Kind::GitHub, "github.com", Method::Device);
+            let forge = Arc::new(StandIn::answering(&[Ok((200, RENEWED))]));
+            let token = machine
+                .refresher(&forge)
+                .token_at(&machine.account, machine.expires_at + past)
+                .unwrap();
+            assert_eq!(token.expose_secret(), "second-access-value", "{past}s past");
+            assert_eq!(forge.posted.lock().unwrap().len(), 1, "{past}s past");
+        }
+    }
+
+    #[test]
+    fn two_requests_during_one_renewal_share_it_and_the_forge_is_asked_once() {
+        let machine = machine(Kind::GitHub, "github.com", Method::Device);
+        let forge = Arc::new(StandIn::answering(&[
+            Ok((200, RENEWED)),
+            Ok((200, RENEWED)),
+        ]));
+        let refresher = machine.refresher(&forge);
+        let now = machine.expires_at;
+        let tokens: Vec<String> = std::thread::scope(|scope| {
+            let asks: Vec<_> = (0..2)
+                .map(|_| {
+                    scope.spawn(|| {
+                        refresher
+                            .token_at(&machine.account, now)
+                            .unwrap()
+                            .expose_secret()
+                            .to_string()
+                    })
+                })
+                .collect();
+            asks.into_iter().map(|a| a.join().unwrap()).collect()
+        });
+        assert_eq!(tokens, ["second-access-value", "second-access-value"]);
+        assert_eq!(forge.posted.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_token_the_forge_refused_is_renewed_once_though_it_has_time_left() {
+        let machine = machine(Kind::GitHub, "github.com", Method::Device);
+        let forge = Arc::new(StandIn::answering(&[
+            Ok((200, RENEWED)),
+            Ok((200, RENEWED)),
+        ]));
+        let refresher = machine.refresher(&forge);
+        let now = machine.expires_at - 2 * 60 * 60;
+        assert_eq!(
+            refresher.renew_refused(&machine.account, b"first-access-value", now),
+            AfterRefusal::Renewed
+        );
+        assert_eq!(forge.posted.lock().unwrap().len(), 1);
+        let token = refresher.token_at(&machine.account, now).unwrap();
+        assert_eq!(token.expose_secret(), "second-access-value");
+        // The refused token reported again, now that another is kept, renews nothing more.
+        assert_eq!(
+            refresher.renew_refused(&machine.account, b"first-access-value", now),
+            AfterRefusal::Renewed
+        );
+        assert_eq!(forge.posted.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_refused_token_another_process_already_replaced_is_read_afresh_and_not_renewed() {
+        use crate::secrets::keyring::Store as _;
+        let machine = machine(Kind::GitHub, "github.com", Method::Device);
+        let forge = Arc::new(StandIn::answering(&[]));
+        let refresher = machine.refresher(&forge);
+        let now = machine.expires_at - 2 * 60 * 60;
+        // This process remembers the first pair; the session host renewed it meanwhile.
+        refresher.token_at(&machine.account, now).unwrap();
+        let other_process = crate::secrets::keyring::FileStore::at(
+            crate::machine::dir(machine.home.path()).join(crate::secrets::keyring::STUB_FILE),
+        );
+        let renewed = format!(
+            r#"{{"access":"second-access-value","refresh":"second-refresh-value","expires_at":{}}}"#,
+            machine.expires_at + LASTS
+        );
+        other_process
+            .set(&accounts::service(&machine.account), "token", &renewed)
+            .unwrap();
+        assert_eq!(
+            refresher.renew_refused(&machine.account, b"first-access-value", now),
+            AfterRefusal::Renewed
+        );
+        assert!(forge.posted.lock().unwrap().is_empty());
+        let token = refresher.token_at(&machine.account, now).unwrap();
+        assert_eq!(token.expose_secret(), "second-access-value");
+    }
+
+    #[test]
+    fn a_refused_token_whose_renewal_cannot_be_made_says_when_it_is_tried_again() {
+        let machine = machine(Kind::GitHub, "github.com", Method::Device);
+        let forge = Arc::new(StandIn::answering(&[Err("timed out")]));
+        let refresher = machine.refresher(&forge);
+        let now = machine.expires_at - 2 * 60 * 60;
+        assert_eq!(
+            refresher.renew_refused(&machine.account, b"first-access-value", now),
+            AfterRefusal::RetryIn(backoff(1).max(LEAST_RETRY)),
+            "a renewal that could not be made says when it is tried again"
+        );
+        // The sign-in stands: nothing ends it but the forge's word.
+        assert_eq!(machine.listed().state, State::SignedIn);
+        assert_eq!(forge.posted.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_token_the_forge_refuses_again_soon_after_a_forced_renewal_is_not_renewed_again_until_the_gap_ends()
+     {
+        let machine = machine(Kind::GitHub, "github.com", Method::Device);
+        let third = r#"{"access_token": "third-access-value", "scope": "repo,read:org",
+                        "expires_in": 28800, "refresh_token": "third-refresh-value"}"#;
+        let forge = Arc::new(StandIn::answering(&[Ok((200, RENEWED)), Ok((200, third))]));
+        let refresher = machine.refresher(&forge);
+        let now = machine.expires_at - 2 * 60 * 60;
+        assert_eq!(
+            refresher.renew_refused(&machine.account, b"first-access-value", now),
+            AfterRefusal::Renewed
+        );
+        // The forge refuses the token it just issued: not renewed again yet, and the chat waits.
+        let soon = now + 10;
+        assert_eq!(
+            refresher.renew_refused(&machine.account, b"second-access-value", soon),
+            AfterRefusal::RetryIn(FORCED_GAP - Duration::from_secs(10))
+        );
+        assert_eq!(
+            forge.posted.lock().unwrap().len(),
+            1,
+            "one renewal in the gap"
+        );
+        // Once the gap is over, it is renewed again.
+        let later = now + FORCED_GAP.as_secs();
+        assert_eq!(
+            refresher.renew_refused(&machine.account, b"second-access-value", later),
+            AfterRefusal::Renewed
+        );
+        assert_eq!(forge.posted.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_refused_token_nothing_can_renew_says_to_sign_in_again_and_asks_no_forge() {
+        use crate::secrets::keyring::Store as _;
+        let machine = machine(Kind::GitHub, "github.com", Method::Device);
+        let forge = Arc::new(StandIn::answering(&[]));
+        let refresher = machine.refresher(&forge);
+        let now = machine.expires_at - 2 * 60 * 60;
+        // A grant kept with no refresh token: nothing can renew it.
+        let store = crate::secrets::keyring::FileStore::at(
+            crate::machine::dir(machine.home.path()).join(crate::secrets::keyring::STUB_FILE),
+        );
+        let kept = format!(
+            r#"{{"access":"first-access-value","expires_at":{}}}"#,
+            machine.expires_at
+        );
+        store
+            .set(&accounts::service(&machine.account), "token", &kept)
+            .unwrap();
+        assert_eq!(
+            refresher.renew_refused(&machine.account, b"first-access-value", now),
+            AfterRefusal::SignInAgain
+        );
+        assert!(forge.posted.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_refused_token_whose_grant_the_forge_ended_says_to_sign_in_again_not_to_wait() {
+        let machine = machine(Kind::GitHub, "github.com", Method::Device);
+        let forge = Arc::new(StandIn::answering(&[Ok((
+            400,
+            r#"{"error": "invalid_grant"}"#,
+        ))]));
+        let refresher = machine.refresher(&forge);
+        let now = machine.expires_at - 2 * 60 * 60;
+        assert_eq!(
+            refresher.renew_refused(&machine.account, b"first-access-value", now),
+            AfterRefusal::SignInAgain
+        );
+        assert_eq!(machine.listed().state, State::SignedOut);
     }
 }

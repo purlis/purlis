@@ -147,13 +147,41 @@ pub struct Credential {
 pub enum CredentialError {
     /// The person has no credential on this host, or it is not readable now.
     Unavailable,
+    /// The person's credential is being renewed, or its renewal could not be made just now (the
+    /// forge could not be reached, or it is not asked again yet): the chat is told to try again
+    /// after `retry_in`, never that it has no sign-in (#8025).
+    Renewing { retry_in: Duration },
 }
 
 /// Where the real credential comes from. Slice C implements it (the keyring's `purlis/@forge/…`
-/// items, ADR 0128 D3); it reads what is stored and never refreshes.
+/// items, ADR 0128 D3).
 pub trait CredentialSource: Send + Sync {
     fn credential_for(&self, request: &CredentialRequest) -> Result<Credential, CredentialError>;
+
+    /// The forge answered `401` to `refused`, the secret this source gave for `request`. A source
+    /// that remembers its credential forgets it, and one that can renew it renews it **once**, so
+    /// that the next [`Self::credential_for`] answers with a credential the forge takes (#8025).
+    /// A source that can do neither leaves this as it is: nothing will renew its credential, so
+    /// the proxy sends nothing more and the chat is refused as with no sign-in.
+    fn refused(&self, _request: &CredentialRequest, _refused: &[u8]) -> CredentialRefused {
+        CredentialRefused::SignInAgain
+    }
 }
+
+/// What the credential's source made of the forge's `401` ([`CredentialSource::refused`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredentialRefused {
+    /// It holds another credential now: the request is decided again and sent once more.
+    Renewed,
+    /// It could not renew the credential now, and tries again after this: the chat is told to
+    /// wait ([`Refusal::CredentialRenewing`]).
+    RetryIn(Duration),
+    /// Nothing will renew it: the chat is refused as with no sign-in ([`Refusal::NoCredential`]).
+    SignInAgain,
+}
+
+/// How long a chat is told to wait when a credential's source gives no time of its own.
+pub const RENEWAL_RETRY: Duration = Duration::from_secs(60);
 
 /// The stub until slice C lands: nobody has a credential, so every allowed request is refused
 /// with [`Refusal::NoCredential`].
@@ -265,6 +293,9 @@ pub struct Forwarded {
     /// a forge or a proxy may give it back. The listener reads the answer for these; memory only,
     /// and zeroed with the request.
     needles: Vec<zeroize::Zeroizing<Vec<u8>>>,
+    /// What the credential source was asked and gave, when the request is credentialed: what a
+    /// `401` is reported against ([`ForgeProxy::credential_refused`]). Boxed: only a `401` reads it.
+    given: Option<Box<Given>>,
     /// The host the request is for, and the allowed repo (empty for a public one): what the
     /// listener tells the core of a push's advertisement and its outcome.
     pub host: String,
@@ -272,6 +303,15 @@ pub struct Forwarded {
     /// Which forge's rules the request was decided under; `None` for a fetch the listener makes
     /// for itself (an LFS object). A redirect is followed by the rules of this one.
     pub kind: Option<Kind>,
+}
+
+/// The credential a request was given, and what it was given for.
+struct Given {
+    /// What the credential source was asked.
+    asked: CredentialRequest,
+    /// The credential as it was put in: what a retry after a `401` is compared with
+    /// ([`Forwarded::same_credential`]). Memory only, zeroed with the request.
+    sent: zeroize::Zeroizing<Vec<u8>>,
 }
 
 impl Forwarded {
@@ -291,6 +331,7 @@ impl Forwarded {
             host: host.to_string(),
             repo: String::new(),
             kind: None,
+            given: None,
         }
     }
 
@@ -314,12 +355,37 @@ impl Forwarded {
             host: self.host.clone(),
             repo: String::new(),
             kind: self.kind,
+            given: None,
         }
     }
 
     /// The byte strings the answer to this request may not contain.
     pub fn leak_needles(&self) -> impl Iterator<Item = &[u8]> {
         self.needles.iter().map(|n| n.as_slice())
+    }
+
+    /// The credential this request carries, as it was put in, or `None` for a
+    /// request that carries none.
+    fn credential(&self) -> Option<&[u8]> {
+        self.credentialed
+            .then(|| self.given.as_ref().map(|g| g.sent.as_slice()))
+            .flatten()
+    }
+
+    /// What the answer to `other` may not hold, which the answer to this one may not hold either:
+    /// a request sent again after a `401` is read also for the credential that was refused.
+    pub(crate) fn also_never(&mut self, other: &Forwarded) {
+        for needle in &other.needles {
+            if !self.needles.contains(needle) {
+                self.needles.push(zeroize::Zeroizing::new(needle.to_vec()));
+            }
+        }
+    }
+
+    /// Whether this request and `other` carry the same credential: a retry that would send the
+    /// one the forge just refused is not sent.
+    pub fn same_credential(&self, other: &Forwarded) -> bool {
+        self.credential().is_some() && self.credential() == other.credential()
     }
 }
 
@@ -366,6 +432,9 @@ pub struct ForgeProxy {
     /// counted once in [`COUNT_WINDOW`], so a chat retrying in a loop writes one line, not the
     /// enforcement log's cap.
     counted: Mutex<HashMap<(ChatId, &'static str, String), Instant>>,
+    /// Per chat, the host whose credential is renewing and when the chat may try again: what a
+    /// [`Refusal::CredentialRenewing`] tells it.
+    renewing: Mutex<HashMap<ChatId, (String, Instant)>>,
 }
 
 /// How long one refusal, by its chat, rule and `host:port`, is counted once (#7779).
@@ -399,6 +468,7 @@ impl ForgeProxy {
             recorded: None,
             refusals: None,
             counted: Mutex::new(HashMap::new()),
+            renewing: Mutex::new(HashMap::new()),
         }
     }
 
@@ -425,6 +495,9 @@ impl ForgeProxy {
         headers: &[(String, String)],
         refusal: Refusal,
     ) -> Option<String> {
+        if refusal == Refusal::CredentialRenewing {
+            return Some(self.renewing_said(chat));
+        }
         if !said::is_said(refusal) {
             return None;
         }
@@ -444,6 +517,50 @@ impl ForgeProxy {
             _ => said::MergeHeld::Otherwise,
         };
         said::said(refusal, &place, merge)
+    }
+
+    /// The forge answered `401` to `forwarded`, a credentialed request of `chat`'s: its credential
+    /// source is told, once, so that the next [`Self::handle`] of the request reads a renewed
+    /// credential (#8025). What the chat is told if it still cannot be sent is noted here. A
+    /// request that carried no credential has nothing to renew.
+    pub fn credential_refused(&self, chat: &ChatId, forwarded: &Forwarded) -> CredentialRefused {
+        let (Some(Given { asked, .. }), Some(refused)) =
+            (forwarded.given.as_deref(), forwarded.credential())
+        else {
+            return CredentialRefused::SignInAgain;
+        };
+        let answer = self.credentials.refused(asked, refused);
+        let wait = match answer {
+            CredentialRefused::RetryIn(wait) => wait,
+            CredentialRefused::Renewed | CredentialRefused::SignInAgain => RENEWAL_RETRY,
+        };
+        self.note_renewing(chat, &asked.host, wait);
+        answer
+    }
+
+    /// `chat` is told that `host`'s credential is renewing, and to try again after `retry_in`.
+    fn note_renewing(&self, chat: &ChatId, host: &str, retry_in: Duration) {
+        self.renewing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(chat.clone(), (host.to_owned(), Instant::now() + retry_in));
+    }
+
+    /// What [`Refusal::CredentialRenewing`] tells `chat`: whose credential, and when to try again.
+    /// It names the recorded host the proxy decided the request for (never the request's own
+    /// words) and a number of seconds, never a token.
+    fn renewing_said(&self, chat: &ChatId) -> String {
+        let noted = self
+            .renewing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(chat)
+            .cloned();
+        let (host, wait) = match noted {
+            Some((host, at)) => (host, at.saturating_duration_since(Instant::now())),
+            None => ("this forge".to_owned(), RENEWAL_RETRY),
+        };
+        said::renewing(&host, wait)
     }
 
     /// Tell [`Self::with_refusals`]' sink of `refusal`, where it is one of the two kinds, once in
@@ -651,9 +768,14 @@ impl ForgeProxy {
         }
     }
 
-    /// A chat ends: its sentinel stops working at once, and its policy goes. Its audit stays.
+    /// A chat ends: its sentinel stops working at once, and its policy goes, with any renewal it
+    /// was told to wait for. Its audit stays.
     pub fn retire(&self, chat: &ChatId) {
         self.policies
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(chat);
+        self.renewing
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(chat);
@@ -893,6 +1015,7 @@ impl ForgeProxy {
                 host: allowed.host,
                 repo: allowed.repo,
                 kind: Some(allowed.kind),
+                given: None,
             });
         }
         let request = |repo_id: Option<u64>, repo: &str| CredentialRequest {
@@ -924,15 +1047,31 @@ impl ForgeProxy {
                         Some(held) if held.account.is_some() && held.account == next.account => {}
                         Some(_) => outcome = Err(CredentialError::Unavailable),
                     },
-                    Err(why) => outcome = Err(why),
+                    // A repo that will not be served outweighs one whose credential is renewing:
+                    // waiting would not change its answer.
+                    Err(why) if outcome != Err(CredentialError::Unavailable) => outcome = Err(why),
+                    Err(_) => {}
                 }
             }
             outcome.and_then(|()| first.ok_or(CredentialError::Unavailable))
         };
-        let Ok(credential) = credential else {
-            return self.refuse(chat, inbound, Some(&allowed), Refusal::NoCredential);
+        let credential = match credential {
+            Ok(credential) => credential,
+            Err(CredentialError::Renewing { retry_in }) => {
+                self.note_renewing(chat, &allowed.host, retry_in);
+                return self.refuse(chat, inbound, Some(&allowed), Refusal::CredentialRenewing);
+            }
+            Err(CredentialError::Unavailable) => {
+                return self.refuse(chat, inbound, Some(&allowed), Refusal::NoCredential);
+            }
         };
-        let Some((mut headers, needles)) = swap_credential(inbound.headers, &allowed, credential)
+        // A `401` is reported against what was asked: the request's repo, or a document's first.
+        let asked = match allowed.touched.first() {
+            Some(repo) => request(repo.repo_id, &repo.repo),
+            None => request(allowed.repo_id, &allowed.repo),
+        };
+        let Some((mut headers, needles, sent)) =
+            swap_credential(inbound.headers, &allowed, credential)
         else {
             return self.refuse(chat, inbound, Some(&allowed), Refusal::NoCredential);
         };
@@ -956,6 +1095,7 @@ impl ForgeProxy {
             host: allowed.host,
             repo: allowed.repo,
             kind: Some(allowed.kind),
+            given: Some(Box::new(Given { asked, sent })),
         })
     }
 
@@ -1124,7 +1264,11 @@ fn swap_credential(
     sent: &[(String, String)],
     allowed: &Allowed,
     credential: Credential,
-) -> Option<(Vec<(String, String)>, Vec<zeroize::Zeroizing<Vec<u8>>>)> {
+) -> Option<(
+    Vec<(String, String)>,
+    Vec<zeroize::Zeroizing<Vec<u8>>>,
+    zeroize::Zeroizing<Vec<u8>>,
+)> {
     let secret = zeroize::Zeroizing::new(credential.secret.into_inner());
     if secret.is_empty() || secret.bytes().any(|b| b.is_ascii_control()) {
         return None;
@@ -1148,7 +1292,8 @@ fn swap_credential(
         (policy::Surface::Api, _, _) => ("Authorization", format!("Bearer {}", secret.as_str())),
     };
     headers.push((name.to_string(), value));
-    Some((headers, needles))
+    let sent = zeroize::Zeroizing::new(secret.as_bytes().to_vec());
+    Some((headers, needles, sent))
 }
 
 /// The forms of a credential an answer must not hold: as it is, percent-encoded, in Base64
@@ -1276,5 +1421,40 @@ mod tests {
         let other = format!("x-access-token:{secret}x");
         let unrelated = data_encoding::BASE64.encode(other.replace("test", "tset").as_bytes());
         assert!(!found(&unrelated), "{unrelated}");
+    }
+
+    struct NoneToGive;
+
+    impl CredentialSource for NoneToGive {
+        fn credential_for(&self, _: &CredentialRequest) -> Result<Credential, CredentialError> {
+            Err(CredentialError::Unavailable)
+        }
+    }
+
+    /// The wait is said in whole seconds, rounded up, never fewer than one, and one is singular.
+    #[test]
+    fn a_renewal_wait_is_said_in_whole_seconds_and_one_second_is_singular() {
+        let said = |wait| said::renewing("github.com", wait);
+        assert!(said(Duration::ZERO).contains("Try again in 1 second;"));
+        assert!(said(Duration::from_millis(1500)).contains("Try again in 2 seconds;"));
+        assert!(said(Duration::from_secs(90)).contains("Try again in 90 seconds;"));
+    }
+
+    /// A chat that ends leaves no note of a renewal behind (#8025): what it was told to wait for
+    /// goes with its policy and sentinel.
+    #[test]
+    fn a_chat_that_ends_leaves_no_note_of_a_renewal_it_waited_for() {
+        let proxy = ForgeProxy::new(Box::new(NoneToGive), Box::new(policy::NoObjects));
+        let chat = ChatId::new("chat-1");
+        proxy.note_renewing(&chat, "github.com", Duration::from_secs(30));
+        assert!(proxy.renewing_said(&chat).contains("github.com"));
+        proxy.retire(&chat);
+        assert!(
+            proxy
+                .renewing
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty()
+        );
     }
 }

@@ -342,7 +342,7 @@ pub async fn policy_log(
 ) -> Result<PolicyLog, String> {
     let held = planes.held(&plane)?;
     let root = held.root().to_path_buf();
-    let logged = crate::off_the_window(READING_POLICY, move || Ok(logged_at(&root))).await?;
+    let logged = crate::answer("policy_log", READING_POLICY, move || Ok(logged_at(&root))).await?;
     Ok(log_of(logged, |chat| held.chats().session_of_id(chat)))
 }
 
@@ -359,7 +359,10 @@ pub async fn project_policy_state(
     plane: PlaneId,
 ) -> Result<PolicyState, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window(READING_POLICY, move || Ok(state_of(&root))).await
+    crate::answer("project_policy_state", READING_POLICY, move || {
+        Ok(state_of(&root))
+    })
+    .await
 }
 
 /// **Your press: accept the project's `[policy]` as its committed file said it when it was
@@ -377,7 +380,7 @@ pub async fn accept_project_policy(
 ) -> Result<PolicyState, String> {
     let held = planes.held(&plane)?;
     let (root, kept) = (held.root().to_path_buf(), held.prerequisites());
-    crate::off_the_window(READING_POLICY, move || {
+    crate::answer("accept_project_policy", READING_POLICY, move || {
         pressed(&root, &kept, &shown, || {
             every_other_list(&app.state::<Planes>(), &plane)
         })
@@ -427,11 +430,15 @@ pub async fn accept_project_policy_with_new_key(
 ) -> Result<PolicyState, String> {
     let held = planes.held(&plane)?;
     let (root, kept) = (held.root().to_path_buf(), held.prerequisites());
-    crate::off_the_window(READING_POLICY, move || {
-        new_key_pressed(&root, &kept, &shown, || {
-            every_other_list(&app.state::<Planes>(), &plane)
-        })
-    })
+    crate::answer(
+        "accept_project_policy_with_new_key",
+        READING_POLICY,
+        move || {
+            new_key_pressed(&root, &kept, &shown, || {
+                every_other_list(&app.state::<Planes>(), &plane)
+            })
+        },
+    )
     .await
 }
 
@@ -480,7 +487,10 @@ pub async fn keep_project_nevers(
     shown: String,
 ) -> Result<PolicyState, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window(READING_POLICY, move || nevers_kept(&root, &shown)).await
+    crate::answer("keep_project_nevers", READING_POLICY, move || {
+        nevers_kept(&root, &shown)
+    })
+    .await
 }
 
 /// [`keep_project_nevers`] on the project at `root`, off the window's thread.
@@ -504,7 +514,7 @@ pub async fn seal_unvouched_project_nevers(
     shown: String,
 ) -> Result<PolicyState, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(READING_POLICY, move || {
+    crate::answer("seal_unvouched_project_nevers", READING_POLICY, move || {
         nevers_sealed(held.root(), &shown, held.dispatch_grants())
     })
     .await
