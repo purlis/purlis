@@ -462,7 +462,9 @@ fn saves_off_main(step: &[String]) -> Option<String> {
         let only_guarded = |l: &str| {
             l.split_once("${{")
                 .and_then(|(_, rest)| rest.split_once("}}"))
-                .is_some_and(|(expr, after)| expr.trim() == guarded && !after.contains("READ_WRITE"))
+                .is_some_and(|(expr, after)| {
+                    expr.trim() == guarded && !after.contains("READ_WRITE")
+                })
         };
         if lines
             .iter()
