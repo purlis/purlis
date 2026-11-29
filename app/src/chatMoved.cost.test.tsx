@@ -6,13 +6,9 @@ import { cleanup } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { chatMoves } from "./projectSwitch.testkit";
 import { keepTheirOrder } from "./commandOrder";
-import { shareTheReads } from "./sharedReads";
 import { countReactsCommits } from "./reactCommits.testkit";
 
-// As `main.tsx` wires them: the lanes, then the sharing outermost, so a read asked by several
-// parts at once is counted as the one ask the core is sent.
 keepTheirOrder();
-shareTheReads();
 
 /**
  * **A busy chat's moves do not draw the window again** (#4727, spec #4724).

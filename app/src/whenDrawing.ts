@@ -118,3 +118,15 @@ export function whenDrawing(run: () => void): () => void {
     owed.delete(run);
   };
 }
+
+/**
+ * **As {@link whenDrawing}, but at once in a hidden window too**: for what the Dock shows while
+ * the window is away, the asks its badge counts (`dockBadge.ts`, #5999). A hidden window (minimised,
+ * behind another, on another desktop) leaves the Dock in sight, so its badge is kept current. A
+ * window that stays `visible` and is not drawn is one whose display sleeps or whose screen is
+ * locked: nothing of it is seen, the Dock no more than the window, so the work waits for the
+ * window to be drawn again, as {@link whenDrawing}'s does. Answers how to call it off.
+ */
+export function whenDrawingOrHidden(run: () => void): () => void {
+  return hidden() ? (run(), () => {}) : whenDrawing(run);
+}

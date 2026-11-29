@@ -5,17 +5,16 @@ import { appendFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
-import { aWindow, rootOf } from "./projectSwitch.testkit";
+import { aWindow, rootOf, settled } from "./projectSwitch.testkit";
 import { keepTheirOrder } from "./commandOrder";
-import { shareTheReads } from "./sharedReads";
 import { countReactsCommits, counts } from "./reactCommits.testkit";
 import { STOPPED_MS, watchTheFrames } from "./whenDrawing";
 import { AFTER_A_MOVE_MS } from "./ChatGauge";
+import { AWAY_AFTER_MS } from "./awayCounts";
+import { tellAll } from "./heldStore";
+import { remindAfter } from "./handBounce";
 
-// As `main.tsx` wires them: the lanes, then the sharing outermost, so a read asked by several
-// parts at once is counted as the one ask the core is sent.
 keepTheirOrder();
-shareTheReads();
 countReactsCommits();
 
 vi.mock("./SessionPane", async () => ({
@@ -35,21 +34,28 @@ vi.mock("./whileShown", async (actual) => ({
 
 // The reads that follow a move of the git standing start apart on the wall clock
 // (`afterGitMoved.ts`): on return the owed one waits 1.5 s, and then the alerts and the stale
-// repos later still, past what this test waits for (two dark frames, 1.4 s, then `settled`). So a
-// slow runner counted some of them in one case and not the other. At zero every one lands inside
-// the window measured, in both cases, as `planeViewDraws.cost.test.tsx` holds them: the
-// `workspace_saving` read now counts in every case, and `alerts_everywhere` and `stale_clones`
-// where they did not count at all.
+// repos later still. On the wall clock a slow runner counted some of them in one case and not the
+// other. At zero every one lands inside the window measured, in both cases, as
+// `planeViewDraws.cost.test.tsx` holds them: the `workspace_saving` read now counts in every
+// case, and `alerts_everywhere` and `stale_clones` where they did not count at all.
 vi.mock("./afterGitMoved", () => ({
   AFTER_GIT_MOVED_MS: { planeSaving: 0, workspaceSaving: 0, alerts: 0, staleClones: 0 },
 }));
 
-afterEach(() => {
-  vi.useRealTimers();
+/**
+ * **One case's window gone, and its clocks with it.** The chats' store keeps its timer in the
+ * module (`heldStore.ts`): one still set on the fake clock as it is dropped never runs, and the
+ * store told nobody again, so the next case's moves drew nothing. Told now, it holds none.
+ */
+function gone(): void {
   cleanup();
+  tellAll();
+  vi.useRealTimers();
   clearMocks();
   vi.restoreAllMocks();
-});
+}
+
+afterEach(gone);
 
 /**
  * **A window come back to after time away owes no more work for the time it was away** (H11, the
@@ -62,6 +68,28 @@ afterEach(() => {
  * for each telling meanwhile is work it may do all at once as it comes back, before its first
  * frame. So what it does for the time away is held to counts that do not grow with that time: ten
  * minutes away cost what one minute away costs.
+ *
+ * **Time passes while away, ten seconds between tellings, on the test's clock** (#8063). With the
+ * clock held still, nothing on a timer ran while away, and a cost that grows with the time away
+ * hid: the chats' store tells its readers on a 250 ms timer when no frame comes (`heldStore.ts`),
+ * each telling moved the open pane's gauge, and the gauge read its chat's record at the move and
+ * again 2 s later (`ChatGauge.tsx`), for a window nobody saw: ten minutes away read it 120 times,
+ * against 12 for one. On a slow runner the wall clock let some of those timers run inside the
+ * count and not others, which was the flake. The gauge's reads now wait for the window to be
+ * drawn (`whenDrawing.ts`), and so do the asks' while the window is visible and dark.
+ *
+ * **What may still grow with the time away, by design, and how far:**
+ * - **A commit a telling**: the chats' store tells its readers at most every 250 ms without a
+ *   frame, so a window that draws none still has its Dock count current (`heldStore.ts`).
+ * - **A hidden window's asks, a read a project a burst** (`READ_WHILE_HIDDEN`): the Dock badge
+ *   counts them (`dockBadge.ts`, #5999), and stays in sight while the window is hidden. A window
+ *   that is `visible` and dark owes them, since then the Dock is not seen either.
+ * - **The ✋'s reminders** (`handBounce.ts`): an ask of the fixture's waits, and the ✋ is due to
+ *   remind of it on its backoff, 5 minutes after it came, then 10 more. Each is a commit while
+ *   away, a handful in an hour, however many tellings came.
+ * - **The summary of a time away** (`ONCE_PAST_AWAY`): a hidden window away for
+ *   `AWAY_AFTER_MS` or more is shown what happened meanwhile, and asks where its chats run once
+ *   a project as it comes back (`AwaySummary.tsx`). Ten minutes are past that, one is not.
  *
  * Held by counts, which are the same on every machine (ADR 0086). `AWAY_OUT=<file>` writes what
  * each case cost as a line of JSON.
@@ -78,6 +106,19 @@ const DARK_FRAME_MS = 700;
 /** A few frames of a window drawn as it should be. */
 const FRAMES_MS = 100;
 
+/** How far apart the tellings come while away. */
+const TICK_MS = 10_000;
+
+/** Ticks of the time away in a minute. */
+const TICKS_A_MINUTE = 60_000 / TICK_MS;
+
+/** How many reminders the ✋ is due to give in `minutes` from an ask, at the default pace. */
+function reminders(minutes: number): number {
+  let due = 0;
+  for (let at = remindAfter(0); at <= minutes * 60_000; at += remindAfter(due)) due += 1;
+  return due;
+}
+
 /**
  * How the window is away: hidden (minimised, another desktop), or still `visible` with the
  * display asleep or the screen locked, its frames held back altogether or drawn slowly.
@@ -91,6 +132,8 @@ type Away = {
   invokes: Record<string, number>;
   /** React commits over the same time. */
   commits: number;
+  /** Those of them while away, before the return. */
+  commitsAway: number;
   /** Those of them from the return on. */
   commitsBack: number;
 };
@@ -101,26 +144,16 @@ type Away = {
  * plane), then comes back to it, and answers what all of that cost.
  */
 async function away(how: How, minutes: number): Promise<Away> {
-  const core = await aWindow(SHAPE);
-  let hidden = false;
-  let dark = false;
-  vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
-  vi.spyOn(document, "visibilityState", "get").mockImplementation(() =>
-    hidden ? "hidden" : "visible",
-  );
-  // The gauge reads a chat's usage as its pane opens and again `AFTER_A_MOVE_MS` later
-  // (`ChatGauge.tsx`). Both reads of the opening are behind us before anything is counted.
-  await act(() => new Promise((done) => setTimeout(done, AFTER_A_MOVE_MS + 100)));
-
-  // **From the leaving on, the window's clocks are the test's** (#8063): its frames, its
-  // timers and `performance.now`, which tells it it is away (`whenDrawing.ts`). On the wall
-  // clock, how long a busy runner took to tell ten minutes of moves and to settle the return
-  // decided which reads fell inside the count: the gauge's read `AFTER_A_MOVE_MS` after the
-  // return's move, and a sandbox notice's, came in the ten minutes' count now and then and not
-  // in the one minute's. Here time moves only as the test moves it, by the same steps in both
-  // cases, and the tellings of the time away come with none between them. The mount stays on
-  // the real clock: Testing Library's `waitFor` polls on it.
+  // **The window's clocks are the test's from the mount on** (#8063): its frames, its timers,
+  // `performance.now`, which tells it it is away (`whenDrawing.ts`), and `Date`, which the
+  // summary of a time away measures it by. Through the mount they also move with the wall clock,
+  // since Testing Library's `waitFor` polls on it; from the leaving on they move only as the test
+  // moves them, by the same steps in both cases, so a slow runner counts what a quick one does.
+  // The timers a mount starts on its own (a project's 15 s "still loading", the ✋'s 5 min
+  // reminder) are on this clock too: each runs out where the test moves the clock past it, in
+  // every run alike, and never because a runner was slow.
   vi.useFakeTimers({
+    shouldAdvanceTime: true,
     toFake: [
       "setTimeout",
       "clearTimeout",
@@ -133,6 +166,19 @@ async function away(how: How, minutes: number): Promise<Away> {
     ],
   });
   const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const core = await aWindow(SHAPE);
+  let hidden = false;
+  let dark = false;
+  vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+  vi.spyOn(document, "visibilityState", "get").mockImplementation(() =>
+    hidden ? "hidden" : "visible",
+  );
+  // The gauge reads a chat's usage as its pane opens and again `AFTER_A_MOVE_MS` later
+  // (`ChatGauge.tsx`). Both reads of the opening are behind us before anything is counted.
+  await wait(AFTER_A_MOVE_MS + 100);
+  // And what the mount started besides, which a cold first mount still has to answer.
+  await settled(core.asked);
+  vi.setTimerTickMode("manual");
 
   // Away, the window draws no frames, or draws them slowly: what asked for one waits.
   const frame = window.requestAnimationFrame.bind(window);
@@ -171,7 +217,7 @@ async function away(how: How, minutes: number): Promise<Away> {
   await wait(STOPPED_MS + DARK_FRAME_MS);
 
   let sequence = 10_000;
-  for (let tick = 0; tick < minutes * 6; tick++) {
+  for (let tick = 0; tick < minutes * TICKS_A_MINUTE; tick++) {
     act(() => {
       for (let project = 0; project < SHAPE.projects; project++)
         for (let session = 1; session <= SHAPE.chats; session++)
@@ -189,6 +235,7 @@ async function away(how: How, minutes: number): Promise<Away> {
     });
     for (let project = 0; project < SHAPE.projects; project++)
       await core.planeChanged(rootOf(project), ANSWERS[tick % ANSWERS.length]);
+    await wait(TICK_MS);
   }
 
   const commitsAway = counts.commits;
@@ -207,7 +254,6 @@ async function away(how: How, minutes: number): Promise<Away> {
     await wait(FRAMES_MS);
   }
   stopWatching();
-  vi.useRealTimers();
 
   const invokes: Record<string, number> = {};
   for (const one of core.asked.slice(from)) invokes[one.cmd] = (invokes[one.cmd] ?? 0) + 1;
@@ -215,49 +261,70 @@ async function away(how: How, minutes: number): Promise<Away> {
     invoked: core.asked.length - from,
     invokes,
     commits: counts.commits,
+    commitsAway,
     commitsBack: counts.commits - commitsAway,
   };
 }
 
 /**
- * Read on a timer while the window is hidden, by design: the asks are what the Dock badge counts
- * (`dockBadge.ts`), which is what the person sees while the window is away. One read once a
- * burst of moves settles (`asks.ts`), on a timer the engine slows while the window is hidden:
- * time, not tellings, so it is left out of what is compared.
+ * **Read while the window is hidden, by design**: the asks are what the Dock badge counts
+ * (`dockBadge.ts`, #5999), which is in sight while the window is hidden. One read a project once a
+ * burst of moves settles (`asks.ts`), so at most one a project for each telling of the time away,
+ * and none more while the window is `visible` and dark.
  */
-const READ_WHILE_HIDDEN = ["asks_waiting"];
+const READ_WHILE_HIDDEN = "asks_waiting";
 
-const besides = (invokes: Record<string, number>) =>
-  Object.fromEntries(Object.entries(invokes).filter(([cmd]) => !READ_WHILE_HIDDEN.includes(cmd)));
+/**
+ * **Read once a project as a hidden window comes back from `AWAY_AFTER_MS` or more away**: where
+ * the chats its summary of the time away counts run (`AwaySummary.tsx`).
+ */
+const ONCE_PAST_AWAY = "runners_away";
 
 describe("a window come back to after time away", () => {
+  it("is away past the time-away summary's threshold for ten minutes, and short of it for one", () => {
+    expect(10 * 60_000).toBeGreaterThanOrEqual(AWAY_AFTER_MS);
+    expect(60_000).toBeLessThan(AWAY_AFTER_MS);
+  });
+
   for (const how of ["hidden", "dark, no frames", "dark, slow frames"] as const)
     it(`reads and draws no more for ten minutes away than for one, ${how}`, async () => {
       const minute = await away(how, 1);
-      cleanup();
-      clearMocks();
-      vi.restoreAllMocks();
+      gone();
       const tenMinutes = await away(how, 10);
       if (process.env.AWAY_OUT)
         appendFileSync(process.env.AWAY_OUT, `${JSON.stringify({ how, minute, tenMinutes })}\n`);
+      /** The tellings ten minutes away has that one minute away has not. */
+      const moreTicks = 9 * TICKS_A_MINUTE;
+      const asks = (one: Away) => one.invokes[READ_WHILE_HIDDEN] ?? 0;
+      const summaryReads = tenMinutes.invokes[ONCE_PAST_AWAY] ?? 0;
+      const besides = (invokes: Record<string, number>) =>
+        Object.fromEntries(
+          Object.entries(invokes).filter(
+            ([cmd]) => how !== "hidden" || (cmd !== READ_WHILE_HIDDEN && cmd !== ONCE_PAST_AWAY),
+          ),
+        );
       // Each project's plane is read again once, as the window comes back, however much changed.
       const once = besides(minute.invokes);
       const more = Object.entries(besides(tenMinutes.invokes)).filter(
         ([cmd, times]) => times > (once[cmd] ?? 0),
       );
       expect(more, "asked more often after ten minutes away than after one").toEqual([]);
-      // And drawn no more often as it comes back, but for what the asks' answers draw
-      // (`READ_WHILE_HIDDEN`).
-      const asksMore = READ_WHILE_HIDDEN.reduce(
-        (more, cmd) => more + (tenMinutes.invokes[cmd] ?? 0) - (minute.invokes[cmd] ?? 0),
-        0,
-      );
+      if (how === "hidden") {
+        // A hidden window's asks: no more than a read a project a telling.
+        expect(asks(tenMinutes) - asks(minute)).toBeLessThanOrEqual(SHAPE.projects * moreTicks);
+        expect(minute.invokes[ONCE_PAST_AWAY] ?? 0).toBe(0);
+        expect(summaryReads).toBeLessThanOrEqual(SHAPE.projects);
+      }
+      // Drawn no more often as it comes back, but for the summary of a time away, a commit for
+      // the runners it asks of.
       expect(tenMinutes.commitsBack).toBeLessThanOrEqual(
-        minute.commitsBack + Math.max(asksMore, 0),
+        minute.commitsBack + (how === "hidden" ? summaryReads : 0),
       );
-      // Nor drawn for each telling while away: ten times the tellings, and what is drawn then is
-      // on the clock alone (the chats' store tells its readers at most every 250 ms with no
-      // frame, `heldStore.ts`), which stands still while the tellings come.
-      expect(tenMinutes.commits).toBeLessThanOrEqual(minute.commits);
+      // And while away, drawn at most once a telling, and for each of the ✋'s reminders due: the
+      // chats' store tells its readers at most every 250 ms with no frame (`heldStore.ts`), which
+      // ten seconds between tellings let run once each, and nothing told then draws more.
+      expect(tenMinutes.commitsAway).toBeLessThanOrEqual(
+        minute.commitsAway + moreTicks + reminders(10) - reminders(1),
+      );
     }, 300_000);
 });
