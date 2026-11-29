@@ -83,7 +83,8 @@ pub use ci::{
 };
 pub use handoff::{AsksWindow, Handoff, HeldContext, OwnedWorld};
 pub use holds::{
-    Asked, HeldActs, NotDone, Performed, Pressed, Waiting, holds_global_limit, holds_limits,
+    Asked, HeldActs, MOST_WAIT, NotDone, Performed, Pressed, Told, Waiting, holds_global_limit,
+    holds_limits,
 };
 pub use objectcache::{
     FILL, FIRST_FILL, FIRST_FILL_TARGET, Fetch, LOG_EVERY, MOST, ObjectCache, PUSH, Progress,
@@ -93,7 +94,7 @@ pub use prepare::{pinned, prepare};
 pub use quarantine::{BaseObjects, FetchLimits, FromForge, Quarantine, sweep as sweep_quarantines};
 pub use recognise::{Call, Recognised, Recorded, Requested, Why, recognise, valid_rev};
 pub use tag::{InvalidTag, TagName};
-pub use tip::{MOST_BYTES, MOST_FILES, TipChange, TipFiles, behind};
+pub use tip::{MOST_BYTES, MOST_FILES, TipChange, TipFiles, behind, behind_why};
 
 /// The source a held act is listed under, and the one a rule made from an answer may never name.
 pub const SOURCE: &str = "held-act";

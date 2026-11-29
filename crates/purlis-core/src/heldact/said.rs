@@ -44,11 +44,16 @@ pub fn asked(requested: &Requested) -> String {
 /// **The ask, named**, so the chat can say which one it waits on: its number, what it is of and
 /// what it names, in the words the window draws.
 pub fn naming(id: u64, shown: &Shown) -> String {
-    let named = ["Tag", "Branch", "Source"]
+    let named = named(shown).map_or(String::new(), |named| format!(" {named}"));
+    format!("Ask {id}: {}{named} in {}.", shown.kind, shown.repo)
+}
+
+/// **What an ask names**, as its row draws it: the tag, the branch or the source.
+pub fn named(shown: &Shown) -> Option<&str> {
+    ["Tag", "Branch", "Source"]
         .iter()
         .find_map(|label| shown.rows.iter().find(|row| row.label == *label))
-        .map_or(String::new(), |row| format!(" {}", row.value));
-    format!("Ask {id}: {}{named} in {}.", shown.kind, shown.repo)
+        .map(|row| row.value.as_str())
 }
 
 /// **The 403's sentence where nobody was asked**, because `why`.

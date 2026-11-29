@@ -1,0 +1,366 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **Every ending of a held CI-file push reaches the chat that waits on it** (#7691). A push that
+//! changes CI files is held for the person's press. However the ask ends (pushed, failed,
+//! withdrawn because its branch is behind its base, put away by the person's Don't, or left
+//! unanswered too long), the chat is told how and why in [`purlis_core::askoutcome`]'s one line,
+//! and its next push of the branch is answered with that line first. A withdrawal for a branch
+//! behind its base names the remedy: `purlis worktree update --merge`, then push again.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use purlis_core::askoutcome::{About, Answer, Outcome};
+use purlis_core::forge::proxy::{ChatId, HeldSink};
+use purlis_core::heldact::{
+    Asked, AsksWindow, GitTrees, Handoff, HeldActs, HeldContext, MOST_WAIT, NotDone, OwnedWorld,
+    Pressed, Refused, Requested,
+};
+use purlis_core::mergehold::{HeadSha, Repo, Request};
+
+use crate::support::git;
+use crate::support::held_acts::{Fake, Rec, Second, base, press, repo, sha, the_person, world};
+
+const WORKFLOW: &str = ".github/workflows/ci.yml";
+const REMEDY: &str = "run `purlis worktree update --merge`, then push again";
+
+fn write(root: &Path, file: &str, text: &str) {
+    let at = root.join(file);
+    std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+    std::fs::write(at, text).unwrap();
+}
+
+fn sha_of(root: &Path, rev: &str) -> HeadSha {
+    let out = git(root, &["rev-parse", rev]);
+    HeadSha::try_from(String::from_utf8(out.stdout).unwrap().trim()).unwrap()
+}
+
+fn commit(root: &Path, message: &str) -> HeadSha {
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-q", "-m", message]);
+    sha_of(root, "HEAD")
+}
+
+/// A repository standing in for the forge and the quarantine both: `main` with a workflow, and a
+/// new branch `work` cut from it that changes the workflow. The forge has `main` where the clone
+/// does, and no `work` yet.
+struct Scene {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    forge: Arc<Fake>,
+    held: Arc<HeldActs>,
+    told: Arc<Mutex<Vec<(u32, Outcome)>>>,
+}
+
+fn scene() -> Scene {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    git(&root, &["init", "-q", "-b", "main", "."]);
+    write(&root, WORKFLOW, "on: push\njobs: {}\n");
+    write(&root, "README.md", "one\n");
+    let main = commit(&root, "main one");
+    git(&root, &["checkout", "-q", "-b", "work", "main"]);
+    write(&root, WORKFLOW, "on: [push, pull_request]\njobs: {}\n");
+    commit(&root, "the chat's change");
+    git(&root, &["checkout", "-q", "main"]);
+    let forge = Arc::new(Fake::github());
+    forge.with(|f| f.default = Some((base("main"), main)));
+    let held = Arc::new(HeldActs::default());
+    let told: Arc<Mutex<Vec<(u32, Outcome)>>> = Arc::default();
+    let keep = told.clone();
+    held.tell_endings_to(Arc::new(move |session, outcome| {
+        keep.lock().unwrap().push((session, outcome));
+    }));
+    Scene {
+        _dir: dir,
+        root,
+        forge,
+        held,
+        told,
+    }
+}
+
+impl Scene {
+    fn requested(&self) -> Requested {
+        Requested::CiPush {
+            repo: repo("acme/app"),
+            branch: base("work"),
+            tip: sha_of(&self.root, "work"),
+        }
+    }
+
+    fn trees(&self) -> GitTrees {
+        GitTrees::of_trusted_store(&self.root)
+    }
+
+    /// Chat 1 asks for the push at `now`: the ask's id.
+    fn ask(&self, now: u64) -> u64 {
+        let (second, rec, trees) = (Second::there(), Rec::acme(), self.trees());
+        let w = world(&self.forge, &trees, &second, &rec);
+        let Asked::Held { id, .. } = self.held.ask(&w, 1, true, &self.requested(), now) else {
+            panic!("held")
+        };
+        id
+    }
+
+    /// The person presses ask `id` twice: what the second press did.
+    fn press_twice(&self, id: u64) -> Result<Pressed, NotDone> {
+        let (second, rec, trees) = (Second::there(), Rec::acme(), self.trees());
+        let w = world(&self.forge, &trees, &second, &rec);
+        let (_, digest) = self.held.shown(id).unwrap();
+        let first = press(&self.held, &w, id, &digest);
+        if !matches!(first, Ok(Pressed::AsksOnceMore { .. })) {
+            return first;
+        }
+        press(&self.held, &w, id, &digest)
+    }
+
+    /// `main` moves on, on the forge and in the clone, with a change the branch has not seen.
+    fn main_moves_on(&self) {
+        write(&self.root, "deploy/other-app.txt", "replicas: 3\n");
+        let now = commit(&self.root, "release");
+        self.forge
+            .with(|f| f.default = Some((base("main"), now.clone())));
+    }
+
+    /// What chat 1 was told, each ending once.
+    fn told(&self) -> Vec<Answer> {
+        let told = self.told.lock().unwrap();
+        told.iter()
+            .map(|(session, outcome)| {
+                assert_eq!(*session, 1, "told to the chat that asked");
+                outcome.answer.clone()
+            })
+            .collect()
+    }
+
+    fn line(&self) -> String {
+        let told = self.told.lock().unwrap();
+        assert_eq!(told.len(), 1, "told once: {told:?}");
+        told[0].1.line()
+    }
+}
+
+#[test]
+fn an_approved_push_that_is_sent_tells_the_chat_it_was_pushed() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let id = s.ask(10);
+    assert!(s.told().is_empty(), "nothing ended yet");
+    assert!(matches!(s.press_twice(id), Ok(Pressed::Done(_))));
+    assert_eq!(s.told(), vec![Answer::Done { pushed: true }]);
+    let line = s.line();
+    assert!(line.contains("Approved and pushed by the person"), "{line}");
+    assert!(
+        line.contains("CI-file push of `work` in `acme/app` (Ask "),
+        "{line}"
+    );
+    let about = &s.told.lock().unwrap()[0].1.about;
+    assert!(matches!(about, About::HeldAct { ask, .. } if *ask == id));
+    assert!(s.held.shown(id).is_none(), "the ask has ended");
+}
+
+#[test]
+fn an_approved_push_the_forge_refuses_ends_failed_with_the_reason_and_the_chat_is_told() {
+    purlis_core::unsteered!();
+    let s = scene();
+    s.forge
+        .with(|f| f.refuses = Some("Update is not a fast forward".to_owned()));
+    let id = s.ask(10);
+    let Err(refused) = s.press_twice(id) else {
+        panic!("the forge refused it")
+    };
+    // The Ask says why, and is never offered once more: it has ended.
+    assert!(matches!(refused, NotDone::PushFailed(_)), "{refused:?}");
+    let said = refused.to_string();
+    assert!(
+        said.starts_with("failed: Update is not a fast forward"),
+        "{said}"
+    );
+    assert!(s.held.shown(id).is_none(), "the ask ends");
+    assert!(
+        s.held.every().is_empty(),
+        "nothing counts against the chat's held acts"
+    );
+    assert_eq!(
+        s.told(),
+        vec![Answer::Failed {
+            why: "Update is not a fast forward".to_owned()
+        }]
+    );
+    let line = s.line();
+    assert!(line.contains("but failed"), "{line}");
+    assert!(line.contains("\"Update is not a fast forward\""), "{line}");
+}
+
+#[test]
+fn an_approved_push_whose_ci_file_sign_in_expired_tells_the_chat_it_failed_and_why() {
+    purlis_core::unsteered!();
+    let s = scene();
+    s.forge
+        .with(|f| f.second_refused = Some("Bad credentials (HTTP 401)".to_owned()));
+    let id = s.ask(10);
+    let refused = s.press_twice(id).unwrap_err();
+    assert!(
+        matches!(refused, NotDone::SecondSignInRefused { .. }),
+        "{refused:?}"
+    );
+    let told = s.told();
+    let [Answer::Failed { why }] = told.as_slice() else {
+        panic!("told it failed: {told:?}")
+    };
+    assert!(
+        why.contains("refused the sign-in that allows CI files")
+            && why.contains("Bad credentials (HTTP 401)"),
+        "{why}"
+    );
+}
+
+#[test]
+fn an_ask_withdrawn_because_main_moved_tells_the_chat_it_is_behind_and_the_remedy() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let id = s.ask(10);
+    s.main_moves_on();
+    let refused = s.press_twice(id).unwrap_err();
+    let NotDone::Refused(Refused::Behind(named)) = &refused else {
+        panic!("withdrawn as behind: {refused:?}")
+    };
+    assert_eq!(named, "main");
+    assert!(
+        refused.to_string().contains("the chat was told"),
+        "{refused}"
+    );
+    assert!(s.forge.log().is_empty(), "nothing was pushed");
+    assert_eq!(
+        s.told(),
+        vec![Answer::Behind {
+            base: "main".to_owned()
+        }]
+    );
+    let line = s.line();
+    assert!(line.contains("the branch is behind `main`"), "{line}");
+    assert!(line.contains(REMEDY), "{line}");
+}
+
+#[test]
+fn a_main_the_clone_has_no_commit_of_is_still_told_as_behind_with_the_remedy() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let id = s.ask(10);
+    // main moved on the forge to a commit the quarantine has not fetched: the read stumbles on
+    // the missing commit first, and the chat is still told the branch is behind main.
+    s.forge.with(|f| f.default = Some((base("main"), sha('9'))));
+    let refused = s.press_twice(id).unwrap_err();
+    assert!(
+        matches!(&refused, NotDone::Refused(Refused::Behind(named)) if named == "main"),
+        "{refused:?}"
+    );
+    assert_eq!(
+        s.told(),
+        vec![Answer::Behind {
+            base: "main".to_owned()
+        }]
+    );
+    assert!(s.line().contains(REMEDY));
+}
+
+#[test]
+fn the_persons_dont_tells_the_chat_it_was_kept_from_pushing() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let id = s.ask(10);
+    assert_eq!(s.held.dont(id, the_person()), Ok(true));
+    assert_eq!(s.told(), vec![Answer::KeptBlocked { reason: None }]);
+    assert!(s.line().contains("Kept blocked by the person"));
+    // A second Don't of the ask that is gone tells nothing more.
+    assert_eq!(s.held.dont(id, the_person()), Ok(false));
+    assert_eq!(s.told().len(), 1);
+}
+
+#[test]
+fn an_ask_nobody_answers_in_time_expires_and_the_chat_is_told() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let id = s.ask(10);
+    s.held.expire(10 + MOST_WAIT - 1);
+    assert!(s.held.shown(id).is_some(), "it still waits");
+    assert!(s.told().is_empty());
+    s.held.expire(10 + MOST_WAIT);
+    assert!(s.held.shown(id).is_none(), "it went");
+    assert_eq!(s.told(), vec![Answer::NotAnswered]);
+    assert!(s.line().contains("Nobody answered in time"));
+}
+
+/// The app, as the hand-off reads it: chat `chat-a` is session 1, over the scene's forge and
+/// clone.
+struct App {
+    forge: Arc<Fake>,
+    root: PathBuf,
+}
+
+impl HeldContext for App {
+    fn session(&self, chat: &ChatId) -> Option<u32> {
+        (chat == &ChatId::new("chat-a")).then_some(1)
+    }
+    fn attended(&self) -> bool {
+        true
+    }
+    fn now(&self) -> u64 {
+        10
+    }
+    fn world(&self, _: u32, _: &Repo) -> Result<OwnedWorld, String> {
+        Ok(OwnedWorld {
+            forge: self.forge.clone(),
+            trees: Arc::new(GitTrees::of_trusted_store(&self.root)),
+            workflow: Arc::new(Second::there()),
+            recorded: Arc::new(Rec::acme()),
+        })
+    }
+    fn merge(&self, _: &ChatId, _: &Request) -> String {
+        "merge held".to_owned()
+    }
+}
+
+struct Shows;
+
+impl AsksWindow for Shows {
+    fn raised(&self, _: u32, _: u64) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[test]
+fn the_chats_next_push_is_answered_with_how_its_last_ask_ended_first() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let handoff = Handoff::new(
+        s.held.clone(),
+        Arc::new(App {
+            forge: s.forge.clone(),
+            root: s.root.clone(),
+        }),
+        Arc::new(Shows),
+    );
+    let chat = ChatId::new("chat-a");
+    let first = handoff.ask(&chat, &s.requested());
+    assert!(
+        first.starts_with("purlis holds pushes that change CI files"),
+        "{first}"
+    );
+    let id = s.held.every()[0].id;
+    s.forge
+        .with(|f| f.refuses = Some("Update is not a fast forward".to_owned()));
+    assert!(matches!(s.press_twice(id), Err(NotDone::PushFailed(_))));
+    s.forge.with(|f| f.refuses = None);
+
+    // The chat pushes again: it hears how the last ask ended, then that a new one waits.
+    let again = handoff.ask(&chat, &s.requested());
+    let failed = s.line();
+    assert!(again.starts_with(&failed), "{again}");
+    assert!(again.contains("It has asked the person"), "{again}");
+    // Told once: the push after that hears only of the ask that waits.
+    let third = handoff.ask(&chat, &s.requested());
+    assert!(!third.contains("but failed"), "{third}");
+}

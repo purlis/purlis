@@ -285,6 +285,34 @@ fn dont_puts_the_ask_away_and_makes_nothing() {
 }
 
 #[test]
+fn the_persons_dont_is_told_to_the_chat_that_asked() {
+    let (state, _) = state();
+    let told: Arc<Mutex<Vec<(u32, purlis_core::askoutcome::Outcome)>>> = Arc::default();
+    let keep = told.clone();
+    state.tell_endings_to(Arc::new(move |session, outcome| {
+        keep.lock().unwrap().push((session, outcome));
+    }));
+    ask_for_a_tag(&state);
+    assert!(told.lock().unwrap().is_empty(), "nothing ended yet");
+    assert_eq!(state.dont(1), Ok(true));
+    let told = told.lock().unwrap();
+    let [(4, outcome)] = told.as_slice() else {
+        panic!("told chat 4 once: {told:?}")
+    };
+    assert_eq!(
+        outcome.answer,
+        purlis_core::askoutcome::Answer::KeptBlocked { reason: None }
+    );
+    assert!(
+        outcome
+            .line()
+            .contains("your held tag of `v1` in `acme/app` (Ask 1)"),
+        "{}",
+        outcome.line()
+    );
+}
+
+#[test]
 fn a_press_without_the_projects_context_says_so_and_does_nothing() {
     let (state, _) = state();
     ask_for_a_tag(&state);

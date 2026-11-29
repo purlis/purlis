@@ -27,6 +27,12 @@
 //! counts it and the notifier tells of it, and the window reads its asks again. An ask of a chat
 //! the window does not have open is withdrawn, and the chat is told nobody was asked.
 //!
+//! **Every ending reaches the chat** (#7691): a push made, one that failed, an ask withdrawn
+//! because its branch is behind its base, the person's Don't and an ask that waited too long are
+//! each told to the chat on its next turn (`tell_endings_to`, wired where the project is held),
+//! and its next push of the branch hears it first. A press that ends an ask says so where its row
+//! was: "failed: <reason>", or why it was withdrawn.
+//!
 //! **Tier** (ADR 0069): memory only; a relaunch holds none and the chat's next try asks again.
 
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -174,6 +180,11 @@ impl HeldActState {
         self.acts.forget(session);
     }
 
+    /// From now on, `told` is told how each held act ended, for its chat (#7691).
+    pub fn tell_endings_to(&self, told: purlis_core::heldact::Told) {
+        self.acts.tell_endings_to(told);
+    }
+
     /// Whether a held act of chat `session` waits: its pane draws none, Asks alone does.
     pub fn waits_for(&self, session: u32) -> bool {
         self.acts.every().iter().any(|one| one.session == session)
@@ -197,6 +208,11 @@ impl HeldActState {
     /// [`Self::waiting`], each with when it was asked (seconds since 1970): what the asks
     /// registry lists.
     pub fn waiting_since(&self) -> Vec<(HeldActShown, u64)> {
+        // An ask that waited too long goes, and its chat is told, before the rest are listed: by
+        // the clock its asks were stamped with.
+        if let Some(context) = self.context() {
+            self.acts.expire(context.now());
+        }
         self.acts
             .every()
             .iter()

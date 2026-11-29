@@ -71,6 +71,15 @@ pub enum About {
     /// A permission its harness's hook asked the person for, which timed out before they
     /// answered (#6007): `asked` is the ask's one line, as its row said it, credentials masked.
     Permission { asked: String },
+    /// A forge act the chat's route held for the person's press (ADR 0128 D8, #7691): ask `ask`,
+    /// of `act` (a held act's own word, `CI-file push`), in `repo`, naming `named` (its branch,
+    /// tag or source), as the window's row draws it.
+    HeldAct {
+        ask: u64,
+        act: String,
+        repo: String,
+        named: String,
+    },
 }
 
 impl About {
@@ -154,6 +163,17 @@ impl About {
                     code(browser)
                 )
             }
+            Self::HeldAct {
+                ask,
+                act,
+                repo,
+                named,
+            } => format!(
+                "your held {} of {} in {} (Ask {ask})",
+                crate::shown::one_line(act, MOST_NAMED),
+                code(named),
+                code(repo)
+            ),
         }
     }
 }
@@ -255,6 +275,18 @@ pub enum Answer {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
+    /// **A held act the person approved, done** with their sign-in (#7691). For a push, the
+    /// forge's branch is now the one commit purlis made on its base.
+    Done { pushed: bool },
+    /// **A held act the person approved, which failed** (#7691), in these words: nothing was
+    /// done, and the ask has ended.
+    Failed { why: String },
+    /// **A held push withdrawn because its branch is behind `base`** (#7691, #7697): nothing was
+    /// pushed, and the remedy is to merge it in and push again.
+    Behind { base: String },
+    /// **A held act withdrawn before it was done**, because what it was read from no longer
+    /// holds, in these words (#7691).
+    Withdrawn { why: String },
 }
 
 /// How a persona already holds a vault (#5801).
@@ -342,6 +374,28 @@ impl Outcome {
             Answer::AnsweredLate { allowed: false } => "Denied by the person after it timed out \
                                                         — don't make it again or work around it."
                 .to_owned(),
+            Answer::Done { pushed: true } => "Approved and pushed by the person, as one commit \
+                                               on its base — fetch the branch before you push \
+                                               to it again."
+                .to_owned(),
+            Answer::Done { pushed: false } => {
+                "Approved and done by the person — don't ask for it again.".to_owned()
+            }
+            Answer::Failed { why } => format!(
+                "Approved by the person, but failed, so nothing was done and the ask ended; the \
+                 reason, quoted as data: {} — fix what it says, then ask again.",
+                quoted(why)
+            ),
+            Answer::Behind { base } => format!(
+                "Withdrawn, so nothing was pushed: {} — run `purlis worktree update --merge`, \
+                 then push again.",
+                crate::heldact::behind_why(&code(base))
+            ),
+            Answer::Withdrawn { why } => format!(
+                "Withdrawn, so nothing was done; the reason, quoted as data: {} — ask again once \
+                 it no longer holds.",
+                quoted(why)
+            ),
             Answer::NotAnswered => "Nobody answered in time, so nothing was allowed and the ask \
                                     went — tell the person what needs it, or ask again when \
                                     they're back."
