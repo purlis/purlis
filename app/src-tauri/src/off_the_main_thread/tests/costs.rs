@@ -1138,43 +1138,50 @@ fn no_more_commands_are_uncounted_than_their_ceiling() {
     );
 }
 
-/// One call of the door, as [`door_calls`] finds it.
+/// One call of a door, as [`calls_of`] finds it.
 #[derive(Debug)]
 struct DoorCall {
     /// Where it is, `file:line`.
     at: String,
-    /// The command it is handed, if a string literal.
+    /// Its first argument, if a string literal: the command an answer names, or the job of
+    /// background work.
     name: Option<String>,
     /// The command whose body it is in, if any.
     within: Option<String>,
-    /// Written `answer(…)`, not `crate::answer(…)`: only lib.rs can, and the rule is the path.
+    /// Written by a path other than `crate::` (bare, `self::` or `super::`): the rule is the path.
     bare: bool,
 }
 
-/// Every call of the door in `sources`, `crate::answer(…)`. The name may sit on the line after
-/// the call, as rustfmt breaks it. In `lib`, where the door is defined, a bare `answer(…)` is
-/// the door too, so it is found, for the gate to refuse; anywhere else a bare one is a module's
-/// own function of that name, since no file imports the door ([`door_imports`]).
-fn door_calls(sources: &Sources, lib: &Path) -> Vec<DoorCall> {
+/// Every call of the answer door in `sources`, `crate::answer(…)` ([`calls_of`]).
+fn door_calls(sources: &Sources) -> Vec<DoorCall> {
+    calls_of(sources, "answer")
+}
+
+/// Every call of the background door in `sources`, `crate::off_the_window_background(…)`
+/// ([`calls_of`]).
+fn background_calls(sources: &Sources) -> Vec<DoorCall> {
+    calls_of(sources, "off_the_window_background")
+}
+
+/// Every call in `sources` of `door`, the function of that name lib.rs defines. Its first
+/// argument may sit on the line after the call, as rustfmt breaks it. A call is the door's where
+/// its path reaches the crate's root from the module it is written in ([`reaches_the_root`]):
+/// `crate::door(…)` anywhere and, found for the gates to refuse, `door(…)` and `self::door(…)`
+/// in lib.rs, and `super::door(…)` with as many `super`s as its module is deep. Anywhere else a
+/// bare one is a module's own function of that name, since no file imports the door
+/// ([`door_imports`]).
+fn calls_of(sources: &Sources, door: &str) -> Vec<DoorCall> {
     let commands = commands_in(sources);
+    let called = format!("{door}(");
     let mut found = Vec::new();
     for (file, lines) in sources {
-        let in_lib = file == lib;
+        let depths = module_depths(file, lines);
         for (at, line) in lines.iter().enumerate() {
-            for (from, _) in line.match_indices("answer(") {
-                let (before, bare) = match line[..from].strip_suffix("crate::") {
-                    Some(before) => (before, false),
-                    None => (&line[..from], true),
-                };
-                if before
-                    .chars()
-                    .next_back()
-                    .is_some_and(|c| is_ident(c) || c == '.' || c == ':')
-                    || (bare && !in_lib)
-                {
+            for (from, _) in line.match_indices(&called) {
+                let Some(bare) = reaches_the_root(&line[..from], depths[at]) else {
                     continue;
-                }
-                let rest = &line[from + "answer(".len()..];
+                };
+                let rest = &line[from + called.len()..];
                 let rest = if rest.trim().is_empty() {
                     lines.get(at + 1).map_or("", String::as_str)
                 } else {
@@ -1201,8 +1208,104 @@ fn door_calls(sources: &Sources, lib: &Path) -> Vec<DoorCall> {
     found
 }
 
-/// What is wrong with each of `calls`: written bare, a name not written as a string literal,
-/// the name of a command other than the one whose body it is in, or of no command `registered`.
+/// Whether a name written after `before`, in a module `depth` modules below the crate's root,
+/// is the root's item of that name: `Some(false)` written `crate::`, `Some(true)` written by
+/// another path that reaches the root, and `None` where it names something else (a method, a
+/// longer name, another module's item).
+fn reaches_the_root(before: &str, depth: usize) -> Option<bool> {
+    let starts_a_path = |text: &str| {
+        !text
+            .chars()
+            .next_back()
+            .is_some_and(|c| is_ident(c) || c == '.' || c == ':')
+    };
+    if let Some(rest) = before.strip_suffix("crate::") {
+        return starts_a_path(rest).then_some(false);
+    }
+    if let Some(rest) = before.strip_suffix("self::") {
+        return (depth == 0 && starts_a_path(rest)).then_some(true);
+    }
+    let mut rest = before;
+    let mut up = 0;
+    while let Some(less) = rest.strip_suffix("super::") {
+        rest = less;
+        up += 1;
+    }
+    (up == depth && starts_a_path(rest)).then_some(true)
+}
+
+/// How many modules below the crate's root each of `lines`, `file`'s, is written in: its file's
+/// depth under `src/` (lib.rs 0, `a.rs` and `a/mod.rs` 1, `a/b.rs` 2), and one more inside each
+/// inline `mod … {`, closed by the `}` at its indent, as rustfmt lays one out.
+fn module_depths(file: &Path, lines: &[String]) -> Vec<usize> {
+    let under_src: Vec<&std::ffi::OsStr> = file
+        .components()
+        .map(|part| part.as_os_str())
+        .skip_while(|part| *part != "src")
+        .skip(1)
+        .collect();
+    let of_file = match under_src.last() {
+        Some(name) if under_src.len() == 1 && *name == "lib.rs" => 0,
+        Some(name) if *name == "mod.rs" => under_src.len() - 1,
+        _ => under_src.len(),
+    };
+    let mut open: Vec<usize> = Vec::new();
+    lines
+        .iter()
+        .map(|line| {
+            let indent = line.len() - line.trim_start().len();
+            let trimmed = line.trim();
+            if open.last() == Some(&indent) && trimmed.starts_with('}') {
+                open.pop();
+                return of_file + open.len() + 1;
+            }
+            let depth = of_file + open.len();
+            let item = ["pub(crate) ", "pub(super) ", "pub "]
+                .iter()
+                .find_map(|vis| trimmed.strip_prefix(vis))
+                .unwrap_or(trimmed);
+            if item.starts_with("mod ") && item.ends_with('{') {
+                open.push(indent);
+            }
+            depth
+        })
+        .collect()
+}
+
+/// What is wrong with each of `calls` of the background door: written by a path other than
+/// `crate::`, in a command's body (an answer, which only `crate::answer` tells), a job not
+/// written as a string literal, or one named for a command `registered`, which would read as
+/// that command's.
+fn misjobbed(calls: &[DoorCall], registered: &[&str]) -> Vec<String> {
+    calls
+        .iter()
+        .filter_map(|call| {
+            let at = &call.at;
+            match (&call.name, &call.within) {
+                _ if call.bare => Some(format!(
+                    "{at}: write it `crate::off_the_window_background(…)`"
+                )),
+                (_, Some(command)) => Some(format!(
+                    "{at}: background work in `{command}`'s body: an answer goes through \
+                     `crate::answer(\"{command}\", …)`"
+                )),
+                (None, None) => Some(format!(
+                    "{at}: its job is not a string literal: write it \
+                     `crate::off_the_window_background(\"<job>\", …)`"
+                )),
+                (Some(job), None) if registered.contains(&job.as_str()) => Some(format!(
+                    "{at}: `{job}` is a command's name: name the job for its work"
+                )),
+                (Some(_), None) => None,
+            }
+        })
+        .collect()
+}
+
+/// What is wrong with each of `calls`: written by a path other than `crate::`, a name not
+/// written as a string literal, a call outside every command's body (the class test reads only
+/// a command's own body, so a door in a helper is a hand-off it cannot see), the name of a
+/// command other than the one whose body it is in, or of no command `registered`.
 fn misnamed(calls: &[DoorCall], registered: &[&str]) -> Vec<String> {
     calls
         .iter()
@@ -1214,6 +1317,7 @@ fn misnamed(calls: &[DoorCall], registered: &[&str]) -> Vec<String> {
                     "{at}: its command's name is not a string literal: write it \
                      `crate::answer(\"<command>\", …)`"
                 )),
+                (Some(_), None) => Some(format!("{at}: call the door from the command's own body")),
                 (Some(name), Some(command)) if command != name => {
                     Some(format!("{at}: `{name}` answers `{command}`"))
                 }
@@ -1230,10 +1334,11 @@ fn misnamed(calls: &[DoorCall], registered: &[&str]) -> Vec<String> {
 fn every_answer_is_named_for_the_command_it_answers() {
     // FS-M1b (#7897): the slow log tells an answer by the name it is handed, so a misspelled
     // one, or one copied from the command above, is a cost told under the wrong command. In a
-    // command's own body it is that command's name; anywhere else it is a registered one. A
+    // command's own body it is that command's name, and it is in no other place (R0): the class
+    // test reads a command's own body, so a door in a helper would hide a hand-off from it. A
     // name the scan cannot read, one not written as a string literal, is not checked, so it
     // fails too.
-    let calls = door_calls(&sources(), &lib_rs());
+    let calls = door_calls(&sources());
     assert!(
         calls.len() > 400,
         "{} calls of the door: the scan is wrong",
@@ -1243,12 +1348,16 @@ fn every_answer_is_named_for_the_command_it_answers() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Each `use` in `sources` that brings the door into scope, as `file:line`: `use crate::answer`
-/// (`as` anything), or `answer` (or `*`) in a `use crate::{…}` list, over several lines too. A
-/// bare `answer(…)` outside lib.rs is then never the door, so the door is called by its path.
+/// Each `use` in `sources` that brings a door into scope, as `file:line`: `use crate::answer`
+/// (`as` anything), or `answer` (or `*`) in a `use crate::{…}` list, over several lines too, and
+/// the same of `off_the_window_background`. A path that reaches the crate's root another way
+/// counts as `crate::` ([`reaches_the_root`]): `super::` as many times as its module is deep, or
+/// `self::` in lib.rs. A bare call of a door outside lib.rs is then never the door, so the door
+/// is called by its path.
 fn door_imports(sources: &Sources) -> Vec<String> {
     let mut found = Vec::new();
     for (file, lines) in sources {
+        let depths = module_depths(file, lines);
         let mut statement: Option<(usize, String)> = None;
         for (at, line) in lines.iter().enumerate() {
             let trimmed = line.trim_start();
@@ -1267,7 +1376,7 @@ fn door_imports(sources: &Sources) -> Vec<String> {
             let Some((from, text)) = statement.take_if(|(_, text)| text.contains(';')) else {
                 continue;
             };
-            if imports_the_door(&text) {
+            if imports_the_door(&text, depths[from]) {
                 found.push(format!("{}:{}", file.display(), from + 1));
             }
         }
@@ -1275,14 +1384,25 @@ fn door_imports(sources: &Sources) -> Vec<String> {
     found
 }
 
-/// Whether the path of a `use` (what follows `use `) brings `crate::answer` into scope.
-fn imports_the_door(path: &str) -> bool {
-    let Some(path) = path.trim().strip_prefix("crate::") else {
+/// Whether the path of a `use` (what follows `use `), written in a module `depth` modules below
+/// the crate's root, brings `crate::answer` or `crate::off_the_window_background` into scope.
+fn imports_the_door(path: &str, depth: usize) -> bool {
+    let whole = path.trim();
+    let path = whole
+        .strip_prefix("crate::")
+        .or_else(|| whole.strip_prefix("self::"))
+        .unwrap_or(whole)
+        .trim_start_matches("super::");
+    let prefix = &whole[..whole.len() - path.len()];
+    if prefix.is_empty() || reaches_the_root(prefix, depth).is_none() {
         return false;
-    };
+    }
     let named = |item: &str| {
         let item = item.trim().trim_end_matches(';').trim();
-        item == "answer" || item == "*" || item.starts_with("answer as ")
+        item == "*"
+            || ["answer", "off_the_window_background"]
+                .iter()
+                .any(|door| item == *door || item.starts_with(&format!("{door} as ")))
     };
     let Some(list) = path.trim_start().strip_prefix('{') else {
         return named(path);
@@ -1316,7 +1436,8 @@ fn no_shipped_file_imports_the_door() {
     let imports = door_imports(&sources());
     assert!(
         imports.is_empty(),
-        "the door imported: call it `crate::answer(…)`\n{}",
+        "a door imported: call it by its path, `crate::answer(…)` or \
+         `crate::off_the_window_background(…)`\n{}",
         imports.join("\n")
     );
 }
@@ -1345,6 +1466,7 @@ fn the_name_gate_refuses_each_way_a_call_can_be_misnamed_and_passes_the_rest() {
              #[tauri::command]\n\
              async fn lib_bare() -> R {\n\
              \x20   answer(\"lib_bare\", \"reading\", work).await\n\
+             \x20   self::answer(\"lib_bare\", \"reading\", work).await\n\
              }\n",
         ),
         (
@@ -1364,17 +1486,37 @@ fn the_name_gate_refuses_each_way_a_call_can_be_misnamed_and_passes_the_rest() {
              async fn read_c() -> R {\n\
              \x20   crate::answer(NAME, \"reading\", work).await\n\
              }\n\
+             #[tauri::command]\n\
+             async fn read_d() -> R {\n\
+             \x20   crate::answer(\"read_d\", \"reading\", work).await\n\
+             \x20   super::answer(\"read_d\", \"reading\", work).await\n\
+             }\n\
              fn helper() {\n\
              \x20   crate::answer(\"read_a\", \"reading\", work);\n\
-             \x20   crate::answer(\"nothing_registered\", \"reading\", work);\n\
              \x20   answer(\"its_own\", 1);\n\
+             \x20   self::answer(\"its_own\", 1);\n\
              \x20   host.answer(\"its_own\");\n\
              \x20   the_answer(\"its_own\");\n\
+             \x20   other_crate::answer(\"its_own\");\n\
              \x20   // crate::answer(\"in_a_comment\", …)\n\
+             }\n\
+             mod inner {\n\
+             \x20   fn helper() {\n\
+             \x20       super::answer(\"its_files\", 1);\n\
+             \x20       super::super::answer(\"read_a\", \"reading\", work);\n\
+             \x20   }\n\
+             }\n",
+        ),
+        (
+            "src/a/b.rs",
+            "fn helper() {\n\
+             \x20   super::answer(\"its_parents\", 1);\n\
+             \x20   super::super::answer(\"read_a\", \"reading\", work);\n\
              }\n",
         ),
     ]);
-    let calls = door_calls(&sources, Path::new("src/lib.rs"));
+    let calls = door_calls(&sources);
+    // `read_d` is a command, but none the window can invoke.
     let wrong = misnamed(
         &calls,
         &["lib_read", "lib_bare", "read_a", "read_b", "read_c"],
@@ -1383,35 +1525,122 @@ fn the_name_gate_refuses_each_way_a_call_can_be_misnamed_and_passes_the_rest() {
         wrong,
         [
             "src/lib.rs:8: write the door `crate::answer(…)`",
+            "src/lib.rs:9: write the door `crate::answer(…)`",
             "src/a.rs:10: `read_a` answers `read_b`",
             "src/a.rs:14: its command's name is not a string literal: write it \
              `crate::answer(\"<command>\", …)`",
-            "src/a.rs:18: `nothing_registered` is no registered command",
+            "src/a.rs:18: `read_d` is no registered command",
+            "src/a.rs:19: write the door `crate::answer(…)`",
+            "src/a.rs:22: call the door from the command's own body",
+            "src/a.rs:33: write the door `crate::answer(…)`",
+            "src/a/b.rs:3: write the door `crate::answer(…)`",
         ]
     );
-    // Found: the two in lib.rs, the one broken over lines, and the four in a.rs's bodies and
-    // helper; a module's own `answer`, a method and a longer name are not the door.
+    // Found: the three in lib.rs, the one broken over lines, the five in a.rs's bodies and
+    // helper, and the two that climb to the root; a module's own `answer` (bare, `self::` or one
+    // `super::` up from a module two deep), a method and a longer name are not the door.
+    assert_eq!(calls.len(), 11, "{calls:?}");
+}
+
+#[test]
+fn the_background_gate_refuses_an_answer_hidden_as_background_work_and_passes_the_rest() {
+    // FS-M1b R0 (#7897): `off_the_window_background`'s span is read by no answer, so a command
+    // whose work went through it would be told nowhere, and a job named for a command would read
+    // as one. It is for work no command answers with: outside every command's body, under a job
+    // named for the work.
+    let sources = fixture(&[
+        (
+            "src/lib.rs",
+            "async fn off_the_window_background<T>(job: &'static str) {}\n\
+             fn watch() {\n\
+             \x20   off_the_window_background(\"a_watch\", \"looking\", work);\n\
+             }\n",
+        ),
+        (
+            "src/a.rs",
+            "#[tauri::command]\n\
+             async fn read_a() -> R {\n\
+             \x20   crate::off_the_window_background(\"a_job\", \"reading\", work).await\n\
+             }\n\
+             fn timer() {\n\
+             \x20   crate::off_the_window_background(\"pools_followed\", \"following\", work);\n\
+             \x20   crate::off_the_window_background(\"read_a\", \"reading\", work);\n\
+             \x20   crate::off_the_window_background(JOB, \"reading\", work);\n\
+             \x20   crate::off_the_window_background(\n\
+             \x20       \"runners_drained\",\n\
+             \x20       \"draining\",\n\
+             \x20   );\n\
+             \x20   super::off_the_window_background(\"a_timer\", \"looking\", work);\n\
+             \x20   off_the_window_background(\"its_own\", 1);\n\
+             \x20   // crate::off_the_window_background(\"read_a\", …)\n\
+             }\n",
+        ),
+    ]);
+    let calls = background_calls(&sources);
+    assert_eq!(
+        misjobbed(&calls, &["read_a"]),
+        [
+            "src/lib.rs:3: write it `crate::off_the_window_background(…)`",
+            "src/a.rs:3: background work in `read_a`'s body: an answer goes through \
+             `crate::answer(\"read_a\", …)`",
+            "src/a.rs:7: `read_a` is a command's name: name the job for its work",
+            "src/a.rs:8: its job is not a string literal: write it \
+             `crate::off_the_window_background(\"<job>\", …)`",
+            "src/a.rs:13: write it `crate::off_the_window_background(…)`",
+        ]
+    );
     assert_eq!(calls.len(), 7, "{calls:?}");
 }
 
 #[test]
+fn background_work_answers_no_command_and_is_named_for_none() {
+    let calls = background_calls(&sources());
+    assert!(
+        calls.len() >= 2,
+        "{} calls of the background door: the scan is wrong",
+        calls.len()
+    );
+    let wrong = misjobbed(&calls, &registered());
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
 fn an_import_of_the_door_is_found_however_the_use_is_written() {
-    let sources = fixture(&[(
-        "src/a.rs",
-        "use crate::answer;\n\
-         use crate::answer as door;\n\
-         pub(crate) use crate::{planes, answer};\n\
-         use crate::{\n\
-         \x20   planes::Planes,\n\
-         \x20   answer,\n\
-         };\n\
-         use crate::*;\n\
-         use crate::poolsignin::answer;\n\
-         use crate::{poolsignin::{answer}, planes};\n\
-         use crate::answer_class;\n\
-         use crate::{answered, answers};\n\
-         // use crate::answer;\n",
-    )]);
+    let sources = fixture(&[
+        (
+            "src/a.rs",
+            "use crate::answer;\n\
+             use crate::answer as door;\n\
+             pub(crate) use crate::{planes, answer};\n\
+             use crate::{\n\
+             \x20   planes::Planes,\n\
+             \x20   answer,\n\
+             };\n\
+             use crate::*;\n\
+             use crate::poolsignin::answer;\n\
+             use crate::{poolsignin::{answer}, planes};\n\
+             use crate::answer_class;\n\
+             use crate::{answered, answers};\n\
+             // use crate::answer;\n\
+             use super::answer;\n\
+             use super::*;\n\
+             use super::{planes, answer};\n\
+             use self::answer;\n\
+             use crate::off_the_window_background;\n\
+             mod inner {\n\
+             \x20   use super::*;\n\
+             \x20   use super::answer;\n\
+             \x20   use super::super::answer;\n\
+             }\n",
+        ),
+        (
+            "src/a/b.rs",
+            "use super::*;\n\
+             use super::answer;\n\
+             use super::super::*;\n",
+        ),
+        ("src/lib.rs", "use self::answer as door;\n"),
+    ]);
     assert_eq!(
         door_imports(&sources),
         [
@@ -1419,7 +1648,14 @@ fn an_import_of_the_door_is_found_however_the_use_is_written() {
             "src/a.rs:2",
             "src/a.rs:3",
             "src/a.rs:4",
-            "src/a.rs:8"
+            "src/a.rs:8",
+            "src/a.rs:14",
+            "src/a.rs:15",
+            "src/a.rs:16",
+            "src/a.rs:18",
+            "src/a.rs:22",
+            "src/a/b.rs:3",
+            "src/lib.rs:1",
         ]
     );
 }
