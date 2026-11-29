@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795988765229,
+  "lastUpdate": 1795989947425,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -61278,6 +61278,48 @@ window.BENCHMARK_DATA = {
             "value": 102.24900099999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.884, 102.033, 102.249, 102.294, 102.620 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "48d7ef391811889ffcad245c7f174f40320e3c76",
+          "message": "Take the curve25519-dalek fix for RUSTSEC-2026-0620 (#8315)\n\n* Take curve25519-dalek 5.1.0, the fix for RUSTSEC-2026-0620\n\npurlis-core's direct copy moves 5.0.0 -> 5.1.0 (lockfile only), whose\nchangelog fixes the AVX-512 IFMA backend. snow 0.10.0's copy stays at\n4.1.3: no patched 4.x is published (4.2.0 is yanked), and snow 0.10.0\nis the latest snow.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8M7GTTBXBRYWB8MMS84830N\nPurlis-Persona: steward\n\n* deny: ignore RUSTSEC-2026-0620 for curve25519-dalek 4.1.3, whose AVX-512 backend is nightly-only\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T20:06:07Z",
+          "tree_id": "9dcc1c6976245847583a9f9a1a2c5fe1c1a7585c",
+          "url": "https://github.com/purlis/purlis/commit/48d7ef391811889ffcad245c7f174f40320e3c76"
+        },
+        "date": 1795989938183,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6874454999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.669, 0.681, 0.687, 0.713, 0.717 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.595474000000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.469, 16.543, 16.595, 16.673, 16.854 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.1550325,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.872, 101.356, 102.155, 102.266, 102.371 ms"
           }
         ]
       }
