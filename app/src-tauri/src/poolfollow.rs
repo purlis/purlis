@@ -77,15 +77,19 @@ async fn drained<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path
         return;
     }
     let looked_in = config.to_path_buf();
-    let done = crate::off_the_window("removing runners that have drained", move || {
-        let machine = Machine::here(&looked_in)?;
-        Ok::<_, String>(follow_and_drain(
-            &machine,
-            None,
-            &|to| crate::runnerlinks::chats_on(to),
-            &|to| crate::runnerlinks::left_on(to, &machine.config),
-        ))
-    })
+    let done = crate::off_the_window_background(
+        "drained_runners_removed",
+        "removing runners that have drained",
+        move || {
+            let machine = Machine::here(&looked_in)?;
+            Ok::<_, String>(follow_and_drain(
+                &machine,
+                None,
+                &|to| crate::runnerlinks::chats_on(to),
+                &|to| crate::runnerlinks::left_on(to, &machine.config),
+            ))
+        },
+    )
     .await;
     links_to_gone_runners_end(app, config);
     match done {
@@ -118,15 +122,19 @@ async fn look<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path) {
         }
     };
     let looked_in = config.to_path_buf();
-    let done = crate::off_the_window("moving pools to this version", move || {
-        let machine = Machine::here(&looked_in)?;
-        Ok::<_, String>(follow_and_drain(
-            &machine,
-            image.as_ref(),
-            &|to| crate::runnerlinks::chats_on(to),
-            &|to| crate::runnerlinks::left_on(to, &machine.config),
-        ))
-    })
+    let done = crate::off_the_window_background(
+        "pools_moved_to_this_version",
+        "moving pools to this version",
+        move || {
+            let machine = Machine::here(&looked_in)?;
+            Ok::<_, String>(follow_and_drain(
+                &machine,
+                image.as_ref(),
+                &|to| crate::runnerlinks::chats_on(to),
+                &|to| crate::runnerlinks::left_on(to, &machine.config),
+            ))
+        },
+    )
     .await;
     match done {
         Ok(said) => {

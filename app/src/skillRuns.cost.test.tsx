@@ -6,9 +6,12 @@ import { cleanup } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { switches } from "./projectSwitch.testkit";
 import { keepTheirOrder } from "./commandOrder";
+import { followTheLanes } from "./reads";
 import { countReactsCommits } from "./reactCommits.testkit";
 
+// As `main.tsx` wires them: the lanes, then the store's following of them (`reads.ts`).
 keepTheirOrder();
+followTheLanes();
 
 /**
  * **A project view drawn again with no skill run changed draws no skill-run chip again** (#4728,

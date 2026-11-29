@@ -302,3 +302,82 @@ async fn a_far_end_with_another_host_key_is_told_once_as_its_own_state_and_not_t
     assert!(links.next().await.is_none(), "the kept link ended");
     assert_eq!(tries.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
+
+/// A connector to a host that is not there: every connection is refused.
+struct Nowhere;
+
+impl hostlink::Connector for Nowhere {
+    type Io = tokio::io::DuplexStream;
+
+    fn connect(&self) -> futures::future::BoxFuture<'static, std::io::Result<Self::Io>> {
+        Box::pin(async { Err(std::io::ErrorKind::ConnectionRefused.into()) })
+    }
+}
+
+/// **A kept link says where it stands** (#7865): a link that will not come up says which try it
+/// is on, why the last one failed, and when the next one is, from its first failure.
+#[tokio::test(start_paused = true)]
+async fn a_link_that_will_not_come_up_says_its_attempt_its_cause_and_when_it_tries_next() {
+    use purlis_session_protocol::steps::Cause;
+    let mut links = hostlink::keep_linked(
+        Nowhere,
+        Handshake::THIS_BUILD,
+        host_a(),
+        b_as_pinned(),
+        Liveness::default(),
+    );
+    let status = links.status();
+
+    down(&mut links).await;
+    down(&mut links).await;
+
+    let now = status.borrow().clone();
+    assert!(!now.up, "{now:?}");
+    assert_eq!(now.attempt, 2, "{now:?}");
+    assert_eq!(now.cause, Some(Cause::Unreachable), "{now:?}");
+    // The pause doubles from 250 ms: after the second failure, the next try is 500 ms away.
+    let next = now.next_try.expect("a next try") - Instant::now();
+    assert!(
+        next > Duration::from_millis(250) && next <= Duration::from_millis(500),
+        "next try in {next:?}"
+    );
+    assert_eq!(
+        now.last_dial
+            .iter()
+            .map(|took| (took.step, took.outcome))
+            .collect::<Vec<_>>(),
+        [("link_dial", "refused")],
+        "{now:?}"
+    );
+}
+
+/// **A link that is up says how its last dial went, step by step, and its round trip**
+/// (#7865): the try count starts again, there is no next try, and the first ping's answer
+/// measures the round trip.
+#[tokio::test(start_paused = true)]
+async fn a_link_that_is_up_says_its_last_dials_steps_and_its_round_trip() {
+    let (b, _told) = serve_b(Board::default(), a_as_pinned(), Liveness::default());
+    let to_b = ToB::new(b);
+    let mut links = keep(&to_b, Liveness::default());
+    let status = links.status();
+    let _client = lists(up(&mut links).await).await;
+
+    let now = status.borrow().clone();
+    assert!(now.up, "{now:?}");
+    assert_eq!((now.attempt, now.cause, now.next_try), (0, None, None));
+    let steps: Vec<_> = now
+        .last_dial
+        .iter()
+        .map(|took| (took.step, took.outcome))
+        .collect();
+    assert_eq!(
+        steps,
+        [("link_handshake", "done"), ("link_dial", "done")],
+        "{now:?}"
+    );
+    assert_eq!(now.rtt, None, "no ping has been answered yet");
+
+    tokio::time::sleep(Liveness::default().ping_every + Duration::from_secs(1)).await;
+
+    assert!(status.borrow().rtt.is_some(), "{:?}", status.borrow());
+}

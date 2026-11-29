@@ -429,39 +429,43 @@ pub(crate) async fn skill_grades_plan(
     skills: Vec<(SkillLevel, String)>,
 ) -> Result<SkillGradesPlan, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading what grading several skills runs", move || {
-        flag_on()?;
-        let root = held.root();
-        let plans = skills
-            .into_iter()
-            .map(|(level, name)| {
-                let on = chats_on(root, None, None);
-                // On the profile its chats run on, so its estimate says whether its last grade
-                // ran there too.
-                let estimated_on = on.profile.clone();
-                let plan = grades::planned_with(
-                    root,
-                    &(&level).into(),
-                    &name,
-                    estimated_on.as_deref(),
-                    &[],
-                )
-                .map(|planned| {
-                    plan_by(
-                        &planned,
-                        super::running_of(&plane, &name),
-                        on,
-                        Vec::new(),
-                        None,
+    crate::answer(
+        "skill_grades_plan",
+        "reading what grading several skills runs",
+        move || {
+            flag_on()?;
+            let root = held.root();
+            let plans = skills
+                .into_iter()
+                .map(|(level, name)| {
+                    let on = chats_on(root, None, None);
+                    // On the profile its chats run on, so its estimate says whether its last grade
+                    // ran there too.
+                    let estimated_on = on.profile.clone();
+                    let plan = grades::planned_with(
+                        root,
+                        &(&level).into(),
+                        &name,
+                        estimated_on.as_deref(),
+                        &[],
                     )
-                });
-                (level, name, plan)
-            })
-            .collect();
-        let mut plan = SkillGradesPlan::of(plans);
-        plan.running = holds(&plane).map(str::to_owned);
-        Ok(plan)
-    })
+                    .map(|planned| {
+                        plan_by(
+                            &planned,
+                            super::running_of(&plane, &name),
+                            on,
+                            Vec::new(),
+                            None,
+                        )
+                    });
+                    (level, name, plan)
+                })
+                .collect();
+            let mut plan = SkillGradesPlan::of(plans);
+            plan.running = holds(&plane).map(str::to_owned);
+            Ok(plan)
+        },
+    )
     .await
 }
 
@@ -476,68 +480,72 @@ pub(crate) async fn skill_grades_resume_plan(
     grades: Vec<String>,
 ) -> Result<SkillGradesPlan, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading what resuming several grades runs", move || {
-        flag_on()?;
-        let root = held.root();
-        let mut skills = Vec::new();
-        let mut left_out = Vec::new();
-        let mut profile = None;
-        for grade in grades {
-            let Some(stopped) = purlis_core::skills::grades::resumable::of(root, &grade) else {
-                continue;
-            };
-            let level = stopped
-                .level
-                .as_deref()
-                .and_then(purlis_core::skills::grades::level_of_recorded)
-                .map_or(SkillLevel::Project { local: false }, |level| {
-                    (&level).into()
+    crate::answer(
+        "skill_grades_resume_plan",
+        "reading what resuming several grades runs",
+        move || {
+            flag_on()?;
+            let root = held.root();
+            let mut skills = Vec::new();
+            let mut left_out = Vec::new();
+            let mut profile = None;
+            for grade in grades {
+                let Some(stopped) = purlis_core::skills::grades::resumable::of(root, &grade) else {
+                    continue;
+                };
+                let level = stopped
+                    .level
+                    .as_deref()
+                    .and_then(purlis_core::skills::grades::level_of_recorded)
+                    .map_or(SkillLevel::Project { local: false }, |level| {
+                        (&level).into()
+                    });
+                let shown = super::resumed::plan_of(root, &plane, &stopped);
+                let why = shown.refused.clone().or_else(|| {
+                    shown
+                        .waits_until
+                        .as_ref()
+                        .map(|_| "It waits until its usage limit resets.".to_owned())
                 });
-            let shown = super::resumed::plan_of(root, &plane, &stopped);
-            let why = shown.refused.clone().or_else(|| {
-                shown
-                    .waits_until
-                    .as_ref()
-                    .map(|_| "It waits until its usage limit resets.".to_owned())
-            });
-            if let Some(why) = why.or_else(|| {
-                shown
-                    .running
-                    .as_ref()
-                    .map(|_| "A grade of it is running already.".to_owned())
-            }) {
-                left_out.push(BatchLeftOut {
+                if let Some(why) = why.or_else(|| {
+                    shown
+                        .running
+                        .as_ref()
+                        .map(|_| "A grade of it is running already.".to_owned())
+                }) {
+                    left_out.push(BatchLeftOut {
+                        level,
+                        name: stopped.skill.clone(),
+                        why,
+                    });
+                    continue;
+                }
+                profile = profile.or_else(|| shown.profile.clone());
+                skills.push(BatchSkill {
                     level,
                     name: stopped.skill.clone(),
-                    why,
+                    chats: shown.left,
+                    limit_usd: shown.limit_usd,
+                    estimate: Some(GradeEstimate {
+                        tokens: shown.tokens_left,
+                        cost_usd: shown.usd_left,
+                        chats_then: shown.left,
+                        ts: stopped.ts.clone(),
+                        profile: shown.profile.clone(),
+                        harness: stopped.deciding.program.clone(),
+                        model: shown.model.clone(),
+                        same_profile: Some(true),
+                        interrupted: false,
+                    }),
+                    consent: shown.consent.clone().unwrap_or_default(),
+                    resume: Some(stopped.grade.clone()),
                 });
-                continue;
             }
-            profile = profile.or_else(|| shown.profile.clone());
-            skills.push(BatchSkill {
-                level,
-                name: stopped.skill.clone(),
-                chats: shown.left,
-                limit_usd: shown.limit_usd,
-                estimate: Some(GradeEstimate {
-                    tokens: shown.tokens_left,
-                    cost_usd: shown.usd_left,
-                    chats_then: shown.left,
-                    ts: stopped.ts.clone(),
-                    profile: shown.profile.clone(),
-                    harness: stopped.deciding.program.clone(),
-                    model: shown.model.clone(),
-                    same_profile: Some(true),
-                    interrupted: false,
-                }),
-                consent: shown.consent.clone().unwrap_or_default(),
-                resume: Some(stopped.grade.clone()),
-            });
-        }
-        let mut plan = SkillGradesPlan::of_skills(skills, left_out, profile, None);
-        plan.running = holds(&plane).map(str::to_owned);
-        Ok(plan)
-    })
+            let mut plan = SkillGradesPlan::of_skills(skills, left_out, profile, None);
+            plan.running = holds(&plane).map(str::to_owned);
+            Ok(plan)
+        },
+    )
     .await
 }
 
@@ -553,59 +561,63 @@ pub(crate) async fn skill_grades_start(
     limit_usd: f64,
 ) -> Result<String, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("starting to grade several skills", move || {
-        flag_on()?;
-        if !(limit_usd.is_finite() && limit_usd > 0.0) {
-            return Err("Set a limit above $0.00: nothing was started.".to_owned());
-        }
-        if skills.is_empty() {
-            return Err("No skill was picked to grade: nothing was started.".to_owned());
-        }
-        let id = purlis_core::reopen::mint();
-        let (tell, heard) = channel();
-        let driving = Driving::new(id.clone(), plane.clone(), skills, limit_usd);
-        // The grades running are read while the batches are held, always in that order: a grade
-        // that starts alone after this sees the batch, and its own start refuses it.
-        batches(|all| {
-            if all.values().any(|one| one.plane == plane) {
-                return Err(A_BATCH_RUNS.to_owned());
+    crate::answer(
+        "skill_grades_start",
+        "starting to grade several skills",
+        move || {
+            flag_on()?;
+            if !(limit_usd.is_finite() && limit_usd > 0.0) {
+                return Err("Set a limit above $0.00: nothing was started.".to_owned());
             }
-            if running().values().any(|one| one.plane == plane) {
-                return Err(super::A_GRADE_RUNS.to_owned());
+            if skills.is_empty() {
+                return Err("No skill was picked to grade: nothing was started.".to_owned());
             }
-            all.insert(
-                id.clone(),
-                Live {
-                    plane: plane.clone(),
-                    tell: tell.clone(),
-                    step: driving.step(),
-                },
-            );
-            Ok(())
-        })?;
-        std::thread::Builder::new()
-            .name("purlis-grades".to_owned())
-            .spawn({
-                let id = id.clone();
-                move || {
-                    let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        drive(app, held, driving, tell, heard)
-                    }));
-                    // A fault in the driver leaves no batch holding the project: its grades
-                    // stop and end as grades do, and the Library can start others.
-                    if ran.is_err() {
-                        tracing::warn!("purlis: the batch of grades {id} ended on a fault");
-                        batches(|all| all.remove(&id));
-                        stop_its_grades(&id);
-                    }
+            let id = purlis_core::reopen::mint();
+            let (tell, heard) = channel();
+            let driving = Driving::new(id.clone(), plane.clone(), skills, limit_usd);
+            // The grades running are read while the batches are held, always in that order: a grade
+            // that starts alone after this sees the batch, and its own start refuses it.
+            batches(|all| {
+                if all.values().any(|one| one.plane == plane) {
+                    return Err(A_BATCH_RUNS.to_owned());
                 }
-            })
-            .map_err(|why| {
-                batches(|all| all.remove(&id));
-                format!("The grades did not start: {why}")
+                if running().values().any(|one| one.plane == plane) {
+                    return Err(super::A_GRADE_RUNS.to_owned());
+                }
+                all.insert(
+                    id.clone(),
+                    Live {
+                        plane: plane.clone(),
+                        tell: tell.clone(),
+                        step: driving.step(),
+                    },
+                );
+                Ok(())
             })?;
-        Ok(id)
-    })
+            std::thread::Builder::new()
+                .name("purlis-grades".to_owned())
+                .spawn({
+                    let id = id.clone();
+                    move || {
+                        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            drive(app, held, driving, tell, heard)
+                        }));
+                        // A fault in the driver leaves no batch holding the project: its grades
+                        // stop and end as grades do, and the Library can start others.
+                        if ran.is_err() {
+                            tracing::warn!("purlis: the batch of grades {id} ended on a fault");
+                            batches(|all| all.remove(&id));
+                            stop_its_grades(&id);
+                        }
+                    }
+                })
+                .map_err(|why| {
+                    batches(|all| all.remove(&id));
+                    format!("The grades did not start: {why}")
+                })?;
+            Ok(id)
+        },
+    )
     .await
 }
 

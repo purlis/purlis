@@ -81,7 +81,7 @@
 pub(crate) enum Class {
     /// Answered on the window's own thread: the costs tests' `SYNCHRONOUS` says why it may.
     Window,
-    /// Through the door ([`crate::off_the_window`]), from what the app holds and the project's
+    /// Through the door ([`crate::answer`]), from what the app holds and the project's
     /// files: it starts no program. The count gate holds it to none, cold and warm.
     Model,
     /// Through the door, and it asks git: the count gate holds it to the programs its ceiling
@@ -109,6 +109,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "answer_ask",
             "answer_pause",
             "answer_pool_sign_in",
+            "answer_summary_take",
             "artifact_link_follow",
             "artifact_links_opened",
             "ask_chat_restart",
@@ -383,6 +384,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "go_browser",
             "hand_back_browser",
             "hand_browser_to_chat",
+            "hibernate_after",
             "hibernated_chat_screen",
             "inbox_first_open",
             "inbox_seen",
@@ -529,6 +531,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "set_chats_run_on",
             "set_cluster_pool_owned",
             "set_dispatch_workspace",
+            "set_hibernate_after",
             "set_pool_warms_on_open",
             "set_project_chats_run_on",
             "set_remote_pool_owned",

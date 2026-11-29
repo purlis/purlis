@@ -133,7 +133,7 @@ impl fmt::Display for What {
 }
 
 /// Who a grant is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Level {
     /// The one chat the block was in, for its next run alone: the restart that takes it, and no
     /// later one (D-sock-3). Offered for a socket or a service only: a host is asked about live,

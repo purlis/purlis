@@ -23,6 +23,7 @@ import { letGoOfKeptTerminals } from "./keptTerminals";
 import { PANE_NOTICES } from "./paneNoticesPref";
 import { forgetStandIn, whyNoPane } from "./storedLayoutGuard.testkit";
 import { isQuarantined } from "./quarantine.testkit";
+import { forgetTheReads } from "./reads";
 
 // **Every stand-in core is watched** (#4758, `storedLayoutGuard.testkit.ts`): a test that fails
 // after its stand-in reopened chats and laid none of them out is told why no pane came, and the
@@ -53,6 +54,9 @@ afterEach((context) => {
 afterEach(() => {
   // The switches a window timed are its own (`switchClock.ts`); every test's window is a new one.
   forgetSwitches();
+  // The core's reads are held for the window's life (`reads.ts`); every test's window is a new
+  // one, and most of them share a plane path.
+  forgetTheReads();
   forgetExtensionsOn();
   forgetExtensionThemes();
   forgetProjectThemes();

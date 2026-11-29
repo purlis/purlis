@@ -209,14 +209,18 @@ pub fn writer_unstarted() -> Option<&'static str> {
 /// summary is written only by an answer or a quit, so an app left idle or in the background
 /// writes none until its next answer.
 pub fn at_exit() {
-    let Some(layer) = KEPT.get() else {
-        return;
-    };
-    if let Some(summary) = layer.summary_now()
+    if let Some(summary) = take_summary()
         && let Err(err) = super::record(&summary)
     {
         tracing::debug!("the last answer summary was not written: {err}");
     }
+}
+
+/// **The summary now of the layer [`installed`] made**, its count started again from now: what
+/// [`at_exit`] writes, and what the `e2e` build hands a bench that reads the answers over its own
+/// phases (FS-G3, #7896). Nothing when no layer is installed or no answer closed since the last.
+pub fn take_summary() -> Option<Slow> {
+    KEPT.get().and_then(AnswerSpans::summary_now)
 }
 
 /// The four fields the layer reads of an `answer` span, as they were recorded.

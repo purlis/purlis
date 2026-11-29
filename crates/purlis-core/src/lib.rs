@@ -145,6 +145,7 @@ pub mod harness_plugin;
 pub(crate) mod held;
 pub mod heldact;
 pub mod heredoc;
+pub mod hibernateafter;
 pub mod hibernatedscreens;
 #[cfg(unix)]
 pub mod hookchannel;
@@ -224,6 +225,7 @@ pub mod poollogins;
 pub mod pools;
 #[cfg(unix)]
 pub mod poolsetup;
+pub mod poolstatus;
 pub mod prerequisites;
 pub mod process;
 pub mod profiles;

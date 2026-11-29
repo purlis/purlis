@@ -1,10 +1,9 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState } from "react";
-import { commands, type PlaneId, type PresetsChanged } from "./bindings";
+import { commands, type PlaneId } from "./bindings";
 import { Notice } from "./Notice";
-import { SETTINGS, usePlaneChanged } from "./planeChanged";
+import { READS, useRead, wroteThrough } from "./reads";
 
 /**
  * **The project's Internet access presets changed** (ADR 0067 §1 as amended, spec #1330, #1385):
@@ -26,25 +25,11 @@ export function ProjectPresetsNotice({
   /** Opens Settings at the project's Sandbox group. */
   onReview: () => void;
 }) {
-  const [changed, setChanged] = useState<PresetsChanged>();
-
   // Read again when the project's settings change on disk (a pull, a branch switched, a hand's
-  // edit, #1550), so a change is told while the window is open, before more chats start.
-  const onDisk = usePlaneChanged([plane], SETTINGS);
-
-  useEffect(() => {
-    let live = true;
-    void commands
-      .sandboxState(plane)
-      .then((said) => {
-        if (live && said.status === "ok") setChanged(said.data?.presets_changed ?? undefined);
-      })
-      // A project whose state cannot be read says nothing here: the presets still apply.
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [plane, onDisk]);
+  // edit, #1550), so a change is told while the window is open, before more chats start
+  // (`reads.ts`). A project whose state cannot be read says nothing here: the presets still
+  // apply.
+  const changed = useRead(READS.sandboxState(plane))?.presets_changed ?? undefined;
 
   if (changed === undefined) return null;
 
@@ -52,7 +37,7 @@ export function ProjectPresetsNotice({
     void commands
       .acknowledgeProjectPresets(plane, changed.now)
       .then((said) => {
-        if (said.status === "ok") setChanged(said.data.presets_changed ?? undefined);
+        if (said.status === "ok") wroteThrough(READS.sandboxState(plane), said.data);
       })
       // Not recorded: it is told again next time, which is the safe way to be wrong.
       .catch(() => {});

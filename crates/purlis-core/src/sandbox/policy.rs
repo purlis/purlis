@@ -181,7 +181,7 @@ const MOST_REFUSAL_CHARS: usize = 240;
 const NOBODY_NAMED: &str = "this machine's administrator";
 
 /// Where a policy came from, and who set it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Source {
     file: PathBuf,
     /// The policy's `owner`, one line.
@@ -193,7 +193,7 @@ struct Source {
 /// **An administrator's locks** (ADR 0067 §1 and §4): asked of every preset, host, grant and
 /// opt-out before it is allowed, and the strictest answer wins. [`Locks::none`] where there is
 /// no policy.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct Locks {
     source: Option<Source>,
     /// The presets a project may turn on, where the policy fixes them.
@@ -269,6 +269,18 @@ impl Locks {
     /// No locks: no policy.
     pub fn none() -> Self {
         Self::default()
+    }
+
+    /// **A stamp of these locks** (#8066): equal locks stamp alike, and locks that differ almost
+    /// surely stamp apart, so a reader can tell that what it derived from them may have moved
+    /// without being told. A collision only leaves what was derived stale until it is next read
+    /// for another reason. It holds within one process: it is a hash, never stored or compared
+    /// across builds.
+    pub fn stamp(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        self.hash(&mut hasher);
+        hasher.finish()
     }
 
     /// **The locks in force for the project at `root` on this machine**: this machine's policy

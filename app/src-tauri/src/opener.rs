@@ -889,8 +889,10 @@ pub async fn create_project(
     protection: Option<crate::firstrun::ProtectionWord>,
 ) -> Result<ProjectAnswer, String> {
     let forge = forge.map(purlis_core::forge::Kind::from);
-    crate::off_the_window("making the project", move || {
-        match made_at_level(
+    crate::answer(
+        "create_project",
+        "making the project",
+        move || match made_at_level(
             std::path::Path::new(&path),
             plane_is_this_repo,
             adopt,
@@ -913,8 +915,8 @@ pub async fn create_project(
                 protection_said: None,
             }),
             Err(NotMade::Refused(why)) => Err(why),
-        }
-    })
+        },
+    )
     .await
 }
 

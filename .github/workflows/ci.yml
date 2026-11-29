@@ -1084,7 +1084,8 @@ jobs:
       - name: The runner image of this build, and the parity suite's around it, by digest
         if: steps.scope.outputs.run == 'true'
         env:
-          # runner-image/fetch-forge-programs.sh fetches gh's package through the API with it.
+          # runner-image/fetch-forge-programs.sh fetches gh's package through the API with it,
+          # when the runner image's base is built here (runner-image/build-here.sh).
           GH_TOKEN: ${{ github.token }}
         run: tests/parity/build-images.sh
       # The Linux wrap's listen in a container, as a Docker pool runs one: the runner's seccomp
@@ -2520,57 +2521,13 @@ jobs:
           # `-no-line-tables` since the build below drops them: rust-cache writes nothing over an
           # exact hit, so the old key's dependencies, built with them, would be rebuilt every run.
           key: ${{ matrix.outcome && 'dev-release-no-line-tables' || '' }}
-      # **sccache for the workspace's own crates, on macOS** (2026-10-12, an experiment kept only
-      # if it pays). rust-cache keeps the dependencies but never the workspace's crates, so each
-      # macOS part compiled purlis-core and the app afresh: 3.5 to 4 of its minutes on the
-      # slowest runners. sccache keeps each compiled crate in the Actions cache, written by
-      # `main` and only read by a pull request, as rust-cache's is (#1547). Turned on AFTER
-      # rust-cache: rust-cache keys its cache on every RUST* and CARGO* variable, and a
-      # RUSTC_WRAPPER set before it would key it apart from the one `stress` restores (#1826).
-      # Its own download of sccache from GitHub's releases is never fatal either (#5403): it
-      # asks three times, and a 504 on all three failed two merge groups on 2026-11-05. A job
-      # whose sccache did not arrive compiles without it: the next step finds no `sccache` to
-      # start and takes the same way as a cache that does not answer.
-      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      # **sccache for the workspace's own crates, on macOS**, writing the Actions cache on main
+      # alone: `.github/actions/sccache` (#8012). After rust-cache, which keys its cache on every
+      # RUST* and CARGO* variable (#1826).
+      - name: Compile through sccache
         id: sccache
         if: runner.os == 'macOS'
-        continue-on-error: true
-        with:
-          version: v0.18.0
-      # A cache that does not answer is a slower job, never a failed one: the storage behind
-      # the Actions cache refuses reads once the account's egress is over its limit
-      # ("ServerBusy"), and sccache then failed `rustc -vV` and the whole job with it
-      # (2026-10-30, three merge-queue drops). The server is started here; only one that comes
-      # up is put in front of rustc, and SCCACHE_IGNORE_SERVER_IO_ERROR has a later failure
-      # compile without it.
-      #
-      # `SCCACHE_IDLE_TIMEOUT=0`: the server lives as long as the job, and so does one the wrapper
-      # starts again after a failure (it is in `$GITHUB_ENV` too). With sccache's default of
-      # 600 s it stopped in every one of 8 outcome-bars runs on 2026-11-25/26, about ten minutes
-      # into purlis-core's release compile, during which no new request came ("The server looks
-      # like it shut down unexpectedly, compiling locally instead"). Every crate after that
-      # compiled without it, and its notice counted one request. A hosted runner is discarded with
-      # the job; on a self-hosted one, `outcome-bars.yml`'s last step stops the server.
-      - name: Compile through sccache
-        if: runner.os == 'macOS'
-        env:
-          MODE: ${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
-          ARRIVED: ${{ steps.sccache.outcome }}
-        run: |
-          export SCCACHE_GHA_ENABLED=true SCCACHE_GHA_RW_MODE="$MODE" SCCACHE_IDLE_TIMEOUT=0
-          if sccache --start-server >/dev/null 2>&1 && sccache --show-stats >/dev/null 2>&1; then
-            {
-              echo "RUSTC_WRAPPER=sccache"
-              echo "SCCACHE_GHA_ENABLED=true"
-              echo "SCCACHE_GHA_RW_MODE=$MODE"
-              echo "SCCACHE_IGNORE_SERVER_IO_ERROR=1"
-              echo "SCCACHE_IDLE_TIMEOUT=0"
-            } >> "$GITHUB_ENV"
-          elif [ "$ARRIVED" = success ]; then
-            echo "::warning title=sccache::the build cache did not answer, so this job compiles without it"
-          else
-            echo "::warning title=sccache::sccache could not be downloaded, so this job compiles without it"
-          fi
+        uses: ./.github/actions/sccache
       # Whether macOS's sandbox matches a name as typed or as it is on disk, measured; that the
       # case-classed rules purlis writes for Claude Code hold every spelling (#2071, #2107); and
       # the profiles a wrapped chat starts under, at the full sandbox and at the floor, built by
@@ -2702,53 +2659,22 @@ jobs:
       # its chat's start (`app/e2e/pool-runner.Dockerfile`), pushed to a registry of this job's
       # own: a pool names its image by digest alone.
       #
-      # Its job is a required check (#5176), and each of these fetches from the network: the
-      # registry's image, gh's and glab's packages, Ubuntu's archive. So each command that fetches
-      # is asked up to four times, 30 s more apart each time, before it fails the job; a build
-      # asked again starts from the layers its last try finished, so only what failed is fetched
-      # again. apt asks each of its own files again too (`Acquire::Retries`).
-      #
-      # Its apt layer comes from the Actions cache (#7781), as the operator's kind run takes its
-      # own (`operator.yml`, which says why): built here around an empty binary and plugin, so
-      # the cache holds the base and that layer and never this build's binary, on the builder the
-      # image's own build then uses. A failure here is not the job's: that build runs apt itself.
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        if: matrix.pool
-        id: buildx
-        # Without it the image is built on Docker's own builder, as before (no cache).
-        continue-on-error: true
-        with:
-          use: false
-      - name: gh's and glab's packages, checked, and an empty context for the apt layer
-        if: matrix.pool
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          runner-image/fetch-forge-programs.sh "$(dpkg --print-architecture)" "$RUNNER_TEMP/forge-programs"
-          mkdir -p "$RUNNER_TEMP/apt-layer/plugin" && touch "$RUNNER_TEMP/apt-layer/purlis"
-          echo "RUNNER_IMAGE_ARCH=$(dpkg --print-architecture)" >> "$GITHUB_ENV"
-      - name: The runner image's apt layer, for Pool setup's run
-        if: matrix.pool && steps.buildx.outputs.name != ''
-        continue-on-error: true
-        timeout-minutes: 15
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          builder: ${{ steps.buildx.outputs.name }}
-          context: ${{ runner.temp }}/apt-layer
-          file: runner-image/Dockerfile
-          build-contexts: forge-programs-${{ env.RUNNER_IMAGE_ARCH }}=${{ runner.temp }}/forge-programs
-          provenance: false
-          outputs: type=cacheonly
-          cache-from: type=gha,scope=runner-image-apt-pool-setup-${{ env.RUNNER_IMAGE_ARCH }}
-          # Only main saves (#5858); every ref reads.
-          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,mode=min,scope=runner-image-apt-pool-setup-{0},ignore-error=true', env.RUNNER_IMAGE_ARCH) || '' }}
+      # Its job is a required check (#5176). The image is built on the base
+      # `runner-image/base.json` pins, pulled by digest, so Ubuntu's archive is never asked
+      # (#8248); only a change to the base's own stage builds it here, from the archive, and an
+      # apt that could not reach the archive is then the step's one cause
+      # (`runner-image/build-here.sh`). Each command that fetches is asked up to four times, 30 s
+      # more apart each time, before it fails the job.
       - name: The runner image of this build, for Pool setup's run, by digest
+        id: runner-image
         if: matrix.pool
         # It takes 1-17 min. A stalled pull or build held the queue head for the job's whole 60 min
         # (2026-11-10, #6094), so it fails here and frees the queue sooner.
         timeout-minutes: 20
         env:
-          BUILDER: ${{ steps.buildx.outputs.name }}
+          # runner-image/fetch-forge-programs.sh fetches gh's package through the API with it,
+          # when the base is built here.
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           again() {
@@ -2765,10 +2691,7 @@ jobs:
           docker run --detach --publish 127.0.0.1:5000:5000 --name registry "$registry"
           context="$RUNNER_TEMP/runner"
           cp -R app/src-tauri/plugin "$context/plugin"
-          # On the apt layer's builder (Docker's own when buildx's setup failed), loaded into
-          # Docker, where the build below starts from it.
-          again docker buildx build ${BUILDER:+--builder "$BUILDER"} --load --file runner-image/Dockerfile \
-            --build-context "forge-programs-$RUNNER_IMAGE_ARCH=$RUNNER_TEMP/forge-programs" --tag purlis-runner:scenario "$context"
+          runner-image/build-here.sh "$context" purlis-runner:scenario
           # Its Dockerfile copies nothing in, so its context is an empty folder: stdin, as before,
           # would be read once and empty on a second try.
           mkdir -p "$RUNNER_TEMP/pool-runner"
@@ -2818,7 +2741,7 @@ jobs:
           tests/kind-cluster/up.sh operator/target/debug/purlis-cluster-operator registry 5000
       # What sccache found, as a notice: whether the experiment pays, without the log.
       - name: sccache's hits and misses
-        if: runner.os == 'macOS' && !cancelled() && steps.sccache.outcome == 'success'
+        if: runner.os == 'macOS' && !cancelled() && steps.sccache.outputs.arrived == 'success'
         continue-on-error: true
         # Its whole report, or what it said instead: the first version filtered it to five lines
         # and #1829's run showed no notice at all.
@@ -3069,8 +2992,9 @@ jobs:
           retention-days: 14
       # Each failed test as an annotation on its spec's line, with its assertion: the checks API
       # carries annotations, so a failure reads there without the log or the artifact.
+      # Not after the runner image's build failed: that step names its own cause (#8248).
       - name: The failed scenario tests, as annotations
-        if: failure()
+        if: failure() && steps.runner-image.outcome != 'failure'
         run: node ../tools/e2e-annotations.mjs logs/failures.jsonl
         working-directory: app
       - if: failure()

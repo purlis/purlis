@@ -16,7 +16,7 @@ pub(super) fn budgets(d: &Doctor) -> Vec<Row> {
     let Some(config_root) = &d.budgets else {
         return Vec::new();
     };
-    let now = SystemClock.now();
+    let now = SystemClock::new().now();
     budget::kept(config_root, now)
         .into_iter()
         .map(|usage| {

@@ -348,7 +348,9 @@ jobs:
           comment-on-alert: false
           summary-always: true
       # **Pushed over a point another workflow's record pushed meanwhile** (#8014): ci.yml's and
-      # budget-run.yml's records write the same branch, each its own data set.
+      # budget-run.yml's records write the same branch, each its own data set. Another run's leg
+      # writes this one's `stress/data.js` too, as the groups are per OS and main's runs overlap,
+      # and the rebase merges both points into it (#8041).
       - name: Push the point, rebased onto any other writer's
         if: hashFiles('stress-bench.json') != ''
         env:

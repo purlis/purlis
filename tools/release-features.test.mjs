@@ -13,6 +13,7 @@ import {
   TEST_ONLY,
   annotations,
   builds,
+  canarySees,
   enablers,
   listErrors,
   tauriConfigFeatures,
@@ -384,7 +385,7 @@ test("every workflow today that ships a build is listed", () => {
 // reads: each package's name and its features.
 const workspace = [
   { name: "purlis-session-protocol", features: { "any-stream": [], bench: ["tokio/rt-multi-thread"] } },
-  { name: "purlis-core", features: { fenced: [], "test-support": [] } },
+  { name: "purlis-core", features: { fenced: [], "test-support": ["e2e-clock"], "e2e-clock": [] } },
   { name: "purlis-host", features: { "test-support": [] } },
   { name: "purlis-skills", features: { "test-support": [] } },
   { name: "purlis-terminal", features: { "test-support": [] } },
@@ -434,4 +435,28 @@ test("a release build that turns on any listed test-only feature is an error on 
         "so the build at release.yml:9 (purlis-cli) carries it. Ask for it from [dev-dependencies] only.",
     ]);
   }
+});
+
+test("a canary sees a feature its tests turn on through another feature of the same crate", () => {
+  // `purlis-core/e2e-clock`, which `purlis-core/test-support` implies, as `cargo tree` inverts it
+  // for purlis-cli's build with its dev-dependencies.
+  const tree = [
+    "0purlis-core v0.5.2 (/w/crates/purlis-core)",
+    '1purlis-core feature "e2e-clock"',
+    '2purlis-core feature "test-support"',
+    "3purlis-cli v0.5.2 (/w/crates/purlis-cli) (*)",
+    '1purlis-core feature "default"',
+  ].join("\n");
+  const seen = enablers(tree, { crate: "purlis-core", feature: "e2e-clock" });
+  assert.equal(canarySees(seen, "purlis-cli", "purlis-core"), true);
+  assert.equal(canarySees(seen, "purlis-app", "purlis-core"), false);
+  assert.equal(canarySees(enablers(tree, { crate: "purlis-core", feature: "default" }), "purlis-cli", "purlis-core"), false);
+  // Through another crate's feature, it is not the canary's tests that turn it on.
+  const viaAnother = [
+    "0purlis-core v0.5.2 (/w/crates/purlis-core)",
+    '1purlis-core feature "e2e-clock"',
+    '2purlis-skills feature "test-support"',
+    "3purlis-cli v0.5.2 (/w/crates/purlis-cli)",
+  ].join("\n");
+  assert.equal(canarySees(enablers(viaAnother, { crate: "purlis-core", feature: "e2e-clock" }), "purlis-cli", "purlis-core"), false);
 });
