@@ -646,6 +646,20 @@ pub(crate) type ForgeAsk = std::sync::Arc<
     dyn Fn(&str, &str, &str) -> purlis_core::finished::merged::Request + Send + Sync,
 >;
 
+/// How a merge's tidy is given a thread of its own: [`a_thread_for_the_tidy`], or a test's own
+/// (`Planes::starting_tidies_with`). An `Err` runs nothing.
+pub(crate) type StartsTidies =
+    std::sync::Arc<dyn Fn(Box<dyn FnOnce() + Send>) -> std::io::Result<()> + Send + Sync>;
+
+/// **A thread of its own for a merge's tidy** (#8021), named so a sample or a crash report
+/// says what it was.
+pub(crate) fn a_thread_for_the_tidy(tidy: Box<dyn FnOnce() + Send>) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("merge-tidy".into())
+        .spawn(tidy)
+        .map(drop)
+}
+
 /// How the forges a tidy asks are set up, given the project's folder: [`forges_of`], or a
 /// test's own (`Planes::setting_up_forges_with`).
 pub(crate) type SetsUpForges = std::sync::Arc<dyn Fn(&Path) -> ForgeAsk + Send + Sync>;
@@ -857,6 +871,46 @@ pub(crate) struct RowWorktree {
     /// Whether Discard is offered: its folder is there. Discard itself is refused while a chat
     /// still stands in it.
     pub discard: bool,
+    /// Why purlis's last look kept its folder, as its record says (#8021, D26.7). Empty once
+    /// it is taken away, and where no look kept it.
+    pub kept: Vec<KeptBecause>,
+}
+
+/// Why purlis's last look kept a task's folder ([`purlis_core::dispatchrecord::Kept`],
+/// mirrored for the bindings). The window says each in its words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum KeptBecause {
+    ChatOpen,
+    Uncommitted,
+    Ahead,
+    Unasked,
+    ClosedNotOnOrigin,
+    Ignored,
+    LinkedInto,
+    OwnGitState,
+    OtherBranch,
+    Unread,
+}
+
+impl KeptBecause {
+    /// `kept` as the window is told it: a word a newer build wrote is not said.
+    fn of(kept: purlis_core::dispatchrecord::Kept) -> Option<Self> {
+        use purlis_core::dispatchrecord::Kept;
+        Some(match kept {
+            Kept::ChatOpen => Self::ChatOpen,
+            Kept::Uncommitted => Self::Uncommitted,
+            Kept::Ahead => Self::Ahead,
+            Kept::Unasked => Self::Unasked,
+            Kept::ClosedNotOnOrigin => Self::ClosedNotOnOrigin,
+            Kept::Ignored => Self::Ignored,
+            Kept::LinkedInto => Self::LinkedInto,
+            Kept::OwnGitState => Self::OwnGitState,
+            Kept::OtherBranch => Self::OtherBranch,
+            Kept::Unread => Self::Unread,
+            Kept::Unknown => return None,
+        })
+    }
 }
 
 /// `record`'s worktree as its row lists it, in the project at `root`.
@@ -869,6 +923,15 @@ pub(crate) fn worktree_row(root: &Path, record: &Record) -> Option<RowWorktree> 
         branch: tree.branch.clone(),
         standing: standing.word().to_owned(),
         discard: standing == Standing::Kept,
+        kept: if standing == Standing::Kept {
+            tree.kept
+                .iter()
+                .copied()
+                .filter_map(KeptBecause::of)
+                .collect()
+        } else {
+            Vec::new()
+        },
     })
 }
 

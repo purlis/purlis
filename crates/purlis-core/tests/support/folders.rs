@@ -83,6 +83,7 @@ pub fn task_folder(f: &Fixture, task: &str, ended: bool) -> Cut {
                     piece: cut.piece.clone(),
                     branch: Some(cut.branch.clone()),
                     removed: None,
+                    kept: Vec::new(),
                 }),
             },
             brief: "b".to_owned(),

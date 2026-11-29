@@ -555,8 +555,15 @@ pub(crate) fn merge(held: &Arc<Held>, id: &str, seen: &BranchMerge) -> Result<Ta
         tree.repo
     );
     // Off the person's press (#8021): the tidy runs git, and may ask the forge.
-    let held = Arc::clone(held);
-    std::thread::spawn(move || tidy_merged(&held, &record, &isolation));
+    // A tidy that gets no thread is not run, and the folder stays as it is (fail closed).
+    let tidying = Arc::clone(held);
+    let tidy = Box::new(move || tidy_merged(&tidying, &record, &isolation));
+    if let Err(why) = held.start_tidy(tidy) {
+        tracing::warn!(
+            "purlis: the folder of merged task '{}' is kept: no thread to look at it on ({why})",
+            purlis_core::shown::short(&seen.task)
+        );
+    }
     Ok(TaskMerged {
         branch: merged.branch,
     })
@@ -567,6 +574,14 @@ pub(crate) fn merge(held: &Arc<Held>, id: &str, seen: &BranchMerge) -> Result<Ta
 /// read now, as it runs, so a chat that came to stand in the folder or hold it after the press
 /// keeps it (decision #7992). Its end tells the window the task's row changed.
 fn tidy_merged(held: &Held, record: &Record, isolation: &purlis_core::worktree::git::Isolated) {
+    // Told however the tidy ends, a panic too: the rows the window holds are read again.
+    struct TellsTheRows<'a>(&'a Held);
+    impl Drop for TellsTheRows<'_> {
+        fn drop(&mut self) {
+            self.0.rows_changed();
+        }
+    }
+    let _told = TellsTheRows(held);
     let ask = held.forges();
     // Read after the forges are set up, last before the folder is judged.
     let open = crate::dispatches::tidy_open_chats(held);
@@ -577,7 +592,6 @@ fn tidy_merged(held: &Held, record: &Record, isolation: &purlis_core::worktree::
         isolation,
         purlis_core::finished::Forges::asking(&*ask),
     );
-    held.rows_changed();
 }
 
 /// What merging the own branch of the task of dispatch `id` would land (#1511): the branch,
