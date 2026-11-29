@@ -624,6 +624,12 @@ export const AtTwiceTheText: Story = {
     const dialog = await opened(userEvent, "Put folders away?");
     const items = itemsOf(listOf(dialog, "Goes"));
     expectReadableAtTwiceTheText(items.slice(0, 7));
+    // The summary whole, never cut to fit its line.
+    const summary = dialog.querySelector<HTMLElement>('[data-scope="dialog"][data-part="summary"]');
+    await expect(summary).toHaveTextContent(
+      "12 folders go, at least 41.0 GB back · 1 not measured · 3 stay",
+    );
+    await expect(summary && summary.scrollWidth <= summary.clientWidth).toBe(true);
     await pictureNow();
   },
 };

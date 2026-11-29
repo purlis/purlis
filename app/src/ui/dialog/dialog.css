@@ -295,6 +295,14 @@ div[data-scope="reserved"][data-part="root"] {
   overscroll-behavior: contain;
 }
 
+/* Its summary is the figure the person decides on, so it wraps where the family's would be cut
+   (at twice the text, "at least 41.0 GB b…"). */
+[data-scope="dialog"][data-part="root"]:has([data-scope="confirm-list"])
+  [data-scope="dialog"][data-part="summary"] {
+  overflow: visible;
+  white-space: normal;
+}
+
 /* An item's repo and what becomes of its branch, or its reason, are never cut: its name gives
    way first, so "branch deleted" never reads "branch del…". */
 [data-scope="confirm-list"] [data-scope="list"][data-part="root"] [data-part="description"] {
