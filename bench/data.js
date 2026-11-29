@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795934679232,
+  "lastUpdate": 1795935332564,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -60228,6 +60228,48 @@ window.BENCHMARK_DATA = {
             "value": 101.50591700000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.105, 101.482, 101.506, 102.110, 102.238 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "3c39c63f9a5af813ae59ab6e937cec39c6d492f0",
+          "message": "SC-4a follow-up: close the edges of an in-flight hibernation (#7677) (#8233)\n\n- A close while a hibernation is in flight ends the run superseded, as\n  one of a settled hibernation does: the host writes no run.ended for\n  the hibernation, and the close reaches it once the program is gone.\n- A line purlis typed in a chat's lane whose turn has not begun holds\n  Hibernate back (line_coming), until its harness says the turn began\n  or the line's 60 s bound passes. Marked in the lane, before the send.\n- Restart without the sandbox and Start fresh refuse while a\n  hibernation is in flight; Restart without the sandbox refuses a\n  hibernated chat (Resume wakes it). The project-settings restart waits\n  in the chat's lane behind an in-flight hibernation and wakes a\n  hibernated chat as a wake run.\n- The pane drops an earlier Not hibernated notice once the chat reads\n  hibernated.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JMR8ANQR57PQ8JHFA2QVF9\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T06:17:25Z",
+          "tree_id": "b4919782068af1e94aa0ddf63e9489d1a51c3237",
+          "url": "https://github.com/purlis/purlis/commit/3c39c63f9a5af813ae59ab6e937cec39c6d492f0"
+        },
+        "date": 1795935326534,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.534076,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.527, 0.529, 0.534, 0.541, 0.547 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.556452999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.267, 16.458, 16.556, 16.557, 16.648 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.9894855,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.702, 100.948, 100.989, 102.900, 102.954 ms"
           }
         ]
       }
