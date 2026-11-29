@@ -11,7 +11,13 @@ yanked = "deny"
 # Transitive crates Tauri pulls in (unic-*, proc-macro-error) are reported upstream, not here.
 # Anything charter depends on directly still fails the check.
 unmaintained = "workspace"
-ignore = []
+ignore = [
+  # curve25519-dalek 4.1.3, which snow 0.10 (the host link's Noise) pulls in, has no fixed
+  # release. Its AVX-512 backend compiles only on a nightly rustc (cfg(nightly) in its build.rs),
+  # and purlis builds on the stable toolchain rust-toolchain.toml pins, everywhere. The 5.x copy
+  # purlis-core uses is on the fixed 5.1.0. Drop this when snow moves to curve25519-dalek 5.
+  { id = "RUSTSEC-2026-0620", reason = "4.1.3's AVX-512 backend is nightly-only; purlis builds on stable" },
+]
 
 [licenses]
 version = 2
