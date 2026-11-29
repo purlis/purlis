@@ -1526,7 +1526,10 @@ export const ARowTipStandsBesideItsRowAndOnlyOneShows: Story = {
     await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent(FOLDERS[3].tip));
     await expect(screen.getAllByRole("tooltip")).toHaveLength(1);
     const tip = screen.getByRole("tooltip").getBoundingClientRect();
-    await expect(intersects(tip, folder(canvas, 3).getBoundingClientRect())).toBe(false);
+    const own = folder(canvas, 3).getBoundingClientRect();
+    await expect(intersects(tip, own)).toBe(false);
+    // Under its row, or over it at the window's foot: never at its side, across its words.
+    await expect(tip.top >= own.bottom || tip.bottom <= own.top).toBe(true);
     // Esc is the tip's first, and the list's after.
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());

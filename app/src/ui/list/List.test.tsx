@@ -691,6 +691,11 @@ describe("a list that chooses by toggle (UI.4)", () => {
     const last = onChoice.mock.calls.at(-1)?.[0] as Set<string>;
     // Rows 2 to 6, the never-chosen fourth skipped: the range React Aria built from its anchor.
     expect([...last]).toEqual(["row-2", "row-3", "row-5", "row-6"]);
+    // The anchor stands at row 2: a ⇧-click on row 3 takes the range back to 2 and 3.
+    await user.keyboard("{Shift>}");
+    await user.click(row(3));
+    await user.keyboard("{/Shift}");
+    expect([...(onChoice.mock.calls.at(-1)?.[0] as Set<string>)]).toEqual(["row-2", "row-3"]);
     expect(onAction).not.toHaveBeenCalled();
   });
 
