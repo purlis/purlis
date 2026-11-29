@@ -25,7 +25,11 @@ the next start sent every repository whole, though the runner kept its folders o
 3. **The same uncommitted work is the same snapshot.** A snapshot of uncommitted work is dated as
    the commit it is on, so the same work makes the same commit each time and a send of work the
    runner holds is empty. A snapshot made with another date than before was a new commit at
-   every send, so a start re-sent uncommitted work the runner already had.
+   every send, so a start re-sent uncommitted work the runner already had. The snapshot's commit,
+   which ran with no deadline before, now has one of its own: 60 seconds (`SNAPSHOT_WITHIN` in
+   `codelink`), since setting its dates runs git through the timed call. It writes one commit of
+   a tree already written, so a git that takes longer is stuck, and the send is refused,
+   saying so, rather than held up.
 4. **Only the window asks, relayed for it**, as with `clones_of` and `repos_held`: `heads_held`
    is the `code` power, and a runner answers it only for a project it keeps itself.
 

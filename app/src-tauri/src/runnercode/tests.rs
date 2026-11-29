@@ -59,6 +59,8 @@ struct Taken {
     /// What the runner says it holds in place of what it does, where a test makes it claim
     /// wrongly.
     claimed: Arc<std::sync::Mutex<Option<CodeRefs>>>,
+    /// How many times the runner was asked which heads it holds.
+    heads_asked: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Taken {
@@ -169,6 +171,9 @@ impl purlis_host::Code for Counting {
     }
 
     fn heads_held(&self, project: &Path, repo: &str) -> Result<CodeRefs, Refusal> {
+        self.taken
+            .heads_asked
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         match self.taken.claimed.lock().unwrap().clone() {
             Some(claimed) => Ok(claimed),
             None => self.moves.heads_held(project, repo),
@@ -295,17 +300,10 @@ impl World {
         HostedSessions::on_a_pools_runner(connection, root)
     }
 
-    /// A chat's start in workspace `app`, through `sessions`, as the window makes it.
-    fn starts_in_app(sessions: &HostedSessions) {
-        let _ = sessions.open_named(
-            None,
-            &Named {
-                workspace: Some("app".into()),
-                ..crate::hostedsessions::tests::by_its_names()
-            },
-            Default::default(),
-            &|_| {},
-        );
+    /// What a chat's start in workspace `app` sends, through `sessions`, as the window makes it:
+    /// a start's harness is no part of what it sends, and these tests declare none.
+    fn starts_in_app(sessions: &HostedSessions) -> Result<(), String> {
+        sessions.sends_of_a_start_in_a_test("app")
     }
 
     /// [`World::new`], held on a chat's fresh runner, [`FRESH`] (#4569): the window's links to it
@@ -610,16 +608,28 @@ fn a_start_from_a_window_that_holds_the_project_anew_sends_nothing_the_runner_ke
         "fn log_in() {}\n",
     )
     .unwrap();
-    World::starts_in_app(&world.sessions);
+    World::starts_in_app(&world.sessions).expect("the first start");
     assert!(
         world.kept().join("workspaces/app/web/login.rs").is_file(),
         "the first start sent the clone"
     );
     let before = (world.taken.bundles(), world.taken.bytes());
+    let asked = world
+        .taken
+        .heads_asked
+        .load(std::sync::atomic::Ordering::SeqCst);
 
     let again = World::window_on(&world.pools_runner, &world.root, &world._runtime);
-    World::starts_in_app(&again);
+    World::starts_in_app(&again).expect("the start from the window that holds it anew");
 
+    assert!(
+        world
+            .taken
+            .heads_asked
+            .load(std::sync::atomic::Ordering::SeqCst)
+            > asked,
+        "the new window asked the runner what it holds"
+    );
     assert_eq!(
         (world.taken.bundles(), world.taken.bytes()),
         before,
@@ -720,11 +730,53 @@ fn a_send_ahead_to_a_runner_that_claims_a_commit_it_does_not_hold_is_made_again_
         oid: here.clone(),
     }]);
     crate::runnercode::forget(&sent);
+    let bundles = world.taken.bundles();
     crate::runnercode::send_ahead(&link, &project, &world.root, "app", &sent)
         .expect("sent again whole, where the runner refused what left out its claim");
 
+    assert_eq!(
+        world.taken.bundles() - bundles,
+        2,
+        "the send left out, then the send whole"
+    );
     let there = world.kept().join("workspaces/app/web");
     assert_eq!(git(&there, &["rev-parse", "refs/heads/ahead"]), newer);
+}
+
+/// [`a_runner_that_claims_a_commit_it_does_not_hold_is_sent_the_code_whole`], for the move of a
+/// chat's work tree to the runner (#2048): its branch, commits and uncommitted work.
+/// Seen red: with the move's whole retry taken out, the runner's refusal ended the move.
+#[test]
+fn a_work_move_to_a_runner_that_claims_a_commit_it_does_not_hold_is_made_again_whole() {
+    let world = World::new();
+    let web = world.root.join("workspaces/app/web");
+    let sent = Sent::default();
+    let (link, project) = world.sessions.link_of_a_start_in_a_test().expect("held");
+    crate::runnercode::send_ahead(&link, &project, &world.root, "app", &sent).expect("sent");
+
+    let here = committed(&web, "login.rs", "fn log_in() {}\n");
+    let newer = committed(&web, "login.rs", "fn log_in() { done() }\n");
+    std::fs::write(web.join("login.rs"), "fn log_in() { done(); }\n").unwrap();
+    *world.taken.claimed.lock().unwrap() = Some(vec![purlis_session_protocol::session::CodeRef {
+        name: "refs/heads/fix-login".into(),
+        oid: here.clone(),
+    }]);
+    crate::runnercode::forget(&sent);
+    let bundles = world.taken.bundles();
+    crate::runnercode::move_workspace_to(&link, &project, &world.root, "app", &sent)
+        .expect("moved again whole, where the runner refused what left out its claim");
+
+    assert_eq!(
+        world.taken.bundles() - bundles,
+        2,
+        "the move left out, then the move whole"
+    );
+    let there = world.kept().join("workspaces/app/web");
+    assert_eq!(git(&there, &["rev-parse", "HEAD"]), newer);
+    assert_eq!(
+        std::fs::read_to_string(there.join("login.rs")).unwrap(),
+        "fn log_in() { done(); }\n"
+    );
 }
 
 #[test]
@@ -1428,4 +1480,65 @@ fn a_name_held_here_by_no_clone_work_moves_for_is_said_with_why() {
     assert!(docs.contains(".git is a file"), "{docs}");
     assert_eq!(super::held_back_here(&root, "alpha", "api"), None);
     assert_eq!(super::held_back_here(&root, "alpha", "new"), None);
+}
+
+/// **Only the runner's refusal is worth a send made again whole** (#7866): a send that failed
+/// here, or ran out of its time, fails whole the same way, so it is said at once; one the runner
+/// refused goes again with nothing left out, and where that is refused too both are said.
+#[test]
+fn only_a_refused_send_is_made_again_whole_and_a_second_refusal_keeps_the_first() {
+    use crate::hostedsessions::NotSent;
+    let have = vec!["953ec40d20f02dbd1883899814e3e72e185f24b7".to_owned()];
+    let refused = |why: &str| NotSent {
+        why: why.to_owned(),
+        refused: true,
+    };
+
+    let mut tries = Vec::new();
+    let here = super::whole_if_refused(&have, |have| {
+        tries.push(have.len());
+        Err::<(), _>(NotSent::from("there is no room on this machine".to_owned()))
+    });
+    assert_eq!(here, Err("there is no room on this machine".to_owned()));
+    assert_eq!(tries, [1], "a failure here is not sent again");
+
+    let mut tries = Vec::new();
+    let whole = super::whole_if_refused(&have, |have| {
+        tries.push(have.len());
+        if have.is_empty() {
+            Ok(7)
+        } else {
+            Err(refused("lacks these prerequisite commits"))
+        }
+    });
+    assert_eq!(whole, Ok(7));
+    assert_eq!(tries, [1, 0], "left out, then whole");
+
+    let twice = super::whole_if_refused(&have, |have| {
+        Err::<(), _>(refused(if have.is_empty() {
+            "this runner takes no more code"
+        } else {
+            "lacks these prerequisite commits"
+        }))
+    })
+    .unwrap_err();
+    assert!(
+        twice.starts_with("this runner takes no more code"),
+        "{twice}"
+    );
+    assert!(
+        twice.contains("lacks these prerequisite commits"),
+        "{twice}"
+    );
+
+    let mut tries = 0;
+    let nothing_left_out = super::whole_if_refused(&[], |_| {
+        tries += 1;
+        Err::<(), _>(refused("this runner takes no more code"))
+    });
+    assert_eq!(
+        nothing_left_out,
+        Err("this runner takes no more code".to_owned())
+    );
+    assert_eq!(tries, 1, "a send that left nothing out is not made again");
 }

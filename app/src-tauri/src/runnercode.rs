@@ -31,7 +31,7 @@ use std::sync::Mutex;
 use purlis_core::codelink::{self, Ref};
 use purlis_session_protocol::session::CodeRef;
 
-use crate::hostedsessions::HostLink;
+use crate::hostedsessions::{HostLink, NotSent};
 
 /// What a runner held of each repository after the last send, by its folder in the project
 /// (empty for the project's own): the commits a next send leaves out. A repository not in it is
@@ -87,17 +87,23 @@ fn have_of(link: &HostLink, project: &str, rel: &str, sent: &Sent) -> Vec<String
     }
 }
 
-/// **`once` with what the runner holds left out, and again whole where that failed** (#7866),
-/// whatever the failure was, as [`send`] does: no runner's words are read to tell a refused
-/// prerequisite from another failure, so a claim of what the runner holds that is wrong costs one
-/// send, never the send.
+/// **`once` with what the runner holds left out, and again whole where the runner refused that**
+/// (#7866), as every send of code does. No runner's words are read to tell a refused
+/// prerequisite from another refusal, so a claim of what the runner holds that is wrong costs one
+/// send, never the send. A failure that is not the runner's (a bundle that could not be made
+/// here, a send out of its time) is not made again: whole, it would fail the same way. Where
+/// the send whole fails too, both are said.
 fn whole_if_refused<T>(
     have: &[String],
-    once: impl Fn(&[String]) -> Result<T, String>,
+    mut once: impl FnMut(&[String]) -> Result<T, NotSent>,
 ) -> Result<T, String> {
     match once(have) {
-        Err(_) if !have.is_empty() => once(&[]),
-        answered => answered,
+        Err(first) if first.refused && !have.is_empty() => once(&[]).map_err(|again| {
+            format!(
+                "{again}. Sent first with what the runner said it held left out, it said: {first}"
+            )
+        }),
+        answered => answered.map_err(String::from),
     }
 }
 
@@ -120,9 +126,10 @@ pub(crate) fn send(
     let repo = folder_of(root, rel)?;
     let leave_out = leave_out_of(root, rel)?;
     let have = have_of(link, project, rel, sent);
-    let once = |have: &[String]| -> Result<(Vec<Ref>, Vec<String>), String> {
+    let once = |have: &[String]| -> Result<(Vec<Ref>, Vec<String>), NotSent> {
         let scratch = scratch()?;
-        codelink::send(&repo, &leave_out, have, scratch.path(), |sending| {
+        let mut not_sent = None;
+        let sent = codelink::send(&repo, &leave_out, have, scratch.path(), |sending| {
             link.send_code(
                 project,
                 rel,
@@ -131,23 +138,34 @@ pub(crate) fn send(
                 sending.bundle,
             )
             .map(core_refs)
+            .map_err(|why| {
+                let said = why.why.clone();
+                not_sent = Some(why);
+                said
+            })
+        });
+        sent.map_err(|why| match not_sent.take() {
+            // The host's own words, kept as its refusal where it was one.
+            Some(host) => NotSent {
+                why: why.to_string(),
+                refused: host.refused,
+            },
+            None => NotSent::from(why.to_string()),
         })
-        .map_err(|why| why.to_string())
     };
-    // A send that leaves out what the runner held last may fail where the runner no longer holds
-    // it: that send is made again whole, and what the runner held is not known after a send that
-    // failed, so the next one asks it ([`have_of`]).
-    let (first, hit_by_it) = purlis_core::poollimits::attempt(|| once(&have));
-    let answered = match first {
-        // Sent again, what the first send hit refused nothing: only the send that answers offers.
-        Err(_) if !have.is_empty() => once(&[]),
-        first => {
-            if let Some(hit) = hit_by_it {
-                purlis_core::poollimits::hits_on(&hit.pool, &hit.hits);
-            }
-            first
-        }
-    };
+    // A send that leaves out what the runner held last may be refused where the runner no
+    // longer holds it: that send is made again whole, and what the runner held is not known
+    // after a send that failed, so the next one asks it ([`have_of`]). Only the send that
+    // answers offers what limits it hit.
+    let mut hit_by_it = None;
+    let answered = whole_if_refused(&have, |have| {
+        let (answered, hit) = purlis_core::poollimits::attempt(|| once(have));
+        hit_by_it = hit;
+        answered
+    });
+    if let Some(hit) = hit_by_it {
+        purlis_core::poollimits::hits_on(&hit.pool, &hit.hits);
+    }
     let (held, left_out) = answered.map_err(|why| {
         lock(sent).remove(rel);
         format!("the code of {} did not reach the runner: {why}", shown(rel))
@@ -219,7 +237,7 @@ pub(crate) fn send_ahead(
             let scratch = scratch()?;
             let into = scratch.path().join("ahead.bundle");
             codelink::bundle_branch(&repo, None, &branch, have, &into, scratch.path())
-                .map_err(|why| why.to_string())
+                .map_err(|why| NotSent::from(why.to_string()))
                 .and_then(|bundled| {
                     let bundle =
                         (bundled.bundled == codelink::Bundled::Wrote).then_some(into.as_path());
@@ -264,12 +282,12 @@ pub(crate) fn move_workspace_to(
                 .and_then(|work| {
                     codelink::bundle_work(&repo, &work, have, &into).map(|bundled| (work, bundled))
                 })
-                .map_err(|why| why.to_string())
+                .map_err(|why| NotSent::from(why.to_string()))
                 .and_then(|(work, (refs, bundled))| {
                     let bundle = (bundled == codelink::Bundled::Wrote).then_some(into.as_path());
                     let checkout = format!("{}{}", codelink::HEADS, work.branch);
                     let held = link.send_work(project, &rel, code_refs(refs), checkout, bundle)?;
-                    codelink::sent(&repo, &work).map_err(|why| why.to_string())?;
+                    codelink::sent(&repo, &work).map_err(|why| NotSent::from(why.to_string()))?;
                     Ok(held)
                 })
         });
