@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795959548675,
+  "lastUpdate": 1795960354163,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -60690,6 +60690,48 @@ window.BENCHMARK_DATA = {
             "value": 101.139936,
             "unit": "ms",
             "extra": "median of 5 runs: 99.903, 100.132, 101.140, 101.704, 103.183 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "285044add7121a887210ed3c668508430e854125",
+          "message": "A CI-file push fetches the commit it is compared with before judging it (#8243) (#8249)\n\nThe ask and each press read the default branch's tip again, and main may\nhave moved since the gate read the push: that commit was missing from the\nquarantine and the push was refused as one that 'may change CI files'.\nIt is now fetched through the repo's object cache with the route's own\ncredential, and only a failed fetch refuses, worded as a push purlis could\nnot check, without git's own line. A press that could not check leaves\nthe ask waiting, so pressing again is the retry and no Notice stacks.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8K4CA1M21WWR193M1TGTKPE\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T12:00:39Z",
+          "tree_id": "f52b46063b9e1d77f2ea2b2fa0b0037468653e89",
+          "url": "https://github.com/purlis/purlis/commit/285044add7121a887210ed3c668508430e854125"
+        },
+        "date": 1795960343650,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5557965,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.538, 0.555, 0.556, 0.564, 0.568 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2163905,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.173, 16.174, 16.216, 16.235, 16.276 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.8365225,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.898, 101.656, 101.837, 102.101, 102.908 ms"
           }
         ]
       }
