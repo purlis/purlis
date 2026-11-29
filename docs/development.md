@@ -88,9 +88,12 @@ compiles without a frontend build.
 CI also runs the app's whole lib suite with the `e2e` feature on, in a job of its own
 (`rust-app-e2e`, #7872). That covers a test only the `e2e` build compiles
 (`#[cfg(feature = "e2e")]`, or a module gated so), and a test of code whose `e2e` branch
-differs. To run it yourself:
+differs. To run it yourself, first building the binaries its host tests start, as the job does
+(a test builds a missing one itself, but then waits out its host's 20 s over that build):
 
 ```bash
+cargo build -p purlis-app --features e2e --bin purlis-app
+cargo build -p purlis-cli --bin purlis
 cargo test -p purlis-app --lib --features e2e
 ```
 
