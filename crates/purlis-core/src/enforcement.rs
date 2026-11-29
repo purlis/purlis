@@ -804,8 +804,21 @@ const GIT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 /// file as it stands is all there is. `Ok(None)` where there is no such file; an error, which
 /// reads as `strict`, where the plane is a repository whose `HEAD` git could not read or did not
 /// read in time: never the working tree's file then (the re-review of #6992).
+///
+/// **Read in this process where it can be** (#8068, FS-C1c): `HEAD` and the file's blob in its
+/// tree, through gitoxide, wherever the repository is the one git would read here and would read
+/// without refusing ([`crate::worktree::git::head`]). Nothing is kept: each read reads `HEAD` as
+/// it stands. Anywhere else, and for anything it cannot read, git is asked, as before.
 pub fn committed_text(root: &Path) -> Result<Option<String>, String> {
     use crate::settings::Which;
+    let file = Which::Shared.file_at(root);
+    if let Some(read) = crate::worktree::git::head::open(root).and_then(|head| {
+        let at = head.path_of(&root.join(file))?;
+        head.file(&at)
+    }) {
+        // As `git show` printed it, read as text the way [`crate::worktree::git::run`] reads it.
+        return Ok(read.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()));
+    }
     let unread =
         || "git could not read the project's last commit, so its [policy] is enforced".to_owned();
     match crate::worktree::git::run(
@@ -837,7 +850,6 @@ pub fn committed_text(root: &Path) -> Result<Option<String>, String> {
         // Timed out, failed, or no commit yet: never the working tree's file.
         _ => return Err(unread()),
     }
-    let file = Which::Shared.file_at(root);
     match crate::worktree::git::run(root, &["show", &format!("HEAD:./{file}")], GIT_WAIT) {
         Ok(run) if run.ok() => Ok(Some(run.out)),
         // No such file at `HEAD`, as git says it: the project says nothing. git exits 128 for a
@@ -1795,8 +1807,28 @@ pub fn in_the_app() -> bool {
     }
     #[cfg(not(test))]
     {
+        #[cfg(feature = "test-support")]
+        if let Some(here) = IN_THE_APP_HERE.with(std::cell::Cell::get) {
+            return here;
+        }
         crate::secrets::keyhold::is_the_app()
     }
+}
+
+#[cfg(all(not(test), feature = "test-support"))]
+thread_local! {
+    /// Another crate's test's stand-in for whether this process is the app, on its own thread
+    /// alone.
+    static IN_THE_APP_HERE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// **Whether this thread of another crate's test runs as the app** (#8068): so a test can count
+/// what the app's own reads start without making every test beside it the app, which
+/// [`crate::secrets::keyhold::this_process_is_the_app`] would. `None` stands for what the
+/// process is. Only tests turn `test-support` on.
+#[cfg(all(not(test), feature = "test-support"))]
+pub fn in_the_app_on_this_thread(in_the_app: Option<bool>) {
+    IN_THE_APP_HERE.with(|held| held.set(in_the_app));
 }
 
 /// **What the app answered this process about its chat's policy** ([`crate::hookwire::Ask::Policy`]),
