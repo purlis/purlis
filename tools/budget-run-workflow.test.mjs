@@ -114,6 +114,19 @@ test("it measures L2 with the window bench, in both renderer arms, on the stand-
   assert.match(named("The results as macos-max series points"), /node tools\/budget-series\.mjs/);
 });
 
+test("a run that measured nothing, or not every row asked for, fails the job (run 46263494936)", () => {
+  // The bench keeps a failed spec in its results and exits 0: the series step is the one that
+  // knows which rows and arms were asked for, so it is the one that fails.
+  const series = named("The results as macos-max series points");
+  const arms = /--arms (\S+)/.exec(named("L2, a tab switch, in both renderer arms"))[1];
+  assert.match(series, new RegExp(`node tools/budget-series\\.mjs[^]*--arms ${arms} `));
+  assert.match(series, /set -euo pipefail/);
+  assert.doesNotMatch(series, /budget-series\.mjs[^\n]*(\|\| true|; true)/);
+  assert.doesNotMatch(series, /continue-on-error/);
+  // The bench's results are kept for the artifact before the step can fail on them.
+  assert.ok(series.indexOf('cp "$results" budget/results.json') < series.indexOf("node tools/budget-series.mjs"));
+});
+
 test("only the record job writes, on a GitHub-hosted runner, on main, after the Mac's run", () => {
   const writers = Object.entries(jobs)
     .filter(([, lines]) => lines.some((l) => /^\s+contents:\s*write\b/.test(l)))
