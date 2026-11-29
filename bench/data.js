@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795989947425,
+  "lastUpdate": 1795990377477,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -61320,6 +61320,48 @@ window.BENCHMARK_DATA = {
             "value": 102.1550325,
             "unit": "ms",
             "extra": "median of 5 runs: 100.872, 101.356, 102.155, 102.266, 102.371 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "3a98054b0bf278d6614034edf082d44f5bcdc18e",
+          "message": "Enforcement: a HEAD git cannot read to the end is strict, not \"no committed manifest\" (#8238) (#8300)\n\ngit's show says \"exists on disk, but not in 'HEAD'\" also where HEAD's\ncommit or a tree on the way is missing, or a worktree's commondir names\nanother repository's objects. That now reads as \"no file\" only where\ngit ls-tree reads every tree on the way and names nothing; any other\nfailure is strict (#7073).\n\nThe not-the-app tests read PURLIS_POLICY through a cfg(test) seam, so\nthey pass inside a purlis chat as in CI.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8KT83F64MN2FHYC50C077ES\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T20:07:18Z",
+          "tree_id": "db710c3e401a2d60eed4487483d19f32d3cf5d98",
+          "url": "https://github.com/purlis/purlis/commit/3a98054b0bf278d6614034edf082d44f5bcdc18e"
+        },
+        "date": 1795990366177,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6929665,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.688, 0.688, 0.693, 0.703, 0.719 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6479395,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.591, 16.614, 16.648, 16.652, 16.669 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.162318,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.126, 101.972, 102.162, 102.262, 102.818 ms"
           }
         ]
       }
