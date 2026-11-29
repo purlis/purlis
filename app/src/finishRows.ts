@@ -305,12 +305,13 @@ const endsOf = (states: ChatStates): Map<number, number | undefined> =>
 /**
  * **Whether a chat's move from `was` to the end `now` logs a finish** (C3 review 2, B1): a turn
  * that ends does, and so does a run that fails, but a chat that leaves an end for `done` (a
- * clean exit, `RunEnded(None)` in `eventlog::finishes`) began no turn. A move from `done` to
- * `done`, or from `waiting` to `waiting`, at a new time is a turn whose run the window was told
- * of in the same frame as its end (`heldStore.ts`), and logs one.
+ * clean exit, `RunEnded(None)` in `eventlog::finishes`) began no turn, and neither did one the
+ * window first learns the state of (a move from `unknown`, as a chat starts; #8092). A move
+ * from `done` to `done`, or from `waiting` to `waiting`, at a new time is a turn whose run the
+ * window was told of in the same frame as its end (`heldStore.ts`), and logs one.
  */
 const logsAFinish = (was: string | undefined, now: string) =>
-  !(now === "done" && was !== undefined && was !== now && ENDED.has(was));
+  was !== "unknown" && !(now === "done" && was !== undefined && was !== now && ENDED.has(was));
 
 const NONE: readonly FinishedTurn[] = [];
 
@@ -319,9 +320,9 @@ type AskedOf = { end: number | undefined; read: number };
 
 /**
  * **How far a chat waiting on a finish of its end has been asked again** (C3 review 2, B1):
- * `"soon"` once a read came back short and the timed read again is due, `"next"` once that came
- * back short too and the chat is named at the next read. Past that its end counts as read
- * through.
+ * `"soon"` once a read came back short and the timed read again is armed, `"next"` once a
+ * second read, timed or not, came back short too and the chat is named at the next read. Past
+ * that its end counts as read through (#8092).
  */
 type Owed = { step: "none" | "soon" | "next" };
 
@@ -355,14 +356,17 @@ export const READ_AGAIN_MS = 1_000;
  * chat's not held already did not read past its end. Nothing the window is told proves the line
  * written, since the move is told before it: only an answer does.
  *
- * **What a short read costs is bounded, end by end** (C3 review 2, B1): the chat is asked again
- * once, {@link READ_AGAIN_MS} later, then named once more at the next read, whichever chat's
- * turn ends, and after that its end counts as read through. So a move to an end that logs no
- * finish costs at most two more namings of that chat: a chat that asks mid-turn (running to
- * waiting logs no turn's end), or one whose end the window could not tell from a turn's. A
- * clean exit (waiting to done) is expected to log none ({@link logsAFinish}) and costs none. A
- * read that comes back short before the timed read again is due, sent for another chat's end,
- * arms it again, so an early read never uses it up.
+ * **What a short read costs is bounded, end by end** (C3 review 2, B1; strict since #8092): a
+ * short answer arms a read again {@link READ_AGAIN_MS} later, and the chat is named at the next
+ * two reads, whichever comes first, that timed read or one sent for another chat's end; after
+ * that its end counts as read through. So a move to an end that logs no finish costs at most two
+ * more namings of that chat, however close together other chats end: a chat that asks mid-turn
+ * (running to waiting logs no turn's end), or one whose end the window could not tell from a
+ * turn's. A read sent for another chat's end leaves the timed read armed, so an early read never
+ * uses it up. A clean exit (waiting to done), or a chat whose state the window first learns, is
+ * expected to log none ({@link logsAFinish}) and costs none. A chat's first answer is held to
+ * this too: a chat seen working before any read is asked first at its end, and may lose the
+ * race as well.
  *
  * **One limit is left**: if a chat's finish of an end E1 never showed within that bound and it
  * ends again at E2, E1's finish arriving then counts as reading through E2, and E2's own is read
@@ -407,12 +411,10 @@ export function useFinishedTurns(plane: PlaneId, chats: Chats): readonly Finishe
       said = now;
       setHeld({ plane, turns });
     };
-    /** Reads the chats due; `timed` when it is the timed read again. */
-    const read = (timed = false) => {
+    /** Reads the chats due. The timed read again, if armed, stays armed. */
+    const read = () => {
       if (pending !== undefined) clearTimeout(pending);
-      if (again !== undefined) clearTimeout(again);
       pending = undefined;
-      again = undefined;
       if (!live) return;
       const sessions = [...seen].filter(([session, end]) => due(session, end));
       if (sessions.length === 0) return;
@@ -444,19 +446,25 @@ export function useFinishedTurns(plane: PlaneId, chats: Chats): readonly Finishe
             if (owes === undefined || asked.get(session)?.read !== which) continue;
             // A list with no finish of this chat's not held before did not read past its end.
             const held = new Set(was?.turns.map((turn) => turn.key));
-            const short = list && was !== undefined && !turns.some((one) => !held.has(one.key));
+            const short = list && !turns.some((one) => !held.has(one.key));
             if (!short || owes.step === "next") {
               owed.delete(session);
               continue;
             }
             asked.delete(session);
-            if (owes.step === "soon" && timed) owes.step = "next";
+            if (owes.step === "soon") owes.step = "next";
             else {
               owes.step = "soon";
               againSoon = true;
             }
           }
-          if (againSoon && again === undefined) again = setTimeout(() => read(true), READ_AGAIN_MS);
+          if (againSoon) {
+            if (again !== undefined) clearTimeout(again);
+            again = setTimeout(() => {
+              again = undefined;
+              read();
+            }, READ_AGAIN_MS);
+          }
           show();
         })
         .catch(() => {
