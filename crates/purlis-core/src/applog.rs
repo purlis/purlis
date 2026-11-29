@@ -32,7 +32,10 @@
 //! holds a credential or personal data is replaced by a line naming the kind. Callers still say a chat's number and
 //! never its token: this is the net under that rule, not a licence to break it.
 //!
-//! **Not the audit and not telemetry** (O1, ADR 0075). Nothing reads this file but a person.
+//! **Not the audit and not telemetry** (O1, ADR 0075). Nothing reads this file but a person, and
+//! `purlis report diagnostics`, which copies out of it only the `purlis::step` lines' words of
+//! the step contract, into a file of the person's that it sends nowhere
+//! ([`crate::diagnostics`], #7865).
 
 use std::borrow::Cow;
 use std::ffi::OsString;
@@ -51,7 +54,7 @@ use tracing_subscriber::{Registry, reload};
 
 /// The directory the log is kept in: `$CHARTER_LOG_DIR` when it is set, else the app's own log
 /// directory, where `panics.log` already is.
-pub(crate) fn dir() -> Option<PathBuf> {
+pub fn dir() -> Option<PathBuf> {
     dir_from(crate::envvar::var_os("PURLIS_LOG_DIR"))
 }
 
@@ -312,19 +315,19 @@ pub fn expired(name: &'static str, after: std::time::Duration) {
     );
 }
 
+/// What every day's log file is named from: `charter.<YYYY-MM-DD>.log`.
+pub(crate) const FILE_PREFIX: &str = "charter";
+
 /// The file in `dir` that today's events go to.
 ///
 /// **Blocking, on purpose.** `tracing-appender`'s non-blocking writer hands lines to a thread
 /// and loses whatever it still holds when the process ends without dropping its guard, which
 /// is how this app ends: an abort on a panic (`crate::panicend`), and `std::process::exit` on a second launch. The
 /// app says little, so a write on the thread that said it costs nothing anyone can notice.
-/// What every day's log file is named from: `charter.<YYYY-MM-DD>.log`.
-pub const FILE_PREFIX: &str = "charter.";
-
 fn daily_file(dir: &Path) -> std::io::Result<RollingFileAppender> {
     RollingFileAppender::builder()
         .rotation(Rotation::DAILY)
-        .filename_prefix(FILE_PREFIX.trim_end_matches('.'))
+        .filename_prefix(FILE_PREFIX)
         .filename_suffix("log")
         .max_log_files(DAYS_KEPT)
         .build(dir)

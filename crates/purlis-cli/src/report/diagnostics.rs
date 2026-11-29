@@ -17,7 +17,7 @@ pub fn run(out: Option<&Path>) -> ExitCode {
     match write(out) {
         Ok(()) => ExitCode::SUCCESS,
         Err(said) => {
-            eprintln!("purlis report diagnostics: {said}");
+            crate::voice::err(said);
             ExitCode::FAILURE
         }
     }
@@ -25,7 +25,14 @@ pub fn run(out: Option<&Path>) -> ExitCode {
 
 fn write(out: Option<&Path>) -> Result<(), String> {
     let now = jiff::Timestamp::now();
-    let path = where_to(out, &diagnostics::file_name(now))?;
+    let name = diagnostics::file_name(now);
+    let path = where_to(out, &name)?;
+    // Where it was written, as the person can find it: the name alone in the folder this runs in,
+    // else the place they named.
+    let shown = match out {
+        None => name.clone(),
+        Some(_) => path.display().to_string(),
+    };
     let in_a_chat = crate::gradelink::in_a_chat(&purlis_core::envvar::var);
     // The log's lines are worth keeping when the pools cannot be read: the file says none, and
     // the terminal why.
@@ -33,7 +40,7 @@ fn write(out: Option<&Path>) -> Result<(), String> {
         crate::voice::info(format!("No pool is in the file: {why}."));
         Vec::new()
     });
-    let said = Diagnostics::gather(diagnostics::log_dir().as_deref(), pools, now);
+    let said = Diagnostics::gather(purlis_core::applog::dir().as_deref(), pools, now);
     let text = serde_json::to_string_pretty(&said).map_err(|why| why.to_string())?;
     let mut file = std::fs::OpenOptions::new()
         .write(true)
@@ -41,22 +48,21 @@ fn write(out: Option<&Path>) -> Result<(), String> {
         .open(&path)
         .map_err(|why| match why.kind() {
             std::io::ErrorKind::AlreadyExists => format!(
-                "{} is already there, so nothing was written. Name another file with --out.",
-                path.display()
+                "{shown} is already there, so nothing was written. Name another file with --out."
             ),
-            _ => format!("{} could not be written: {why}", path.display()),
+            _ => format!("{shown} could not be written: {why}"),
         })?;
     file.write_all(text.as_bytes())
         .and_then(|()| file.write_all(b"\n"))
-        .map_err(|why| format!("{} could not be written: {why}", path.display()))?;
+        .map_err(|why| format!("{shown} could not be written: {why}"))?;
+    let counted = purlis_core::counts::counted;
     crate::voice::ok(format!(
-        "Wrote {}: {} remote start steps from the last {} days, {} pools' standing, the link's \
-         tries and the versions. purlis sent it nowhere: read it, then attach it where you \
-         choose.",
-        path.display(),
-        said.steps.len(),
+        "Wrote {}: {} from the last {} days, the standing of {}, the link's tries and the \
+         versions. purlis sent it nowhere: read it, then attach it where you choose.",
+        shown,
+        counted(said.steps.len(), "remote start step", "remote start steps"),
         diagnostics::DAYS,
-        said.pools.len(),
+        counted(said.pools.len(), "pool", "pools"),
     ));
     Ok(())
 }

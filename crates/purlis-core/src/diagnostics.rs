@@ -159,6 +159,7 @@ pub fn step_lines(dir: &Path, now: jiff::Timestamp) -> Vec<StepLine> {
         let name = name.to_string_lossy();
         let a_days_log = name
             .strip_prefix(crate::applog::FILE_PREFIX)
+            .and_then(|rest| rest.strip_prefix('.'))
             .and_then(|rest| rest.strip_suffix(".log"))
             .is_some_and(|day| day.parse::<jiff::civil::Date>().is_ok());
         if !a_days_log {
@@ -202,8 +203,8 @@ impl Diagnostics {
             written_at: now.to_string(),
             versions: Versions {
                 purlis: env!("CARGO_PKG_VERSION").to_owned(),
-                session_protocol: said(purlis_session_protocol::session::VERSION),
-                link_protocol: said(purlis_session_protocol::hostlink::VERSION),
+                session_protocol: major_minor(purlis_session_protocol::session::VERSION),
+                link_protocol: major_minor(purlis_session_protocol::hostlink::VERSION),
                 os: std::env::consts::OS.to_owned(),
                 arch: std::env::consts::ARCH.to_owned(),
             },
@@ -214,15 +215,8 @@ impl Diagnostics {
     }
 }
 
-fn said(version: purlis_session_protocol::version::Version) -> String {
+fn major_minor(version: purlis_session_protocol::version::Version) -> String {
     format!("{}.{}", version.major, version.minor)
-}
-
-/// **The app's log folder**, where the step lines are read from: `$PURLIS_LOG_DIR` where it is
-/// set ([`crate::applog`]).
-#[must_use]
-pub fn log_dir() -> Option<std::path::PathBuf> {
-    crate::applog::dir()
 }
 
 /// **The file's name for one written at `now`**: `purlis-diagnostics-<UTC moment>.json`.
