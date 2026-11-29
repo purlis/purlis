@@ -17,7 +17,7 @@ import { TryStep } from "./TryStep";
 const check = (verdict: string, title: string, more: string | null = null): PoolSetupCheck => ({
   took_ms: null,
   waiting_on: null,
-  about: /identity|\bgh\b/.test(title) ? "identity" : /signed in/.test(title) ? "signins" : "chat",
+  about: /forge|\bgh\b/.test(title) ? "identity" : /signed in/.test(title) ? "signins" : "chat",
   verdict,
   title,
   more,
@@ -43,6 +43,7 @@ const READY: PoolSetupStep = {
   admin: null,
   undo: null,
   prefill: null,
+  forge: null,
   see: null,
   other: null,
   machine: null,
@@ -52,8 +53,8 @@ const READY: PoolSetupStep = {
     check("ok", "work is signed in"),
     check(
       "todo",
-      "The agent's identity is set",
-      "The agent identity step sets it, for gh and git push in these chats.",
+      "You're signed in to your forge",
+      "Forge sign-in signs you in, for gh and git push in these chats.",
     ),
   ],
 };
@@ -180,7 +181,7 @@ export const EverythingPassed: Story = {
       checks: [
         check("ok", "A chat started on dev-box"),
         check("ok", "work is signed in"),
-        check("ok", "The agent's identity is set: gh through steward"),
+        check("ok", "You're signed in to your forge: octocat on github.com"),
       ],
     },
   },
@@ -198,8 +199,8 @@ export const WorksExceptForThis: Story = {
         check("ok", "work is signed in"),
         check(
           "skip",
-          "gh and git push weren't checked: agent identity was skipped",
-          "In these chats, gh and git push say they have no identity.",
+          "gh and git push weren't checked: forge sign-in was skipped",
+          "In these chats, gh and git push can't reach your forge until you sign in.",
         ),
       ],
     },
@@ -226,7 +227,6 @@ export const LinkRoundTrip: Story = {
     failed: null,
     cancelled: false,
     workspace: "web",
-    identity: null,
     link: {
       about: "link",
       verdict: "ok",

@@ -3,7 +3,7 @@
 
 /** **GitLab access** (#1349): the states a person meets the tab in. The core is faked at its command boundary. */
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, userEvent, within } from "storybook/test";
+import { expect, within } from "storybook/test";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { GitlabShown } from "./bindings";
 import { GitLabAccessTab } from "./GitLabAccessTab";
@@ -39,8 +39,8 @@ export const NotSetUp: Story = {
   beforeEach: () => fake(NONE),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await userEvent.click(await canvas.findByRole("checkbox", { name: "steward" }));
-    await expect(await canvas.findByText(/GITLAB_TOKEN env/)).toBeTruthy();
+    await expect(await canvas.findByText("Nothing is set up for this host.")).toBeTruthy();
+    await expect(canvas.queryByRole("checkbox")).toBeNull();
   },
 };
 

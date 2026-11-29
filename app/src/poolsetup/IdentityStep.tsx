@@ -89,10 +89,10 @@ export function IdentityStep({
           tag={<Badge variant="ok">Done</Badge>}
           lead={`Chats on ${pool} use your sign-in${step.line ? `, ${step.line},` : ""} for gh and git push.`}
         />
-        <p className="pool-setup-does">To see or sign out of your accounts, open Accounts.</p>
+        <p className="pool-setup-does">To see your accounts or sign out, open them in Settings.</p>
         <Action main="Continue to Try it" onMain={onNext}>
           <Button variant="ghost" onPress={() => askSettingsLink(plane, ACCOUNTS)}>
-            Open Accounts
+            Open accounts
           </Button>
         </Action>
       </>

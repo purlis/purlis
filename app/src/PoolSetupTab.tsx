@@ -74,8 +74,8 @@ import { STEP_STATES, StepList, type StepState } from "./ui/steps/Steps";
  * setup, and its last screen offers Add another pool. Each start draws the tab from its first
  * read ({@link usePoolSetupStart}).
  *
- * Every step has its screen. Agent identity sets one up with the flow the Agent identity tab uses
- * (#4490). Try it ends setup on a real chat started on the pool (#4483), and its last screen opens
+ * Every step has its screen. Forge sign-in signs the person in to their forge in place, as
+ * Settings › Accounts does (#8244). Try it ends setup on a real chat started on the pool (#4483), and its last screen opens
  * a chat there in the window's own picker.
  */
 
@@ -396,10 +396,6 @@ type TabProps = {
   workspace?: string;
   /** Opens the picker for a new chat on pool `pool`, chosen on its Runs on row. */
   onOpenChat?: (pool: string, workspace?: string) => void;
-  /** Opens the Agent identity tab, where an identity is inspected and removed. */
-  onOpenIdentity?: () => void;
-  /** Opens the project's Settings, where a persona's tool is allowed. */
-  onOpenSettings?: () => void;
   /** Opens Your settings, where a cluster pool is marked as the person's own (#4071). */
   onOpenPools?: () => void;
 };
@@ -417,8 +413,6 @@ function PoolSetupGuide({
   plane,
   workspace,
   onOpenChat,
-  onOpenIdentity,
-  onOpenSettings,
   onOpenPools,
   continuing,
 }: TabProps & {
@@ -779,8 +773,6 @@ function PoolSetupGuide({
                   reread();
                 }}
                 onNext={() => after("identity")}
-                onOpenIdentity={onOpenIdentity}
-                onOpenSettings={onOpenSettings}
               />
             ) : step?.id === "try" && madePool !== null ? (
               <TryStep

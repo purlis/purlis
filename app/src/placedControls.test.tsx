@@ -114,6 +114,7 @@ const SIGN_INS: PoolSetupStep = {
   checks: [],
   admin: null,
   prefill: null,
+  forge: null,
 };
 
 const go = async (name: string) =>
