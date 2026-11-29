@@ -142,9 +142,9 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   // (`secondary`, the Explorer's, #1920); `.state-bar`'s is the Changes view's, which asks for no
   // role, and no view's or dialog's sentence that wears the role is drawn inside the bar.
   "ui/pending/Pending.tsx": [
-    '.state-bar .pending on "secondary ? \"pending ui-text-secondary\" : \"pending\""',
-    '[data-scope="dialog"] .pending on "secondary ? \"pending ui-text-secondary\" : \"pending\""',
-    '.view-body .pending on "secondary ? \"pending ui-text-secondary\" : \"pending\""',
+    `.state-bar .pending on "secondary ? "pending ui-text-secondary" : "pending""`,
+    `[data-scope="dialog"] .pending on "secondary ? "pending ui-text-secondary" : "pending""`,
+    `.view-body .pending on "secondary ? "pending ui-text-secondary" : "pending""`,
   ],
   // An ask's row is never an `.inbox-update`, and an update's words wear no role (#5649).
   "InboxAsks.tsx": [
