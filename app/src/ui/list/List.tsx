@@ -774,10 +774,7 @@ export function ListRow<T extends object>({
   const { tipped, hold } = useListRowTip(tip, tipToPointer);
   const { heard, describedBy } = useRowHeard();
   const held = useContext(ListStateHeld);
-  const render = useMemo(
-    () => rowElement({ heard: describedBy, current, held }),
-    [describedBy, current, held],
-  );
+  const render = useMemo(() => rowElement({ heard: describedBy, current }), [describedBy, current]);
   return (
     <AriaGridListItem
       {...mergeProps(rest, own.handlers, tipped.hover)}
@@ -791,6 +788,7 @@ export function ListRow<T extends object>({
       {(state) => (
         <RowHeard.Provider value={heard}>
           {hold(rowHolds(children, own, tipped)(state))}
+          <HoldsListState held={held} state={state.state} />
         </RowHeard.Provider>
       )}
     </AriaGridListItem>
@@ -843,10 +841,15 @@ export function ListRowDrawn<T extends object>({
       // **Named and described by its own parts**: React Aria hands a row neither, and names it
       // by its `textValue`; its element is drawn here with both, where they win over that name,
       // so a row is heard as its words say it (an ask by what it asks, then who asks).
-      render={rowElement({ labelledBy, describedBy, held })}
+      render={rowElement({ labelledBy, describedBy })}
     >
-      {children}
-      {onDrawn !== undefined && <Drawn then={onDrawn} />}
+      {({ state }) => (
+        <>
+          {children}
+          <HoldsListState held={held} state={state} />
+          {onDrawn !== undefined && <Drawn then={onDrawn} />}
+        </>
+      )}
     </AriaGridListItem>
   );
 }
@@ -866,10 +869,7 @@ function rowElement({
   describedBy,
   heard,
   current,
-  held,
 }: {
-  /** Where its list keeps React Aria's state, which the row writes as it is drawn. */
-  held?: { current: ListStateOf | null } | null;
   /** The row the view is at (`ListRow`'s `current`). */
   current?: AriaAttributes["aria-current"];
   labelledBy?: string;
@@ -880,9 +880,6 @@ function rowElement({
   heard?: string;
 } = {}) {
   return (element: JSX.IntrinsicElements["div"], { id, state }: GridListItemRenderProps) => {
-    // Written as the row is drawn, the one moment React Aria hands it over: every row of a list
-    // is handed the same state, so a drawing React throws away leaves what the next one writes.
-    if (held) held.current = state;
     return (
       <div
         {...element}
@@ -968,6 +965,24 @@ function backToTheRow(
     // React Aria has scrolled the row into view already, as it does on a Tab into its list.
     if (control.ownerDocument.activeElement === control) row.focus({ preventScroll: true });
   });
+}
+
+/**
+ * **Hands its list React Aria's state** (`ListStateHeld`), after each commit of the row it stands
+ * in: every row of a list is handed the same state, so whichever row commits last leaves it, and
+ * the list's handlers read it only once a row is drawn to be pressed or keyed. Draws nothing.
+ */
+function HoldsListState({
+  held,
+  state,
+}: {
+  held: { current: ListStateOf | null } | null;
+  state: ListStateOf;
+}) {
+  useLayoutEffect(() => {
+    if (held !== null) held.current = state;
+  });
+  return null;
 }
 
 /** Runs `then` after each commit of the row it stands in, as part of the row. */
