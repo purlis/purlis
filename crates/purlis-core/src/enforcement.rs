@@ -852,11 +852,28 @@ pub fn committed_text(root: &Path) -> Result<Option<String>, String> {
     }
     match crate::worktree::git::run(root, &["show", &format!("HEAD:./{file}")], GIT_WAIT) {
         Ok(run) if run.ok() => Ok(Some(run.out)),
-        // No such file at `HEAD`, as git says it: the project says nothing. git exits 128 for a
-        // blob it could not read too, which is strict (#7073).
-        Ok(run) if run.code == Some(128) && no_such_path(&run.err) => Ok(None),
+        // No such file at `HEAD`, as git says it, and `HEAD`'s trees read: the project says
+        // nothing. git exits 128 for a blob it could not read too, which is strict (#7073).
+        Ok(run)
+            if run.code == Some(128) && no_such_path(&run.err) && absent_at_head(root, file) =>
+        {
+            Ok(None)
+        }
         _ => Err(unread()),
     }
+}
+
+/// **Whether `HEAD` holds no `file` in the folder `root`, read to the end** (#8238): `HEAD`'s
+/// commit and every tree on the way to `file` read, and none of them names it. git's `show`
+/// says "no such path" also where it could not read that far (`HEAD`'s commit or a tree on the
+/// way is missing, or a worktree's `commondir` names another repository's objects), and that is
+/// a read git could not complete, which is strict (#7073). `ls-tree` reads the same trees and
+/// fails where one does not read; with nothing printed, none of them names `file`.
+fn absent_at_head(root: &Path, file: &str) -> bool {
+    matches!(
+        crate::worktree::git::run(root, &["ls-tree", "HEAD", "--", &format!("./{file}")], GIT_WAIT),
+        Ok(run) if run.ok() && run.out.is_empty()
+    )
 }
 
 /// **Whether git's `show <rev>:<path>` said there is no such path at `rev`**: the path is in no
@@ -1767,6 +1784,28 @@ thread_local! {
     static IN_THE_APP: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// A test's stand-in for what the app answered this process ([`answered_by_the_app`]).
     static ANSWERED: std::cell::RefCell<Option<Resolved>> = const { std::cell::RefCell::new(None) };
+    /// A test's stand-in for [`ENV`] in this process's environment ([`started`]): unset unless
+    /// the test sets it, so a test run inside a chat, whose environment sets it, reads as CI does
+    /// (#8238).
+    static STARTED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// **What [`ENV`] says for this test's thread** ([`started`]): `None` for unset.
+#[cfg(test)]
+pub(crate) fn set_started_for_this_test(spelled: Option<&str>) {
+    STARTED.with(|held| *held.borrow_mut() = spelled.map(str::to_owned));
+}
+
+/// **What this process started with** ([`ENV`]), as the app set it at the launch.
+fn started() -> Option<String> {
+    #[cfg(test)]
+    {
+        STARTED.with(|held| held.borrow().clone())
+    }
+    #[cfg(not(test))]
+    {
+        crate::envvar::var(ENV)
+    }
 }
 
 #[cfg(test)]
@@ -1891,7 +1930,7 @@ pub fn in_force(root: &Path) -> Resolved {
         return resolved_in_the_app(root);
     }
     let asked = answered().unwrap_or_else(|| Resolved::all(Mode::Enforce));
-    match crate::envvar::var(ENV).filter(|said| !said.is_empty()) {
+    match started().filter(|said| !said.is_empty()) {
         Some(started) => asked.stricter(&Resolved::parse(&started)),
         None => asked,
     }
