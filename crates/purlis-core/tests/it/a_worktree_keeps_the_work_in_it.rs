@@ -159,6 +159,188 @@ fn a_commit_amended_away_does_not_stop_its_removal() {
     assert!(!added.path.exists());
 }
 
+/// A folder whose branch was moved ahead under it with `git update-ref` from the clone, as the
+/// steward lands a fix (#8089): the folder still holds the commit it last checked out, and the
+/// branch now names a child of it that another branch (`landed`) keeps. Its path and that
+/// first commit.
+fn moved_ahead_under_it(f: &support::Fixture) -> (std::path::PathBuf, String) {
+    moved_ahead_under_it_logging(f, None)
+}
+
+/// [`moved_ahead_under_it`], with the clone's `core.logAllRefUpdates` set first: what the
+/// folder's HEAD reflog records differs between gits and settings (#8097), and the read must
+/// not rest on it.
+fn moved_ahead_under_it_logging(
+    f: &support::Fixture,
+    log_all_ref_updates: Option<&str>,
+) -> (std::path::PathBuf, String) {
+    if let Some(setting) = log_all_ref_updates {
+        support::git(&f.clone, &["config", "core.logAllRefUpdates", setting]);
+    }
+    let added = cut(f, "piece");
+    let sha = |tree: &std::path::Path, rev: &str| {
+        String::from_utf8(support::git(tree, &["rev-parse", rev]).stdout)
+            .unwrap()
+            .trim()
+            .to_owned()
+    };
+    f.commit(&added.path, "landed fix");
+    let ahead = sha(&added.path, "HEAD");
+    support::git(&added.path, &["reset", "-q", "--hard", "HEAD~1"]);
+    let held = sha(&added.path, "HEAD");
+    support::git(&f.clone, &["branch", "landed", &ahead]);
+    let branch = format!("refs/heads/{}", added.branch);
+    support::git(&f.clone, &["update-ref", &branch, &ahead, &held]);
+    (added.path, held)
+}
+
+#[test]
+fn a_folder_whose_branch_was_moved_ahead_under_it_and_holds_no_edit_goes() {
+    purlis_core::unsteered!();
+    // `git status` reads the moved branch against the folder's index as staged changes,
+    // although nothing was edited there and every file is in a commit the branch reaches.
+    let f = support::plane_with_clone("thing");
+    let (path, _) = moved_ahead_under_it(&f);
+
+    worktree::remove(&f.plane, &f.ws, &f.repo, "piece", false, false).unwrap();
+
+    assert!(!path.exists(), "the folder went");
+    let tip = String::from_utf8(support::git(&f.clone, &["rev-parse", "piece"]).stdout).unwrap();
+    let landed =
+        String::from_utf8(support::git(&f.clone, &["rev-parse", "landed"]).stdout).unwrap();
+    assert_eq!(tip, landed, "and the branch stays where it was moved");
+}
+
+#[test]
+fn a_folder_whose_branch_moved_under_it_reads_as_holding_no_change() {
+    purlis_core::unsteered!();
+    // The read Tidy and Discard ask before they take a folder away says the same as the
+    // removal does.
+    let f = support::plane_with_clone("thing");
+    moved_ahead_under_it(&f);
+
+    let risk = worktree::standing::at_risk(&f.plane, &f.ws, &f.repo, "piece")
+        .unwrap()
+        .expect("the folder is there");
+
+    assert_eq!(risk.changes, Some(Vec::new()), "{risk:?}");
+}
+
+#[test]
+fn a_folder_whose_branch_moved_under_it_reads_as_holding_no_change_with_no_reflog_kept() {
+    purlis_core::unsteered!();
+    // With `core.logAllRefUpdates` off the folder's HEAD has no reflog at all, and its index
+    // is all there is to read.
+    let f = support::plane_with_clone("thing");
+    moved_ahead_under_it_logging(&f, Some("false"));
+
+    let risk = worktree::standing::at_risk(&f.plane, &f.ws, &f.repo, "piece")
+        .unwrap()
+        .expect("the folder is there");
+
+    assert_eq!(risk.changes, Some(Vec::new()), "{risk:?}");
+}
+
+#[test]
+fn a_folder_whose_branch_was_moved_ahead_under_it_goes_with_every_ref_update_logged() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("thing");
+    let (path, _) = moved_ahead_under_it_logging(&f, Some("always"));
+
+    worktree::remove(&f.plane, &f.ws, &f.repo, "piece", false, false).unwrap();
+
+    assert!(!path.exists(), "the folder went");
+}
+
+#[test]
+fn a_folder_whose_branch_moved_under_it_with_a_staged_edit_and_no_reflog_is_not_removed() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("thing");
+    let (path, _) = moved_ahead_under_it_logging(&f, Some("false"));
+    std::fs::write(path.join("staged.txt"), "staged, never committed\n").unwrap();
+    support::git(&path, &["add", "staged.txt"]);
+
+    let refusal = worktree::remove(&f.plane, &f.ws, &f.repo, "piece", false, false).unwrap_err();
+
+    assert!(
+        matches!(refusal, worktree::Refusal::Uncommitted { .. }),
+        "{refusal:?}"
+    );
+    assert!(
+        path.join("staged.txt").is_file(),
+        "and the edit is still there"
+    );
+}
+
+#[test]
+fn a_folder_whose_branch_moved_under_it_with_an_edit_in_it_is_not_removed() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("thing");
+    let (path, _) = moved_ahead_under_it(&f);
+    std::fs::write(path.join("README.md"), "edited by hand\n").unwrap();
+
+    let refusal = worktree::remove(&f.plane, &f.ws, &f.repo, "piece", false, false).unwrap_err();
+
+    match &refusal {
+        worktree::Refusal::Uncommitted { changes, .. } => {
+            assert!(
+                changes.iter().any(|c| c.ends_with("README.md")),
+                "{changes:?}"
+            );
+        }
+        other => panic!("refused for another reason: {other:?}"),
+    }
+    assert!(path.is_dir(), "and the folder is still there");
+}
+
+#[test]
+fn a_folder_whose_branch_moved_under_it_with_a_staged_edit_in_it_is_not_removed() {
+    purlis_core::unsteered!();
+    // A staged edit lives only in the folder's index: the index no longer reads as the commit
+    // the folder last checked out, so none of what `git status` says is set aside.
+    let f = support::plane_with_clone("thing");
+    let (path, _) = moved_ahead_under_it(&f);
+    std::fs::write(path.join("staged.txt"), "staged, never committed\n").unwrap();
+    support::git(&path, &["add", "staged.txt"]);
+
+    let refusal = worktree::remove(&f.plane, &f.ws, &f.repo, "piece", false, false).unwrap_err();
+
+    match &refusal {
+        worktree::Refusal::Uncommitted { changes, .. } => {
+            assert!(
+                changes.iter().any(|c| c.ends_with("staged.txt")),
+                "{changes:?}"
+            );
+        }
+        other => panic!("refused for another reason: {other:?}"),
+    }
+    assert!(
+        path.join("staged.txt").is_file(),
+        "and the edit is still there"
+    );
+}
+
+#[test]
+fn a_folder_whose_branch_was_moved_to_a_commit_not_after_its_own_is_not_removed() {
+    purlis_core::unsteered!();
+    // Moved to a commit that does not hold the folder's own: its files are in no commit the
+    // branch reaches, so the difference is still the folder's to lose.
+    let f = support::plane_with_clone("thing");
+    let added = cut(&f, "piece");
+    f.commit(&added.path, "only here");
+    support::git(&f.clone, &["branch", "kept", &added.branch]);
+    let branch = format!("refs/heads/{}", added.branch);
+    support::git(&f.clone, &["update-ref", &branch, "main"]);
+
+    let refusal = worktree::remove(&f.plane, &f.ws, &f.repo, "piece", false, false).unwrap_err();
+
+    assert!(
+        matches!(refusal, worktree::Refusal::Uncommitted { .. }),
+        "{refusal:?}"
+    );
+    assert!(added.path.is_dir());
+}
+
 #[test]
 fn forcing_is_how_the_operator_says_to_discard_it() {
     purlis_core::unsteered!();
