@@ -1883,7 +1883,11 @@ fn identity_in(config: &Path, hosts: &[HostFound]) -> Identity {
 /// names a port and the other none (an account keeps the port it signed in on, a remote may not
 /// name one).
 fn same_host(account: &str, repo: &str) -> bool {
-    let name = |host: &str| host.split_once(':').map_or(host, |(name, _)| name).to_owned();
+    let name = |host: &str| {
+        host.split_once(':')
+            .map_or(host, |(name, _)| name)
+            .to_owned()
+    };
     account == repo || (account.contains(':') != repo.contains(':') && name(account) == name(repo))
 }
 

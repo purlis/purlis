@@ -449,10 +449,19 @@ fn a_setup_saved_with_the_identity_step_skipped_loads_with_it_skipped() {
         .unwrap();
     let chose = read_choices(config.path()).expect("an older build's file loads");
     assert_eq!(chose.skipped["dev-box"], [StepId::Identity]);
-    let setup = of(Kind::Docker, &on_a_pool(Runner::Running, signed_in()), &chose);
+    let setup = of(
+        Kind::Docker,
+        &on_a_pool(Runner::Running, signed_in()),
+        &chose,
+    );
     assert_eq!(setup.step(StepId::Identity).unwrap().state, Skipped);
     assert_eq!(
-        try_lines(&of(Kind::Docker, &on_a_pool(Runner::Running, signed_in()), &chose))[2].0,
+        try_lines(&of(
+            Kind::Docker,
+            &on_a_pool(Runner::Running, signed_in()),
+            &chose
+        ))[2]
+            .0,
         Verdict::Skip
     );
 }

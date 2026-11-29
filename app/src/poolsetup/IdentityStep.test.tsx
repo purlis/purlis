@@ -102,7 +102,13 @@ describe("IdentityStep", () => {
     });
     draw({
       ...SIGNED_OUT,
-      next: { ...SIGNED_OUT.next!, label: "Sign in to ghe.acme.internal" },
+      next: {
+        id: "sign-in-to-forge",
+        label: "Sign in to ghe.acme.internal",
+        does: "Signs you in to ghe.acme.internal.",
+        command: null,
+        url: null,
+      },
       forge: { kind: "github", host: "ghe.acme.internal" },
     });
     await userEvent.click(screen.getByRole("button", { name: "Sign in with a token…" }));
