@@ -142,7 +142,10 @@ jobs:
           node tools/bench.mjs --skip-build --only window --arms dom,webgl
           --specs burst.bench.ts --grep "tab switch" --target-dir target/dev-release
       # **The point's metadata**: the Mac's model and its screen, read here, where the run was; the
-      # OS is in the bench's own `results.json`.
+      # OS is in the bench's own `results.json`. **This step fails the job when a row asked for was
+      # not measured** (run 46263494936, whose every spec failed and whose job still passed): the
+      # bench keeps a failed spec in its results and exits 0, and `budget-series.mjs` exits 1 with
+      # an `::error` per row and arm of `--arms` (the bench step's) that yielded no point.
       - name: The results as macos-max series points
         if: ${{ !cancelled() }}
         shell: bash
@@ -151,10 +154,10 @@ jobs:
           mkdir -p budget
           system_profiler SPDisplaysDataType > budget/displays.txt 2>/dev/null || true
           results=$(find target/bench -mindepth 2 -maxdepth 2 -name results.json 2>/dev/null | sort | tail -1)
+          if [ -n "$results" ]; then cp "$results" budget/results.json; fi
           node tools/budget-series.mjs --results "${results:-target/bench/none.json}" \
             --displays budget/displays.txt --model "$(sysctl -n hw.model)" --commit "$GITHUB_SHA" \
-            --out budget/series.json --evidence-out budget/evidence.json
-          if [ -n "$results" ]; then cp "$results" budget/results.json; fi
+            --arms dom,webgl --out budget/series.json --evidence-out budget/evidence.json
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
