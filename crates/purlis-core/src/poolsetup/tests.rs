@@ -10,7 +10,7 @@ fn facts(engine: Engine) -> Facts {
         elsewhere: None,
         connect: None,
         pool: None,
-        identity: Identity::None,
+        identity: Identity::signed_out_of_github(),
         repos: true,
         cluster: cluster::ClusterFacts::default(),
     }
@@ -63,7 +63,7 @@ fn docker_has_the_five_steps_of_the_ruling_in_order() {
             "Where chats run",
             "Pool",
             "Sign-ins",
-            "Agent identity",
+            "Forge sign-in",
             "Try it"
         ]
     );
@@ -226,25 +226,14 @@ fn every_step_a_person_is_on_says_what_to_do_next() {
         on_a_pool(Runner::Running, SignIns::Tainted),
         on_a_pool(Runner::Running, SignIns::NeedsProject),
         Facts {
-            identity: Identity::KeptOff {
-                persona: "steward".into(),
-                tool: "gh".into(),
-            },
-            ..on_a_pool(Runner::Running, signed_in())
-        },
-        Facts {
-            identity: Identity::Changed {
-                persona: "steward".into(),
-                tool: "gh".into(),
-            },
+            identity: Identity::CannotTell("the accounts file is not JSON".into()),
             ..on_a_pool(Runner::Running, signed_in())
         },
         facts(Engine::Elsewhere),
         Facts {
-            identity: Identity::Elsewhere {
-                host: "git.acme.internal".into(),
-                program: Some("gh".into()),
-                persona: None,
+            identity: Identity::SignedOut {
+                host: "bitbucket.org".into(),
+                forge: None,
             },
             ..on_a_pool(Runner::Running, signed_in())
         },
@@ -262,63 +251,90 @@ fn every_step_a_person_is_on_says_what_to_do_next() {
     }
 }
 
+/// Signed in to github.com as octocat, as Settings › Accounts would list it.
+fn signed_in_to_github() -> Identity {
+    Identity::SignedIn {
+        host: "github.com".into(),
+        login: "octocat".into(),
+    }
+}
+
+/// Every word a step shows the person.
+fn every_word(step: &Step) -> String {
+    let mut words = step.findings.join(" ");
+    if let Some(next) = &step.next {
+        words.push_str(&format!(" {} {}", next.label, next.does));
+    }
+    if let Some(see) = &step.see {
+        words.push_str(&format!(" {} {}", see.note, see.text));
+    }
+    words
+}
+
 #[test]
-fn an_identity_read_from_the_plane_finishes_its_step_as_what_it_acts_through() {
+fn signing_in_to_the_forge_finishes_its_step_as_the_account_chats_use() {
     let mut set = on_a_pool(Runner::Running, signed_in());
-    set.identity = Identity::Set {
-        persona: "steward".into(),
-        tool: "gh".into(),
-    };
+    set.identity = signed_in_to_github();
     let setup = answer(&set);
     assert_eq!(states(&setup), [Done, Done, Done, Done, Current]);
-    assert_eq!(
-        setup.step(StepId::Identity).unwrap().line.as_deref(),
-        Some("gh through steward")
-    );
+    let step = setup.step(StepId::Identity).unwrap();
+    assert_eq!(step.line.as_deref(), Some("octocat on github.com"));
+    assert_eq!(step.forge, None, "nothing to sign in to");
     assert_eq!(next(&setup, StepId::Try), ActionId::StartTestChat);
 }
 
-#[cfg(not(feature = "forge-wiring"))]
 #[test]
-fn repos_on_another_forge_host_are_said_plainly_with_the_tool_line_to_add_by_hand() {
-    let mut set = on_a_pool(Runner::Running, signed_in());
-    set.identity = Identity::Elsewhere {
-        host: "git.acme.internal".into(),
-        program: Some("gh".into()),
-        persona: Some("steward".into()),
-    };
-    let setup = answer(&set);
+fn a_signed_out_person_is_offered_sign_in_on_their_forge_and_no_app_or_tool_line() {
+    let setup = answer(&on_a_pool(Runner::Running, signed_in()));
     let step = setup.step(StepId::Identity).unwrap();
     assert_eq!(step.state, Current);
-    assert_eq!(next(&setup, StepId::Identity), ActionId::CheckAgain);
-    assert!(
-        step.findings[0].contains("can't set up git.acme.internal by itself"),
-        "{:?}",
-        step.findings
-    );
-    let see = step.see.as_ref().expect("the line to add by hand");
+    assert_eq!(next(&setup, StepId::Identity), ActionId::SignInToForge);
     assert_eq!(
-        see.text,
-        "purlis vault add agent-forge --provider keyring\n\
-         purlis secret set agent-forge token --stdin\n\n\
-         [sandbox.personas.steward.tools]\n\
-         gh = { vault = \"agent-forge\", as = \"GH_ENTERPRISE_TOKEN env\", key = \"token\", host = \"git.acme.internal\" }"
+        step.next.as_ref().map(|next| next.label.as_str()),
+        Some("Sign in to github.com")
     );
-    assert!(
-        see.note.contains("Never use your own token"),
-        "a vault of the agent's own, never the person's: {}",
-        see.note
+    assert_eq!(
+        step.forge,
+        Some(ForgeHost {
+            kind: crate::forge::Kind::GitHub,
+            host: "github.com".into(),
+        })
     );
+    assert_eq!(step.see, None, "no line to add by hand");
+    let words = every_word(step);
+    for gone in [
+        "GitHub App",
+        "identity",
+        "tool line",
+        "vault",
+        "never reaches a chat",
+    ] {
+        assert!(!words.contains(gone), "{gone:?} in {words}");
+    }
     assert!(step.skippable, "it never dead-ends: it can be skipped");
 }
 
 #[test]
-fn repos_only_on_a_host_purlis_knows_no_forge_at_say_what_to_declare_and_give_no_line() {
+fn a_gitlab_host_is_signed_in_to_as_gitlab() {
     let mut set = on_a_pool(Runner::Running, signed_in());
-    set.identity = Identity::Elsewhere {
+    set.identity = Identity::SignedOut {
+        host: "gitlab.com".into(),
+        forge: Some(crate::forge::Kind::GitLab),
+    };
+    let setup = answer(&set);
+    let forge = setup.step(StepId::Identity).unwrap().forge.clone();
+    assert_eq!(
+        forge.map(|forge| (forge.kind, forge.host)),
+        Some((crate::forge::Kind::GitLab, "gitlab.com".into()))
+    );
+}
+
+#[test]
+fn repos_only_on_a_host_purlis_knows_no_forge_at_say_what_to_declare_and_check_again() {
+    let mut set = on_a_pool(Runner::Running, signed_in());
+    set.identity = Identity::SignedOut {
         host: "bitbucket.org".into(),
-        program: None,
-        persona: Some("steward".into()),
+        forge: None,
     };
     let setup = answer(&set);
     let step = setup.step(StepId::Identity).unwrap();
@@ -327,41 +343,22 @@ fn repos_only_on_a_host_purlis_knows_no_forge_at_say_what_to_declare_and_give_no
         "{:?}",
         step.findings
     );
-    assert_eq!(step.see, None, "no line for a forge purlis doesn't know");
+    assert_eq!(step.forge, None, "nothing purlis can sign in to");
     assert_eq!(next(&setup, StepId::Identity), ActionId::CheckAgain);
 }
 
-#[cfg(not(feature = "forge-wiring"))]
 #[test]
-fn a_gitlab_host_is_given_glab_s_line() {
+fn accounts_that_cannot_be_read_are_said_and_read_again() {
     let mut set = on_a_pool(Runner::Running, signed_in());
-    set.identity = Identity::Elsewhere {
-        host: "gitlab.com".into(),
-        program: Some("glab".into()),
-        persona: None,
-    };
+    set.identity = Identity::CannotTell("the accounts file is not JSON".into());
     let setup = answer(&set);
-    let see = setup.step(StepId::Identity).unwrap().see.clone().unwrap();
+    let step = setup.step(StepId::Identity).unwrap();
     assert!(
-        see.text.ends_with(
-            "[sandbox.personas.<persona>.tools]\n\
-             glab = { vault = \"agent-forge\", as = \"GITLAB_TOKEN env\", key = \"token\" }"
-        ),
-        "{}",
-        see.text
+        step.findings[0].contains("the accounts file is not JSON"),
+        "{:?}",
+        step.findings
     );
-}
-
-#[test]
-fn an_identity_not_allowed_here_asks_to_allow_it() {
-    let mut set = on_a_pool(Runner::Running, signed_in());
-    set.identity = Identity::NotAllowed {
-        persona: "steward".into(),
-        tool: "gh".into(),
-    };
-    let setup = answer(&set);
-    assert_eq!(states(&setup)[3], Current);
-    assert_eq!(next(&setup, StepId::Identity), ActionId::AllowTool);
+    assert_eq!(next(&setup, StepId::Identity), ActionId::CheckAgain);
 }
 
 #[test]
@@ -546,9 +543,144 @@ fn read_picks_up_a_choice_made_since_the_last_read() {
     assert_eq!(read(&here, None).unwrap().at, Some(StepId::Pool));
 }
 
+/// One account, on `host`, as the accounts file keeps it.
+fn account(
+    host: &str,
+    login: &str,
+    state: crate::forge::accounts::State,
+) -> crate::forge::accounts::ForgeAccount {
+    crate::forge::accounts::ForgeAccount {
+        id: format!("01{login}"),
+        kind: crate::forge::Kind::GitHub,
+        host: host.into(),
+        login: login.into(),
+        method: crate::forge::accounts::Method::Device,
+        state,
+        scopes: None,
+        client_id: None,
+    }
+}
+
+fn found(host: &str, kind: Option<crate::forge::Kind>) -> HostFound {
+    HostFound {
+        host: host.into(),
+        kind,
+    }
+}
+
 #[test]
-fn with_no_project_open_identity_says_to_open_one() {
-    assert_eq!(identity_in(None, &[]), Identity::NoProject);
+fn the_sign_in_read_is_an_account_signed_in_on_a_host_the_repos_are_on() {
+    use crate::forge::accounts::State::{SignedIn, SignedOut};
+    let github = Some(crate::forge::Kind::GitHub);
+    let ghe = account("ghe.acme.internal", "sam-acme", SignedIn);
+    let hosts = [
+        found("github.com", github),
+        found("ghe.acme.internal", github),
+    ];
+    assert_eq!(
+        identity_of(&[ghe.clone()], &hosts),
+        Identity::SignedIn {
+            host: "ghe.acme.internal".into(),
+            login: "sam-acme".into()
+        }
+    );
+    assert_eq!(
+        identity_of(&[account("github.com", "sam", SignedOut)], &hosts),
+        Identity::signed_out_of_github(),
+        "an account signed out is not a sign-in"
+    );
+    assert_eq!(
+        identity_of(&[ghe], &[found("github.com", github)]),
+        Identity::signed_out_of_github(),
+        "an account on another host serves none of these repos"
+    );
+    assert_eq!(
+        identity_of(
+            &[],
+            &[
+                found("bitbucket.org", None),
+                found("gitlab.com", Some(crate::forge::Kind::GitLab))
+            ]
+        ),
+        Identity::SignedOut {
+            host: "gitlab.com".into(),
+            forge: Some(crate::forge::Kind::GitLab)
+        },
+        "a host purlis knows a forge at comes first"
+    );
+}
+
+#[test]
+fn with_no_repo_on_a_forge_any_account_signed_in_counts() {
+    use crate::forge::accounts::State::SignedIn;
+    assert_eq!(identity_of(&[], &[]), Identity::signed_out_of_github());
+    assert_eq!(
+        identity_of(&[account("gitlab.com", "sam", SignedIn)], &[]),
+        Identity::SignedIn {
+            host: "gitlab.com".into(),
+            login: "sam".into()
+        }
+    );
+}
+
+/// **The step reads the accounts as Settings › Accounts lists them** (#8244): an account signed
+/// in with a token is a sign-in, and once its keychain item is gone it is not.
+#[test]
+fn the_step_reads_this_machine_s_forge_accounts_as_settings_does() {
+    use crate::forge::accounts::{self, Pasted};
+    use crate::forge::route::HostScope;
+    use crate::forge::transport::Transport as Wire;
+    use std::sync::Arc;
+
+    let config = tempfile::tempdir().unwrap();
+    assert_eq!(
+        identity_in(config.path(), &[]),
+        Identity::signed_out_of_github()
+    );
+    let keyring = accounts::keyring_at(config.path());
+    let recording = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/forge_contract/accounts/github/token_check.json");
+    let recorded = Arc::new(
+        crate::forge::recorded::Recorded::parse(&std::fs::read_to_string(recording).unwrap())
+            .unwrap(),
+    );
+    let reach = |_: &crate::forge::Forge,
+                 _: Arc<dyn crate::forge::http::TokenSource>|
+     -> Result<Arc<dyn Wire>, crate::forge::ForgeError> {
+        Ok(recorded.clone() as Arc<dyn Wire>)
+    };
+    let signed = accounts::sign_in_with_token(
+        &HostScope::for_a_test(),
+        config.path(),
+        keyring.as_ref(),
+        &reach,
+        crate::forge::Kind::GitHub,
+        "github.example.com",
+        Pasted::new("kept-for-pool-setup".to_string()),
+    )
+    .unwrap();
+    let hosts = [found(
+        "github.example.com",
+        Some(crate::forge::Kind::GitHub),
+    )];
+    assert_eq!(
+        identity_in(config.path(), &hosts),
+        Identity::SignedIn {
+            host: "github.example.com".into(),
+            login: signed.login.clone()
+        }
+    );
+    keyring
+        .delete(&accounts::service(&signed), "token")
+        .unwrap();
+    assert_eq!(
+        identity_in(config.path(), &hosts),
+        Identity::SignedOut {
+            host: "github.example.com".into(),
+            forge: Some(crate::forge::Kind::GitHub)
+        },
+        "an account whose keychain item is gone is signed out, as Settings lists it"
+    );
 }
 
 #[test]
@@ -838,25 +970,22 @@ fn a_skipped_step_is_a_check_not_made_and_never_reads_as_done() {
         lines[2],
         (
             Verdict::Skip,
-            "gh and git push weren't checked: agent identity was skipped".into()
+            "gh and git push weren't checked: forge sign-in was skipped".into()
         )
     );
     assert!(lines.iter().all(|(verdict, _)| *verdict != Verdict::Todo));
 }
 
 #[test]
-fn an_identity_set_up_is_a_check_that_passed_and_one_not_set_up_is_not() {
+fn a_forge_sign_in_is_a_check_that_passed_and_none_is_not() {
     let mut set = on_a_pool(Runner::Running, signed_in());
-    set.identity = Identity::Set {
-        persona: "steward".into(),
-        tool: "gh".into(),
-    };
+    set.identity = signed_in_to_github();
     let lines = try_lines(&of(Kind::Docker, &set, &tried_on("dev-box")));
     assert_eq!(
         lines[2],
         (
             Verdict::Ok,
-            "The agent's identity is set: gh through steward".into()
+            "You're signed in to your forge: octocat on github.com".into()
         )
     );
     let unset = try_lines(&of(
@@ -871,10 +1000,7 @@ fn an_identity_set_up_is_a_check_that_passed_and_one_not_set_up_is_not() {
 fn with_no_repo_gh_and_git_push_are_skipped_and_the_end_reads_works_except_for_this() {
     // C on #4469: nothing to check them against, so a check not made, never one passed.
     let mut set = on_a_pool(Runner::Running, signed_in());
-    set.identity = Identity::Set {
-        persona: "steward".into(),
-        tool: "gh".into(),
-    };
+    set.identity = signed_in_to_github();
     set.repos = false;
     let lines = try_lines(&of(Kind::Docker, &set, &tried_on("dev-box")));
     assert_eq!(
@@ -916,23 +1042,17 @@ fn only_a_runner_asleep_is_offered_to_be_woken() {
 }
 
 #[test]
-fn a_pool_whose_chats_have_no_identity_is_offered_as_setup_not_finished() {
+fn a_pool_whose_person_is_not_signed_in_to_a_forge_is_offered_as_setup_not_finished() {
     assert_eq!(
-        in_the_picker_by(&Identity::None),
+        in_the_picker_by(&Identity::signed_out_of_github()),
         InThePicker::NotFinished(NO_IDENTITY_IN_THE_PICKER.into())
     );
     assert_eq!(
-        in_the_picker_by(&Identity::NotAllowed {
-            persona: "steward".into(),
-            tool: "gh".into()
-        }),
+        in_the_picker_by(&Identity::CannotTell("x".into())),
         InThePicker::NotFinished(NO_IDENTITY_IN_THE_PICKER.into())
     );
     assert_eq!(
-        in_the_picker_by(&Identity::Set {
-            persona: "steward".into(),
-            tool: "gh".into()
-        }),
+        in_the_picker_by(&signed_in_to_github()),
         InThePicker::Offered
     );
 }
@@ -943,7 +1063,7 @@ fn a_docker_pool_with_no_runner_that_starts_chats_is_not_offered_and_one_not_kep
     a_pool_kept(config.path(), "dev-box");
     let names = ["team".to_owned(), "dev-box".to_owned()];
     assert_eq!(
-        in_the_picker(config.path(), None, &names),
+        in_the_picker(config.path(), &names),
         vec![
             ("team".to_owned(), InThePicker::Offered),
             (
@@ -979,7 +1099,7 @@ fn a_pool_whose_host_kernel_is_short_is_not_offered_and_says_why() {
         }),
     );
     assert_eq!(
-        in_the_picker(config.path(), None, &["builds".to_owned()]),
+        in_the_picker(config.path(), &["builds".to_owned()]),
         vec![(
             "builds".to_owned(),
             InThePicker::NotOffered(
@@ -1002,7 +1122,7 @@ fn a_pool_whose_host_kernel_is_short_is_not_offered_and_says_why() {
         }),
     );
     assert_eq!(
-        in_the_picker(config.path(), None, &["builds".to_owned()]),
+        in_the_picker(config.path(), &["builds".to_owned()]),
         vec![(
             "builds".to_owned(),
             InThePicker::NotOffered(
@@ -1015,7 +1135,7 @@ fn a_pool_whose_host_kernel_is_short_is_not_offered_and_says_why() {
     // Once doctor finds the host as it should be, the pool stands as its runner does.
     doctoring::note(&route, &Ok(doctoring::Passed::every()));
     assert_eq!(
-        in_the_picker(config.path(), None, &["builds".to_owned()]),
+        in_the_picker(config.path(), &["builds".to_owned()]),
         vec![(
             "builds".to_owned(),
             InThePicker::NotOffered(CANNOT_START_IN_THE_PICKER.into())
@@ -1151,26 +1271,6 @@ fn a_runner_on_the_engine_trusted_before_is_made_again_on_the_one_trusted_now() 
         "{:?}",
         pool.findings
     );
-}
-
-#[cfg(feature = "forge-wiring")]
-#[test]
-fn a_pool_s_identity_step_gives_no_tool_line_to_add_by_hand_once_the_sign_in_replaces_it() {
-    let mut set = on_a_pool(Runner::Running, signed_in());
-    set.identity = Identity::Elsewhere {
-        host: "git.acme.internal".into(),
-        program: Some("gh".into()),
-        persona: Some("steward".into()),
-    };
-    let setup = answer(&set);
-    let see = setup
-        .step(StepId::Identity)
-        .unwrap()
-        .see
-        .as_ref()
-        .expect("a note");
-    assert!(see.note.contains("holds no forge token"), "{}", see.note);
-    assert!(!see.text.contains("GH_ENTERPRISE_TOKEN"), "{}", see.text);
 }
 
 mod the_plugin_folder_typed {

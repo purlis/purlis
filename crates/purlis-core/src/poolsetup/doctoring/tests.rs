@@ -423,7 +423,7 @@ fn facts(route: &str, finding: &Finding) -> Facts {
             ..Connecting::default()
         }),
         pool: None,
-        identity: Identity::None,
+        identity: Identity::signed_out_of_github(),
         repos: true,
         cluster: super::super::cluster::ClusterFacts::default(),
     }
