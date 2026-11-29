@@ -164,7 +164,11 @@ fn diagnostics_say_the_versions_and_keep_only_what_a_pools_standing_may_say() {
     );
     let written = serde_json::to_string_pretty(&said).unwrap();
 
-    assert_eq!(said.versions.session_protocol, "1.99");
+    let session = purlis_session_protocol::session::VERSION;
+    assert_eq!(
+        said.versions.session_protocol,
+        format!("{}.{}", session.major, session.minor)
+    );
     assert_eq!(said.versions.link_protocol, "1.0");
     assert_eq!(said.versions.purlis, env!("CARGO_PKG_VERSION"));
     assert_eq!(said.pools.len(), 1, "{written}");
