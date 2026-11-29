@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795964135508,
+  "lastUpdate": 1795970328949,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -60984,6 +60984,48 @@ window.BENCHMARK_DATA = {
             "value": 101.8572925,
             "unit": "ms",
             "extra": "median of 5 runs: 100.715, 101.699, 101.857, 102.322, 102.643 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "1e11251927dab384805ae920f1b990e582b002ba",
+          "message": "FS-M1b R0: the doors' gates hold background work and helpers to account (#8290)\n\nThe name gate refuses a door call outside a command's body, and finds\nself::answer( and super::answer( wherever the path reaches the crate's\nroot, by each line's module depth, to refuse them as bare. A new gate\nrefuses off_the_window_background( in a command's body, a job that is\nnot a string literal, and one named for a registered command. The import\ngate catches use super::answer, use super::* and self:: paths that reach\nthe root, and an import of the background door. A spans test pins that\nbackground work writes no answer span and leaves the summary empty.\n\nNo ceiling moves and no behaviour changes. Part of #7897 and #7889.\n\n\nAssisted-by: claude-code\nPurlis-Chat: 01M8KFYE8C4EJDTYJNR1281GF1\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T15:57:33Z",
+          "tree_id": "a3ebfa0619f2f9ecb602bb286355befb7ceb8d36",
+          "url": "https://github.com/purlis/purlis/commit/1e11251927dab384805ae920f1b990e582b002ba"
+        },
+        "date": 1795970321355,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.574477,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.561, 0.574, 0.574, 0.575, 0.589 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.359507999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.281, 16.306, 16.360, 16.377, 16.465 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.652228,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.265, 100.570, 100.652, 102.987, 103.281 ms"
           }
         ]
       }
