@@ -22,6 +22,11 @@
 //! with its reason: one more fails, and a debt is paid off by the next ticket that edits its
 //! file, never by widening the rule.
 //!
+//! **It reads one file at a time.** A call is seen where it is written, so a wrapper written in
+//! a module no prefix matches (`fn pause(d: Duration) { std::thread::sleep(d) }` in some helper)
+//! is not seen when an effort file calls it. A prefix names whole modules for that reason: keep
+//! the effort's waiting and stamping inside them, or behind the shared clock.
+//!
 //! It is a test, not a clippy rule: `clippy.toml`'s `disallowed-methods` binds the whole crate,
 //! and this binds only the effort's files.
 
@@ -40,7 +45,7 @@ const APP_MODULES: [&str; 3] = ["sweeper", "measure", "mergewatch"];
 
 /// R-606's calls, each by its full path. A written path that is one of these, or its last two
 /// or more segments, is the call; so is any path whose head a `use` brings in from one.
-const BANNED: [&[&str]; 13] = [
+const BANNED: [&[&str]; 18] = [
     &["std", "thread", "sleep"],
     &["tokio", "time", "sleep"],
     &["std", "time", "Instant", "now"],
@@ -54,11 +59,22 @@ const BANNED: [&[&str]; 13] = [
     &["tokio", "time", "timeout"],
     &["jiff", "Timestamp", "now"],
     &["ulid", "Ulid", "generate"],
+    // Their nearer kin, which wait or read the same clocks (review of #8272).
+    &["std", "sync", "Condvar", "wait_timeout_while"],
+    &["std", "sync", "mpsc", "Receiver", "recv_deadline"],
+    &["tokio", "time", "timeout_at"],
+    &["tokio", "time", "interval_at"],
+    &["jiff", "Zoned", "now"],
 ];
 
 /// Methods called on a value, whose receiver's type the line does not say: any call of one is
 /// the call (`guard.wait_timeout(…)`, `rx.recv_timeout(…)`).
-const BANNED_METHODS: [&str; 2] = ["wait_timeout", "recv_timeout"];
+const BANNED_METHODS: [&str; 4] = [
+    "wait_timeout",
+    "wait_timeout_while",
+    "recv_timeout",
+    "recv_deadline",
+];
 
 /// **The allowance**: the real clock's two real reads and its wait, all three in
 /// `forge::budget::SystemClock` (T1, R-605), as `(call, the line as written)`. This file is read
@@ -232,38 +248,100 @@ struct Written {
     after_dot: bool,
 }
 
-/// Every path in `code` (already masked): `a::b::c`, `b::c`, `c`.
+fn is_start(b: u8) -> bool {
+    b.is_ascii_alphabetic() || b == b'_'
+}
+
+fn is_ident(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+/// Past any whitespace, newlines included, from `i`.
+fn skip_space(bytes: &[u8], mut i: usize) -> usize {
+    while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
+        i += 1;
+    }
+    i
+}
+
+/// The segments of a path from `i`, an identifier first (`r#` dropped from a raw one) and each
+/// next one after `::`, with whitespace and newlines allowed around it; and where it ends.
+fn path_at(code: &str, mut i: usize) -> Option<(Vec<String>, usize)> {
+    let bytes = code.as_bytes();
+    let mut segments = Vec::new();
+    loop {
+        if code[i..].starts_with("r#") && bytes.get(i + 2).copied().is_some_and(is_start) {
+            i += 2;
+        }
+        if !bytes.get(i).copied().is_some_and(is_start) {
+            return None;
+        }
+        let from = i;
+        while bytes.get(i).copied().is_some_and(is_ident) {
+            i += 1;
+        }
+        segments.push(code[from..i].to_owned());
+        let next = skip_space(bytes, i);
+        if !code[next..].starts_with("::") {
+            return Some((segments, i));
+        }
+        let after = skip_space(bytes, next + 2);
+        let raw =
+            code[after..].starts_with("r#") && bytes.get(after + 2).copied().is_some_and(is_start);
+        if !raw && !bytes.get(after).copied().is_some_and(is_start) {
+            return Some((segments, i));
+        }
+        i = after;
+    }
+}
+
+/// Every path in `code` (already masked): `a::b::c`, `b::c`, `c`, and `<a::B>::c` as `a::B::c`.
 fn paths(code: &str) -> Vec<Written> {
     let bytes = code.as_bytes();
-    let is_start = |b: u8| b.is_ascii_alphabetic() || b == b'_';
-    let is_ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
     let mut found = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
-        if !is_start(bytes[i]) || (i > 0 && is_ident(bytes[i - 1])) {
+        let start = i;
+        let after_dot = code[..start].trim_end().ends_with('.');
+        // A qualified path's type, `<P>::x`, where nothing names a generic before the `<`.
+        if bytes[i] == b'<' && !(i > 0 && is_ident(bytes[i - 1])) {
+            let inner = skip_space(bytes, i + 1);
+            if let Some((mut segments, end)) = path_at(code, inner) {
+                let close = skip_space(bytes, end);
+                if bytes.get(close) == Some(&b'>') {
+                    let colons = skip_space(bytes, close + 1);
+                    if code[colons..].starts_with("::")
+                        && let Some((rest, end)) = path_at(code, skip_space(bytes, colons + 2))
+                    {
+                        segments.extend(rest);
+                        found.push(Written {
+                            segments,
+                            start,
+                            after_dot,
+                        });
+                        i = end;
+                        continue;
+                    }
+                }
+            }
             i += 1;
             continue;
         }
-        let start = i;
-        let after_dot = code[..start].trim_end().ends_with('.');
-        let mut segments = Vec::new();
-        loop {
-            let from = i;
-            while i < bytes.len() && is_ident(bytes[i]) {
-                i += 1;
-            }
-            segments.push(code[from..i].to_owned());
-            if code[i..].starts_with("::") && bytes.get(i + 2).copied().is_some_and(is_start) {
-                i += 2;
-            } else {
-                break;
-            }
+        if !is_start(bytes[i]) || (i > 0 && (is_ident(bytes[i - 1]) || bytes[i - 1] == b'#')) {
+            i += 1;
+            continue;
         }
-        found.push(Written {
-            segments,
-            start,
-            after_dot,
-        });
+        match path_at(code, i) {
+            Some((segments, end)) => {
+                found.push(Written {
+                    segments,
+                    start,
+                    after_dot,
+                });
+                i = end;
+            }
+            None => i += 1,
+        }
     }
     found
 }
@@ -351,6 +429,23 @@ fn flatten(prefix: &[String], tree: &str, into: &mut Vec<Import>) {
     }
 }
 
+/// Whether a keyword after `before` opens a statement: at the start, after one ends or a block
+/// or an attribute opens or closes, or after a visibility (`pub`, `pub(crate)`, `pub(in a::b)`).
+fn starts_statement(before: &str) -> bool {
+    let before = before.trim_end();
+    let restricted = before.strip_suffix(')').is_some_and(|open| {
+        open.rsplit_once("pub(")
+            .is_some_and(|(_, inside)| !inside.contains(['(', ')']))
+    });
+    before.is_empty()
+        || before.ends_with(';')
+        || before.ends_with('{')
+        || before.ends_with('}')
+        || before.ends_with(']')
+        || before.ends_with("pub")
+        || restricted
+}
+
 /// The `use` statements of `code` (masked): what each imports, and the byte spans they cover,
 /// so an import is not read as a call.
 fn imports(code: &str) -> (Vec<Import>, Vec<(usize, usize)>) {
@@ -361,14 +456,7 @@ fn imports(code: &str) -> (Vec<Import>, Vec<(usize, usize)>) {
     while let Some(at) = code[i..].find("use ") {
         let start = i + at;
         i = start + 4;
-        let before = code[..start].trim_end();
-        let starts_statement = before.is_empty()
-            || before.ends_with(';')
-            || before.ends_with('{')
-            || before.ends_with('}')
-            || before.ends_with(']')
-            || before.ends_with("pub");
-        if !starts_statement
+        if !starts_statement(&code[..start])
             || (start > 0 && (bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_'))
         {
             continue;
@@ -383,6 +471,34 @@ fn imports(code: &str) -> (Vec<Import>, Vec<(usize, usize)>) {
         let tree = tree.trim_start_matches("::");
         flatten(&[], tree, &mut found);
         spans.push((start, end));
+        i = end;
+    }
+    // A `type` alias of a plain path is an import by another name: `type Moment = Instant;`.
+    let mut i = 0;
+    while let Some(at) = code[i..].find("type ") {
+        let start = i + at;
+        i = start + 5;
+        if !starts_statement(&code[..start]) || (start > 0 && is_ident(bytes[start - 1])) {
+            continue;
+        }
+        let Some(end) = code[i..].find(';').map(|e| i + e) else {
+            break;
+        };
+        let Some((name, path)) = code[i..end].split_once('=') else {
+            continue;
+        };
+        let name = name.trim();
+        if name.is_empty() || !name.bytes().all(is_ident) {
+            continue;
+        }
+        if let Some((segments, stop)) = path_at(code, skip_space(bytes, end - path.len()))
+            && code[stop..end].trim().is_empty()
+        {
+            found.push(Import {
+                name: name.to_owned(),
+                path: segments,
+            });
+        }
         i = end;
     }
     (found, spans)
@@ -469,11 +585,15 @@ fn prefix_of(at: &str) -> Option<String> {
         modules.iter().find(|m| **m == first).map(|m| m.to_string())
     };
     if let Some(rest) = at.strip_prefix("crates/purlis-core/tests/it/") {
-        let stem = rest.rsplit('/').next().unwrap_or(rest);
-        let stem = stem.strip_suffix(".rs").unwrap_or(stem);
+        // Every folder's name on the way and the file's own, so a test's helpers join it.
+        let words = || {
+            rest.split('/')
+                .map(|part| part.strip_suffix(".rs").unwrap_or(part))
+                .flat_map(|part| part.split('_'))
+        };
         return CORE_MODULES
             .iter()
-            .find(|m| stem.split('_').any(|word| word == **m))
+            .find(|m| words().any(|word| word == **m))
             .map(|m| format!("crates/purlis-core/tests/it/*{m}*"));
     }
     if let Some(rest) = at.strip_prefix("crates/purlis-core/src/") {
@@ -737,7 +857,10 @@ fn a_module_word_in_any_folder_under_it_names_an_effort_file() {
     let sweep = Some("crates/purlis-core/tests/it/*sweep*".to_owned());
     assert_eq!(it("sweep_cases/mod.rs"), sweep);
     assert_eq!(it("sweep/helpers.rs"), sweep);
-    assert_eq!(it("a_drafts_sweep_under_a_shared_home_adopts_no_folder.rs"), sweep);
+    assert_eq!(
+        it("a_drafts_sweep_under_a_shared_home_adopts_no_folder.rs"),
+        sweep
+    );
     // A word that only contains one is not it.
     assert_eq!(it("sweeping/helpers.rs"), None);
     assert_eq!(it("a_sweeper_s_own_case.rs"), None);
