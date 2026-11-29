@@ -11,10 +11,11 @@ name: runner image base
 # to `ghcr.io/purlis/purlis-runner-base` as a public package under one index tagged
 # `sha-<commit>`, given SLSA build provenance, and pinned by the index's digest in
 # `runner-image/base.json` beside the digest of the Dockerfile's text through that stage. Every
-# build of the runner image, the release's and each CI job's, is then handed that pin as `BASE`
-# and adds purlis's own layers only (`tools/fixture-images.mjs --manifest runner-image/base.json
-# from runner-base`), so no run of a pull request or of main asks the archive for anything. This
-# follows the parity fixture images (#7983, `parity-fixture-images.yml`).
+# CI build of the runner image is then handed that pin as `BASE` and adds purlis's own layers only
+# (`tools/fixture-images.mjs --manifest runner-image/base.json from runner-base`), so no test build
+# asks the archive for anything. A release does not use the pin: its build makes the base from the
+# archive, with that day's packages (`runner-image.yml`). This follows the parity fixture images
+# (#7983, `parity-fixture-images.yml`).
 #
 # Four ways in, and what each makes:
 #
@@ -152,6 +153,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/context" "$RUNNER_TEMP/out"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build the base into a file
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ runner.temp }}/context
@@ -167,6 +169,17 @@ jobs:
             org.opencontainers.image.description=the OS and packages purlis's runner image is built on
             org.opencontainers.image.licenses=Apache-2.0
           outputs: type=docker,name=purlis-runner-base:candidate,dest=${{ runner.temp }}/out/base.tar
+      # A build that failed because its apt could not reach Ubuntu's archive says so, as its one
+      # cause (#8248), read from buildx's own record of the build; any other failure says the
+      # build failed, and its log is the build step's.
+      - name: Why the build failed
+        if: failure() && steps.build.outcome == 'failure'
+        run: |
+          set -uo pipefail
+          log="$RUNNER_TEMP/build.log"
+          docker buildx history logs > "$log" 2>&1 || : > "$log"
+          node tools/fixture-images.mjs cause "$log" \
+            || echo "::error title=The runner image's base did not build::docker build of runner-image/Dockerfile's base stage failed; its log is in the step before"
       # The file's one manifest names the image by its digest; that is the digest pushed. It is
       # read here alone, and written beside the file for `publish`.
       - name: Name the file's digest

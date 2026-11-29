@@ -4,8 +4,10 @@ Every build of the runner image ran `apt-get update && apt-get install …` agai
 archive: the release's, and each CI job's that builds a test image of it (parity, Pool setup's run,
 the operator's kind run). On 2026-11-29 the archive did not answer, and main went red twice in a
 row from outside the code (runs 46242047198 and 46242796504, #8248), as the parity fixtures had
-from Alpine's CDN the day before (#7983, ADR 0123 as amended 2026-11-28). Items 1 to 4 are
-**decided in implementation, to be confirmed** (D-8248-1 to D-8248-4).
+from Alpine's CDN the day before (#7983, ADR 0123 as amended 2026-11-28). Items 1 to 3 are
+**decided in implementation, to be confirmed** (D-8248-1 to D-8248-3). Item 4 was decided in the
+review of #8250, which found that the pin it first gave the release has no bound on its age
+(D-8248-4), and is to be confirmed.
 
 1. **Two parts, and only the first asks the archive.** `runner-image/Dockerfile`'s `base` stage
    is the OS, its packages, `gh` and `glab`, and the image's user. Its last stage, `FROM ${BASE}`,
@@ -22,19 +24,24 @@ from Alpine's CDN the day before (#7983, ADR 0123 as amended 2026-11-28). Items 
    fixtures' manifest, and `tools/fixture-images.mjs` reads both. It runs on a push that moves that
    text and each Monday whether or not it moved. A pull request builds it and pushes nothing.
    *D-8248-2.*
-3. **Every build is handed the pin.** The release's build and each CI job's are given
-   `BASE=<the pin>` while the pin is current, and add only the last stage, so no run of a pull
-   request or of main asks the archive for anything. The release's build, and its pull request's,
-   first verify the base's provenance as `runner-image-base.yml`'s on `main`, on a GitHub-hosted
-   runner; one that does not verify stops the build. A pin the base stage has moved past, or none,
-   hands nothing in: the job builds the base itself, from the archive, warns that it did, and a
-   CI job whose apt could not reach the archive fails on that one cause ("the Ubuntu archive is
-   unreachable", `runner-image/build-here.sh`). The release's image keeps its own provenance and
-   its SBOM, read from the pushed image, which lists the base's packages as before. *D-8248-3.*
-4. **The packages are a week old at most, not a day.** Before this, every build of main carried
-   the archive's security fixes of that day. Now a released image carries those of the day its
-   base was last built: each Monday's build, once its pin is merged, or the build of a change to
-   the base. A fix that cannot wait is a run of `runner-image-base.yml` by hand on `main`, and its
-   pin merged. Rejected: building the release's base from the archive and pinning only the CI
-   builds', which keeps a release hostage to the archive and builds the shipped image from other
-   bytes than the image its pull request tested. *D-8248-4.*
+3. **Every CI build is handed the pin.** Each CI job that builds a test image of the runner
+   image, and `runner-image.yml`'s run of a pull request or by hand, is given `BASE=<the pin>`
+   while the pin is current, and adds only the last stage, so no pull request's run and no CI job
+   of main asks the archive for anything. `runner-image.yml`'s test build first verifies the
+   base's provenance as `runner-image-base.yml`'s on `main`, on a GitHub-hosted runner; one that
+   does not verify stops the build. A pin the base stage has moved past, or none, hands nothing
+   in: the job builds the base itself, from the archive, and warns that it did. *D-8248-3.*
+4. **A release takes the archive's packages of its day; only CI uses the pin.** The release's
+   build of the runner image is handed no pin: it builds the `base` stage itself, from Ubuntu's
+   archive, as before this amendment, so a released image carries the security fixes of the day
+   it was released. The pin moves only when a person merges its pull request from
+   `runner-image-base/pins`, so its age has no bound, and a release built on it could carry
+   fixes of any age. A release whose build cannot reach the archive fails on that one cause, as
+   every build of the apt layer does ("the Ubuntu archive is unreachable": `runner-image.yml`,
+   `runner-image-base.yml`, `runner-image/build-here.sh`), and a failed runner image never holds
+   back the desktop's release (ADR 0078, as amended 2026-10-21). The release's image keeps its
+   own provenance and its SBOM, read from the pushed image, which lists the base's packages.
+   Rejected: building the release on the pin, which takes the archive out of the release but
+   ships packages as old as the last pin merged; and an `apt-get upgrade` of the security pocket
+   on top of the pin, which brings the archive back into the release and adds an unpinned layer.
+   *D-8248-4.*

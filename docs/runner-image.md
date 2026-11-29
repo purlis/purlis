@@ -121,9 +121,12 @@ Everything up to and including the Dockerfile's `base` stage, the OS and its pac
 `glab` and the user, is `ghcr.io/purlis/purlis-runner-base`, which
 [`runner-image-base.yml`](../.github/workflows/runner-image-base.yml) builds on `main` each week,
 and whenever that stage changes, and pins in [`runner-image/base.json`](../runner-image/base.json).
-The image is purlis's own layers on that pin, so its Ubuntu packages are those of the day the base
-was last built, a week old at most. Each release's build checks the base's provenance before it
-builds on it; to check it yourself:
+Every CI build of the image, and `runner-image.yml`'s build of a pull request, is purlis's own
+layers on that pin, so no test build asks Ubuntu's archive. The pin moves only when its pull
+request from `runner-image-base/pins` merges. A release does not use it: its build makes the base
+from the archive, so a released image carries the Ubuntu packages of the day it was released.
+`runner-image.yml` checks the base's provenance before a test build builds on it; to check it
+yourself:
 
 ```bash
 gh attestation verify oci://"$(jq -r '.fixtures["runner-base"].image.ref' runner-image/base.json)" \

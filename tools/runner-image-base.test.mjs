@@ -7,7 +7,10 @@
 // anything. What `fixture-images.mjs` makes of that pin, and how the workflows are wired. Run with
 // `node --test tools/`.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { archiveCause, baseOf, loadManifest, pinRefusal, sourceOf, withPin } from "./fixture-images.mjs";
@@ -130,6 +133,17 @@ test("a build whose apt could not reach the archive says the archive is the caus
   assert.equal(archiveCause("ERROR: failed to read dockerfile"), null);
 });
 
+test("a pin for a fixture the manifest lacks names the manifest it read", () => {
+  let said = "";
+  try {
+    execFileSync("node", ["tools/fixture-images.mjs", "--manifest", "runner-image/base.json", "pin", "nope", REF], { cwd: new URL(".", root), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    assert.fail("a pin for no fixture was written");
+  } catch (error) {
+    said = String(error.stderr);
+  }
+  assert.match(said, /^::error::no fixture nope in runner-image\/base\.json$/m);
+});
+
 // ---- What is committed ----
 
 test("the committed base is the runner Dockerfile's base stage, in its own package", () => {
@@ -206,6 +220,14 @@ test("the pin waits on the base's provenance, pushes a branch, and opens no pull
   assert.ok(!/push --force(?!-with-lease)/.test(pin));
 });
 
+test("no job of the base's workflow restores or saves a cache", () => {
+  // A cache a pull request's run saved could be restored into main's build, and so reach the
+  // base every image is built on. `package-manager-cache: false` is the one mention allowed.
+  const code = workflow.split("\n").filter((l) => !l.trim().startsWith("#"));
+  const caching = code.filter((l) => /cache/i.test(l) && l.trim() !== "package-manager-cache: false");
+  assert.deepEqual(caching, []);
+});
+
 test("the pin a publish writes starts no publish of its own", () => {
   const lines = workflow.split("\n");
   const pushPaths = [];
@@ -218,7 +240,57 @@ test("the pin a publish writes starts no publish of its own", () => {
   assert.ok(!pushPaths.some((p) => p.includes("base.json")), pushPaths.join(", "));
 });
 
-test("the released image is built on the pinned base only once its provenance verifies", () => {
+/** The script of the step holding the line `key` (`id: base`, `name: …`) in a job's lines, dedented. */
+function stepScript(body, key) {
+  const at = body.findIndex((l) => l.trim().replace(/^- /, "") === key);
+  assert.ok(at >= 0, `no step with ${key}`);
+  const run = body.findIndex((l, i) => i > at && l.trim() === "run: |");
+  const indent = body[run].indexOf("run:") + 2;
+  const script = [];
+  for (const line of body.slice(run + 1)) {
+    if (line.trim() !== "" && line.search(/\S/) < indent) break;
+    script.push(line.slice(indent));
+  }
+  return script.join("\n");
+}
+
+/**
+ * Runs the runner image's `base` step with `PUBLISH` set, a `node` that answers the pin and a `gh`
+ * that verifies anything, both on `PATH` and both recording their calls: `{ base, calls }`.
+ */
+function runBaseStep(publish) {
+  const body = jobsOf(read(".github/workflows/runner-image.yml")).get("image");
+  const dir = mkdtempSync(join(tmpdir(), "runner-image-base-step-"));
+  const calls = join(dir, "calls");
+  writeFileSync(calls, "");
+  for (const [program, answer] of [["node", REF], ["gh", ""]]) {
+    writeFileSync(join(dir, program), `#!/bin/sh\necho "${program} $*" >> "${calls}"\necho "${answer}"\n`);
+    chmodSync(join(dir, program), 0o755);
+  }
+  const output = join(dir, "output");
+  writeFileSync(output, "");
+  execFileSync("bash", ["-c", stepScript(body, "id: base")], {
+    env: { PATH: `${dir}:${process.env.PATH}`, PUBLISH: publish, RUNNER_TEMP: dir, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "purlis/purlis", GITHUB_SERVER_URL: "https://github.com" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const base = /^base=(.*)$/m.exec(readFileSync(output, "utf8"))?.[1];
+  return { base, calls: readFileSync(calls, "utf8").trim().split("\n").filter(Boolean) };
+}
+
+test("a release builds its base fresh from the archive, and never takes the pin", () => {
+  const { base, calls } = runBaseStep("true");
+  assert.equal(base, "base", "the release's image is built on the pinned base");
+  assert.deepEqual(calls, [], "the release asked for the pin, or verified it");
+});
+
+test("a CI build of the runner image takes the pin, once its provenance verifies", () => {
+  const { base, calls } = runBaseStep("false");
+  assert.equal(base, REF);
+  assert.match(calls[0] ?? "", /^node tools\/fixture-images\.mjs --manifest runner-image\/base\.json from runner-base$/);
+  assert.match(calls[1] ?? "", /^gh attestation verify oci:\/\/\S+ --repo purlis\/purlis --cert-identity https:\/\/github\.com\/purlis\/purlis\/\.github\/workflows\/runner-image-base\.yml@refs\/heads\/main --deny-self-hosted-runners$/);
+});
+
+test("the runner image is built on the base its step names, once that is settled", () => {
   const image = jobsOf(read(".github/workflows/runner-image.yml")).get("image").join("\n");
   const resolve = image.indexOf("tools/fixture-images.mjs --manifest runner-image/base.json from runner-base");
   const verify = image.indexOf('gh attestation verify "oci://$base"');
@@ -246,4 +318,52 @@ test("every CI build of the runner image starts from the pinned base", () => {
   assert.ok(here.includes("tools/fixture-images.mjs --manifest runner-image/base.json from runner-base --pull"));
   assert.ok(here.includes('--build-arg "BASE=$base"'));
   assert.ok(here.includes('node tools/fixture-images.mjs cause "$log"'), "a failed build does not name the archive");
+});
+
+// What runs 46242047198 and 46242796504 printed (#8248).
+const OUTAGE = [
+  "#8 170.3 Err:2 http://ports.ubuntu.com/ubuntu-ports resolute InRelease",
+  "#8 170.3   Connection failed [IP: 185.125.190.81 80]",
+  "#8 170.4 W: Some index files failed to download. They have been ignored, or old ones used instead.",
+  "#8 171.0 E: Unable to locate package tini",
+].join("\n");
+
+/**
+ * Runs the step `name` of `job` in `file` after its build failed, with a `docker` whose
+ * `buildx history logs` prints `log` (or fails, when `log` is null): what the step printed.
+ */
+function runCauseStep(file, job, name, log) {
+  const body = jobsOf(read(file)).get(job);
+  const dir = mkdtempSync(join(tmpdir(), "runner-image-cause-"));
+  const answer = log === null ? "exit 1" : `cat "${join(dir, "said")}"`;
+  if (log !== null) writeFileSync(join(dir, "said"), log);
+  writeFileSync(join(dir, "docker"), `#!/bin/sh\n[ "$*" = "buildx history logs" ] || exit 2\n${answer}\n`);
+  chmodSync(join(dir, "docker"), 0o755);
+  return execFileSync("bash", ["-c", stepScript(body, `name: ${name}`)], {
+    cwd: new URL(".", root),
+    env: { PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir },
+    encoding: "utf8",
+  });
+}
+
+const APT_BUILDS = [
+  [".github/workflows/runner-image.yml", "image", "build", "the runner image"],
+  [".github/workflows/runner-image-base.yml", "build", "build", "the runner image's base"],
+];
+
+test("a build of the apt layer that could not reach the archive names that cause, and only then", () => {
+  for (const [file, job, id, what] of APT_BUILDS) {
+    const body = jobsOf(read(file)).get(job);
+    const at = body.findIndex((l) => l.trim() === `id: ${id}`);
+    const cause = body.findIndex((l) => l.trim() === "- name: Why the build failed");
+    assert.ok(at >= 0 && cause > at, `${file}: no step after the build says why it failed`);
+    assert.equal(body[cause + 1].trim(), `if: failure() && steps.${id}.outcome == 'failure'`, file);
+    const named = runCauseStep(file, job, "Why the build failed", OUTAGE);
+    assert.match(named, /^::error title=The Ubuntu archive is unreachable::the Ubuntu archive is unreachable/m, file);
+    for (const log of ["ERROR: failed to solve: process \"/bin/sh -c useradd purlis\" did not complete successfully: exit code: 9", null]) {
+      const own = runCauseStep(file, job, "Why the build failed", log);
+      assert.doesNotMatch(own, /archive/, `${file}: ${log}`);
+      assert.match(own, new RegExp(`^::error title=${what} did not build::`, "im"), file);
+    }
+  }
 });

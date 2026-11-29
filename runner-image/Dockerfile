@@ -18,14 +18,14 @@
 # its packages, gh and glab, and the image's user. It is built on main by
 # `.github/workflows/runner-image-base.yml`, every week and whenever this file's stages up to and
 # including `base` change, pushed to `ghcr.io/purlis/purlis-runner-base` for both architectures,
-# attested, and pinned by digest in `runner-image/base.json` beside that text's digest. Every
-# other build of this file is handed the pin as `BASE` (`tools/fixture-images.mjs --manifest
+# attested, and pinned by digest in `runner-image/base.json` beside that text's digest. Every CI
+# build of this file is handed the pin as `BASE` (`tools/fixture-images.mjs --manifest
 # runner-image/base.json from runner-base`) and adds only purlis's own layers, the last stage, so
-# no pull request's run and no run of main fetches a package from the archive. A pin that text has
-# moved past, or none, is no `BASE`: the default below builds the base in the job, from the
-# archive, as before, and the build says so. So the packages are the archive's of the day the
-# base was last built, a week old at most; `gh` and `glab` are pinned, below, so a fix in either
-# waits for a new pin.
+# no test build fetches a package from the archive. The pin moves only when its pull request
+# merges. A release is handed no `BASE`: the default below builds the base from the archive, so a
+# released image takes the packages current on the day it is built. So does a CI build whose pin
+# that text has moved past, or that has none, and it says so. `gh` and `glab` are pinned, below,
+# so a fix in either waits for a new version here.
 ARG BASE=base
 
 

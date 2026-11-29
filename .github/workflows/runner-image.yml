@@ -215,23 +215,31 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
-      # **The base, by digest, and its provenance checked** (#8248): the image is purlis's own
-      # layers on the base `runner-image/base.json` pins, which `runner-image-base.yml` built on
-      # `main`, on a GitHub-hosted runner, and attested. Nothing is built on a pinned base whose
-      # provenance does not verify as that. A pin this commit's base stage has moved past, or none,
-      # builds the base here, from Ubuntu's archive, as before, and warns that it did; the image's
-      # own provenance and SBOM, below, then cover the base too.
+      # **The base: built fresh for a release, by digest for a test build** (#8248). A release's
+      # image is built on its own base stage, from Ubuntu's archive, so it carries the packages of
+      # the day it is released; a pin moves only when its pull request merges, and a release on it
+      # could carry fixes of any age. A run that publishes nothing (a pull request, a dispatch) is
+      # purlis's own layers on the base `runner-image/base.json` pins, which
+      # `runner-image-base.yml` built on `main`, on a GitHub-hosted runner, and attested; nothing
+      # is built on a pinned base whose provenance does not verify as that. A pin this commit's
+      # base stage has moved past, or none, builds the base here too, and warns that it did. A
+      # failed runner image never holds back the desktop's release (ADR 0078).
       - name: The base this image is built on
         id: base
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          base=$(node tools/fixture-images.mjs --manifest runner-image/base.json from runner-base)
-          if [ "$base" != base ]; then
-            gh attestation verify "oci://$base" --repo "$GITHUB_REPOSITORY" \
-              --cert-identity "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/runner-image-base.yml@refs/heads/main" \
-              --deny-self-hosted-runners
+          if [ "$PUBLISH" = true ]; then
+            base=base
+            echo "The release's base is built here, from its stage, with the archive's packages of today."
+          else
+            base=$(node tools/fixture-images.mjs --manifest runner-image/base.json from runner-base)
+            if [ "$base" != base ]; then
+              gh attestation verify "oci://$base" --repo "$GITHUB_REPOSITORY" \
+                --cert-identity "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/runner-image-base.yml@refs/heads/main" \
+                --deny-self-hosted-runners
+            fi
           fi
           mkdir -p "$RUNNER_TEMP/forge-programs"
           echo "base=$base" >> "$GITHUB_OUTPUT"
@@ -247,6 +255,7 @@ jobs:
       # Built once, into a file, on every run alike (#4512): the image the checks below run on is
       # loaded from this file, and a publishing run pushes this same file after they pass.
       - name: Build the runner image into a file
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ runner.temp }}/context
@@ -262,6 +271,17 @@ jobs:
             org.opencontainers.image.description=purlis serve, the session host of a runner
             org.opencontainers.image.licenses=Apache-2.0
           outputs: type=docker,name=purlis-runner:candidate,dest=${{ runner.temp }}/candidate.tar
+      # A build that failed because its apt could not reach Ubuntu's archive says so, as its one
+      # cause (#8248), read from buildx's own record of the build; any other failure says the
+      # build failed, and its log is the build step's.
+      - name: Why the build failed
+        if: failure() && steps.build.outcome == 'failure'
+        run: |
+          set -uo pipefail
+          log="$RUNNER_TEMP/build.log"
+          docker buildx history logs > "$log" 2>&1 || : > "$log"
+          node tools/fixture-images.mjs cause "$log" \
+            || echo "::error title=The runner image did not build::docker build of runner-image/Dockerfile failed; its log is in the step before"
       # The file's one manifest names the image by its digest; the image loaded has to be that
       # manifest's (its config's digest, or the manifest's own on a containerd image store).
       - name: Load the file, and name its digest

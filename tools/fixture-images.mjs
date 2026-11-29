@@ -107,10 +107,13 @@ export function pinRefusal(name, ref, fixture = {}) {
   return null;
 }
 
-/** The manifest with `ref` as `name`'s pin. Throws for a ref `pinRefusal` refuses. */
-export function withPin(manifest, name, ref, readFile = repoRead) {
+/**
+ * The manifest (read from `path`) with `ref` as `name`'s pin. Throws for a ref `pinRefusal`
+ * refuses.
+ */
+export function withPin(manifest, name, ref, readFile = repoRead, path = MANIFEST) {
   const fixture = manifest.fixtures[name];
-  if (!fixture) throw new Error(`no fixture ${name} in ${MANIFEST}`);
+  if (!fixture) throw new Error(`no fixture ${name} in ${path}`);
   const refused = pinRefusal(name, ref, fixture);
   if (refused) throw new Error(`${ref} ${refused}`);
   const image = { ref, source: sourceOf(fixture, readFile) };
@@ -283,7 +286,7 @@ function main(argv) {
   } else if (command === "build-args" && rest.length === 1) {
     for (const [k, v] of Object.entries(fixtureOf(rest[0]).buildArgs ?? {})) console.log(`${k}=${v}`);
   } else if (command === "pin" && rest.length === 2) {
-    const next = withPin(manifest, rest[0], rest[1]);
+    const next = withPin(manifest, rest[0], rest[1], repoRead, path);
     writeFileSync(join(ROOT, path), `${JSON.stringify(next, null, 2)}\n`);
   } else if (command === "from" && (rest.length === 1 || (rest.length === 2 && rest[1] === "--pull"))) {
     const { base, how, notice } = baseOf({ name: rest[0], fixture: fixtureOf(rest[0]), docker: realDocker, pull: rest.length === 2 });
