@@ -20,9 +20,11 @@
  * Nothing opens it yet: phase 2's U5 and phase 4's U10 will.
  */
 import {
+  memo,
   useContext,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type FocusEvent,
@@ -110,6 +112,12 @@ export function ConfirmList({
   returnTo = [],
 }: ConfirmListProps) {
   const [waiting, setWaiting] = useState(false);
+  // Made once for the lists it is given, so a press draws no item again.
+  const going = useMemo<Item[]>(
+    () => goesInOrder(goes).map((one) => ({ ...one, going: true })),
+    [goes],
+  );
+  const staying = useMemo<Item[]>(() => stays.map((one) => ({ ...one, going: false })), [stays]);
   // Held apart from the state, so a press in the same moment as the first is not a second act.
   const out = useRef(false);
   const press = () => {
@@ -149,12 +157,8 @@ export function ConfirmList({
       }}
     >
       <div data-scope="confirm-list" data-part="lists">
-        {goes.length > 0 && (
-          <Items head={GOES} items={goesInOrder(goes).map((one) => ({ ...one, going: true }))} />
-        )}
-        {stays.length > 0 && (
-          <Items head={STAYS} items={stays.map((one) => ({ ...one, going: false }))} />
-        )}
+        {goes.length > 0 && <Items head={GOES} items={going} />}
+        {stays.length > 0 && <Items head={STAYS} items={staying} />}
       </div>
     </Dialog>
   );
@@ -337,8 +341,12 @@ function Heard({ children }: { children: string }) {
   );
 }
 
-/** **One item**: its name, its repo with its branch's fate or its reason, its mark and size. */
-function ItemRow({ item }: { item: Item }) {
+/**
+ * **One item**: its name, its repo with its branch's fate or its reason, its mark and size. Drawn
+ * again only when it changes: a scroll that changes what is below the box draws its list's line,
+ * never its items (W1).
+ */
+const ItemRow = memo(function ItemRow({ item }: { item: Item }) {
   const now = useNowDate();
   const size = item.going ? sizeWords(item.size, now) : undefined;
   const tip = [size?.tip, item.changed ? CHANGED_SAID : undefined].filter(Boolean).join(" ");
@@ -382,4 +390,4 @@ function ItemRow({ item }: { item: Item }) {
       {item.changed && <Heard>{CHANGED_SAID}</Heard>}
     </ListRow>
   );
-}
+});
