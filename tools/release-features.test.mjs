@@ -448,7 +448,15 @@ test("a canary sees a feature its tests turn on through another feature of the s
     '1purlis-core feature "default"',
   ].join("\n");
   const seen = enablers(tree, { crate: "purlis-core", feature: "e2e-clock" });
-  assert.equal(canarySees(seen, "purlis-cli"), true);
-  assert.equal(canarySees(seen, "purlis-app"), false);
-  assert.equal(canarySees(enablers(tree, { crate: "purlis-core", feature: "default" }), "purlis-cli"), false);
+  assert.equal(canarySees(seen, "purlis-cli", "purlis-core"), true);
+  assert.equal(canarySees(seen, "purlis-app", "purlis-core"), false);
+  assert.equal(canarySees(enablers(tree, { crate: "purlis-core", feature: "default" }), "purlis-cli", "purlis-core"), false);
+  // Through another crate's feature, it is not the canary's tests that turn it on.
+  const viaAnother = [
+    "0purlis-core v0.5.2 (/w/crates/purlis-core)",
+    '1purlis-core feature "e2e-clock"',
+    '2purlis-skills feature "test-support"',
+    "3purlis-cli v0.5.2 (/w/crates/purlis-cli)",
+  ].join("\n");
+  assert.equal(canarySees(enablers(viaAnother, { crate: "purlis-core", feature: "e2e-clock" }), "purlis-cli", "purlis-core"), false);
 });

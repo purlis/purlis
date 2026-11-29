@@ -76,7 +76,8 @@ pub trait Time: Send + Sync {
     fn wall(&self) -> u64;
     /// Milliseconds on a clock that never goes back, from a start of the clock's own.
     fn monotonic(&self) -> u64;
-    /// Blocks until [`Time::monotonic`] has reached `at`.
+    /// Blocks until [`Time::monotonic`] has reached `at`. Nothing else ends the wait: a thread
+    /// that must stop sooner waits on its own condition with a timeout until `at`.
     fn wait_until(&self, at: u64);
 }
 
@@ -206,12 +207,14 @@ impl VirtualClock {
         self.moving(|r| r.wall = ms);
     }
 
-    /// Sets the monotonic clock alone.
+    /// Sets the monotonic clock alone. It may set it back, which a real monotonic clock never
+    /// does: only a test of what code makes of that should.
     pub fn set_monotonic(&self, ms: u64) {
         self.moving(|r| r.monotonic = ms);
     }
 
-    /// How many waits ([`Time::wait_until`]) have begun on this clock.
+    /// How many waits ([`Time::wait_until`]) have begun on this clock: a call whose time had
+    /// already come returns at once and begins none.
     pub fn waits_begun(&self) -> usize {
         self.readings().waits_begun
     }
@@ -240,6 +243,9 @@ impl Time for VirtualClock {
 
     fn wait_until(&self, at: u64) {
         let mut readings = self.readings();
+        if readings.monotonic >= at {
+            return;
+        }
         readings.waits_begun += 1;
         self.moved.notify_all();
         while readings.monotonic < at {
@@ -723,6 +729,9 @@ mod tests {
         clock.set_monotonic(9_000);
         assert_eq!((clock.wall(), clock.monotonic()), (5_000_000, 9_000));
         assert_eq!(Clock::now(&clock), 5_000);
+        // A wait whose time has come returns at once, and begins none.
+        clock.wait_until(9_000);
+        assert_eq!(clock.waits_begun(), 0);
     }
 
     #[test]
@@ -759,7 +768,8 @@ mod tests {
         let at = clock.monotonic() + 20;
         clock.wait_until(at);
         assert!(clock.monotonic() >= at);
-        assert!(clock.wall() / 1_000 >= Clock::now(&clock).saturating_sub(1));
+        // Milliseconds since the epoch: past 2001 read in milliseconds, which seconds never are.
+        assert!(clock.wall() > 1_000_000_000_000, "{}", clock.wall());
     }
 
     fn account(kind: Kind) -> Account {

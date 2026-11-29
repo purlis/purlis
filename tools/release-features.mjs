@@ -187,8 +187,8 @@ export function enablers(tree, { crate, feature }) {
  * Whether `canary` turns the feature on in `seen` (`enablers`' answer for the canary's build):
  * directly, or through a feature of the feature's own crate that `canary` asks for.
  */
-export function canarySees(seen, canary) {
-  return seen.some((f) => f.name === canary || (f.via !== null && f.askedBy.some((a) => a.split(" ")[0] === canary)));
+export function canarySees(seen, canary, crate) {
+  return seen.some((f) => f.name === canary || (f.name === crate && f.via !== null && f.askedBy.some((a) => a.split(" ")[0] === canary)));
 }
 
 /** An `::error` line on each enabling crate's manifest. */
@@ -572,7 +572,7 @@ function main() {
     const seen = enablers(tree({ manifest: "Cargo.toml", packages: [canary], crate: test.crate, edges: "normal,build,dev,features" }), test);
     // Turned on by the canary, or by a feature of the crate's own that the canary turns on
     // (`e2e-clock` through `test-support`).
-    if (!canarySees(seen, canary)) {
+    if (!canarySees(seen, canary, test.crate)) {
       errors.push(`::error file=tools/release-features.mjs,title=canary::${canary}'s dev-dependency turns on ${test.crate}'s \`${test.feature}\`, and this check no longer sees it there`);
     } else console.log(`canary: ${canary}'s tests turn on ${test.crate}/${test.feature}, as seen`);
   }

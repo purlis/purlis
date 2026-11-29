@@ -156,6 +156,9 @@ struct Shared {
     entries: HashMap<PathBuf, Entry>,
     /// Each folder waiting for a worker, with the scope of the ask that queued it, so what its
     /// read starts counts where the asker counts (`counting`, R-623): none outside a test build.
+    /// A folder already queued or being read keeps the scope of the ask that queued it, so a
+    /// later ask waiting on that read counts none of it: a count of one cache's reads is taken
+    /// over a cache no other scope asks.
     queue: VecDeque<(PathBuf, Carried)>,
     workers: usize,
     /// The workers reading a folder now; the others are about to take one from the queue.
