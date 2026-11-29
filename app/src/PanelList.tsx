@@ -27,6 +27,7 @@ import { TextField } from "./ui/field/Field";
 import { List, ListRow, ListRowSection, type RowMenu } from "./ui/list/List";
 import { InPanelTop, useInPanelView } from "./ui/panel/Panel";
 import { RowBelow, RowDescription, RowLabel, RowLead, RowTrail } from "./ui/list/Row";
+import { clockNow } from "./rowClock";
 
 /**
  * The list a panel is drawn from, and the one the operator asked for by name.
@@ -242,7 +243,7 @@ export function PanelList({
   // ones a search left, so typing never makes headings appear over a list that has none. The
   // days are put in order before the page is cut, so the first page is the newest day's.
   // One clock for the whole render, so its days cannot disagree with each other.
-  const now = new Date();
+  const now = new Date(clockNow());
   const dated = titleOnly && isDated(rows, noteOf);
   // A row a named group holds is drawn after every day, in that group (`groupOf`).
   const own = (row: PanelRow) => groupOf?.(row) === undefined;
