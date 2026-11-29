@@ -1001,7 +1001,7 @@ pub async fn pane_link_file(
     let Some(identity) = app.state::<PaneLinkAsks>().0.opened(&pane, &path) else {
         return Ok(LinkFile::NotOpened);
     };
-    crate::off_the_window("reading the file", move || {
+    crate::answer("pane_link_file", "reading the file", move || {
         purlis_core::files::folder::read_absolute(&path, identity).map(|opened| LinkFile::File {
             file: PieceFile::from(opened),
         })
@@ -1032,7 +1032,7 @@ pub async fn pane_link_runner_file(
         .state::<PaneLinkAsks>()
         .0
         .opened_on_runner(&pane, &runner, &path);
-    crate::off_the_window("reading the file", move || {
+    crate::answer("pane_link_runner_file", "reading the file", move || {
         reads
             .read(&path, opened.as_deref())
             .map(|read| LinkFile::File {

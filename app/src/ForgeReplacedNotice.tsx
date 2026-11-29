@@ -1,11 +1,10 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState } from "react";
-import { commands, type ForgeReplaced, type PlaneId } from "./bindings";
+import { useEffect } from "react";
+import { type PlaneId } from "./bindings";
 import { Notice } from "./Notice";
-import { SETTINGS, usePlaneChanged } from "./planeChanged";
-import { useWindowFocused } from "./windowFocused";
+import { READS, useRead } from "./reads";
 
 /** The family of the Notice's cause, whose dismissal is kept until the project's old lines
  *  change (`dismissals.ts`' `KEPT`). */
@@ -36,26 +35,15 @@ export function ForgeReplacedNotice({
   /** Opens Settings › Accounts. */
   onSignIn: () => void;
 }) {
-  const [told, setTold] = useState<ForgeReplaced | null>(null);
-  const onDisk = usePlaneChanged([plane], SETTINGS);
-  const focused = useWindowFocused();
+  // A project whose state cannot be read says nothing here.
+  const state = useRead(READS.sandboxState(plane));
+  const read = state !== undefined;
+  const told = state?.forge_replaced ?? null;
+  const cause = told?.cause;
   useEffect(() => {
-    let live = true;
-    void commands
-      .sandboxState(plane)
-      .then((answer) => {
-        if (!live || answer.status !== "ok") return;
-        const now = answer.data?.forge_replaced ?? null;
-        setTold(now);
-        // A dismissal stands while the lines do; once they change it shows again.
-        settle(FORGE_REPLACED, now === null ? [] : [now.cause]);
-      })
-      // A project whose state cannot be read says nothing here.
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [plane, onDisk, focused, settle]);
+    // A dismissal stands while the lines do; once they change it shows again.
+    if (read) settle(FORGE_REPLACED, cause === undefined ? [] : [cause]);
+  }, [read, cause, settle]);
   if (told === null || dismissed.has(told.cause)) return null;
   return (
     <Notice

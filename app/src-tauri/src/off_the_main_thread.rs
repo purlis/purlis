@@ -81,7 +81,7 @@
 pub(crate) enum Class {
     /// Answered on the window's own thread: the costs tests' `SYNCHRONOUS` says why it may.
     Window,
-    /// Through the door ([`crate::off_the_window`]), from what the app holds and the project's
+    /// Through the door ([`crate::answer`]), from what the app holds and the project's
     /// files: it starts no program. The count gate holds it to none, cold and warm.
     Model,
     /// Through the door, and it asks git: the count gate holds it to the programs its ceiling
