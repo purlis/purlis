@@ -200,11 +200,11 @@
   /* A group's line, as tall as a fold's row is drawn. */
   --list-group-line-size: var(--size-chrome);
   overflow-y: auto;
-  scroll-padding-block: 0 var(--list-bar-size, 0px);
+  scroll-padding-block: var(--list-pinned-size, 0px) var(--list-bar-size, 0px);
 }
 
 [data-scope="list"][data-part="scroller"]:is(:has([data-sticky]), :has([data-tells])) {
-  scroll-padding-block-start: 0;
+  scroll-padding-block-start: calc(var(--list-pinned-size, 0px) + var(--list-group-line-size));
 }
 
 /* **A list drawn in part that scrolls itself and tells its view which group is open**
@@ -223,7 +223,7 @@
 [data-scope="list"][data-part="scroller"] [data-scope="list"][data-part="header"][data-sticky] {
   position: sticky;
   inset-block-start: var(--list-pinned-size, 0px);
-  z-index: 9999;
+  z-index: 1;
   block-size: var(--list-group-line-size);
   min-block-size: 0;
   padding-block: 0;
