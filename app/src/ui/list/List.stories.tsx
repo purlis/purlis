@@ -1389,7 +1389,7 @@ export const ACaretAtASoftWrap: Story = {
  *  tip it says beside it, and whether it can ever be chosen (a removed line, a failed clone). */
 interface FolderRow {
   id: string;
-  repo: "purlis" | "purlis-plane";
+  repo: "purlis" | "purlis-site";
   name: string;
   tip: string;
   neverChosen: boolean;
@@ -1408,7 +1408,7 @@ const SLUGS = [
 /** 168 folders, 84 in each of two repos; every fifteenth, and each repo's last, are removed
  *  lines, never chosen. */
 const FOLDERS: readonly FolderRow[] = Array.from({ length: 168 }, (_, at) => {
-  const repo = at < 84 ? "purlis" : "purlis-plane";
+  const repo = at < 84 ? "purlis" : "purlis-site";
   const n = (at % 84) + 1;
   const name = `m${70 + (n % 9)}-${SLUGS[at % SLUGS.length]}-${n}`;
   return {
@@ -1468,8 +1468,8 @@ function ChoosingRows({
         <ListFoldSection id="purlis" title="purlis" count={84} named>
           {inRepo("purlis").map(row)}
         </ListFoldSection>
-        <ListFoldSection id="purlis-plane" title="purlis-plane" count={84} named>
-          {inRepo("purlis-plane").map(row)}
+        <ListFoldSection id="purlis-site" title="purlis-site" count={84} named>
+          {inRepo("purlis-site").map(row)}
         </ListFoldSection>
       </List>
       <p data-testid="chosen" style={{ margin: 0 }}>
@@ -1629,7 +1629,7 @@ export const ACommandOrShiftClickWithNothingChosenChooses: Story = {
 
 /**
  * **A range skips the rows never chosen** (`a_range_skips_a_row_never_chosen_and_its_action_still_runs`,
- * R-356): from the last folders of purlis across purlis-plane's fold line, a range chooses
+ * R-356): from the last folders of purlis across purlis-site's fold line, a range chooses
  * neither the line nor the removed folder in it; Enter on the removed folder runs it, and it says
  * nothing of being chosen.
  */
@@ -1638,7 +1638,7 @@ export const ARangeSkipsARowNeverChosen: Story = {
   render: () => <ChoosingRows />,
   play: async ({ canvas, userEvent }) => {
     const command = COMMAND();
-    // purlis's folders 82 to 84 (its 84th, at 83, is removed), then purlis-plane's first two.
+    // purlis's folders 82 to 84 (its 84th, at 83, is removed), then purlis-site's first two.
     const from = folder(canvas, 81);
     from.scrollIntoView({ block: "center" });
     await userEvent.keyboard(`{${command}>}`);
@@ -1651,7 +1651,7 @@ export const ARangeSkipsARowNeverChosen: Story = {
     await expect(FOLDERS[83].neverChosen).toBe(true);
     const removed = folder(canvas, 83);
     await expect(removed).not.toHaveAttribute("aria-selected");
-    await expect(canvas.getByRole("row", { name: "purlis-plane, 84" })).not.toHaveAttribute(
+    await expect(canvas.getByRole("row", { name: "purlis-site, 84" })).not.toHaveAttribute(
       "aria-selected",
     );
     removed.focus();

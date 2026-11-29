@@ -3240,8 +3240,9 @@ body {
   border-color: var(--state-unreadable);
 }
 
-/* A sentence of the region's. A line of a tree of the tree family is laid out as its rows are. */
-.explorer :where(.none, .pending):not([data-part="root"]) {
+/* A sentence of the region's, the pending family's among them (`ui/pending`). A line of a tree of
+   the tree family is laid out as its rows are. */
+.explorer :is(.none, .pending):not(:where([data-part="root"]:not([data-scope="pending"]))) {
   display: flex;
   gap: var(--space-3);
   align-items: center;
