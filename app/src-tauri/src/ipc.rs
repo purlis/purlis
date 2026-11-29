@@ -605,6 +605,68 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_shipped_windows_cannot_bring_themselves_forward_from_the_page() {
+        // `set_focus` is the window bench's alone (`tauri.e2e.conf.json`'s `e2e` capability,
+        // #8283): a page that could raise its window could steal the person's focus. The app
+        // raises its window from Rust where it means to (`lifecycle.rs`, `windows.rs`).
+        let app = app();
+        for label in [WINDOW, split_label(1).as_str()] {
+            let refused = invoke(&window(&app, label), "plugin:window|set_focus")
+                .expect_err("the page brought its window forward");
+            assert!(refused.contains("not allowed"), "{label}: {refused}");
+        }
+    }
+
+    #[test]
+    fn rustc_is_told_of_every_input_tauris_context_reads_so_a_compile_cache_keys_on_the_acl() {
+        // sccache keys a crate's compile on the files and variables its dep-info names (#7737).
+        // `generate_context!` reads the config handed to `tauri build --config` (TAURI_CONFIG)
+        // and the capabilities and permissions in OUT_DIR without telling rustc, so a cache
+        // answered a build whose e2e capability had changed with the ACL before it (run
+        // 46275248229: `set_focus not allowed by ACL`). This test's own dep-info is the crate's.
+        let exe = std::env::current_exe().expect("the test binary");
+        let dep_info = std::fs::read_to_string(exe.with_extension("d"))
+            .unwrap_or_else(|why| panic!("{}'s dep-info: {why}", exe.display()));
+        let workspace = src_tauri()
+            .ancestors()
+            .nth(2)
+            .expect("app/src-tauri is in the workspace")
+            .to_owned();
+        let listed: BTreeSet<PathBuf> = dep_info
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .filter_map(|line| line.split_once(": "))
+            // Make's syntax: a space inside a path is written `\ `.
+            .flat_map(|(_, inputs)| {
+                inputs
+                    .replace("\\ ", "\u{0}")
+                    .split(' ')
+                    .map(|input| input.replace('\u{0}', " "))
+                    .collect::<Vec<_>>()
+            })
+            .filter(|input| !input.is_empty())
+            // A relative one is the workspace's, where Cargo runs rustc. Only these paths are
+            // read, never the tree.
+            .map(|input| workspace.join(input))
+            .map(|input| std::fs::canonicalize(&input).unwrap_or(input))
+            .collect();
+        let out = PathBuf::from(env!("OUT_DIR"));
+        for input in [
+            src_tauri().join("tauri.conf.json"),
+            out.join("tauri-config.json"),
+            out.join("capabilities.json"),
+            out.join("acl-manifests.json"),
+        ] {
+            let input = std::fs::canonicalize(&input).unwrap_or(input);
+            assert!(
+                listed.contains(&input),
+                "rustc is not told of {}, which tauri::generate_context! reads",
+                input.display()
+            );
+        }
+    }
+
     /// The directives of `tauri.conf.json`'s Content-Security-Policy, by name.
     fn csp() -> std::collections::BTreeMap<String, Vec<String>> {
         let conf = json(&src_tauri().join("tauri.conf.json"));
