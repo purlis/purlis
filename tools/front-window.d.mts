@@ -4,7 +4,9 @@
 import type { spawnSync } from "node:child_process";
 
 export function pidOf(text: string): number | undefined;
+export function nameOf(text: string): string | undefined;
 export function frontPid(run?: typeof spawnSync): number | undefined;
+export function frontApp(run?: typeof spawnSync): string;
 export function bringToFront(
   pid: number,
   options?: {
