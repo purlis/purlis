@@ -12,7 +12,7 @@ use std::path::Path;
 
 use purlis_core::forge::Kind;
 use purlis_core::heldact::{
-    Against, Asked, GitTrees, HeldActs, NotDone, Pressed, PushCheck, Refused, Requested,
+    Against, Asked, GitTrees, HeldActs, NotDone, Pressed, PushCheck, Refused, Requested, TipFiles,
     check_push, said,
 };
 use purlis_core::mergehold::HeadSha;
@@ -328,7 +328,7 @@ fn removing_a_workflow_is_a_change_to_one() {
 }
 
 #[test]
-fn a_diff_too_large_to_show_refuses_the_push() {
+fn a_workflow_too_large_to_show_is_held_and_says_plainly_its_lines_are_not_shown() {
     purlis_core::unsteered!();
     let clone = Clone::new();
     git(&clone.path, &["checkout", "-q", "-b", "big", "main"]);
@@ -339,12 +339,182 @@ fn a_diff_too_large_to_show_refuses_the_push() {
     );
     commit(&clone.path, "big");
     let tip = clone.sha("HEAD");
-    let PushCheck::Refuse(why) =
+    // The judgement reads the tree entries: the workflow is a CI file whatever its size, and the
+    // push is held for it, never refused for what the ask cannot show and never passed (#8275).
+    let PushCheck::Hold(diff) =
         check_push(Kind::GitHub, None, &clone.trees(), &clone.sha("main"), &tip)
     else {
-        panic!("refused");
+        panic!("held");
     };
-    assert!(why.contains("more than purlis can show"), "{why}");
+    assert_eq!(diff.files, vec![WORKFLOW]);
+    assert!(
+        diff.diff.is_empty(),
+        "nothing of it is shown: {}",
+        diff.diff
+    );
+    let file = diff.changes.iter().find(|f| f.path == WORKFLOW).unwrap();
+    assert!(file.ci && !file.shown, "{file:?}");
+    assert_eq!((file.added, file.removed), (Some(10_000), Some(3)));
+
+    let (forge, held) = (forge_at(&clone), HeldActs::default());
+    let (second, rec) = (Second::there(), Rec::acme());
+    let trees = clone.trees();
+    let world = world(&forge, &trees, &second, &rec);
+    let Asked::Held { id, .. } = held.ask(&world, 1, true, &push("big", &tip), 10) else {
+        panic!("held");
+    };
+    let (shown, digest) = held.shown(id).unwrap();
+    let unshown = shown
+        .rows
+        .iter()
+        .find(|r| r.label == "CI files not shown")
+        .unwrap_or_else(|| panic!("said plainly: {shown:?}"));
+    assert!(
+        unshown.value.starts_with(&format!(
+            "{WORKFLOW}: 10003 lines changed, too large to show here."
+        )) && unshown.value.contains("approving pushes it unseen"),
+        "{unshown:?}"
+    );
+    // Held for the person's two presses, as any CI-file push is.
+    press(&held, &world, id, &digest).unwrap();
+    assert!(forge.log().is_empty());
+    assert!(matches!(
+        press(&held, &world, id, &digest),
+        Ok(Pressed::Done(_))
+    ));
+}
+
+#[test]
+fn beside_a_workflow_too_large_to_show_a_small_one_is_still_shown_line_by_line() {
+    purlis_core::unsteered!();
+    let clone = Clone::new();
+    git(&clone.path, &["checkout", "-q", "-b", "two", "main"]);
+    let big = ".github/workflows/a-big.yml";
+    write(
+        &clone.path,
+        big,
+        &"# padding line that makes the patch big\n".repeat(10_000),
+    );
+    write(&clone.path, WORKFLOW, "name: ci2\non: push\njobs: {}\n");
+    commit(&clone.path, "two");
+    let tip = clone.sha("HEAD");
+    let PushCheck::Hold(diff) =
+        check_push(Kind::GitHub, None, &clone.trees(), &clone.sha("main"), &tip)
+    else {
+        panic!("held");
+    };
+    assert_eq!(diff.files, vec![big, WORKFLOW]);
+    assert!(
+        diff.diff.contains("+name: ci2") && !diff.diff.contains("padding"),
+        "{}",
+        diff.diff
+    );
+    let shown: Vec<(&str, bool)> = diff
+        .changes
+        .iter()
+        .filter(|f| f.ci)
+        .map(|f| (f.path.as_str(), f.shown))
+        .collect();
+    assert_eq!(shown, vec![(big, false), (WORKFLOW, true)]);
+}
+
+#[test]
+fn a_large_file_that_is_not_a_ci_file_never_fails_the_push_it_is_held_for_its_workflow_change() {
+    purlis_core::unsteered!();
+    let clone = Clone::new();
+    git(&clone.path, &["checkout", "-q", "-b", "large", "main"]);
+    // Past what the ask shows and past the 4 MiB a push sent before #8275, which is what failed:
+    // a source file is sent whole, and its size is no reason to refuse the push.
+    let large =
+        "// a long line of source that is not a CI file at all, sent whole\n".repeat(80_000);
+    assert!(large.len() > 5 * 1024 * 1024);
+    write(&clone.path, "src/lib.rs", &large);
+    write(&clone.path, WORKFLOW, "name: ci2\non: push\njobs: {}\n");
+    commit(&clone.path, "large");
+    let tip = clone.sha("HEAD");
+    let (forge, held) = (forge_at(&clone), HeldActs::default());
+    let (second, rec) = (Second::there(), Rec::acme());
+    let trees = clone.trees();
+    let world = world(&forge, &trees, &second, &rec);
+
+    let Asked::Held { id, .. } = held.ask(&world, 1, true, &push("large", &tip), 10) else {
+        panic!("held");
+    };
+    let (shown, digest) = held.shown(id).unwrap();
+    assert!(
+        shown
+            .rows
+            .iter()
+            .any(|r| r.label == "CI files" && r.value == WORKFLOW),
+        "{shown:?}"
+    );
+    assert!(
+        !shown.rows.iter().any(|r| r.label == "CI files not shown"),
+        "{shown:?}"
+    );
+    let body = &shown.body.as_ref().unwrap().text;
+    assert!(
+        body.contains("+name: ci2") && !body.contains("src/lib.rs"),
+        "{body}"
+    );
+    press(&held, &world, id, &digest).unwrap();
+    let Ok(Pressed::Done(done)) = press(&held, &world, id, &digest) else {
+        panic!("pushed on approval")
+    };
+    let purlis_core::heldact::Act::CiPush { diff, base, .. } = &done.act else {
+        panic!()
+    };
+    // The summary has every file, with its counts and whether it is a CI file (#8274).
+    let lib = diff
+        .changes
+        .iter()
+        .find(|f| f.path == "src/lib.rs")
+        .unwrap();
+    assert!(
+        !lib.ci && !lib.shown && lib.added == Some(80_000),
+        "{lib:?}"
+    );
+    // What a press sends is read whole, the large file with it.
+    let sent = TipFiles::changes(&trees, base, &tip).unwrap();
+    let mut paths: Vec<&str> = sent.iter().map(|c| c.path.as_str()).collect();
+    paths.sort_unstable();
+    assert_eq!(paths, vec![WORKFLOW, "src/lib.rs"]);
+    assert_eq!(forge.log().len(), 1, "{:?}", forge.log());
+}
+
+#[test]
+fn a_push_more_than_purlis_sends_is_refused_in_purlis_words_not_the_forges() {
+    purlis_core::unsteered!();
+    let clone = Clone::new();
+    git(&clone.path, &["checkout", "-q", "-b", "huge", "main"]);
+    let huge = "x".repeat(purlis_core::heldact::MOST_BYTES + 1);
+    write(&clone.path, "src/lib.rs", &huge);
+    write(&clone.path, WORKFLOW, "name: ci2\non: push\njobs: {}\n");
+    commit(&clone.path, "huge");
+    let tip = clone.sha("HEAD");
+    let why = TipFiles::changes(&clone.trees(), &clone.sha("main"), &tip).unwrap_err();
+    assert!(
+        why.contains("more than purlis sends through the forge's API") && !why.contains("show"),
+        "{why}"
+    );
+
+    let (forge, held) = (forge_at(&clone), HeldActs::default());
+    forge.with(|s| s.not_sent = Some(why.clone()));
+    let (second, rec) = (Second::there(), Rec::acme());
+    let trees = clone.trees();
+    let world = world(&forge, &trees, &second, &rec);
+    let Asked::Held { id, .. } = held.ask(&world, 1, true, &push("huge", &tip), 10) else {
+        panic!("held");
+    };
+    let (_, digest) = held.shown(id).unwrap();
+    press(&held, &world, id, &digest).unwrap();
+    let refused = press(&held, &world, id, &digest).unwrap_err();
+    assert!(matches!(refused, NotDone::NotSent(_)), "{refused:?}");
+    let said = refused.to_string();
+    assert!(
+        said.starts_with("purlis did not send the push: ") && !said.contains("forge did not"),
+        "{said}"
+    );
 }
 
 #[test]

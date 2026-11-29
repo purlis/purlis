@@ -103,6 +103,10 @@ pub enum NotDone {
     /// The forge refused it, in its words. The ask waits.
     #[error("the forge did not do it: {0}")]
     Forge(String),
+    /// purlis did not send it, in its words: the push was more than purlis sends through the
+    /// forge's API, say (#8275). The forge was asked nothing. The ask waits.
+    #[error("purlis did not send the push: {0}")]
+    NotSent(String),
     /// The forge answered 401 to the second sign-in: it is dead and sending the push again can
     /// never work, so the ask ends. Carries the host and the forge's words.
     #[error(
@@ -542,6 +546,7 @@ fn perform(world: &World<'_>, act: &Act) -> Result<Option<super::Forked>, NotDon
                         }
                     }
                     super::PushError::Failed(said) => NotDone::Forge(said),
+                    super::PushError::NotSent(said) => NotDone::NotSent(said),
                 })?;
             Ok(None)
         }

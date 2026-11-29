@@ -534,6 +534,35 @@ fn ci_push(
             },
         ),
     ];
+    // A CI file too large to show is held all the same, and said plainly: its lines are not in
+    // the diff below, and approving pushes it unseen (#8275).
+    let unshown: Vec<String> = diff
+        .changes
+        .iter()
+        .filter(|file| file.ci && !file.shown)
+        .map(super::ci::too_large_to_show)
+        .collect();
+    if !unshown.is_empty() {
+        let each = unshown.join("; ");
+        // Many such files say it once, over paths the "CI files" row already bounds.
+        let said = if each.chars().count() <= MOST_ROW {
+            each
+        } else {
+            let paths: Vec<&str> = diff
+                .changes
+                .iter()
+                .filter(|file| file.ci && !file.shown)
+                .map(|file| file.path.as_str())
+                .collect();
+            format!(
+                "{} CI files are too large to show here: {}. Read them at the new tip before you \
+                 approve: approving pushes them unseen",
+                paths.len(),
+                paths.join(", ")
+            )
+        };
+        rows.push(row("CI files not shown", said));
+    }
     let unseen_in_diff = diff.diff.chars().filter(|c| unseen(*c)).count();
     if unseen_in_diff > 0 {
         rows.push(row(

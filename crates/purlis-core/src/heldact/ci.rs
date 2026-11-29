@@ -17,7 +17,12 @@
 //!   repository; a commit's own change from its parent says nothing of how its tree differs from
 //!   the base's.
 //! - **a diff that cannot be computed refuses the push** ([`PushCheck::Refuse`]): an object the
-//!   clone does not have, a diff too large to show, a path the app cannot read. It is never allowed and never guessed.
+//!   clone does not have, a path the app cannot read. It is never allowed and never guessed.
+//! - **what the ask can show never decides** (#8275): which files are CI files is read from the
+//!   tree entries, whatever their size, and only the CI files' patches are read for the ask. A CI
+//!   file whose patch is more than the ask shows ([`MOST_DIFF`] in all) is still held, and the ask
+//!   says plainly that its lines are not shown ([`too_large_to_show`]); a file that is not a CI
+//!   file is never read for the ask at all, so its size never refuses a push.
 //!   A commit it is compared with (the forge's tip of the default branch, or of the branch) that
 //!   the clone has not fetched yet is fetched first, with the route's own credential, and only a
 //!   fetch that fails refuses, as a push purlis could not check ([`PushCheck::CannotCheck`],
@@ -38,12 +43,12 @@
 //! (tags, merge keys, document markers, line breaks, interpolation of keys), so the include graph
 //! is not parsed and no pipeline file is read to decide anything.
 
-use super::Trees;
+use super::{Counted, Trees};
 use crate::forge::Kind;
 use crate::mergehold::HeadSha;
 
-/// The most of a diff the ask shows. A larger one cannot be shown whole, and what cannot be shown
-/// is refused.
+/// The most of a diff the ask shows, of all its CI files together. A CI file whose patch does not
+/// fit is held all the same, and shown by its line counts alone ([`too_large_to_show`]).
 pub const MOST_DIFF: usize = 256 * 1024;
 
 /// The pipeline file GitLab reads where the project names none.
@@ -56,12 +61,42 @@ pub struct CiDiff {
     pub against: HeadSha,
     /// The CI files the push adds, changes or removes, sorted.
     pub files: Vec<String>,
-    /// The changed lines of those files, as git writes a patch. Only CI files are in it.
+    /// The changed lines of those files, as git writes a patch. Only CI files are in it, and only
+    /// those that fit what the ask shows ([`ChangedFile::shown`]).
     pub diff: String,
     /// How many other files the same push changes, which are not CI files and are not shown.
     pub others: usize,
+    /// **Every file the push changes, with its line counts** (#8275), sorted by path: what a
+    /// summary of the push draws (#8274), whatever the size of each.
+    pub changes: Vec<ChangedFile>,
     /// The message of the commit the push makes, as it will be sent.
     pub message: String,
+}
+
+/// **One file a push changes**, as the ask summarises it (#8274).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ChangedFile {
+    /// The path, as the tip has it (or the base, for a file the push removes).
+    pub path: String,
+    /// The lines it adds, or `None` where git counts none (a binary file) or could not say.
+    pub added: Option<u64>,
+    /// The lines it removes, likewise.
+    pub removed: Option<u64>,
+    /// Whether it is a CI file this push changes: what holds the push.
+    pub ci: bool,
+    /// Whether its changed lines are in [`CiDiff::diff`]. A file that is not a CI file never is.
+    pub shown: bool,
+}
+
+/// **The line the ask draws for a CI file whose lines are not shown**, because they are more than
+/// the ask shows (#8275). Approving pushes it unseen, which the line says plainly.
+pub fn too_large_to_show(file: &ChangedFile) -> String {
+    let lines = file.added.unwrap_or(0) + file.removed.unwrap_or(0);
+    format!(
+        "{}: {lines} lines changed, too large to show here. Read it at the new tip before you \
+         approve: approving pushes it unseen",
+        file.path
+    )
 }
 
 /// What a push's tree diff says.
@@ -167,22 +202,68 @@ pub fn check_push_since(
     if files.is_empty() {
         return PushCheck::NoCiFiles;
     }
-    let diff = match trees.patch(against, tip, &files) {
-        Ok(diff) => diff,
+    // Counted from the trees, never cut by what the ask shows: a file's size decides nothing.
+    let counted = match trees.counted(against, tip) {
+        Ok(counted) => counted,
         Err(why) => {
             return PushCheck::Refuse(format!(
-                "purlis could not read what the push changes in {}: {why}",
-                files.join(", ")
+                "purlis could not count the lines the push changes: {why}"
             ));
         }
     };
-    if diff.len() > MOST_DIFF {
-        return PushCheck::Refuse(format!(
-            "the push changes {} by more than purlis can show ({} KiB at most), so it is not \
-             held and not allowed",
-            files.join(", "),
-            MOST_DIFF / 1024
-        ));
+    // Looked up by path: both lists are as long as the push makes them.
+    let counts: std::collections::HashMap<&str, Option<(u64, u64)>> = counted
+        .iter()
+        .map(|(path, lines)| (path.as_str(), *lines))
+        .collect();
+    let lines_of = |path: &str| counts.get(path).copied();
+    // The CI files' patch, in one read where it fits what the ask shows. Where it does not, each
+    // file is read on its own, within what is left: one that does not fit is held and named as
+    // too large to show, never refused for its size and never passed (#8275). Once nothing is
+    // left, git is not asked again, so the reads stay bounded however many files a push holds.
+    let unread = |why: String| {
+        PushCheck::Refuse(format!(
+            "purlis could not read what the push changes in {}: {why}",
+            files.join(", ")
+        ))
+    };
+    let mut diff = String::new();
+    let mut unshown = Vec::new();
+    match trees.patch_within(against, tip, &files, MOST_DIFF) {
+        Ok(Some(whole)) => diff = whole,
+        Ok(None) => {
+            for path in &files {
+                let left = MOST_DIFF.saturating_sub(diff.len());
+                if left == 0 {
+                    unshown.push(path.clone());
+                    continue;
+                }
+                match trees.patch_within(against, tip, std::slice::from_ref(path), left) {
+                    Ok(Some(patch)) => diff.push_str(&patch),
+                    Ok(None) => unshown.push(path.clone()),
+                    Err(why) => return unread(why),
+                }
+            }
+        }
+        Err(why) => return unread(why),
+    }
+    for path in &unshown {
+        match lines_of(path) {
+            Some(Some(_)) => {}
+            // Binary, by git's count: a change the person could not read even were it shown.
+            Some(None) => {
+                return PushCheck::Refuse(format!(
+                    "the push changes {path} in a way git shows as binary, so it cannot be shown \
+                     and is not allowed"
+                ));
+            }
+            None => {
+                return PushCheck::Refuse(format!(
+                    "purlis could not count the lines the push changes in {path}, which is too \
+                     large to show, so it is not held and not allowed"
+                ));
+            }
+        }
     }
     if diff.lines().any(|line| line.starts_with("Binary files ")) {
         // What git would not show as text is what a chat can hide a change in: never held on a
@@ -193,7 +274,7 @@ pub fn check_push_since(
             files.join(", ")
         ));
     }
-    if diff.trim().is_empty() {
+    if diff.trim().is_empty() && unshown.is_empty() {
         // A change git shows no lines at all for (an empty file added, say): nothing to read, so
         // nothing the person could approve knowingly. A chmod-only change to a `.yml` is not this
         // case: git prints `old mode` / `new mode` header lines, so it is held and shown.
@@ -203,6 +284,30 @@ pub fn check_push_since(
             files.join(", ")
         ));
     }
+    let held: std::collections::HashSet<&str> = files.iter().map(String::as_str).collect();
+    let unshown: std::collections::HashSet<&str> = unshown.iter().map(String::as_str).collect();
+    let mut changes: Vec<ChangedFile> = counted
+        .iter()
+        .map(|(path, lines)| (path.clone(), *lines))
+        .chain(
+            files
+                .iter()
+                .filter(|path| lines_of(path).is_none())
+                .map(|path| (path.clone(), None)),
+        )
+        .map(|(path, lines)| {
+            let ci = held.contains(path.as_str());
+            ChangedFile {
+                shown: ci && !unshown.contains(path.as_str()),
+                ci,
+                added: lines.map(|(added, _)| added),
+                removed: lines.map(|(_, removed)| removed),
+                path,
+            }
+        })
+        .collect();
+    changes.sort_by(|a, b| a.path.cmp(&b.path));
+    changes.dedup_by(|a, b| a.path == b.path);
     let others = total.saturating_sub(files.len());
     let message = match trees.message(tip) {
         Ok(message) => message,
@@ -218,6 +323,7 @@ pub fn check_push_since(
         files,
         diff,
         others,
+        changes,
         message,
     })
 }
@@ -358,6 +464,13 @@ impl GitTrees {
 
     /// [`Self::git_capped`], the answer as git wrote it.
     fn git_capped_bytes(&self, args: &[&str], most: usize) -> Result<Vec<u8>, String> {
+        self.git_within(args, most)?
+            .ok_or_else(|| format!("git's answer is more than the {most} bytes purlis reads of it"))
+    }
+
+    /// git's answer, or `None` where it is more than `most` bytes: git is stopped there, so the
+    /// caller says what the limit is for.
+    pub(super) fn git_within(&self, args: &[&str], most: usize) -> Result<Option<Vec<u8>>, String> {
         use crate::worktree::git;
         let mut argv = vec![
             "--no-replace-objects",
@@ -368,12 +481,10 @@ impl GitTrees {
         let done = git::run_capped_bytes(&self.clone, &argv, git::READ, most)
             .map_err(|why| why.to_string())?;
         let Some(done) = done else {
-            return Err(format!(
-                "git's answer is more than {most} bytes, more than purlis can show"
-            ));
+            return Ok(None);
         };
         if done.code == Some(0) {
-            Ok(done.out)
+            Ok(Some(done.out))
         } else {
             Err(String::from_utf8_lossy(&done.err)
                 .trim()
@@ -461,33 +572,62 @@ impl Trees for GitTrees {
     }
 
     fn patch(&self, against: &HeadSha, tip: &HeadSha, paths: &[String]) -> Result<String, String> {
-        let mut args = vec![
-            "--literal-pathspecs",
-            "diff-tree",
-            "-r",
-            "-p",
-            "--text",
-            "--no-renames",
-            "--no-textconv",
-            "--no-ext-diff",
-            "--no-color",
-            "--unified=3",
-            against.as_str(),
-            tip.as_str(),
-            "--",
-        ];
-        args.extend(paths.iter().map(String::as_str));
-        // Stopped past what can be shown, never buffered whole first.
-        self.git_capped(&args, MOST_DIFF + 1).and_then(|out| {
-            if out.len() > MOST_DIFF {
-                Err(format!(
-                    "the diff is more than purlis can show ({} KiB at most)",
+        self.patch_within(against, tip, paths, MOST_DIFF)?
+            .ok_or_else(|| {
+                format!(
+                    "the diff is more than the ask shows ({} KiB at most)",
                     MOST_DIFF / 1024
-                ))
-            } else {
-                Ok(out)
-            }
-        })
+                )
+            })
+    }
+
+    fn patch_within(
+        &self,
+        against: &HeadSha,
+        tip: &HeadSha,
+        paths: &[String],
+        most: usize,
+    ) -> Result<Option<String>, String> {
+        let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+        // Stopped past what the ask has room for, never buffered whole first.
+        self.git_within(&patch_args(against, tip, &paths), most)
+            .map(|out| out.map(|out| String::from_utf8_lossy(&out).into_owned()))
+    }
+
+    fn counted(&self, against: &HeadSha, tip: &HeadSha) -> Result<Vec<Counted>, String> {
+        let out = self.git_capped(
+            &[
+                "diff-tree",
+                "-r",
+                "-z",
+                "--numstat",
+                "--text",
+                "--no-renames",
+                "--no-textconv",
+                "--no-ext-diff",
+                against.as_str(),
+                tip.as_str(),
+            ],
+            MOST_LISTING,
+        )?;
+        // `<added>\t<removed>\t<path>\0`, with `-` for each count of a binary file.
+        out.split('\0')
+            .filter(|entry| !entry.is_empty())
+            .map(|entry| {
+                let mut fields = entry.splitn(3, '\t');
+                let (Some(added), Some(removed), Some(path)) =
+                    (fields.next(), fields.next(), fields.next())
+                else {
+                    return Err("git's count was not in the form purlis reads".to_owned());
+                };
+                let lines = match (added.parse(), removed.parse()) {
+                    (Ok(added), Ok(removed)) => Some((added, removed)),
+                    _ if added == "-" && removed == "-" => None,
+                    _ => return Err("git's count was not a number".to_owned()),
+                };
+                Ok((path.to_owned(), lines))
+            })
+            .collect()
     }
 
     fn message(&self, tip: &HeadSha) -> Result<String, String> {
@@ -497,6 +637,27 @@ impl Trees for GitTrees {
     fn missing(&self, base: &HeadSha, tip: &HeadSha) -> Result<usize, String> {
         self.commits_missing(base, tip)
     }
+}
+
+/// git's arguments for the patch of `paths` between two trees, as the ask shows it.
+fn patch_args<'a>(against: &'a HeadSha, tip: &'a HeadSha, paths: &[&'a str]) -> Vec<&'a str> {
+    let mut args = vec![
+        "--literal-pathspecs",
+        "diff-tree",
+        "-r",
+        "-p",
+        "--text",
+        "--no-renames",
+        "--no-textconv",
+        "--no-ext-diff",
+        "--no-color",
+        "--unified=3",
+        against.as_str(),
+        tip.as_str(),
+        "--",
+    ];
+    args.extend_from_slice(paths);
+    args
 }
 
 /// **A quarantine's trees that fetch a compared commit the quarantine lacks** (#8243), from the
@@ -552,6 +713,22 @@ impl Trees for FetchingTrees {
 
     fn patch(&self, against: &HeadSha, tip: &HeadSha, paths: &[String]) -> Result<String, String> {
         self.quarantine.trees().patch(against, tip, paths)
+    }
+
+    fn patch_within(
+        &self,
+        against: &HeadSha,
+        tip: &HeadSha,
+        paths: &[String],
+        most: usize,
+    ) -> Result<Option<String>, String> {
+        self.quarantine
+            .trees()
+            .patch_within(against, tip, paths, most)
+    }
+
+    fn counted(&self, against: &HeadSha, tip: &HeadSha) -> Result<Vec<Counted>, String> {
+        self.quarantine.trees().counted(against, tip)
     }
 
     fn message(&self, tip: &HeadSha) -> Result<String, String> {

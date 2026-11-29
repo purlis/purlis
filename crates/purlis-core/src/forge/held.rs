@@ -245,7 +245,7 @@ impl GitHubHeld {
         tip: &HeadSha,
         base: &HeadSha,
         new_branch: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), PushError> {
         ref_name(branch.as_str())?;
         let path = Self::repo_path(repo);
         // The lease, read before anything is sent: the branch must be where the ask showed it (or
@@ -259,19 +259,29 @@ impl GitHubHeld {
                 return Err(format!(
                     "the branch is no longer at {}, so nothing was pushed",
                     &base.as_str()[..12]
-                ));
+                )
+                .into());
             }
             (true, Some(_)) => {
-                return Err("the branch exists now, so nothing was pushed".to_owned());
+                return Err("the branch exists now, so nothing was pushed"
+                    .to_owned()
+                    .into());
             }
             (true, None) => {}
         }
         let parent = base.clone();
-        let changes = self.0.files.changes(&parent, tip)?;
+        // purlis's own reads: a refusal here is purlis's, and the forge was asked nothing (#8275).
+        let changes = self
+            .0
+            .files
+            .changes(&parent, tip)
+            .map_err(PushError::NotSent)?;
         if changes.is_empty() {
-            return Err("the tip changes nothing against the base".to_owned());
+            return Err(PushError::NotSent(
+                "the tip changes nothing against the base".to_owned(),
+            ));
         }
-        let message = self.0.files.message(tip)?;
+        let message = self.0.files.message(tip).map_err(PushError::NotSent)?;
         let base_commit = self.0.get(
             over,
             &format!("{path}/git/commits/{}", parent.as_str()),
@@ -331,6 +341,7 @@ impl GitHubHeld {
             ),
         }
         .map(|_| ())
+        .map_err(PushError::from)
     }
 
     fn tree_entry(
@@ -549,8 +560,10 @@ impl HeldForge for GitHubHeld {
             Ok(()) => Ok(()),
             // A 401 on the second token is the forge ending it: it says so with the status, not
             // with words, and the status is what decides (nothing here reads a message).
-            Err(said) if over.refused() => Err(PushError::SecondSignInRefused(said)),
-            Err(said) => Err(said.into()),
+            Err(PushError::Failed(said)) if over.refused() => {
+                Err(PushError::SecondSignInRefused(said))
+            }
+            Err(why) => Err(why),
         }
     }
 }
@@ -796,7 +809,6 @@ impl HeldForge for GitLabHeld {
         _: Option<&Secret>,
     ) -> Result<(), PushError> {
         self.push_commit(repo, branch, base, tip, new_branch)
-            .map_err(PushError::from)
     }
 }
 
@@ -808,7 +820,7 @@ impl GitLabHeld {
         base: &HeadSha,
         tip: &HeadSha,
         new_branch: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), PushError> {
         ref_name(branch.as_str())?;
         // The lease: the branch is read right before, and must be where the ask said.
         let now = self.branch_tip(repo, branch)?;
@@ -818,22 +830,33 @@ impl GitLabHeld {
                 return Err(format!(
                     "the branch is no longer at {}, so nothing was pushed",
                     &base.as_str()[..12]
-                ));
+                )
+                .into());
             }
             (true, Some(_)) => {
-                return Err("the branch exists now, so nothing was pushed".to_owned());
+                return Err("the branch exists now, so nothing was pushed"
+                    .to_owned()
+                    .into());
             }
             (true, None) => {}
         }
         // The commit's parent is the base the ask showed, never the default branch read again.
         let parent = base.clone();
-        let changes = self.0.files.changes(&parent, tip)?;
+        // purlis's own reads: a refusal here is purlis's, and the forge was asked nothing (#8275).
+        let changes = self
+            .0
+            .files
+            .changes(&parent, tip)
+            .map_err(PushError::NotSent)?;
         if changes.is_empty() {
-            return Err("the tip changes nothing against the base".to_owned());
+            return Err(PushError::NotSent(
+                "the tip changes nothing against the base".to_owned(),
+            ));
         }
+        let message = self.0.files.message(tip).map_err(PushError::NotSent)?;
         let mut fields = vec![
             Field::text("branch", branch.as_str()),
-            Field::text("commit_message", &self.0.files.message(tip)?),
+            Field::text("commit_message", &message),
         ];
         if new_branch {
             fields.push(Field::text("start_sha", parent.as_str()));
@@ -874,7 +897,8 @@ impl GitLabHeld {
                 "the branch moved while the push was made, so the commit is on its new tip and \
                  not on {}. Look at the branch before anything else",
                 &parent.as_str()[..12]
-            ))
+            )
+            .into())
         }
     }
 }

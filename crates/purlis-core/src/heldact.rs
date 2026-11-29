@@ -79,8 +79,8 @@ mod tag;
 mod tip;
 
 pub use ci::{
-    CiDiff, FetchingTrees, GITLAB_DEFAULT, GitTrees, MOST_DIFF, NoClone, PushCheck,
-    cannot_check_said, check_push, check_push_since,
+    ChangedFile, CiDiff, FetchingTrees, GITLAB_DEFAULT, GitTrees, MOST_DIFF, NoClone, PushCheck,
+    cannot_check_said, check_push, check_push_since, too_large_to_show,
 };
 pub use handoff::{AsksWindow, Handoff, HeldContext, OwnedWorld};
 pub use holds::{
@@ -229,6 +229,10 @@ impl Prepared {
     }
 }
 
+/// **One changed file's lines**, as git counts them: its path, and the lines it adds and removes,
+/// or `None` where git counts none (a binary file).
+pub type Counted = (String, Option<(u64, u64)>);
+
 /// **The trees of a clone**: the pushed commit's tree against the base's, as [`ci`] reads them.
 pub trait Trees: Send + Sync {
     /// **Makes sure commit `compared` is here to compare with**: a commit the forge reported (the
@@ -245,6 +249,25 @@ pub trait Trees: Send + Sync {
     fn changed(&self, against: &HeadSha, tip: &HeadSha) -> Result<Vec<String>, String>;
     /// The patch of `paths` between the trees.
     fn patch(&self, against: &HeadSha, tip: &HeadSha, paths: &[String]) -> Result<String, String>;
+    /// **The patch of `paths`, or `None` where it is more than `most` bytes**: what the ask can
+    /// show of them, told apart from a patch that could not be read (#8275). A store that cannot
+    /// cap the read reads it whole and measures it.
+    fn patch_within(
+        &self,
+        against: &HeadSha,
+        tip: &HeadSha,
+        paths: &[String],
+        most: usize,
+    ) -> Result<Option<String>, String> {
+        let patch = self.patch(against, tip, paths)?;
+        Ok((patch.len() <= most).then_some(patch))
+    }
+    /// **How many lines each changed file adds and removes**, read from the trees alone and never
+    /// cut by what the ask can show (#8275): `None` for a file git counts no lines of (binary).
+    /// A store that cannot say counts nothing, and a CI file too large to show is then refused.
+    fn counted(&self, _against: &HeadSha, _tip: &HeadSha) -> Result<Vec<Counted>, String> {
+        Ok(Vec::new())
+    }
     /// The message of the commit `tip`, as a push of it sends it. A store that cannot say has no
     /// push to show.
     fn message(&self, _tip: &HeadSha) -> Result<String, String> {
@@ -337,8 +360,11 @@ pub enum PushError {
     /// The forge answered 401 to the second credential: that token is dead, so sending the push
     /// again can never succeed. Carries the forge's words.
     SecondSignInRefused(String),
-    /// Any other refusal or failure, in the forge's or the app's words.
+    /// Any other refusal or failure, in the forge's words.
     Failed(String),
+    /// **purlis refused to send it**, in its words: the tip's files could not be read within
+    /// what purlis sends through the forge's API, say. The forge was asked nothing (#8275).
+    NotSent(String),
 }
 
 impl From<String> for PushError {
@@ -350,7 +376,9 @@ impl From<String> for PushError {
 impl std::fmt::Display for PushError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            PushError::SecondSignInRefused(said) | PushError::Failed(said) => f.write_str(said),
+            PushError::SecondSignInRefused(said)
+            | PushError::Failed(said)
+            | PushError::NotSent(said) => f.write_str(said),
         }
     }
 }
