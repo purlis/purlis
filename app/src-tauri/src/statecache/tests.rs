@@ -1058,5 +1058,6 @@ fn a_state_ask_carries_its_scope_to_the_readers() {
     });
     assert_eq!(tally.started, 3, "{tally:?}");
     assert_eq!(tally.doors, 3, "each read entered the scope: {tally:?}");
+    assert!(tally.state_asks >= 1, "no state ask was counted: {tally:?}");
     assert_eq!(tally.state_asks, asks, "{tally:?}");
 }

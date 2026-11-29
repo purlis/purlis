@@ -3348,6 +3348,12 @@ impl Chats {
         self.project_settings.telling(told);
     }
 
+    /// Chat `session`'s project settings are watched no more: it was hibernated (#8235), and no
+    /// program of it runs on them.
+    pub fn forget_project_settings_of(&self, session: u32) {
+        self.project_settings.forget(session);
+    }
+
     /// Chat `session` owed a restart because its project settings no longer pass: what a test
     /// that drives the restart itself owes it.
     #[cfg(test)]
