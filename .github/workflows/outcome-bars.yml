@@ -322,6 +322,7 @@ jobs:
         run: |
           set -uo pipefail
           sccache --stop-server >/dev/null 2>&1 || true
-          [ -n "$JOB_HOME" ] || exit 0
-          [ -f "$JOB_HOME/caffeinate.pid" ] && kill "$(cat "$JOB_HOME/caffeinate.pid")" 2>/dev/null || true
-          rm -rf "$JOB_HOME"
+          if [ -n "$JOB_HOME" ]; then
+            [ -f "$JOB_HOME/caffeinate.pid" ] && kill "$(cat "$JOB_HOME/caffeinate.pid")" 2>/dev/null || true
+            rm -rf "$JOB_HOME"
+          fi

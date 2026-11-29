@@ -1589,7 +1589,9 @@ jobs:
           done
           if [ -e "$login" ]; then security list-keychains -d user -s "$login" || true; fi
           find "$RUNNER_TEMP" -name '*.keychain*' -exec rm -rf {} + 2>/dev/null || true
-          [ -z "$JOB_HOME" ] || rm -rf "$JOB_HOME"
+          if [ -n "$JOB_HOME" ]; then
+            rm -rf "$JOB_HOME"
+          fi
           security list-keychains -d user
 
   # **The updater archive's signer, compiled where no key is** (ADR 0042, amended 2026-11-25).
