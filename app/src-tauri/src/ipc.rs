@@ -246,14 +246,17 @@ mod tests {
     #[test]
     fn the_window_s_native_read_back_is_a_scenario_test_s_and_on_no_class_of_the_window_s() {
         // #2836: nothing in the UI asks them, so they are in the `e2e` build only: the window's
-        // native read-back, and an artifact link's stand-ins for the page and the browser (#5956).
+        // native read-back, an artifact link's stand-ins for the page and the browser (#5956),
+        // the device's RAM class stood in (#7635), and the core's answer summary taken over a
+        // bench's phases (FS-G3, #7896).
         assert_eq!(
             e2e_only(),
             [
                 "native_window_drawn",
                 "artifact_link_follow",
                 "artifact_links_opened",
-                "ram_class_stand_in"
+                "ram_class_stand_in",
+                "answer_summary_take"
             ]
         );
         let (free, values) = listed();

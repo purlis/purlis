@@ -9,6 +9,7 @@ import { SETTLE_MS as ASKS_SETTLE_MS } from "./asks";
 import { AFTER_GIT_MOVED_MS } from "./afterGitMoved";
 import { AFTER_A_MOVE_MS } from "./ChatGauge";
 import { keepTheirOrder } from "./commandOrder";
+import { READ_AGAIN_MS } from "./finishRows";
 import { panes } from "./countedPane.testkit";
 import { countReactsCommits } from "./reactCommits.testkit";
 import { stripNamed } from "./test-strips";
@@ -119,6 +120,16 @@ type Measured = {
   turnEndOffScreen: Asks;
   /** What it asks as the turn of the chat in its pane ends: the chat on screen. */
   turnEndOnScreen: Asks;
+  /** The chats each finishes read named (`finished_turns`), for each turn's end. */
+  finishesNamed: { offScreen: (readonly number[])[]; onScreen: (readonly number[])[] };
+  /**
+   * The chats each finishes read named while chats wait on the person mid-turn and others end
+   * (#8092): as the waiting chats move, then as each other chat's turn ends.
+   */
+  finishesNamedWhileOthersWait: {
+    waits: (readonly number[])[];
+    ends: (readonly number[])[][];
+  };
   /** What it asks as its pane is given another chat. */
   paneMount: Asks;
   /** What it asks as the person starts a chat. */
@@ -141,10 +152,13 @@ type Measured = {
  *   (`extensions_on` twice; `sandbox_state` once, four times before W0); `git` 5, the last
  *   4.5 s after it; a change the core could not place 29, every reader's (32 before W0).
  *   Nothing on screen holds `rootPanels`.
- * - **A turn's end:** off screen, a chat of the workspace not in front, 4 asks: the finishes once
- *   (`finishRows.ts`), the asks, the signings and the window's word to the others. On screen, the
- *   chat in the pane, 6: the same four and the gauge twice, at once and a moment later
- *   (`ChatGauge.tsx`).
+ * - **A turn's end:** off screen, a chat of the workspace not in front, 5 asks: the finishes once
+ *   (`finishRows.ts`), its new finish row kept in the Inbox (`note_inbox_updates`), the asks, the
+ *   signings and the window's word to the others. On screen, the chat in the pane, 7: the same
+ *   five and the gauge twice, at once and a moment later (`ChatGauge.tsx`). The finishes read
+ *   names only the chat that ended (C3, #7903); before it, every chat the window knew of, 50 at
+ *   50 chats. The core answers each read with the named chats' finishes, a new one for the chat
+ *   that ended, so a read the window took for short would show here as the chat named again.
  * - **A pane given another chat** (a press on its tab): 13 asks. The terminal is kept and the
  *   chat's notices are mounted anew, by the chat (`ChatNotices`, #1486): the reads of the
  *   notices' own, the slow log's trivial per-chat reads (`chat_hibernated` twice), and the gauge
@@ -331,13 +345,29 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
   turnEndOffScreen: {
     asks_waiting: 1,
     finished_turns: 1,
+    note_inbox_updates: 1,
     signing_waiting: 1,
     "plugin:event|emit window-said": 1,
+  },
+  // Only the chat whose turn ended (C3, #7903). Before it, every chat the window knew of: 50 at
+  // 50 chats and 10 at 10, both turn ends.
+  finishesNamed: { offScreen: [[2]], onScreen: [[1]] },
+  // Chats 4, 5 and 6 ask the person mid-turn, which logs no finish, so each read of them comes
+  // back short (`finishRows.ts`, #8092): they are named as they move, at the timed read again a
+  // moment later, and at the next read, chat 7's end. Past that their ends count as read
+  // through, and chat 8's end names chat 8 alone: two more namings each, and none after.
+  finishesNamedWhileOthersWait: {
+    waits: [
+      [4, 5, 6],
+      [4, 5, 6],
+    ],
+    ends: [[[4, 5, 6, 7]], [[8]]],
   },
   turnEndOnScreen: {
     asks_waiting: 1,
     chat_usage: 2,
     finished_turns: 1,
+    note_inbox_updates: 1,
     signing_waiting: 1,
     "plugin:event|emit window-said": 1,
   },
@@ -414,18 +444,37 @@ async function askedAll(asked: Asked[], after: number): Promise<void> {
 /** What a window holding `chats` chats listens for, and asks for each of its moments. */
 async function asksFor(chats: number): Promise<Measured> {
   const plane = rootOf(0);
-  const { asked, listeners, planeChanged, chatMoved } = await aWindow({
-    projects: 1,
-    chats,
-    workspaces: WORKSPACES,
-  });
+  /** The turns each chat has ended, as the event log holds them: one finish each. */
+  const ends = new Map<number, number[]>();
+  const { asked, listeners, planeChanged, chatMoved } = await aWindow(
+    { projects: 1, chats, workspaces: WORKSPACES },
+    {
+      // What `finished_turns` answers: each named chat's finishes, so a read that comes back
+      // with none new for the chat that ended is one the window asks again (`finishRows.ts`).
+      finished_turns: ({ sessions }) => ({
+        turns: (sessions as number[]).flatMap((session) =>
+          (ends.get(session) ?? []).map((at) => ({
+            session,
+            key: `turn-${session}-${at}`,
+            at,
+            failed: false,
+            blocked: 0,
+            blocks: [],
+          })),
+        ),
+        locks: "0",
+      }),
+    },
+  );
   const tabs = within(stripNamed("Tabs")).getAllByRole("tab");
   // The load is there: a tab for each chat of the workspace in front, and one pane on screen.
   expect(tabs).toHaveLength(chats / WORKSPACES);
   expect(screen.getAllByTestId("pane")).toHaveLength(1);
   expect(tabs[1]).toHaveAttribute("aria-selected", "false");
   // Session 2 is in the workspace not in front, a background chat; session 1 is the pane's.
-  const move = (session: number, state: string, at: number) =>
+  const move = (session: number, state: string, at: number) => {
+    // The host writes the line that ended the turn as the window is told of it.
+    if (state === "done") ends.set(session, [...(ends.get(session) ?? []), at]);
     chatMoved({
       plane,
       session,
@@ -437,8 +486,12 @@ async function asksFor(chats: number): Promise<Measured> {
       reports: [],
       refusals: [],
     });
-  // Each chat is heard of once before, working, so what is counted is its turn ending; and the
-  // window's own pane, moved with it, has read its gauge again.
+  };
+  // The window knows each chat's state, as it does once the core has told it them: every other
+  // chat at the end of its turn, as most of a window's are, so the window has read their finishes
+  // once as it heard them. Sessions 1 and 2 are heard of once before, working, so what is counted
+  // is their turn ending; and the window's own pane, moved with it, has read its gauge again.
+  for (let session = chats; session > 2; session--) act(() => move(session, "done", 0));
   act(() => move(2, "working", 0));
   act(() => move(1, "working", 1));
   await askedAll(asked, FOLLOWED_FOR.pane);
@@ -446,15 +499,20 @@ async function asksFor(chats: number): Promise<Measured> {
   const listensOnLoad = asksIn(asked.filter((one) => one.cmd === "plugin:event|listen"));
 
   /** The asks the moment started, every one of them answered, the last `after` it. */
-  const measured = async (
+  const measuredAsked = async (
     moment: () => Promise<void> | void,
     after: number = FOLLOWED_FOR.asks,
-  ): Promise<Asks> => {
+  ): Promise<Asked[]> => {
     const from = asked.length;
     await moment();
     await askedAll(asked, after);
-    return asksIn(asked.slice(from));
+    return asked.slice(from);
   };
+  const measured = async (moment: () => Promise<void> | void, after?: number): Promise<Asks> =>
+    asksIn(await measuredAsked(moment, after));
+  /** The chats each finishes read of `asks` named. */
+  const finishesNamedIn = (asks: readonly Asked[]) =>
+    asks.filter((one) => one.cmd === "finished_turns").map((one) => one.sessions ?? []);
 
   const focus = await measured(() => act(() => void fireEvent.focus(window)));
 
@@ -467,9 +525,33 @@ async function asksFor(chats: number): Promise<Measured> {
       movesGit(kind) ? FOLLOWED_FOR.git : FOLLOWED_FOR.asks,
     );
 
-  const turnEndOffScreen = await measured(() => act(() => move(2, "done", 2)));
+  const offScreen = await measuredAsked(() => act(() => move(2, "done", 2)));
+  const turnEndOffScreen = asksIn(offScreen);
   // The pane's chat: its gauge reads at once and again a moment later (`ChatGauge.tsx`).
-  const turnEndOnScreen = await measured(() => act(() => move(1, "done", 3)), FOLLOWED_FOR.pane);
+  const onScreen = await measuredAsked(() => act(() => move(1, "done", 3)), FOLLOWED_FOR.pane);
+  const turnEndOnScreen = asksIn(onScreen);
+
+  // Chats 4, 5 and 6 of the workspace not in front work, then ask the person mid-turn at once:
+  // an end the log writes no finish for. Each moment waits past the timed read again, so what
+  // it names is the same on every machine.
+  const waitingChats = [4, 5, 6];
+  act(() => waitingChats.forEach((session) => move(session, "working", 4)));
+  await askedAll(asked, FOLLOWED_FOR.asks);
+  const again = READ_AGAIN_MS * 2;
+  const waits = await measuredAsked(
+    () => act(() => waitingChats.forEach((session) => move(session, "waiting", 5))),
+    again,
+  );
+  const othersEnd: (readonly number[])[][] = [];
+  for (const [session, at] of [
+    [7, 6],
+    [8, 8],
+  ]) {
+    act(() => move(session, "working", at));
+    othersEnd.push(
+      finishesNamedIn(await measuredAsked(() => act(() => move(session, "done", at + 1)), again)),
+    );
+  }
 
   Object.assign(panes, { started: 0, stopped: 0 });
   const paneMount = await measured(
@@ -507,6 +589,8 @@ async function asksFor(chats: number): Promise<Measured> {
     planeChanged: planeChangedAsks,
     turnEndOffScreen,
     turnEndOnScreen,
+    finishesNamed: { offScreen: finishesNamedIn(offScreen), onScreen: finishesNamedIn(onScreen) },
+    finishesNamedWhileOthersWait: { waits: finishesNamedIn(waits), ends: othersEnd },
     paneMount,
     chatStart,
   };
@@ -531,6 +615,15 @@ describe("what the window listens for and asks the core", () => {
     expect
       .soft(atFifty.turnEndOnScreen, "a turn's end, on screen")
       .toEqual(BASELINE.turnEndOnScreen);
+    expect
+      .soft(atFifty.finishesNamed, "the chats a turn's end reads the finishes of")
+      .toEqual(BASELINE.finishesNamed);
+    expect
+      .soft(
+        atFifty.finishesNamedWhileOthersWait,
+        "the chats read while some wait mid-turn and others end",
+      )
+      .toEqual(BASELINE.finishesNamedWhileOthersWait);
     expect.soft(atFifty.paneMount, "a pane mounted").toEqual(BASELINE.paneMount);
     expect.soft(atFifty.chatStart, "a chat started").toEqual(BASELINE.chatStart);
   }, 300_000);

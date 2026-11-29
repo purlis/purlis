@@ -1591,7 +1591,7 @@ pub(crate) async fn skill_stats(
     skill: String,
 ) -> Result<SkillStats, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading the skill's runs", move || {
+    crate::answer("skill_stats", "reading the skill's runs", move || {
         if !purlis_core::skills::studio_on_here() {
             return Ok(SkillStats::default());
         }
@@ -1613,7 +1613,7 @@ pub(crate) async fn skill_runs(
     skill: String,
 ) -> Result<Vec<StudioRun>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading the skill's runs", move || {
+    crate::answer("skill_runs", "reading the skill's runs", move || {
         if !purlis_core::skills::studio_on_here() {
             return Ok(Vec::new());
         }
@@ -1651,15 +1651,19 @@ pub(crate) async fn skill_uses(
     plane: crate::planes::PlaneId,
 ) -> Result<Vec<SkillRunsLately>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading how much each skill was used", move || {
-        if !purlis_core::skills::studio_on_here() {
-            return Ok(Vec::new());
-        }
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |since| since.as_secs());
-        Ok(uses(held.root(), now))
-    })
+    crate::answer(
+        "skill_uses",
+        "reading how much each skill was used",
+        move || {
+            if !purlis_core::skills::studio_on_here() {
+                return Ok(Vec::new());
+            }
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_secs());
+            Ok(uses(held.root(), now))
+        },
+    )
     .await
 }
 
@@ -1746,7 +1750,7 @@ pub(crate) async fn skill_panels(
 ) -> Result<Vec<SkillPanel>, String> {
     let held = planes.held(&plane)?;
     let executor = views.executor();
-    crate::off_the_window("reading the skill's panels", move || {
+    crate::answer("skill_panels", "reading the skill's panels", move || {
         if !purlis_core::skills::studio_on_here() {
             return Ok(Vec::new());
         }
@@ -1763,7 +1767,7 @@ pub(crate) async fn skill_panels(
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn skill_studio_on() -> Result<bool, String> {
-    crate::off_the_window("reading this machine's flags", || {
+    crate::answer("skill_studio_on", "reading this machine's flags", || {
         Ok(purlis_core::skills::studio_on_here())
     })
     .await
@@ -1778,16 +1782,21 @@ pub(crate) async fn set_skill_studio_on(
     on: bool,
 ) -> Result<bool, String> {
     let held = planes.every_held();
-    crate::off_the_window("turning the Skill studio preview on or off", move || {
-        let root = purlis_core::machine::config_root()
-            .ok_or_else(|| "There is no config home on this machine to keep it in.".to_owned())?;
-        purlis_core::skills::set_studio_on(&root, on)?;
-        // The old plugin keys' Ask is the Inbox's only while the studio is off (#3689).
-        for one in &held {
-            one.chats().asks_may_have_moved();
-        }
-        Ok(purlis_core::skills::studio_on_here())
-    })
+    crate::answer(
+        "set_skill_studio_on",
+        "turning the Skill studio preview on or off",
+        move || {
+            let root = purlis_core::machine::config_root().ok_or_else(|| {
+                "There is no config home on this machine to keep it in.".to_owned()
+            })?;
+            purlis_core::skills::set_studio_on(&root, on)?;
+            // The old plugin keys' Ask is the Inbox's only while the studio is off (#3689).
+            for one in &held {
+                one.chats().asks_may_have_moved();
+            }
+            Ok(purlis_core::skills::studio_on_here())
+        },
+    )
     .await
 }
 
@@ -1805,7 +1814,7 @@ pub(crate) async fn skill_studio(
 ) -> Result<Studio, String> {
     let held = planes.held(&plane)?;
     let executor = views.executor();
-    crate::off_the_window("reading the project's skills", move || {
+    crate::answer("skill_studio", "reading the project's skills", move || {
         let built_in =
             crate::bundled_plugin_here().and_then(|plugin| purlis_core::skills::in_bundle(&plugin));
         let on = purlis_core::skills::studio_on_here();
@@ -1857,16 +1866,20 @@ pub(crate) async fn skill_persona_skills(
     workspace: Option<String>,
 ) -> Result<Vec<PersonaSkills>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading the personas' skills", move || {
-        let built_in =
-            crate::bundled_plugin_here().and_then(|plugin| purlis_core::skills::in_bundle(&plugin));
-        Ok(persona_skills(
-            held.root(),
-            built_in.as_deref(),
-            purlis_core::skills::studio_on_here(),
-            workspace.as_deref(),
-        ))
-    })
+    crate::answer(
+        "skill_persona_skills",
+        "reading the personas' skills",
+        move || {
+            let built_in = crate::bundled_plugin_here()
+                .and_then(|plugin| purlis_core::skills::in_bundle(&plugin));
+            Ok(persona_skills(
+                held.root(),
+                built_in.as_deref(),
+                purlis_core::skills::studio_on_here(),
+                workspace.as_deref(),
+            ))
+        },
+    )
     .await
 }
 
@@ -1881,7 +1894,7 @@ pub(crate) async fn skill_share(
     name: String,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("sharing the skill", move || {
+    crate::answer("skill_share", "sharing the skill", move || {
         if !purlis_core::skills::studio_on_here() {
             return Err("The Skill studio is not turned on on this machine.".to_owned());
         }
@@ -1920,17 +1933,25 @@ pub(crate) async fn persona_skill(
     change: PersonaSkillChange,
 ) -> Result<bool, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("changing the persona's skills", move || {
-        if !purlis_core::skills::studio_on_here() {
-            return Err("The Skill studio is off on this machine.".to_owned());
-        }
-        let changed =
-            purlis_core::skills::persona::change(held.root(), &persona, &written, change.into())?;
-        if changed {
-            held.wrote(&["personas".to_owned()]);
-        }
-        Ok(changed)
-    })
+    crate::answer(
+        "persona_skill",
+        "changing the persona's skills",
+        move || {
+            if !purlis_core::skills::studio_on_here() {
+                return Err("The Skill studio is off on this machine.".to_owned());
+            }
+            let changed = purlis_core::skills::persona::change(
+                held.root(),
+                &persona,
+                &written,
+                change.into(),
+            )?;
+            if changed {
+                held.wrote(&["personas".to_owned()]);
+            }
+            Ok(changed)
+        },
+    )
     .await
 }
 
@@ -1959,7 +1980,8 @@ pub(crate) async fn chat_branch_folder_skills(
     session: u32,
 ) -> Result<Vec<StudioSkill>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(
+    crate::answer(
+        "chat_branch_folder_skills",
         "reading the skills of the chat's branch folder",
         move || {
             if !purlis_core::skills::studio_on_here() {
@@ -2028,7 +2050,7 @@ pub(crate) async fn skill_studio_switch(
     on: bool,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("turning it on or off", move || {
+    crate::answer("skill_studio_switch", "turning it on or off", move || {
         if !purlis_core::skills::studio_on_here() {
             return Err("The Skill studio is not turned on on this machine.".to_owned());
         }

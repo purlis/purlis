@@ -1324,6 +1324,18 @@ export const commands = {
 	 */
 	hibernateChat: (plane: PlaneId, session: number, ownWorkNamed: string[] | null) => typedError<Hibernation, string>(__TAURI_INVOKE("hibernate_chat", { plane, session, ownWorkNamed })),
 	/**
+	 *  **How long a chat of project `plane` nobody looks at rests before the app may hibernate it**
+	 *  (SC-4h, #7637): its `[chats] hibernate_after`, as the files spell it, `off` where it is off.
+	 *  What the row Settings › Project › Chats › Hibernate after draws.
+	 */
+	hibernateAfter: (plane: PlaneId) => typedError<string, string>(__TAURI_INVOKE("hibernate_after", { plane })),
+	/**
+	 *  **Sets project `plane`'s `[chats] hibernate_after` to `after`** (SC-4h, #7637), in its local
+	 *  file alone, and answers it as the files spell it. Refused for a value under 10 minutes or of
+	 *  another shape, with nothing written. The gate arms its one deadline anew.
+	 */
+	setHibernateAfter: (plane: PlaneId, after: string) => typedError<string, string>(__TAURI_INVOKE("set_hibernate_after", { plane, after })),
+	/**
 	 *  Chat `session`, where its program ended with its session host and the person has not put
 	 *  it away.
 	 */
@@ -3797,9 +3809,10 @@ export const commands = {
 	/**
 	 *  **Each asked chat's finishes in the last day** (R-241, R-178): its turns that ended and its
 	 *  own runs that ended failed, each with its turn's blocks still unresolved at its end, from
-	 *  this machine's event log. Read as a chat's turn ends, off the window's thread.
+	 *  this machine's event log, with the stamp of the Locks their levels were read under (#8066).
+	 *  Read as a chat's turn ends, off the window's thread.
 	 */
-	finishedTurns: (plane: PlaneId, sessions: number[]) => typedError<FinishedTurn[], string>(__TAURI_INVOKE("finished_turns", { plane, sessions })),
+	finishedTurns: (plane: PlaneId, sessions: number[]) => typedError<FinishedTurns, string>(__TAURI_INVOKE("finished_turns", { plane, sessions })),
 	/**
 	 *  **What happened to a task's question** (#4567): the steps of the question chat `key` (a
 	 *  line's `from_key`) asked at `at` (the line's time), from this machine's event log, oldest
@@ -10734,6 +10747,18 @@ export type FinishedTurn = {
 	blocks: FinishedBlock[],
 };
 
+/**
+ *  **The asked chats' finishes, and the stamp of the Locks their blocks' levels were read under**
+ *  (#8066). The window reads each chat again only as its turn ends (#7903), so a Locks change
+ *  would leave another chat's levels as they were: it holds each chat's answer with this stamp,
+ *  and asks again for a chat with blocks held under a stamp the newest answer no longer says.
+ */
+export type FinishedTurns = {
+	turns: FinishedTurn[],
+	/**  The stamp of the Locks every `allow_levels` here was read under. */
+	locks: LocksStamp,
+};
+
 /**  One ended task's tokens, by its dispatch record's id. */
 export type FinishedUsed = {
 	id: string,
@@ -12581,6 +12606,12 @@ export type LocalModelRow = {
 	/**  The harness that can use it with no account (`opencode`). */
 	harness: string,
 };
+
+/**
+ *  **A stamp of a project's policy Locks** (#8066): alike while they are, and apart once they
+ *  moved. It says nothing of what they are, and holds only for this run of the app.
+ */
+export type LocksStamp = string;
 
 /**
  *  **A suggested login, as its notice draws it** (#4595). The vault and key names, and never a

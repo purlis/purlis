@@ -105,7 +105,7 @@ fn config_root() -> Result<std::path::PathBuf, String> {
 #[tauri::command]
 #[specta::specta]
 pub async fn browser_limits() -> Result<BrowserLimitsShown, String> {
-    crate::off_the_window("reading the browser limits", || {
+    crate::answer("browser_limits", "reading the browser limits", || {
         let root = config_root()?;
         let set = purlis_core::machine::read(&root).store.browsers;
         Ok(shown(Limits::defaults_here(), set))
@@ -118,7 +118,7 @@ pub async fn browser_limits() -> Result<BrowserLimitsShown, String> {
 #[tauri::command]
 #[specta::specta]
 pub async fn set_browser_limit(limit: BrowserLimit, to: Option<u32>) -> Result<(), String> {
-    crate::off_the_window("setting a browser limit", move || {
+    crate::answer("set_browser_limit", "setting a browser limit", move || {
         limits::set(&config_root()?, limit.into(), to)
     })
     .await

@@ -349,7 +349,7 @@ impl Limit {
 
 /// What one level sets: the project, one workspace, one persona, or a policy's ceiling. A
 /// limit it does not set is inherited.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct Level {
     values: [Option<u32>; Limit::ALL.len()],
     /// A policy file that was refused: no limit of it was read, and dispatch is off.

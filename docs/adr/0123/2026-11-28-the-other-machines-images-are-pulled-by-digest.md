@@ -6,10 +6,6 @@ and RR-15, the machine without Docker and the one that boots systemd) was built 
 reach the CDN failed the job, and the systemd machine it then never started made eleven fault tests
 fail as "the fixture is missing" (#7983): a mirror's hiccup read as eleven trust failures.
 
-It amends ADR 0068's runner machines too: the machine without Docker and the one that boots
-systemd are where RR-14's bootstrap and RR-15's supervision are tested, and their images are
-pinned and pulled the same way.
-
 **Each of the four images is built once, from main, and pinned by digest** (#7983).
 `.github/workflows/parity-fixture-images.yml` builds a fixture whose pin is missing or behind its
 files, pushes it to `ghcr.io/purlis/purlis-parity-<fixture>` as a public package, checks that it
@@ -31,10 +27,3 @@ not only what needs that fixture, and the job is red on that one error. The faul
 behaviour suite run after a failed test step as before, but only on machines that came up, so a
 missing machine never shows as its tests failing. `PURLIS_PARITY` still makes a missing fixture
 fail a test that runs.
-
-**Why the gate is one step and not one per fixture** (#8009). The job is red either way, and its
-cause is the one error naming the fixture. Gating each machine on its own image would run what
-remains, but the fault suite needs the pool's machine and the systemd machine together, rootless
-Podman's machine signs in with the pool machine's key, and the usual cause, a registry or mirror
-that does not answer, takes every fixture at once: four gates would add four steps to read for a
-partial run that is red anyway.

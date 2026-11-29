@@ -236,11 +236,13 @@ const CEILINGS: &[(&str, [Starts; 2])] = &[
     // The sandbox's state (#7900, FS-C1a): one git ask (at most 2 program starts) whether the
     // local file is ignored, which is one `git status` and the hardened runner's listing of the
     // folder's config before it (a listing is never kept where a count is taken; in the product a
-    // kept one makes a later ask 1 start); a committed off reads the manifest's history three
-    // times, once for the team's off and twice for the level it bounds.
+    // kept one makes a later ask 1 start); a committed off reads the manifest's history once
+    // (#7901, FS-C1b: `git show`, `log` and `show` of the commit it arrived in), kept by the
+    // content ids it was read from, so the team's off and the level it bounds read it no more,
+    // and nor does the next ask while they are unchanged.
     (
         "sandbox_state",
-        [Starts { cold: 2, warm: 2 }, Starts { cold: 9, warm: 9 }],
+        [Starts { cold: 2, warm: 2 }, Starts { cold: 3, warm: 0 }],
     ),
     (
         "sandbox_network",

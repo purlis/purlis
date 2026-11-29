@@ -101,8 +101,14 @@ const START_OPTIONS = {
   declares_none: true,
 };
 
-/** What the window sent the core, in order; a listen or an unlisten names its event. */
-export type Asked = { cmd: string; plane: string | undefined; event?: string };
+/** What the window sent the core, in order; a listen or an unlisten names its event, and an ask
+ *  naming chats (`finished_turns`) the sessions it named. */
+export type Asked = {
+  cmd: string;
+  plane: string | undefined;
+  event?: string;
+  sessions?: readonly number[];
+};
 
 /** A core holding the projects `shape` names, with every call kept. */
 type Core = {
@@ -163,7 +169,14 @@ function core(shape: Shape, answers: Answers = {}): Core {
     const given = (args ?? {}) as Record<string, unknown>;
     const plane = given.plane as string | undefined;
     const event = cmd.startsWith("plugin:event|") ? (given.event as string) : undefined;
-    asked.push(event === undefined ? { cmd, plane } : { cmd, plane, event });
+    const sessions = Array.isArray(given.sessions) ? (given.sessions as number[]) : undefined;
+    asked.push(
+      event !== undefined
+        ? { cmd, plane, event }
+        : sessions !== undefined
+          ? { cmd, plane, sessions }
+          : { cmd, plane },
+    );
     // A listener is known by its handler, which is the id its unlisten names, as Tauri's own
     // mock has it (`shouldMockEvents`).
     if (cmd === "plugin:event|listen") {
