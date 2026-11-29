@@ -382,14 +382,21 @@ export const webParts = (scopes) => (scopes.has("web") ? [1, 2, 3, 4] : [2]);
 // (`stories-baselines.yml` commits them).
 export const BASELINES_LABEL = "update-baselines";
 
+// A path that changes what a story pictures: a story file, or a picture under `__screenshots__/`.
+const STORY_OR_PICTURE = /^app\/src\/(?:.+\/)?(?:[^/]+\.stories\.tsx|__screenshots__\/.+)$/;
+
 // The browsers `stories.yml` runs: WebKit alone on a ready pull request, which is where the two
 // diverge most, and both on the queue, main and a nightly run (#7335). Chromium's pictures are
-// held there, and the queue draws none. So a pull request that asks for baselines (the
-// `update-baselines` label, `labels` as the names joined by commas) runs Chromium as well: its
-// run is the only one that can draw a Chromium picture, and a Chromium-only picture change would
-// otherwise first fail in the queue with no way to take the baseline.
-export const storiesBrowsers = ({ event, labels = "" }) =>
-  event !== "pull_request" || labels.split(",").includes(BASELINES_LABEL)
+// held there, and the queue draws none, so a pull request's own run is the only one that can draw
+// a Chromium picture. Two pull requests run Chromium as well (ADR 0127, amended 2026-11-29,
+// D24.13): one whose `paths` (added, changed or deleted) hold a story file or a picture, whose
+// baselines in both browsers move with it, and one that asks for baselines (the
+// `update-baselines` label, `labels` as the names joined by commas), for a Chromium-only picture
+// change that touches neither, such as a stylesheet or a token.
+export const storiesBrowsers = ({ event, labels = "", paths = [] }) =>
+  event !== "pull_request" ||
+  labels.split(",").includes(BASELINES_LABEL) ||
+  paths.some((path) => STORY_OR_PICTURE.test(path))
     ? ["chromium", "webkit"]
     : ["webkit"];
 
@@ -675,6 +682,8 @@ function main([event, base, draftArg, labels = ""]) {
   const say = (line) => (out ? appendFileSync(out, `${line}\n`) : console.log(line));
   let result;
   let gates;
+  // `null` when the change could not be read: every job runs then, and so do both browsers.
+  let storyPaths = null;
   try {
     let paths = [];
     let ciToolNames = new Set();
@@ -701,6 +710,7 @@ function main([event, base, draftArg, labels = ""]) {
     }
     result = scopesOf({ event, paths, ciToolNames, deleted, draft });
     gates = gatesOf({ event, paths, draft });
+    storyPaths = paths;
     console.log(paths.join("\n"));
   } catch (error) {
     console.log(`::warning::the change could not be read, so every job runs: ${error.message}`);
@@ -710,7 +720,9 @@ function main([event, base, draftArg, labels = ""]) {
   for (const scope of SCOPES) say(`${scope}=${result.scopes.has(scope)}`);
   for (const [gate, on] of Object.entries(gates)) say(`${gate}=${on}`);
   say(`web-parts=${JSON.stringify(webParts(result.scopes))}`);
-  say(`stories-browsers=${JSON.stringify(storiesBrowsers({ event, labels }))}`);
+  const browsers =
+    storyPaths === null ? ["chromium", "webkit"] : storiesBrowsers({ event, labels, paths: storyPaths });
+  say(`stories-browsers=${JSON.stringify(browsers)}`);
   const skipped = SCOPES.filter((s) => !result.scopes.has(s));
   if (skipped.length === 0) {
     const because = result.why.length > 0 ? `: ${result.why.slice(0, 5).join(", ")}` : "";
