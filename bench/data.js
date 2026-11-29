@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795980489639,
+  "lastUpdate": 1795982178237,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -61110,6 +61110,48 @@ window.BENCHMARK_DATA = {
             "value": 101.932256,
             "unit": "ms",
             "extra": "median of 5 runs: 101.670, 101.703, 101.932, 102.138, 102.388 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "9d742c4fdc45bfc8f71a10ed437b19ff0a1eeb5d",
+          "message": "CI: run the app's e2e-feature unit tests, the ones only that build has (#7872) (#8087)\n\n* CI: run the app's e2e-feature unit tests, and hold their names to the step (#7872)\n\nThe e2e-gated tests (poolfollow, chatevents and opener's scenario seams, and the\ne2eforge module) compiled in no CI run. The forgeroute Linux job, which has just\nbuilt the app's lib tests, now runs them with --features e2e, picked by name; a\ntest in lib.rs holds every gated test to the the_scenario_build_ prefix and every\ngated module with tests to being named in that step.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8GKHEFEG9BCFAAJ3WN065SC\nPurlis-Persona: steward\n\n* CI: pick the e2e-only tests by listing both builds, not by a name rule (#7872)\n\nReview found the source scanner missed gates spelt any other way\n(cfg(all(unix, feature = \"e2e\")), pub or async items, tokio tests). libtest\nalready knows which tests only the e2e build has: the step lists the lib tests\nof both builds and runs the difference, with ipc::tests::. The scanner, the\nnaming rule and the opener test's rename go.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8GKHEFEG9BCFAAJ3WN065SC\nPurlis-Persona: steward\n\n* CI: the e2e step fails when a listing fails or lists nothing (#7872)\n\nReview of #8087: the step ran as bash -e without pipefail, so a failing\ncargo test --list piped into sort left an empty listing, and with the plain one\nempty every e2e test counted as e2e-only and the step went green. shell: bash\nbrings pipefail, and each listing must hold a test. The comment no longer\nclaims what the second build recompiles; the PR's run measures it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8GKHEFEG9BCFAAJ3WN065SC\nPurlis-Persona: steward\n\n* CI: the app's whole lib suite under e2e, in a job of its own (#7872)\n\nAs a step of forgeroute the e2e build took that job to 19.4 min (#8087): the\nWebDriver plugins change features near the root of the tree, so the build shares\nnothing with the plain one. rust-app-e2e builds once with --features e2e and runs\nthe app's whole lib suite there, with rust-app's setup and filter, so there is no\nlisting diff and no name to keep, and the tests of code whose e2e branch differs\nrun too. Required through rust-checks; budget 28, an estimate until this PR's\nrun measures it. The forgeroute step goes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8GKHEFEG9BCFAAJ3WN065SC\nPurlis-Persona: steward\n\n* CI: the e2e job builds the binaries its host tests start, and the bindings checks stay in the shipped build (#7872)\n\nRun 46238729489 showed two causes of its ten red tests:\n\n- The eight in_a_host_process tests start the window's own binary as\n  the session host. rust-app's archive carries it; this job built none,\n  so the first test built a plain one on demand and waited out its 20 s\n  for the host meanwhile. Every host test after that build passed. The\n  job now builds purlis-app (with e2e, as its lib) and purlis first.\n- The bindings and UI RPC checks compare the committed TypeScript with\n  commands(), which under e2e adds the e2e_only commands, as the\n  launch's own export already says. They and the regenerator are now\n  cfg(not(feature = \"e2e\")), and UI_RPC with them.\n\nBudget: p50 35, that run's 34.9 min with no cache.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8GKHEFEG9BCFAAJ3WN065SC\nPurlis-Persona: steward\n\n* CI: rust-app-e2e's budget from its first green run (#7872)\n\nRun 46259832008 passed in 39.2 min with no cache: 5247 tests, all\npassed. p50 35 (from the red run) becomes 40.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8GKHEFEG9BCFAAJ3WN065SC\nPurlis-Persona: steward\n\n* CI: rust-app-e2e's budget cites its green run, and the docs build what its tests start (#7872)\n\n- ci/job-budgets.toml: the row now cites the green run 46259832008\n  (probes 4.1, the app and CLI 9.7, the tests 23.5) as the p50 of passed\n  runs, rounded up, instead of the red run's numbers.\n- docs/development.md: the two cargo build lines the job runs before\n  its tests, so a local run's host tests don't wait out a build.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8GKHEFEG9BCFAAJ3WN065SC\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T17:58:49Z",
+          "tree_id": "2a27ef85d99843834d615836cc664e289fbd4db4",
+          "url": "https://github.com/purlis/purlis/commit/9d742c4fdc45bfc8f71a10ed437b19ff0a1eeb5d"
+        },
+        "date": 1795982169890,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.703049,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.681, 0.700, 0.703, 0.715, 0.716 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.447920999999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.419, 16.435, 16.448, 16.494, 16.740 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.9820995,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.315, 101.781, 101.982, 102.545, 103.030 ms"
           }
         ]
       }
