@@ -7,10 +7,13 @@ import { clearMocks } from "@tauri-apps/api/mocks";
 import type { PlaneAlerts, PlaneSaving, StaleClone } from "./bindings";
 import { aWindow, rootOf, settled, type Answers, type Asked } from "./projectSwitch.testkit";
 import { keepTheirOrder } from "./commandOrder";
+import { followTheLanes } from "./reads";
 import { countReactsCommits, renderedBy } from "./reactCommits.testkit";
 import { SAVING_REREAD_MS } from "./saving";
 
+// As `main.tsx` wires them: the lanes, then the store's following of them (`reads.ts`).
 keepTheirOrder();
+followTheLanes();
 
 /**
  * **An answer equal to the one a project view holds draws no project view again** (felt speed,

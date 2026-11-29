@@ -18,8 +18,9 @@ import { jobLines } from "./workflow-jobs.mjs";
 
 const read = (name) => readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8");
 // `parity-fixture-images.yml` publishes too (#8009): it signs no provenance, so only the first
-// check reaches it, and its pins are its digests, checked by an anonymous pull.
-const PUBLISHING = ["release.yml", "runner-image.yml", "operator-image.yml", "parity-fixture-images.yml"];
+// check reaches it, and its pins are its digests, checked by an anonymous pull. So does
+// `runner-image-base.yml` (#8248), whose attest pins its provenance to the commit it built.
+const PUBLISHING = ["release.yml", "runner-image.yml", "operator-image.yml", "parity-fixture-images.yml", "runner-image-base.yml"];
 
 const jobs = (text) => jobLines(text);
 
@@ -56,8 +57,9 @@ test("every provenance check is pinned to the commit the run built", () => {
       assert.ok(!body.some((line) => /^ {10}SHA:/.test(line)), `${name} ${job}: a step sets its own SHA`);
     }
   }
-  // release.yml's provenance and publish, and each image's attest.
-  assert.equal(seen, 4);
+  // release.yml's provenance and publish, and each image's attest: the runner image's, the
+  // operator image's and the runner image base's.
+  assert.equal(seen, 5);
 });
 
 test("the operator image is published by operator.yml's run of a push to main, after its checks and kind tests", () => {

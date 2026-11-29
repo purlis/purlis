@@ -212,7 +212,7 @@ fn root_of(planes: &Planes, plane: &PlaneId) -> Result<PathBuf, String> {
 }
 
 /// What this file's work through the app's one door is called where it did not finish
-/// ([`crate::off_the_window`]).
+/// ([`crate::answer`]).
 const INBOX_UPDATES: &str = "reading the Inbox's updates";
 
 /// [`Store::read`] as the window draws it.

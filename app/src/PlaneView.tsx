@@ -77,6 +77,7 @@ import {
   type WindowDraft,
   type ArtifactFound,
 } from "./bindings";
+import { READS, askRead } from "./reads";
 import {
   catalogue,
   catalogued,
@@ -233,7 +234,7 @@ import { usePlaneUpdated } from "./PlaneUpdated";
 import { useHarnessCards } from "./harnessCards";
 import { useEditorTabs, type EditorTabOpened } from "./editorTab";
 import type { NoticesDot } from "./Notice";
-import { hibernateRefused, unsentHandedBack } from "./HibernatedNotice";
+import { hibernateRefused, useHibernationChanges } from "./HibernatedNotice";
 import { NOT_HIBERNATED } from "./hibernationWords";
 import { useAskedControl } from "./windowControls";
 import { ReadOnlyLine, ReadOnlyMendable, ReadOnlySaid, useReadOnly } from "./ReadOnlyLine";
@@ -7632,8 +7633,7 @@ export const PlaneView = memo(function PlaneView({
    */
   const readUseSkillOf = useCallback(
     (session: number) => {
-      void commands
-        .chatSkills(plane, session)
+      void askRead(READS.chatSkills(plane, session))
         .catch((err: unknown) => ({ status: "error" as const, error: String(err) }))
         .then((said) => {
           if (said.status === "ok") setChatSkills(session, said.data);
@@ -7784,11 +7784,6 @@ export const PlaneView = memo(function PlaneView({
             setRestartTrouble((was) => withoutKey(was, session));
             setRestartNotYet((was) => withoutKey(was, session));
             chatRestarted(session, chat);
-            // A hibernated chat woken: what its pane typed while it was hibernated is shown on
-            // the woken pane, unsent (SC-4d, #7633). `?? null`: it is absent where nothing was
-            // typed.
-            const unsent = done.data.unsent ?? null;
-            if (unsent !== null) unsentHandedBack(plane, chat.session, unsent);
             // What the new run's start found to say: that a chat which ran without the
             // sandbox runs in it again. `?? []`, as a start's notices are read.
             const notes = done.data.notices ?? [];
@@ -7821,6 +7816,22 @@ export const PlaneView = memo(function PlaneView({
    * plane, as `chat-moved` is.
    */
   const redrawRescreened = useRef<(told: Rescreened) => void>(() => undefined);
+  /**
+   * **A hibernated chat the core woke on its own** (SC-4j, #7639): a message typed in its pane,
+   * or a parent's tell. The window draws the run it woke as in its place, as after a Resume.
+   * The same listener keeps what a woken run never read, which the core hands back in its event
+   * ({@link useHibernationChanges}): mounted with the plane, so it is kept where no pane of the
+   * chat is.
+   */
+  useHibernationChanges(plane, (session, woken) => {
+    void commands
+      .openedChats(plane)
+      .then((open) => {
+        const chat = open.status === "ok" ? open.data.find((one) => one.session === woken) : null;
+        if (chat) chatRestarted(session, chat);
+      })
+      .catch(() => undefined);
+  });
   useEffect(() => {
     redrawRescreened.current = (told: Rescreened) => {
       setOwedRestarts((owed) => owed.filter((one) => one !== told.session));

@@ -166,7 +166,7 @@ pub(crate) async fn skill_policy(
     origins: Vec<SourceOrigin>,
 ) -> Result<SkillPolicy, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading the skill controls", move || {
+    crate::answer("skill_policy", "reading the skill controls", move || {
         flag_on()?;
         Ok(policy_shown(held.root(), origins))
     })
@@ -299,7 +299,7 @@ pub(crate) async fn skill_acts(
         }
         None => return Err("purlis keeps no event log on this machine.".to_owned()),
     };
-    crate::off_the_window("reading the recorded skill acts", move || {
+    crate::answer("skill_acts", "reading the recorded skill acts", move || {
         flag_on()?;
         acts_in(&dir)
     })

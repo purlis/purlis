@@ -7,7 +7,7 @@
 //!
 //! - **Asked as the command's own body runs**: each read is its command's function, driven to
 //!   its answer on this thread, so the counting scope it opens ([`counting::counted`]) is the
-//!   one the door carries to the blocking thread ([`crate::off_the_window`]). Tauri's invoke
+//!   one the door carries to the blocking thread ([`crate::answer`]). Tauri's invoke
 //!   would run the body on a runtime thread the scope never reaches.
 //! - **Starts and warm**: cold is the first ask of a project the app has just opened; warm is the
 //!   same ask again at once, with whatever the first kept. **The warm column runs with git's

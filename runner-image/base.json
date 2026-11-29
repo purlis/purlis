@@ -1,0 +1,17 @@
+{
+  "fixtures": {
+    "runner-base": {
+      "dockerfile": "runner-image/Dockerfile",
+      "target": "base",
+      "context": "runner-image",
+      "files": [],
+      "buildArgs": {},
+      "package": "purlis-runner-base",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ],
+      "image": null
+    }
+  }
+}

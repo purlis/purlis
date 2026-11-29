@@ -13,12 +13,12 @@ import { READ_AGAIN_MS } from "./finishRows";
 import { panes } from "./countedPane.testkit";
 import { countReactsCommits } from "./reactCommits.testkit";
 import { stripNamed } from "./test-strips";
-import { shareTheReads } from "./sharedReads";
+import { followTheLanes } from "./reads";
 
-// As `main.tsx` wires them: the lanes, then the sharing outermost, so a read asked by several
-// parts at once is counted as the one ask the core is sent.
+// As `main.tsx` wires them: the lanes, then the store's following of them (`reads.ts`), so a
+// read asked by several parts at once is counted as the one ask the core is sent.
 keepTheirOrder();
-shareTheReads();
+followTheLanes();
 
 /**
  * **What the window listens for, and what it asks the core for the things that happen to it
@@ -139,7 +139,10 @@ type Measured = {
 /**
  * **What the window holds and asks now: the baseline** (2026-11-28, on main at 028585af1e; the
  * listeners, a pane given a chat and a chat started lowered by W1, #7909; `sandbox_state` by
- * W0, #7908). Measured as `main.tsx` wires the window, the reads of `SHARED_READS` shared.
+ * W0, #7908). Measured as `main.tsx` wires the window, its reads in the window's one store
+ * (`reads.ts`, W4a, #7912), which moved none of these: each moment's `sandbox_state`, and the
+ * older sandbox's two reads, were one ask already. Its store is what holds them there: with a key
+ * of each reader's own, a focus asks `sandbox_state` five times.
  *
  * - **Listeners:** 75, one for each of 75 events: the window's one listener per event
  *   (`here.ts`, W1). Before it, 219: `plane-changed` was held 24 times, `chat-events` 7,
@@ -147,7 +150,7 @@ type Measured = {
  *   chats).
  * - **A focus:** 13 asks, among them the asks, the saving rows, the alerts and the sandbox's
  *   standing, `sandbox_state` once. Before W0, 16: four sandbox notices each asked it at once,
- *   now one ask they share (`sharedReads.ts`).
+ *   now one ask they share (`reads.ts`).
  * - **`plane-changed`:** each kind reads what holds its answer. `settings` costs 16 asks
  *   (`extensions_on` twice; `sandbox_state` once, four times before W0); `git` 5, the last
  *   4.5 s after it; a change the core could not place 29, every reader's (32 before W0).

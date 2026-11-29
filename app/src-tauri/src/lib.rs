@@ -211,6 +211,7 @@ mod poolfollow;
 mod poolprofiles;
 mod poolsetuptab;
 mod poolsignin_confirm;
+mod poolstatus;
 mod pooltools;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod portal;
@@ -1149,23 +1150,6 @@ async fn plane_sidebar(
     .await
 }
 
-/// Runs `read` on a blocking thread, so a command that walks the plane's files never holds the
-/// thread that draws the window (SC-2). `what` names it in the one failure this adds: the
-/// thread ending without an answer.
-///
-/// **The door for a caller not yet named** ([`answer`] with [`UNNAMED`]): FS-M1b (#7897) moves
-/// each caller to [`answer`] with its command's name, and deletes this.
-async fn off_the_window<T: Send + 'static>(
-    what: &str,
-    read: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
-    answer(UNNAMED, what, read).await
-}
-
-/// The command an answer through [`off_the_window`] is written under: its caller does not say
-/// yet which it is.
-const UNNAMED: &str = "unnamed";
-
 /// **The app's one door for a blocking answer**: runs `read`, the work of the window command
 /// `command`, on a blocking thread, so a command that walks the plane's files never holds the
 /// thread that draws the window (SC-2). `what` names it in the one failure this adds: the
@@ -1186,37 +1170,60 @@ async fn answer<T: Send + 'static>(
     what: &str,
     read: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    #[cfg(test)]
-    let gate = off_the_main_thread::gate::of(what);
-    let counting = purlis_core::forklock::counting::carried();
-    let class = if command == UNNAMED {
-        off_the_main_thread::Class::Unmeasured
-    } else {
-        off_the_main_thread::answer_class(command)
-    };
     let span = tracing::info_span!(
         "answer",
         command,
-        class = class.name(),
+        class = off_the_main_thread::answer_class(command).name(),
         queued_ms = tracing::field::Empty,
         work_ms = tracing::field::Empty,
     );
+    handed_off(span, what, read).await
+}
+
+/// **The app's one door for blocking work that answers no command** (FS-M1b, #7897): a
+/// watch's or a timer's own look, which no window waits on. It is [`answer`] in all but its
+/// span, `background{job}`, which the slow log's answers never read, so it is not told as a
+/// command's cost. `job` names the work in that span; `what` in the one failure this adds.
+async fn off_the_window_background<T: Send + 'static>(
+    job: &'static str,
+    what: &str,
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let span = tracing::info_span!(
+        "background",
+        job,
+        queued_ms = tracing::field::Empty,
+        work_ms = tracing::field::Empty,
+    );
+    handed_off(span, what, work).await
+}
+
+/// What both doors do: `work` on a blocking thread, in `span`, with the counting scope the
+/// asking thread counts in, and the time it waited for its thread and took recorded on `span`.
+async fn handed_off<T: Send + 'static>(
+    span: tracing::Span,
+    what: &str,
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    #[cfg(test)]
+    let gate = off_the_main_thread::gate::of(what);
+    let counting = purlis_core::forklock::counting::carried();
     let asked = std::time::Instant::now();
     tauri::async_runtime::spawn_blocking(move || {
         span.record("queued_ms", mainwatch::millis(asked.elapsed()));
-        let _answering = span.enter();
+        let _working = span.enter();
         let began = std::time::Instant::now();
-        let answered = counting.within(|| {
+        let done = counting.within(|| {
             purlis_core::forklock::counting::note_a_door();
             // A test holds the work here to see what the window can do while it runs (#1949).
             #[cfg(test)]
             if let Some(gate) = gate {
                 gate.wait();
             }
-            read()
+            work()
         });
         span.record("work_ms", mainwatch::millis(began.elapsed()));
-        answered
+        done
     })
     .await
     .map_err(|err| format!("{what} did not finish: {err}"))?
@@ -2841,10 +2848,6 @@ struct ChatRestart {
     /// so it was not made. Still owed, and the window asks for it again once the chat is at a
     /// pause, which may be now.
     ask_again: bool,
-    /// **What its pane typed while it was hibernated, which no program read** (SC-4d, #7633):
-    /// handed back with the woken run, for its pane to show unsent. Never typed into it: its
-    /// delivery is SC-4j's (#7639). None where nothing was typed, or the chat was not woken.
-    unsent: Option<String>,
 }
 
 /// **Restarts chat `session`**: the same chat on its conversation, started again with the
@@ -2900,7 +2903,6 @@ fn restarted(
             notices: Vec::new(),
             not_yet: Some(planes::WAITS_FOR_ITS_NEXT_PAUSE.to_owned()),
             ask_again: true,
-            unsent: None,
         });
     }
     match held.restart_chat(session, size, when)? {
@@ -2909,14 +2911,12 @@ fn restarted(
             notices: held.chats().start_notes(started),
             not_yet: None,
             ask_again: false,
-            unsent: held.hibernated().handed_back(started),
         }),
         planes::Restarted::NotYet(why) => Ok(ChatRestart {
             chat: None,
             notices: Vec::new(),
             not_yet: Some(why.to_owned()),
             ask_again: false,
-            unsent: None,
         }),
     }
 }
@@ -3719,6 +3719,8 @@ fn commands() -> Builder<tauri::Wry> {
         .typ::<smartclose::SmartClosing>()
         // What `chats-reconnecting` carries (#2496).
         .typ::<reconnecting::ChatsReconnecting>()
+        // What `chat-hibernation-changed` carries (SC-4j, #7639): a woken run's unread text rides it.
+        .typ::<hibernation::Changed>()
         // What `fresh-runners-kept` carries (#4569).
         .typ::<freshkept::FreshRunnersKept>()
         // What `prerequisites-changed` carries, `project_prerequisites` answers and the hook socket
