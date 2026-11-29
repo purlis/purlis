@@ -47,6 +47,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type AriaAttributes,
   type CSSProperties,
   type JSX,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -644,6 +645,17 @@ export interface ListRowProps<T extends object> extends Omit<
   /** What it says that its words do not, beside it: under the pointer, and while the keyboard
    *  is on it (the shared tooltip, `RowTip.tsx`). */
   tip?: Tip;
+  /**
+   * **Its `tip` shows to the pointer alone** (D13.5, R-447): never on the keyboard, so the row's
+   * first Esc is never spent on a hint a reader already hears with the row; and it stands under
+   * or over the row, by the pointer, never on the row it tells of (`RowTip.tsx`).
+   */
+  tipToPointer?: boolean;
+  /**
+   * **The row the view is at** (`aria-current`, R-447): the folder a narrowed file list shows,
+   * say. React Aria hands a row no `aria-current`, so the family writes it on the row's element.
+   */
+  current?: AriaAttributes["aria-current"];
   /** A place for the row in its list: never a look. */
   className?: string;
   style?: CSSProperties;
@@ -658,14 +670,19 @@ export function ListRow<T extends object>({
   variant = "row",
   menu,
   tip,
+  tipToPointer = false,
+  current,
   children,
   ...rest
 }: ListRowProps<T>) {
   const size = useContext(ListSize);
   const own = useRowMenu(menu);
-  const { tipped, hold } = useListRowTip(tip);
+  const { tipped, hold } = useListRowTip(tip, tipToPointer);
   const { heard, describedBy } = useRowHeard();
-  const render = useMemo(() => rowElement({ heard: describedBy }), [describedBy]);
+  const render = useMemo(
+    () => rowElement({ heard: describedBy, current }),
+    [describedBy, current],
+  );
   return (
     <AriaGridListItem
       {...mergeProps(rest, own.handlers, tipped.hover)}
@@ -752,7 +769,10 @@ function rowElement({
   labelledBy,
   describedBy,
   heard,
+  current,
 }: {
+  /** The row the view is at (`ListRow`'s `current`). */
+  current?: AriaAttributes["aria-current"];
   labelledBy?: string;
   /** Its description whole, in place of React Aria's (`ListRowDrawn`). */
   describedBy?: string;
@@ -763,6 +783,7 @@ function rowElement({
   return (element: JSX.IntrinsicElements["div"], { id, state }: GridListItemRenderProps) => (
     <div
       {...element}
+      aria-current={current === undefined || current === false ? element["aria-current"] : current}
       aria-labelledby={labelledBy ?? element["aria-labelledby"]}
       aria-describedby={describedBy ?? idsOf(heard, element["aria-describedby"])}
       onFocus={(event) => {
