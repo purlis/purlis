@@ -11,13 +11,14 @@
  * cut changes nothing a screen reader says.
  *
  * **Nothing in a row reads layout.** A `CutRoom` around the list watches the list's width with
- * one `ResizeObserver` and reads its font once, and every `CutWords` in it reads both from the
- * room's context. Widths come from one canvas `measureText` per distinct text and font, kept
+ * one `ResizeObserver` and reads its names' font once, and every `CutWords` in it reads both from
+ * the room's context. Widths come from one canvas `measureText` per distinct text and font, kept
  * until a face arrives (`document.fonts`' `loadingdone`) or the theme or the person's layer is
  * drawn again, when every name is measured once more.
  */
 import {
   createContext,
+  useCallback,
   useContext,
   useLayoutEffect,
   useMemo,
@@ -96,19 +97,23 @@ function fontOf(element: Element): string {
 }
 
 /** A list's room, as its names read it. */
-interface Room {
+export interface Room {
   /** Its width in px; 0 until its observer has said. */
   width: number;
+  /** The font its names are drawn in, read from the first of them; "" until one is drawn. */
   font: string;
   measure: Measure;
 }
 
+/** What a room's names hand it: the first one drawn is the one its font is read from. */
+const SampleOf = createContext<((name: Element) => void) | null>(null);
 const RoomOf = createContext<Room | null>(null);
 
 /**
  * **The room a list's names are cut to**: put around a list, it watches the list's width with one
- * `ResizeObserver` and reads its font once, and hands both to every `CutWords` inside it. Its
- * names are drawn in its font. `measure` is the seam a test hands a measurer through.
+ * `ResizeObserver`, reads the font its names are drawn in once, from the first of them, and hands
+ * both to every `CutWords` inside it. Every name in one room is drawn in one font. `measure` is
+ * the seam a test hands a measurer through.
  */
 export function CutRoom({
   children,
@@ -118,13 +123,23 @@ export function CutRoom({
   measure?: Measure;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  const sampled = useRef<Element | null>(null);
   const [room, setRoom] = useState({ width: 0, font: "", drawn: 0 });
+  const sample = useCallback((name: Element) => {
+    if (sampled.current?.isConnected) return;
+    sampled.current = name;
+    const font = fontOf(name);
+    setRoom((was) => (was.font === font ? was : { ...was, font }));
+  }, []);
   useLayoutEffect(() => {
     const element = box.current;
     if (element === null) return;
-    setRoom((was) => ({ ...was, font: fontOf(element) }));
     const stop = followFonts(() =>
-      setRoom((was) => ({ ...was, font: fontOf(element), drawn: was.drawn + 1 })),
+      setRoom((was) => {
+        const name = sampled.current;
+        const font = name?.isConnected ? fontOf(name) : was.font;
+        return { ...was, font, drawn: was.drawn + 1 };
+      }),
     );
     if (typeof ResizeObserver !== "function") return stop;
     const watch = new ResizeObserver((entries) => {
@@ -147,28 +162,44 @@ export function CutRoom({
   );
   return (
     <div data-scope="list" data-part="cut-room" ref={box}>
-      <RoomOf.Provider value={told}>{children}</RoomOf.Provider>
+      <SampleOf.Provider value={sample}>
+        <RoomOf.Provider value={told}>{children}</RoomOf.Provider>
+      </SampleOf.Provider>
     </div>
   );
 }
 
-/**
- * **`text` cut to its room**, `less` px fewer than its list's width (the room its row's other
- * parts take, from `giveWay`): for a row that says the name whole in its tooltip while it is cut.
- * Drawn whole until the list's width is known.
- */
-export function useCutWords(text: string, less = 0): Cut {
+/** **The room of the list around**: its width, its names' font and its measure, for a row that
+ *  works out with `giveWay` what its other parts leave its name. */
+export function useCutRoom(): Room {
   const room = useContext(RoomOf);
   if (room === null) throw new Error("CutWords is drawn inside a CutRoom, which measures its list");
-  if (room.width <= 0) return { drawn: text, cut: false, clipped: false, width: 0 };
+  return room;
+}
+
+/**
+ * **`text` cut to its room**, `less` px fewer than its list's width (what its row's padding and
+ * other parts take, `giveWay`'s `nameRoom` taken from the width): for a row that says the name
+ * whole in its tooltip while it is cut. Drawn whole until the list's width and font are known.
+ */
+export function useCutWords(text: string, less = 0): Cut {
+  const room = useCutRoom();
+  if (room.width <= 0 || room.font === "")
+    return { drawn: text, cut: false, clipped: false, width: 0 };
   return wordCut(text, Math.max(0, room.width - less), room.measure, room.font);
 }
 
 /** **A name, cut at whole words to its list's room**, and heard whole. */
 export function CutWords({ text, less = 0 }: { text: string; less?: number }) {
   const { drawn, cut, clipped } = useCutWords(text, less);
+  const sample = useContext(SampleOf);
+  const own = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    if (own.current !== null) sample?.(own.current);
+  }, [sample]);
   return (
     <span
+      ref={own}
       data-scope="list"
       data-part="cut-words"
       data-cut={cut || undefined}

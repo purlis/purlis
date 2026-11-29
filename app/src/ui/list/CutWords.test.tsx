@@ -129,8 +129,9 @@ describe("CutWords", () => {
         </h2>
       </CutRoom>,
     );
-    expect(screen.getByText(A_VERY_LONG_BRANCH_NAME, { selector: '[aria-hidden="true"]' }))
-      .toBeInTheDocument();
+    expect(
+      screen.getByText(A_VERY_LONG_BRANCH_NAME, { selector: '[aria-hidden="true"]' }),
+    ).toBeInTheDocument();
   });
 
   it("a_width_change_reads_no_layout_and_measures_each_name_once (R-335, R-338)", () => {
@@ -167,8 +168,8 @@ describe("CutWords", () => {
       const before = drawnPer();
       act(() => room.widthTo(list, width));
       expect(layoutReads, `${width} px: offsetWidth reads`).toBe(0);
-      // Each of the 168 in sight drew at most once for it.
-      expect(drawnPer() - before, `${width} px: CutWords drawn`).toBeLessThanOrEqual(ROWS.length);
+      // W1 (ADR 0086, exact): each of the 168 in sight drew once for it, and only once.
+      expect(drawnPer() - before, `${width} px: CutWords drawn`).toBe(ROWS.length);
     }
     const rows = screen.getAllByRole("row");
     expect(drawnIn(rows[1])).toMatch(/…$/u);
@@ -182,7 +183,37 @@ describe("CutWords", () => {
       fonts.dispatchEvent(new Event("loadingdone"));
     });
     for (const name of NAMES) expect(timesMeasured(name), `${name}, after a face`).toBe(2);
-    expect(drawnPer() - before).toBeLessThanOrEqual(ROWS.length);
+    expect(drawnPer() - before).toBe(ROWS.length);
     expect(layoutReads).toBe(0);
+  });
+
+  it("listens with one observer a list and one font listener for every list (W2)", () => {
+    const listening = vi.spyOn(fonts, "addEventListener");
+    const twoLists = (
+      <>
+        {(["purlis", "site"] as const).map((repo) => (
+          <CutRoom key={repo}>
+            <List aria-label={repo}>
+              {ROWS.filter((row) => row.repo === repo).map((row) => (
+                <ListRow key={row.id} id={row.id} textValue={row.name}>
+                  <RowLabel>
+                    <CutWords text={row.name} />
+                  </RowLabel>
+                </ListRow>
+              ))}
+            </List>
+          </CutRoom>
+        ))}
+      </>
+    );
+    const { unmount } = render(twoLists);
+    // W2 (ADR 0086, exact): one ResizeObserver a list, whatever its rows; one `loadingdone`
+    // listener for every list in the window.
+    expect(room.watching()).toHaveLength(2);
+    expect(listening.mock.calls.filter(([kind]) => kind === "loadingdone")).toHaveLength(1);
+    const leaving = vi.spyOn(fonts, "removeEventListener");
+    unmount();
+    expect(room.watching()).toHaveLength(0);
+    expect(leaving.mock.calls.filter(([kind]) => kind === "loadingdone")).toHaveLength(1);
   });
 });

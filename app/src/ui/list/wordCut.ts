@@ -58,7 +58,7 @@ export function wordCut(name: string, room: number, measure: Measure, font: stri
   // The most words that fit with "…": at least one, fewer than all.
   let fits = 0;
   let drawnWidth = 0;
-  for (let low = 1, high = words.length - 1; low <= high; ) {
+  for (let low = 1, high = words.length - 1; low <= high;) {
     const middle = (low + high) >> 1;
     const at = fitting(middle);
     if (at === undefined) high = middle - 1;
@@ -101,6 +101,8 @@ export interface RowParts {
 /** A row's parts as they are drawn at a width: the name cut, and only the parts that fit. */
 export interface GivenWay {
   name: Cut;
+  /** The room the other parts leave the name, in px: a row hands `CutWords` the rest as `less`. */
+  nameRoom: number;
   number?: string;
   trail: readonly string[];
   tag?: string;
@@ -127,6 +129,7 @@ export function giveWay(parts: RowParts, room: number, measure: Measure, font: s
     if (nameWidth > left) return undefined;
     return {
       name: { drawn: name, cut: false, clipped: false, width: nameWidth },
+      nameRoom: left,
       number,
       trail,
       tag,
@@ -141,5 +144,5 @@ export function giveWay(parts: RowParts, room: number, measure: Measure, font: s
   const withoutTag = drawnAs([], undefined, parts.age);
   if (withoutTag) return withoutTag;
   const left = room - besides([number, size]);
-  return { name: wordCut(name, left, measure, font), number, trail: [], size };
+  return { name: wordCut(name, left, measure, font), nameRoom: left, number, trail: [], size };
 }

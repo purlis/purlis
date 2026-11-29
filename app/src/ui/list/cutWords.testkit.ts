@@ -43,7 +43,7 @@ const TITLES = [
   "Repos view: the needs-you badge",
   "Clear build outputs of finished folders",
   "Fault suite B1 proves the negative",
-  "Run grant: execline's programs refused",
+  "Run grant: execline's programs are turned away",
   "Hibernate the longest-rested chat",
   "Hold chat starts while a prerequisite is open",
   "Guard, a path is no program",

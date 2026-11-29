@@ -82,7 +82,7 @@ describe("the word cut", () => {
 /** A row's parts at `room` px, given way as C81 says. */
 const ROW: RowParts = {
   name: "Guard, a path is no program at all",
-  number: "#8116",
+  number: "#42",
   trail: ["3 behind", "dormant in 4d"],
   tag: "site",
   age: "2d",
@@ -96,7 +96,7 @@ describe("giving way", () => {
     for (let room = 600; room >= 40; room -= 4) {
       const given = giveWay(ROW, room, SEVEN_A_CHARACTER, FONT);
       // The pull request's number and the size never give way.
-      expect(given.number, `${room} px`).toBe("#8116");
+      expect(given.number, `${room} px`).toBe("#42");
       expect(given.size, `${room} px`).toBe("4.1 GB");
       seen.push(given);
     }
