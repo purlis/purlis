@@ -11,6 +11,21 @@
 use purlis_core::floorguard::{merge_reason, release_floor_reason};
 use purlis_core::mergehold;
 
+/// Whether `name` is found as a file on `PATH`, as the shell would find it.
+fn on_path(name: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(name).is_file()))
+}
+
+/// The trusted name `cmd` runs, where it is `purlis` or `charter`, and that name is not on
+/// `PATH`: there the shell runs its handler of a name not found in its place, so the floor
+/// trusts it with nothing (#7982, round 2). In a chat both are on `PATH`; on a CI runner neither.
+fn unresolved_name_of(cmd: &str) -> Option<&'static str> {
+    ["purlis", "charter"]
+        .into_iter()
+        .find(|name| cmd.split_whitespace().any(|w| w == *name) && !on_path(name))
+}
+
 /// Each trusted name, and the words after it that hide a merge behind it.
 const TRUSTED: [(&str, &str); 5] = [
     ("purlis", "worktree commit -m x gh pr merge 1"),
@@ -71,7 +86,12 @@ fn held(cmd: &str) {
     );
 }
 
+/// Passes every reading, where the `purlis` or `charter` it runs is on `PATH`; else is held.
 fn passes(cmd: &str) {
+    if unresolved_name_of(cmd).is_some() {
+        assert!(mergehold::held(cmd).is_some(), "not held: {cmd}");
+        return;
+    }
     assert_eq!(mergehold::held(cmd), None, "held: {cmd}");
     assert_eq!(merge_reason(cmd), None, "a merge to the floor: {cmd}");
     assert_eq!(release_floor_reason(cmd, true), None, "floored: {cmd}");
@@ -91,10 +111,13 @@ fn a_merge_hidden_behind_each_stand_in_of_each_trusted_name_is_held() {
     }
 }
 
+/// Round 2: a definition under a trusted name is held where the line names a forge CLI or fills
+/// in a word. Alone, it only takes the trust in its name away
+/// (`a_stand_in_a_line_plants_is_held`): each call is a shell of its own, so no later line uses it.
 #[test]
-fn a_definition_under_a_trusted_name_is_held_even_with_no_forge_word() {
+fn a_definition_under_a_trusted_name_is_held_where_the_line_names_a_forge() {
     purlis_core::unsteered!();
-    for cmd in [
+    for def in [
         "cat() { sh -c \"$1\"; }",
         "function git { eval \"$*\"; }",
         "alias purlis='sh -c'",
@@ -103,7 +126,8 @@ fn a_definition_under_a_trusted_name_is_held_even_with_no_forge_word() {
         "cat grep () { eval \"$*\"; }",
         "function cat grep { eval \"$*\"; }",
     ] {
-        held(cmd);
+        held(&format!("{def}; echo gh"));
+        held(&format!("{def}; ls \"$X\""));
     }
 }
 

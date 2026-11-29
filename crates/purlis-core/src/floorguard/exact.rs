@@ -436,27 +436,32 @@ pub(super) fn is_a_trusted_name(base: &str) -> bool {
 
 /// **Whether the program placed, and each wrapper in front of it, is what its name runs**
 /// (#7982): the trust of [`never_executes`] is in a name, so a stand-in under it breaks it. Each
-/// must be written bare, or as the absolute path its bare name resolves to on `PATH`; never as a
-/// relative or planted path (`./cat`, `tests/fakes/purlis`), with a `PATH` assignment in front
-/// (`PATH=x cat`), behind `env -P`, or on a line that may change what a name runs
+/// must be written bare and found on `PATH`, or as the absolute path its bare name resolves to;
+/// never as a relative or planted path (`./cat`, `tests/fakes/purlis`), with a `PATH` assignment
+/// in front (`PATH=x cat`), behind `env -P`, or on a line that may change what a name runs
 /// ([`super::the_line_may_plant_a_program`]: a `PATH` changed, a `hash -p`, a file sourced).
+/// Where the wrappers can't be walked word by word, nothing is trusted.
 fn runs_what_its_names_run(inv: &shellwrap::Invocation) -> bool {
     if super::the_line_may_plant_a_program() || inv.env.iter().any(|a| changes_the_search(a)) {
         return false;
     }
     let mut programs = vec![inv.prog.as_str()];
-    for k in 0..inv.layers.len() {
-        let layer = inv.layer(k);
-        let words = inv.layers.get(k + 1).map_or(inv.taken.len(), |next| *next) - inv.layers[k];
+    for (k, &start) in inv.layers.iter().enumerate() {
+        let end = inv.layers.get(k + 1).copied().unwrap_or(inv.taken.len());
+        // A layer's own words, its program first: none, or none to be had, trusts nothing.
+        let Some((wrapper, flags)) = inv.taken.get(start..end).and_then(<[String]>::split_first)
+        else {
+            return false;
+        };
         // `env -P dir` searches `dir` for the program: BSD's flag, alone or in a bundle.
-        let searches_elsewhere = shellwrap::base_lower(&layer[0]) == "env"
-            && layer[1..words]
+        let searches_elsewhere = shellwrap::base_lower(wrapper) == "env"
+            && flags
                 .iter()
                 .any(|w| w.starts_with('-') && !w.starts_with("--") && w.contains('P'));
         if searches_elsewhere {
             return false;
         }
-        programs.push(inv.layer_program(k).unwrap_or(""));
+        programs.push(wrapper.as_str());
     }
     programs.into_iter().all(is_what_the_name_runs)
 }
@@ -468,27 +473,61 @@ fn changes_the_search(assignment: &str) -> bool {
     name == "PATH" || name.starts_with("LD_") || name.starts_with("DYLD_")
 }
 
-/// Whether `word`, a program as written, runs what its bare name runs: it is that name, or an
-/// absolute path that is the file the name resolves to on `PATH`.
+/// The trusted names the shells build in, which run whatever `PATH` holds: no file need be
+/// found for them, and no handler of a name not found runs in their place.
+const BUILT_IN: [&str; 9] = [
+    "echo",
+    "printf",
+    "type",
+    "command",
+    "builtin",
+    "exec",
+    "time",
+    "noglob",
+    "nocorrect",
+];
+
+/// Whether `word`, a program as written, runs what its bare name runs: it is that name, built
+/// into the shell or found as a file on `PATH`, or an absolute path that is the file the name
+/// resolves to on `PATH`. A bare name `PATH` doesn't hold runs the shell's handler of a name not
+/// found (`command_not_found_handler`), with its words (#7982, round 2).
 fn is_what_the_name_runs(word: &str) -> bool {
     if !word.contains('/') {
-        return !word.starts_with(['~', '=']);
+        if word.starts_with(['~', '=']) {
+            return false;
+        }
+        return BUILT_IN.contains(&shellwrap::base_lower(word).as_str())
+            || found_on_path(word).is_some();
     }
     if !word.starts_with('/') {
         return false;
     }
-    let name = shellwrap::basename(word);
-    let Some(found) = std::env::var_os("PATH").and_then(|path| {
-        std::env::split_paths(&path)
-            .map(|dir| dir.join(name))
-            .find(|p| p.is_file())
-    }) else {
+    let Some(found) = found_on_path(shellwrap::basename(word)) else {
         return false;
     };
     match (std::fs::canonicalize(word), std::fs::canonicalize(found)) {
         (Ok(written), Ok(found)) => written == found,
         _ => false,
     }
+}
+
+/// The file `name` resolves to on `PATH`, as the shell would find it. A directory of `PATH` that
+/// is relative (`.`, or an empty entry) is the shell's own directory, which the floor can't see,
+/// so a name not found before one is not found.
+fn found_on_path(name: &str) -> Option<std::path::PathBuf> {
+    if name.is_empty() {
+        return None;
+    }
+    for dir in std::env::split_paths(&std::env::var_os("PATH")?) {
+        if !dir.is_absolute() {
+            return None;
+        }
+        let file = dir.join(name);
+        if file.is_file() {
+            return Some(file);
+        }
+    }
+    None
 }
 
 /// Whether `argv` (`purlis …` or `charter …`) is `purlis worktree commit`, whose words after the

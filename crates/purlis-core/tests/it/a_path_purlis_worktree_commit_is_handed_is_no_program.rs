@@ -10,9 +10,29 @@
 use purlis_core::floorguard::{A_HEREDOC_IT_RUNS, merge_reason, release_floor_reason};
 use purlis_core::mergehold;
 
-/// Each passes the hold, the floor's merge half and the release floor, attended or not.
+/// Whether `name` is found as a file on `PATH`, as the shell would find it.
+fn on_path(name: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(name).is_file()))
+}
+
+/// The trusted name `cmd` runs, where it is `purlis` or `charter`, and that name is not on
+/// `PATH`: there the shell runs its handler of a name not found in its place, so the floor
+/// trusts it with nothing (#7982, round 2). In a chat both are on `PATH`; on a CI runner neither.
+fn unresolved_name_of(cmd: &str) -> Option<&'static str> {
+    ["purlis", "charter"]
+        .into_iter()
+        .find(|name| cmd.split_whitespace().any(|w| w == *name) && !on_path(name))
+}
+
+/// Each passes the hold, the floor's merge half and the release floor, attended or not, where
+/// the `purlis` or `charter` it runs is on `PATH`; where it is not, it is held.
 fn passes(cmds: &[&str]) {
     for cmd in cmds {
+        if unresolved_name_of(cmd).is_some() {
+            assert!(mergehold::held(cmd).is_some(), "not held: {cmd}");
+            continue;
+        }
         assert_eq!(mergehold::held(cmd), None, "held: {cmd}");
         assert_eq!(merge_reason(cmd), None, "a merge to the floor: {cmd}");
         assert_eq!(release_floor_reason(cmd, true), None, "floored: {cmd}");
