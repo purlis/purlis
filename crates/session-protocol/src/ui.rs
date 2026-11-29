@@ -1154,6 +1154,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     // its runner receive vault values, so only their own press in their window sets it, on its
     // row or as Connect's last answer.
     "set_remote_pool_owned",
+    // Whether a pool over SSH connects as a project that uses it opens (#7866): the person's
+    // setting for their machine, so only their own press in their window turns it.
+    "set_pool_warms_on_open",
     "pool_setup_choose_owned",
     // The Notice that a cluster pool began minting without asking (#4442): the person's to read
     // and to put away, so no chat can hide it from them.

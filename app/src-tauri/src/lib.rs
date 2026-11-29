@@ -213,6 +213,7 @@ mod poolsetuptab;
 mod poolsignin_confirm;
 mod poolstatus;
 mod pooltools;
+mod poolwarm;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod portal;
 mod prerequisites;
@@ -3842,7 +3843,8 @@ fn typescript() -> specta_typescript::Typescript {
 }
 
 /// Where the UI RPC's typed client lives (FD-26): the same commands, over the link to `charterd`.
-#[cfg(test)]
+/// Not in the `e2e` build's tests, which do not check it (#7872).
+#[cfg(all(test, not(feature = "e2e")))]
 const UI_RPC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/uiRpc.ts");
 
 /// The import every generated command calls through: Tauri's IPC.
