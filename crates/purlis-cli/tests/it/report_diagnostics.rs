@@ -212,9 +212,15 @@ fn diagnostics_in_a_terminal_with_no_window_say_each_pool_is_not_linked_by_its_n
 
     assert_eq!(said["pools"][0]["pool"], "builds", "{said}");
     assert_eq!(said["pools"][0]["state"], "not-linked");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "only its owner reads it");
+    }
     assert_eq!(said["steps"].as_array().map(Vec::len), Some(2), "{said}");
     assert!(
-        text(&out.stderr).contains("purlis sent it nowhere"),
+        text(&out.stderr).contains("purlis sent it nowhere")
+            && text(&out.stderr).contains("purlis save"),
         "{}",
         text(&out.stderr)
     );

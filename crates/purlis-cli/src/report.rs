@@ -54,7 +54,7 @@ pub enum ReportCommand {
     /// user, path or key, and purlis sends it nowhere.
     Diagnostics {
         /// Where to write it: a file that is not there yet, or a folder. The default is a new
-        /// file in this folder.
+        /// file in this folder, where, in a workspace, `purlis save` could commit it.
         #[arg(long, value_name = "PATH")]
         out: Option<PathBuf>,
     },

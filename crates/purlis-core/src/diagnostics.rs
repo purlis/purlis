@@ -105,8 +105,12 @@ fn a_step(name: &str) -> Option<&'static str> {
 pub fn step_line(line: &str) -> Option<StepLine> {
     let (stamp, rest) = line.split_once(char::is_whitespace)?;
     let at: jiff::Timestamp = stamp.parse().ok()?;
-    // The fields come after the target; a span's own come before it.
-    let (_, said) = rest.split_once(&format!(" {TARGET}: "))?;
+    // The target follows the level and the spans it is inside, and nothing else: a step line
+    // quoted in another target's line is not one. The fields come after it.
+    let fields_from = target_position().find(rest)?.end();
+    // Each field is found by the space before its key.
+    let said = format!(" {}", &rest[fields_from..]);
+    let said = said.as_str();
     let field = |key: &str| last_field(said, key);
     let step = a_step(&field("step")?)?;
     let outcome = field("outcome")?;
@@ -130,6 +134,18 @@ pub fn step_line(line: &str) -> Option<StepLine> {
         start: field("start")
             .and_then(|start| StartId::parse(&start))
             .map(|start| start.as_str().to_owned()),
+    })
+}
+
+/// Where a line's target is: after its level, and the spans it is inside (`step{step="…"}:`).
+fn target_position() -> &'static regex::Regex {
+    static AT: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    AT.get_or_init(|| {
+        regex::Regex::new(&format!(
+            r#"^\s*(?:TRACE|DEBUG|INFO|WARN|ERROR)\s+(?:[a-z_]+\{{[^{{}}]*\}}:)*\s*{}: "#,
+            regex::escape(TARGET)
+        ))
+        .expect("a pattern")
     })
 }
 

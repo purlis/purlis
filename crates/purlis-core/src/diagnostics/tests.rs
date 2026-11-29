@@ -201,3 +201,20 @@ fn the_file_is_named_for_the_moment_it_was_written() {
         "purlis-diagnostics-20261129T120304Z.json"
     );
 }
+
+#[test]
+fn a_step_line_quoted_inside_another_targets_line_is_not_counted() {
+    let quoted = "2026-11-29T12:00:00Z  INFO purlis_app::chats: a chat said \" purlis::step: purlis: \
+                  step link_dial done after 1 ms\" step=\"link_dial\" outcome=\"done\" ms=1";
+
+    assert_eq!(step_line(quoted), None);
+}
+
+#[test]
+fn a_step_line_inside_its_steps_spans_is_read() {
+    let spanned = "2026-11-29T12:00:00Z  INFO step{step=\"first_link\"}:step{step=\"link_dial\"}: \
+                   purlis::step: purlis: step link_dial done after 4 ms step=\"link_dial\" \
+                   outcome=\"done\" ms=4";
+
+    assert_eq!(step_line(spanned).map(|line| line.ms), Some(4));
+}

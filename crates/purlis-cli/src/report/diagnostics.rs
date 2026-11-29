@@ -42,23 +42,37 @@ fn write(out: Option<&Path>) -> Result<(), String> {
     });
     let said = Diagnostics::gather(purlis_core::applog::dir().as_deref(), pools, now);
     let text = serde_json::to_string_pretty(&said).map_err(|why| why.to_string())?;
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .map_err(|why| match why.kind() {
-            std::io::ErrorKind::AlreadyExists => format!(
-                "{shown} is already there, so nothing was written. Name another file with --out."
-            ),
-            _ => format!("{shown} could not be written: {why}"),
-        })?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    // Its owner's alone, as any file purlis writes of the person's is.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&path).map_err(|why| match why.kind() {
+        std::io::ErrorKind::AlreadyExists => format!(
+            "{shown} is already there, so nothing was written. Name another file with --out."
+        ),
+        _ => format!("{shown} could not be written: {why}"),
+    })?;
     file.write_all(text.as_bytes())
         .and_then(|()| file.write_all(b"\n"))
         .map_err(|why| format!("{shown} could not be written: {why}"))?;
     let counted = purlis_core::counts::counted;
+    // Left in a project's folder, the next `purlis save` would commit it with the rest.
+    // Both as the disk resolves them: a folder has more than one spelling (`/tmp` on macOS).
+    let resolved = |folder: &Path| std::fs::canonicalize(folder).ok();
+    let here = std::env::current_dir()
+        .ok()
+        .and_then(|here| resolved(&here));
+    let in_this_folder = here.is_some() && path.parent().and_then(resolved) == here;
+    let saved = if in_this_folder {
+        " It is in this folder: in a workspace, `purlis save` could commit it, so move it out or \
+         delete it once it is attached."
+    } else {
+        ""
+    };
     crate::voice::ok(format!(
         "Wrote {}: {} from the last {} days, the standing of {}, the link's tries and the \
-         versions. purlis sent it nowhere: read it, then attach it where you choose.",
+         versions. purlis sent it nowhere: read it, then attach it where you choose.{saved}",
         shown,
         counted(said.steps.len(), "remote start step", "remote start steps"),
         diagnostics::DAYS,
