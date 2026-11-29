@@ -7,7 +7,7 @@ import { act, cleanup } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { aWindow, rootOf, settled } from "./projectSwitch.testkit";
 import { keepTheirOrder } from "./commandOrder";
-import { followTheLanes } from "./reads";
+import { followTheLanes, forgetTheReads } from "./reads";
 import { countReactsCommits, counts } from "./reactCommits.testkit";
 import { STOPPED_MS, watchTheFrames } from "./whenDrawing";
 import { AFTER_A_MOVE_MS } from "./ChatGauge";
@@ -49,10 +49,21 @@ vi.mock("./afterGitMoved", () => ({
  * **One case's window gone, and its clocks with it.** The chats' store keeps its timer in the
  * module (`heldStore.ts`): one still set on the fake clock as it is dropped never runs, and the
  * store told nobody again, so the next case's moves drew nothing. Told now, it holds none.
+ *
+ * **And the store of the core's reads forgotten** (`reads.ts`), as `test-setup.ts` forgets it
+ * after each test: the one-minute case and the ten-minute case are one test, and two windows. A
+ * key its last reader let go of is dropped on a timer (`gcTime: 0`), which on the fake clock never
+ * ran, so the ten-minute window was handed the one-minute window's `sandboxState`: following its
+ * project's settings through the first window's listeners, gone with it, and answered at a fake
+ * `Date` a minute past the second window's mount, so fresh to it. Its notices then asked nothing
+ * as they mounted, drew nothing (no answer since they mounted, `useRead`), and drew all at once at
+ * the return, a commit the one-minute case did not have; and the settings changed while away
+ * asked it once, not twice. Forgotten, each case's window is a new one, as the app's is.
  */
 function gone(): void {
   cleanup();
   tellAll();
+  forgetTheReads();
   vi.useRealTimers();
   clearMocks();
   vi.restoreAllMocks();
