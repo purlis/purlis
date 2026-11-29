@@ -1370,6 +1370,11 @@ impl Held {
             self.lanes
                 .in_turn_within(session, crate::inputlanes::A_TURN_WAITS_AT_MOST, || {
                     let sent = std::time::Instant::now();
+                    // A line begins a turn the board does not show yet: no hibernation, which
+                    // takes its turn in this lane, ends the program under it (#7677).
+                    if submits_a_line(bytes) {
+                        self.hibernated.line_typed(session, sent);
+                    }
                     let typed = self.chats.sessions().input(session, bytes);
                     host = Some(sent.elapsed());
                     typed
@@ -1906,9 +1911,14 @@ impl Held {
         // its run, `hibernated` since its program ended, ends `completed | superseded` now. Its
         // program is gone, so no end of it is heard to write that. A wake forgot it before
         // ending it here, and wrote its own.
+        // **And so does one whose hibernation is still in flight** (#7677), once its intent is
+        // recorded: its program's end is the hibernation's, which writes no `run.ended`, and
+        // this close, queued behind the hibernation on the same link, reaches the host once
+        // the program is forgotten and ends nothing there. Where the close reaches it first,
+        // the log takes whichever end comes first, once.
         // Its kept screen goes with it (SC-4b, #7631): a hibernated chat closed or killed, or a
         // woken one closed before its new run drew.
-        let hibernated = self.hibernated.of(session).is_some();
+        let hibernated = self.hibernated.intended(session);
         if hibernated {
             self.chats.superseded(session);
         }
@@ -2012,8 +2022,13 @@ impl Held {
     /// one that no longer passes a first message's checks), it is refused as before
     /// ([`A_TASK_IS_NOT_STARTED_FRESH`]): nothing is started and nothing ends, from whichever
     /// surface it was asked.
+    ///
+    /// **Nor while it is being hibernated** (#7677): its program is ending, and a fresh start
+    /// would begin a second beside it. A chat hibernated already starts fresh, as a new
+    /// conversation, and its run ends `superseded`.
     pub fn start_chat_fresh(&self, session: u32, size: Size) -> Result<u32, String> {
         self.not_while_stopping(session)?;
+        self.not_while_hibernating(session)?;
         let task = self
             .chats
             .handed_from(session)
@@ -2340,8 +2355,16 @@ impl Held {
     /// **Starts chat `session` again without the sandbox** (#1342): the person's own choice on a
     /// block's Notice that purlis grants nothing for, for this chat's next run only, and audited
     /// as any opt-out is. In the old one's place, as [`Self::restart_chat`]'s is.
+    ///
+    /// **Not for a chat being hibernated, or hibernated** (#7677): the first would start a
+    /// second program beside the one ending, and the second is woken only by Resume, as a `wake`
+    /// run.
     pub fn restart_chat_without_sandbox(&self, session: u32, size: Size) -> Result<u32, String> {
         self.not_while_stopping(session)?;
+        self.not_while_hibernating(session)?;
+        if self.hibernated.of(session).is_some() {
+            return Err(crate::hibernation::HIBERNATED_NOT_RESTARTED.to_owned());
+        }
         let started = self.chats.restart_without_sandbox(session, size)?;
         self.in_its_place(session, started);
         Ok(started)
@@ -2353,7 +2376,21 @@ impl Held {
     /// run starts on the person's settings and purlis's. Where it cannot be started again (no
     /// conversation to resume, a start refused), the old run is ended all the same, and why is
     /// answered for its tab.
+    ///
+    /// **In the chat's turn in its lane** (#7677), which a hibernation holds from its latch to
+    /// its end: one in flight is waited for, so no second program starts beside the one ending.
+    /// **A chat hibernated is woken**, as Resume wakes it: a `wake` run on its conversation,
+    /// which starts on the settings as they are now, never an ordinary restart.
     pub fn contain_project_settings(&self, session: u32) -> Result<u32, String> {
+        self.lanes.in_turn(session, || {
+            self.contain_project_settings_in_its_turn(session)
+        })
+    }
+
+    fn contain_project_settings_in_its_turn(&self, session: u32) -> Result<u32, String> {
+        if self.hibernated.of(session).is_some() {
+            return self.wake_chat(session, self.chats.last_size(session));
+        }
         // A chat the person is stopping is not started again (#1448): it is ended, as the stop
         // would have ended it.
         if self.stopping.is_stopping(session) {
@@ -2405,6 +2442,15 @@ impl Held {
     fn not_while_stopping(&self, session: u32) -> Result<(), String> {
         if self.stopping.is_stopping(session) {
             return Err(crate::stopping::NOT_STARTED_AGAIN.to_owned());
+        }
+        Ok(())
+    }
+
+    /// **A chat being hibernated is not started again** (#7677): its program is ending, and a
+    /// restart would start a second beside it.
+    fn not_while_hibernating(&self, session: u32) -> Result<(), String> {
+        if self.hibernated.in_flight(session) {
+            return Err(crate::hibernation::STILL_HIBERNATING_NOT_RESTARTED.to_owned());
         }
         Ok(())
     }
@@ -4368,6 +4414,9 @@ impl Planes {
                         && report.agent.is_none()
                     {
                         crate::taskblocks::turn_began(&held, report.chat);
+                        // The line typed before it has begun its turn, which the board now
+                        // shows (#7677).
+                        held.hibernated.turn_began(report.chat);
                     }
                     // And whatever waited for this chat to move: the line that says its tasks
                     // reported (#1441).
@@ -7452,6 +7501,13 @@ pub use tab_windows::TabWindow;
 
 /// A line typed into a chat's pane past this is said in the log, with where the time went.
 const TYPING_IS_SLOW_PAST: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// **Whether `bytes` typed into a chat submit a line**, which begins a turn of it (#7677): every
+/// line purlis types ends with Enter, a carriage return (`vaultroute::sent_as`, a smart close's
+/// prompt, a stop's line), and a key such as an interrupt does not.
+fn submits_a_line(bytes: &[u8]) -> bool {
+    bytes.ends_with(b"\r")
+}
 
 /// **A slow line typed into chat `session`'s pane, said with where the time went** (#5772):
 /// waiting for the chat's input lane, or for the session host to take the bytes. `host` is how

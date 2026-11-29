@@ -128,7 +128,9 @@ export function UnsentNotice({ plane, session }: { plane: PlaneId; session: numb
 
 /**
  * How chat `session` is hibernated, read when the pane mounts and each time the core says a
- * chat's hibernation moved. What cannot be read shows nothing.
+ * chat's hibernation moved. What cannot be read shows nothing. **A chat read hibernated has no
+ * refusal left to say** (#7677): one said for an earlier Hibernate goes, however it was then
+ * hibernated, by the person or by purlis.
  */
 export function useHibernated(plane: PlaneId, session: number): ChatHibernation | null {
   const [hibernated, setHibernated] = useState<ChatHibernation | null>(null);
@@ -136,7 +138,9 @@ export function useHibernated(plane: PlaneId, session: number): ChatHibernation 
     void commands
       .chatHibernated(plane, session)
       .then((answer) => {
-        if (answer.status === "ok") setHibernated(answer.data);
+        if (answer.status !== "ok") return;
+        setHibernated(answer.data);
+        if (answer.data !== null) refusalGone(plane, session);
       })
       .catch(() => {});
   }, [plane, session]);
@@ -179,6 +183,12 @@ export function hibernateRefused(plane: PlaneId, session: number, why: string) {
   for (const tell of listeners) tell();
 }
 
+/** Chat `session` has no refusal to say any more: it was Dismissed, or it is hibernated now. */
+function refusalGone(plane: PlaneId, session: number) {
+  if (!refusals.delete(keyOf(plane, session))) return;
+  for (const tell of listeners) tell();
+}
+
 function subscribe(tell: () => void) {
   listeners.add(tell);
   return () => {
@@ -204,10 +214,7 @@ export function HibernateRefusedNotice({ plane, session }: { plane: PlaneId; ses
       at="pane"
       tone="trouble"
       label="Not hibernated"
-      onDismiss={() => {
-        refusals.delete(key);
-        for (const tell of listeners) tell();
-      }}
+      onDismiss={() => refusalGone(plane, session)}
     >
       {why}
     </Notice>
