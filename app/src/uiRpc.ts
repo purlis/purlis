@@ -18217,14 +18217,12 @@ export type TaskFile = {
 	also: string[],
 };
 
-/**  What a merge did. */
+/**
+ *  What a merge did: the branch it merged. What becomes of the task's folder is not known yet:
+ *  its tidy runs after the merge has answered (#8021), and its record says.
+ */
 export type TaskMerged = {
 	branch: string,
-	/**
-	 *  Whether the task's folder was taken away now that its branch is merged: it held
-	 *  nothing else. One holding an ignored file of the task's stays, with Discard.
-	 */
-	folder_removed: boolean,
 };
 
 /**  A question a task is paused on, as the window shows it to be answered (#1496). */

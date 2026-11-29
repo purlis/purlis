@@ -1021,7 +1021,7 @@ describe("a dispatch's own branch", () => {
     // The tidy took the folder away, and the record says so; the core tells the rows changed.
     rows[0] = {
       ...rows[0],
-      worktree: { ...rows[0].worktree!, standing: "merged", discard: false },
+      worktree: { repo: "api", branch: BRANCH, standing: "merged", discard: false },
     };
     await act(() =>
       emit("plane-changed", {
