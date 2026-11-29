@@ -7808,9 +7808,10 @@ fn a_close_while_a_hibernation_is_in_flight_ends_its_run_superseded_in_the_host_
         "its answer is to come"
     );
 
-    let closed = held.close_chat(session);
+    // The client still lists it until the hibernation's answer comes, so it answers the
+    // close `Ok`, as the real one does: what is asserted is the log the host keeps.
+    held.close_chat(session).expect("the client lets go of it");
 
-    assert!(closed.is_err(), "the host no longer holds it: {closed:?}");
     assert_eq!(
         own_run_lines(&logs),
         [
@@ -7834,9 +7835,9 @@ fn a_close_while_a_hibernation_is_in_flight_ends_its_run_superseded_in_the_host_
 #[test]
 fn a_close_that_finds_the_program_gone_as_its_hibernation_before_its_end_is_heard_ends_it_superseded()
  {
-    // #8235, 4: the close waits to see whether its program is still there. Here the host
-    // ended it as the hibernation, and wrote so, but its end has not reached the app: the close
-    // finds nothing to end, and ends the run itself.
+    // #8235, 4: here the host ended its program as the hibernation, and wrote so, but its
+    // end has not reached the app. The close ends nothing on the host, and the run is ended
+    // here (#8256's review: the close's answer says nothing of the program).
     let dir = tempfile::tempdir().expect("a directory");
     let logs = dir.path().join("events");
     let in_the_host = an_event_log(&logs);
@@ -7866,9 +7867,10 @@ fn a_close_that_finds_the_program_gone_as_its_hibernation_before_its_end_is_hear
         purlis_core::state::run::Cause::Operator,
     );
 
-    let closed = held.close_chat(session);
+    // The client still lists it until the hibernation's answer comes, so it answers the
+    // close `Ok`, as the real one does: what is asserted is the log the host keeps.
+    held.close_chat(session).expect("the client lets go of it");
 
-    assert!(closed.is_err(), "the host no longer holds it: {closed:?}");
     assert_eq!(
         own_run_lines(&logs),
         [
@@ -7985,10 +7987,12 @@ fn a_line_no_turn_began_on_holds_its_chat_back_for_its_bound_on_the_gate_s_clock
 }
 
 #[test]
-fn a_close_that_reaches_the_host_before_the_hibernation_ends_the_run_as_a_close_once() {
+fn a_close_that_reaches_the_host_before_the_hibernation_ends_the_run_once() {
     // #8235, 3 and 4: the intent is recorded, but the close reaches the host while the program
     // still runs (the act aborted, or had not asked the host): the close ends it, and its
-    // run ends `stopped | closed`, once, not `superseded` as a hibernation's end would be.
+    // run ends once. Which cause is kept is whichever end was written first (#8256's review):
+    // the app writes `superseded` as the close answers, and the host's `stopped | closed`
+    // after it adds nothing.
     let dir = tempfile::tempdir().expect("a directory");
     let logs = dir.path().join("events");
     let in_the_host = an_event_log(&logs);
@@ -8026,12 +8030,14 @@ fn a_close_that_reaches_the_host_before_the_hibernation_ends_the_run_as_a_close_
         purlis_core::state::run::Cause::Stop(purlis_core::state::run::StopBy::Closed),
     );
 
+    let lines = own_run_lines(&logs);
     assert_eq!(
-        own_run_lines(&logs),
-        [
-            ("run.started".to_owned(), run.clone(), "start".to_owned()),
-            ("run.ended".to_owned(), run, "stopped | closed".to_owned()),
-        ]
+        lines
+            .iter()
+            .map(|(kind, of, _)| (kind.as_str(), of.as_str()))
+            .collect::<Vec<_>>(),
+        [("run.started", run.as_str()), ("run.ended", run.as_str())],
+        "one end of the run: {lines:?}"
     );
     assert_eq!(held.hibernated().of(session), None);
     assert!(

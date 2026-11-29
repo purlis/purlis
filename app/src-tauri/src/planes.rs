@@ -1923,9 +1923,14 @@ impl Held {
         // recorded: its program's end is the hibernation's, which writes no `run.ended`, and
         // this close, queued behind the hibernation on the same link, reaches the host once
         // the program is forgotten and ends nothing there.
-        // **Where its program may still run** (#8235), it is ended so only once the close
-        // finds it gone: a close that reaches the host first (the act aborted, or had not
-        // asked the host) ends the program itself, and its run ends `stopped | closed`.
+        // **Where its program may still run** (#8235), it is ended so after the close,
+        // whatever the close answered: the client answers a close in that window as soon as
+        // it has let go of the chat, and the host's refusal of the queued close is only
+        // logged, so the answer says nothing of the program. Where the close reached the host
+        // first (the act aborted, or had not asked the host), the host ends the program and
+        // writes `stopped | closed`, and the one end the log keeps of a run is whichever came
+        // first. Which of the two causes is recorded is best-effort; what is ruled out is a run
+        // left with no `run.ended`.
         // Its kept screen goes with it (SC-4b, #7631): a hibernated chat closed or killed, or a
         // woken one closed before its new run drew.
         let hibernated = self.hibernated.intended(session);
@@ -1967,8 +1972,7 @@ impl Held {
             .recorded_chat(session)
             .and_then(|chat| chat.identity.resumed_from);
         let closed = self.chats.close(session);
-        if hibernated && !gone_as_one && closed.is_err() {
-            // Its program went as the hibernation while the close waited behind it.
+        if hibernated && !gone_as_one {
             self.chats.superseded(session);
         }
         let ended = id.filter(|id| !self.chats.id_is_open(id));
