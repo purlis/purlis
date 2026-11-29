@@ -303,13 +303,11 @@ mod e2e_clock_probe {
     );
 
     #[cfg(all(feature = "test-support", not(test)))]
-    const _ALL: (
-        fn(Option<crate::enforcement::Resolved>),
-        fn(&std::path::Path, u32, &str),
-    ) = (
-        crate::enforcement::answered_on_this_thread,
-        crate::forge::apptoken::keep_for_a_test,
-    );
+    const _STAND_IN: fn(Option<crate::enforcement::Resolved>) =
+        crate::enforcement::answered_on_this_thread;
+
+    #[cfg(all(feature = "test-support", not(test)))]
+    const _TOKEN_HOOK: fn(&std::path::Path, u32, &str) = crate::forge::apptoken::keep_for_a_test;
 
     #[cfg(all(feature = "test-support", unix))]
     const _: () = assert!(crate::artifact::approval::WIDENED);

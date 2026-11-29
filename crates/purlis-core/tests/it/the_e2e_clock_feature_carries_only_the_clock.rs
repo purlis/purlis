@@ -23,20 +23,21 @@ fn repo() -> PathBuf {
 /// The core's own features a build of it alone with `features` turns on, normal and build
 /// edges only, so the core's dev-dependency on itself is not counted.
 fn core_features(features: &str) -> BTreeSet<String> {
-    let out = Command::new(env!("CARGO"))
-        .args(["tree", "-p", "purlis-core", "-e", "normal,build,features"])
-        .args([
-            "-i",
-            "purlis-core",
-            "--offline",
-            "--locked",
-            "--prefix",
-            "none",
-        ])
-        .args(["--features", features])
-        .current_dir(repo())
-        .output()
-        .expect("cargo tree runs");
+    let out = purlis_core::forklock::output(
+        Command::new(env!("CARGO"))
+            .args(["tree", "-p", "purlis-core", "-e", "normal,build,features"])
+            .args([
+                "-i",
+                "purlis-core",
+                "--offline",
+                "--locked",
+                "--prefix",
+                "none",
+            ])
+            .args(["--features", features])
+            .current_dir(repo()),
+    )
+    .expect("cargo tree runs");
     assert!(
         out.status.success(),
         "cargo tree --features {features}: {}",
