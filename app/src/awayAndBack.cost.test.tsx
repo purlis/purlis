@@ -270,7 +270,7 @@ async function away(how: How, minutes: number): Promise<Away> {
  * **Read while the window is hidden, by design**: the asks are what the Dock badge counts
  * (`dockBadge.ts`, #5999), which is in sight while the window is hidden. One read a project once a
  * burst of moves settles (`asks.ts`), so at most one a project for each telling of the time away,
- * and none more while the window is `visible` and dark.
+ * at least one a telling, and none more while the window is `visible` and dark.
  */
 const READ_WHILE_HIDDEN = "asks_waiting";
 
@@ -310,8 +310,13 @@ describe("a window come back to after time away", () => {
       );
       expect(more, "asked more often after ten minutes away than after one").toEqual([]);
       if (how === "hidden") {
-        // A hidden window's asks: no more than a read a project a telling.
-        expect(asks(tenMinutes) - asks(minute)).toBeLessThanOrEqual(SHAPE.projects * moreTicks);
+        // A hidden window's asks: no more than a read a project a telling, and still read while
+        // hidden, at least once a telling, since the Dock badge is in sight.
+        const moreAsks = asks(tenMinutes) - asks(minute);
+        expect(moreAsks).toBeLessThanOrEqual(SHAPE.projects * moreTicks);
+        expect(moreAsks, "a hidden window stopped reading its asks").toBeGreaterThanOrEqual(
+          moreTicks,
+        );
         expect(minute.invokes[ONCE_PAST_AWAY] ?? 0).toBe(0);
         expect(summaryReads).toBeLessThanOrEqual(SHAPE.projects);
       }

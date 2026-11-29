@@ -41,6 +41,9 @@ let clock: { at: number | undefined; gap: number } | undefined;
 
 const owed = new Set<() => void>();
 
+/** Of {@link owed}, what {@link whenDrawingOrHidden} owes: run as the window is hidden. */
+const owedTillHidden = new Set<() => void>();
+
 const hidden = (): boolean => typeof document !== "undefined" && document.hidden;
 
 /** Whether the window is being drawn as it should be, as far as its frames say. */
@@ -55,6 +58,7 @@ function catchUp(): void {
   if (owed.size === 0 || !drawn()) return;
   const now = [...owed];
   owed.clear();
+  owedTillHidden.clear();
   for (const run of now) afterPaint(run);
 }
 
@@ -71,6 +75,7 @@ export function watchTheFrames(): () => void {
   const startAgain = () => {
     mine.at = undefined;
     mine.gap = 0;
+    if (hidden()) runOwedTillHidden();
   };
   document.addEventListener("visibilitychange", startAgain);
   const onFrame = () => {
@@ -91,6 +96,20 @@ export function watchTheFrames(): () => void {
 }
 
 let stopWatching = () => {};
+
+/**
+ * Runs what {@link whenDrawingOrHidden} owed while the window was `visible` and dark, as it is
+ * hidden: hidden, it runs such work at once, so what was owed before is not left owed, and the
+ * Dock badge stale, until the window is drawn again.
+ */
+function runOwedTillHidden(): void {
+  const now = [...owedTillHidden];
+  owedTillHidden.clear();
+  for (const run of now) {
+    owed.delete(run);
+    run();
+  }
+}
 
 /**
  * **Watches the frames in every build but the scenario-test one** (#4351), where work told runs
@@ -125,8 +144,18 @@ export function whenDrawing(run: () => void): () => void {
  * behind another, on another desktop) leaves the Dock in sight, so its badge is kept current. A
  * window that stays `visible` and is not drawn is one whose display sleeps or whose screen is
  * locked: nothing of it is seen, the Dock no more than the window, so the work waits for the
- * window to be drawn again, as {@link whenDrawing}'s does. Answers how to call it off.
+ * window to be drawn again, as {@link whenDrawing}'s does, or until it is hidden, when the badge
+ * is in sight again and what was owed runs at once. Answers how to call it off.
  */
 export function whenDrawingOrHidden(run: () => void): () => void {
-  return hidden() ? (run(), () => {}) : whenDrawing(run);
+  if (hidden() || drawn()) {
+    run();
+    return () => {};
+  }
+  owed.add(run);
+  owedTillHidden.add(run);
+  return () => {
+    owed.delete(run);
+    owedTillHidden.delete(run);
+  };
 }
