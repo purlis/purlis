@@ -4,12 +4,13 @@
 // The story kit's pinned now and its text at 200% (#8114, R-607): a decorator's pin and its root
 // size last as long as its story, and with nothing pinned the window reads the real clock.
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { createElement, createRef, type ReactElement } from "react";
 import { clockNow, useNow, useNowDate } from "./rowClock";
+import { freshness } from "./artifacts";
 import { HostsTable } from "./settings/HostsTable";
-import { advance, atTwiceTheText, pinnedNow } from "./stories.testkit";
+import { advance, atTwiceTheText, pinnedNow, unpinAfterAStory } from "./stories.testkit";
 
 afterEach(cleanup);
 
@@ -45,6 +46,27 @@ describe("the story kit's pinned now", () => {
   });
 });
 
+describe("a story whose first render throws", () => {
+  it("leaves no pin and no doubled root behind once its test ends", () => {
+    function Throws(): ReactElement {
+      throw new Error("a story that cannot draw");
+    }
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const root = document.documentElement;
+    root.style.fontSize = "";
+    expect(() =>
+      decorated(pinnedNow("2026-11-28T12:00:00Z"), () =>
+        (atTwiceTheText as unknown as (s: () => ReactElement) => ReactElement)(() => <Throws />),
+      ),
+    ).toThrow("a story that cannot draw");
+    quiet.mockRestore();
+    // What every story test runs after its story (`.storybook/cell.setup.ts`).
+    unpinAfterAStory();
+    expect(Math.abs(clockNow() - Date.now())).toBeLessThan(1000);
+    expect(root.style.fontSize).toBe("");
+  });
+});
+
 describe("the window's ages read the pinned now", () => {
   const PIN = "2026-11-28T12:00:00Z";
   const twoHoursBefore = Date.parse(PIN) / 1000 - 2 * 3600;
@@ -74,6 +96,15 @@ describe("the window's ages read the pinned now", () => {
       />
     ));
     expect(screen.getByText("2 hours ago · you")).toBeTruthy();
+  });
+
+  it("an artifact's freshness says its age from the window's clock", () => {
+    function Fresh() {
+      const said = freshness({ at: twoHoursBefore * 1000, stale_at: null, source: "declared" });
+      return <span>{said?.said}</span>;
+    }
+    decorated(pinnedNow(PIN), () => <Fresh />);
+    expect(screen.getByText("Updated 2 hours ago")).toBeTruthy();
   });
 
   it("a skill source's checked age takes its minute from the window's clock", () => {
