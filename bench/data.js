@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795962549283,
+  "lastUpdate": 1795962941718,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -60900,6 +60900,48 @@ window.BENCHMARK_DATA = {
             "value": 101.1402445,
             "unit": "ms",
             "extra": "median of 5 runs: 100.700, 100.725, 101.140, 101.710, 101.860 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "dbff16b0ff972432f881501f46e3780b9acb7156",
+          "message": "Release macOS build: compile everything but the app lib first, then tauri build (#7851) (#8270)\n\n* Release macOS build: compile everything but the app lib first, then tauri build (#7851)\n\nR8 #7500 measured a 14.1 min lower median build on macos-latest (5,242 s to\n4,396 s, all three two-pass runs faster than all three control runs) and\npeak swap from 2.5 to 1.4 GB, with binaries byte-identical in size.\n\n- release.yml: on macOS, a step before Tauri's run does\n  `cargo auditable build --profile \"$PROFILE\" --locked -p purlis-app\n  -p purlis-cli -p persona-statistics --features tauri/custom-protocol\n  --bin purlis --bin charter --bin persona-statistics`, with the same\n  PURLIS_REPORT_INTAKE_DSN (purlis-core's option_env!) and verbosity.\n  No profile or Cargo.toml change.\n- The Tauri step keeps its log, and a macOS step after it warns, and says\n  in the summary, when the second pass compiled purlis-core again.\n- `cargo build --unit-graph` (2026-11-28): every unit of pass 1 is in\n  pass 2 with the same features and profile; pass 2 adds only the app's\n  lib, bin and build script, purlis-crash-handler, and Tauri's and\n  specta's crates.\n- release-features (JS) and the fence test (Rust) accept exactly\n  `--features tauri/custom-protocol`, once and alone, and the JS check\n  hands it to `cargo tree`; any other feature is still an error. The SBOM\n  test admits the first pass as the job's one other compile.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8GKMZCFTEGZV20CWWYQFX77\nPurlis-Persona: steward\n\n* Release macOS build: name the pass-2 check for what it checks, and fix two stale comments (#7851)\n\nReview of the two-pass build: the check step only looks for purlis-core, so it is\nnamed for that and counts units (Compiling lines), not crates. The header of\ntools/release-features.mjs names the one feature it reads instead of refusing, and\nthe intake-address test no longer speaks of one cargo run.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8GKMZCFTEGZV20CWWYQFX77\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T13:36:29Z",
+          "tree_id": "59d6eb8f40639ecc8d0d011a6fef989c6df2d568",
+          "url": "https://github.com/purlis/purlis/commit/dbff16b0ff972432f881501f46e3780b9acb7156"
+        },
+        "date": 1795962933347,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.4500325,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.439, 0.444, 0.450, 0.453, 0.467 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3232705,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.242, 16.272, 16.323, 16.350, 16.437 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.427408,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.929, 101.412, 101.427, 101.664, 102.639 ms"
           }
         ]
       }
