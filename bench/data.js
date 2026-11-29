@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795924893040,
+  "lastUpdate": 1795925830220,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -60102,6 +60102,48 @@ window.BENCHMARK_DATA = {
             "value": 100.67513500000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.400, 100.563, 100.675, 102.399, 102.932 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "483551845e48e76adae1867ebe2c15340daa5355",
+          "message": "FS-C3 follow-ups: a strict naming bound and its cost gate (#8092) (#8102)\n\n* FS-C3 follow-ups: a strict naming bound and its cost gate (#8092)\n\n- A short read moves a chat from soon to next on any second short\n  answer, timed or not, and a read for another chat's end leaves the\n  timed read armed: at most two more namings however close ends come.\n- A chat's first end that loses the race to the log is asked again\n  (the was !== undefined guard is gone).\n- A move from unknown logs no finish, so a chat starting costs none.\n- G1b gains a moment: chats waiting mid-turn while others end, the\n  names gated per end.\n\nPart of #7889.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JE7AFVE8DGDXMHB4WG6P1H\nPurlis-Persona: steward\n\n* fix(app): keep the 1 s grace under the strict naming bound; unknown to failed is asked again (#8092 review round 1)\n\nA chat whose second short answer comes while its timed read again is armed\nis held, not due, until that timer fires, so its last naming is never\nearlier than the timed read. A move from unknown straight to failed logs a\nfinish (RunEnded(Some)) and is asked again. Docs state the limits that are\nleft.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JHZRZGT5BWEJ338A0H2VQ9\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T03:37:23Z",
+          "tree_id": "3397a953708eb8cee8a64b3736a0953e188402d6",
+          "url": "https://github.com/purlis/purlis/commit/483551845e48e76adae1867ebe2c15340daa5355"
+        },
+        "date": 1795925820788,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.695013,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.676, 0.681, 0.695, 0.699, 0.720 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.718287500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.604, 16.618, 16.718, 16.721, 16.779 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.595542,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.485, 101.504, 102.596, 103.130, 103.178 ms"
           }
         ]
       }
