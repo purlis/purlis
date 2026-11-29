@@ -9,7 +9,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, within } from "storybook/test";
 import { mockIPC } from "@tauri-apps/api/mocks";
-import type { IdentitiesShown, IdentityRow, IdentityStand } from "./bindings";
+import type { IdentitiesShown, IdentityRow } from "./bindings";
 import { AgentIdentityTab } from "./AgentIdentityTab";
 
 const NONE: IdentitiesShown = {
@@ -23,20 +23,11 @@ const ROW: IdentityRow = {
   host: "github.com",
   app: "Iv23liExample",
   personas: ["steward", "reviewer"],
-  acts_as: "acme-purlis-agent",
-  repos: 12,
-  settings_page: "https://github.com/organizations/acme/settings/apps/acme-purlis-agent",
+  acts_as: null,
+  repos: null,
+  settings_page: null,
   trouble: null,
   by_hand: false,
-};
-
-const STAND: IdentityStand = {
-  acts_as: "acme-purlis-agent",
-  owner: "acme",
-  installed: true,
-  workflows: false,
-  install_page: "https://github.com/apps/acme-purlis-agent/installations/new",
-  settings_page: "https://github.com/organizations/acme/settings/apps/acme-purlis-agent",
 };
 
 function answers(shown: IdentitiesShown, more: Record<string, unknown> = {}) {
@@ -58,7 +49,7 @@ const meta: Meta<typeof AgentIdentityTab> = {
 export default meta;
 type Story = StoryObj<typeof AgentIdentityTab>;
 
-const PENDING = { app: "Iv23liExample", stand: STAND, trouble: null };
+const PENDING = { app: "Iv23liExample", stand: null, trouble: null };
 
 export const Reading: Story = {
   beforeEach: () => mockIPC(() => new Promise(() => {})),
@@ -100,7 +91,9 @@ export const Removed: Story = {
     answers(
       { ...NONE, rows: [ROW] },
       {
-        agent_identity_remove: { settings_page: ROW.settings_page },
+        agent_identity_remove: {
+          settings_page: "https://github.com/organizations/acme/settings/apps/acme-purlis-agent",
+        },
       },
     ),
   play: async ({ canvasElement }) => {

@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { BadgeCheck, ExternalLink } from "lucide-react";
+import { BadgeCheck } from "lucide-react";
 import {
   commands,
   type IdentitiesShown,
@@ -15,7 +15,6 @@ import {
 import { answer, whyOf } from "./commandAnswer";
 import { Notice } from "./Notice";
 import { askSettingsLink, type SettingsLink } from "./settings/links";
-import { Badge } from "./ui/badge/Badge";
 import { EmptyState } from "./ui/empty-state/EmptyState";
 import { Button, ButtonRow } from "./ui/button/Button";
 import { Fact, Facts } from "./ui/card/Facts";
@@ -30,8 +29,6 @@ import { AlertDialog } from "./ui/dialog/Dialog";
  * key names, and GitHub.
  */
 
-const Out = () => <ExternalLink aria-hidden size={14} />;
-
 /** A page of GitHub's, opened in the person's browser, or `onFail` told it didn't open. */
 function openPage(page: string, onFail: (why: string) => void) {
   void openUrl(page).catch(() => onFail("The browser didn't open. Try again."));
@@ -40,64 +37,36 @@ function openPage(page: string, onFail: (why: string) => void) {
 /** Settings › You › Accounts, where one sign-in per forge host is made (ADR 0128). */
 const ACCOUNTS: SettingsLink = { group: "you.accounts" };
 
-const said = (row: IdentityRow) =>
-  row.acts_as === null
-    ? `App ${row.app}`
-    : `${row.acts_as} on ${row.repos ?? 0} ${row.repos === 1 ? "repo" : "repos"}`;
-
-function Row({
-  row,
-  busy,
-  onRemove,
-  onOpenFailed,
-}: {
-  row: IdentityRow;
-  busy: boolean;
-  onRemove: () => void;
-  onOpenFailed: (why: string) => void;
-}) {
-  const proved = row.acts_as !== null && row.trouble === null;
+/**
+ * **A line of the project's, as purlis can tell it without GitHub** (#8244): the App's client id and
+ * who uses it. Nothing is proved, so nothing says what the App acts as.
+ */
+function Row({ row, busy, onRemove }: { row: IdentityRow; busy: boolean; onRemove: () => void }) {
   return (
     <section className="agent-identity-row" aria-label={row.host}>
       <header className="agent-identity-row-head">
         <h2 className="agent-identity-title ui-text-title">{row.host}</h2>
-        {proved && <Badge variant="ok">Set up</Badge>}
       </header>
       <Facts aria-label={`The identity on ${row.host}`}>
-        <Fact label="Acts as">{said(row)}</Fact>
+        <Fact label="App client ID">{row.app}</Fact>
         <Fact label="Who uses it">{row.personas.join(", ")}</Fact>
       </Facts>
-      {row.by_hand && (
+      {row.by_hand ? (
         <p className="agent-identity-term">
           This line was written by hand, so purlis doesn't check or remove it. To remove it, take it
           out of your project's settings.
         </p>
-      )}
-      {row.trouble && (
-        <p className="agent-identity-term">GitHub couldn't confirm this. {row.trouble}</p>
-      )}
-      {(!row.by_hand || row.settings_page) && (
+      ) : (
         <ButtonRow size="md">
-          {!row.by_hand && (
-            <Button
-              variant="secondary"
-              aria-disabled={busy || undefined}
-              onPress={() => {
-                if (!busy) onRemove();
-              }}
-            >
-              Remove
-            </Button>
-          )}
-          {row.settings_page && (
-            <Button
-              variant="ghost"
-              icon={<Out />}
-              onPress={() => openPage(row.settings_page ?? "", onOpenFailed)}
-            >
-              Open on GitHub
-            </Button>
-          )}
+          <Button
+            variant="secondary"
+            aria-disabled={busy || undefined}
+            onPress={() => {
+              if (!busy) onRemove();
+            }}
+          >
+            Remove
+          </Button>
         </ButtonRow>
       )}
     </section>
@@ -271,7 +240,6 @@ export function AgentIdentityTab({ plane }: { plane: PlaneId }) {
           row={row}
           busy={busy}
           onRemove={() => setRemoving({ host: row.host, app: row.app })}
-          onOpenFailed={setTrouble}
         />
       ))}
       {shown?.pending.map((pending) => (

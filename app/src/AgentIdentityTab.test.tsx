@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it } from "vitest";
 import { SETTINGS_LINK, type SettingsLinkAsk } from "./settings/links";
-import type { IdentitiesShown, IdentityRow, IdentityStand } from "./bindings";
+import type { IdentitiesShown, IdentityRow } from "./bindings";
 import { AgentIdentityTab } from "./AgentIdentityTab";
 
 const NONE: IdentitiesShown = {
@@ -20,21 +20,15 @@ const ROW: IdentityRow = {
   host: "github.com",
   app: "Iv23li",
   personas: ["steward"],
-  acts_as: "acme-purlis-agent",
-  repos: 12,
-  settings_page: "https://github.com/organizations/acme/settings/apps/acme-purlis-agent",
+  acts_as: null,
+  repos: null,
+  settings_page: null,
   trouble: null,
   by_hand: false,
 };
 
-const STAND: IdentityStand = {
-  acts_as: "acme-purlis-agent",
-  owner: "acme",
-  installed: true,
-  workflows: false,
-  install_page: "https://github.com/apps/acme-purlis-agent/installations/new",
-  settings_page: "https://github.com/organizations/acme/settings/apps/acme-purlis-agent",
-};
+/** The App's page a removal answers with, where what remains on GitHub is deleted. */
+const REMOVED_PAGE = "https://github.com/organizations/acme/settings/apps/acme-purlis-agent";
 
 /** The commands, each answered from `answers`, with what each was asked. */
 function fake(answers: Record<string, unknown>) {
@@ -76,18 +70,20 @@ describe("Agent identity", () => {
     expect(screen.queryByRole("button", { name: "Create the GitHub App" })).toBeNull();
   });
 
-  it("shows what a row acts as, on how many repos and for whom", async () => {
+  it("shows a row's App by its client id and who uses it, and nothing GitHub would say", async () => {
     fake({ agent_identities: { ...NONE, rows: [ROW] } });
     render(<AgentIdentityTab plane="p" />);
     const row = await screen.findByRole("region", { name: "github.com" });
-    expect(within(row).getByText("acme-purlis-agent on 12 repos")).toBeTruthy();
+    expect(within(row).getByText("Iv23li")).toBeTruthy();
     expect(within(row).getByText("steward")).toBeTruthy();
+    expect(within(row).queryByText(/repos?$/)).toBeNull();
+    expect(within(row).queryByRole("button", { name: "Open on GitHub" })).toBeNull();
   });
 
   it("asks before removing, then says what remains on GitHub", async () => {
     const asked = fake({
       agent_identities: { ...NONE, rows: [ROW] },
-      agent_identity_remove: { settings_page: ROW.settings_page },
+      agent_identity_remove: { settings_page: REMOVED_PAGE },
     });
     render(<AgentIdentityTab plane="p" />);
     await userEvent.click(await screen.findByRole("button", { name: "Remove" }));
@@ -100,8 +96,8 @@ describe("Agent identity", () => {
 
   it("offers an App made and never finished for removal alone", async () => {
     const asked = fake({
-      agent_identities: { ...NONE, pending: [{ app: "Iv23li", stand: STAND, trouble: null }] },
-      agent_identity_remove: { settings_page: ROW.settings_page },
+      agent_identities: { ...NONE, pending: [{ app: "Iv23li", stand: null, trouble: null }] },
+      agent_identity_remove: { settings_page: REMOVED_PAGE },
     });
     render(<AgentIdentityTab plane="p" />);
     const row = await screen.findByRole("region", { name: "App Iv23li" });
