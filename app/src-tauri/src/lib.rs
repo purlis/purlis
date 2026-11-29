@@ -211,6 +211,7 @@ mod poolfollow;
 mod poolprofiles;
 mod poolsetuptab;
 mod poolsignin_confirm;
+mod poolstatus;
 mod pooltools;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod portal;
@@ -2847,10 +2848,6 @@ struct ChatRestart {
     /// so it was not made. Still owed, and the window asks for it again once the chat is at a
     /// pause, which may be now.
     ask_again: bool,
-    /// **What its pane typed while it was hibernated, which no program read** (SC-4d, #7633):
-    /// handed back with the woken run, for its pane to show unsent. Never typed into it: its
-    /// delivery is SC-4j's (#7639). None where nothing was typed, or the chat was not woken.
-    unsent: Option<String>,
 }
 
 /// **Restarts chat `session`**: the same chat on its conversation, started again with the
@@ -2906,7 +2903,6 @@ fn restarted(
             notices: Vec::new(),
             not_yet: Some(planes::WAITS_FOR_ITS_NEXT_PAUSE.to_owned()),
             ask_again: true,
-            unsent: None,
         });
     }
     match held.restart_chat(session, size, when)? {
@@ -2915,14 +2911,12 @@ fn restarted(
             notices: held.chats().start_notes(started),
             not_yet: None,
             ask_again: false,
-            unsent: held.hibernated().handed_back(started),
         }),
         planes::Restarted::NotYet(why) => Ok(ChatRestart {
             chat: None,
             notices: Vec::new(),
             not_yet: Some(why.to_owned()),
             ask_again: false,
-            unsent: None,
         }),
     }
 }
@@ -3725,6 +3719,8 @@ fn commands() -> Builder<tauri::Wry> {
         .typ::<smartclose::SmartClosing>()
         // What `chats-reconnecting` carries (#2496).
         .typ::<reconnecting::ChatsReconnecting>()
+        // What `chat-hibernation-changed` carries (SC-4j, #7639): a woken run's unread text rides it.
+        .typ::<hibernation::Changed>()
         // What `fresh-runners-kept` carries (#4569).
         .typ::<freshkept::FreshRunnersKept>()
         // What `prerequisites-changed` carries, `project_prerequisites` answers and the hook socket

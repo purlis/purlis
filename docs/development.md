@@ -207,6 +207,19 @@ which then pushes the new pins to the branch `parity-fixture-images/pins` and na
 link in the run's notices: open its pull request from there, so its checks run, and merge it. Never write a digest into the manifest by hand: `fixture-images.mjs pin` records the source
 with it.
 
+The runner image's OS and apt layer is pinned the same way (#8248): `runner-image/base.json`
+pins `ghcr.io/purlis/purlis-runner-base`, the `base` stage of `runner-image/Dockerfile`, and every
+CI build of the image (`runner-image/build-here.sh`, and `runner-image.yml`'s build of a pull
+request) adds only purlis's own layers to it. A release does not use the pin: it builds the base
+from Ubuntu's archive, with that day's packages. A change to the Dockerfile up to and including
+its `base` stage, comments included, makes the pin stale, and your pull
+request's builds then make the base themselves, from the archive, with a warning. Once it is on
+main, `.github/workflows/runner-image-base.yml` builds the base, attests it, and pushes the new pin
+to the branch `runner-image-base/pins`; it does so each Monday too. Open that branch's pull
+request from the compare link in the run's notices, so its checks run, and merge it: until then
+CI stays on the old pin, or builds the base itself. `fixture-images.mjs --manifest
+runner-image/base.json pin runner-base <ref>` is what writes the pin, never a hand edit.
+
 The fault suite is `crates/purlis-core/tests/it/a_live_remote_chat_survives_the_faults_that_define_trust.rs`:
 fifteen cases, one test each, each putting a fault under a live chat with
 `tests/remote-faults/faults.sh` (`drop`, `blackhole`, `slow`, `restart-sshd`, `rotate-hostkey`,

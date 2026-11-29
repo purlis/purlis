@@ -1,6 +1,8 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import { clockNow } from "./rowClock";
+
 /**
  * The day headings the right side's lists are grouped under (#1674, B-9): **Today**,
  * **Yesterday** and **Earlier**, the way an editor's timeline says recency without a column of
@@ -51,7 +53,7 @@ export function isDated<T>(items: readonly T[], noteOf: (item: T) => string | nu
 export function byDay<T>(
   items: readonly T[],
   noteOf: (item: T) => string | null,
-  now: Date = new Date(),
+  now: Date = new Date(clockNow()),
 ): { day: Day; items: T[] }[] {
   const today = dayOf(now);
   const dayBefore = new Date(now);

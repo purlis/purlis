@@ -12,9 +12,9 @@ import {
   HibernatedNotice,
   UnsentNotice,
   hibernateRefused,
-  unsentHandedBack,
+  useHibernationChanges,
 } from "./HibernatedNotice";
-import type { ChatHibernation } from "./bindings";
+import type { ChatHibernation, HandedBack } from "./bindings";
 
 /**
  * A chat the person hibernated says so on its pane (SC-4a, #7630), with Resume, its restart on
@@ -94,28 +94,154 @@ describe("what the person typed into a hibernated chat (SC-4d, #7633)", () => {
       await emit(HIBERNATION_CHANGED, { plane: PLANE, session: 7, hibernated: true });
     });
     expect(await screen.findByRole("status", { name: "Hibernated" })).toHaveTextContent(
-      "What you typed since was not sent, and is kept until you resume it: go on",
+      "What you typed since was not sent, and is kept until it wakes: “go on”.",
     );
   });
 
-  it("survives its Resume: the woken pane shows it, unsent, until it is put away", async () => {
-    core(null);
-    render(<UnsentNotice plane={PLANE} session={8} />);
-    expect(screen.queryByRole("status", { name: "Not sent" })).toBeNull();
-    // What the core hands back with the woken run, chat 8 in chat 7's place.
-    act(() => unsentHandedBack(PLANE, 8, "go on\r"));
+  it("says why typing in it did not wake it, as a sentence of its own (SC-4j, #7639)", async () => {
+    core({ by: "operator", unsent: "go on\r", not_woken: "the kill switch is thrown" });
+    render(<HibernatedNotice plane={PLANE} session={7} onResume={() => {}} />);
+    const said = await screen.findByRole("status", { name: "Hibernated" });
+    expect(said).toHaveTextContent(
+      "What you typed since was not sent, and is kept until it wakes: “go on”. purlis could not wake it: the kill switch is thrown.",
+    );
+    expect(screen.getByRole("button", { name: "Resume" })).toBeVisible();
+  });
+
+  it("says the reason of the latest refused wake once the core says it changed", async () => {
+    const held = core({
+      by: "operator",
+      unsent: "go on\r",
+      not_woken: "the kill switch is thrown",
+    });
+    render(<HibernatedNotice plane={PLANE} session={7} onResume={() => {}} />);
+    await screen.findByText(/the kill switch is thrown/);
+    held.hibernate({
+      by: "operator",
+      unsent: "go on\r",
+      not_woken: "its harness would not start.",
+    });
+    await act(async () => {
+      await emit(HIBERNATION_CHANGED, { plane: PLANE, session: 7, hibernated: true });
+    });
+    const said = await screen.findByRole("status", { name: "Hibernated" });
+    expect(said).toHaveTextContent("purlis could not wake it: its harness would not start.");
+    expect(said).not.toHaveTextContent("kill switch");
+  });
+});
+
+describe("what a woken chat never read, handed back (SC-4j, #7639)", () => {
+  /** A core that is asked nothing about it: what was handed back rides the event itself. */
+  function quietCore() {
+    const asked: string[] = [];
+    mockIPC(
+      (cmd) => {
+        asked.push(cmd);
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    return asked;
+  }
+
+  /** The plane's own listener, mounted whether or not a pane of the chat is. */
+  function Plane() {
+    useHibernationChanges(PLANE, () => {});
+    return null;
+  }
+
+  /** A pane's notices for chat `session`. */
+  function pane(session: number) {
+    return (
+      <>
+        <HibernatedNotice plane={PLANE} session={session} onResume={() => {}} />
+        <UnsentNotice plane={PLANE} session={session} />
+      </>
+    );
+  }
+
+  const BACK: HandedBack = {
+    text: "go on\r",
+    why: "Its new run ended before it was ready to read it.",
+    sessions: [9, 8],
+  };
+
+  /** The core telling the window, for each session `back` names, as it does. */
+  async function handedBack(back: HandedBack) {
+    await act(async () => {
+      for (const session of back.sessions) {
+        await emit(HIBERNATION_CHANGED, {
+          plane: PLANE,
+          session,
+          hibernated: false,
+          handed_back: back,
+        });
+      }
+    });
+  }
+
+  it("is shown on the pane once the core says so, unsent, with why, until it is put away", async () => {
+    const asked = quietCore();
+    render(
+      <>
+        <Plane />
+        {pane(8)}
+      </>,
+    );
+    await handedBack(BACK);
     const said = await screen.findByRole("status", { name: "Not sent" });
     expect(said).toHaveTextContent(
-      "This chat was hibernated when you typed this, so it was not sent: go on Type it again if you still want it.",
+      "This chat was woken, but what you typed before it was ready was not sent: “go on”. Its new run ended before it was ready to read it. Type it again if you still want it.",
     );
-    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    // The notice asks the core nothing: only the band reads the chat's hibernation.
+    expect(asked.filter((cmd) => !cmd.startsWith("plugin:event|"))).toEqual(
+      asked.filter((cmd) => cmd === "chat_hibernated"),
+    );
+    await userEvent.click(screen.getByRole("button", { name: /Dismiss/ }));
     expect(screen.queryByRole("status", { name: "Not sent" })).toBeNull();
   });
 
-  it("is shown on no other chat's pane", async () => {
-    core(null);
-    render(<UnsentNotice plane={PLANE} session={9} />);
-    act(() => unsentHandedBack(PLANE, 10, "elsewhere"));
+  it("is kept when no pane of the chat is mounted as the core says so, and shown once one is", async () => {
+    // SC-4j fix round 4, B1: the person typed into a hibernated chat and switched tabs while it
+    // woke; its woken run ended before its first hook. Only the plane heard it.
+    quietCore();
+    const { rerender } = render(<Plane />);
+    await handedBack(BACK);
+    rerender(
+      <>
+        <Plane />
+        {pane(9)}
+      </>,
+    );
+    expect(await screen.findByRole("status", { name: "Not sent" })).toHaveTextContent("go on");
+    await userEvent.click(screen.getByRole("button", { name: /Dismiss/ }));
+  });
+
+  it("is still shown once the pane swaps to the woken run, and put away from both", async () => {
+    quietCore();
+    const { rerender } = render(
+      <>
+        <Plane />
+        {pane(8)}
+      </>,
+    );
+    await handedBack(BACK);
+    await screen.findByRole("status", { name: "Not sent" });
+    rerender(
+      <>
+        <Plane />
+        {pane(9)}
+      </>,
+    );
+    expect(await screen.findByRole("status", { name: "Not sent" })).toHaveTextContent("go on");
+    await userEvent.click(screen.getByRole("button", { name: /Dismiss/ }));
+    expect(screen.queryByRole("status", { name: "Not sent" })).toBeNull();
+    rerender(
+      <>
+        <Plane />
+        {pane(8)}
+      </>,
+    );
     await act(async () => {
       await Promise.resolve();
     });
