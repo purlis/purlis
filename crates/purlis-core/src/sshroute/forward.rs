@@ -425,8 +425,8 @@ pub fn hold_noting(from: &Opening<'_>) -> Result<(PathBuf, bool), String> {
     Ok((socket, true))
 }
 
-/// The number of each pool's forward as this process last opened it: a forward opened again,
-/// here or by another process's dropping, is another number.
+/// The number of each pool's forward as this process last opened it: each opening takes a new
+/// one, the first and every one after a drop alike, whoever's forward it replaced.
 static OPENINGS: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
 
 fn next_opening() -> u64 {
@@ -436,7 +436,9 @@ fn next_opening() -> u64 {
 
 /// **Which opening of pool `pool`'s forward this process holds**, where it holds one: what a
 /// check made over the forward is kept against, so it holds for as long as that forward does
-/// and no longer (#7866). One dropped, let go of or opened again answers another, or none.
+/// and no longer (#7866). A forward let go of answers none; one opened again answers its new
+/// number. One that has dropped keeps its number until the next [`hold_noting`] finds it gone
+/// and opens it again, and that hold is what every check of the pool's engine is asked after.
 #[must_use]
 pub fn opening_of(pool: &str) -> Option<u64> {
     let slot = slot_held(pool)?;

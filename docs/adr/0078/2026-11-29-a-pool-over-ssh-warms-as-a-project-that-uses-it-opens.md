@@ -18,12 +18,19 @@ the ruling asked.
    (the machine is off, the pin no longer holds) is said in the log, and holds back no start:
    what it failed on is not kept as a failing forward, so the start that needs the pool tries its
    machine afresh rather than being answered the warm's failure while it waits to try again. A
-   pin found changed is kept for the window as any check's is, and the pool's row says so.
-3. **The setting is the pool's, on this machine.** `warmOnOpen` on its row of `runners.json`,
-   set from its row in Settings › This machine › Pools (*Connect to `<machine>` when a project
-   opens*). It is written only as `false`, so a purlis before it reads the file as it did. Off,
+   start that failed before it keeps its wait as it was: a warm neither clears it nor makes it
+   longer. A pin found changed is kept for the window as any check's is, and the pool's row says
+   so.
+3. **The setting is the pool's, on this machine, beside `runners.json` and never in it.** Set from
+   the pool's row in Settings › This machine › Pools (*Connect to `<machine>` when a project
+   opens*), the pools turned off are named in `pools-not-warmed.json` (docs/plane-format.md). A
+   purlis before it refuses the whole of `runners.json` on a key it does not know, so a key there
+   would cost a machine that goes back to an older purlis every pool it has; this file an older
+   purlis never reads, and going back costs only the warming. The file is absent while every pool
+   warms. One that cannot be read warms no pool, since which were turned off is not known. Off,
    nothing reaches the pool's machine until a chat needs it. Turning it either way makes nothing
-   again: it is no part of what defines the pool.
+   again: it is no part of what defines the pool. A pool's name goes from the file as the pool is
+   removed, so one added again under it warms, as a new pool does.
 4. **Only a pool reached over SSH has it.** A pool on this machine has no forward, and one over
    Docker's TLS API opens no connection to hold; their rows show no such setting.
 5. **A pin check holds for the life of its forward** (ruled on 2026-11-29). Before, an engine
@@ -36,3 +43,12 @@ the ruling asked.
    ends the forward's `ssh` by its own keepalives (`ServerAliveInterval`), and the next ask opens
    a new forward and checks again. A pool over Docker's TLS API holds no connection to tie a
    check to, and keeps its 30 seconds.
+
+   **What is left of the risk.** An engine replaced behind a forward that stays up (Docker
+   reinstalled, or another daemon put on the socket the route names, while the forward's `ssh`
+   runs on) is not checked against the pin again until the forward drops, is let go of, or the
+   person presses Check again. Before, it was checked again within 30 seconds. Doing it takes root
+   or the `docker` group on the pinned host, and the host's own key is still checked at every
+   forward's opening, so it is the host's own administrator, whom the pin already trusts with the
+   engine. A chat is never run past a check that failed: any check that finds the engine
+   otherwise ends what goes over the forward at once.

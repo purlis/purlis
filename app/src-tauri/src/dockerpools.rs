@@ -480,10 +480,14 @@ pub async fn set_remote_pool_owned(
 pub async fn set_pool_warms_on_open(name: String, on: bool) -> Result<(), String> {
     #[cfg(unix)]
     {
-        crate::answer("set_pool_warms_on_open", "keeping your setting", move || {
-            purlis_core::runners::set_pool_warms_on_open(&config_root()?, &name, on)
-                .map_err(|why| why.to_string())
-        })
+        crate::answer(
+            "set_pool_warms_on_open",
+            "keeping your setting",
+            move || {
+                purlis_core::runners::set_pool_warms_on_open(&config_root()?, &name, on)
+                    .map_err(|why| why.to_string())
+            },
+        )
         .await
     }
     #[cfg(not(unix))]

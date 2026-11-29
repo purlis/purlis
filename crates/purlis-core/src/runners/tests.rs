@@ -766,7 +766,7 @@ fn a_file_of_an_unknown_shape_is_refused_whole_and_never_replaced() {
         serde_json::json!({ "version": 1, "runners": [], "pools": [row, row] }).to_string(),
         with(&|row| row["kind"] = "podman".into()),
         with(&|row| row["owned"] = true.into()),
-        // Warming is a pool on another machine's (#7866), and a yes or no.
+        // Warming is never a key of a pool's row (#7866): an older purlis would refuse the file.
         with(&|row| row["warmOnOpen"] = false.into()),
         with(&|row| row["mintInCluster"] = true.into()),
         with(&|row| row["image"] = "ghcr.io/purlis/purlis-runner:latest".into()),
@@ -2326,9 +2326,13 @@ fn only_a_pool_on_another_machine_is_marked_owned() {
 
 /// **A pool on another machine warms when a workspace that uses it opens, unless the person
 /// turned it off** (#7866, #7186 Q5): on by default and left out of its row, so a build before it
-/// reads the row as it did; off is written `"warmOnOpen": false`, and turned on again is left out.
+/// **A pool warms on open by default, and turning it off leaves `runners.json` as it was**
+/// (#7866): every key of that file is one an older purlis must know, and it refuses the whole file
+/// on one it does not, so the pools turned off are named in a file of their own beside it, which
+/// an older purlis never reads. Turned on again, and with the pool forgotten, its name goes.
+/// Seen red: with `"warmOnOpen": false` on the pool's row, `runners.json` changed.
 #[test]
-fn a_pool_warms_on_open_by_default_and_only_off_is_written() {
+fn a_pool_warms_on_open_by_default_and_off_leaves_runners_json_as_an_older_purlis_reads_it() {
     let config = tempfile::tempdir().unwrap();
     record_pool(
         config.path(),
@@ -2336,13 +2340,27 @@ fn a_pool_warms_on_open_by_default_and_only_off_is_written() {
     )
     .unwrap();
     let on = the_file(config.path());
-    assert!(on["pools"][0].get("warmOnOpen").is_none(), "{on}");
     assert!(pools(config.path()).unwrap()[0].warms_on_open());
     let digest = pools(config.path()).unwrap()[0].definition_digest();
+    let not_warmed = crate::machine::dir(config.path()).join(NOT_WARMED_FILE);
+    assert!(
+        !not_warmed.exists(),
+        "nothing is written while every pool warms"
+    );
 
     set_pool_warms_on_open(config.path(), "build-box", false).unwrap();
-    assert_eq!(the_file(config.path())["pools"][0]["warmOnOpen"], false);
+    assert_eq!(
+        the_file(config.path()),
+        on,
+        "runners.json is as an older purlis reads it"
+    );
     assert!(!pools(config.path()).unwrap()[0].warms_on_open());
+    let named: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&not_warmed).unwrap()).unwrap();
+    assert_eq!(
+        named,
+        serde_json::json!({"version": 1, "pools": ["build-box"]})
+    );
     assert_eq!(
         pools(config.path()).unwrap()[0].definition_digest(),
         digest,
@@ -2350,7 +2368,36 @@ fn a_pool_warms_on_open_by_default_and_only_off_is_written() {
     );
 
     set_pool_warms_on_open(config.path(), "build-box", true).unwrap();
-    assert_eq!(the_file(config.path()), on);
+    assert!(pools(config.path()).unwrap()[0].warms_on_open());
+    assert!(!not_warmed.exists(), "on again, it is named nowhere");
+
+    set_pool_warms_on_open(config.path(), "build-box", false).unwrap();
+    forget_pool(config.path(), "build-box").unwrap();
+    assert!(
+        !not_warmed.exists(),
+        "a pool added again under the name warms, as a new one does"
+    );
+}
+
+/// **A list of the pools not warmed that cannot be read warms none** (#7866): the person turned
+/// warming off for some pool, and which is not known, so no machine is reached until a chat
+/// needs it; the pools themselves are read as ever.
+#[test]
+fn a_list_of_pools_not_warmed_that_cannot_be_read_warms_none() {
+    let config = tempfile::tempdir().unwrap();
+    record_pool(
+        config.path(),
+        &pool("build-box", Set::default()).on(Some(remote())),
+    )
+    .unwrap();
+    std::fs::write(
+        crate::machine::dir(config.path()).join(NOT_WARMED_FILE),
+        "not json",
+    )
+    .unwrap();
+    let read = pools(config.path()).unwrap();
+    assert_eq!(read.len(), 1);
+    assert!(!read[0].warms_on_open());
 }
 
 /// **Only a pool reached over SSH warms** (#7866): a pool on this machine has no forward to open,

@@ -1087,6 +1087,14 @@ fn a_start_on_a_remote_pool_times_each_of_its_steps() {
         let docker = through(&fixture, pool, &remote).expect("the engine answers");
         runtime.block_on(linked_once(&docker, &made, ours(), runner_pinned.clone()));
     });
+    // **A start long after the check checks no pin again** (#7866, the steward's ruling on Q5):
+    // the check holds for the life of the forward it ran over, not 30 s, as it did before. The
+    // wait is outside the scenario's own timing; the forward's ssh keeps itself alive through it.
+    std::thread::sleep(Duration::from_secs(31));
+    scenario("warming on: a start 31 s after the check", &mut || {
+        let docker = through(&fixture, pool, &remote).expect("the engine answers");
+        runtime.block_on(linked_once(&docker, &made, ours(), runner_pinned.clone()));
+    });
 
     let mut out = format!(
         "### Start on a remote Docker pool over SSH (round trip {rtt} ms, a ping through the forward, median of 5)\n\n"
@@ -1139,7 +1147,7 @@ fn a_start_on_a_remote_pool_times_each_of_its_steps() {
     // Cold, warm, stopped, as the table runs them: #7185's gates, 1.5 × the baseline's 3021, 2041
     // and 2439 ms in all, rounded as that resolution states them. The scenarios of warming on
     // open (#7866) after them are held to the warm start's.
-    let budgets = [4500, 3000, 3700, 3000, 4500, 3000];
+    let budgets = [4500, 3000, 3700, 3000, 4500, 3000, 3000];
     out += "| scenario | link (rows with no parent, ms) | budget (ms) |\n|---|---|---|\n";
     for ((label, _, steps), budget) in table.iter().zip(budgets) {
         out += &format!("| {label} | {} | {budget} |\n", link_ms(steps));
@@ -1207,6 +1215,10 @@ fn a_start_on_a_remote_pool_times_each_of_its_steps() {
         assert!(
             !said(5, step),
             "the first start after a warm open ran {step}: {out}"
+        );
+        assert!(
+            !said(6, step),
+            "a start 31 s after the check, over the same forward, ran {step}: {out}"
         );
     }
     // A step inside another names it, so that the rows with no parent are the ones to sum: the

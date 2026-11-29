@@ -46,6 +46,75 @@ use crate::clusterpool::{self, Claimed, Kubectl, OperatorKey, PoolPin};
 use crate::dockerpool::{ContainerId, Docker, Image, Limits, Made, Runner, User};
 use crate::machine::{RUNNERS_FILE, RUNNERS_LOCK};
 
+/// **The pools this machine does not warm as a project opens** (#7866): beside
+/// [`RUNNERS_FILE`], never in it. Every key of that file is one a purlis before #7866 must know,
+/// and it refuses the whole file on one it does not; this file it never reads.
+pub(crate) const NOT_WARMED_FILE: &str = "pools-not-warmed.json";
+
+/// The pools named in [`NOT_WARMED_FILE`]: none where there is no file, `None` where it cannot be
+/// read, which warms no pool, since which the person turned off is not known.
+fn not_warmed(config_root: &Path) -> Option<std::collections::BTreeSet<String>> {
+    let path = crate::machine::dir(config_root).join(NOT_WARMED_FILE);
+    let text = match purlis_same_user::read_private_file(&path) {
+        Ok(text) => text,
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Some(Default::default()),
+        Err(why) => {
+            tracing::warn!(
+                "purlis: {} could not be read, so no pool warms: {why}",
+                path.display()
+            );
+            return None;
+        }
+    };
+    let read = serde_json::from_str::<serde_json::Value>(&text)
+        .ok()
+        .filter(|value| {
+            value.as_object().is_some_and(|fields| {
+                fields.len() == 2
+                    && fields.get("version").and_then(serde_json::Value::as_u64) == Some(1)
+            })
+        })
+        .and_then(|value| {
+            value
+                .get("pools")?
+                .as_array()?
+                .iter()
+                .map(|name| name.as_str().map(str::to_owned))
+                .collect::<Option<std::collections::BTreeSet<String>>>()
+        });
+    if read.is_none() {
+        tracing::warn!(
+            "purlis: {} is not as purlis writes it, so no pool warms",
+            path.display()
+        );
+    }
+    read
+}
+
+/// Writes `names` as [`NOT_WARMED_FILE`], or takes the file away where it names none.
+fn write_not_warmed(
+    config_root: &Path,
+    names: &std::collections::BTreeSet<String>,
+) -> Result<(), Refused> {
+    let said = |why: std::io::Error| {
+        Refused::Other(format!(
+            "which pools warm as a project opens could not be kept: {why}"
+        ))
+    };
+    let folder = purlis_same_user::PrivateDirectory::open(&crate::machine::dir(config_root))
+        .map_err(said)?;
+    if names.is_empty() {
+        return match std::fs::remove_file(crate::machine::dir(config_root).join(NOT_WARMED_FILE)) {
+            Err(why) if why.kind() != std::io::ErrorKind::NotFound => Err(said(why)),
+            _ => Ok(()),
+        };
+    }
+    let text = serde_json::json!({ "version": 1, "pools": names });
+    folder
+        .replace_file(NOT_WARMED_FILE, format!("{text:#}\n").as_bytes())
+        .map_err(said)
+}
+
 pub mod left;
 
 /// Why a runner was not kept, or the runners could not be read.
@@ -119,9 +188,9 @@ pub struct Pool {
     /// a pool on another machine has one, and only for the pin it was given for. A pin kept again
     /// that differs takes it away ([`Pool::on_engine`]).
     owned: bool,
-    /// **Whether it warms as a project that uses it opens** (#7866, #7186 Q5, `warmOnOpen`): on
-    /// unless the person turned it off, and only of use to a pool reached over SSH
-    /// ([`Pool::warms_on_open`]).
+    /// **Whether it warms as a project that uses it opens** (#7866, #7186 Q5): on unless the
+    /// person turned it off, which [`NOT_WARMED_FILE`] keeps, never its row; only of use to a pool
+    /// reached over SSH ([`Pool::warms_on_open`]).
     warm_on_open: bool,
 }
 
@@ -469,8 +538,6 @@ impl Pool {
             // The person's mark is not how the pool is defined (#6271): taking it back forgets
             // the pool's opt-ins on its own.
             fields.remove("owned");
-            // Warming opens a forward ahead of a start: nothing the runner is made with (#7866).
-            fields.remove("warmOnOpen");
             // These apply from the next attempt, so a change makes nothing again (Q13).
             for limit in crate::poollimits::all() {
                 if limit.takes_effect == crate::poollimits::TakesEffect::NextAttempt {
@@ -713,6 +780,13 @@ fn load(config_root: &Path) -> Result<Held, Refused> {
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let mut pools = pools;
+    let cold = not_warmed(config_root);
+    for pool in &mut pools {
+        pool.warm_on_open = cold
+            .as_ref()
+            .is_some_and(|cold| !cold.contains(pool.name()));
+    }
     as_made(&mut runners, &runner_rows, &pools).ok_or_else(unreadable)?;
     let mut names: Vec<&str> = pools
         .iter()
@@ -1388,6 +1462,14 @@ pub fn forget_pool_locked(config_root: &Path, name: &str, _locked: &Locked) -> R
     held.clusters.retain(|kept| kept.name() != name);
     if held.pools.len() + held.clusters.len() != before {
         write(config_root, &held)?;
+    }
+    // A pool added again under the name warms, as a new one does (#7866). Kept, the name warms
+    // nothing: never a reason to stop a removal that has changed the record.
+    if let Some(mut cold) = not_warmed(config_root).filter(|cold| cold.contains(name)) {
+        cold.remove(name);
+        if let Err(why) = write_not_warmed(config_root, &cold) {
+            tracing::warn!("purlis: pool {name} is still named as not warmed: {why}");
+        }
     }
     // A pin change found of it goes with it (#6270).
     crate::poolsetup::pinchange::holds(name);
@@ -2173,10 +2255,6 @@ fn pool_to_row(pool: &Pool) -> serde_json::Value {
     if pool.owned() {
         row["owned"] = row["pin"].clone();
     }
-    // Left out while on, its default, so a build before #7866 reads the row as it did.
-    if !pool.warm_on_open && pool.over_ssh() {
-        row["warmOnOpen"] = false.into();
-    }
     row["image"] = pool.image().as_str().into();
     let set = pool.set();
     if let Some(millicpus) = set.millicpus {
@@ -2304,7 +2382,6 @@ fn plain_pool_from_row(row: &serde_json::Value) -> Option<Pool> {
         "tls",
         "dockerContext",
         "owned",
-        "warmOnOpen",
     ];
     if fields
         .keys()
@@ -2320,8 +2397,7 @@ fn plain_pool_from_row(row: &serde_json::Value) -> Option<Pool> {
                 && !fields.contains_key("identity")
                 && !fields.contains_key("tls")
                 && !fields.contains_key("dockerContext")
-                && !fields.contains_key("owned")
-                && !fields.contains_key("warmOnOpen") =>
+                && !fields.contains_key("owned") =>
         {
             None
         }
@@ -2337,11 +2413,8 @@ fn plain_pool_from_row(row: &serde_json::Value) -> Option<Pool> {
             Some(owned) == fields.get("pin")
         }
     };
-    // Only off is written (#7866): on is its default, left out.
-    let warm_on_open = match fields.get("warmOnOpen") {
-        None => true,
-        Some(on) => on.as_bool()?,
-    };
+    // Read beside the file, never in its row (#7866, [`NOT_WARMED_FILE`]).
+    let warm_on_open = true;
     // A key that is there must be a number of its kind; one left out is the default.
     fn count<T: TryFrom<u64>>(value: Option<&serde_json::Value>) -> Option<Option<T>> {
         match value {
@@ -3073,7 +3146,7 @@ pub fn set_remote_owned(
 /// kept stays.
 pub fn set_pool_warms_on_open(config_root: &Path, name: &str, on: bool) -> Result<(), Refused> {
     let _locked = lock(config_root);
-    let mut held = load(config_root)?;
+    let held = load(config_root)?;
     let Some(at) = held
         .pools
         .iter()
@@ -3086,8 +3159,21 @@ pub fn set_pool_warms_on_open(config_root: &Path, name: &str, on: bool) -> Resul
     if held.pools[at].warm_on_open == on {
         return Ok(());
     }
-    held.pools[at] = held.pools[at].clone().warming_on_open(on);
-    write(config_root, &held)
+    let Some(mut cold) = not_warmed(config_root) else {
+        return Err(Refused::Other(format!(
+            "{} is not as purlis writes it, so which pools warm as a project opens is not known; \
+             remove it, and every pool warms again",
+            crate::machine::dir(config_root)
+                .join(NOT_WARMED_FILE)
+                .display()
+        )));
+    };
+    if on {
+        cold.remove(name);
+    } else {
+        cold.insert(name.to_owned());
+    }
+    write_not_warmed(config_root, &cold)
 }
 
 /// **Records the cluster pool `pool`, once** (#3292), under `_locked`: refused where a pool or

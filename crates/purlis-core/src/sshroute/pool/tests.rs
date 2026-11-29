@@ -424,3 +424,39 @@ fn check_again_forgets_every_engine_checked_over_ssh() {
     forget_every_check();
     assert!(!CHECKED.lock().unwrap().contains_key("checked-before"));
 }
+
+/// **A warm leaves an earlier start's back-off as it found it** (#7866): a start that failed is
+/// waiting before its machine is tried again, and a project opening meanwhile neither clears that
+/// wait nor adds one of its own.
+/// Seen red: the warm's failure forgot the failing forward the start had left.
+#[cfg(unix)]
+#[test]
+fn a_warm_leaves_the_back_off_an_earlier_start_left() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let ssh = dir.path().join("ssh");
+    std::fs::write(&ssh, "#!/bin/sh\nexit 255\n").unwrap();
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (links, settings) = (dir.path().join("l"), dir.path().join("s"));
+    let remote = crate::runners::tests::remote_on("backing-off");
+    let image = crate::dockerpool::Image::pinned(&format!(
+        "ghcr.io/purlis/purlis-runner@sha256:{}",
+        "4f".repeat(32)
+    ))
+    .unwrap();
+    let pool = crate::runners::Pool::new("warm-backing-off", image, crate::runners::Set::default())
+        .unwrap()
+        .on(Some(remote.clone()));
+    let docker =
+        crate::dockerpool::tests::FakeDocker::new(&crate::dockerpool::tests::inspected()).docker();
+
+    let started = Failing::first(silent(), Instant::now());
+    note_failing("warm-backing-off", &remote.pin, started.clone());
+    assert!(warm_through(&docker, &ssh, &pool, &links, &settings).is_err());
+    assert_eq!(
+        failing("warm-backing-off", &remote.pin),
+        Some(started),
+        "the start's wait is the start's"
+    );
+    forget_failing("warm-backing-off");
+}

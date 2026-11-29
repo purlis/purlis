@@ -2172,12 +2172,7 @@ export const commands = {
 	addClusterPool: __WINDOW_ONLY_LIMIT_REFUSED,
 	setClusterPoolOwned: __WINDOW_ONLY_RESULT,
 	setRemotePoolOwned: __WINDOW_ONLY_RESULT,
-	/**
-	 *  **The person turns pool `name`'s warming on open on or off** (#7866, #7186 Q5): on, a project
-	 *  that uses it opening opens its forward and checks its engine's pin; off, nothing reaches its
-	 *  machine until a chat needs it. The window's alone: no chat reaches it.
-	 */
-	setPoolWarmsOnOpen: (name: string, on: boolean) => typedError<null, string>(__TAURI_INVOKE("set_pool_warms_on_open", { name, on })),
+	setPoolWarmsOnOpen: __WINDOW_ONLY_RESULT,
 	poolsMintingWithoutAsking: __WINDOW_ONLY_RESULT,
 	putAwayPoolMintingNotice: __WINDOW_ONLY_RESULT,
 	poolProfiles: __WINDOW_ONLY_RESULT,
