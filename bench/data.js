@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795946714441,
+  "lastUpdate": 1795952441801,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -60480,6 +60480,48 @@ window.BENCHMARK_DATA = {
             "value": 102.022306,
             "unit": "ms",
             "extra": "median of 5 runs: 100.341, 101.972, 102.022, 102.119, 102.127 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a8bc6aa95256867086a3f4f1b9781f86306fd0e2",
+          "message": "Runner image: OS and apt layer built on main and pinned by digest, so an archive outage cannot red CI (#8248) (#8250)\n\n* Runner image: build its OS and apt layer on main and pin it by digest (#8248)\n\nThe base stage of runner-image/Dockerfile (Ubuntu, the archive's packages, gh, glab and the\nuser) is built by the new runner-image-base.yml on main, for amd64 and arm64, attested, and\npinned by digest in runner-image/base.json beside its source. The release's build and each CI\njob's are handed the pin as BASE and add only purlis's own layers, so no PR or main run asks\nUbuntu's archive. A stale or missing pin builds the base in the job and, when apt fails,\nnames the archive as the one cause. ADR 0078 amended (D-8248-1 to 4).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8KA38NNR8JVPDTZRCC4EJ49\nPurlis-Persona: steward\n\n* Runner image: a release builds its apt layer fresh, and only CI uses the pin (#8248, review of #8250)\n\nB1: runner-image.yml's base step hands a publishing run BASE=base, so a\nrelease's image takes the archive's packages of its day; every test build\nkeeps the pinned base, verified first. A guard runs the step itself and\nfails if a release ever asks for the pin or verifies it. D-8248-4, the\nrunner image docs and the Dockerfile drop \"a week old at most\": the pin\nmoves only when its pull request merges.\n\nAlso:\n- runner-image-base.yml is in PUBLISHING, so dropping its\n  --source-digest fails.\n- A guard that runner-image-base.yml restores or saves no cache.\n- Both builds of the apt layer (runner-image.yml's image, and the base's\n  own build) name the cause \"The Ubuntu archive is unreachable\" from\n  buildx's record of the failed build, and say the build failed otherwise.\n- withPin's error names the manifest it read (--manifest).\n- docs/development.md covers the runner-base pin flow.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8KC3JPMZGZ2HC8EWY4Q6A3E\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T11:10:01Z",
+          "tree_id": "083108ede422293a123f0ea669fe4afddd2f70ec",
+          "url": "https://github.com/purlis/purlis/commit/a8bc6aa95256867086a3f4f1b9781f86306fd0e2"
+        },
+        "date": 1795952429085,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.510409,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.492, 0.493, 0.510, 0.516, 0.517 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.485957499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.361, 16.448, 16.486, 16.598, 16.610 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.81418099999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.413, 100.741, 101.814, 102.617, 103.234 ms"
           }
         ]
       }
