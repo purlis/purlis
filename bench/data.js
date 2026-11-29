@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795983110391,
+  "lastUpdate": 1795986920286,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -61194,6 +61194,48 @@ window.BENCHMARK_DATA = {
             "value": 101.618162,
             "unit": "ms",
             "extra": "median of 5 runs: 100.969, 101.603, 101.618, 102.315, 102.379 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "5ace91be6b3d7c92de20717b6b0a11667562ae18",
+          "message": "T2: a no-sleep lint over the Repos view effort's files (R-606) (#8272)\n\n* T4 (#8122): red tests for the copy lint's landed and stale (R-608)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JRPQ3303917S1TGTCMTJ4Q\nPurlis-Persona: steward\n\n* T1 (#8120): red tests for the shared VirtualClock and the e2e-clock feature\n\nThe clock moves only when told, a waiting thread wakes once at its time\non 250 ms steps, the system clock waits on its monotonic time, the app\ncrate reaches the clock through test-support, and e2e-clock carries only\nthe clock. Red: none of it exists yet.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JRNMB135V3PHTPBPRSWFTN\nPurlis-Persona: steward\n\n* T4 (#8122): the copy lint retires landed and stale (R-608)\n\nRETIRED gains /\\blanded\\b/i and /\\bstale\\b/i, each with what to say\ninstead. The window's six strings that say stale today go on\ncopy.test.ts's RETIRED_TERM_DEBT with their reasons; no Rust sentence\nsays either. copy.rust.test.ts spares landed under\ncrates/purlis-core/src/change/, where a change's member lands.\n\nPart of #7990.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JRPQ3303917S1TGTCMTJ4Q\nPurlis-Persona: steward\n\n* T1 (#8120): a public VirtualClock and the Time seam beside forge::budget::Clock\n\n`purlis_core::forge::budget::Time` reads the wall and a monotonic clock in\nmilliseconds and waits on the monotonic one. SystemClock implements it with\none SystemTime::now read, one Instant::now read against its build, and a\ncondition variable's wait_timeout. VirtualClock moves only by advance,\nset_wall and set_monotonic, wakes a wait_until when its time comes, counts\nthe waits begun and lets a test block until a thread is waiting; as a Clock\nit reads the wall in seconds.\n\nIt sits behind a new, narrow `e2e-clock` feature that `test-support`\nimplies (D25.6). A build probe in forge::budget, compiled by a new CI\nclippy line with e2e-clock alone, names the clock and fails the build if\nthe policy stand-in, the token hook or the widened artifact gate is there.\nrelease-features lists e2e-clock as test-only, and its canary now sees a\nfeature turned on through another feature of the same crate.\n\nbudget.rs's At and the fifty-request test's private clock are now the\nshared one. One overflow case keeps its kept file at the last second the\nshared clock reads in milliseconds, not u64::MAX seconds.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JRNMB135V3PHTPBPRSWFTN\nPurlis-Persona: steward\n\n* T6 (#8125): red tests for a handed scope, snapshots and the new counts\n\nA long-lived thread handed a scope counts each unit there; one handed none\ncounts into none, with its sibling as the positive control; snapshots read\na scope part way; wakeups and stamp reads are tallied; a StateCache ask\ncarries its scope to the readers. Red: none of it exists yet.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JRNMB135V3PHTPBPRSWFTN\nPurlis-Persona: steward\n\n* T1 (#8120): the build probe names each test-support item apart, and the feature test runs cargo through forklock\n\nClippy's type_complexity and the repo's disallowed Command::output.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JRNMB135V3PHTPBPRSWFTN\nPurlis-Persona: steward\n\n* T6 (#8125): the counting scope reaches the effort's threads through a handed scope\n\nCarried::enter runs one unit of a long-lived thread's work in the scope it\nwas handed and notes a door; Carried::snapshot reads a scope part way, and\nTally::since gives the work between two readings. Tally gains wakeups,\nstamp_reads and state_asks, each with a public noting call that compiles\nto nothing outside a test build. The module's doc comment states the\nhanded-scope pattern, the snapshot reading and the positive-control rule.\n\nStateCache::states notes one state ask and queues each folder with the\nasker's scope; the worker that reads the folder enters it for that read.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JRNMB135V3PHTPBPRSWFTN\nPurlis-Persona: steward\n\n* T1 (#8120), T6 (#8125): review fixes\n\nA wait whose time has come begins none, so until_waiting means a thread is\nparked; the system clock's test checks the wall reads milliseconds; the\ntime seam says a wait ends only at its time; set_monotonic says it may go\nback. The release-features canary sees a feature through another only when\nthat feature is the checked crate's own. The StateCache's queue says a\nfolder keeps the scope of the ask that queued it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JRNMB135V3PHTPBPRSWFTN\nPurlis-Persona: steward\n\n* T1 (#8120): the e2e-clock CI line moves to its own pull request\n\nA push that changes a CI file needs a second sign-in, and T2 waits on T1.\nThe build probe stays; the clippy line that builds it with e2e-clock alone,\nand the it test's check that the line is there, follow separately.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8JRNMB135V3PHTPBPRSWFTN\nPurlis-Persona: steward\n\n* T1 (#8120): the e2e-clock feature test opens by shedding the shell's steering\n\nEvery it test opens with purlis_core::unsteered!() (CI's guard).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8JRNMB135V3PHTPBPRSWFTN\nPurlis-Persona: steward\n\n* T2 (#8121): a no-sleep lint over the Repos view effort's files (R-606)\n\nno_effort_test_sleeps_or_reads_the_real_clock reads the effort's files\nby path prefix (core src/ sweep, reposmodel, measure, finished,\nmergewatch; it tests named by one of them; app host sweeper, measure,\nmergewatch) and fails on R-606's calls however they are imported,\nnaming the file, the line and the call. Unmatched prefixes are printed.\nThe allowance is SystemClock's three reads in forge/budget.rs, held\nexactly. The 13 jiff::Timestamp::now calls in three finished tests are\nnamed debts by file and count. Two tests pin the matcher itself.\n\nPart of #7990.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8JRPQ3303917S1TGTCMTJ4Q\nPurlis-Persona: steward\n\n* T2 (#8121): the lint's mask reads a prefixed raw string as raw\n\nbr\"…\" and cr\"…\" end at their own quote, so a backslash before it no\nlonger runs the mask on and hides what follows (review of d6c35e8).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8JRPQ3303917S1TGTCMTJ4Q\nPurlis-Persona: steward\n\n* T2 (#8121): red cases for the review of #8272\n\npub(...) use, raw identifiers, a spaced or broken path, <P>::x and a\ntype alias, a module word in a folder under tests/it, and the nearer\nkin of R-606's calls.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8JRPQ3303917S1TGTCMTJ4Q\nPurlis-Persona: steward\n\n* T2 (#8121): the no-sleep lint reads what the review of #8272 found it missed\n\n- a use or type after pub(...) is an import\n- a raw identifier is its name, and :: may have whitespace and newlines\n  around it\n- <P>::x is P::x, and type N = P; is an import of P as N\n- a module word in any folder under tests/it/ names an effort file\n- Condvar::wait_timeout_while, Receiver::recv_deadline,\n  tokio::time::{timeout_at, interval_at} and jiff::Zoned::now are\n  banned too; no matched file calls them, so no new debt\n- the module doc says it reads one file at a time\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8JRPQ3303917S1TGTCMTJ4Q\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T19:40:08Z",
+          "tree_id": "8c8a95375171effd9e97c06d29e48a325c34bd6c",
+          "url": "https://github.com/purlis/purlis/commit/5ace91be6b3d7c92de20717b6b0a11667562ae18"
+        },
+        "date": 1795986912030,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.70919,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.684, 0.694, 0.709, 0.722, 0.729 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.481405,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.327, 16.374, 16.481, 16.555, 16.831 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.08541149999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.769, 100.951, 101.085, 102.455, 102.547 ms"
           }
         ]
       }
