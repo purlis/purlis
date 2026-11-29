@@ -1517,28 +1517,29 @@ export const ARowTipStandsBesideItsRowAndOnlyOneShows: Story = {
     // The first row of the list is the first repo's fold line; down to its first folder.
     await userEvent.keyboard("{ArrowDown}");
     await untilFocused(() => folder(canvas, 0), "A row tip: the keyboard is on the first folder");
-    await expect(screen.queryByRole("tooltip")).toBeNull();
+    await expect(tipShown()).toBeNull();
     await userEvent.keyboard(" ");
     await waitFor(() => expect(chosenSaid(canvas)).toHaveTextContent("1 chosen"));
     await userEvent.hover(folder(canvas, 2));
-    await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent(FOLDERS[2].tip));
+    await waitFor(() => expect(tipShown()).toHaveTextContent(FOLDERS[2].tip));
     await userEvent.unhover(folder(canvas, 2));
     await userEvent.hover(folder(canvas, 3));
-    await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent(FOLDERS[3].tip));
-    await expect(screen.getAllByRole("tooltip")).toHaveLength(1);
-    const tip = screen.getByRole("tooltip").getBoundingClientRect();
+    await waitFor(() => expect(tipShown()).toHaveTextContent(FOLDERS[3].tip));
+    await expect(document.querySelectorAll('[role="tooltip"]')).toHaveLength(1);
+    const tip = tipShown()?.getBoundingClientRect();
+    if (tip === undefined) throw new Error("A row tip: no tooltip is up");
     const own = folder(canvas, 3).getBoundingClientRect();
     await expect(intersects(tip, own)).toBe(false);
     // Under its row, or over it at the window's foot: never at its side, across its words.
     await expect(tip.top >= own.bottom || tip.bottom <= own.top).toBe(true);
     // Esc is the tip's first, and the list's after.
     await userEvent.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+    await waitFor(() => expect(tipShown()).toBeNull());
     await expect(chosenSaid(canvas)).toHaveTextContent("1 chosen");
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(chosenSaid(canvas)).toHaveTextContent("0 chosen"));
     await userEvent.hover(folder(canvas, 3));
-    await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent(FOLDERS[3].tip));
+    await waitFor(() => expect(tipShown()).toHaveTextContent(FOLDERS[3].tip));
   },
 };
 
@@ -1678,7 +1679,7 @@ export const EscWithRowsChosen: Story = {
     await tabInto(() => canvas.queryByRole("grid", { name: "Branch folders" }));
     await userEvent.keyboard("{ArrowDown} {ArrowDown} {ArrowDown} ");
     await waitFor(() => expect(chosenSaid(canvas)).toHaveTextContent("3 chosen"));
-    await expect(screen.queryByRole("tooltip")).toBeNull();
+    await expect(tipShown()).toBeNull();
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(chosenSaid(canvas)).toHaveTextContent("0 chosen"));
   },
