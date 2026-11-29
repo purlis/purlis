@@ -170,7 +170,9 @@ fn a_merge_returns_before_its_tidy_asks_the_forge() {
     );
     assert_eq!(forges.asked.load(Ordering::SeqCst), 0, "nothing asked yet");
     assert!(answer.branch.starts_with("check-the-queue"), "{answer:?}");
-    reaching.recv().expect("the tidy comes to its forges, off the press");
+    reaching
+        .recv()
+        .expect("the tidy comes to its forges, off the press");
     // Held there: the folder is as the merge left it, and the window is told nothing yet.
     assert!(m.folder.is_dir());
     assert_eq!(standing_of(&m.held, &m.dispatch), "kept");
@@ -200,7 +202,9 @@ fn the_merge_s_tidy_keeps_a_folder_a_chat_opened_after_the_press_stands_in() {
 
     merged(&forges, &m);
     assert!(!forges.on_the_press.load(Ordering::SeqCst));
-    reaching.recv().expect("the tidy comes to its forges, off the press");
+    reaching
+        .recv()
+        .expect("the tidy comes to its forges, off the press");
     // A chat opened in the folder after the press, while the tidy is held.
     let _late = a_chat_as(&m.held, &m.plane.root, Some("steward"), &m.folder);
     let _ = told_since(&told);

@@ -642,8 +642,9 @@ pub(crate) fn tidy_open_chats(held: &Held) -> purlis_core::dispatchplace::OpenCh
 /// How a tidy asks the forges of a branch: given a workspace, a repo of it and a branch of that,
 /// what the forge says of the newest request whose head is that branch
 /// (`purlis_core::finished::Forges`). Shared with the thread a tidy runs on.
-pub(crate) type ForgeAsk =
-    std::sync::Arc<dyn Fn(&str, &str, &str) -> purlis_core::finished::merged::Request + Send + Sync>;
+pub(crate) type ForgeAsk = std::sync::Arc<
+    dyn Fn(&str, &str, &str) -> purlis_core::finished::merged::Request + Send + Sync,
+>;
 
 /// How the forges a tidy asks are set up, given the project's folder: [`forges_of`], or a
 /// test's own (`Planes::setting_up_forges_with`).
