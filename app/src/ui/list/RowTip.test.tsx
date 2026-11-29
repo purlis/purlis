@@ -112,3 +112,46 @@ describe("tip_to_pointer_and_current_are_list_row_api", () => {
     ]);
   });
 });
+
+/**
+ * **One row tip at a time** (R-339, bug 11): a tip that opens takes down any other row's, so a
+ * list never shows two, whichever opened them: the pointer's tip on the row it rests on wins over
+ * the tip the keyboard raised on another row, and the last row rested on is the one told of.
+ */
+describe("a_row_tip_follows_the_pointer_one_at_a_time", () => {
+  function TwoRows({ keyboardOn }: { keyboardOn: "a" | null }) {
+    const a = useRowTip("Row a's tip");
+    const b = useRowTip("Row b's tip");
+    return (
+      <>
+        <div data-testid="a" {...a.hover}>
+          {a.drawn(keyboardOn === "a")}
+        </div>
+        <div data-testid="b" {...b.hover}>
+          {b.drawn(false)}
+        </div>
+      </>
+    );
+  }
+
+  it("shows the last row's tip alone when the pointer rests on one row and then another", () => {
+    vi.useFakeTimers();
+    render(<TwoRows keyboardOn={null} />);
+    fireEvent.pointerEnter(screen.getByTestId("a"), { pointerType: "mouse" });
+    act(() => void vi.advanceTimersByTime(TOOLTIP_DELAY));
+    expect(screen.getAllByRole("tooltip").map((tip) => tip.textContent)).toEqual(["Row a's tip"]);
+    fireEvent.pointerLeave(screen.getByTestId("a"), { pointerType: "mouse" });
+    fireEvent.pointerEnter(screen.getByTestId("b"), { pointerType: "mouse" });
+    act(() => void vi.advanceTimersByTime(TOOLTIP_DELAY));
+    expect(screen.getAllByRole("tooltip").map((tip) => tip.textContent)).toEqual(["Row b's tip"]);
+  });
+
+  it("takes down the tip the keyboard raised on one row when the pointer rests on another", () => {
+    vi.useFakeTimers();
+    render(<TwoRows keyboardOn="a" />);
+    expect(screen.getAllByRole("tooltip").map((tip) => tip.textContent)).toEqual(["Row a's tip"]);
+    fireEvent.pointerEnter(screen.getByTestId("b"), { pointerType: "mouse" });
+    act(() => void vi.advanceTimersByTime(TOOLTIP_DELAY));
+    expect(screen.getAllByRole("tooltip").map((tip) => tip.textContent)).toEqual(["Row b's tip"]);
+  });
+});
