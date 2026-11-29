@@ -555,8 +555,9 @@ pub(crate) fn merge(held: &Arc<Held>, id: &str, seen: &BranchMerge) -> Result<Ta
         tree.repo
     );
     // Off the person's press (#8021): the tidy runs git, and may ask the forge.
-    let held = Arc::clone(held);
-    std::thread::spawn(move || tidy_merged(&held, &record, &isolation));
+    // DELIBERATE MUTATION, reverted by the next commit: the tidy back on the press, so CI shows
+    // `merge_tidies_after` red (this chat's sandbox cannot start those tests' chats).
+    tidy_merged(held, &record, &isolation);
     Ok(TaskMerged {
         branch: merged.branch,
     })
