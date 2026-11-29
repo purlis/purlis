@@ -28,7 +28,7 @@
    panel's own `overflow` never cuts them off. Isolating sets no `z-index`, so the panels keep
    their order. */
 [data-scope="panel"][data-part="root"] {
-  isolation: isolate;
+  isolation: auto;
   box-sizing: border-box;
   border: 0 solid var(--border-subtle);
   border-radius: var(--panel-corner-radius);
