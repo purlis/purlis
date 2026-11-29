@@ -52,7 +52,11 @@ pub const SCRIPT_RUNS_HERE: bool = cfg!(any(target_os = "macos", target_os = "li
 /// What the gate answers in this build: [`SCRIPT_RUNS_HERE`], except that a test build
 /// (`test-support`, which no shipped build and no scenario-test build has) judges every unix as
 /// proven, so the record's tests, which are unix's, run on any unix they are built on.
-const RUNS: bool = SCRIPT_RUNS_HERE || cfg!(all(unix, any(test, feature = "test-support")));
+const RUNS: bool = SCRIPT_RUNS_HERE || WIDENED;
+
+/// Whether this build widens the gate to every unix: a test build's alone, never `e2e-clock`'s
+/// (`forge::budget`'s build probe holds it, R-605).
+pub(crate) const WIDENED: bool = cfg!(all(unix, any(test, feature = "test-support")));
 
 /// Where an artifact stands on this machine: whether its script runs, and if not, why.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
