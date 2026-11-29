@@ -285,6 +285,7 @@ mod code_crosses_to_a_docker_pools_runner_and_back;
 mod content_is_searched_across_branches;
 mod dispatch_reads_the_attendance_fact;
 mod every_deferral_names_its_ticket;
+mod every_ending_of_a_held_ci_push_reaches_its_chat;
 mod every_first_party_source_file_carries_its_licence_header;
 mod every_git_call_goes_through_the_runner;
 mod every_guard_reads_a_hostile_command_in_linear_time;

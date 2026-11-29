@@ -1074,8 +1074,10 @@ export const commands = {
 	/**
 	 *  **The person's press** of a held act, as the window: the first press asks once more, the second
 	 *  (naming the nonce the first returned) performs, with the person's own sign-in, exactly the act
-	 *  the row showed (`digest`). Where the forge refuses, the ask waits again and the refusal is
-	 *  said.
+	 *  the row showed (`digest`). Where it fails, the failure is said: a push the forge refused for
+	 *  good, or whose outcome is not known, ends the ask and its chat is told; one that may work if
+	 *  pressed again (a timeout, a server error, a rate limit, a missing CI-file sign-in, a commit
+	 *  that could not be fetched to check it) waits again.
 	 */
 	pressHeldAct: (plane: PlaneId, ask: number, digest: string, nonce: string | null) => typedError<HeldPress, string>(__TAURI_INVOKE("press_held_act", { plane, ask, digest, nonce })),
 	/**  **Don't**, on a held act: the ask is put away and nothing is done. */
