@@ -69,7 +69,10 @@ const FOLDERS = Array.from({ length: 168 }, (_, i) => ({
 }));
 
 /** What a cut never ends on before its "…". */
-const TRIMMED = /[,;:.–—\s]$/u;
+/** The punctuation trimmed: Latin, the dashes, CJK and fullwidth, and "…" itself. */
+const PUNCTUATION = ",;:.–—、。，；：！？…";
+const TRIMMED = new RegExp(`[${PUNCTUATION}\\s]$`, "u");
+const TRAILING_PUNCTUATION = new RegExp(`[${PUNCTUATION}]+$`, "u");
 
 /**
  * **Each drawn name inside `inside` is cut at a word, and fits its box in the real font**:
@@ -99,7 +102,7 @@ function expectCutAtWords(inside: HTMLElement, step: string): void {
     const keptWords = kept.split(" ");
     const last = keptWords.length - 1;
     const atWords = keptWords.every((word, i) =>
-      i < last ? word === words[i] : words[i]?.replace(/[,;:.–—]+$/u, "") === word,
+      i < last ? word === words[i] : words[i]?.replace(TRAILING_PUNCTUATION, "") === word,
     );
     if (!atWords) faults.push(`"${drawn}" ends inside a word of "${whole}"`);
     if (shown !== null) {

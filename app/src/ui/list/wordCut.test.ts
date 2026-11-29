@@ -13,7 +13,10 @@ const FONT = "14px test";
 const cut = (name: string, room: number) => wordCut(name, room, SEVEN_A_CHARACTER, FONT);
 
 /** The characters a cut never ends on before "…" (spec, "Names and values this spec fixes"). */
-const TRIMMED = /[,;:.–—\s]$/u;
+/** The punctuation trimmed: Latin, the dashes, CJK and fullwidth, and "…" itself. */
+const PUNCTUATION = ",;:.–—、。，；：！？…";
+const TRIMMED = new RegExp(`[${PUNCTUATION}\\s]$`, "u");
+const TRAILING_PUNCTUATION = new RegExp(`[${PUNCTUATION}]+$`, "u");
 
 /** Whether `drawn` is `name` cut at a word: the whole name, its first word alone, or whole
  *  words of it then "…", never ending on trimmed punctuation. Says what is wrong, or nothing. */
@@ -26,7 +29,7 @@ function wrongWith(name: string, drawn: string): string | undefined {
   const keptWords = kept.split(" ");
   const last = keptWords.length - 1;
   const whole = keptWords.every((word, i) =>
-    i < last ? word === words[i] : words[i]?.replace(/[,;:.–—]+$/u, "") === word,
+    i < last ? word === words[i] : words[i]?.replace(TRAILING_PUNCTUATION, "") === word,
   );
   return whole ? undefined : `"${drawn}" ends inside a word`;
 }
@@ -51,6 +54,26 @@ describe("the word cut", () => {
     expect(cut("Guard, a path is no program", 56).drawn).toBe("Guard…");
     expect(cut("Settings; the proxy page", 80).drawn).toBe("Settings…");
     expect(cut("Theme specimen — dark contrast floors", 130).drawn).toBe("Theme specimen…");
+  });
+
+  it("trims CJK and fullwidth punctuation, and a word's own …, before its …", () => {
+    // "設定…" is 21 px and "設定、 プロキシ…" 63: in 60 px the cut keeps one word, its 、 trimmed.
+    expect(cut("設定、 プロキシ 画面", 60).drawn).toBe("設定…");
+    expect(cut("確認。 次 の 手順", 30).drawn).toBe("確認…");
+    expect(cut("Ready？ Start the run", 60).drawn).toBe("Ready…");
+    // Never "wait……": the word's own … is trimmed before the cut's.
+    expect(cut("wait… then go on", 50).drawn).toBe("wait…");
+  });
+
+  it("draws a first word that fits, with no room for its …, whole and says it is cut", () => {
+    // "Chat" is 28 px and "Chat…" 35: in 30 px the first word is drawn, not clipped, and the
+    // name is cut, so its row says it whole in its tooltip as a reader hears it.
+    expect(cut("Chat pane band rows", 30)).toEqual({
+      drawn: "Chat",
+      cut: true,
+      clipped: false,
+      width: 28,
+    });
   });
 
   it("draws a first word wider than its box whole, to be clipped, with no …", () => {

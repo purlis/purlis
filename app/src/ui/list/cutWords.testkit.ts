@@ -57,6 +57,12 @@ const TITLES = [
   "4972 finish strip follow ups again",
   "run grant refuse the listed fam",
   "Supercalifragilisticexpialidocious-and-then-some is one word",
+  // CJK with spaces, fullwidth punctuation, "…" inside a name, and emoji.
+  "設定、 プロキシ 画面 の 修正 を 確認。 次 の 手順",
+  "レビュー： 名前 は 単語 で 切る！ そして 次へ",
+  "wait… then go on, and draw the rest",
+  "Ship it 🚀 before the freeze, then rest 🌙 a while",
+  "👩‍💻 pairs on the 🧪 fixture; 🎉 when it passes",
 ];
 
 /** The states a folder is drawn in. */
