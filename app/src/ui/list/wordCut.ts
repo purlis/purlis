@@ -96,6 +96,8 @@ export interface RowParts {
   size?: string;
   /** The room between two parts drawn side by side, in px. */
   gap: number;
+  /** The font the parts other than the name are drawn in, where it is not the name's. */
+  partFont?: string;
 }
 
 /** A row's parts as they are drawn at a width: the name cut, and only the parts that fit. */
@@ -113,11 +115,13 @@ export interface GivenWay {
 /**
  * **`parts` drawn in `room` px**, giving way in C81's order: with every part, the name whole, if
  * they fit; else with one trail word fewer, from the end, until none is left; then without the
- * repo tag; then without the age; and then the name cut to the room the rest leaves it.
+ * repo tag; then without the age; and then the name cut to the room the rest leaves it. `room`
+ * is the row's width less its own padding and mark, which are its row's to say.
  */
 export function giveWay(parts: RowParts, room: number, measure: Measure, font: string): GivenWay {
   const { name, number, size, gap } = parts;
-  const widthOf = (text: string | undefined) => (text === undefined ? 0 : measure(text, font));
+  const partFont = parts.partFont ?? font;
+  const widthOf = (text: string | undefined) => (text === undefined ? 0 : measure(text, partFont));
   /** The room the parts other than the name take, with a gap before each. */
   const besides = (shown: readonly (string | undefined)[]) =>
     shown

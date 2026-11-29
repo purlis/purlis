@@ -130,6 +130,15 @@ describe("giving way", () => {
     expect([...steps]).toEqual(["2/site/2d", "1/site/2d", "0/site/2d", "0/-/2d", "0/-/-"]);
   });
 
+  it("measures the parts other than the name in their own font", () => {
+    // A trail drawn twice as wide as the name's font: its words go sooner.
+    const wide = (text: string, font: string) =>
+      SEVEN_A_CHARACTER(text, font) * (font === "trail" ? 2 : 1);
+    const parts = { ...ROW, partFont: "trail" };
+    expect(giveWay(ROW, 552, SEVEN_A_CHARACTER, FONT).trail).toEqual(ROW.trail);
+    expect(giveWay(parts, 552, wide, FONT).trail).toEqual([]);
+  });
+
   it("holds a row with no trail, tag or age to its name, number and size", () => {
     const given = giveWay(
       { name: "Chat pane band rows", number: "#1", trail: [], size: "1 GB", gap: 8 },

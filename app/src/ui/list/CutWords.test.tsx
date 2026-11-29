@@ -103,12 +103,12 @@ describe("CutWords", () => {
         <List aria-label="Folders">
           <ListRow id="long" textValue={A_VERY_LONG_BRANCH_NAME}>
             <RowLabel>
-              <CutWords text={A_VERY_LONG_BRANCH_NAME} />
+              <CutWords text={A_VERY_LONG_BRANCH_NAME} less={0} />
             </RowLabel>
           </ListRow>
         </List>
         <h2>
-          <CutWords text={A_VERY_LONG_BRANCH_NAME} />
+          <CutWords text={A_VERY_LONG_BRANCH_NAME} less={0} />
         </h2>
       </CutRoom>,
     );
@@ -121,11 +121,28 @@ describe("CutWords", () => {
     expect(within(row).getByText("when a person…")).toHaveAttribute("aria-hidden", "true");
   });
 
+  it("asks for a canvas once where there is none, and draws every name whole", () => {
+    const asked = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    render(
+      <CutRoom>
+        {ROWS.slice(0, 20).map((row) => (
+          <p key={row.id}>
+            <CutWords text={row.name} less={0} />
+          </p>
+        ))}
+      </CutRoom>,
+    );
+    act(() => room.widthTo(roomOf(), 120));
+    act(() => room.widthTo(roomOf(), 200));
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByText(ROWS[0].name, { selector: '[aria-hidden="true"]' })).not.toEqual([]);
+  });
+
   it("draws the whole name until its list's width is known", () => {
     render(
       <CutRoom>
         <h2>
-          <CutWords text={A_VERY_LONG_BRANCH_NAME} />
+          <CutWords text={A_VERY_LONG_BRANCH_NAME} less={0} />
         </h2>
       </CutRoom>,
     );
@@ -197,7 +214,7 @@ describe("CutWords", () => {
               {ROWS.filter((row) => row.repo === repo).map((row) => (
                 <ListRow key={row.id} id={row.id} textValue={row.name}>
                   <RowLabel>
-                    <CutWords text={row.name} />
+                    <CutWords text={row.name} less={0} />
                   </RowLabel>
                 </ListRow>
               ))}

@@ -53,6 +53,18 @@ tester.run("purlis/cut-words-ellipsis", rules["cut-words-ellipsis"], {
       code: `<div style={{ textOverflow: "ellipsis" }}><CutWords text={name} /></div>`,
       errors: [{ messageId: "ellipsis" }],
     },
+    {
+      code: `<span className="truncate">{row.cut && <CutWords text={row.name} />}</span>`,
+      errors: [{ messageId: "ellipsis" }],
+    },
+    {
+      code: `<span className="truncate">{wide ? name : <><CutWords text={name} /></>}</span>`,
+      errors: [{ messageId: "ellipsis" }],
+    },
+    {
+      code: `<ul className="truncate">{rows.map((row) => <CutWords text={row.name} />)}</ul>`,
+      errors: [{ messageId: "ellipsis" }],
+    },
   ],
 });
 

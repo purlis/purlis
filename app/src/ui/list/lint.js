@@ -38,6 +38,33 @@ function styleEllipsis(attribute) {
   );
 }
 
+/** Whether a JSX child draws a `<CutWords>` as the element's own: itself, or behind a fragment,
+ *  a `cond && …`, a ternary or a `.map(…)` that returns one. */
+function drawsCutWords(node) {
+  if (!node) return false;
+  switch (node.type) {
+    case "JSXElement":
+      return (
+        node.openingElement.name.type === "JSXIdentifier" &&
+        node.openingElement.name.name === "CutWords"
+      );
+    case "JSXFragment":
+      return node.children.some(drawsCutWords);
+    case "JSXExpressionContainer":
+      return drawsCutWords(node.expression);
+    case "LogicalExpression":
+      return drawsCutWords(node.right) || drawsCutWords(node.left);
+    case "ConditionalExpression":
+      return drawsCutWords(node.consequent) || drawsCutWords(node.alternate);
+    case "CallExpression":
+      return node.arguments.some(drawsCutWords);
+    case "ArrowFunctionExpression":
+      return drawsCutWords(node.body);
+    default:
+      return false;
+  }
+}
+
 /**
  * `purlis/cut-words-ellipsis` (#8116, design D8.8): a row's name is cut at whole words by
  * `CutWords`, never by a CSS ellipsis, which ends a name inside a word. Refused: an element that
@@ -57,13 +84,7 @@ const cutWordsEllipsis = {
   create(context) {
     return {
       JSXElement(node) {
-        const drawsCutWords = node.children.some(
-          (child) =>
-            child.type === "JSXElement" &&
-            child.openingElement.name.type === "JSXIdentifier" &&
-            child.openingElement.name.name === "CutWords",
-        );
-        if (!drawsCutWords) return;
+        if (!node.children.some(drawsCutWords)) return;
         const opening = node.openingElement;
         const classed = classWordsOf(attributeOf(opening, "className")).some((word) =>
           ELLIPSIS_CLASSES.has(word),

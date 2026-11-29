@@ -32,7 +32,7 @@ import { wordCut, type Cut, type Measure } from "./wordCut";
 /** The widths measured, by font and then text, until a font arrives or changes. */
 let measured = new Map<string, Map<string, number>>();
 
-/** The canvas's pen, made once it is first asked; none where there is no canvas. */
+/** The canvas's pen, made once it is first asked; `null` where there is no canvas. */
 let pen: CanvasRenderingContext2D | null | undefined;
 
 /** **The canvas's measure**: one `measureText` for each text in each font, kept. Where there is
@@ -45,8 +45,9 @@ export const canvasMeasure: Measure = (text, font) => {
   }
   const known = inFont.get(text);
   if (known !== undefined) return known;
-  if (!pen) pen = document.createElement("canvas").getContext("2d");
-  if (!pen) return 0;
+  // Made once: a `null` pen (no canvas) is kept too, and asked no more.
+  if (pen === undefined) pen = document.createElement("canvas").getContext("2d");
+  if (pen === null) return 0;
   if (pen.font !== font) pen.font = font;
   const width = pen.measureText(text).width;
   inFont.set(text, width);
@@ -112,7 +113,8 @@ const RoomOf = createContext<Room | null>(null);
 /**
  * **The room a list's names are cut to**: put around a list, it watches the list's width with one
  * `ResizeObserver`, reads the font its names are drawn in once, from the first of them, and hands
- * both to every `CutWords` inside it. Every name in one room is drawn in one font. `measure` is
+ * both to every `CutWords` inside it. Every name in one room is drawn in one font, the one its
+ * first name is drawn in (a row drawn in another weight is measured in that one). `measure` is
  * the seam a test hands a measurer through.
  */
 export function CutRoom({
@@ -182,15 +184,19 @@ export function useCutRoom(): Room {
  * other parts take, `giveWay`'s `nameRoom` taken from the width): for a row that says the name
  * whole in its tooltip while it is cut. Drawn whole until the list's width and font are known.
  */
-export function useCutWords(text: string, less = 0): Cut {
+export function useCutWords(text: string, less: number): Cut {
   const room = useCutRoom();
   if (room.width <= 0 || room.font === "")
     return { drawn: text, cut: false, clipped: false, width: 0 };
   return wordCut(text, Math.max(0, room.width - less), room.measure, room.font);
 }
 
-/** **A name, cut at whole words to its list's room**, and heard whole. */
-export function CutWords({ text, less = 0 }: { text: string; less?: number }) {
+/**
+ * **A name, cut at whole words to its list's room**, and heard whole. `less` is what the rest of
+ * its line takes from the list's width (a row's padding, mark and trail: `room.width -
+ * giveWay(…).nameRoom`), so it is always said: 0 only for a name that spans the whole room.
+ */
+export function CutWords({ text, less }: { text: string; less: number }) {
   const { drawn, cut, clipped } = useCutWords(text, less);
   const sample = useContext(SampleOf);
   const own = useRef<HTMLSpanElement>(null);

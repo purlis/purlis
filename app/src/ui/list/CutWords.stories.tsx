@@ -117,7 +117,7 @@ function NameInABox({ text, width }: { text: string; width: number }) {
   return (
     <div style={{ inlineSize: `${width}px` }}>
       <CutRoom>
-        <CutWords text={text} />
+        <CutWords text={text} less={0} />
       </CutRoom>
     </div>
   );
