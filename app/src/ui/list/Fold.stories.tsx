@@ -1233,18 +1233,37 @@ async function walk(
   to: number,
   userEvent: { tab: () => Promise<void>; keyboard: (keys: string) => Promise<void> },
 ): Promise<void> {
-  await userEvent.tab();
-  if (from === 0) await userEvent.keyboard("{Home}");
-  else if (from === rows.length - 1) await userEvent.keyboard("{End}");
-  // The keyboard put on the row itself, with no pointer left over the list as it scrolls.
-  else rows[from].focus();
-  // Where the walk starts: brought there by focusing it, perhaps, not by a key, so only on it.
-  await untilFocused(() => rows[from], `Focus: on row ${from + 1}`);
-  const step = to > from ? 1 : -1;
-  for (let at = from + step; at !== to + step; at += step) {
-    await userEvent.keyboard(step > 0 ? "{ArrowDown}" : "{ArrowUp}");
-    await untilOnAndClear(scroller, rows[at], `Focus: ${step > 0 ? "↓" : "↑"} to row ${at + 1}`);
+  // Where the keyboard went, in order, so a walk that fails says how it got where it is.
+  const went: string[] = [];
+  const heard = (event: FocusEvent) => {
+    const row = (event.target as Element | null)?.closest?.('[role="row"]');
+    went.push(row?.textContent?.slice(0, 40) ?? "not a row");
+  };
+  document.addEventListener("focusin", heard);
+  let why: unknown;
+  try {
+    await userEvent.tab();
+    if (from === 0) await userEvent.keyboard("{Home}");
+    else if (from === rows.length - 1) await userEvent.keyboard("{End}");
+    // The keyboard put on the row itself, with no pointer left over the list as it scrolls.
+    else rows[from].focus();
+    // Where the walk starts: brought there by focusing it, perhaps, not by a key, so only on it.
+    await untilFocused(() => rows[from], `Focus: on row ${from + 1}`);
+    const step = to > from ? 1 : -1;
+    for (let at = from + step; at !== to + step; at += step) {
+      went.push(step > 0 ? "↓" : "↑");
+      await userEvent.keyboard(step > 0 ? "{ArrowDown}" : "{ArrowUp}");
+      await untilOnAndClear(scroller, rows[at], `Focus: ${step > 0 ? "↓" : "↑"} to row ${at + 1}`);
+    }
+    return;
+  } catch (error) {
+    why = error;
+  } finally {
+    document.removeEventListener("focusin", heard);
   }
+  throw new Error(
+    `${why instanceof Error ? why.message : String(why)} (the keyboard went: ${went.slice(-8).join(" → ")})`,
+  );
 }
 
 /**
