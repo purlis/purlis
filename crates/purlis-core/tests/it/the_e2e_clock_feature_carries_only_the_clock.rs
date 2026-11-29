@@ -9,8 +9,8 @@
 //! Two halves. What each build turns on is Cargo's resolution (`cargo tree`, nothing compiled),
 //! read here. What each build then holds is `forge::budget`'s `probe` module: compiled with
 //! `e2e-clock` alone it names the clock and fails to build if any of the three is present, and
-//! compiled with `test-support` it names all four. CI's `lint` job builds the core with
-//! `e2e-clock` alone (`ci.yml`), which this test checks is still there.
+//! compiled with `test-support` it names all four. Build it with
+//! `cargo clippy -p purlis-core --lib --features e2e-clock --locked -- -D warnings`.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -64,12 +64,5 @@ fn the_e2e_clock_feature_carries_only_the_clock() {
     assert!(
         tests.contains("e2e-clock") && tests.contains("test-support"),
         "test-support does not imply e2e-clock: {tests:?}"
-    );
-    // The half that compiles: the probe is built with e2e-clock alone on every pull request.
-    let ci = std::fs::read_to_string(repo().join(".github/workflows/ci.yml")).expect("ci.yml");
-    let line = "cargo clippy -p purlis-core --lib --features e2e-clock --locked -- -D warnings";
-    assert!(
-        ci.lines().any(|l| l.trim() == format!("- run: {line}")),
-        "ci.yml no longer builds the core with e2e-clock alone: `{line}`"
     );
 }

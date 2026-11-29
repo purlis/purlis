@@ -266,8 +266,8 @@ impl Clock for VirtualClock {
 
 /// **The build probe of `e2e-clock`** (R-605, D25.6), compiled in every build that has the
 /// feature: the built app's `e2e` build turns it on, so it must carry the clock and none of what
-/// else `test-support` gates. Built with `e2e-clock` alone (CI's `lint` job does, and
-/// `tests/it/the_e2e_clock_feature_carries_only_the_clock.rs` checks that it still does), the
+/// else `test-support` gates. Built with `e2e-clock` alone
+/// (`cargo clippy -p purlis-core --lib --features e2e-clock`), the
 /// clock is named, and each of the policy stand-in, the token hook and the widened artifact gate
 /// fails the build if it is there: a name two glob imports both give is ambiguous where it is
 /// used, so the stand-in's `absent` twin compiles only while the real one is missing. Built with
