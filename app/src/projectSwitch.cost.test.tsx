@@ -7,11 +7,14 @@ import { cleanup } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { switches, type Shape, type Switch } from "./projectSwitch.testkit";
 import { keepTheirOrder } from "./commandOrder";
+import { followTheLanes } from "./reads";
 import { countReactsCommits } from "./reactCommits.testkit";
 
 // As the window runs: the lanes that keep a read and a change in order (#1949), whose reads
 // must not queue behind each other on a switch.
+// As `main.tsx` wires them: the lanes, then the store's following of them (`reads.ts`).
 keepTheirOrder();
+followTheLanes();
 
 /**
  * **A switch between two projects the person is working in builds nothing** (`projectShown.tsx`).

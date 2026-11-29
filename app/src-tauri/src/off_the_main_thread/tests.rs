@@ -552,7 +552,7 @@ fn the_git_commands(plane: &PlaneId, root: &Path) -> Vec<(&'static str, Value)> 
     let aside = piece.clone();
     let mut file = piece.clone();
     // Not `reveal_branch_path`: it takes the app's handle to reach the file manager, which
-    // the mock runtime cannot hand it. It places the path in `crate::off_the_window`, as
+    // the mock runtime cannot hand it. It places the path in `crate::answer`, as
     // Copy path does.
     file["path"] = json!("README.md");
     let mut copy = file.clone();
