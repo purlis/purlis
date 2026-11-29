@@ -647,6 +647,52 @@ fn each_banned_call_is_found_however_it_is_imported() {
         calls("use ulid::*;\nUlid::generate()"),
         ["ulid::Ulid::generate"]
     );
+    // A `use` with a visibility of its own.
+    assert_eq!(
+        calls("pub(crate) use std::thread as t;\nt::sleep(d);"),
+        ["std::thread::sleep"]
+    );
+    assert_eq!(
+        calls("pub(super) use std::time::Instant as M;\nM::now()"),
+        ["std::time::Instant::now"]
+    );
+    // A raw identifier, and a path spaced or broken across lines.
+    assert_eq!(calls("std::thread::r#sleep(d);"), ["std::thread::sleep"]);
+    assert_eq!(calls("Instant::r#now()"), ["std::time::Instant::now"]);
+    assert_eq!(calls("Instant :: now()"), ["std::time::Instant::now"]);
+    let broken = calls_in("let t = Instant\n    ::now();");
+    assert_eq!(
+        broken
+            .iter()
+            .map(|c| (c.line, c.call.as_str()))
+            .collect::<Vec<_>>(),
+        [(1, "std::time::Instant::now")]
+    );
+    // A type written as `<P>::`, and a `type` alias.
+    assert_eq!(calls("<Instant>::now()"), ["std::time::Instant::now"]);
+    assert_eq!(
+        calls("<std::time::Instant>::now()"),
+        ["std::time::Instant::now"]
+    );
+    assert_eq!(
+        calls("type Moment = std::time::Instant;\nMoment::now()"),
+        ["std::time::Instant::now"]
+    );
+    // The nearer kin of R-606's calls.
+    assert_eq!(
+        calls("let (g, _) = woken.wait_timeout_while(g, d, |x| *x).unwrap();"),
+        ["wait_timeout_while"]
+    );
+    assert_eq!(calls("rx.recv_deadline(at)"), ["recv_deadline"]);
+    assert_eq!(
+        calls("tokio::time::timeout_at(at, f).await"),
+        ["tokio::time::timeout_at"]
+    );
+    assert_eq!(
+        calls("let i = tokio::time::interval_at(at, d);"),
+        ["tokio::time::interval_at"]
+    );
+    assert_eq!(calls("jiff::Zoned::now()"), ["jiff::Zoned::now"]);
     // Each call once, on its line.
     let both = calls_in("fn f() {\n    thread::sleep(d);\n    let t = Instant::now();\n}");
     assert_eq!(
@@ -682,4 +728,17 @@ fn a_name_that_only_looks_like_a_banned_call_is_not_one() {
     );
     assert_eq!(calls("let t = jiff::Timestamp::from_second(at);"), 0);
     assert_eq!(calls("let id = ulid::Ulid::from_parts(at, bits);"), 0);
+}
+
+#[test]
+fn a_module_word_in_any_folder_under_it_names_an_effort_file() {
+    purlis_core::unsteered!();
+    let it = |rest: &str| prefix_of(&format!("crates/purlis-core/tests/it/{rest}"));
+    let sweep = Some("crates/purlis-core/tests/it/*sweep*".to_owned());
+    assert_eq!(it("sweep_cases/mod.rs"), sweep);
+    assert_eq!(it("sweep/helpers.rs"), sweep);
+    assert_eq!(it("a_drafts_sweep_under_a_shared_home_adopts_no_folder.rs"), sweep);
+    // A word that only contains one is not it.
+    assert_eq!(it("sweeping/helpers.rs"), None);
+    assert_eq!(it("a_sweeper_s_own_case.rs"), None);
 }
