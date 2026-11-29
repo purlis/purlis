@@ -460,3 +460,46 @@ fn a_warm_leaves_the_back_off_an_earlier_start_left() {
     );
     forget_failing("warm-backing-off");
 }
+
+/// **A start that fails while a warm runs keeps its back-off** (#7866): the warm writes no
+/// failing forward at all, so it can put back none over what a start found meanwhile.
+/// Seen red: the warm, ending after the start, put back the nothing it had found before it.
+#[cfg(unix)]
+#[test]
+fn a_start_that_fails_while_a_warm_runs_keeps_its_back_off() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let ssh = dir.path().join("ssh");
+    // Slow to fail, so the start's failure lands while the warm still runs.
+    std::fs::write(&ssh, "#!/bin/sh\nsleep 1\nexit 255\n").unwrap();
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (links, settings) = (dir.path().join("l"), dir.path().join("s"));
+    let remote = crate::runners::tests::remote_on("racing");
+    let image = crate::dockerpool::Image::pinned(&format!(
+        "ghcr.io/purlis/purlis-runner@sha256:{}",
+        "4f".repeat(32)
+    ))
+    .unwrap();
+    let pool = crate::runners::Pool::new("warm-racing", image, crate::runners::Set::default())
+        .unwrap()
+        .on(Some(remote.clone()));
+    let docker =
+        crate::dockerpool::tests::FakeDocker::new(&crate::dockerpool::tests::inspected()).docker();
+
+    let warming = std::thread::spawn({
+        let (docker, ssh, pool) = (docker.clone(), ssh.clone(), pool.clone());
+        let (links, settings) = (links.clone(), settings.clone());
+        move || warm_through(&docker, &ssh, &pool, &links, &settings)
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    let started = Failing::first(silent(), Instant::now());
+    note_failing("warm-racing", &remote.pin, started.clone());
+    assert!(warming.join().unwrap().is_err());
+
+    assert_eq!(
+        failing("warm-racing", &remote.pin),
+        Some(started),
+        "the start's failure, found while the warm ran, is kept"
+    );
+    forget_failing("warm-racing");
+}
