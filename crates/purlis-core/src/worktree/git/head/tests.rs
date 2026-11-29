@@ -1,0 +1,238 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! Each place [`super::open`] leaves to git, and what git answers there (#8068's review).
+
+use std::path::Path;
+
+use super::{open, open_as};
+use crate::enforcement::committed_text;
+use crate::forklock::counting::counted;
+
+const OPEN: &str = "[policy]\ntemplate = \"open\"\n";
+const STRICT: &str = "[policy]\ntemplate = \"strict\"\n";
+
+/// git, run as a person would run it in `dir`, with no configuration but the repository's.
+fn git(dir: &Path, args: &[&str]) -> String {
+    let mut git = std::process::Command::new("git");
+    git.arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1");
+    let ran = crate::forklock::output(&mut git).expect("git runs");
+    assert!(ran.status.success(), "{args:?}: {ran:?}");
+    String::from_utf8(ran.stdout).expect("git's words")
+}
+
+/// Commits what is in `dir`'s work tree.
+fn commit(dir: &Path) {
+    git(dir, &["add", "-A"]);
+    git(
+        dir,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "p",
+        ],
+    );
+}
+
+/// A repository at `dir` whose `charter.toml` says `text`, committed at `HEAD`.
+fn committed_at(dir: &Path, text: &str) {
+    std::fs::write(dir.join("charter.toml"), text).expect("the file");
+    git(dir, &["init", "-q"]);
+    commit(dir);
+}
+
+/// A repository in a folder of its own whose `charter.toml` says `text`, committed at `HEAD`.
+fn a_repository(text: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("a folder");
+    committed_at(dir.path(), text);
+    dir
+}
+
+#[test]
+fn a_decomposed_folder_below_the_top_reads_what_git_shows() {
+    // git on macOS precomposes `cafe\u{301}` to `café` in the tree it commits; the disk keeps
+    // the name as it was made. The file is git's to read, and the plane's own file is read.
+    let top = tempfile::tempdir().expect("a folder");
+    std::fs::write(top.path().join("charter.toml"), STRICT).expect("the top's file");
+    let below = top.path().join("cafe\u{301}");
+    std::fs::create_dir(&below).expect("a folder below");
+    std::fs::write(below.join("charter.toml"), OPEN).expect("its file");
+    git(top.path(), &["init", "-q"]);
+    commit(top.path());
+
+    assert_eq!(git(&below, &["show", "HEAD:./charter.toml"]), OPEN);
+    assert_eq!(committed_text(&below), Ok(Some(OPEN.to_owned())));
+    let head = open(&below).expect("the repository opens");
+    assert_eq!(head.path_of(&below.join("charter.toml")), None);
+}
+
+#[test]
+fn a_repository_with_an_extension_git_does_not_know_is_gits_to_refuse() {
+    let dir = a_repository(OPEN);
+    git(dir.path(), &["config", "core.repositoryFormatVersion", "1"]);
+    git(dir.path(), &["config", "extensions.foo", "bar"]);
+    assert!(open(dir.path()).is_none(), "read in process");
+    assert!(
+        committed_text(dir.path()).is_err(),
+        "git refuses it, which is strict"
+    );
+}
+
+#[test]
+fn an_extension_purlis_knows_with_its_one_value_is_read_in_process() {
+    let dir = a_repository(OPEN);
+    git(dir.path(), &["config", "core.repositoryFormatVersion", "1"]);
+    git(dir.path(), &["config", "extensions.objectFormat", "sha1"]);
+    git(dir.path(), &["config", "extensions.noop", "true"]);
+    assert!(open(dir.path()).is_some());
+    git(dir.path(), &["config", "extensions.objectFormat", "sha256"]);
+    assert!(
+        open(dir.path()).is_none(),
+        "an object format of another value"
+    );
+}
+
+#[test]
+fn a_worktree_config_or_a_ref_storage_is_left_to_git() {
+    for (key, value) in [
+        ("extensions.worktreeConfig", "true"),
+        ("extensions.refStorage", "files"),
+    ] {
+        let dir = a_repository(OPEN);
+        git(dir.path(), &["config", "core.repositoryFormatVersion", "1"]);
+        git(dir.path(), &["config", key, value]);
+        assert!(open(dir.path()).is_none(), "{key} read in process");
+    }
+}
+
+#[test]
+fn a_bad_boolean_in_the_repositorys_config_is_gits_to_refuse() {
+    let dir = a_repository(OPEN);
+    git(dir.path(), &["config", "core.bare", "maybe"]);
+    assert!(open(dir.path()).is_none(), "read in process");
+    assert!(
+        committed_text(dir.path()).is_err(),
+        "git dies on it, which is strict"
+    );
+}
+
+#[test]
+fn a_git_file_purlis_refuses_is_strict() {
+    // `.git` names a git directory inside the folder itself, one its chat writes.
+    let dir = a_repository(OPEN);
+    let inner = dir.path().join("inner");
+    std::fs::rename(dir.path().join(".git"), &inner).expect("the git directory moved");
+    std::fs::write(
+        dir.path().join(".git"),
+        format!("gitdir: {}\n", inner.display()),
+    )
+    .expect("the link");
+    assert_eq!(git(dir.path(), &["show", "HEAD:./charter.toml"]), OPEN);
+    assert!(dir.path().join(".git").is_file());
+    assert!(open(dir.path()).is_none(), "read in process");
+    assert!(committed_text(dir.path()).is_err());
+}
+
+#[test]
+fn a_work_tree_the_config_names_elsewhere_is_not_read_in_process() {
+    // `core.worktree` gives gitoxide another top than the folder whose `.git` git reads.
+    let dir = a_repository(OPEN);
+    let elsewhere = tempfile::tempdir().expect("another folder");
+    let named = elsewhere.path().to_str().expect("a path").to_owned();
+    git(dir.path(), &["config", "core.worktree", &named]);
+    assert!(open(dir.path()).is_none());
+}
+
+#[test]
+fn a_bare_repository_is_not_read_in_process() {
+    let dir = a_repository(OPEN);
+    let bare = tempfile::tempdir().expect("a folder");
+    git(
+        bare.path(),
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            dir.path().to_str().expect("a path"),
+            ".",
+        ],
+    );
+    assert!(open(bare.path()).is_none());
+}
+
+#[test]
+fn a_replaced_commit_and_blob_at_head_are_read_as_committed() {
+    // What git names is what the commit holds, as git is run (`core.useReplaceRefs=false`).
+    let dir = a_repository(OPEN);
+    let open_commit = git(dir.path(), &["rev-parse", "HEAD"]);
+    let open_blob = git(dir.path(), &["rev-parse", "HEAD:charter.toml"]);
+    std::fs::write(dir.path().join("charter.toml"), STRICT).expect("an edit");
+    commit(dir.path());
+    let strict_commit = git(dir.path(), &["rev-parse", "HEAD"]);
+    let strict_blob = git(dir.path(), &["rev-parse", "HEAD:charter.toml"]);
+    git(dir.path(), &["reset", "-q", "--hard", open_commit.trim()]);
+    git(
+        dir.path(),
+        &["replace", open_commit.trim(), strict_commit.trim()],
+    );
+    git(
+        dir.path(),
+        &["replace", open_blob.trim(), strict_blob.trim()],
+    );
+
+    let (text, tally) = counted(|| committed_text(dir.path()));
+    assert_eq!(text, Ok(Some(OPEN.to_owned())));
+    assert_eq!(tally.started, 0, "{:?}", tally.programs);
+}
+
+#[test]
+fn a_linked_worktree_is_read_with_no_program_started() {
+    let dir = a_repository(OPEN);
+    let linked = tempfile::tempdir().expect("a folder");
+    let at = linked.path().join("linked");
+    git(
+        dir.path(),
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            at.to_str().expect("a path"),
+        ],
+    );
+    let (text, tally) = counted(|| committed_text(&at));
+    assert_eq!(text, Ok(Some(OPEN.to_owned())));
+    assert_eq!(tally.started, 0, "{:?}", tally.programs);
+}
+
+#[test]
+fn a_sudo_uid_leaves_the_read_to_git() {
+    // gitoxide counts `SUDO_UID` as an owner; git counts it only for root.
+    let dir = a_repository(OPEN);
+    assert!(open_as(dir.path(), false).is_some());
+    assert!(open_as(dir.path(), true).is_none());
+}
+
+#[test]
+fn a_plane_inside_the_git_directory_is_gits_to_refuse() {
+    // git refuses `./<file>` there; the tree has no entry for it either way.
+    let dir = a_repository(OPEN);
+    let inside = dir.path().join(".git").join("plane");
+    std::fs::create_dir(&inside).expect("a folder inside");
+    std::fs::write(inside.join("charter.toml"), OPEN).expect("its file");
+    let head = open(&inside).expect("the repository opens");
+    assert_eq!(head.path_of(&inside.join("charter.toml")), None);
+    assert!(
+        committed_text(&inside).is_err(),
+        "git refuses it, which is strict"
+    );
+}

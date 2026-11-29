@@ -111,6 +111,7 @@ import { RowBelow, RowLabel, RowLead, RowTrail } from "./ui/list/Row";
 import { useWindowLeft } from "./ui/windowLeft";
 import { useHeldStill } from "./heldStill";
 import { property } from "./theme/theme";
+import { clockNow } from "./rowClock";
 
 /** What a chat's state is drawn from (`ChatShownState`): its row's and its card's alike. */
 type ShownFacts = {
@@ -769,7 +770,7 @@ export function ChatsSection({
   useEffect(() => {
     // The window's clock is read by the window, which is told what is on screen here.
     if (given !== undefined) return;
-    const read = () => clock.read(store.statesFor(plane), rows, Date.now(), onScreen);
+    const read = () => clock.read(store.statesFor(plane), rows, clockNow(), onScreen);
     read();
     return store.subscribe(read);
   }, [store, plane, clock, given, rows, onScreen]);
@@ -2208,7 +2209,7 @@ const RowTime = memo(function RowTime({ clock, session }: { clock: StateClock; s
   if (seconds === null) return null;
   return (
     <span className="chat-time ui-text-meta" aria-hidden="true">
-      {rowTimeSaid(seconds, new Date())}
+      {rowTimeSaid(seconds, new Date(clockNow()))}
     </span>
   );
 });
