@@ -104,6 +104,9 @@ pub enum Asked {
     /// **Where pool `pool`'s link stands** (#7865), for `purlis pool status` in the person's own
     /// terminal: only the window keeps a pool's link. A read, answered by the window alone.
     PoolStatus { pool: String },
+    /// **Where every pool's link stands** (#7865), for `purlis report diagnostics` in the
+    /// person's own terminal. A read, answered by the window alone.
+    PoolStandings,
 }
 
 impl Asked {
@@ -119,6 +122,7 @@ impl Asked {
             Asked::ForgetOffThePools { .. }
             | Asked::KeepOnAPool { .. }
             | Asked::PoolStatus { .. }
+            | Asked::PoolStandings
             | Asked::Signing(crate::signingsetup::Asked::KeyOnAccount { .. }) => None,
         }
     }
@@ -136,6 +140,8 @@ pub enum Said {
     Signing(crate::signingsetup::Heard),
     /// Where a pool's link stands ([`Asked::PoolStatus`]).
     PoolStatus(Box<crate::poolstatus::Standing>),
+    /// Where every pool's link stands ([`Asked::PoolStandings`]).
+    PoolStandings(Vec<crate::poolstatus::Standing>),
 }
 
 /// How an ask of the window went.
@@ -164,7 +170,9 @@ pub fn answer(
     take_off: impl FnOnce(&str, &str, &str) -> Result<Option<String>, String>,
 ) -> Said {
     let name = match &asked {
-        Asked::Signing(_) | Asked::PoolStatus { .. } => return not_a_profiles(),
+        Asked::Signing(_) | Asked::PoolStatus { .. } | Asked::PoolStandings => {
+            return not_a_profiles();
+        }
         Asked::ForgetOffThePools { name }
         | Asked::KeepOnAPool { name, .. }
         | Asked::ApproveSignIn { name, .. }
@@ -180,7 +188,9 @@ pub fn answer(
         Err(why) => return Said::Refused { why },
     };
     let said = match &asked {
-        Asked::Signing(_) | Asked::PoolStatus { .. } => return not_a_profiles(),
+        Asked::Signing(_) | Asked::PoolStatus { .. } | Asked::PoolStandings => {
+            return not_a_profiles();
+        }
         Asked::ForgetOffThePools { .. } if has_it => {
             return Said::Refused {
                 why: format!(
@@ -318,7 +328,9 @@ pub fn approved(
             "the purlis window did not answer in time, so '{name}' was not signed in on pool \
              {pool} and nothing was started. Run this again."
         )),
-        Answered::Said(Said::Signing(_) | Said::PoolStatus(_)) => Err(OTHER_ANSWER.to_owned()),
+        Answered::Said(Said::Signing(_) | Said::PoolStatus(_) | Said::PoolStandings(_)) => {
+            Err(OTHER_ANSWER.to_owned())
+        }
         Answered::Said(Said::Refused { why }) => Err(format!(
             "the purlis window did not confirm signing '{name}' in on pool {pool}: {}. Nothing \
              was started.",
@@ -358,7 +370,9 @@ pub fn taken_off(
             "the purlis window did not say in time whether it took '{name}' off pool {pool}. Run \
              purlis pool setup {pool} to see where it stands."
         )),
-        Answered::Said(Said::Signing(_) | Said::PoolStatus(_)) => Err(OTHER_ANSWER.to_owned()),
+        Answered::Said(Said::Signing(_) | Said::PoolStatus(_) | Said::PoolStandings(_)) => {
+            Err(OTHER_ANSWER.to_owned())
+        }
         Answered::Said(Said::Refused { why }) => Err(format!(
             "the purlis window did not take '{name}' off pool {pool}: {}.",
             shown(&why)
@@ -393,7 +407,9 @@ pub fn kept_first<S>(
             "{not_kept}, and the purlis window did not say in time whether it put it there, so \
              nothing was started. Run this again."
         )),
-        Answered::Said(Said::Signing(_) | Said::PoolStatus(_)) => Err(OTHER_ANSWER.to_owned()),
+        Answered::Said(Said::Signing(_) | Said::PoolStatus(_) | Said::PoolStandings(_)) => {
+            Err(OTHER_ANSWER.to_owned())
+        }
         Answered::Said(Said::Refused { why }) => Err(format!(
             "{not_kept}, and the purlis window did not put it there: {}. Nothing was started.",
             shown(&why)
@@ -443,7 +459,7 @@ pub fn reach_the_pools(config: &Path, name: &str, ask: impl FnOnce(&Asked) -> An
                  {at_the_next_tidy}\n"
             ));
         }
-        Answered::Said(Said::Signing(_) | Said::PoolStatus(_)) => {
+        Answered::Said(Said::Signing(_) | Said::PoolStatus(_) | Said::PoolStandings(_)) => {
             out.push_str(&format!("{OTHER_ANSWER} So {at_the_next_tidy}\n"));
         }
         Answered::Said(Said::Refused { why }) => {
@@ -499,7 +515,7 @@ pub fn ask(asked: &Asked, say: &mut dyn FnMut(&str)) -> Answered {
         }
         Asked::Signing(_) => THE_WINDOW_ANSWERS_WITHIN,
         // Read from what the window holds: it asks nothing of a runner.
-        Asked::PoolStatus { .. } => THE_WINDOW_READS_WITHIN,
+        Asked::PoolStatus { .. } | Asked::PoolStandings => THE_WINDOW_READS_WITHIN,
     };
     ask_on(&socket(), asked, within, say)
 }
@@ -589,6 +605,7 @@ fn waits_on_the_person(asked: &Asked) -> Option<Duration> {
         Asked::ForgetOffThePools { .. }
         | Asked::KeepOnAPool { .. }
         | Asked::PoolStatus { .. }
+        | Asked::PoolStandings
         | Asked::Signing(crate::signingsetup::Asked::KeyOnAccount { .. }) => None,
     }
 }

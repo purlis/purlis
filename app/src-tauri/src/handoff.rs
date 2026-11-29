@@ -385,6 +385,7 @@ pub fn answer(
         // Where a pool's link stands (#7865, ruling Q8): read from the links this window keeps,
         // typed words and numbers only. No ticket, for the record's reason: it reads.
         Ask::PoolStatus(asked) => pool_status_answer(held, &asked.pool),
+        Ask::PoolStandings(_) => pool_standings_answer(held),
         // A brokered git action (#1335): no ticket, for the record's reason — the line names
         // only the chat whose token it carries, and what it asks is checked against the app's
         // record of that chat.
@@ -1808,6 +1809,18 @@ fn pool_status_answer(held: &Held, pool: &str) -> Answer {
     };
     match crate::poolstatus::answer(&config, crate::poolstatus::kept(), pool) {
         Ok(standing) => Answer::PoolStatus(Box::new(standing)),
+        Err(why) => no(why),
+    }
+}
+
+/// **Where every pool's link stands, as this window keeps it** ([`Ask::PoolStandings`], #7865),
+/// read as [`pool_status_answer`] reads one.
+fn pool_standings_answer(held: &Held) -> Answer {
+    let Some(config) = held.chats().pools_in() else {
+        return no("this machine has no config home, so it keeps no pool".to_owned());
+    };
+    match crate::poolstatus::standings(&config, crate::poolstatus::kept()) {
+        Ok(every) => Answer::PoolStandings(every),
         Err(why) => no(why),
     }
 }
