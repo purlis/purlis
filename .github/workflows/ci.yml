@@ -894,6 +894,10 @@ jobs:
       # The app's `e2e` feature, so what only the scenario build compiles (`ipc_commands.rs`'s
       # `e2e_only` and what it calls, #2836) is linted too.
       - run: cargo clippy -p purlis-app --lib --features e2e --locked -- -D warnings
+      # The core with `e2e-clock` alone, so its build probe (`forge::budget`'s `e2e_clock_probe`)
+      # proves that the feature the app's `e2e` build will carry has the test clock and none of
+      # `test-support`'s other items (R-605, D25.6).
+      - run: cargo clippy -p purlis-core --lib --features e2e-clock --locked -- -D warnings
       # The forge route is on in every build (one login, ADR 0128): the app's `forge-wiring`
       # feature exists and a default feature turns it on, and so does the core's, whose listener
       # it needs. Left out only by `--no-default-features`.
