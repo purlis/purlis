@@ -4,7 +4,6 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import process from "node:process";
 import { browser } from "@wdio/globals";
 import { built, declareAProfile } from "../harness.js";
 import {
@@ -16,14 +15,17 @@ import {
   heldTo,
   lateAnswers,
   longestFrames,
+  missedRows,
   readTimes,
   switchPlan,
+  type Taken,
   type Watched,
 } from "../feltRows.js";
 import { nextLoad } from "../load.js";
-import { LOGS, running } from "../processes.js";
+import { LOGS } from "../processes.js";
 import {
   aProjectOfItsOwn,
+  ask,
   closeTheProjectsOfItsOwn,
   inFront as projectInFront,
   openFromTheStrip,
@@ -88,9 +90,10 @@ const BETWEEN_WRITES_MS = 1500;
  *   three of its own, with the chats still streaming: the chats started for L12 (chat starts),
  *   todos landing in a workspace and taken away again (plane-changed bursts), and the project's
  *   `charter.toml` rewritten (a settings change);
- * - **L17**, each command's p50 and p99 from the core's own histogram (FS-M1a), as its summary
- *   row in `slow.jsonl`. The core writes the row as the app quits, so the bench quits the app
- *   last, by the window's Quit, and reads it then.
+ * - **L17**, each command's p50 and p99 from the core's own histogram (FS-M1a), over the phases
+ *   alone: the bench takes the core's summary (`answer_summary_take`, the `e2e` build's) at its
+ *   start and throws it away, and takes it again before it closes the chats. It never quits the
+ *   app inside its session: the driver lives in the app, and its session's end would fail.
  *
  * Each row is recorded with `met` and the spec fails after recording them when one is missed,
  * as `projects.bench.ts` does: `tools/bench.mjs` prints each `met` or `MISSED`
@@ -106,7 +109,9 @@ describe("what the operator feels, with fifty chats busy", () => {
 
   it("holds frames, switches, echo, the new-chat dialog and every answer to their rows", async () => {
     await browser.setWindowSize(1600, 1000);
+    // L17's count starts here: what the core answered for the bench's setup is thrown away.
     const began = Date.now();
+    await takeTheSummary();
     const logWritten = await theSlowLogIsWritten();
     const phases: Phase[] = [];
     const watched: Watched[] = [];
@@ -124,10 +129,10 @@ describe("what the operator feels, with fifty chats busy", () => {
     let from = Date.now();
     await watchFrames();
     await sleep(10_000);
-    const l11 = (await frames()).gapsMs;
-    results["L11 frames, 20 streaming behind"] = frameTime(l11);
+    const l11 = await frames();
+    results["L11 frames, 20 streaming behind"] = frameTime(l11.gapsMs);
     phases.push({ name: "L11", from, to: Date.now() });
-    watched.push({ phase: "L11", gapsMs: l11 });
+    watched.push({ phase: "L11", ...l11 });
 
     // L12 and L13: switching to a chat that has just taken a burst while hidden and is not kept,
     // and typing in it at once, the rest streaming.
@@ -153,7 +158,7 @@ describe("what the operator feels, with fifty chats busy", () => {
     nextLoad(["--corpus", corpus, "--loops", "1000000", "--interval-ms", "4"]);
     await watchFrames();
     while (streaming.length < BUSY - TARGETS - 1) streaming.push((await openTab()).tab);
-    watched.push({ phase: "chat starts", gapsMs: (await frames()).gapsMs });
+    watched.push({ phase: "chat starts", ...(await frames()) });
     const plan = switchPlan(SAMPLES, TARGETS, streaming.length);
     const asked = new Set<number>();
     const switches: number[] = [];
@@ -187,7 +192,7 @@ describe("what the operator feels, with fifty chats busy", () => {
       echoes.push(...keys.samples_ms);
     }
     phases.push({ name: "L12 and L13", from, to: Date.now() });
-    watched.push({ phase: "L12 and L13", gapsMs: (await frames()).gapsMs });
+    watched.push({ phase: "L12 and L13", ...(await frames()) });
     const bursts = { burstLoops: plan.map((step) => step.loops), streaming: streaming.length };
     results["L12 switch at 50 busy"] = { ...heldTo(ROWS.switchAtFiftyBusy, switches), ...bursts };
     results["L13 echo after a switch"] = { ...heldTo(ROWS.echoAfterASwitch, echoes), ...bursts };
@@ -195,10 +200,10 @@ describe("what the operator feels, with fifty chats busy", () => {
     // L16's own phases, the chats still streaming: the plane changing under the window.
     await watchFrames();
     await planeChangedBursts(home);
-    watched.push({ phase: "plane-changed bursts", gapsMs: (await frames()).gapsMs });
+    watched.push({ phase: "plane-changed bursts", ...(await frames()) });
     await watchFrames();
     await settingsChanges(home);
-    watched.push({ phase: "a settings change", gapsMs: (await frames()).gapsMs });
+    watched.push({ phase: "a settings change", ...(await frames()) });
 
     // L14: the new-chat dialog, in a project of many personas, the rest still streaming.
     const many = aProjectOfItsOwn(100, (plane) => {
@@ -222,22 +227,17 @@ describe("what the operator feels, with fifty chats busy", () => {
       phases,
     };
 
-    await closeEverything();
-    results["L16 longest frame per phase"] = longestFrames(watched);
-
-    // L17: the core's answers, from the summary it writes as the app quits.
-    await quitTheApp();
+    // L17: the core's answers over the phases, taken before the chats are closed.
+    const taken = await takeTheSummary();
     results["L17 window reads"] = readTimes(
       existsSync(SLOW_LOG) ? readFileSync(SLOW_LOG, "utf8") : undefined,
+      taken,
       began,
     );
+    results["L16 longest frame per phase"] = longestFrames(watched);
 
-    const missed = Object.entries(results)
-      .filter(([, row]) => {
-        const held = row as { met: boolean; evidence?: true };
-        return held.evidence !== true && !held.met;
-      })
-      .map(([name]) => name);
+    await closeEverything();
+    const missed = missedRows(results);
     if (missed.length > 0) throw new Error(`missed: ${missed.join(", ")}`);
   });
 });
@@ -321,16 +321,22 @@ async function closeTheDialog(): Promise<void> {
 async function planeChangedBursts(plane: string): Promise<void> {
   const todos = join(plane, "workspaces", "alpha", "todos");
   mkdirSync(todos, { recursive: true });
+  const [year, month, date, hours, minutes, seconds] = ((at) => [
+    at.getFullYear(),
+    at.getMonth() + 1,
+    at.getDate(),
+    at.getHours(),
+    at.getMinutes(),
+    at.getSeconds(),
+  ])(new Date()).map((part) => String(part).padStart(2, "0"));
+  const said = `${year}-${month}-${date} ${hours}:${minutes}`;
   const named = Array.from({ length: TODOS_A_BURST }, (_, n) =>
-    join(todos, `20261129-000000-felt-burst-${n}.md`),
+    join(todos, `${year}${month}${date}-${hours}${minutes}${seconds}-felt-burst-${n}.md`),
   );
   for (let burst = 0; burst < PLANE_BURSTS; burst++) {
     for (const [n, todo] of named.entries()) {
       if (burst % 2 === 0) {
-        writeFileSync(
-          todo,
-          `# Felt burst ${n}\n\n_2026-11-29 00:00 · persistent_\n\nFelt burst ${n}\n`,
-        );
+        writeFileSync(todo, `# Felt burst ${n}\n\n_${said} · persistent_\n\nFelt burst ${n}\n`);
       } else {
         rmSync(todo, { force: true });
       }
@@ -359,19 +365,21 @@ async function settingsChanges(plane: string): Promise<void> {
 }
 
 /**
- * Quits the app by the window's own Quit (`quit`, `app.exit(0)`), and waits until its window's
- * process is gone: only a quit writes the core's last answer summary (FS-M1a's `at_exit`), and
- * the driver's end of the session kills the app, which writes none. Asked a moment after the
- * call returns, so the driver has its answer before the window goes.
+ * **Takes the core's answer summary** (`answer_summary_take`, the `e2e` build's): what it
+ * counted since the last take, its count started again. A take that fails or never answers is
+ * L17's trouble, never the spec's: L17 is evidence, and a throw here would fail the spec
+ * before its rows of record were judged.
  */
-async function quitTheApp(): Promise<void> {
-  await browser.execute(() => {
-    setTimeout(() => void window.__TAURI__.core.invoke("quit"), 100);
+async function takeTheSummary(): Promise<Taken> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, refuse) => {
+    timer = setTimeout(() => refuse(new Error("no answer in 30 s")), 30_000);
   });
-  const app = built(process.platform === "win32" ? "purlis-app.exe" : "purlis-app");
-  await browser.waitUntil(async () => running(app).length === 0, {
-    timeout: 60_000,
-    interval: 250,
-    timeoutMsg: "the app never quit",
-  });
+  try {
+    return { summary: await Promise.race([ask<unknown>("answer_summary_take"), late]) };
+  } catch (trouble) {
+    return { trouble: trouble instanceof Error ? trouble.message : String(trouble) };
+  } finally {
+    clearTimeout(timer);
+  }
 }

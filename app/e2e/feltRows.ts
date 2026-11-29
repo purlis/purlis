@@ -183,8 +183,8 @@ export function lateAnswers(
  */
 export const FREEZE_MS = 100;
 
-/** The gaps between the frames of one phase, as `watchFrames` and `frames` took them. */
-export type Watched = { phase: string; gapsMs: readonly number[] };
+/** One phase's frames, as `frames` took them since `watchFrames`: each gap, and the longest. */
+export type Watched = { phase: string; gapsMs: readonly number[]; longestGapMs: number };
 
 /** A phase's longest frame against {@link FREEZE_MS}. */
 export type LongestFrame = { phase: string; frames: number; longestMs: number; met: boolean };
@@ -200,15 +200,12 @@ export function longestFrames(watched: readonly Watched[]): {
   met: boolean;
   phases: LongestFrame[];
 } {
-  const phases = watched.map(({ phase, gapsMs }) => {
-    const longestMs = gapsMs.reduce((longest, gap) => Math.max(longest, gap), 0);
-    return {
-      phase,
-      frames: gapsMs.length,
-      longestMs,
-      met: gapsMs.length > 0 && longestMs < FREEZE_MS,
-    };
-  });
+  const phases = watched.map(({ phase, gapsMs, longestGapMs }) => ({
+    phase,
+    frames: gapsMs.length,
+    longestMs: longestGapMs,
+    met: gapsMs.length > 0 && longestGapMs < FREEZE_MS,
+  }));
   return {
     evidence: true,
     budgetMs: FREEZE_MS,
@@ -220,8 +217,14 @@ export function longestFrames(watched: readonly Watched[]): {
 /** L17: what each command's reads are held to (#7889): its p50 and p99 stay under these. */
 export const READ_BUDGET = { p50Ms: 50, p99Ms: 200 } as const;
 
-/** A summary row of the core's answers, as the slow log holds it (FS-M1a, #7893). */
-type AnswerSummary = Extract<SlowMoment, { kind: "answer_summary" }>;
+/**
+ * A summary row of the core's answers, as the slow log holds it (FS-M1a, #7893), with a time at
+ * each end: the bindings allow `null` there, which JSON writes for a number it cannot hold.
+ */
+type AnswerSummary = Extract<SlowMoment, { kind: "answer_summary" }> & {
+  at: number;
+  since: number;
+};
 
 /** One command's answers over a summary, held to {@link READ_BUDGET}. */
 export type CommandReads = {
@@ -236,67 +239,120 @@ export type CommandReads = {
 /** What one summary row says, from `since` to `at` (ms since the epoch). */
 export type Summary = { since: number; at: number; commands: CommandReads[] };
 
-function anAnswerSummary(line: string): AnswerSummary | undefined {
-  let moment: unknown;
+/**
+ * What the bench's last take of the core's summary (`answer_summary_take`) answered: the
+ * summary, `null` where no answer closed since the one before, or why the ask failed.
+ */
+export type Taken = { summary: unknown } | { trouble: string };
+
+/** Whether `value` has every field of {@link AnswerSummary}, each of its type. */
+function anAnswerSummary(value: unknown): value is AnswerSummary {
+  if (typeof value !== "object" || value === null) return false;
+  const { kind, at, since, commands } = value as Record<string, unknown>;
+  return (
+    kind === "answer_summary" &&
+    typeof at === "number" &&
+    typeof since === "number" &&
+    Array.isArray(commands) &&
+    commands.every((spread: unknown) => {
+      if (typeof spread !== "object" || spread === null) return false;
+      const one = spread as Record<string, unknown>;
+      return (
+        typeof one.command === "string" &&
+        typeof one.class === "string" &&
+        typeof one.n === "number" &&
+        typeof one.p50_ms === "number" &&
+        typeof one.p99_ms === "number"
+      );
+    })
+  );
+}
+
+/** A line of the slow log, as the summary it holds, if it holds one. */
+function aSummaryLine(line: string): AnswerSummary | undefined {
   try {
-    moment = JSON.parse(line);
+    const moment: unknown = JSON.parse(line);
+    return anAnswerSummary(moment) ? moment : undefined;
   } catch {
     // A line cut short by a write in progress, or the empty one after the last newline.
     return undefined;
   }
-  if (typeof moment !== "object" || moment === null) return undefined;
-  const { kind, at, since, commands } = moment as Record<string, unknown>;
-  if (kind !== "answer_summary" || typeof at !== "number" || typeof since !== "number")
-    return undefined;
-  if (!Array.isArray(commands)) return undefined;
-  return moment as AnswerSummary;
+}
+
+/** A summary's commands, each held to {@link READ_BUDGET}. */
+function heldToTheBudget({ since, at, commands }: AnswerSummary): Summary {
+  return {
+    since,
+    at,
+    commands: commands.map((spread) => ({
+      command: spread.command,
+      class: spread.class,
+      n: spread.n,
+      p50Ms: spread.p50_ms,
+      p99Ms: spread.p99_ms,
+      met: spread.p50_ms < READ_BUDGET.p50Ms && spread.p99_ms < READ_BUDGET.p99Ms,
+    })),
+  };
 }
 
 /**
- * **L17, window reads** (#7896): each command's p50 and p99 from the core's own histogram, the
- * summary rows FS-M1a writes to `slow.jsonl` once an hour and as the app quits. Evidence only:
- * a miss is reported and the run never fails for it.
+ * **L17, window reads** (#7896): each command's p50 and p99 from the core's own histogram
+ * (FS-M1a), over the bench's phases alone. Evidence only: a miss is reported and the run never
+ * fails for it.
  *
- * The histogram counts every answer from the app's launch or its last hourly row to the quit,
- * the bench's setup with them; it is never cut at a phase, so a row reads the whole run.
+ * The bench takes the core's summary once at its start and throws it away, which starts the
+ * count again there and leaves its setup out, and once more at its end (`taken`). An hour's
+ * summary the core wrote to `slow.jsonl` in between counted from the start too, so it is read
+ * beside the last take: each row counts from `since` to `at`, and the rows do not overlap.
  *
- * @param log the slow log's text after the app has quit, or `undefined` where none was written.
- * @param since when the bench began (ms since the epoch): a row written before it is another
- *   run's. No row at all is not met: the run measured no read (ADR 0086, amended 2026-11-27).
+ * @param log the slow log's text, or `undefined` where none was written.
+ * @param taken what the last take answered.
+ * @param since when the first take was asked (ms since the epoch): a row counting from before it
+ *   has the bench's setup in it, or is another run's. No summary at all is not met: the run
+ *   measured no read (ADR 0086, amended 2026-11-27).
  */
 export function readTimes(
   log: string | undefined,
+  taken: Taken,
   since: number,
 ): {
   evidence: true;
   budget: typeof READ_BUDGET;
-  summaryWritten: boolean;
+  measured: boolean;
   met: boolean;
   summaries: Summary[];
+  trouble?: string;
 } {
-  const summaries: Summary[] = [];
-  for (const line of log?.split("\n") ?? []) {
-    const row = anAnswerSummary(line);
-    if (row === undefined || row.at === null || row.at < since) continue;
-    summaries.push({
-      since: row.since ?? 0,
-      at: row.at,
-      commands: row.commands.map((spread) => ({
-        command: spread.command,
-        class: spread.class,
-        n: spread.n,
-        p50Ms: spread.p50_ms,
-        p99Ms: spread.p99_ms,
-        met: spread.p50_ms < READ_BUDGET.p50Ms && spread.p99_ms < READ_BUDGET.p99Ms,
-      })),
-    });
-  }
-  const summaryWritten = summaries.length > 0;
+  const found = (log?.split("\n") ?? [])
+    .map(aSummaryLine)
+    .filter((row): row is AnswerSummary => row !== undefined && row.since >= since);
+  let trouble: string | undefined;
+  if ("trouble" in taken) trouble = `the last summary was not taken: ${taken.trouble}`;
+  else if (anAnswerSummary(taken.summary)) found.push(taken.summary);
+  else if (taken.summary !== null)
+    trouble = "the last take answered something other than a summary";
+  const summaries = found.map(heldToTheBudget);
+  const measured = summaries.length > 0 && trouble === undefined;
   return {
     evidence: true,
     budget: READ_BUDGET,
-    summaryWritten,
-    met: summaryWritten && summaries.every(({ commands }) => commands.every(({ met }) => met)),
+    measured,
+    met: measured && summaries.every(({ commands }) => commands.every(({ met }) => met)),
     summaries,
+    ...(trouble === undefined ? {} : { trouble }),
   };
+}
+
+/**
+ * **The rows a run missed**, by name, for the spec to fail on: every row recorded with `met`
+ * false, but an evidence row (`evidence: true`), whose miss is reported and never fails the run
+ * (ADR 0086, amended 2026-10-04 and 2026-11-27).
+ */
+export function missedRows(results: Record<string, unknown>): string[] {
+  return Object.entries(results)
+    .filter(([, row]) => {
+      const held = row as { met?: unknown; evidence?: unknown };
+      return held.evidence !== true && held.met !== true;
+    })
+    .map(([name]) => name);
 }

@@ -428,6 +428,9 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             // The device's RAM class stood in for the machine's (the `e2e` build only): a field
             // set in memory.
             "ram_class_stand_in",
+            // The core's answer summary taken (FS-G3, the `e2e` build only): the histograms held
+            // in memory, read under one lock, nothing written.
+            "answer_summary_take",
             // Copy diagnostics' facts (#4774): the chats held in memory, one uname(2), and the
             // device's class as last read, never waiting on a read (SC-4f).
             "diagnostics_here",
