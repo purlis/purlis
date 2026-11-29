@@ -453,6 +453,21 @@ jobs:
           tools/theme-schema-since-release.sh
           cargo nextest run --workspace --locked --run-ignored only
           -E 'package(purlis-core) & test(/the_schema_only_grows_since_the_last_release$/)'
+      # The policy schema only grows within `// purlis-policy 1` (ADR 0125, amended 2026-11-27,
+      # §6; #7769, Q339.10). `Run the tests` holds the built schema to the committed
+      # `docs/policy/schema-v1.cedarschema` byte for byte, which a pull request editing both
+      # passes; this step holds the head's schema to the snapshot the base branch holds, fetched
+      # with git, so an edit of the snapshot cannot carry a removal or a narrowing past the check.
+      # Where the base has no snapshot yet it says so in a notice and passes. The test it runs is
+      # `#[ignore]`d everywhere else; `--no-tests fail` makes a lost test red, never a skip.
+      - name: The policy schema only grows from the base branch
+        if: matrix.part == 2 && github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.base_ref }}
+        run: >-
+          tools/policy-schema-since-base.sh "$BASE"
+          cargo nextest run --workspace --locked --no-tests fail --run-ignored only
+          -E 'package(purlis-core) & test(/the_policy_schema_only_grows_from_the_base_branchs_snapshot$/)'
   # **The Git LFS stage against a real git-lfs** (#4162): a clone through `repocmd::clone`, with
   # nothing standing in for `git lfs pull`, against an LFS server the tests hold on a loopback
   # port. Named, and `#[ignore]`d everywhere else, so no other job needs git-lfs; `--no-tests fail`

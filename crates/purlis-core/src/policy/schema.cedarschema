@@ -3,13 +3,22 @@
 // its first line, `// purlis-policy 1` (Q309.7); this is version 1.
 //
 // Within version 1 it only grows (ADR 0125, amended 2026-11-27, §6; #7769): it may add entity
-// types, actions, optional attributes and optional context fields, and never renames, removes or
-// retypes one, changes whether a field is required, narrows what an action applies to, or moves
-// an action between families. An action in the permit-required class carries
-// `@class("permit-required")` and never enters or leaves it within version 1 (ADR 0128, amended
-// 2026-11-27, §5). Its snapshot is `docs/policy/schema-v1.cedarschema`, and
-// `policy::growth::problems` holds this file to it: an addition copies this file there in the
-// same pull request.
+// types, actions, optional attributes, optional context fields and an enum's choices, and never
+// renames, removes or retypes one, changes whether a field is required, changes what is an enum
+// or takes a choice from one, or moves an action between families. What an action applies to
+// and an entity type's parents are frozen: an existing action never gains or loses a type, and
+// an existing entity type never gains or loses a parent; a new action adds a type (Q340.5). A
+// request newly in a rule's scope (a new action's, or one whose type gains an attribute) carries
+// the required fields every version-1 request in that scope shares, and its optional ones with
+// the same type where it has them. A scope is every action, a family or one action, with every
+// type, `is`, `in` or `has` for the principal and for the resource, in any combination (Q339.11
+// to Q339.13, Q340.5; `policy::growth`). An
+// action in the permit-required class carries `@class("permit-required")` and never enters or
+// leaves it within version 1 (ADR 0128, amended 2026-11-27, §5). Its snapshot is
+// `docs/policy/schema-v1.cedarschema`: a test holds this file to it byte for byte, so an
+// addition copies this file there in the same pull request, and CI holds this file to the base
+// branch's snapshot with `policy::growth::problems`, which is the check of growth (Q339.10).
+// `@source` is not held by that check; a change to one shows in the snapshot's diff.
 //
 // No namespace. Entity types are PascalCase and singular; actions are lowercase verbs (Q311.7),
 // except in `guards.forge` alone, whose operations are quoted dotted names, `object.act`
