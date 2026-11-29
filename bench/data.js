@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795962941718,
+  "lastUpdate": 1795964135508,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -60942,6 +60942,48 @@ window.BENCHMARK_DATA = {
             "value": 101.427408,
             "unit": "ms",
             "extra": "median of 5 runs: 100.929, 101.412, 101.427, 101.664, 102.639 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b114da645046ae3a125a323e701f9ce3abdfa7ee",
+          "message": "The budget run fails when it measured nothing, and the bench brings its window forward without Apple Events (run 46263494936) (#8283)\n\nbudget-series.mjs: every row of ROWS in every arm of --arms that yields no point is an ::error,\nand the command exits 1 once it has written what it did measure; no results.json is an error too.\nbudget-run.yml passes --arms dom,webgl and keeps results.json before the step can fail.\n\ntools/front-window.mjs reads the front app from LaunchServices (lsappinfo), which needs no\nAutomation grant: the window bench leaves an app already in front alone, else has the window\nactivate itself (setFocus, granted to the e2e build only), and tells System Events only last.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8KQ0GCKYYVTKMZ7AFEBFSFV\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T14:15:20Z",
+          "tree_id": "19e2ff4474777de2c2776b83182f2f3001e5dcd0",
+          "url": "https://github.com/purlis/purlis/commit/b114da645046ae3a125a323e701f9ce3abdfa7ee"
+        },
+        "date": 1795964127220,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5575589999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.543, 0.549, 0.558, 0.564, 0.567 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.389903000000004,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.224, 16.253, 16.390, 16.410, 16.432 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.8572925,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.715, 101.699, 101.857, 102.322, 102.643 ms"
           }
         ]
       }
