@@ -1,13 +1,13 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useContext, useEffect, useState, useSyncExternalStore } from "react";
-import { commands, type ChatHibernation, type PlaneId } from "./bindings";
-import { listen } from "./here";
+import { useContext, useEffect, useSyncExternalStore } from "react";
+import { type ChatHibernation, type PlaneId } from "./bindings";
 import { Notice, NoticeOf } from "./Notice";
-import { HIBERNATION_CHANGED } from "./chatState";
+import { HIBERNATION_CHANGED } from "./paneEvents";
+import { READS, useRead } from "./reads";
 
-/** The event the core sends when a chat is hibernated or woken (`chatState.ts` names it). */
+/** The event the core sends when a chat is hibernated or woken (`paneEvents.ts` names it). */
 export { HIBERNATION_CHANGED };
 
 /**
@@ -127,47 +127,17 @@ export function UnsentNotice({ plane, session }: { plane: PlaneId; session: numb
 }
 
 /**
- * How chat `session` is hibernated, read when the pane mounts and each time the core says a
- * chat's hibernation moved. What cannot be read shows nothing. **A chat read hibernated has no
- * refusal left to say** (#7677): one said for an earlier Hibernate goes, however it was then
- * hibernated, by the person or by purlis.
+ * How chat `session` is hibernated, read through the window's store (`reads.ts`) when the pane is
+ * given the chat and each time the core says one of its project's chats' hibernation moved: one
+ * ask for the band and the screen under it. What cannot be read shows nothing. **A chat read
+ * hibernated has no refusal left to say** (#7677): one said for an earlier Hibernate goes, however
+ * it was then hibernated, by the person or by purlis.
  */
 export function useHibernated(plane: PlaneId, session: number): ChatHibernation | null {
-  const [hibernated, setHibernated] = useState<ChatHibernation | null>(null);
-  const read = useCallback(() => {
-    void commands
-      .chatHibernated(plane, session)
-      .then((answer) => {
-        if (answer.status !== "ok") return;
-        setHibernated(answer.data);
-        if (answer.data !== null) refusalGone(plane, session);
-      })
-      .catch(() => {});
-  }, [plane, session]);
+  const hibernated = useRead(READS.chatHibernated(plane, session)) ?? null;
   useEffect(() => {
-    read();
-    let gone = false;
-    let stop: (() => void) | undefined;
-    void (async () => {
-      try {
-        const unlisten = await listen<{ plane: PlaneId; session: number }>(
-          HIBERNATION_CHANGED,
-          (event) => {
-            if (event.payload.plane !== plane) return;
-            read();
-          },
-        );
-        if (gone) unlisten();
-        else stop = unlisten;
-      } catch {
-        // No window to listen in: a unit test, or a webview being torn down.
-      }
-    })();
-    return () => {
-      gone = true;
-      stop?.();
-    };
-  }, [plane, session, read]);
+    if (hibernated !== null) refusalGone(plane, session);
+  }, [hibernated, plane, session]);
   return hibernated;
 }
 

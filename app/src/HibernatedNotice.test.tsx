@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
@@ -93,8 +93,11 @@ describe("what the person typed into a hibernated chat (SC-4d, #7633)", () => {
     await act(async () => {
       await emit(HIBERNATION_CHANGED, { plane: PLANE, session: 7, hibernated: true });
     });
-    expect(await screen.findByRole("status", { name: "Hibernated" })).toHaveTextContent(
-      "What you typed since was not sent, and is kept until you resume it: go on",
+    // The band stays up while the read after the change is asked, once the window is painted.
+    await waitFor(() =>
+      expect(screen.getByRole("status", { name: "Hibernated" })).toHaveTextContent(
+        "What you typed since was not sent, and is kept until you resume it: go on",
+      ),
     );
   });
 

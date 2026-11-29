@@ -15,6 +15,7 @@ import { heldStore } from "./heldStore";
 import { countsHotChats } from "./slowLog";
 import { listenForChats } from "./chatEvents";
 import { listen } from "./here";
+import { HIBERNATION_CHANGED } from "./paneEvents";
 
 import {
   commands,
@@ -187,7 +188,7 @@ export const nothingKnown: ChatStates = {
 };
 
 /** The event the core sends when a chat is hibernated or woken (SC-4a, #7630). */
-export const HIBERNATION_CHANGED = "chat-hibernation-changed";
+export { HIBERNATION_CHANGED };
 
 /** What the core says as a chat is hibernated or woken. */
 type HibernationChanged = { plane: PlaneId; session: number; hibernated: boolean };

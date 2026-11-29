@@ -5,9 +5,11 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Profiler } from "react";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { emit } from "@tauri-apps/api/event";
 import { commands } from "./bindings";
 import { LANES, WRITERS, keepTheirOrder } from "./commandOrder";
 import { WAITS_BY_DESIGN, watchTheAnswers } from "./answerWatch";
+import { HIBERNATION_CHANGED, TASK_QUIET } from "./paneEvents";
 import { ProjectShownProvider, afterPaint } from "./projectShown";
 import {
   READS,
@@ -57,7 +59,7 @@ const painted = () =>
   act(() => new Promise<void>((settled) => requestAnimationFrame(() => setTimeout(settled, 0))));
 
 /** A core that answers each command only when the test says, and says what was sent. */
-function aCoreAnsweringWhenTold() {
+function aCoreAnsweringWhenTold({ events = false } = {}) {
   const sent: { cmd: string; args: unknown }[] = [];
   const waiting: { cmd: string; answer: (said: unknown) => void; fail: (why: string) => void }[] =
     [];
@@ -67,6 +69,7 @@ function aCoreAnsweringWhenTold() {
         sent.push({ cmd, args });
         waiting.push({ cmd, answer, fail });
       }),
+    { shouldMockEvents: events },
   );
   /** Answers every command `cmd` sent so far, and not yet answered, with `said`. */
   const release = (cmd: string, said: unknown = null) => {
@@ -279,6 +282,78 @@ describe("a read shared within one tick", () => {
     expect(screen.getByTestId("offer")).toHaveTextContent("unread");
     core.releaseOldest("sandbox_state", { offer: false });
     await waitFor(() => expect(screen.getByTestId("offer")).toHaveTextContent("false"));
+  });
+});
+
+describe("a read of one chat's, asked again by the core's word about it", () => {
+  /** A pane's notice of chat `session`: its quiet note and how it is hibernated. */
+  function Pane({ plane = "/p", session }: { plane?: string; session: number }) {
+    const quiet = useRead(READS.taskQuiet(plane, session));
+    const hibernated = useRead(READS.chatHibernated(plane, session));
+    return (
+      <p data-testid={`${plane}:${session}`}>
+        {quiet === undefined ? "unread" : String(quiet)} {hibernated === undefined ? "" : "read"}
+      </p>
+    );
+  }
+  const sentFor = (core: ReturnType<typeof aCoreAnsweringWhenTold>, cmd: string) =>
+    core.sent
+      .filter((one) => one.cmd === cmd)
+      .map((one) => {
+        const { plane, session } = one.args as { plane: string; session: number };
+        return `${plane}:${session}`;
+      });
+
+  it("is asked again for the chat it names, and for no other chat's pane", async () => {
+    const core = aCoreAnsweringWhenTold({ events: true });
+    render(
+      <>
+        <Pane session={7} />
+        <Pane session={8} />
+      </>,
+    );
+    await tick();
+    core.release("task_quiet", null);
+    await tick();
+    await act(() => emit(TASK_QUIET, { plane: "/p", session: 8, said: "quiet for an hour" }));
+    await painted();
+    expect(sentFor(core, "task_quiet")).toEqual(["/p:7", "/p:8", "/p:8"]);
+    // What is drawn is the core's answer to the ask after the word, never what the word carried.
+    core.release("task_quiet", "it has been quiet for 2 hours");
+    await waitFor(() =>
+      expect(screen.getByTestId("/p:8")).toHaveTextContent("it has been quiet for 2 hours"),
+    );
+    expect(screen.getByTestId("/p:7")).toHaveTextContent("null");
+  });
+
+  it("is asked again for every chat of the project a word about the project names, and no other project's", async () => {
+    const core = aCoreAnsweringWhenTold({ events: true });
+    render(
+      <>
+        <Pane session={7} />
+        <Pane session={8} />
+        <Pane plane="/q" session={7} />
+      </>,
+    );
+    await tick();
+    core.release("chat_hibernated", null);
+    await tick();
+    await act(() => emit(HIBERNATION_CHANGED, { plane: "/p", session: 7 }));
+    await painted();
+    expect(sentFor(core, "chat_hibernated")).toEqual(["/p:7", "/p:8", "/q:7", "/p:7", "/p:8"]);
+  });
+
+  it("is asked once for the band and the screen of the same chat", async () => {
+    const core = aCoreAnsweringWhenTold();
+    render(
+      <>
+        <Pane session={7} />
+        <Pane session={7} />
+      </>,
+    );
+    await tick();
+    expect(core.count("chat_hibernated")).toBe(1);
+    expect(core.count("task_quiet")).toBe(1);
   });
 });
 

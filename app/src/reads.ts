@@ -20,6 +20,7 @@ import { LANES } from "./commandOrder";
 import { listen, untilStopped } from "./here";
 import { followPlaneChanged, SETTINGS, type Interest } from "./planeChanged";
 import { afterPaint, useShownAndPainted } from "./projectShown";
+import { HIBERNATION_CHANGED, LOST, MCP_FAILED, TASK_QUIET } from "./paneEvents";
 import { CLUSTER_POOL_ADDED, POLICY_CHANGED, TLS_POOL_ADDED } from "./sandboxEvents";
 
 /**
@@ -106,10 +107,16 @@ export type Sharing = "whileInFlight" | "withinOneTick";
  *   another window or a hand wrote (#1407). A reader behind another project asks once it is
  *   shown again, as {@link useRead} has it.
  * - `{ event }`: the core's word, to every project.
+ * - `{ event, about }`: the core's word about one project (`"project"`) or one chat (`"chat"`),
+ *   asked again only for the key of the one its `plane`, and `session`, name. Only which key is
+ *   asked: nothing else the event carries is read, and what is drawn is the answer.
  * - `{ answered }`: each answer of another read of the same project, the one it is asked after.
  */
 export type Heard =
-  { planeChanged: Interest } | "focus" | { event: string } | { answered: keyof Commands };
+  | { planeChanged: Interest }
+  | "focus"
+  | { event: string; about?: "project" | "chat" }
+  | { answered: keyof Commands };
 
 declare module "@tanstack/react-query" {
   interface Register {
@@ -171,6 +178,14 @@ function readOf<K extends keyof Commands>(name: K, sharing: Sharing, heard: read
 const SANDBOX: readonly Heard[] = [{ planeChanged: SETTINGS }, "focus"];
 
 /**
+ * What a chat's pane notices follow (FS-W4b): the core's word about the chat, and only its.
+ * Each read is the chat's and is moved by the core outside any lane, so an ask a tick later is
+ * never handed one from before it.
+ */
+const ofTheChat = <K extends keyof Commands>(name: K, event: string) =>
+  readOf(name, "withinOneTick", [{ event, about: "chat" }]);
+
+/**
  * **The reads the store holds**, each by its command, with its {@link Sharing} and what it is
  * asked again for. Each changes nothing the window could see, so one answer serves every reader
  * asking at once. Never a change, typing, a resize or anything else with an effect of its own
@@ -208,6 +223,18 @@ export const READS = {
   chatSkillsMissing: readOf("chatSkillsMissing", "whileInFlight", []),
   tasksSharingAFolder: readOf("tasksSharingAFolder", "whileInFlight", []),
   skillDrafts: readOf("skillDrafts", "whileInFlight", []),
+  /**
+   * A chat's pane notices (FS-W4b, #7913): each read once as its pane is given the chat, and
+   * again as the core says it moved. Before, each notice listened and read for itself, and the
+   * hibernated band and the hibernated screen each read the same chat's.
+   */
+  mcpFailures: ofTheChat("mcpFailures", MCP_FAILED),
+  chatLostWithTheHost: ofTheChat("chatLostWithTheHost", LOST),
+  taskQuiet: ofTheChat("taskQuiet", TASK_QUIET),
+  // The core says it of the project, for any of its chats (`chatState.ts` reads it so too).
+  chatHibernated: readOf("chatHibernated", "withinOneTick", [
+    { event: HIBERNATION_CHANGED, about: "project" },
+  ]),
 } as const;
 
 /** The options of one of {@link READS}, as its factory makes them: its key carries its type. */
@@ -313,12 +340,29 @@ function follow(query: Query): () => void {
     }
     if ("planeChanged" in heard)
       return followPlaneChanged([plane], () => heard.planeChanged, again);
-    if ("event" in heard) return untilStopped(listen(heard.event, again));
+    if ("event" in heard) {
+      const about = heard.about;
+      return untilStopped(
+        listen<unknown>(heard.event, ({ payload }) => {
+          if (about === undefined || namesTheKey(payload, query.queryKey, about)) again();
+        }),
+      );
+    }
     return () => undefined;
   });
   return () => {
     for (const stop of stops) stop();
   };
+}
+
+/**
+ * Whether an event's `payload` names the project of `key` (`[name, plane, ...]`), and its chat
+ * (`[name, plane, session]`) where it is about one: only which key to ask again.
+ */
+function namesTheKey(payload: unknown, key: QueryKey, about: "project" | "chat"): boolean {
+  if (typeof payload !== "object" || payload === null) return false;
+  const named = payload as { plane?: unknown; session?: unknown };
+  return named.plane === key[1] && (about === "project" || named.session === key[2]);
 }
 
 /** The reads asked after each answer of `name`, by what they say they follow. */
