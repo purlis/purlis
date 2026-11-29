@@ -7,10 +7,13 @@ import { clearMocks } from "@tauri-apps/api/mocks";
 import { aWindow, rootOf, settled } from "./projectSwitch.testkit";
 import { SETTLE_MS as ASKS_SETTLE_MS } from "./asks";
 import { keepTheirOrder } from "./commandOrder";
+import { followTheLanes } from "./reads";
 import { countReactsCommits, drawnIn, renderedIn } from "./reactCommits.testkit";
 import { goToWorkspace, openAllWorkspaces, stripNamed, workspaceInFront } from "./test-strips";
 
+// As `main.tsx` wires them: the lanes, then the store's following of them (`reads.ts`).
 keepTheirOrder();
+followTheLanes();
 
 /**
  * **What the window's main parts draw for the three things that happen to it most** (FS-G1a,

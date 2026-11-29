@@ -465,7 +465,7 @@ impl From<Slow> for SlowMoment {
 #[tauri::command]
 #[specta::specta]
 pub async fn record_slow(moment: SlowMoment) -> Result<(), String> {
-    crate::off_the_window("writing the slow-answer log", move || {
+    crate::answer("record_slow", "writing the slow-answer log", move || {
         purlis_core::slowlog::record(&moment.into()).map_err(|err| err.to_string())
     })
     .await
@@ -476,7 +476,7 @@ pub async fn record_slow(moment: SlowMoment) -> Result<(), String> {
 #[tauri::command]
 #[specta::specta]
 pub async fn slow_log_recent() -> Result<Vec<SlowMoment>, String> {
-    crate::off_the_window("reading the slow-answer log", || {
+    crate::answer("slow_log_recent", "reading the slow-answer log", || {
         Ok(purlis_core::slowlog::recent()
             .into_iter()
             .map(SlowMoment::from)

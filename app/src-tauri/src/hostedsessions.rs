@@ -1156,6 +1156,48 @@ fn code_refused(why: session::CallError) -> String {
     }
 }
 
+/// **Why a send of code to the host did not land** (#7866): in this window's words, and whether
+/// it was the host's refusal, the runner's or its relay's. Only a refusal is worth a send made
+/// again whole: one that never left this machine, or ran out of time, would fail the same way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NotSent {
+    pub(crate) why: String,
+    pub(crate) refused: bool,
+}
+
+impl From<String> for NotSent {
+    fn from(why: String) -> Self {
+        NotSent {
+            why,
+            refused: false,
+        }
+    }
+}
+
+impl From<NotSent> for String {
+    fn from(not_sent: NotSent) -> Self {
+        not_sent.why
+    }
+}
+
+impl std::fmt::Display for NotSent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.why)
+    }
+}
+
+/// [`code_refused`], kept as a refusal where the host refused it: a host before [`MOVES_CODE`]
+/// does not know the command, which no send made again mends.
+fn code_not_sent(why: session::CallError) -> NotSent {
+    let refused = why
+        .refusal()
+        .is_some_and(|refusal| refusal.code != session::UNKNOWN_COMMAND);
+    NotSent {
+        why: code_refused(why),
+        refused,
+    }
+}
+
 /// What a transfer says to a host before [`MOVES_CODE`].
 fn moves_no_code() -> String {
     format!(
@@ -2330,9 +2372,9 @@ impl HostLink {
         refs: Vec<session::CodeRef>,
         checkout: Option<String>,
         bundle: Option<&Path>,
-    ) -> Result<Vec<session::CodeRef>, String> {
+    ) -> Result<Vec<session::CodeRef>, NotSent> {
         if self.version() < MOVES_CODE {
-            return Err(moves_no_code());
+            return Err(moves_no_code().into());
         }
         // Timed as the start's `code_send` (#7864): the bundle's stream and the host's take.
         let step =
@@ -2361,7 +2403,7 @@ impl HostLink {
         refs: Vec<session::CodeRef>,
         checkout: String,
         bundle: Option<&Path>,
-    ) -> Result<Vec<session::CodeRef>, String> {
+    ) -> Result<Vec<session::CodeRef>, NotSent> {
         self.moves_chats()?;
         let (project, repo) = (project.to_owned(), repo.to_owned());
         let held = self.held_for_a_send(bundle)?;
@@ -2399,6 +2441,7 @@ impl HostLink {
                     .await
             })
         })
+        .map_err(String::from)
     }
 
     /// **Has the host write a bundle of `repo`'s branches in `project` into `into`** (1.34,
@@ -2536,6 +2579,26 @@ impl HostLink {
         }
     }
 
+    /// **The commits the host holds of `repo` in `project`** (1.100, #7866), by the branches and
+    /// snapshots a take there answers: none where it holds no such repository yet, and `None`
+    /// from a host before 1.100, which cannot say.
+    pub(crate) fn heads_held(
+        &self,
+        project: &str,
+        repo: &str,
+    ) -> Result<Option<Vec<session::CodeRef>>, String> {
+        if self.version() < session::KNOWS_HEADS_HELD {
+            return Ok(None);
+        }
+        match self.call(Command::HeadsHeld {
+            project: project.to_owned(),
+            repo: repo.to_owned(),
+        })? {
+            Answer::Code { heads } => Ok(Some(heads)),
+            _ => Err("the runner did not say which commits it holds".to_owned()),
+        }
+    }
+
     /// How long this link waits for any answer.
     pub(crate) fn answer_within(&self) -> Duration {
         if self.pool.is_some() {
@@ -2655,7 +2718,7 @@ impl HostLink {
         file: Option<&Path>,
         held: SendHeld,
         ask: impl FnOnce(Arc<Client>, u64) -> Transferred<T>,
-    ) -> Result<T, String> {
+    ) -> Result<T, NotSent> {
         let transfer = self.next_transfer();
         let stream = self.stream_for(transfer);
         let SendHeld {
@@ -2665,7 +2728,7 @@ impl HostLink {
         let file = file.map(Path::to_path_buf);
         let graced = tokio::time::Instant::now() + within + ANSWER_WITHIN;
         // Past `graced`, so this send's own clock says it ran out, not this bound.
-        let sent = self.transfer(transfer, within + ANSWER_WITHIN, async move {
+        let sent = self.transfer::<_, NotSent>(transfer, within + ANSWER_WITHIN, async move {
             let writing = async move {
                 let mut stream = stream.await.map_err(|_| no_code_stream())?;
                 if let Some(file) = file {
@@ -2692,14 +2755,14 @@ impl HostLink {
             tokio::select! {
                 biased;
                 answered = &mut asked => {
-                    let answer = answered.map_err(code_refused)?;
-                    writing.await?;
+                    let answer = answered.map_err(code_not_sent)?;
+                    writing.await.map_err(NotSent::from)?;
                     Ok(Ok(answer))
                 }
                 written = &mut writing => {
-                    written?;
+                    written.map_err(NotSent::from)?;
                     match tokio::time::timeout_at(graced, &mut asked).await {
-                        Ok(answered) => answered.map(Ok).map_err(code_refused),
+                        Ok(answered) => answered.map(Ok).map_err(code_not_sent),
                         Err(_) => Ok(Err(None)),
                     }
                 }
@@ -2731,10 +2794,11 @@ impl HostLink {
             || "the host did not finish moving the code in time".to_owned(),
             |hit| self.limit_said(hit),
         );
-        Err(match also {
+        // Its time ran out, whatever was refused within it: a send made again would too.
+        Err(NotSent::from(match also {
             Some(also) => format!("{said}. The host also said: {also}"),
             None => said,
-        })
+        }))
     }
 
     /// One transfer the host writes: `ask` names it, and the bytes the host writes on the code
@@ -2800,19 +2864,23 @@ impl HostLink {
     /// Run one transfer on the link's runtime and wait for it, at most `within`, the host's
     /// bound on it, and the time to hear its answer; the stream it waited for is let go of
     /// whatever the outcome.
-    fn transfer<T: Send + 'static>(
+    fn transfer<T: Send + 'static, E: From<String> + Send + 'static>(
         &self,
         transfer: u64,
         within: Duration,
-        moving: impl std::future::Future<Output = Result<T, String>> + Send + 'static,
-    ) -> Result<T, String> {
+        moving: impl std::future::Future<Output = Result<T, E>> + Send + 'static,
+    ) -> Result<T, E> {
         let (moved, outcome) = std::sync::mpsc::channel();
         self.runtime.spawn(async move {
             let _ = moved.send(moving.await);
         });
         let outcome = outcome
             .recv_timeout(within + ANSWER_WITHIN)
-            .unwrap_or_else(|_| Err("the host did not finish moving the code in time".into()));
+            .unwrap_or_else(|_| {
+                Err(E::from(
+                    "the host did not finish moving the code in time".to_owned(),
+                ))
+            });
         lock(&self.shared.transfers).remove(&transfer);
         outcome
     }
@@ -3900,6 +3968,15 @@ impl HostedSessions {
     #[cfg(test)]
     pub(crate) fn link_of_a_start_in_a_test(&self) -> Result<(Arc<HostLink>, String), String> {
         self.link_of_a_start()
+    }
+
+    /// **What a start in `workspace` sends before its chat is composed** (#7866), for the tests of
+    /// it: the link a start holds the project on, with its own code sent, and the workspace's
+    /// clones, as [`Self::open_named`] sends them, by what this window knows the runner holds.
+    #[cfg(test)]
+    pub(crate) fn sends_of_a_start_in_a_test(&self, workspace: &str) -> Result<(), String> {
+        let (link, project) = self.link_of_a_start()?;
+        crate::runnercode::send_workspace(&link, &project, &self.root, workspace, &self.sent)
     }
 
     /// [`Self::moving_link`], for the tests of what moves over it.

@@ -1,92 +1,50 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useRef, useMemo, useState, useSyncExternalStore } from "react";
-import { dequal } from "dequal/lite";
-import {
-  commands,
-  type LevelWhy,
-  type OlderSandbox,
-  type OnOlderSandbox,
-  type PlaneId,
-} from "./bindings";
+import { useEffect, useMemo, useState } from "react";
+import { type LevelWhy, type OlderSandbox, type OnOlderSandbox, type PlaneId } from "./bindings";
 import { stateOf, useChatsHere, useChatsSelect } from "./chatState";
-import { listen } from "./here";
 import { Notice } from "./Notice";
+import { READS, useHeld, useRead } from "./reads";
 
 /** The family of the Notice's causes: one for each chat's change (`sandbox-changed:<change>`). */
 export const SANDBOX_CHANGED = "sandbox-changed";
 
-/** What the core sends every window when this machine's sandbox policy changes (#1431). */
-export const POLICY_CHANGED = "sandbox-policy-changed";
-
-/** What the core sends every window when a cluster pool is added (#1750): a chat started
- *  before it holds none of the programs the pool runs until it restarts. */
-export const CLUSTER_POOL_ADDED = "cluster-pool-added";
-
-/** What the core sends every window when a pool on another machine, over Docker's API over TLS,
- *  is added (#6472): a chat started before it reads the files the pool connects with until it
- *  restarts. */
-export const TLS_POOL_ADDED = "tls-pool-added";
-
-/**
- * **The last answer for each project**, kept beside the hook that asked (#1431): what a chat's
- * own tab reads to say that policy now requires the sandbox it runs without, with no second
- * question to the core.
- */
-const lastAnswer = new Map<PlaneId, OlderSandbox | null>();
-const answerWatchers = new Set<() => void>();
-
-function keepAnswer(plane: PlaneId, older: OlderSandbox | null) {
-  lastAnswer.set(plane, older);
-  for (const told of answerWatchers) told();
-}
-
-function watchAnswers(told: () => void) {
-  answerWatchers.add(told);
-  return () => {
-    answerWatchers.delete(told);
-  };
-}
-
 /**
  * **Why chat `session` of `plane` is behind, where policy is the cause** (#1431): the policy's
- * sentence, naming who set it, from the project's last answer; none where it is not behind, or
- * is behind for the project's own settings.
+ * sentence, naming who set it, from the project's last answer, held in the window's store of
+ * reads (`reads.ts`) beside the hook that asked: none where it is not behind, or is behind for
+ * the project's own settings, and no second question to the core.
  */
 export function usePolicyBehind(plane: PlaneId, session: number): string | undefined {
-  return useSyncExternalStore(watchAnswers, () => {
-    const one = lastAnswer.get(plane)?.chats.find((chat) => chat.session === session);
-    return one?.policy ?? undefined;
-  });
+  const older = answered(useHeld(READS.chatsOnOlderSandbox(plane)));
+  return older?.chats.find((chat) => chat.session === session)?.policy ?? undefined;
 }
 
-/** Each project's last answer to why its open chats run at their levels (#5207), by session. */
-const lastWhys = new Map<PlaneId, ReadonlyMap<number, string>>();
 const NO_WHYS: ReadonlyMap<number, string> = new Map();
 
-function keepWhys(plane: PlaneId, said: unknown) {
-  // An older core, or a stand-in, may send something else: then there is no reason to say.
+/** The whys the core said, by session: an older core, or a stand-in, may send something else,
+ *  and then there is no reason to say. */
+function whysOf(said: unknown): ReadonlyMap<number, string> {
   const whys = Array.isArray(said) ? (said as readonly Partial<LevelWhy>[]) : [];
   const shown = new Map<number, string>();
   for (const one of whys) {
     if (typeof one?.session === "number" && typeof one.why === "string")
       shown.set(one.session, one.why);
   }
-  // The same answer again leaves what was kept, so nothing draws again on every focus.
-  const kept = lastWhys.get(plane);
-  if (kept?.size === shown.size && [...shown].every(([at, why]) => kept.get(at) === why)) return;
-  lastWhys.set(plane, shown);
-  for (const told of answerWatchers) told();
+  return shown.size === 0 ? NO_WHYS : shown;
 }
 
 /**
  * **Why each open chat of `plane` runs at its level** (#5207), in the core's words, from the
- * project's last answer: asked after `useOlderSandbox`'s, since the same things move both. What
- * a chat's sandbox mark and a block's Notice say, with no second question to the core.
+ * project's last answer: asked by the store after each answer of `useOlderSandbox`'s, since the
+ * same things move both (`reads.ts`). What a chat's sandbox mark and a block's Notice say, with
+ * no second question to the core. The same answer again is the one held, so nothing draws again
+ * on every focus.
  */
 export function useLevelWhys(plane: PlaneId): ReadonlyMap<number, string> {
-  return useSyncExternalStore(watchAnswers, () => lastWhys.get(plane) ?? NO_WHYS);
+  const said = useHeld(READS.chatsLevelWhy(plane));
+  return useMemo(() => whysOf(said), [said]);
 }
 
 /**
@@ -99,8 +57,16 @@ export function useLevelWhys(plane: PlaneId): ReadonlyMap<number, string> {
  * the answer, which is the project's settings on disk, the chats that are open, and the
  * window's own sandbox commands. **And again each time the window comes back into focus**
  * (#1462): the cover for what no watcher reports, such as a sandbox file another window or a
- * hand wrote. **And each time this machine's policy changes** (#1431, `POLICY_CHANGED`). A
- * window that cannot ask says nothing.
+ * hand wrote. **And each time this machine's policy changes** (#1431, `POLICY_CHANGED`), a
+ * cluster pool is added (#1750) or a pool over Docker's TLS API (#6472): the core reads its file
+ * now and then, and says so. Each is the store's to follow (`reads.ts`), once for the project.
+ * **Why each chat runs at its level is asked after it, never beside it** (#5207): it is on a
+ * hover or a Notice, so it does not add to what a project coming to the front waits on. A window
+ * that cannot ask says nothing.
+ *
+ * **Neither a focus nor an equal answer draws the project's view again** (felt speed, round 3,
+ * H7): a focus asks where the store hears it, and an answer equal to the one held is the one
+ * held.
  *
  * `undefined` until the core has answered, and `null` once it answers that no chat is behind:
  * only an answer lets a dismissal go.
@@ -113,66 +79,8 @@ export function useOlderSandbox(
    *  then (`projectShown.tsx`). */
   shown = true,
 ): OlderSandbox | null | undefined {
-  const [older, setOlder] = useState<OlderSandbox | null>();
-  const held = useRef(older);
-  /** Asks again, outside a render: set by the effect that asks while the project is in front. */
-  const askAgain = useRef<() => void>(() => {});
-  // **Neither a focus nor an equal answer draws the project's view again** (felt speed, round 3,
-  // H7): a focus asks where it is heard, never counted in the view's state, and an answer equal
-  // to the one held sets nothing.
-  useEffect(() => {
-    const again = () => askAgain.current();
-    window.addEventListener("focus", again);
-    // **And when this machine's policy changes** (#1431): the core reads its file now and
-    // then, and says so, so a policy that lands is told with nothing else moving.
-    // **And when a cluster pool is added** (#1750), or a pool over Docker's TLS API (#6472),
-    // for the same reason.
-    let gone = false;
-    const stops: (() => void)[] = [];
-    for (const event of [POLICY_CHANGED, CLUSTER_POOL_ADDED, TLS_POOL_ADDED]) {
-      void listen(event, again)
-        .then((unlisten) => {
-          if (gone) unlisten();
-          else stops.push(unlisten);
-        })
-        .catch(() => undefined);
-    }
-    return () => {
-      gone = true;
-      for (const stop of stops) stop();
-      window.removeEventListener("focus", again);
-    };
-  }, []);
-  useEffect(() => {
-    if (!shown) return;
-    let gone = false;
-    const ask = () =>
-      void commands
-        .chatsOnOlderSandbox(plane)
-        .then((said) => {
-          if (gone || said.status !== "ok") return;
-          const now = answered(said.data);
-          keepAnswer(plane, now);
-          if (held.current !== undefined && dequal(held.current, now)) return;
-          held.current = now;
-          setOlder(now);
-        })
-        .catch(() => undefined)
-        // After it, never beside it: why a chat runs at its level is on a hover or a Notice, so
-        // it does not add to what a project coming to the front waits on (#5207).
-        .then(() => (gone ? undefined : commands.chatsLevelWhy(plane)))
-        .then((said) => {
-          if (!gone && said?.status === "ok") keepWhys(plane, said.data);
-        })
-        .catch(() => undefined);
-    askAgain.current = ask;
-    ask();
-    return () => {
-      gone = true;
-      askAgain.current = () => {};
-    };
-  }, [plane, asked, shown]);
-  return older;
+  const said = useRead(READS.chatsOnOlderSandbox(plane), asked, shown);
+  return useMemo(() => (said === undefined ? undefined : answered(said)), [said]);
 }
 
 /** The core's answer, or none: an older core, or a stand-in, may send something else. */

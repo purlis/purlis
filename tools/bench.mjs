@@ -59,6 +59,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import { removeProfile } from "./cleanup.mjs";
+import { frontPid } from "./front-window.mjs";
 import {
   FIRST_FRAME_MS,
   NoMeasurement,
@@ -245,9 +246,18 @@ const results = {
 // Cold start: launching the app as it ships, until its window says the first frame is on
 // screen (the `first_frame` command, which prints only when CHARTER_BENCH_LOG is set).
 
-/** Brings a process's window in front, if it has one yet. Failure is ordinary: it has not. */
+/**
+ * Brings a process's window in front, if it has one yet. Failure is ordinary: it has not.
+ *
+ * A launched app activates itself as it finishes launching, so in the only GUI session it is
+ * usually in front already: LaunchServices says so (`tools/front-window.mjs`), with no Apple
+ * Event, and nothing more is sent. Only an app still behind gets System Events told, which works
+ * where this user gave the Automation grant (a developer's Mac) and fails quietly where not (the
+ * benchmark Mac's CI user, run 46263494936).
+ */
 function activate(pid) {
   if (platform() !== "darwin") return;
+  if (frontPid() === pid) return;
   spawnSync("osascript", [
     "-e",
     `tell application "System Events" to set frontmost of (first process whose unix id is ${pid}) to true`,

@@ -8,14 +8,8 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import type { OlderSandbox, PlaneId } from "./bindings";
 import { ChatsHere, fixedChats, nothingKnown } from "./chatState";
-import {
-  CLUSTER_POOL_ADDED,
-  TLS_POOL_ADDED,
-  POLICY_CHANGED,
-  PolicyRequiresNotice,
-  SandboxChangedNotice,
-  useOlderSandbox,
-} from "./SandboxChanged";
+import { PolicyRequiresNotice, SandboxChangedNotice, useOlderSandbox } from "./SandboxChanged";
+import { CLUSTER_POOL_ADDED, POLICY_CHANGED, TLS_POOL_ADDED } from "./sandboxEvents";
 
 /**
  * **Where this machine's policy is the cause** (#1431): the Notice after a sandbox change says

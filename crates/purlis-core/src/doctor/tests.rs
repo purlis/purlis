@@ -3699,7 +3699,11 @@ fn the_doctor_shows_each_accounts_request_budget_and_its_use() {
         host: "github.com".into(),
         login: "octocat".into(),
     };
-    let meter = Meter::kept_in(config.path(), &account, std::sync::Arc::new(SystemClock));
+    let meter = Meter::kept_in(
+        config.path(),
+        &account,
+        std::sync::Arc::new(SystemClock::new()),
+    );
     meter.record(Some(&github_reply(200, 4_000)));
     meter.record(Some(&github_reply(304, 4_000)));
     let rows = names(&doctor(&root).reading_budgets_in(config.path()));

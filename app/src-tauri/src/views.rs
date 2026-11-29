@@ -641,7 +641,7 @@ pub(crate) async fn worked_here(
     plane: crate::planes::PlaneId,
 ) -> Result<Vec<WorkedIn>, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window("reading who worked where", move || {
+    crate::answer("worked_here", "reading who worked where", move || {
         Ok(purlis_core::reopen::worked::read(&root)
             .into_iter()
             .map(|(workspace, personas)| WorkedIn {
