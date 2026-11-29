@@ -57,7 +57,10 @@ export interface ConfirmListProps {
   title: string;
   description: ReactNode;
   act: string;
-  /** What goes, in any order: drawn largest first, sizes not known last. */
+  /**
+   * What goes, in any order: drawn largest first, sizes not known last. Its items are drawn
+   * again only when the array is a new one, so a caller keeps it while nothing in it changes.
+   */
   goes: readonly Going[];
   /** What stays, drawn in the order given. */
   stays: readonly Staying[];
@@ -90,13 +93,17 @@ function named(element: Element): boolean {
       .join("");
     if (words) return true;
   }
+  // A field named by its label, its title or its placeholder.
+  const labels = (element as HTMLInputElement).labels;
+  if (labels && [...labels].some((one) => (one.textContent?.trim() ?? "") !== "")) return true;
+  for (const said of ["title", "placeholder"]) if (element.getAttribute(said)?.trim()) return true;
   return (element.textContent?.trim() ?? "") !== "";
 }
 
-/** Whether the keyboard is on something named now, not the page. */
-function onSomethingNamed(): boolean {
-  const at = document.activeElement;
-  return at !== null && at !== document.body && named(at);
+/** Whether the keyboard is on something named now in `doc`, not the page. */
+function onSomethingNamed(doc: Document): boolean {
+  const at = doc.activeElement;
+  return at !== null && at !== doc.body && named(at);
 }
 
 export function ConfirmList({
@@ -112,6 +119,12 @@ export function ConfirmList({
   returnTo = [],
 }: ConfirmListProps) {
   const [waiting, setWaiting] = useState(false);
+  // The document it is drawn in, for its close's last step, which runs after it has gone.
+  const lists = useRef<HTMLDivElement>(null);
+  const doc = useRef<Document | null>(null);
+  useLayoutEffect(() => {
+    doc.current = lists.current?.ownerDocument ?? null;
+  }, []);
   // Made once for the lists it is given, so a press draws no item again.
   const going = useMemo<Item[]>(
     () => goesInOrder(goes).map((one) => ({ ...one, going: true })),
@@ -128,7 +141,9 @@ export function ConfirmList({
       out.current = false;
       setWaiting(false);
     };
-    onAct().then(back, back);
+    // An act that throws as it starts answers as one that refuses: the button is back. What
+    // a refusal says is the caller's to show (U5.2 opens the list again with it).
+    Promise.resolve().then(onAct).then(back, back);
   };
   const nothing = goes.length === 0;
   const hint = nothing ? NOTHING_GOES : waiting ? WAITING : undefined;
@@ -146,25 +161,30 @@ export function ConfirmList({
       }}
       afterClose={() => {
         // What opened it took the keyboard back, if it could (`Dialog`'s own return).
-        if (onSomethingNamed()) return;
+        const at = doc.current ?? document;
+        if (onSomethingNamed(at)) return;
         for (const find of returnTo) {
           const place = find();
           if (place === null || !place.isConnected || !named(place)) continue;
           place.focus();
           // A list hands the keyboard to its row.
-          if (place.contains(document.activeElement)) return;
+          if (place.contains(place.ownerDocument.activeElement)) return;
         }
       }}
     >
-      <div data-scope="confirm-list" data-part="lists">
-        {goes.length > 0 && <Items head={GOES} items={going} />}
-        {stays.length > 0 && <Items head={STAYS} items={staying} />}
+      <div ref={lists} data-scope="confirm-list" data-part="lists">
+        {/* A list whose items change is drawn anew, its box and its line measured again. */}
+        {goes.length > 0 && <Items key={idsOf(going)} head={GOES} items={going} />}
+        {stays.length > 0 && <Items key={idsOf(staying)} head={STAYS} items={staying} />}
       </div>
     </Dialog>
   );
 }
 
 type Item = (Going & { going: true }) | (Staying & { going: false });
+
+/** A list's items, by their ids in order. */
+const idsOf = (items: readonly Item[]) => JSON.stringify(items.map((one) => one.id));
 
 /** The rows of the list that are items, in their order: no head, not the "N more" line. */
 const itemRows = (list: HTMLElement) => [
@@ -198,8 +218,10 @@ function Items({ head, items }: { head: string; items: readonly Item[] }) {
   const headId = useId();
   const list = useRef<HTMLDivElement>(null);
   const [below, setBelow] = useState(Math.max(0, items.length - IN_SIGHT));
-  // The first item that was below the box as the focus came to the "N more" line.
+  // Unlaid (jsdom), the first item that was below the box as the focus came to the line.
   const revealed = useRef(IN_SIGHT);
+  // The line's key in the collection, which no caller's id can be.
+  const moreKey = `${useId()}-more`;
   const measure = () => {
     const element = list.current;
     if (element === null) return;
@@ -227,7 +249,7 @@ function Items({ head, items }: { head: string; items: readonly Item[] }) {
     const gap = parseFloat(getComputedStyle(element).rowGap) || 0;
     element.style.setProperty("max-block-size", `${seventh + gap + line}px`);
     measure();
-    // Once, as it is drawn: its items do not change while it is open.
+    // Once, as it is drawn: a list whose items change is drawn anew (its key).
   }, []);
   const focusOn = (row: HTMLElement | undefined, event: KeyboardEvent) => {
     if (row === undefined) return;
@@ -251,8 +273,15 @@ function Items({ head, items }: { head: string; items: readonly Item[] }) {
       element.scrollTop = element.scrollHeight;
       return;
     }
-    if (event.key === "ArrowDown" && at === more) return focusOn(rows[revealed.current], event);
-    if (event.key === "ArrowUp" && at === more) return focusOn(rows[revealed.current - 1], event);
+    if (at === more && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+      // From the line, on from the first item in sight now, wherever the box was scrolled to.
+      const top = element.getBoundingClientRect().top - 0.5;
+      const first = laidOut(element)
+        ? rows.findIndex((row) => row.getBoundingClientRect().top >= top)
+        : revealed.current;
+      const from = first < 0 ? rows.length - 1 : first;
+      return focusOn(rows[event.key === "ArrowDown" ? from : from - 1], event);
+    }
     if (event.key === "ArrowDown") {
       const next = rows[rows.indexOf(at) + 1];
       if (
@@ -309,7 +338,7 @@ function Items({ head, items }: { head: string; items: readonly Item[] }) {
           ),
         )}
         {below > 0 && (
-          <ListRow id="more" textValue={moreSaid(below)} data-confirm-more="">
+          <ListRow id={moreKey} textValue={moreSaid(below)} data-confirm-more="">
             <RowLabel>{moreSaid(below)}</RowLabel>
           </ListRow>
         )}
@@ -347,8 +376,24 @@ function Heard({ children }: { children: string }) {
  * never its items (W1).
  */
 const ItemRow = memo(function ItemRow({ item }: { item: Item }) {
-  const now = useNowDate();
-  const size = item.going ? sizeWords(item.size, now) : undefined;
+  // Only a stale size says an age, so only its row reads the clock (W1).
+  return item.going && item.size.state === "known" && item.size.stale ? (
+    <AgedRow item={item} />
+  ) : (
+    <ItemRowAt item={item} now={undefined} />
+  );
+});
+
+/** An item whose size says when it was measured, drawn again as the clock moves. */
+function AgedRow({ item }: { item: Item }) {
+  return <ItemRowAt item={item} now={useNowDate()} />;
+}
+
+/** The epoch, for a size that says no age (`sizeWords` reads the time only for a stale one). */
+const NO_AGE = new Date(0);
+
+function ItemRowAt({ item, now }: { item: Item; now: Date | undefined }) {
+  const size = item.going ? sizeWords(item.size, now ?? NO_AGE) : undefined;
   const tip = [size?.tip, item.changed ? CHANGED_SAID : undefined].filter(Boolean).join(" ");
   return (
     <ListRow
@@ -390,4 +435,4 @@ const ItemRow = memo(function ItemRow({ item }: { item: Item }) {
       {item.changed && <Heard>{CHANGED_SAID}</Heard>}
     </ListRow>
   );
-});
+}

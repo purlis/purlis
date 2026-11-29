@@ -4,6 +4,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { countReactsCommits, renderedBy } from "../../reactCommits.testkit";
+import { pinClock } from "../../rowClock";
 import { ConfirmList } from "./ConfirmList";
 import type { Going } from "./confirmWords";
 
@@ -110,6 +111,19 @@ describe("the confirm list's cost, at 35 going (W1, W2)", () => {
       Items: draws("Items"),
       ItemRow: draws("ItemRow"),
     }).toEqual({ ConfirmList: 0, Items: 1, ItemRow: 0 });
+  });
+
+  it("draws no item again as the clock moves, none of its sizes saying an age", async () => {
+    pinClock(1_800_000_000_000);
+    try {
+      open();
+      await screen.findByRole("row", { name: "28 more: scroll the list" });
+      renderedBy.clear();
+      act(() => pinClock(1_800_000_060_000));
+      expect(draws("ItemRowAt")).toBe(0);
+    } finally {
+      pinClock(undefined);
+    }
   });
 
   it("adds no listener for an item, and one of its own for each list's scroll", async () => {
