@@ -743,9 +743,11 @@ pub async fn hibernate_after(
     plane: PlaneId,
 ) -> Result<String, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading when chats hibernate", move || {
-        Ok(purlis_core::hibernateafter::spelled_as(held.rests_for()))
-    })
+    crate::answer(
+        "hibernate_after",
+        "reading when chats hibernate",
+        move || Ok(purlis_core::hibernateafter::spelled_as(held.rests_for())),
+    )
     .await
 }
 
@@ -760,10 +762,14 @@ pub async fn set_hibernate_after(
     after: String,
 ) -> Result<String, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("setting when chats hibernate", move || {
-        held.set_rests_for(&after)
-            .map(purlis_core::hibernateafter::spelled_as)
-    })
+    crate::answer(
+        "set_hibernate_after",
+        "setting when chats hibernate",
+        move || {
+            held.set_rests_for(&after)
+                .map(purlis_core::hibernateafter::spelled_as)
+        },
+    )
     .await
 }
 
