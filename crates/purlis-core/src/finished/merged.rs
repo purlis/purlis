@@ -344,3 +344,6 @@ fn has(clone: &Path, commit: &str) -> bool {
     )
     .is_ok_and(|run| run.ok())
 }
+
+#[cfg(test)]
+mod tests;
