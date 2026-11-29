@@ -4,6 +4,7 @@
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render as renderBare,
@@ -13,6 +14,7 @@ import {
 } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { emit } from "@tauri-apps/api/event";
 import App from "./App";
 import type {
   BranchMerge,
@@ -95,6 +97,8 @@ function finished(id: string, name: string, more: Partial<FinishedTask> = {}): F
 }
 
 const BRANCH = "fix-the-queue-0000aaaa";
+/** What the window says once a merge has answered: its tidy, after, decides the folder. */
+const MERGED = `“${BRANCH}” is merged. purlis removes its folder if nothing is left in it.`;
 
 /** A task that worked on its own branch, and one that worked beside it in the clone. */
 const ON_ITS_BRANCH = finished("01K6OWN", "fix the queue", {
@@ -260,7 +264,7 @@ function core({
       if (cmd === "task_branch_merge_question") return merge;
       if (cmd === "task_branch_merge") {
         if (merged !== undefined) throw new Error(merged);
-        return { branch: BRANCH, folder_removed: true };
+        return { branch: BRANCH };
       }
       if (cmd === "tasks_sharing_a_folder") return sharing;
       return null;
@@ -501,9 +505,33 @@ describe("what a task changed", () => {
         expect.objectContaining({ id: ON_ITS_BRANCH.id, seen: MERGE }),
       ]),
     );
-    expect(
-      await findResult(`${BRANCH} is merged, and its folder is removed: it held nothing else.`),
-    ).toBeInTheDocument();
+    expect(await findResult(MERGED)).toBeInTheDocument();
+  });
+
+  it("the merge answers without the folder's fate, and the tidy's end reads the tasks again", async () => {
+    const said = core();
+    render(<App />);
+    const menu = await menuOfRow(ON_ITS_BRANCH.id);
+    await userEvent.click(within(menu).getByRole("menuitem", { name: "Merge…" }));
+    const question = await screen.findByRole("alertdialog", { name: "Merge this task's branch?" });
+
+    await userEvent.click(within(question).getByRole("button", { name: "Merge branch" }));
+
+    // Said at the press: merged, and what purlis does with the folder after, not what it did.
+    expect(await findResult(MERGED)).toBeInTheDocument();
+    expect(screen.queryByText(/its folder is removed|Its folder is kept/)).toBeNull();
+    // The tasks the merge's own answer read again are read; then the tidy ends, and the core
+    // says the rows changed (`Held::rows_changed`): the list is asked for once more.
+    await waitFor(() => expect(said.asked("finished_tasks").length).toBeGreaterThan(0));
+    const before = said.asked("finished_tasks").length;
+    await act(() =>
+      emit("plane-changed", {
+        plane: PLANE,
+        changes: [{ kind: "chats", workspace: null, persona: null, path: "" }],
+        answers: [{ answer: "sidebar" }],
+      }),
+    );
+    await waitFor(() => expect(said.asked("finished_tasks").length).toBe(before + 1));
   });
 
   it("asks before a finished row's Discard branch… discards anything", async () => {
