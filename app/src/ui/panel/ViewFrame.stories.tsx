@@ -15,6 +15,7 @@ import { expect, waitFor, within } from "storybook/test";
 import { Ellipsis } from "lucide-react";
 import {
   expectDrawnWhole,
+  untilSettled,
   expectFocusInSight,
   untilFocused,
   untilFocusWithin,
@@ -337,6 +338,7 @@ export const no_panel_s_menu_or_tooltip_is_cut_off: Story = {
     await userEvent.click(more);
     const menu = await within(document.body).findByRole("menu", { name: /^More for / });
     await waitFor(() => expect(more).toHaveAttribute("aria-expanded", "true"));
-    await waitFor(() => expectDrawnWhole(menu, "The item's ⋯ menu"));
+    await untilSettled(menu);
+    expectDrawnWhole(menu, "The item's ⋯ menu");
   },
 };

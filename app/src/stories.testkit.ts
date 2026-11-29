@@ -348,6 +348,10 @@ export function expectFocusInSight(): void {
  * isolated with `overflow: hidden`, say) and nothing is drawn over it. A tooltip under the
  * keyboard takes no pointer (`tooltip.css`), and nothing that takes none is found at a point,
  * so it takes one while it is measured. `step` names where in the story.
+ *
+ * **Call it once the surface has settled** (`untilSettled`), never inside `waitFor`: a tooltip's
+ * pointer is set and put back on its element, and `waitFor` runs its check again on every
+ * change in the document, so a check that fails would run for ever and the story never end.
  */
 export function expectDrawnWhole(surface: HTMLElement, step: string): void {
   const box = surface.getBoundingClientRect();
@@ -369,8 +373,10 @@ export function expectDrawnWhole(surface: HTMLElement, step: string): void {
     ["its bottom right corner", box.right - br, box.bottom - br],
     ["its centre", (box.left + box.right) / 2, (box.top + box.bottom) / 2],
   ];
+  // Only a surface that takes no pointer is changed while it is measured.
+  const takesNone = getComputedStyle(surface).pointerEvents === "none";
   const was = surface.style.pointerEvents;
-  surface.style.pointerEvents = "auto";
+  if (takesNone) surface.style.pointerEvents = "auto";
   try {
     const cut = points.flatMap(([where, x, y]) => {
       const there = document.elementFromPoint(x, y);
@@ -380,7 +386,7 @@ export function expectDrawnWhole(surface: HTMLElement, step: string): void {
     });
     if (cut.length > 0) throw new Error(`${step}: ${cut.join("; ")} (${boxSaid(box)})`);
   } finally {
-    surface.style.pointerEvents = was;
+    if (takesNone) surface.style.pointerEvents = was;
   }
 }
 
