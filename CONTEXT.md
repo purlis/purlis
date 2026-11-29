@@ -151,29 +151,63 @@ A branch folder whose removal loses nothing and takes nothing from under anyone:
 changes; every commit on its base, or carried there by a squash merge, or inside the head of a
 pull request the forge says merged; no ignored files beyond the folders only a build or the
 harness writes, and links; its task, if any, ended (done, failed, blocked, cancelled, stopped or
-ended without a report; working, needs you, asking and idle are not ended); no open chat that
-has declared neither `done` nor `abandoned` holds it; and no other remaining folder links into
-it. `purlis worktree remove` and the explorer's Remove take one without `--force`, a task's
-folder too; an ended task's folder is taken away by itself once its chat closes, its task merges
-or its project opens; and `purlis worktree prune` removes every one, and deletes each branch
-purlis cut whose folder is gone where that loses nothing. Each reads the same test (ADR 0110,
-amended 2026-11-06 and 2026-11-28).
+ended without a report; waiting for disk, working, needs you, asking and idle are not ended); no
+open chat that has declared neither `done` nor `abandoned` holds it; and no other remaining folder
+links into it. `purlis worktree remove` and the Repos row's **Remove the folder…** take one
+without `--force`. purlis removes one by itself once work has happened in it, unless *Remove
+finished folders* is off. `purlis worktree prune` removes every one. Each reads the same test. A
+removed folder's branch is deleted with it when its commits **reached its base**: they are on its
+base, carried there by a squash merge, or inside a merged pull request. Otherwise the branch is
+kept (ADR 0110, amended 2026-11-29).
 _Avoid_: landed (for a branch: that is a change member's word; say *on its base* or *carried*),
 merged (git's `-d` does not find a carried branch merged), clean (that is only its files)
 
 **Dormant branch**:
-A branch whose folder holds commits its base does not have, with no open pull request, no chat
-holding it, and **silent** for more than 7 days. It is not a **finished folder**: its commits may
-be nowhere else. purlis suggests it for the person to review, and never removes it by itself
-(wayfinder map #7990, decision #7991).
-_Avoid_: stale (says nothing of what it holds), abandoned (that is a piece's declaration),
-finished
+A branch whose commits are on no other branch and that has been untouched for more than 7 days,
+with or without a folder. purlis only suggests it. **Put away** removes a folder and keeps its
+branch, for one row or for many dormant branches at once. Deleting the branch is the row's own
+action, and it asks first. *Avoid*: put away for a **Panel half** in the same sentence.
+
+**Removing**:
+A branch folder purlis has begun to remove. No chat can hold it or start in it.
+
+**Removed** (of branch folders):
+The list of what purlis, the person and chats removed or cleared in a workspace on this machine,
+kept 30 days: when, which branch, its last commit, the space freed, why, and whether the branch
+was kept. A removed folder's line offers **Restore folder**. *Today* and *Earlier* are its folds.
+Its filter reads "N removed today", or "N removed" when today has none. *Avoid*: Removed log,
+trash, archive.
+
+**Restore folder**:
+Brings a removed folder back from git, and its branch if it was deleted. Build outputs are not
+restored, so the first build is a full one. **New folder** cuts a folder for a dormant branch that
+has none, or for a gone folder whose branch still exists.
+
+**Build outputs**:
+The folders a build writes and can write again, such as `target/` and `node_modules/`. Clearing
+them keeps the folder.
+
+**Needs you** (of a branch):
+A branch the person must act on, such as a conflict, a failed check, a merge waiting for your
+press, or behind with uncommitted changes. Counted on the Repos icon only, never on the ✋. A
+failed removal is not one. *Compare*: **Needs you** of a chat.
+
+**Gone folder**:
+Git still lists a branch folder that is no longer on disk. On screen, "Folder is gone". *Avoid*:
+stale (on screen).
+
+**Disk pressure**:
+Less free space than 50 GB or 10% of the disk, whichever is larger. purlis then clears build
+outputs no chat has used for an hour, once you have said yes to removing finished folders, or when
+the disk is almost full, and shows "Disk is low". Below 15 GB a new task waits for disk. It is
+never refused.
 
 **Branch** (of a chat):
 What the window shows for a piece: one row per repo a chat works in, reading _`<branch>` in
 `<repo>`_. A chat working in a repo's shared clone shows the branch the clone has checked out,
-marked _shared_. **New branch** cuts a piece; **Remove folder** removes the worktree and keeps
-the branch (ADR 0072).
+marked _shared_. **New branch** cuts a folder. **Remove folder** removes the folder. Its branch
+goes too when its commits reached its base, and is kept otherwise, as purlis's own removal does
+(ADR 0110, amended 2026-11-29).
 _Avoid_: the chat's branch (singular: a chat may work in several repos), piece, worktree (in UI text)
 
 **Writing chat**:
@@ -1056,14 +1090,18 @@ until the person picks it. Picking a task is picking a chat: it opens by the rul
 (`steward 4 › talk · working`), and pressing a step of the path shows that chat in the same
 pane. Closing its pane ends nothing: the task keeps working in the sidebar. "Task" is the
 word in every sentence the app shows for that chat. Its row says its state in a word
-beside a mark with a shape of its own, the same in every list: working, needs you,
-`asking <chat>`, done, failed, cancelled, or ended without a report. A chat at rest that is
+beside a mark with a shape of its own, the same in every list: waiting for disk, working, needs
+you, `asking <chat>`, done, failed, cancelled, or ended without a report. A chat at rest that is
 not asking for the person reads idle, and one whose harness sends nothing reads
 `running (no detail from <harness>)`.
 The Chats list is where tasks are listed, and where every chat is: the explorer lists none
 (#1673).
 _Avoid_: job, todo (that is the workspace's), work item, task chat, sub-chat, persona chat (in a
 shown sentence, where a task is meant)
+
+**Waiting for disk** (of a task):
+purlis holds a new task until there is room for its folder, and starts it then. **Start anyway**
+starts it now.
 
 **Ending a task** (by the person):
 The two ways a person ends a task by hand, and no other: **Stop and get its report**, which
