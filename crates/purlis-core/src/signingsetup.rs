@@ -208,7 +208,7 @@ pub fn reach(
     match ask(&crate::windowline::Asked::Signing(asked)) {
         Answered::Said(Said::Signing(heard)) => Reached::Heard(heard),
         Answered::Said(Said::Refused { why }) => Reached::Refused(why),
-        Answered::Said(Said::Asked { .. }) => Reached::OtherAnswer,
+        Answered::Said(Said::Asked { .. } | Said::PoolStatus(_)) => Reached::OtherAnswer,
         Answered::NoAnswer => Reached::NoAnswer,
         Answered::NoWindow => Reached::NoWindow,
     }

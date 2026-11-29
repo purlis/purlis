@@ -38,8 +38,8 @@ use purlis_core::forge::transport::Transport;
 use purlis_core::forge::{Forge, ForgeError};
 use purlis_core::forgewire::{ExposeSecret, SecretString};
 use purlis_core::heldact::{
-    Handoff, HeldContext, NoClone, OwnedWorld, PushCheck, Quarantine, Recorded, Requested,
-    TipFiles, Trees, Unavailable, WorkflowCredential, check_push_since,
+    FetchingTrees, Handoff, HeldContext, NoClone, OwnedWorld, PushCheck, Quarantine, Recorded,
+    Requested, TipFiles, Trees, Unavailable, WorkflowCredential, check_push_since,
 };
 use purlis_core::mergehold::{Base, HeadSha, Repo, Request};
 use purlis_core::secrets::keyring::Secret;
@@ -275,6 +275,9 @@ pub struct ProjectContext {
     config_root: PathBuf,
     sessions: Arc<dyn SessionOfRun>,
     quarantines: Arc<Quarantines>,
+    /// Where the forge repos' object caches are, which a held push's ask and press fetch the
+    /// commit they compare with into (#8243). `None` fetches into the quarantine itself.
+    cache_parent: Option<PathBuf>,
     held: std::sync::Weak<Held>,
 }
 
@@ -394,6 +397,7 @@ pub fn branch_tip_as_the_person(
         config_root: config_root.to_owned(),
         sessions: Arc::new(NoSessions),
         quarantines: Arc::new(Quarantines::default()),
+        cache_parent: None,
         held: std::sync::Weak::new(),
     };
     let repo = Repo::try_from(repo_path).map_err(|_| format!("{repo_path} is not a repo name"))?;
@@ -439,8 +443,16 @@ impl HeldContext for ProjectContext {
         let served = self.served(repo)?;
         let quarantine = self.quarantines.of(session, repo.as_str());
         let (forge, account) = self.forge_of(&served, quarantine.as_deref())?;
-        let trees: Arc<dyn Trees> = match quarantine.as_deref() {
-            Some(quarantine) => Arc::new(quarantine.trees()),
+        let trees: Arc<dyn Trees> = match &quarantine {
+            // The ask and the press read the default branch's tip again: where main moved since
+            // the push was read, that commit is fetched with the route's own credential (#8243).
+            Some(quarantine) => match self.compare_source(&served) {
+                Ok(from) => Arc::new(FetchingTrees::new(quarantine.clone(), Box::new(from))),
+                Err(why) => {
+                    tracing::warn!(repo = %repo.as_str(), "a held push fetches nothing more: {why}");
+                    Arc::new(quarantine.trees())
+                }
+            },
             None => Arc::new(NoClone),
         };
         let recorded: Vec<Repo> = self
@@ -788,6 +800,9 @@ impl CiPushGate {
         ) {
             PushCheck::NoCiFiles => Ok(()),
             PushCheck::Refuse(why) => refuse(why),
+            PushCheck::CannotCheck(why) => {
+                Err(Self::refuse(purlis_core::heldact::cannot_check_said(&why)))
+            }
             PushCheck::Hold(_) => {
                 // The ask is made from the quarantine this push was read in, and the press
                 // reads the same one again.
@@ -815,6 +830,20 @@ impl CiPushGate {
 }
 
 impl ProjectContext {
+    /// Where a held push's ask or press fetches a commit it compares with: the repo's object cache
+    /// (as a push does), within one push's time.
+    fn compare_source(&self, served: &Served) -> Result<purlis_core::heldact::FromForge, String> {
+        let url = format!("https://{}/{}.git", served.repo.host, served.repo.path);
+        let cache = self.cache_parent.as_ref().map(|parent| {
+            purlis_core::heldact::ObjectCache::of(parent, &served.repo.host, &served.repo.path)
+                .for_a_push(purlis_core::heldact::PUSH)
+        });
+        Ok(purlis_core::heldact::FromForge {
+            cache,
+            ..self.fetch_source(served, &url)?
+        })
+    }
+
     /// Whether a held act of chat `session` in `repo` waits on the person in this project.
     fn waits_in(&self, session: u32, repo: &Repo) -> bool {
         self.held
@@ -897,6 +926,7 @@ impl AppHeldSinks {
             config_root,
             sessions,
             quarantines: self.quarantines.clone(),
+            cache_parent: self.cache_parent.clone(),
             held: Arc::downgrade(&held),
         });
         held.held_acts().set_context(context.clone());

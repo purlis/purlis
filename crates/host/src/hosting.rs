@@ -4294,6 +4294,7 @@ impl session::Host for Hosting {
                 self.clones_of(&project, workspace, peer).await
             }
             Command::ReposHeld => self.repos_held().await,
+            Command::HeadsHeld { project, repo } => self.heads_held(&project, repo, peer).await,
             Command::ReadFile {
                 program,
                 path,

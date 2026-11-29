@@ -244,7 +244,7 @@ fn uncommitted(tree: &Path) -> Option<(Vec<String>, Vec<String>)> {
         .filter(|line| !line.trim().is_empty())
         .partition(|line| line.starts_with("!! "));
     Some((
-        changes.into_iter().map(str::to_owned).collect(),
+        super::but_the_move(tree, changes.into_iter().map(str::to_owned).collect()),
         ignored
             .into_iter()
             .map(|line| line["!! ".len()..].to_owned())

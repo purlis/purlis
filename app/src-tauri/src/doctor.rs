@@ -1315,6 +1315,19 @@ mod tests {
         }
     }
 
+    /// The effort's one test clock reaches the app crate through `test-support`, which its
+    /// dev-dependency on the core already turns on: the pattern an app test of a timed thing
+    /// copies (spec.md's rule 4).
+    #[test]
+    fn the_app_crate_reaches_the_shared_clock() {
+        use purlis_core::forge::budget::{Clock, VirtualClock};
+        let virtual_clock = std::sync::Arc::new(VirtualClock::new(1_800_000_000_000, 0));
+        let clock: std::sync::Arc<dyn Clock> = virtual_clock.clone();
+        assert_eq!(clock.now(), 1_800_000_000);
+        virtual_clock.advance(30_000);
+        assert_eq!(clock.now(), 1_800_000_030);
+    }
+
     #[test]
     fn the_window_shows_each_forge_accounts_request_budget() {
         use purlis_core::forge::budget::{Meter, SystemClock};
@@ -1334,7 +1347,12 @@ mod tests {
             host: "gitlab.com".into(),
             login: "octocat".into(),
         };
-        Meter::kept_in(config.path(), &account, std::sync::Arc::new(SystemClock)).record(None);
+        Meter::kept_in(
+            config.path(),
+            &account,
+            std::sync::Arc::new(SystemClock::new()),
+        )
+        .record(None);
         assert_eq!(
             budget_rows(&report_in(&root, false, Some(config.path()), None)),
             [
