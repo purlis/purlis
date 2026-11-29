@@ -5,7 +5,7 @@
 // repository as it is. Run with `node --test tools/`.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { test } from "node:test";
@@ -1429,6 +1429,69 @@ test("a pull request that asks for baselines runs Chromium's stories as well; a 
   assert.deepEqual(storiesBrowsers({ event: "pull_request", labels: "update-baselines-later,no-update-baselines" }), [
     "webkit",
   ]);
+});
+
+test("a_pull_request_that_changes_a_story_runs_both_browsers", () => {
+  // R-620, D24.13: the queue draws no baselines, so a story's own pull request draws Chromium's.
+  const both = ["chromium", "webkit"];
+  const pr = (paths) => storiesBrowsers({ event: "pull_request", paths });
+  assert.deepEqual(pr(["app/src/ui/list/List.stories.tsx"]), both);
+  assert.deepEqual(pr(["app/src/__screenshots__/List.stories.tsx/list-one_purlis_dark-chromium-linux.png"]), both);
+  assert.deepEqual(pr(["app/src/ui/list/__screenshots__/List.stories.tsx/x-webkit-linux.png"]), both);
+  assert.deepEqual(pr(["app/src/ui/list/List.tsx", "app/src/Settings.stories.tsx"]), both);
+  assert.deepEqual(pr(["app/src/ui/list/List.tsx"]), ["webkit"]);
+  assert.deepEqual(pr([]), ["webkit"]);
+  // Neither a story's neighbour nor a folder that only ends in the name counts.
+  assert.deepEqual(pr(["app/src/ui/list/List.stories.test.tsx", "docs/__screenshots__.md"]), ["webkit"]);
+  assert.deepEqual(pr(["tools/fixtures/x.stories.tsx"]), ["webkit"]);
+  // A path is in the diff whether it was added, changed or deleted (`--name-status`), so a
+  // deleted story counts: its baselines go too.
+  assert.deepEqual(
+    storiesBrowsers({ event: "pull_request", labels: "bug", paths: ["app/src/Gone.stories.tsx"] }),
+    both,
+  );
+  // The queue, main, the nightly run and a label answer as before, whatever the paths.
+  for (const event of ["merge_group", "push", "schedule", "workflow_dispatch"]) {
+    assert.deepEqual(storiesBrowsers({ event, paths: ["app/src/ui/list/List.tsx"] }), both, event);
+  }
+});
+
+test("the tool says both browsers for a pull request whose diff holds a story, from the paths git gives it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ci-scope-story-paths-"));
+  const git = (...args) => execFileSync("git", args, { cwd: dir, stdio: "pipe", encoding: "utf8" });
+  git("init", "-q", "-b", "main");
+  git("config", "user.email", "t@example.invalid");
+  git("config", "user.name", "t");
+  mkdirSync(join(dir, "app/src"), { recursive: true });
+  writeFileSync(join(dir, "app/src/List.tsx"), "1\n");
+  writeFileSync(join(dir, "app/src/List.stories.tsx"), "1\n");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  const browsersAfter = (file) => {
+    writeFileSync(join(dir, file), "2\n");
+    git("commit", "-qam", file);
+    const out = join(dir, `out-${file.replaceAll("/", "-")}`);
+    execFileSync("node", [join(ROOT, "tools/ci-scope.mjs"), "pull_request", "HEAD~1", "false", ""], {
+      cwd: dir,
+      env: { ...process.env, GITHUB_OUTPUT: out },
+      stdio: "pipe",
+    });
+    return readFileSync(out, "utf8").split("\n").find((l) => l.startsWith("stories-browsers="));
+  };
+  assert.equal(browsersAfter("app/src/List.tsx"), 'stories-browsers=["webkit"]');
+  assert.equal(browsersAfter("app/src/List.stories.tsx"), 'stories-browsers=["chromium","webkit"]');
+  // A change that cannot be read runs every job, and so both browsers.
+  const out = join(dir, "out-unread");
+  execFileSync("node", [join(ROOT, "tools/ci-scope.mjs"), "pull_request", "no-such-base", "false", ""], {
+    cwd: dir,
+    env: { ...process.env, GITHUB_OUTPUT: out },
+    stdio: "pipe",
+  });
+  assert.equal(
+    readFileSync(out, "utf8").split("\n").find((l) => l.startsWith("stories-browsers=")),
+    'stories-browsers=["chromium","webkit"]',
+  );
+  rmSync(dir, { recursive: true, force: true });
 });
 
 test("the tool says the browsers from the labels it is handed, and the action and stories.yml pass and use them", () => {
