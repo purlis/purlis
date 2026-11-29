@@ -8,7 +8,7 @@
  */
 import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, waitFor } from "storybook/test";
+import { expect, waitFor, within } from "storybook/test";
 import type { HeldActShown } from "./bindings";
 import { HeldActRow, onceMoreSaid, type FirstPress } from "./HeldActAsks";
 import { CI_PUSH, CI_PUSH_NEEDS_SIGN_IN, FORK, RELEASE, TAG } from "./HeldActAsks.fixtures";
@@ -89,8 +89,9 @@ export const CiFilePush: Story = {
 };
 
 /**
- * A CI-file push that waits on the second sign-in (#8265): the row says why, Tab reaches Allow
- * CI files first, and the push waits, so Tab goes past it to Don't.
+ * A CI-file push that waits on the second sign-in (#8265): the row says why, Tab walks the changed
+ * lines (their Copy, then the lines), reaches Allow CI files, and the push waits, so Tab goes past
+ * it to Don't.
  */
 export const CiFilePushWaitsOnTheSignIn: Story = {
   args: { act: CI_PUSH_NEEDS_SIGN_IN },
@@ -99,6 +100,11 @@ export const CiFilePushWaitsOnTheSignIn: Story = {
       canvas.getByText(/waits on the sign-in that allows CI files for octocat/),
     ).toBeInTheDocument();
     await expect(canvas.getByRole("button", { name: "Push the branch" })).toBeDisabled();
+    const lines = within(canvas.getByRole("figure", { name: "Changed lines" }));
+    await userEvent.tab();
+    await expect(lines.getByRole("button", { name: /^Copy/ })).toHaveFocus();
+    await userEvent.tab();
+    await expect(lines.getByText(/ci\.yml/).closest("pre")).toHaveFocus();
     await userEvent.tab();
     await expect(canvas.getByRole("button", { name: "Allow CI files" })).toHaveFocus();
     expectFocusInSight();
