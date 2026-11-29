@@ -94,18 +94,41 @@ const MOUNTS = 20;
  *  built again sent 49, all of them then. */
 const COMMANDS_AT_ONCE = 10;
 /** The most it may send in all where each tab holds one pane, with what it reads again once it
- *  is painted. It sends 23: since #5375 the project in front draws its workspace's own folder,
- *  so that folder is read again (`workspace_tree`) and watched (`files_watch`, one for every
- *  tree the switch changed) behind the paint, as a one-repo workspace's tree always was. With
- *  more panes it sends more, after the paint: two reads a pane. And one more where the switches
- *  took longer than a beat (`SAVING_REREAD_MS`, 10 s): a project that comes to the front with a
- *  save standing older than that reads it once (`plane_saving`, #6246), which a slow runner's run
- *  of switches always reaches (#6264). And one more behind the paint since Q308: the project in
- *  front reads its `[policy]` once (`project_policy_state`), for the Notice of a loosening that
- *  waits for your press. And one more since ADR 0128: the project in front reads its sandbox state
- *  once (`sandbox_state`) for the Notice of its old forge token lines, which the sign-in
- *  replaces. */
-const COMMANDS = 25;
+ *  is painted: 19, each named in {@link SWITCH_ASKS} and {@link PANE_ASKS}. Since #5375 the
+ *  project in front draws its workspace's own folder, so that folder is read again
+ *  (`workspace_tree`) and watched (`files_watch`, one for every tree the switch changed) behind
+ *  the paint. Since Q308 it reads its `[policy]` once (`project_policy_state`), for the Notice of
+ *  a loosening that waits for your press, and since ADR 0128 its sandbox state once
+ *  (`sandbox_state`), for the Notice of its old forge token lines. A save standing older than a
+ *  beat is read once more as its project comes back (`plane_saving`, #6246), which the window's
+ *  clock held still here keeps out. A pane's notices are read as the pane is given its chat and
+ *  as the core says the chat moved, never as its project comes back (FS-W4b, #7913). */
+const COMMANDS = 19;
+/** What a switch reads for the window, once, however many panes the tab in front holds. */
+const SWITCH_ASKS: Readonly<Record<string, number>> = {
+  artifact_pins: 1,
+  chats_level_why: 1,
+  chats_on_older_sandbox: 1,
+  clones_to_vouch: 1,
+  files_watch: 1,
+  harness_cards: 1,
+  inbox_shown: 3,
+  project_lives_here: 1,
+  project_policy_state: 1,
+  sandbox_state: 1,
+  stale_clones: 1,
+  theme_in_force: 1,
+  window_holds_planes: 1,
+  workspace_saving: 1,
+  workspace_tree: 1,
+};
+/** What a switch reads again for each pane of the tab in front, behind the paint: its gauge, and
+ *  the grants its persona holds, read on a return since FS-G1b. No notice of the pane's: on the
+ *  store each was asked as `enabled` turned (`staleTime: 0`), six asks a pane more (FS-W4b). */
+const PANE_ASKS: Readonly<Record<string, number>> = {
+  chat_usage: 1,
+  persona_grants_held: 1,
+};
 /** The most times React may commit for it, the reads' answers among them. It commits 5 times
  *  now, two of them small ones after the paint. */
 const COMMITS = 6;
@@ -135,6 +158,20 @@ describe("what a project switch costs", () => {
     }, 300_000);
   }
 
+  it("asks the window's reads once and each pane's own once, and nothing more, with two panes", async () => {
+    // Exact, not a ceiling: a read more for each pane is two asks more here, and red.
+    const panes = 2;
+    const want: Record<string, number> = { ...SWITCH_ASKS };
+    for (const [cmd, times] of Object.entries(PANE_ASKS))
+      want[cmd] = (want[cmd] ?? 0) + panes * times;
+    const took = await switches({ projects: 2, chats: 2, workspaces: 2, panes }, [1, 0]);
+    expect(took).toHaveLength(2);
+    for (const one of took) {
+      expect(one.panes).toBe(panes);
+      expect(sorted(one.invokes), `to ${one.to}`).toEqual(sorted(want));
+    }
+  }, 300_000);
+
   it("waits on no more commands before the paint, and mounts no more, however many panes the tab in front holds", async () => {
     // A pane's own reads are the ones that grow with a window: a tab split forty ways has forty
     // gauges, and a gauge's command is one the core answers on the window's own thread. Read in
@@ -160,6 +197,10 @@ describe("what a project switch costs", () => {
     expect(new Set(mounted).size).toBe(1);
   }, 600_000);
 });
+
+/** `asked` by command name, in order, so a failure lists the two side by side. */
+const sorted = (asked: Readonly<Record<string, number>>) =>
+  Object.fromEntries(Object.entries(asked).sort(([a], [b]) => a.localeCompare(b)));
 
 /** Holds one switch between two kept projects to every budget. */
 function held(one: Switch): void {
