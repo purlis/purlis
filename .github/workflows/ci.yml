@@ -794,6 +794,81 @@ jobs:
         if: ${{ !cancelled() }}
         continue-on-error: true
         run: node tools/slowest-tests.mjs target/nextest/ci/junit.xml
+  # **The app's tests with the `e2e` feature on** (#7872). Every other run of the app's tests
+  # leaves it off, so a test or module gated on it (the scenario seams of `poolfollow`,
+  # `chatevents` and `opener`, and `e2eforge`) compiled nowhere and could rot, and a test of code
+  # whose `e2e` branch differs (`createproject`, `forgeaccounts`, `artifact_links`, `pane_links`,
+  # the `e2e_only` commands `ipc::tests` read) ran only its other branch. So this runs the whole lib
+  # suite once in the `e2e` build: nothing to pick, no list or names to keep. A job of its own,
+  # beside `rust-app`, because that build is nearly a whole tree's: the WebDriver plugins change
+  # features of crates near its root (`serde_json`, `tokio`, `tauri`), so it shares nothing with
+  # the plain build. As a step of `forgeroute` it took that job to 19.4 minutes (#8087). The app's
+  # lib suite only, as in `rust-app`: `purlis-cli`'s tests have no `e2e`. The rest is
+  # `rust-build-app`'s and `rust-app`'s setup, for the same build and the same tests.
+  rust-app-e2e:
+    name: rust tests (app, e2e feature)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=mold
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # `rust-build-app`'s, for the same one large rustc of `purlis_app_lib`'s tests (#7200).
+      - name: Swap, 12 GB, on the temporary disk
+        run: |
+          sudo swapoff -a
+          sudo fallocate -l 12G /mnt/purlis-swap
+          sudo chmod 600 /mnt/purlis-swap
+          sudo mkswap /mnt/purlis-swap
+          sudo swapon /mnt/purlis-swap
+      # `rust-app`'s: the start tests need bubblewrap and socat (ADR 0067 §1), and the build mold.
+      - name: Tauri's Linux build dependencies, the sandbox's programs and the linker
+        timeout-minutes: 11
+        uses: ./.github/actions/linux-packages
+        with:
+          tauri: true
+          packages: bubblewrap socat mold
+      - uses: ./.github/actions/rust-toolchain
+      # A key of its own, since no other job builds these features. Only `main` saves one, as
+      # `rust-build-app` explains.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust-app-e2e
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # tauri::generate_context! reads the built frontend, so it has to exist before a build.
+      - run: mkdir -p app/dist
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
+      # `rust-app`'s: the pinned engine's AppArmor profile, as the .deb installs it (#2835).
+      - name: The pinned engine may make its sandbox, as the .deb sets it up
+        run: |
+          echo '@{HOMEDIRS}+=/tmp/' | sudo tee /etc/apparmor.d/tunables/home.d/purlis-ci >/dev/null
+          sudo install -m 0644 crates/purlis-core/src/browsers/purlis-engine.apparmor /etc/apparmor.d/purlis-engine
+          sudo apparmor_parser -r -T -W /etc/apparmor.d/purlis-engine
+      # `rust-app`'s: the names the studio probe's network tests look up (#3261).
+      - name: The studio probe's names
+        uses: ./.github/actions/studio-probe-names
+      # `rust-build-app`'s: the programs the tests run beside their own binaries, built once.
+      - name: The probes and the fake harness the tests run
+        run: cargo build --locked -p extension-probe -p check-probe -p fake-harness -p purlis-linux-sandbox --bins
+      # The binaries `rust-app`'s archive carries: the window's own, which the host-process tests
+      # start as the session host, built with the feature as their lib is, and `purlis`, whose
+      # hook a chat runs. A test builds a missing one itself (`testrun::built`), but the first
+      # host test then waits out its 20 s for the host over a whole build of the app.
+      - name: The app and the CLI the tests start
+        run: |
+          cargo build --locked -p purlis-app --features e2e --bin purlis-app
+          cargo build --locked -p purlis-cli --bin purlis
+      # `rust-app`'s filter, with `--no-tests fail`: a build that lists no test is red.
+      - name: Run the tests
+        run: tools/no-orphans.sh --reap -- cargo nextest run --locked -p purlis-app --lib --features e2e --profile ci --no-tests fail -E "not test(/::in_a_docker_pool\$/) & $(node tools/quarantine.mjs nextest)"
+      - name: Annotate the slowest tests
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: node tools/slowest-tests.mjs target/nextest/ci/junit.xml
   # **The Git LFS stage against a real git-lfs** (#4162): a clone through `repocmd::clone`, with
   # nothing standing in for `git lfs pull`, against an LFS server the tests hold on a loopback
   # port. Named, and `#[ignore]`d everywhere else, so no other job needs git-lfs; `--no-tests fail`
@@ -986,21 +1061,21 @@ jobs:
       - name: The forgeroute tests
         run: tools/no-orphans.sh --reap -- cargo nextest run --locked -p purlis-app --lib --profile ci --no-tests fail -E 'test(/^forgeroute::/)'
   # The required check `rust (fmt, clippy, test)`: green only when the lint, the doctests, the
-  # build and every part of `rust` are. `!cancelled()` so a red one still reports here as red, not as skipped, which a
-  # required check would count as passing.
+  # build, every part of `rust` and the app's tests under `e2e` are. `!cancelled()` so a red one
+  # still reports here as red, not as skipped, which a required check would count as passing.
   # Skipped is green only when the change touched nothing Rust reads (`changes`).
   rust-checks:
     name: rust (fmt, clippy, test)
-    needs: [changes, lint, rust-build, rust-build-app, rust, rust-app, rust-doctests, git-lfs, forgeroute]
+    needs: [changes, lint, rust-build, rust-build-app, rust, rust-app, rust-app-e2e, rust-doctests, git-lfs, forgeroute]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     steps:
-      - name: The lint, the build, every part, the doctests, real git-lfs and the forge route's tests passed
+      - name: The lint, the build, every part, the app under e2e, the doctests, real git-lfs and the forge route's tests passed
         env:
           SCOPE: ${{ needs.changes.outputs.rust }}
-          RESULTS: ${{ needs.lint.result }} ${{ needs.rust-build.result }} ${{ needs.rust-build-app.result }} ${{ needs.rust.result }} ${{ needs.rust-app.result }} ${{ needs.rust-doctests.result }} ${{ needs.git-lfs.result }} ${{ needs.forgeroute.result }}
+          RESULTS: ${{ needs.lint.result }} ${{ needs.rust-build.result }} ${{ needs.rust-build-app.result }} ${{ needs.rust.result }} ${{ needs.rust-app.result }} ${{ needs.rust-app-e2e.result }} ${{ needs.rust-doctests.result }} ${{ needs.git-lfs.result }} ${{ needs.forgeroute.result }}
         run: |
-          if [ "$SCOPE" = false ]; then want="skipped skipped skipped skipped skipped skipped skipped skipped"; else want="success success success success success success success success"; fi
+          if [ "$SCOPE" = false ]; then want="skipped skipped skipped skipped skipped skipped skipped skipped skipped"; else want="success success success success success success success success success"; fi
           echo "scope: ${SCOPE:-unknown}, results: $RESULTS"
           test "$RESULTS" = "$want"
   # **The parity suite against a Docker pool** (#2045, spec #2041): the behaviour suite
