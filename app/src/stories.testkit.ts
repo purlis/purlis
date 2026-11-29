@@ -347,13 +347,18 @@ export function expectFocusInSight(): void {
  * four corners and its centre what is drawn is the surface itself, so nothing clips it (a Panel
  * isolated with `overflow: hidden`, say) and nothing is drawn over it. A tooltip under the
  * keyboard takes no pointer (`tooltip.css`), and nothing that takes none is found at a point,
- * so it takes one while it is measured. `step` names where in the story.
+ * so it takes one while it is measured. `step` names where in the story; `over`, the parts that
+ * might be drawn over it (a sticky line, a bar), each probed where it crosses the surface.
  *
  * **Call it once the surface has settled** (`untilSettled`), never inside `waitFor`: a tooltip's
  * pointer is set and put back on its element, and `waitFor` runs its check again on every
  * change in the document, so a check that fails would run for ever and the story never end.
  */
-export function expectDrawnWhole(surface: HTMLElement, step: string): void {
+export function expectDrawnWhole(
+  surface: HTMLElement,
+  step: string,
+  over: readonly Element[] = [],
+): void {
   const box = surface.getBoundingClientRect();
   if (box.width === 0 || box.height === 0) throw new Error(`${step}: it is not drawn`);
   // A rounded corner's point is taken inside its curve: a corner of radius r leaves r(1 - 1/√2)
@@ -372,6 +377,17 @@ export function expectDrawnWhole(surface: HTMLElement, step: string): void {
     ["its bottom left corner", box.left + bl, box.bottom - bl],
     ["its bottom right corner", box.right - br, box.bottom - br],
     ["its centre", (box.left + box.right) / 2, (box.top + box.bottom) / 2],
+    // Where a part that might be drawn over it (`over`) crosses it, the middle of that crossing.
+    ...over.flatMap((part): [string, number, number][] => {
+      const at = part.getBoundingClientRect();
+      const left = Math.max(at.left, box.left);
+      const right = Math.min(at.right, box.right);
+      const top = Math.max(at.top, box.top);
+      const bottom = Math.min(at.bottom, box.bottom);
+      return left < right && top < bottom
+        ? [[`where ${describe(part)} crosses it`, (left + right) / 2, (top + bottom) / 2]]
+        : [];
+    }),
   ];
   // Only a surface that takes no pointer is changed while it is measured.
   const takesNone = getComputedStyle(surface).pointerEvents === "none";
@@ -382,9 +398,20 @@ export function expectDrawnWhole(surface: HTMLElement, step: string): void {
       const there = document.elementFromPoint(x, y);
       return there !== null && (there === surface || surface.contains(there))
         ? []
-        : [`${where} is ${there === null ? "outside the window" : `under ${describe(there)}`}`];
+        : [
+            `${where} is ${there === null ? "outside the window" : `under ${describe(there)}`}` +
+              // What is drawn there, top first, so a failure says what lies over what.
+              ` (at ${Math.round(x)},${Math.round(y)}: ${document
+                .elementsFromPoint(x, y)
+                .slice(0, 3)
+                .map(describe)
+                .join(" over ")})`,
+          ];
     });
-    if (cut.length > 0) throw new Error(`${step}: ${cut.join("; ")} (${boxSaid(box)})`);
+    if (cut.length > 0)
+      throw new Error(
+        `${step}: ${cut.join("; ")} (${boxSaid(box)}, corners ${drawn.borderRadius})`,
+      );
   } finally {
     if (takesNone) surface.style.pointerEvents = was;
   }

@@ -1328,6 +1328,10 @@ export const no_dialog_is_covered: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "Remove 3…" }));
     const dialog = await within(document.body).findByRole("dialog", { name: "Remove 3 folders?" });
     await waitFor(() => expect(dialog).toBeVisible());
-    expectDrawnWhole(dialog, "The dialog over the list");
+    expectDrawnWhole(dialog, "The dialog over the list", [
+      canvas.getByTestId("pinned"),
+      canvas.getByTestId("bar"),
+      ...list.querySelectorAll('[data-part="header"][data-fold]'),
+    ]);
   },
 };
