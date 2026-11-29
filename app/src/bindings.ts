@@ -1074,8 +1074,10 @@ export const commands = {
 	/**
 	 *  **The person's press** of a held act, as the window: the first press asks once more, the second
 	 *  (naming the nonce the first returned) performs, with the person's own sign-in, exactly the act
-	 *  the row showed (`digest`). Where the forge refuses, the ask waits again and the refusal is
-	 *  said.
+	 *  the row showed (`digest`). Where it fails, the failure is said: a push the forge refused for
+	 *  good, or whose outcome is not known, ends the ask and its chat is told; one that may work if
+	 *  pressed again (a timeout, a server error, a rate limit, a missing CI-file sign-in, a commit
+	 *  that could not be fetched to check it) waits again.
 	 */
 	pressHeldAct: (plane: PlaneId, ask: number, digest: string, nonce: string | null) => typedError<HeldPress, string>(__TAURI_INVOKE("press_held_act", { plane, ask, digest, nonce })),
 	/**  **Don't**, on a held act: the ask is put away and nothing is done. */
@@ -4936,6 +4938,12 @@ export const commands = {
 	 *  asks about each again.
 	 */
 	setRemotePoolOwned: (name: string, owned: boolean, pin: string) => typedError<null, string>(__TAURI_INVOKE("set_remote_pool_owned", { name, owned, pin })),
+	/**
+	 *  **The person turns pool `name`'s warming on open on or off** (#7866, #7186 Q5): on, a project
+	 *  that uses it opening opens its forward and checks its engine's pin; off, nothing reaches its
+	 *  machine until a chat needs it. The window's alone: no chat reaches it.
+	 */
+	setPoolWarmsOnOpen: (name: string, on: boolean) => typedError<null, string>(__TAURI_INVOKE("set_pool_warms_on_open", { name, on })),
 	/**
 	 *  **The cluster pools whose Pool began minting without asking, for the person to be told** (#4442,
 	 *  the person's ruling of 2026-11-01): one Notice for each change. It holds and refuses nothing, as
@@ -12225,6 +12233,12 @@ export type Kept =
 "missing";
 
 /**
+ *  Why purlis's last look kept a task's folder ([`purlis_core::dispatchrecord::Kept`],
+ *  mirrored for the bindings). The window says each in its words.
+ */
+export type KeptBecause = "chat_open" | "uncommitted" | "ahead" | "unasked" | "closed_not_on_origin" | "ignored" | "linked_into" | "own_git_state" | "other_branch" | "unread";
+
+/**
  *  One **Keep blocked** a person answered here (#1700): what the Inbox's look back lists beside
  *  what was allowed, since a no leaves no grant behind.
  */
@@ -15509,6 +15523,12 @@ export type PoolRow = {
 	 *  which is refused where the machine was trusted again since.
 	 */
 	pin?: string | null,
+	/**
+	 *  **Whether it warms as a project that uses it opens** (#7866, #7186 Q5): its forward opened
+	 *  and its engine's pin checked, so the first start skips both. Only a pool reached over SSH
+	 *  has it; left out for the rest, which have no forward to open.
+	 */
+	warms_on_open?: boolean | null,
 };
 
 /**  One step's next action. */
@@ -17697,6 +17717,11 @@ export type RowWorktree = {
 	 *  still stands in it.
 	 */
 	discard: boolean,
+	/**
+	 *  Why purlis's last look kept its folder, as its record says (#8021, D26.7). Empty once
+	 *  it is taken away, and where no look kept it.
+	 */
+	kept: KeptBecause[],
 };
 
 /**  **A rule an offer made**, as the window tells it once the ask's answer went through. */
@@ -20642,7 +20667,8 @@ export type SlowMoment =
  *  while `hot` chats were working, with the tab in front (`front`) and whether a view of a
  *  chat was opening, and what the window's thread did in that frame (felt speed round 4,
  *  H9; #7891): `render_ms`, what React's renders of the measured regions took of the gap,
- *  and the top five of each, the regions whose renders took longest by their own time
+ *  `terminal_ms`, what the terminals took to parse what they were written (#7899), and the
+ *  top five of each, the regions whose renders took longest by their own time
  *  (`react`), the core's events handled, each once (`events`), the calls of their listeners
  *  (`listeners`), the answers handled (`answers`) and what happened that costs a frame
  *  (`marks`), by name and count.
@@ -20650,7 +20676,7 @@ export type SlowMoment =
  *  locked screen, a display asleep, or a window covered whole that WebKit did not report as
  *  hidden).
  */
-{ kind: "stall"; ms: number; at: number | null; window: string; hot: number; front: string | null; opening: boolean; dark: boolean; render_ms: number; react: StallRendered[]; events: StallCounted[]; listeners: StallCounted[]; answers: StallCounted[]; marks: StallCounted[] } | 
+{ kind: "stall"; ms: number; at: number | null; window: string; hot: number; front: string | null; opening: boolean; dark: boolean; render_ms: number; terminal_ms: number; react: StallRendered[]; events: StallCounted[]; listeners: StallCounted[]; answers: StallCounted[]; marks: StallCounted[] } | 
 /**
  *  The core's main thread ran a ping `ms` after it was asked to at `at`, busy with the
  *  command `running` when the wait was noticed (`crate::mainwatch`). The core writes it; the
@@ -21688,14 +21714,12 @@ export type TaskFile = {
 	also: string[],
 };
 
-/**  What a merge did. */
+/**
+ *  What a merge did: the branch it merged. What becomes of the task's folder is not known yet:
+ *  its tidy runs after the merge has answered (#8021), and its record says.
+ */
 export type TaskMerged = {
 	branch: string,
-	/**
-	 *  Whether the task's folder was taken away now that its branch is merged: it held
-	 *  nothing else. One holding an ignored file of the task's stays, with Discard.
-	 */
-	folder_removed: boolean,
 };
 
 /**  A question a task is paused on, as the window shows it to be answered (#1496). */

@@ -1,20 +1,19 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useContext, useEffect, useRef, useSyncExternalStore } from "react";
 import {
-  commands,
   type ChatHibernation,
   type HandedBack,
   type Changed as HibernationChanged,
   type PlaneId,
+  type Why,
 } from "./bindings";
 import { listen, untilStopped } from "./here";
+import { NOT_HIBERNATED } from "./hibernationWords";
 import { Notice, NoticeOf } from "./Notice";
-import { HIBERNATION_CHANGED } from "./chatState";
-
-/** The event the core sends when a chat is hibernated or woken (`chatState.ts` names it). */
-export { HIBERNATION_CHANGED };
+import { HIBERNATION_CHANGED } from "./paneEvents";
+import { READS, readAgain, useRead } from "./reads";
 
 /**
  * **A chat the person hibernated, on its pane** (SC-4a, #7630, spec #1391): its program ended at
@@ -103,43 +102,18 @@ function shown(typed: string): string {
 }
 
 /**
- * How chat `session` is hibernated, read when the pane mounts and each time the core says a
- * chat's hibernation moved. What cannot be read shows nothing. **A chat read hibernated has no
- * refusal left to say** (#7677): one said for an earlier Hibernate goes, however it was then
- * hibernated, by the person or by purlis.
+ * How chat `session` is hibernated, read through the window's store (`reads.ts`) when the pane is
+ * given the chat and each time the core says one of its project's chats' hibernation moved: one
+ * ask for the band and the screen under it. What cannot be read shows nothing. **A chat read
+ * hibernated has no refusal left to say** (#7677): one said for an earlier Hibernate goes, however
+ * it was then hibernated, by the person or by purlis. A Hibernate refused because the chat is
+ * already hibernated says no refusal at all: it reads the chat again ({@link hibernateRefusedFor}).
  */
 export function useHibernated(plane: PlaneId, session: number): ChatHibernation | null {
-  const [hibernated, setHibernated] = useState<ChatHibernation | null>(null);
-  const read = useCallback(() => {
-    void commands
-      .chatHibernated(plane, session)
-      .then((answer) => {
-        if (answer.status !== "ok") return;
-        setHibernated(answer.data);
-        if (answer.data !== null) refusalGone(plane, session);
-      })
-      .catch(() => {});
-  }, [plane, session]);
+  const hibernated = useRead(READS.chatHibernated(plane, session)) ?? null;
   useEffect(() => {
-    read();
-    let gone = false;
-    let stop: (() => void) | undefined;
-    void (async () => {
-      try {
-        const unlisten = await listen<{ plane: PlaneId }>(HIBERNATION_CHANGED, (event) => {
-          if (event.payload.plane === plane) read();
-        });
-        if (gone) unlisten();
-        else stop = unlisten;
-      } catch {
-        // No window to listen in: a unit test, or a webview being torn down.
-      }
-    })();
-    return () => {
-      gone = true;
-      stop?.();
-    };
-  }, [plane, session, read]);
+    if (hibernated !== null) refusalGone(plane, session);
+  }, [hibernated, plane, session]);
   return hibernated;
 }
 
@@ -225,6 +199,20 @@ const keyOf = (plane: PlaneId, session: number) => `${plane}:${session}`;
 export function hibernateRefused(plane: PlaneId, session: number, why: string) {
   refusals.set(keyOf(plane, session), why);
   for (const tell of listeners) tell();
+}
+
+/**
+ * The core refused to hibernate chat `session` for reason `why`: said on its pane in the
+ * window's words, **unless the chat is already hibernated** (#8235). No hibernation moved, so
+ * the core sends no {@link HIBERNATION_CHANGED}: the window reads it again instead, for every
+ * reader of it, and the pane shows its band, never a refusal beside it.
+ */
+export function hibernateRefusedFor(plane: PlaneId, session: number, why: Why) {
+  if (why === "hibernated") {
+    readAgain(READS.chatHibernated(plane, session));
+    return;
+  }
+  hibernateRefused(plane, session, NOT_HIBERNATED[why]);
 }
 
 /** Chat `session` has no refusal to say any more: it was Dismissed, or it is hibernated now. */

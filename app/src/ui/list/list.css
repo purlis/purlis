@@ -596,3 +596,24 @@
   inline-size: 100%;
   margin-block-end: var(--space-4);
 }
+
+/* ---------------------------------------------------------------------------------------------
+   A name cut at whole words (`CutWords.tsx`, #8116): its words are drawn on one line in a box
+   of their own, so the label they sit in never overflows to draw its own ellipsis. A first word
+   wider than the box is clipped at the box's edge: never a CSS ellipsis, which would end the
+   name inside a word (the family's lint holds it).
+   --------------------------------------------------------------------------------------------- */
+
+/* The room its names are cut to takes its list's width, and holds the list as it was. */
+[data-scope="list"][data-part="cut-room"] {
+  display: block;
+  min-inline-size: 0;
+}
+
+[data-scope="list"][data-part="cut-words"] {
+  display: block;
+  min-inline-size: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: clip;
+}

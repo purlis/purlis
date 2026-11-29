@@ -53,7 +53,8 @@ pub const STILL_HIBERNATING_NOT_RESTARTED: &str =
     "Not started again: purlis is still hibernating this chat. Try again once it is hibernated.";
 
 /// Why Restart without the sandbox starts nothing for a hibernated chat (#7677): waking it is a
-/// `wake` run, which Resume begins, never an ordinary restart.
+/// `wake` run, which Resume, a message the person types or a parent's `dispatch_tell` begins,
+/// never an ordinary restart.
 pub const HIBERNATED_NOT_RESTARTED: &str =
     "Not started again: this chat is hibernated. Resume it first.";
 
@@ -216,6 +217,54 @@ struct Held {
     own: crate::chats::Own,
 }
 
+/// **The lines purlis typed into chats in their lanes whose harness has not said a turn began
+/// since**, each with when, on the gate's clock (#7677): hot chats, which a hibernation would
+/// end with the line unread while the board still reads them waiting.
+#[derive(Debug, Default)]
+pub struct LinesTyped(Mutex<HashMap<u32, std::time::Instant>>);
+
+impl LinesTyped {
+    fn lines(&self) -> std::sync::MutexGuard<'_, HashMap<u32, std::time::Instant>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// **purlis types a line into chat `session` in its lane at `at`**: a turn of it is about
+    /// to begin. Marked before the line is sent, in the lane a hibernation takes its turn in, so
+    /// neither a hibernation nor the report of the turn the line begins can come between the
+    /// send and the mark. A line the host refused leaves the mark to its bound: part of it may
+    /// have reached the program.
+    pub fn typed(&self, session: u32, at: std::time::Instant) {
+        self.lines().insert(session, at);
+    }
+
+    /// Chat `session`'s own harness said a turn began: every line typed before it is behind it.
+    pub fn turn_began(&self, session: u32) {
+        self.lines().remove(&session);
+    }
+
+    /// **Whether a line purlis typed into chat `session` has not begun its turn**, at `now`:
+    /// read as a line coming ([`Facts::line_coming`]), so the chat is not hibernated under it. A
+    /// line no turn began on within [`purlis_core::dispatched::A_LINE_IS_TAKEN_WITHIN`] was not
+    /// taken (its harness had something open that no hook reports), and holds nothing back
+    /// after it.
+    pub fn unbegun(&self, session: u32, now: std::time::Instant) -> bool {
+        self.lapses(session, now).is_some()
+    }
+
+    /// **When the line purlis typed into chat `session` stops holding it back**, where one
+    /// still does at `now` (#8235): its bound after it was typed. Nothing is heard when a bound
+    /// passes, so the gate arms for it.
+    pub fn lapses(&self, session: u32, now: std::time::Instant) -> Option<std::time::Instant> {
+        let lapses = *self.lines().get(&session)? + purlis_core::dispatched::A_LINE_IS_TAKEN_WITHIN;
+        (lapses > now).then_some(lapses)
+    }
+
+    /// Chat `session` is closed: its line goes with it.
+    pub fn forget(&self, session: u32) {
+        self.lines().remove(&session);
+    }
+}
+
 /// **The most bytes a hibernated chat holds of what its pane typed** (SC-4d, #7633): past it, a
 /// send is refused and said on the pane ([`HOLDS_NO_MORE`]), never dropped unsaid.
 pub const MOST_UNSENT_BYTES: usize = 64 * 1024;
@@ -261,9 +310,6 @@ pub struct Hibernated {
     /// the same wake ([`crate::planes::Held::wake`]) is answered this run, and a key a pane
     /// still showing the hibernated run sends goes to it.
     woken_as: Mutex<HashMap<u32, u32>>,
-    /// The chats purlis typed a line into in their lane whose harness has not yet said a turn
-    /// began, each with when (#7677): [`Self::line_unbegun`].
-    lines: Mutex<HashMap<u32, std::time::Instant>>,
 }
 
 /// **What a woken chat's pane typed that its woken run never read** (SC-4j, #7639), handed back
@@ -569,41 +615,20 @@ impl Hibernated {
         self.held().get(&session).is_some_and(|held| !held.settled)
     }
 
+    /// **Whether chat `session`'s program is already gone as its hibernation**: the host
+    /// answered, or the program's end was heard after the intent (#8235). Short of that, a
+    /// program whose hibernation's intent is recorded may still be running.
+    pub fn ended_as_one(&self, session: u32) -> bool {
+        self.held()
+            .get(&session)
+            .is_some_and(|held| held.intended && (held.settled || held.ended))
+    }
+
     /// **Whether chat `session`'s hibernation has its intent recorded**, settled or still in
     /// flight (#7677): its program's end, now or to come, is the hibernation, which writes no
     /// `run.ended`. A close from here ends its run itself.
     pub fn intended(&self, session: u32) -> bool {
         self.held().get(&session).is_some_and(|held| held.intended)
-    }
-
-    fn lines(&self) -> std::sync::MutexGuard<'_, HashMap<u32, std::time::Instant>> {
-        self.lines.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// **purlis types a line into chat `session` in its lane at `at`** (#7677): a turn of it
-    /// is about to begin, which a hibernation would end with the line unread, while the board
-    /// still reads it waiting. Marked before the line is sent, in the lane a hibernation takes
-    /// its turn in, so neither a hibernation nor the report of the turn the line begins can
-    /// come between the send and the mark. A line the host refused leaves the mark to its
-    /// bound: part of it may have reached the program.
-    pub fn line_typed(&self, session: u32, at: std::time::Instant) {
-        self.lines().insert(session, at);
-    }
-
-    /// Chat `session`'s own harness said a turn began: every line typed before it is behind it.
-    pub fn turn_began(&self, session: u32) {
-        self.lines().remove(&session);
-    }
-
-    /// **Whether a line purlis typed into chat `session` has yet to begin its turn**, at `now`
-    /// (#7677): read as a line coming ([`Facts::line_coming`]), so the chat is not hibernated
-    /// under it. A line no turn began on within
-    /// [`purlis_core::dispatched::A_LINE_IS_TAKEN_WITHIN`] was not taken (its harness had
-    /// something open that no hook reports), and holds nothing back after it.
-    pub fn line_unbegun(&self, session: u32, now: std::time::Instant) -> bool {
-        self.lines().get(&session).is_some_and(|at| {
-            now.saturating_duration_since(*at) < purlis_core::dispatched::A_LINE_IS_TAKEN_WITHIN
-        })
     }
 
     /// The chats that are hibernated, in the order of their numbers.
@@ -624,7 +649,6 @@ impl Hibernated {
     /// told.
     pub fn forget(&self, session: u32) -> Option<HandedBack> {
         self.held().remove(&session);
-        self.lines().remove(&session);
         let handed = self.ended_unheard(session);
         // The hibernated run is closed in its woken run's place as it wakes: what it woke as is
         // kept until that run closes.
@@ -846,10 +870,7 @@ pub fn facts_of(held: &crate::planes::Held, session: u32, looked_at: bool) -> Fa
     };
     // And any other line purlis typed into it whose turn has not begun (#7677): its harness
     // has it, and the board still reads the chat waiting.
-    let line_coming = line_coming
-        || held
-            .hibernated()
-            .line_unbegun(session, std::time::Instant::now());
+    let line_coming = line_coming || held.lines_typed().unbegun(session, held.looked_now());
     Facts {
         run,
         resumes_by_id: harness.is_some_and(purlis_core::harness::Harness::resumes_by_id)
@@ -1455,19 +1476,21 @@ mod tests {
     #[test]
     fn a_line_typed_is_unbegun_until_its_turn_begins_or_its_bound_passes() {
         let bound = purlis_core::dispatched::A_LINE_IS_TAKEN_WITHIN;
-        let hibernated = Hibernated::default();
+        let lines = LinesTyped::default();
         let at = std::time::Instant::now();
-        assert!(!hibernated.line_unbegun(3, at));
-        hibernated.line_typed(3, at);
-        assert!(hibernated.line_unbegun(3, at));
-        assert!(!hibernated.line_unbegun(4, at), "another chat's");
-        assert!(hibernated.line_unbegun(3, at + bound - std::time::Duration::from_millis(1)));
-        assert!(!hibernated.line_unbegun(3, at + bound), "not taken in time");
-        hibernated.turn_began(3);
-        assert!(!hibernated.line_unbegun(3, at));
-        hibernated.line_typed(3, at);
-        hibernated.forget(3);
-        assert!(!hibernated.line_unbegun(3, at), "its chat is gone");
+        assert!(!lines.unbegun(3, at));
+        lines.typed(3, at);
+        assert!(lines.unbegun(3, at));
+        assert_eq!(lines.lapses(3, at), Some(at + bound));
+        assert!(!lines.unbegun(4, at), "another chat's");
+        assert!(lines.unbegun(3, at + bound - std::time::Duration::from_millis(1)));
+        assert!(!lines.unbegun(3, at + bound), "not taken in time");
+        assert_eq!(lines.lapses(3, at + bound), None);
+        lines.turn_began(3);
+        assert!(!lines.unbegun(3, at));
+        lines.typed(3, at);
+        lines.forget(3);
+        assert!(!lines.unbegun(3, at), "its chat is gone");
     }
 
     #[test]

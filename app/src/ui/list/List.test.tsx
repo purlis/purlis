@@ -634,3 +634,138 @@ describe("a row's look as the cascade draws it", () => {
     );
   });
 });
+
+/**
+ * **A list that chooses by toggle** (UI.4, D13.4, D4.18): the choosing every such list gets from
+ * the family. Here as units, and as plays in a real browser in `List.stories.tsx`.
+ */
+describe("a list that chooses by toggle (UI.4)", () => {
+  /** Eight rows, the fourth never chosen (`isDisabled` under the list's selection behaviour). */
+  function Chooses({
+    onAction,
+    onChoice,
+  }: {
+    onAction: (key: string) => void;
+    onChoice?: (keys: Selection) => void;
+  }) {
+    const [chosen, setChosen] = useState<Selection>(new Set());
+    return (
+      <>
+        <List
+          aria-label="Branch folders"
+          selectionMode="multiple"
+          selectionBehavior="toggle"
+          selectedKeys={chosen}
+          onSelectionChange={(keys) => {
+            onChoice?.(keys);
+            setChosen(keys);
+          }}
+          onAction={(key) => onAction(String(key))}
+        >
+          {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+            <ListRow key={n} id={`row-${n}`} textValue={`Row ${n}`} isDisabled={n === 4}>
+              {`Row ${n}`}
+            </ListRow>
+          ))}
+        </List>
+        <p role="status">{chosen === "all" ? "all" : [...chosen].join(",")}</p>
+      </>
+    );
+  }
+
+  const row = (n: number) => screen.getByRole("row", { name: `Row ${n}` });
+  const chosenNow = () => screen.getByRole("status").textContent;
+  /** ⌘ on a Mac, Ctrl elsewhere: the key that toggles a row. */
+  const COMMAND = "Control";
+
+  it("selection_change_passes_react_aria_s_value_with_its_anchor", async () => {
+    const onAction = vi.fn();
+    const onChoice = vi.fn();
+    const user = userEvent.setup();
+    render(<Chooses onAction={onAction} onChoice={onChoice} />);
+    await user.keyboard(`{${COMMAND}>}`);
+    await user.click(row(2));
+    await user.keyboard(`{/${COMMAND}}{Shift>}`);
+    await user.click(row(6));
+    await user.keyboard("{/Shift}");
+    const last = onChoice.mock.calls.at(-1)?.[0] as Set<string>;
+    // Rows 2 to 6, the never-chosen fourth skipped: the range React Aria built from its anchor.
+    expect([...last]).toEqual(["row-2", "row-3", "row-5", "row-6"]);
+    // The anchor stands at row 2: a ⇧-click on row 3 takes the range back to 2 and 3.
+    await user.keyboard("{Shift>}");
+    await user.click(row(3));
+    await user.keyboard("{/Shift}");
+    expect([...(onChoice.mock.calls.at(-1)?.[0] as Set<string>)]).toEqual(["row-2", "row-3"]);
+    expect(onAction).not.toHaveBeenCalled();
+  });
+
+  it("a_command_or_shift_click_with_nothing_chosen_chooses_and_does_not_act", async () => {
+    const onAction = vi.fn();
+    const user = userEvent.setup();
+    render(<Chooses onAction={onAction} />);
+    await user.keyboard(`{${COMMAND}>}`);
+    await user.click(row(3));
+    await user.keyboard(`{/${COMMAND}}`);
+    expect(chosenNow()).toBe("row-3");
+    expect(onAction).not.toHaveBeenCalled();
+    // With a choice, ⌘-click toggles a second row in.
+    await user.keyboard(`{${COMMAND}>}`);
+    await user.click(row(7));
+    await user.keyboard(`{/${COMMAND}}`);
+    expect(chosenNow()).toBe("row-3,row-7");
+    // Chosen none again, ⇧-click chooses exactly its row.
+    await user.keyboard("{Escape}");
+    expect(chosenNow()).toBe("");
+    await user.keyboard("{Shift>}");
+    await user.click(row(5));
+    await user.keyboard("{/Shift}");
+    expect(chosenNow()).toBe("row-5");
+    expect(onAction).not.toHaveBeenCalled();
+    // A plain click with nothing chosen still runs the row.
+    await user.keyboard("{Escape}");
+    await user.click(row(1));
+    expect(onAction).toHaveBeenCalledWith("row-1");
+  });
+
+  it("enter_runs_the_row_s_action_while_rows_are_chosen", async () => {
+    const onAction = vi.fn();
+    const user = userEvent.setup();
+    render(<Chooses onAction={onAction} />);
+    await user.tab();
+    await user.keyboard(" {ArrowDown} ");
+    expect(chosenNow()).toBe("row-1,row-2");
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(onAction.mock.calls).toEqual([["row-3"]]);
+    expect(chosenNow()).toBe("row-1,row-2");
+  });
+
+  it("a_range_skips_a_row_never_chosen_and_its_action_still_runs", async () => {
+    const onAction = vi.fn();
+    const user = userEvent.setup();
+    render(<Chooses onAction={onAction} />);
+    await user.click(row(2));
+    onAction.mockClear();
+    await user.keyboard(`{${COMMAND}>}`);
+    await user.click(row(3));
+    await user.keyboard(`{/${COMMAND}}{Shift>}`);
+    await user.click(row(5));
+    await user.keyboard("{/Shift}");
+    expect(chosenNow()).toBe("row-3,row-5");
+    // The never-chosen row says nothing of being chosen, and Enter on it runs it.
+    expect(row(4)).not.toHaveAttribute("aria-selected");
+    act(() => row(4).focus());
+    await user.keyboard("{Enter}");
+    expect(onAction.mock.calls).toEqual([["row-4"]]);
+    expect(chosenNow()).toBe("row-3,row-5");
+  });
+
+  it("esc_with_rows_chosen_chooses_none_at_one_press", async () => {
+    const user = userEvent.setup();
+    render(<Chooses onAction={vi.fn()} />);
+    await user.tab();
+    await user.keyboard(" {ArrowDown} {ArrowDown} ");
+    expect(chosenNow()).toBe("row-1,row-2,row-3");
+    await user.keyboard("{Escape}");
+    expect(chosenNow()).toBe("");
+  });
+});

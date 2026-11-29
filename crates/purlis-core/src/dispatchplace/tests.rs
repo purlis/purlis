@@ -783,6 +783,7 @@ fn a_tree(piece: &str, removed: Option<Removed>) -> dispatchrecord::Worktree {
         piece: piece.to_owned(),
         branch: Some(piece.to_owned()),
         removed,
+        kept: Vec::new(),
     }
 }
 
@@ -826,6 +827,7 @@ fn a_record_whose_worktree_names_climb_is_no_tree_purlis_acts_on() {
                 piece: piece.to_owned(),
                 branch: Some("b".to_owned()),
                 removed: None,
+                kept: Vec::new(),
             }),
             workspace,
         );
