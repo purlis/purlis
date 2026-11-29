@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795925830220,
+  "lastUpdate": 1795926597459,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -60144,6 +60144,48 @@ window.BENCHMARK_DATA = {
             "value": 102.595542,
             "unit": "ms",
             "extra": "median of 5 runs: 101.485, 101.504, 102.596, 103.130, 103.178 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "20721f2c03f5d8a21d4ef0ec989fec31329c9e24",
+          "message": "FS-C1b: team-off arrival kept by content id (#8067)\n\n* FS-C1b: team-off arrival kept by content id (#7901)\n\nteam::arrival read the manifest's history with git three times per\nsandbox_state (show, log, show each time). Its answer is now kept per\nproject folder, checked on every read against a typed stamp: HEAD's id,\nthe manifest's blob id there, the upstream purlis fetched, whether\ninfo/grafts exists, and the shallow file's bytes. All of it is read\nin-process (gitoxide, isolated, or plain files); the grafts check no\nlonger spawns rev-parse. Nothing is kept where the stamp can't be read\nor git did not answer the read.\n\nG2: sandbox_state on the team-off fixture goes from 9/9 starts to 3/0.\nSeen red: nothing kept (9/9 against 3/0), and each of upstream, grafts\nand HEAD dropped from the stamp fails its own test.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HGJHPPSCDSJ7XH9KGXPBEX\nPurlis-Persona: steward\n\n* FS-C1b review: read the stamped ids, stamp again, refusals keep nothing (#7901)\n\n- The read asks for the HEAD commit and upstream it was stamped with, by id, carried on\n  History (SF4), and the answer is kept only where a second stamp taken after the read\n  equals the first (B2).\n- A git ask that exits non-zero counts as unanswered, so nothing is kept; a refused show\n  of HEAD's manifest is an answer only where the stamp says HEAD holds none (SF3).\n- Stamp holds the manifest's path and a SHA-256 of common_dir/shallow; gix opens with\n  replacement objects off; grafts read with try_exists (SF5, nits).\n- Tests: shallow change, History::answer, an unanswered read, a change while reading,\n  the stamped commit, refused show and log (B1, B2, SF3).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HW8M623NFPQYEV8ASFRGSZ\nPurlis-Persona: steward\n\n* FS-C1b review: name the test hook's type for clippy (#7901)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HW8M623NFPQYEV8ASFRGSZ\nPurlis-Persona: steward\n\n* C1b: say why git refuses without deferral wording, for the deferral check\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M6C6C5TP048KRJ0GFF03FF20\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T03:51:38Z",
+          "tree_id": "f4e7f4e2fa7f827dd058bbff4d6ece1059105c2a",
+          "url": "https://github.com/purlis/purlis/commit/20721f2c03f5d8a21d4ef0ec989fec31329c9e24"
+        },
+        "date": 1795926589317,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.34044700000000006,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.323, 0.336, 0.340, 0.349, 0.356 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6470645,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.248, 16.362, 16.647, 16.853, 16.931 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.95935300000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.548, 101.736, 101.959, 102.086, 102.624 ms"
           }
         ]
       }
