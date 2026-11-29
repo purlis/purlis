@@ -1462,6 +1462,7 @@ test("the tool says both browsers for a pull request whose diff holds a story, f
   git("init", "-q", "-b", "main");
   git("config", "user.email", "t@example.invalid");
   git("config", "user.name", "t");
+  git("config", "commit.gpgsign", "false");
   mkdirSync(join(dir, "app/src"), { recursive: true });
   writeFileSync(join(dir, "app/src/List.tsx"), "1\n");
   writeFileSync(join(dir, "app/src/List.stories.tsx"), "1\n");

@@ -272,13 +272,16 @@ add or change one:
      maintainer to approve them in the pull request's Checks, or run on the branch's next push
      (or `gh pr update-branch`).
 
-   **Chromium's baselines need the label.** A ready pull request's `stories` run is WebKit's alone
-   (the ready gate, ADR 0127), and the merge queue's run draws no baselines, so put the
-   `update-baselines` label on before you take them: it makes the pull request's run cover Chromium
-   too, and starts that run if the label comes after the last push. `workflow_dispatch` of
-   `stories.yml` runs both browsers as well. A draft runs no stories. A chat that needs
-   Chromium's baselines asks the person to put the label on, then pulls the run's pictures with
-   the tool.
+   **A pull request that changes a story draws both browsers.** A ready pull request's `stories`
+   run is WebKit's alone (the ready gate, ADR 0127), and the merge queue's run draws no baselines,
+   so a pull request whose diff adds, changes or deletes a story file (`*.stories.tsx`) or a
+   picture (a path under `__screenshots__/`) runs Chromium's shards as well, on its own (ADR 0127,
+   amended 2026-11-29). Its lane pulls both browsers' baselines with
+   `node tools/story-baselines-pull.mjs <pull request>`. The `update-baselines` label is only for
+   a Chromium-only picture change that touches neither, such as a stylesheet or a token: it makes
+   the run cover Chromium too, and starts that run if the label comes after the last push. A chat
+   with such a change asks the person to put the label on, then pulls the run's pictures with the
+   tool. `workflow_dispatch` of `stories.yml` runs both browsers as well. A draft runs no stories.
 
    Both refuse baselines drawn of another head, or of a head behind the base its run merged it
    with: update the branch, let `stories` run, and take that run's.
