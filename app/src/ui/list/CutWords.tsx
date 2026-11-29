@@ -1,32 +1,180 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { wordCut } from "./wordCut";
+/**
+ * **A name cut at whole words, measured off layout** (#8116; design D8.8, UI.2, UI.9, C81, C96;
+ * map #7990). `CutWords` draws a name whole while it fits its room; otherwise as many whole words
+ * as fit, then "…" (`wordCut`). A first word wider than the room is drawn whole and clipped at its
+ * edge. Never a CSS ellipsis: the family's lint refuses one on a row name (`lint.js`).
+ *
+ * **A reader hears the whole name**: the drawn words are `aria-hidden` beside the whole name, so a
+ * cut changes nothing a screen reader says.
+ *
+ * **Nothing in a row reads layout.** A `CutRoom` around the list watches the list's width with
+ * one `ResizeObserver` and reads its font once, and every `CutWords` in it reads both from the
+ * room's context. Widths come from one canvas `measureText` per distinct text and font, kept
+ * until a face arrives (`document.fonts`' `loadingdone`) or the theme or the person's layer is
+ * drawn again, when every name is measured once more.
+ */
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { onTerminalFont } from "../../theme/theme";
+import { wordCut, type Cut, type Measure } from "./wordCut";
 
-/** Not built yet: the prototype's way, one observer and a layout probe a name (#8116's red). */
-export function CutRoom({ children }: { children: ReactNode }) {
-  return <>{children}</>;
+/** The widths measured, by font and then text, until a font arrives or changes. */
+let measured = new Map<string, Map<string, number>>();
+
+/** The canvas's pen, made once it is first asked; none where there is no canvas. */
+let pen: CanvasRenderingContext2D | null | undefined;
+
+/** **The canvas's measure**: one `measureText` for each text in each font, kept. Where there is
+ *  no canvas to measure with, every text measures nothing, and every name is drawn whole. */
+export const canvasMeasure: Measure = (text, font) => {
+  let inFont = measured.get(font);
+  if (inFont === undefined) {
+    inFont = new Map();
+    measured.set(font, inFont);
+  }
+  const known = inFont.get(text);
+  if (known !== undefined) return known;
+  if (!pen) pen = document.createElement("canvas").getContext("2d");
+  if (!pen) return 0;
+  if (pen.font !== font) pen.font = font;
+  const width = pen.measureText(text).width;
+  inFont.set(text, width);
+  return width;
+};
+
+/** Every room told when the fonts moved. */
+const rooms = new Set<() => void>();
+let stopFollowing: (() => void) | undefined;
+
+/** **What every room hears when a face arrives or the theme is drawn again**: the widths kept
+ *  are forgotten and each room draws its names once more. Listened for once for every room. */
+function fontsMoved(): void {
+  measured = new Map();
+  for (const told of rooms) told();
 }
 
-export function CutWords({ text, less = 0 }: { text: string; less?: number }) {
-  const box = useRef<HTMLSpanElement>(null);
-  const [drawn, setDrawn] = useState(text);
+/** Tells `told` whenever the fonts move; answers the way to stop. */
+function followFonts(told: () => void): () => void {
+  rooms.add(told);
+  if (rooms.size === 1) {
+    const fonts = (document as Document & { fonts?: EventTarget }).fonts;
+    fonts?.addEventListener?.("loadingdone", fontsMoved);
+    // Told for a theme drawn in place of another and for each drawing of the person's layer,
+    // which is where a font is chosen.
+    const stopTheme = onTerminalFont(fontsMoved);
+    stopFollowing = () => {
+      fonts?.removeEventListener?.("loadingdone", fontsMoved);
+      stopTheme();
+    };
+  }
+  return () => {
+    rooms.delete(told);
+    if (rooms.size === 0) {
+      stopFollowing?.();
+      stopFollowing = undefined;
+      // No list left to cut: nothing is kept for one that is not there.
+      measured = new Map();
+      pen = undefined;
+    }
+  };
+}
+
+/** The font `element` draws its words in, as a canvas pen takes it. */
+function fontOf(element: Element): string {
+  const style = getComputedStyle(element);
+  return `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+}
+
+/** A list's room, as its names read it. */
+interface Room {
+  /** Its width in px; 0 until its observer has said. */
+  width: number;
+  font: string;
+  measure: Measure;
+}
+
+const RoomOf = createContext<Room | null>(null);
+
+/**
+ * **The room a list's names are cut to**: put around a list, it watches the list's width with one
+ * `ResizeObserver` and reads its font once, and hands both to every `CutWords` inside it. Its
+ * names are drawn in its font. `measure` is the seam a test hands a measurer through.
+ */
+export function CutRoom({
+  children,
+  measure = canvasMeasure,
+}: {
+  children: ReactNode;
+  measure?: Measure;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState({ width: 0, font: "", drawn: 0 });
   useLayoutEffect(() => {
     const element = box.current;
-    if (!element) return;
+    if (element === null) return;
+    setRoom((was) => ({ ...was, font: fontOf(element) }));
+    const stop = followFonts(() =>
+      setRoom((was) => ({ ...was, font: fontOf(element), drawn: was.drawn + 1 })),
+    );
+    if (typeof ResizeObserver !== "function") return stop;
     const watch = new ResizeObserver((entries) => {
-      const width = entries[0]?.contentRect.width ?? 0;
-      void element.offsetWidth;
-      const pen = document.createElement("canvas").getContext("2d");
-      const measure = (t: string) => pen?.measureText(t).width ?? 0;
-      setDrawn(wordCut(text, width - less, measure, "").drawn);
+      const width = entries.at(-1)?.contentRect.width;
+      if (width === undefined) return;
+      setRoom((was) => (was.width === width ? was : { ...was, width }));
     });
     watch.observe(element);
-    return () => watch.disconnect();
-  }, [text, less]);
+    return () => {
+      watch.disconnect();
+      stop();
+    };
+  }, []);
+  // A new value for each width, font or arrival, so each name in it draws once for it.
+  const told = useMemo<Room>(
+    () => ({ width: room.width, font: room.font, measure }),
+    // `room.drawn` is what tells the names a face arrived.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [room.width, room.font, room.drawn, measure],
+  );
   return (
-    <span data-scope="list" data-part="cut-words" ref={box}>
+    <div data-scope="list" data-part="cut-room" ref={box}>
+      <RoomOf.Provider value={told}>{children}</RoomOf.Provider>
+    </div>
+  );
+}
+
+/**
+ * **`text` cut to its room**, `less` px fewer than its list's width (the room its row's other
+ * parts take, from `giveWay`): for a row that says the name whole in its tooltip while it is cut.
+ * Drawn whole until the list's width is known.
+ */
+export function useCutWords(text: string, less = 0): Cut {
+  const room = useContext(RoomOf);
+  if (room === null) throw new Error("CutWords is drawn inside a CutRoom, which measures its list");
+  if (room.width <= 0) return { drawn: text, cut: false, clipped: false, width: 0 };
+  return wordCut(text, Math.max(0, room.width - less), room.measure, room.font);
+}
+
+/** **A name, cut at whole words to its list's room**, and heard whole. */
+export function CutWords({ text, less = 0 }: { text: string; less?: number }) {
+  const { drawn, cut, clipped } = useCutWords(text, less);
+  return (
+    <span
+      data-scope="list"
+      data-part="cut-words"
+      data-cut={cut || undefined}
+      data-clipped={clipped || undefined}
+    >
+      <span className="sr-only">{text}</span>
       <span aria-hidden="true">{drawn}</span>
     </span>
   );
