@@ -181,7 +181,9 @@ jobs:
         run: |
           set -uo pipefail
           sccache --stop-server >/dev/null 2>&1 || true
-          [ -z "$JOB_HOME" ] || rm -rf "$JOB_HOME"
+          if [ -n "$JOB_HOME" ]; then
+            rm -rf "$JOB_HOME"
+          fi
 
   budget-record:
     # **The points, appended to github-action-benchmark's data on the `benchmarks` branch**, under
