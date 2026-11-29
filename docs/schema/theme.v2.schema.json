@@ -7920,6 +7920,9 @@
         "panel-separator.grip.focused.fill": {
           "$ref": "#/$defs/part-fill"
         },
+        "pending.root.text": {
+          "$ref": "#/$defs/part-text"
+        },
         "popover.root.fill": {
           "$ref": "#/$defs/part-fill"
         },

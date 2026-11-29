@@ -30,6 +30,7 @@ import { CloneBar, notClonedRows, type Cloning } from "./NotCloned";
 import { cloningWords, type CloneState } from "./repoClones";
 import { useArrived } from "./lib/arrived";
 import { Tree, TreeRow } from "./ui/tree/Tree";
+import { Pending } from "./ui/pending/Pending";
 
 /**
  * The Changes view: what the focused workspace's repos are doing (ADR 0038 as amended
@@ -309,16 +310,6 @@ function Trouble({
         <span>{children}</span>
       </p>
     </Menued>
-  );
-}
-
-/** Something charter is still reading, which is a state no colour tells from a stopped one. */
-function Pending({ children }: { children: ReactNode }) {
-  return (
-    <p className="pending">
-      <LoaderCircle className="node-icon spinning" />
-      <span>{children}</span>
-    </p>
   );
 }
 
