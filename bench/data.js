@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795952441801,
+  "lastUpdate": 1795955878589,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -60522,6 +60522,48 @@ window.BENCHMARK_DATA = {
             "value": 101.81418099999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.413, 100.741, 101.814, 102.617, 103.234 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e9216e25be5ce21b2d0d80cc73fc46c51e198c2e",
+          "message": "SC-4j: typing in a hibernated chat, or a parent's tell, wakes it, and a wait on it answers at once (#8253)\n\n* SC-4j: typing in a hibernated chat, or a parent's tell, wakes it, and a wait on it answers at once (#7639)\n\nOne wake (Held::wake, in the chat's lane) for Resume, a message typed in\nits pane and a parent's dispatch tell: a second caller is answered the run\nthe first began. What the pane typed while hibernated is typed into the\nwoken run once that run is first heard from, after its wake line, once and\nin order. A tell to a hibernated task wakes it and follows it to its woken\nrun; a dispatch wait on one answers at once (Waited::Hibernated). The\nledger no longer reads a hibernated chat as ended. The operator's Hibernate\nnow takes a parent whose tasks have reported and a task whose report is\nnot owed. A refused wake keeps the text unsent with its reason on the band.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8F83NMXMH40F10FHWC7BSJ3\nPurlis-Persona: steward\n\n* SC-4j: changelog fragment (#7639)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8F83NMXMH40F10FHWC7BSJ3\nPurlis-Persona: steward\n\n* SC-4j: after main's SC-4e, a chat restored hibernated holds no wake refusal; bindings regenerated (#7639)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8F83NMXMH40F10FHWC7BSJ3\nPurlis-Persona: steward\n\n* SC-4j review: woken pane's keys wait behind the held text; unread text handed back; tell and wait say a refused wake (#7639)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8GH564YH5R13JQ9BJY9ZQWH\nPurlis-Persona: steward\n\n* SC-4j review: test tasks start as chats with their record, gate tests take the lifted refusals, bindings regenerated (#7639)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8GH564YH5R13JQ9BJY9ZQWH\nPurlis-Persona: steward\n\n* SC-4j re-review: a woken program's own terminal answers go at once; handed-back text kept under both panes, told to each; tell words the earlier refusal; ui-copy rows (#7639)\n\n- takes_input sends the woken run's terminal answers (cursor position, device attributes) before its first hook, and drops only the hibernated run's pane's\n- HandedBack names both sessions; the window keeps it under each, taken by the band's own listener (no ask or listener of its own); the core tells each pane\n- a woken run hibernated again before it is heard from hands back with its own reason\n- the tell's not_woken is worded as the earlier wake's reason, and this tell tries again; core doc fixed\n- Backspace stops at an entered line; HOLDS_NO_MORE fits a woken run too\n- docs/ui-copy.md: the two lifted refusals gone, the band, Not sent and its reasons\n- comments on the busy-lane hand-back, the start gap, and the kill switch before superseded\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8GH564YH5R13JQ9BJY9ZQWH\nPurlis-Persona: steward\n\n* SC-4j re-review: bindings regenerated for HandedBack's sessions; main's window cost baseline holds PlaneView's woken-pane listener; rustfmt (#7639)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8GH564YH5R13JQ9BJY9ZQWH\nPurlis-Persona: steward\n\n* SC-4j fix round 4: what a woken run never read rides the hibernation event, kept by the plane's always-mounted listener; told hibernated as it is; a hibernated-again test at the host seam; the old pane's terminal answers dropped after the wake; Not sent copy (#7639)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HGT4BYHJ97B7JXKFTR0VVN\nPurlis-Persona: steward\n\n* SC-4j: the hibernated pane's story baselines, as the labelled stories run drew them\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M6C6C5TP048KRJ0GFF03FF20\nPurlis-Persona: steward\n\n* SC-4j after main's #8233: one Chats::last_size, main's, as both branches added the same one (#7639)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8K4XT9MYDYVHEJRNWM7NGVR\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T11:31:45Z",
+          "tree_id": "6a289f083cc51192be8f2640d1d163ea7c47ab15",
+          "url": "https://github.com/purlis/purlis/commit/e9216e25be5ce21b2d0d80cc73fc46c51e198c2e"
+        },
+        "date": 1795955866983,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.363676,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.343, 0.348, 0.364, 0.371, 0.372 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.444016,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.388, 16.427, 16.444, 16.449, 16.511 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.71684200000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.377, 101.597, 101.717, 101.794, 102.649 ms"
           }
         ]
       }
