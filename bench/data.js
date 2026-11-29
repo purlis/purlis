@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795979376895,
+  "lastUpdate": 1795980489639,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -61068,6 +61068,48 @@ window.BENCHMARK_DATA = {
             "value": 101.06591399999999,
             "unit": "ms",
             "extra": "median of 5 runs: 99.453, 99.666, 101.066, 101.395, 102.178 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "4c39ef9b4d60e69ded34b8a25ef97f4c5dab2f79",
+          "message": "SC-4 follow-ups: a settings change leaves a hibernated chat asleep, and a line's bound arms the gate (#8235) (#8256)\n\n* SC-4 follow-ups: a settings change leaves a hibernated chat asleep, and a line's bound arms the gate (#8235)\n\n- A hibernated chat is forgotten in the project settings watch once its\n  hibernation settles, and contain_project_settings answers Ok(None)\n  (nothing restarted) for one, so no Rescreened is told: only Resume,\n  a typed message and a parent's dispatch_tell wake a chat (ADR 0076 as\n  amended 2026-11-25).\n- The line mark is kept on the gate's clock, and the gate folds its\n  bound into the one deadline it arms, so a quiet app hibernates a chat\n  whose typed line was never taken.\n- The marks move out of Hibernated into LinesTyped, on Held.\n- A close after the intent ends the run superseded only once the program\n  is gone as the hibernation; one that reaches the host while it still\n  runs ends it stopped | closed.\n- Window: an already-hibernated refusal reads the pane again and shows\n  the band, and the line_coming words cover a line already typed.\n- Tests for a close before the hibernation's end, a refused send, and the\n  60 s lapse at the facts level.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8K3YREWFJH15TP1S35DB773\nPurlis-Persona: steward\n\n* Changelog fragment for #8235\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8K3YREWFJH15TP1S35DB773\nPurlis-Persona: steward\n\n* A close during an in-flight hibernation always ends its run (#8256 review)\n\nend_chat wrote superseded after the close only when the close answered\nErr, and the real client answers Ok in that window: the host's refusal of\nthe queued Close is only logged. It is now written whenever the intent is\nrecorded and the program did not end as one; ended_runs keeps the first\nend. Pretend::close answers Ok for a chat the client still lists, as the\nreal client does, and the tests assert on the host-written log.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8KH3WM85R849ZBT9E718MWQ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T17:52:09Z",
+          "tree_id": "e4c7aae878c7b70b670718f3a2885cb5bd605814",
+          "url": "https://github.com/purlis/purlis/commit/4c39ef9b4d60e69ded34b8a25ef97f4c5dab2f79"
+        },
+        "date": 1795980480984,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.38544199999999995,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.366, 0.367, 0.385, 0.387, 0.388 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.412072000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.401, 16.412, 16.412, 16.477, 16.510 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.932256,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.670, 101.703, 101.932, 102.138, 102.388 ms"
           }
         ]
       }
