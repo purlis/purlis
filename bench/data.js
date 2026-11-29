@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795960354163,
+  "lastUpdate": 1795961294534,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -60732,6 +60732,48 @@ window.BENCHMARK_DATA = {
             "value": 101.8365225,
             "unit": "ms",
             "extra": "median of 5 runs: 99.898, 101.656, 101.837, 102.101, 102.908 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d45562acd29c8c7f0fc644f07cc225fe4e622f63",
+          "message": "FS-C1c: allowed_levels reads HEAD and the manifest without starting git (#8237)\n\n* FS-C1c: allowed_levels reads HEAD and the manifest without starting git (#8068)\n\nenforcement::committed_text reads HEAD and the committed manifest in this\nprocess through worktree::git::head, which opens the repository git would\nread there (isolated, replacement refs off, the .git link purlis checked,\nevery path owned by this user, no isolation on the thread) and otherwise\nasks git as before. Nothing is cached. C1b's stamp opens the repository\nthrough the same read.\n\nAlso from #8100: log.follow pinned off in NO_PROGRAMS (item 6), and the\nshallow hash kept as [u8; 32] (item 4).\n\nG2: allowed_levels in the app, team off committed, 5/2 -> 3/0;\ndispatch_away, team off committed, 2/2 -> 0/0.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JTM1PSKBDXXDDESR40Y8RZ\nPurlis-Persona: steward\n\n* FS-C1c review round 1: leave to git what git reads otherwise (#8068)\n\nThe in-process read of HEAD now gives way to git where git would answer\ndifferently: a folder below the top whose path is not plain ASCII (git\nprecomposes it on macOS), a folder at or below the git directory, a\nrepository config gitoxide cannot read strictly, and any extensions.*\nkey outside a known list. HEAD is peeled through head_commit. Each\nguard in head.rs has a test, seen red under its mutation.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8K179GHCCSKFC8MEWGC211C\nPurlis-Persona: steward\n\n* C1c: leave worktreeConfig and refStorage repositories to git, whose config.worktree or older version refuses them\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M6C6C5TP048KRJ0GFF03FF20\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T12:04:56Z",
+          "tree_id": "cd7a0d13b4d7f2ab11767602a4cb4f435abf2757",
+          "url": "https://github.com/purlis/purlis/commit/d45562acd29c8c7f0fc644f07cc225fe4e622f63"
+        },
+        "date": 1795961287264,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6851999999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.672, 0.682, 0.685, 0.694, 0.705 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.600129000000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.385, 16.386, 16.600, 16.627, 16.679 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5081635,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.388, 101.432, 101.508, 101.646, 102.767 ms"
           }
         ]
       }
