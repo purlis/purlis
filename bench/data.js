@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795990377477,
+  "lastUpdate": 1795992342418,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -61362,6 +61362,48 @@ window.BENCHMARK_DATA = {
             "value": 102.162318,
             "unit": "ms",
             "extra": "median of 5 runs: 100.126, 101.972, 102.162, 102.262, 102.818 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "96d0d675441855ea9da2dd6c9fbedcbca7206a72",
+          "message": "FS-W4b: the per-pane notices on the store (#8259)\n\n* FS-W4b: the per-pane notices on the store (#7913)\n\nA chat's pane notices read through the window's one store (reads.ts): the\nhibernated band and screen, the host lost, the MCP failures and the task's\nquiet note each under a typed key, asked again only by the core's word about\nthat chat (a Heard's 'about', which reads only the payload's plane and\nsession to pick the key). Their own listens and reads are gone, so the band\nand the screen share one chat_hibernated ask. The skills missing, tasks\nsharing a folder and persona grants notices draw through useRead, gated on\nshown and painted. G1b: a pane given another chat 13 -> 12 asks, a chat\nstarted 39 -> 37.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8KFZY1G53DNW7FNZG7TX7RP\nPurlis-Persona: steward\n\n* FS-W4b review: a switch asks no pane notice again (#7913)\n\nThe reads moved to useRead were disabled while their project was behind,\nand staleTime 0 asked each again as enabled turned: a switch went from 19\nasks to 25 with one pane and 33 with two. The event-followed reads (the\nfour of the chat, chatSkillsMissing, tasksSharingAFolder) now hold their\nanswer until a reason (staleTime Infinity, refetchOnMount always). A\nreason heard while no reader is drawn invalidates the key, so it is asked\nonce a reader is. A withinOneTick reader that first mounted behind, onto\nan answer another reader holds, asks as it is drawn (H15).\n\nprojectSwitch now asserts the exact asks of a switch with two panes.\nA refusal of Hibernate goes at each word that the chat's hibernation\nmoved. A word naming no project (or no chat) names every key (or every\nchat of its project). The event names are imported from paneEvents.ts\nonly.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8KKB2E0S7VN7XF8Y5Q1G7A8\nPurlis-Persona: steward\n\n* FS-W4b review: askRead asks the core even of a followed read a reader holds (#7913)\n\naskRead's fetchQuery took the read's own staleTime, Infinity for a followed\nread, so a caller outside a component was handed the held answer without\nthe core being asked. It now passes staleTime: 0.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8M9HD51MHK199WEYCC03978\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T20:15:21Z",
+          "tree_id": "a1ae7d5455c0c74dcd0b261fb0f3ec7402cfdd05",
+          "url": "https://github.com/purlis/purlis/commit/96d0d675441855ea9da2dd6c9fbedcbca7206a72"
+        },
+        "date": 1795992335300,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5754250000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.567, 0.572, 0.575, 0.579, 0.580 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2749925,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.258, 16.267, 16.275, 16.299, 16.362 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.94219749999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.877, 100.930, 100.942, 101.782, 102.017 ms"
           }
         ]
       }
