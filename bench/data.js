@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795941120629,
+  "lastUpdate": 1795944432783,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -60396,6 +60396,48 @@ window.BENCHMARK_DATA = {
             "value": 102.283953,
             "unit": "ms",
             "extra": "median of 5 runs: 100.306, 101.506, 102.284, 102.662, 103.120 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "90d77d1b3db3239a3e3f416637c36445954071cf",
+          "message": "FS-M1b (4/4): every answer under its name, and the unnamed door gone (#8236)\n\n* FS-M1b (4/4): every answer under its name, and the unnamed door gone\n\nThe last 73 calls of off_the_window, the 9 callers of curation's\noff_the_window_refused and firstrun's shared opener now call\ncrate::answer(\"<command>\", ...) in their command's body. The wrapper,\nUNNAMED and its test are deleted. Background work that answers no command\nhas its own door, off_the_window_background, with a background{job} span;\nboth doors share one hand-off.\n\nThe name gate refuses an import of the door and a bare answer( in lib.rs,\nand through_the_door counts only crate::answer(. The scans read code_of,\nwhich follows nested and multi-line block comments and raw strings, and\nrun on fixtures too. Two new ratchets hold the raw spawn_blocking lines\n(239) and the Uncounted commands (341), only ever lowered.\n\nPart of #7897 and #7889.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8JSR45FT5J0N7JWQF243C02\nPurlis-Persona: steward\n\n* M1b batch 4: the copy check names the refused start's two new call sites\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M6C6C5TP048KRJ0GFF03FF20\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T08:34:04Z",
+          "tree_id": "20b22b17759fa1073092bc1dee4fffd39c73714a",
+          "url": "https://github.com/purlis/purlis/commit/90d77d1b3db3239a3e3f416637c36445954071cf"
+        },
+        "date": 1795944421053,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5634250000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.553, 0.563, 0.563, 0.568, 0.571 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.288438,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.192, 16.249, 16.288, 16.371, 16.401 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.1467055,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.248, 101.066, 101.147, 102.067, 102.312 ms"
           }
         ]
       }
