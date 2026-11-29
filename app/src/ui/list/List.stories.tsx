@@ -13,6 +13,9 @@ import { useState } from "react";
 import { expect, screen, waitFor, within, type userEvent as UserEvent } from "storybook/test";
 import { CircleDashed, Star } from "lucide-react";
 import {
+  atTwiceTheText,
+  expectReadableAtTwiceTheText,
+  pinnedNow,
   expectFocusInSight,
   keysOnTheEnginesKeyboard,
   tabInto,
@@ -23,6 +26,7 @@ import { Button } from "../button/Button";
 import { Menu, MenuItem, MenuWords } from "../menu/Menu";
 import { List, ListBox, ListOption, ListRow, ListRowSection, type Selection } from "./List";
 import { ListFilter, noMatchSaid, useListFilter } from "./ListFilter";
+import { ListFoldSection } from "./Fold";
 import { AimedList, AimedOption } from "./AimedList";
 import { TextArea, TextField } from "../field/Field";
 import { Select } from "../select/Select";
@@ -1376,5 +1380,313 @@ export const ACaretAtASoftWrap: Story = {
     await untilFocused(box, "At a soft wrap: the box holds the keyboard for the picture");
     await waitFor(() => expect(caret()).toBe(wrap));
     expectFocusInSight();
+  },
+};
+
+// --- Choosing rows, and a tip to the pointer (UI.4, UI.2, L1 #8115) ---------------------------
+
+/** A branch folder's row, typed as the Repos view will hand them: its repo, its long name, the
+ *  tip it says beside it, and whether it can ever be chosen (a removed line, a failed clone). */
+interface FolderRow {
+  id: string;
+  repo: "purlis" | "purlis-plane";
+  name: string;
+  tip: string;
+  neverChosen: boolean;
+}
+
+/** What each folder is named after: a lane's slug, long, as branch folders are (R-569). */
+const SLUGS = [
+  "repos-view-listrow-gains-tip-to-pointer-and-current",
+  "a-name-is-cut-at-whole-words-measured-off-layout",
+  "a-sticky-group-line-that-never-covers-the-focused-row",
+  "confirm-list-is-a-registered-dialog-with-its-two-lists",
+  "the-windows-job-gates-the-core-removal-tests",
+  "stories-read-a-pinned-now-so-ages-and-baselines-hold",
+];
+
+/** 168 folders, 84 in each of two repos; every fifteenth, and each repo's last, are removed
+ *  lines, never chosen. */
+const FOLDERS: readonly FolderRow[] = Array.from({ length: 168 }, (_, at) => {
+  const repo = at < 84 ? "purlis" : "purlis-plane";
+  const n = (at % 84) + 1;
+  const name = `m${70 + (n % 9)}-${SLUGS[at % SLUGS.length]}-${n}`;
+  return {
+    id: `${repo}/${name}`,
+    repo,
+    name,
+    tip: `${n % 3} ahead, ${n % 4} behind · ${repo}/${name}`,
+    neverChosen: n % 15 === 0 || n === 84,
+  };
+});
+
+/** The rows in the repo `repo`. */
+const inRepo = (repo: FolderRow["repo"]) => FOLDERS.filter((row) => row.repo === repo);
+
+/**
+ * **Branch folders in two repos, chosen by toggle** (UI.4): while nothing is chosen a click runs
+ * a row, once anything is chosen a click chooses; Space chooses, Enter runs, Esc chooses none.
+ * Each repo is a fold whose line is never chosen. What ran and what is chosen are said below.
+ */
+function ChoosingRows({
+  tips = false,
+  current,
+}: {
+  /** Each row says its tip to the pointer alone (`tipToPointer`). */
+  tips?: boolean;
+  /** The row the view is at. */
+  current?: string;
+}) {
+  const [chosen, setChosen] = useState<Selection>(new Set());
+  const [ran, setRan] = useState<string[]>([]);
+  const row = (one: FolderRow) => (
+    <ListRow
+      key={one.id}
+      id={one.id}
+      textValue={one.name}
+      isDisabled={one.neverChosen}
+      tip={tips ? one.tip : undefined}
+      tipToPointer={tips}
+      current={one.id === current}
+    >
+      <RowLabel>{one.name}</RowLabel>
+      {one.neverChosen && <RowTrail>Removed</RowTrail>}
+    </ListRow>
+  );
+  return (
+    <div style={{ inlineSize: "26rem", display: "grid", gap: "var(--space-3)" }}>
+      <List
+        aria-label="Branch folders"
+        size="sm"
+        selectionMode="multiple"
+        selectionBehavior="toggle"
+        selectedKeys={chosen}
+        onSelectionChange={setChosen}
+        onAction={(key) => setRan((was) => [...was, String(key)])}
+        style={{ blockSize: "20rem", overflow: "auto" }}
+      >
+        <ListFoldSection id="purlis" title="purlis" count={84} named>
+          {inRepo("purlis").map(row)}
+        </ListFoldSection>
+        <ListFoldSection id="purlis-plane" title="purlis-plane" count={84} named>
+          {inRepo("purlis-plane").map(row)}
+        </ListFoldSection>
+      </List>
+      <p data-testid="chosen" style={{ margin: 0 }}>
+        {chosen === "all" ? "All chosen" : `${chosen.size} chosen`}
+      </p>
+      <p data-testid="ran" style={{ margin: 0 }}>
+        {ran.length === 0 ? "Ran nothing" : `Ran ${ran.join(", ")}`}
+      </p>
+    </div>
+  );
+}
+
+/** The rows' fixed time, so nothing in these stories reads the day it runs on. */
+const CHOOSING = [pinnedNow("2026-11-29T12:00:00Z")];
+
+/** What a play finds the story's rows in. */
+type Canvas = ReturnType<typeof within>;
+
+/** The folder at `at` among `FOLDERS`, by its role and its name. */
+const folder = (canvas: Canvas, at: number) => canvas.getByRole("row", { name: FOLDERS[at].name });
+
+/** What the stories' lines say is chosen and what ran. */
+const chosenSaid = (canvas: Canvas) => canvas.getByTestId("chosen");
+const ranSaid = (canvas: Canvas) => canvas.getByTestId("ran");
+
+/** ⌘ on a Mac, Ctrl elsewhere: the key that toggles a row. */
+const COMMAND = () => (navigator.platform.startsWith("Mac") ? "Meta" : "Control");
+
+/** Whether two boxes share any of the window. */
+const intersects = (a: DOMRect, b: DOMRect) =>
+  a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+/**
+ * **A row's tip to the pointer** (`a_row_tip_stands_beside_its_row_and_only_one_shows`, R-339,
+ * R-447): the keyboard on a row raises no tip; the pointer resting on row 3, then on row 4, shows
+ * one tip, row 4's, under or over row 4 and never on it; and the first Esc takes it down before
+ * the list hears Esc, so the choice stands until the second. The picture is row 4's tip.
+ */
+export const ARowTipStandsBesideItsRowAndOnlyOneShows: Story = {
+  decorators: CHOOSING,
+  render: () => <ChoosingRows tips />,
+  play: async ({ canvas, userEvent }) => {
+    await tabInto(() => canvas.queryByRole("grid", { name: "Branch folders" }));
+    // The first row of the list is the first repo's fold line; down to its first folder.
+    await userEvent.keyboard("{ArrowDown}");
+    await untilFocused(() => folder(canvas, 0), "A row tip: the keyboard is on the first folder");
+    await expect(screen.queryByRole("tooltip")).toBeNull();
+    await userEvent.keyboard(" ");
+    await waitFor(() => expect(chosenSaid(canvas)).toHaveTextContent("1 chosen"));
+    await userEvent.hover(folder(canvas, 2));
+    await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent(FOLDERS[2].tip));
+    await userEvent.unhover(folder(canvas, 2));
+    await userEvent.hover(folder(canvas, 3));
+    await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent(FOLDERS[3].tip));
+    await expect(screen.getAllByRole("tooltip")).toHaveLength(1);
+    const tip = screen.getByRole("tooltip").getBoundingClientRect();
+    await expect(intersects(tip, folder(canvas, 3).getBoundingClientRect())).toBe(false);
+    // Esc is the tip's first, and the list's after.
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+    await expect(chosenSaid(canvas)).toHaveTextContent("1 chosen");
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(chosenSaid(canvas)).toHaveTextContent("0 chosen"));
+    await userEvent.hover(folder(canvas, 3));
+    await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent(FOLDERS[3].tip));
+  },
+};
+
+/**
+ * **The row the view is at** (`tip_to_pointer_and_current_are_list_row_api`, R-447): `current`
+ * on the fifth folder says `aria-current` there and on no other row.
+ */
+export const TheCurrentRow: Story = {
+  decorators: CHOOSING,
+  render: () => <ChoosingRows current={FOLDERS[4].id} />,
+  play: async ({ canvas }) => {
+    const grid = canvas.getByRole("grid", { name: "Branch folders" });
+    const marked = within(grid)
+      .getAllByRole("row")
+      .filter((one) => one.hasAttribute("aria-current"));
+    await expect(marked).toEqual([folder(canvas, 4)]);
+    await expect(folder(canvas, 4)).toHaveAttribute("aria-current", "true");
+  },
+};
+
+/**
+ * **Enter runs a row whatever is chosen** (`enter_runs_the_row_s_action_while_rows_are_chosen`,
+ * R-353): two folders chosen, Enter on a third runs it once and the two stay chosen; Enter on a
+ * repo's fold line folds it and runs nothing.
+ */
+export const EnterRunsTheRowWhileRowsAreChosen: Story = {
+  decorators: CHOOSING,
+  render: () => <ChoosingRows />,
+  play: async ({ canvas, userEvent }) => {
+    await tabInto(() => canvas.queryByRole("grid", { name: "Branch folders" }));
+    await userEvent.keyboard("{ArrowDown} {ArrowDown} ");
+    await waitFor(() => expect(chosenSaid(canvas)).toHaveTextContent("2 chosen"));
+    await userEvent.keyboard("{ArrowDown}");
+    await untilFocused(() => folder(canvas, 2), "Enter: the keyboard is on the third folder");
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(ranSaid(canvas)).toHaveTextContent(`Ran ${FOLDERS[2].id}`));
+    await expect(ranSaid(canvas)).not.toHaveTextContent(",");
+    await expect(chosenSaid(canvas)).toHaveTextContent("2 chosen");
+    await expect(folder(canvas, 0)).toHaveAttribute("aria-selected", "true");
+    await expect(folder(canvas, 1)).toHaveAttribute("aria-selected", "true");
+    // The repo's fold line keeps its own Enter: it folds, and runs nothing.
+    await userEvent.keyboard("{Home}");
+    const line = canvas.getByRole("row", { name: "purlis, 84" });
+    await untilFocused(() => line, "Enter: the keyboard is on purlis's fold line");
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(canvas.queryByRole("row", { name: FOLDERS[2].name })).toBeNull());
+    await expect(ranSaid(canvas)).toHaveTextContent(`Ran ${FOLDERS[2].id}`);
+    await expect(ranSaid(canvas)).not.toHaveTextContent(",");
+  },
+};
+
+/**
+ * **⌘-click and ⇧-click with nothing chosen choose**
+ * (`a_command_or_shift_click_with_nothing_chosen_chooses_and_does_not_act`, R-354, R-356):
+ * nothing chosen, a ⌘-click chooses exactly its row and runs nothing, as does a ⇧-click; with a
+ * choice, ⌘-click toggles a second row in and ⇧-click chooses the range from the anchor.
+ */
+export const ACommandOrShiftClickWithNothingChosenChooses: Story = {
+  decorators: CHOOSING,
+  render: () => <ChoosingRows />,
+  play: async ({ canvas, userEvent }) => {
+    const command = COMMAND();
+    await userEvent.keyboard(`{${command}>}`);
+    await userEvent.click(folder(canvas, 2));
+    await userEvent.keyboard(`{/${command}}`);
+    await waitFor(() => expect(chosenSaid(canvas)).toHaveTextContent("1 chosen"));
+    await expect(folder(canvas, 2)).toHaveAttribute("aria-selected", "true");
+    await expect(ranSaid(canvas)).toHaveTextContent("Ran nothing");
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(chosenSaid(canvas)).toHaveTextContent("0 chosen"));
+    await userEvent.keyboard("{Shift>}");
+    await userEvent.click(folder(canvas, 5));
+    await userEvent.keyboard("{/Shift}");
+    await waitFor(() => expect(chosenSaid(canvas)).toHaveTextContent("1 chosen"));
+    await expect(folder(canvas, 5)).toHaveAttribute("aria-selected", "true");
+    await expect(ranSaid(canvas)).toHaveTextContent("Ran nothing");
+    // With a choice: ⌘ toggles the second folder in, and ⇧ from that anchor adds the second to
+    // the fourth, the sixth still chosen.
+    await userEvent.keyboard(`{${command}>}`);
+    await userEvent.click(folder(canvas, 1));
+    await userEvent.keyboard(`{/${command}}`);
+    await waitFor(() => expect(chosenSaid(canvas)).toHaveTextContent("2 chosen"));
+    await userEvent.keyboard("{Shift>}");
+    await userEvent.click(folder(canvas, 3));
+    await userEvent.keyboard("{/Shift}");
+    await waitFor(() => expect(chosenSaid(canvas)).toHaveTextContent("4 chosen"));
+    for (const at of [1, 2, 3, 5])
+      await expect(folder(canvas, at)).toHaveAttribute("aria-selected", "true");
+    await expect(ranSaid(canvas)).toHaveTextContent("Ran nothing");
+  },
+};
+
+/**
+ * **A range skips the rows never chosen** (`a_range_skips_a_row_never_chosen_and_its_action_still_runs`,
+ * R-356): from the last folders of purlis across purlis-plane's fold line, a range chooses
+ * neither the line nor the removed folder in it; Enter on the removed folder runs it, and it says
+ * nothing of being chosen.
+ */
+export const ARangeSkipsARowNeverChosen: Story = {
+  decorators: CHOOSING,
+  render: () => <ChoosingRows />,
+  play: async ({ canvas, userEvent }) => {
+    const command = COMMAND();
+    // purlis's folders 82 to 84 (its 84th, at 83, is removed), then purlis-plane's first two.
+    const from = folder(canvas, 81);
+    from.scrollIntoView({ block: "center" });
+    await userEvent.keyboard(`{${command}>}`);
+    await userEvent.click(from);
+    await userEvent.keyboard(`{/${command}}{Shift>}`);
+    await userEvent.click(folder(canvas, 85));
+    await userEvent.keyboard("{/Shift}");
+    // 82, 83, then over 84 (removed) and the fold line, to 85 and 86.
+    await waitFor(() => expect(chosenSaid(canvas)).toHaveTextContent("4 chosen"));
+    await expect(FOLDERS[83].neverChosen).toBe(true);
+    const removed = folder(canvas, 83);
+    await expect(removed).not.toHaveAttribute("aria-selected");
+    await expect(canvas.getByRole("row", { name: "purlis-plane, 84" })).not.toHaveAttribute(
+      "aria-selected",
+    );
+    removed.focus();
+    await untilFocused(() => removed, "A range: the keyboard is on the removed folder");
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(ranSaid(canvas)).toHaveTextContent(`Ran ${FOLDERS[83].id}`));
+    await expect(chosenSaid(canvas)).toHaveTextContent("4 chosen");
+  },
+};
+
+/**
+ * **Esc with rows chosen chooses none at one press** (`esc_with_rows_chosen_chooses_none_at_one_press`,
+ * R-458, #7998's `EscWithRowsChosen`): three folders chosen, the keyboard on one whose name is
+ * whole and which has no tip, one Esc, none chosen.
+ */
+export const EscWithRowsChosen: Story = {
+  decorators: CHOOSING,
+  render: () => <ChoosingRows />,
+  play: async ({ canvas, userEvent }) => {
+    await tabInto(() => canvas.queryByRole("grid", { name: "Branch folders" }));
+    await userEvent.keyboard("{ArrowDown} {ArrowDown} {ArrowDown} ");
+    await waitFor(() => expect(chosenSaid(canvas)).toHaveTextContent("3 chosen"));
+    await expect(screen.queryByRole("tooltip")).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(chosenSaid(canvas)).toHaveTextContent("0 chosen"));
+  },
+};
+
+/** **The folders at twice the text** (R-464's stand-in): nothing scrolls sideways, and no row
+ *  lies over another, with rows chosen and the current row marked. */
+export const ChoosingAtTwiceTheText: Story = {
+  decorators: [...CHOOSING, atTwiceTheText],
+  render: () => <ChoosingRows tips current={FOLDERS[4].id} />,
+  play: async ({ canvas }) => {
+    const grid = canvas.getByRole("grid", { name: "Branch folders" });
+    expectReadableAtTwiceTheText(within(grid).getAllByRole("row").slice(0, 24));
   },
 };
