@@ -223,7 +223,7 @@
 [data-scope="list"][data-part="scroller"] [data-scope="list"][data-part="header"][data-sticky] {
   position: sticky;
   inset-block-start: var(--list-pinned-size, 0px);
-  z-index: 1;
+  z-index: 9999;
   block-size: var(--list-group-line-size);
   min-block-size: 0;
   padding-block: 0;
