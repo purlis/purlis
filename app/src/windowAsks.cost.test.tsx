@@ -451,8 +451,8 @@ async function asksFor(chats: number): Promise<Measured> {
     {
       // What `finished_turns` answers: each named chat's finishes, so a read that comes back
       // with none new for the chat that ended is one the window asks again (`finishRows.ts`).
-      finished_turns: ({ sessions }) =>
-        (sessions as number[]).flatMap((session) =>
+      finished_turns: ({ sessions }) => ({
+        turns: (sessions as number[]).flatMap((session) =>
           (ends.get(session) ?? []).map((at) => ({
             session,
             key: `turn-${session}-${at}`,
@@ -462,6 +462,8 @@ async function asksFor(chats: number): Promise<Measured> {
             blocks: [],
           })),
         ),
+        locks: "0",
+      }),
     },
   );
   const tabs = within(stripNamed("Tabs")).getAllByRole("tab");
