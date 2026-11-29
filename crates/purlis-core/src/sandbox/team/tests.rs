@@ -771,9 +771,11 @@ fn a_commit_that_moves_head_changes_the_answer() {
     assert!(matches!(off, TeamOff::Asks(Arrival::Local)), "{off:?}");
 }
 
+/// What a test does between an arrival's read and its second stamp.
+type AfterRead = Box<dyn Fn(&History<'_>)>;
+
 thread_local! {
-    /// What a test does between an arrival's read and its second stamp.
-    static AFTER_READ: std::cell::RefCell<Option<Box<dyn Fn(&History<'_>)>>> =
+    static AFTER_READ: std::cell::RefCell<Option<AfterRead>> =
         const { std::cell::RefCell::new(None) };
 }
 
