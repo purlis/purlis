@@ -51,7 +51,7 @@ p50 = 9  # pools its two parts; an estimate, not yet measured
 
 [[job]]
 id = "rust-app-e2e"
-p50 = 28  # #7872: the e2e build (8.6 min in #8087's forgeroute run) and the app's whole lib suite on one runner (about 15 min over rust-app's two parts); an estimate until #8087's own run measures it
+p50 = 35  # #7872, run 46238729489: 34.9 min with no cache (only main saves one), of it the e2e test build 12.0 and the whole lib suite 18.2; lower it once main's cached runs are measured
 
 [[job]]
 id = "git-lfs"

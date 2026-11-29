@@ -854,6 +854,14 @@ jobs:
       # `rust-build-app`'s: the programs the tests run beside their own binaries, built once.
       - name: The probes and the fake harness the tests run
         run: cargo build --locked -p extension-probe -p check-probe -p fake-harness -p purlis-linux-sandbox --bins
+      # The binaries `rust-app`'s archive carries: the window's own, which the host-process tests
+      # start as the session host, built with the feature as their lib is, and `purlis`, whose
+      # hook a chat runs. A test builds a missing one itself (`testrun::built`), but the first
+      # host test then waits out its 20 s for the host over a whole build of the app.
+      - name: The app and the CLI the tests start
+        run: |
+          cargo build --locked -p purlis-app --features e2e --bin purlis-app
+          cargo build --locked -p purlis-cli --bin purlis
       # `rust-app`'s filter, with `--no-tests fail`: a build that lists no test is red.
       - name: Run the tests
         run: tools/no-orphans.sh --reap -- cargo nextest run --locked -p purlis-app --lib --features e2e --profile ci --no-tests fail -E "not test(/::in_a_docker_pool\$/) & $(node tools/quarantine.mjs nextest)"
