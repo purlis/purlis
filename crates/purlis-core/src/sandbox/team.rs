@@ -225,12 +225,14 @@ fn arrival(root: &Path) -> Option<Arrival> {
     let arrival = arrival_read(&history);
     #[cfg(test)]
     tests::after_read(&history);
-    // Stamped again once read: a change made while it read keeps nothing.
-    match stamp {
-        Some(stamp) if history.answered() && kept::stamp(root).as_ref() == Some(&stamp) => {
-            kept::keep(root, stamp, arrival.clone());
-        }
-        _ => kept::forget(root),
+    // Stamped again once read: a change made while it read keeps nothing. What is kept stays:
+    // it is used only under its own stamp, and another read may have kept the stamp as it now
+    // stands while this one read (#8100).
+    if let Some(stamp) = stamp
+        && history.answered()
+        && kept::stamp(root).as_ref() == Some(&stamp)
+    {
+        kept::keep(root, stamp, arrival.clone());
     }
     arrival
 }
@@ -420,8 +422,9 @@ fn written_ancestor(history: &History<'_>, commit: &str, upstream: &str) -> bool
 }
 
 /// **The objects `ids` name, read as written**: each read back from the clone's store and kept
-/// only where its bytes hash to its id, by its kind and bytes. An object missing, or whose bytes
-/// are not the ones its id names, is left out. None where git does not answer.
+/// only where its bytes hash to its id, by its kind and bytes. An object whose bytes are not the
+/// ones its id names is left out; one missing is left out and noted unanswered. None where git
+/// does not answer.
 fn written(
     history: &History<'_>,
     ids: &[gix::ObjectId],
@@ -437,6 +440,9 @@ fn written(
         let (record, after) = batch_record(rest)?;
         rest = after;
         let Some((id, object, bytes)) = record else {
+            // git names it missing and still exits 0. In a partial clone it can arrive later
+            // with no stamp moving, so a read without it is not kept (#8100).
+            history.unanswered.set(true);
             continue;
         };
         let hashed = gix::objs::compute_hash(id.kind(), object, bytes);

@@ -109,6 +109,7 @@ pub(super) fn keep(root: &Path, stamp: Stamp, arrival: Option<Arrival>) {
 }
 
 /// Lets go of what is kept for `root`.
+#[cfg(test)]
 pub(super) fn forget(root: &Path) {
     KEPT.lock()
         .unwrap_or_else(PoisonError::into_inner)
