@@ -11,7 +11,7 @@ import { settleLayout } from "./regions";
 import { keepTheirOrder } from "./commandOrder";
 import { startTheSwitchClock } from "./switchClock";
 import { watchTheAnswers } from "./answerWatch";
-import { shareTheReads } from "./sharedReads";
+import { followTheLanes } from "./reads";
 import { watchForStalls } from "./slowLog";
 import { watchTheFramesOutsideScenarioTests } from "./whenDrawing";
 import { drawWindowText, listenForSizeKeys, onTextSizes, textSizes } from "./textSize";
@@ -90,10 +90,12 @@ startTheSwitchClock();
 // scenario test reads which (`answerWatch.ts`).
 watchTheAnswers();
 
-// An identical read already in flight is asked once, its answer shared by every caller
-// (`sharedReads.ts`): every command waits in one queue in the core. After the timing, so one
-// shared answer is timed once.
-shareTheReads();
+// The window's one store of the core's reads (`reads.ts`): an identical read is asked once per
+// moment, its answer shared by every reader, since every command waits in one queue in the core.
+// A change asked in a lane drops the reads of its lane in flight, and asks them again behind it.
+// After the lanes and the timing, so a change is followed as the core is sent it, and one shared
+// answer is timed once.
+followTheLanes();
 
 // The parts the frame was drawn without, watched like any answer, on no one's way to the first
 // paint: the core is measuring them off the window's thread already.
