@@ -39,7 +39,9 @@ impl Transport for Fake {
             (self.answer)(method, &path, call).unwrap_or((404, json!({"message": "Not Found"})));
         // Status 0 stands for a call the forge never answered in time.
         if status == 0 {
-            return Err(NoAnswer::Timeout("the forge did not answer in time".to_owned()));
+            return Err(NoAnswer::Timeout(
+                "the forge did not answer in time".to_owned(),
+            ));
         }
         let ok = status < 400;
         Ok(Reply {
@@ -1154,19 +1156,31 @@ fn push_to_ci(forge: &dyn HeldForge) -> PushError {
 #[test]
 fn a_github_push_the_forge_answers_with_a_server_error_before_the_branch_moves_may_be_pressed_again()
  {
-    let said = push_to_ci(&*github_push_failing_at("POST", "repos/acme/app/git/trees", 502));
+    let said = push_to_ci(&*github_push_failing_at(
+        "POST",
+        "repos/acme/app/git/trees",
+        502,
+    ));
     assert!(matches!(said, PushError::Again(_)), "{said:?}");
 }
 
 #[test]
 fn a_github_push_the_forge_rate_limits_may_be_pressed_again() {
-    let said = push_to_ci(&*github_push_failing_at("POST", "repos/acme/app/git/blobs", 429));
+    let said = push_to_ci(&*github_push_failing_at(
+        "POST",
+        "repos/acme/app/git/blobs",
+        429,
+    ));
     assert!(matches!(said, PushError::Again(_)), "{said:?}");
 }
 
 #[test]
 fn a_github_push_that_times_out_before_the_branch_moves_may_be_pressed_again() {
-    let said = push_to_ci(&*github_push_failing_at("POST", "repos/acme/app/git/commits", 0));
+    let said = push_to_ci(&*github_push_failing_at(
+        "POST",
+        "repos/acme/app/git/commits",
+        0,
+    ));
     assert!(matches!(said, PushError::Again(_)), "{said:?}");
 }
 

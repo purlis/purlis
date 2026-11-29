@@ -26,6 +26,11 @@ use crate::harness::asks::{Answerer, HumanScope};
 /// and its chat is told so ([`Answer::NotAnswered`]), so no chat waits on an ask for ever.
 pub const MOST_WAIT: u64 = 4 * 60 * 60;
 
+/// **How long an ending is kept for its chat's next ask**, in seconds from the ask it ends was
+/// last made (#7691): an ask ends within [`MOST_WAIT`] of that, so its ending is kept at least
+/// [`MOST_WAIT`] more, and a push much later is never answered with a stale line.
+pub const MOST_KEPT: u64 = 2 * MOST_WAIT;
+
 /// The most endings kept for chats' next asks, across every chat: the oldest goes first.
 const MOST_ENDED: usize = 64;
 
@@ -115,15 +120,27 @@ pub enum NotDone {
     /// The act is no longer offered, for this reason. The ask is withdrawn, and its chat told.
     #[error("This ask is withdrawn, and the chat was told why. {0}")]
     Refused(Refused),
-    /// **An approved push failed**, in these words (#7691): nothing was pushed, the ask has ended
-    /// and its chat was told. The chat pushes again for a new ask.
-    #[error("failed: {0}. Nothing was pushed, the ask has ended, and the chat was told")]
+    /// **The read before the press could not be done for a reason the person can fix** (#7691,
+    /// #8243): purlis could not check the push, or the CI-file sign-in is not there. Nothing was
+    /// done, the ask waits as it was, and its chat is told nothing, since nothing ended.
+    #[error("{}", waits_said(.0))]
+    Waits(Refused),
+    /// **An approved push failed**, in these words (#7691), for good: the ask has ended and its
+    /// chat was told. The chat pushes again for a new ask.
+    #[error("failed: {0}. The ask has ended, and the chat was told")]
     PushFailed(String),
+    /// **Whether an approved push was made is not known** (#7691): the forge gave no clear answer
+    /// to moving the branch. The ask has ended, and its chat was told to fetch and check.
+    #[error(
+        "the forge gave no clear answer to moving the branch ({0}), so purlis cannot tell whether \
+         it was pushed. The ask has ended, and the chat was told to fetch the branch and check"
+    )]
+    PushUnknown(String),
     /// The second sign-in is not there.
     #[error("{0}")]
     WorkflowCredential(String),
     /// The forge refused it, in its words. The ask waits.
-    #[error("the forge did not do it: {0}")]
+    #[error("the forge did not do it: {0}. Nothing was done, and the ask waits: press it again")]
     Forge(String),
     /// The forge answered 401 to the second sign-in: it is dead and sending the push again can
     /// never work, so the ask ends. Carries the host and the forge's words.
@@ -146,8 +163,9 @@ struct State {
     desk: Vec<(u32, Requested)>,
     /// When each chat's reads were last made (seconds), within [`RATE_WINDOW`].
     asked: Vec<(u32, u64)>,
-    /// How each chat's last ask of a key ended, until its next ask of that key takes it.
-    ended: Vec<(u32, String, Outcome)>,
+    /// How each chat's last ask of a key ended, with when that ask was last made, until its next
+    /// ask of that key takes it or [`MOST_KEPT`] passes.
+    ended: Vec<Ended>,
 }
 
 /// The most asks one chat may have read in [`RATE_WINDOW`] seconds. Each read is calls on the
@@ -160,6 +178,16 @@ pub const RATE_LIMIT_ALL: usize = 60;
 
 /// The window [`RATE_LIMIT`] counts in, in seconds.
 pub const RATE_WINDOW: u64 = 600;
+
+/// **How one ask ended**, kept for its chat's next ask of the same key.
+#[derive(Debug)]
+struct Ended {
+    session: u32,
+    key: String,
+    /// When the ask it ends was last made.
+    since: u64,
+    outcome: Outcome,
+}
 
 /// **The held acts the app holds.**
 #[derive(Default)]
@@ -281,6 +309,8 @@ impl HeldActs {
         {
             if state.held[at].prepared.act == prepared.act {
                 let one = &mut state.held[at];
+                // The wait counts from the latest ask of it (#7691).
+                one.since = now;
                 if one.prepared != prepared {
                     one.prepared = prepared;
                     one.nonce = None;
@@ -339,9 +369,9 @@ impl HeldActs {
     /// The forge and the clone are read again ([`prepare`]) and the ask is checked against what
     /// they say now:
     ///
-    /// - the act is no longer offered: the ask is gone, and nothing was done; but where purlis
-    ///   could not look ([`Refused::CannotCheck`]) the ask waits as it was, so a press again is
-    ///   the retry;
+    /// - the act is no longer offered: the ask is gone, nothing was done, and its chat is told
+    ///   why; but where purlis could not look ([`Refused::CannotCheck`]) or the CI-file sign-in is
+    ///   not there, the ask waits as it was ([`NotDone::Waits`]), so a press again is the retry;
     /// - the act is another (a tag now exists, a base moved, a repository is another): the ask is
     ///   replaced by one at what is true now, and nothing was done ([`NotDone::Changed`]);
     /// - the act is the same and what is shown differs: it is shown as it is now, and asks again
@@ -349,6 +379,10 @@ impl HeldActs {
     /// - otherwise, the first press only asks once more ([`Pressed::AsksOnceMore`]) and the second
     ///   performs, **exactly the act the store holds**, once: a second press of a done act finds
     ///   nothing.
+    ///
+    /// A performed act that fails for good ends the ask and tells its chat ([`NotDone::PushFailed`],
+    /// [`NotDone::SecondSignInRefused`], [`NotDone::PushUnknown`]); one that may work if pressed
+    /// again (a timeout, a server error, a rate limit, a missing CI-file sign-in) waits again.
     ///
     /// `by` is the human who pressed, made only from the window's own connection.
     pub fn press(
@@ -379,11 +413,14 @@ impl HeldActs {
             Ok(fresh) => fresh,
             // Nobody could look (a commit it is compared with could not be fetched): the ask
             // waits as it was, with nothing done, and pressing again reads it again (#8243).
-            Err(why @ Refused::CannotCheck(_)) => return Err(NotDone::Refused(why)),
+            // Nor where the CI-file sign-in is not there (#7691): the person makes it and presses
+            // again.
+            Err(why @ (Refused::CannotCheck(_) | Refused::NoWorkflowCredential(_))) => {
+                return Err(NotDone::Waits(why));
+            }
             Err(why) => {
-                let (why, answer) = withdrawn(world, &held.prepared.act, why);
                 if let Some(one) = self.drop_ask(id) {
-                    self.end(&one, answer);
+                    self.end(&one, withdrawn(&why));
                 }
                 return Err(NotDone::Refused(why));
             }
@@ -462,15 +499,17 @@ impl HeldActs {
                 );
                 Err(NotDone::SecondSignInRefused { host, said })
             }
-            // An approved push that fails ends, and says why (#7691): the act is pinned to a
-            // base and a tip, so pressing it again is never offered. The chat pushes again.
-            Err(why) if pushing => {
-                let why = match why {
-                    NotDone::Forge(said) => said,
-                    other => other.to_string(),
-                };
+            // An approved push the forge refused for good ends, and says why (#7691). One it may
+            // take if pressed again (a timeout, a server error, a rate limit, a missing CI-file
+            // sign-in) waits again, below.
+            Err(NotDone::PushFailed(why)) => {
                 self.end(&taken, Answer::Failed { why: why.clone() });
                 Err(NotDone::PushFailed(why))
+            }
+            // The branch may have moved: pressing again is no answer, the chat fetches and checks.
+            Err(NotDone::PushUnknown(why)) => {
+                self.end(&taken, Answer::Unknown { why: why.clone() });
+                Err(NotDone::PushUnknown(why))
             }
             Err(why) => {
                 let mut state = locked(&self.state);
@@ -527,16 +566,20 @@ impl HeldActs {
         *locked(&self.told) = Some(told);
     }
 
-    /// **How chat `session`'s last ask of the act `requested` names ended**, once: its next ask
-    /// of it is answered with this too, so it is never told only that the person is asked.
-    pub fn take_ended(&self, session: u32, requested: &Requested) -> Option<Outcome> {
+    /// **How chat `session`'s last ask of the act `requested` names ended**, once, at `now`: its
+    /// next ask of it is answered with this too, so it is never told only that the person is
+    /// asked. An ending older than [`MOST_KEPT`] is gone.
+    pub fn take_ended(&self, session: u32, requested: &Requested, now: u64) -> Option<Outcome> {
         let wanted = key(requested);
         let mut state = locked(&self.state);
+        state
+            .ended
+            .retain(|one| one.since.saturating_add(MOST_KEPT) > now);
         let at = state
             .ended
             .iter()
-            .position(|(of, at, _)| *of == session && *at == wanted)?;
-        Some(state.ended.remove(at).2)
+            .position(|one| one.session == session && one.key == wanted)?;
+        Some(state.ended.remove(at).outcome)
     }
 
     /// **Ask `one` has ended with `answer`**: kept for its chat's next ask of it, and told.
@@ -557,11 +600,16 @@ impl HeldActs {
             let mut state = locked(&self.state);
             state
                 .ended
-                .retain(|(of, at, _)| !(*of == one.session && *at == wanted));
+                .retain(|kept| !(kept.session == one.session && kept.key == wanted));
             if state.ended.len() >= MOST_ENDED {
                 state.ended.remove(0);
             }
-            state.ended.push((one.session, wanted, outcome.clone()));
+            state.ended.push(Ended {
+                session: one.session,
+                key: wanted,
+                since: one.since,
+                outcome: outcome.clone(),
+            });
         }
         // Told outside the store's lock: the teller takes locks of its own.
         let told = locked(&self.told).clone();
@@ -582,7 +630,7 @@ impl HeldActs {
         state.held.retain(|one| one.session != session);
         state.desk.retain(|(of, _)| *of != session);
         state.asked.retain(|(of, _)| *of != session);
-        state.ended.retain(|(of, _, _)| *of != session);
+        state.ended.retain(|one| one.session != session);
     }
 
     fn drop_ask(&self, id: u64) -> Option<Waiting> {
@@ -602,48 +650,32 @@ impl HeldActs {
     }
 }
 
-/// **Why an ask the read before its press no longer offers is withdrawn**, as the window and the
-/// chat are told it (#7691). A push whose base moved since the ask is behind it, whatever the
-/// read stumbled on first (a quarantine that lacks the new tip says only that it has no such
-/// commit): the chat is told to merge it in and push again.
-fn withdrawn(world: &World<'_>, act: &Act, why: Refused) -> (Refused, Answer) {
-    if let Refused::Behind(base) = &why {
-        let base = base.clone();
-        return (why, Answer::Behind { base });
+/// **Why an ask the read before its press no longer offers is withdrawn**, as the chat is told
+/// it (#7691). The read fetches a moved base before it judges the push (#8243), so a push whose
+/// base moved since the ask is refused as behind it, and the chat is told to merge it in.
+fn withdrawn(why: &Refused) -> Answer {
+    match why {
+        Refused::Behind(base) => Answer::Behind { base: base.clone() },
+        other => Answer::Withdrawn {
+            why: super::said::refused(other),
+        },
     }
-    if let Some(base) = moved_base(world, act) {
-        return (Refused::Behind(base.clone()), Answer::Behind { base });
-    }
-    let said = super::said::refused(&why);
-    (why, Answer::Withdrawn { why: said })
 }
 
-/// **The base of a held push, where the forge has it at another commit now**, named as the
-/// person knows it: `None` for any other act, for a base that has not moved, and where the forge
-/// cannot say.
-fn moved_base(world: &World<'_>, act: &Act) -> Option<String> {
-    let Act::CiPush {
-        repo,
-        branch,
-        against,
-        base,
-        ..
-    } = act
-    else {
-        return None;
-    };
-    let shown = |name: &str| super::prepare::shown_text(name, super::prepare::MOST_ENTRY);
-    let (now, named) = match against {
-        super::Against::BranchTip => (
-            world.forge.branch_tip(repo, branch).ok()??,
-            format!("{} on the forge", shown(branch.as_str())),
+/// **What the window says of a press that leaves the ask waiting**, because `why`: never that it
+/// is withdrawn (#7691), and what the person does next.
+fn waits_said(why: &Refused) -> String {
+    match why {
+        Refused::CannotCheck(why) => format!(
+            "purlis could not check this push for CI files, because {why}. Nothing was pushed, \
+             and the ask waits: press it again in a minute"
         ),
-        super::Against::DefaultBranch(default) => (
-            world.forge.default_branch(repo).ok()?.1,
-            shown(default.as_str()),
+        Refused::NoWorkflowCredential(why) => format!(
+            "this push needs the sign-in that allows CI files: {why}. Nothing was pushed, and the \
+             ask waits: allow CI files in Settings › You › Accounts, then press it again"
         ),
-    };
-    (!now.as_str().eq_ignore_ascii_case(base.as_str())).then_some(named)
+        other => format!("{other}. Nothing was done, and the ask waits: press it again"),
+    }
 }
 
 /// **Performs `act`**, as the person, and nothing else.
@@ -715,9 +747,9 @@ fn perform(world: &World<'_>, act: &Act) -> Result<Option<super::Forked>, NotDon
                             said,
                         }
                     }
-                    super::PushError::Failed(said)
-                    | super::PushError::Again(said)
-                    | super::PushError::Unknown(said) => NotDone::Forge(said),
+                    super::PushError::Failed(said) => NotDone::PushFailed(said),
+                    super::PushError::Again(said) => NotDone::Forge(said),
+                    super::PushError::Unknown(said) => NotDone::PushUnknown(said),
                 })?;
             Ok(None)
         }

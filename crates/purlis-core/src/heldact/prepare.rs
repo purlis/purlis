@@ -181,12 +181,12 @@ fn notes_of(text: &str) -> Result<String, Refused> {
 
 /// The most characters of one row's value, and of one entry of a list in a row.
 const MOST_ROW: usize = 2_000;
-pub(super) const MOST_ENTRY: usize = 300;
+const MOST_ENTRY: usize = 300;
 
 /// **Text a chat may have written, as a row shows it**: a character that draws nothing, or breaks
 /// the line, is written out (`\u{202e}`), so what is shown can never read as other text, and an
 /// entry longer than `most` characters is cut and says so.
-pub(super) fn shown_text(text: &str, most: usize) -> String {
+fn shown_text(text: &str, most: usize) -> String {
     let mut out = String::new();
     for (at, c) in text.chars().enumerate() {
         if at == most {

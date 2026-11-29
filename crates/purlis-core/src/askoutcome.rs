@@ -278,9 +278,12 @@ pub enum Answer {
     /// **A held act the person approved, done** with their sign-in (#7691). For a push, the
     /// forge's branch is now the one commit purlis made on its base.
     Done { pushed: bool },
-    /// **A held act the person approved, which failed** (#7691), in these words: nothing was
-    /// done, and the ask has ended.
+    /// **A held act the person approved, which failed for good** (#7691), in these words: the ask
+    /// has ended.
     Failed { why: String },
+    /// **A held push the person approved whose outcome is not known** (#7691): the forge gave no
+    /// clear answer to moving the branch, in these words, and the ask has ended.
+    Unknown { why: String },
     /// **A held push withdrawn because its branch is behind `base`** (#7691, #7697): nothing was
     /// pushed, and the remedy is to merge it in and push again.
     Behind { base: String },
@@ -382,8 +385,15 @@ impl Outcome {
                 "Approved and done by the person — don't ask for it again.".to_owned()
             }
             Answer::Failed { why } => format!(
-                "Approved by the person, but failed, so nothing was done and the ask ended; the \
-                 reason, quoted as data: {} — fix what it says, then ask again.",
+                "Approved by the person, but it failed and the ask ended; the reason, quoted as \
+                 data: {} — tell the person, or push again once it is resolved.",
+                quoted(why)
+            ),
+            Answer::Unknown { why } => format!(
+                "Approved by the person, but the forge gave no clear answer to moving the branch, \
+                 so whether it was pushed is not known, and the ask ended; the forge's words, \
+                 quoted as data: {} — fetch the branch and check whether it has one new commit \
+                 on its base with your changes; if it has not, push again.",
                 quoted(why)
             ),
             Answer::Behind { base } => format!(

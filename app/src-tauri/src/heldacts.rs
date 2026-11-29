@@ -31,7 +31,9 @@
 //! because its branch is behind its base, the person's Don't and an ask that waited too long are
 //! each told to the chat on its next turn (`tell_endings_to`, wired where the project is held),
 //! and its next push of the branch hears it first. A press that ends an ask says so where its row
-//! was: "failed: <reason>", or why it was withdrawn.
+//! was: "failed: <reason>", that the outcome is not known, or why it was withdrawn. A press that
+//! may work again (a timeout, a server error, a rate limit, a missing CI-file sign-in, a push that
+//! could not be checked) leaves the ask waiting, says why, and ends nothing.
 //!
 //! **Tier** (ADR 0069): memory only; a relaunch holds none and the chat's next try asks again.
 

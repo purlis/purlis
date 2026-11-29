@@ -84,8 +84,8 @@ pub use ci::{
 };
 pub use handoff::{AsksWindow, Handoff, HeldContext, OwnedWorld};
 pub use holds::{
-    Asked, HeldActs, MOST_WAIT, NotDone, Performed, Pressed, Told, Waiting, holds_global_limit,
-    holds_limits,
+    Asked, HeldActs, MOST_KEPT, MOST_WAIT, NotDone, Performed, Pressed, Told, Waiting,
+    holds_global_limit, holds_limits,
 };
 pub use objectcache::{
     FILL, FIRST_FILL, FIRST_FILL_TARGET, Fetch, LOG_EVERY, MOST, ObjectCache, PUSH, Progress,

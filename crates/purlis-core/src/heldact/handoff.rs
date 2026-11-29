@@ -116,12 +116,13 @@ impl HeldSink for Handoff {
             Ok(world) => world,
             Err(why) => return not_asked(Refused::Forge(why)),
         };
-        self.held.expire(self.context.now());
+        let now = self.context.now();
+        self.held.expire(now);
         // How the chat's last ask of this act ended comes first (#7691): it is never told only
         // that the person is asked, or why nobody was, as if the last ask had never been.
         let before = self
             .held
-            .take_ended(session, requested)
+            .take_ended(session, requested, now)
             .map_or(String::new(), |ended| format!("{} ", ended.line()));
         format!("{before}{}", self.asked(&world, session, requested))
     }

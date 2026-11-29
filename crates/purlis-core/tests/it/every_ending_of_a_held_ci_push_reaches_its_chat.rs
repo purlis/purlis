@@ -7,6 +7,9 @@
 //! unanswered too long), the chat is told how and why in [`purlis_core::askoutcome`]'s one line,
 //! and its next push of the branch is answered with that line first. A withdrawal for a branch
 //! behind its base names the remedy: `purlis worktree update --merge`, then push again.
+//! A push the forge may take if pressed again, or one the CI-file sign-in is missing for, waits
+//! again and ends nothing. A main the clone lacks is fetched and judged (#8243): its ending is
+//! tested in `a_push_compared_with_a_commit_the_clone_lacks_fetches_it_first`.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -20,7 +23,7 @@ use purlis_core::heldact::{
 use purlis_core::mergehold::{HeadSha, Repo, Request};
 
 use crate::support::git;
-use crate::support::held_acts::{Fake, Rec, Second, base, press, repo, sha, the_person, world};
+use crate::support::held_acts::{Fake, Rec, Second, base, press, repo, the_person, world};
 
 const WORKFLOW: &str = ".github/workflows/ci.yml";
 const REMEDY: &str = "run `purlis worktree update --merge`, then push again";
@@ -195,7 +198,7 @@ fn an_approved_push_the_forge_refuses_ends_failed_with_the_reason_and_the_chat_i
         }]
     );
     let line = s.line();
-    assert!(line.contains("but failed"), "{line}");
+    assert!(line.contains("but it failed"), "{line}");
     assert!(line.contains("\"Update is not a fast forward\""), "{line}");
 }
 
@@ -250,28 +253,6 @@ fn an_ask_withdrawn_because_main_moved_tells_the_chat_it_is_behind_and_the_remed
 }
 
 #[test]
-fn a_main_the_clone_has_no_commit_of_is_still_told_as_behind_with_the_remedy() {
-    purlis_core::unsteered!();
-    let s = scene();
-    let id = s.ask(10);
-    // main moved on the forge to a commit the quarantine has not fetched: the read stumbles on
-    // the missing commit first, and the chat is still told the branch is behind main.
-    s.forge.with(|f| f.default = Some((base("main"), sha('9'))));
-    let refused = s.press_twice(id).unwrap_err();
-    assert!(
-        matches!(&refused, NotDone::Refused(Refused::Behind(named)) if named == "main"),
-        "{refused:?}"
-    );
-    assert_eq!(
-        s.told(),
-        vec![Answer::Behind {
-            base: "main".to_owned()
-        }]
-    );
-    assert!(s.line().contains(REMEDY));
-}
-
-#[test]
 fn the_persons_dont_tells_the_chat_it_was_kept_from_pushing() {
     purlis_core::unsteered!();
     let s = scene();
@@ -318,7 +299,10 @@ fn an_approved_push_the_forge_could_not_take_this_time_waits_again_and_ends_noth
             "the person is told they can press again: {refused}"
         );
         assert!(s.held.shown(id).is_some(), "{why}: the ask waits again");
-        assert!(s.told().is_empty(), "{why}: nothing ended, so nothing is told");
+        assert!(
+            s.told().is_empty(),
+            "{why}: nothing ended, so nothing is told"
+        );
         // Once the forge takes it, pressing again pushes it.
         s.forge.with(|f| f.push_fails = None);
         assert!(matches!(s.press_twice(id), Ok(Pressed::Done(_))), "{why}");
@@ -498,5 +482,5 @@ fn the_chats_next_push_is_answered_with_how_its_last_ask_ended_first() {
     assert!(again.contains("It has asked the person"), "{again}");
     // Told once: the push after that hears only of the ask that waits.
     let third = handoff.ask(&chat, &s.requested());
-    assert!(!third.contains("but failed"), "{third}");
+    assert!(!third.contains("but it failed"), "{third}");
 }
