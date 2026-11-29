@@ -710,7 +710,9 @@ fn perform(world: &World<'_>, act: &Act) -> Result<Option<super::Forked>, NotDon
                             said,
                         }
                     }
-                    super::PushError::Failed(said) => NotDone::Forge(said),
+                    super::PushError::Failed(said)
+                    | super::PushError::Again(said)
+                    | super::PushError::Unknown(said) => NotDone::Forge(said),
                 })?;
             Ok(None)
         }

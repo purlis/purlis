@@ -227,6 +227,12 @@ impl HeldActState {
     pub fn press(&self, ask: u32, digest: &str, nonce: Option<&str>) -> Result<HeldPress, String> {
         let by = the_window()?;
         let id = u64::from(ask);
+        let context = self.context().ok_or_else(|| {
+            "held acts are not turned on for this project, so nothing was done".to_owned()
+        })?;
+        // The wait is a hard limit (#7691): an ask past it goes, and its chat is told, before a
+        // press can perform it, even where the window has not listed the asks since.
+        self.acts.expire(context.now());
         let session = self
             .acts
             .every()
@@ -234,9 +240,6 @@ impl HeldActState {
             .find(|one| one.id == id)
             .map(|one| (one.session, one.prepared.act.repo().clone()))
             .ok_or_else(|| NotDone::NotHeld.to_string())?;
-        let context = self.context().ok_or_else(|| {
-            "held acts are not turned on for this project, so nothing was done".to_owned()
-        })?;
         let world = context.world(session.0, &session.1)?;
         let borrowed: World<'_> = world.as_world();
         match self
@@ -317,8 +320,10 @@ pub async fn held_acts_waiting(
 
 /// **The person's press** of a held act, as the window: the first press asks once more, the second
 /// (naming the nonce the first returned) performs, with the person's own sign-in, exactly the act
-/// the row showed (`digest`). Where the forge refuses, the ask waits again and the refusal is
-/// said.
+/// the row showed (`digest`). Where it fails, the failure is said: a push the forge refused for
+/// good, or whose outcome is not known, ends the ask and its chat is told; one that may work if
+/// pressed again (a timeout, a server error, a rate limit, a missing CI-file sign-in, a commit
+/// that could not be fetched to check it) waits again.
 #[tauri::command]
 #[specta::specta]
 pub async fn press_held_act(
