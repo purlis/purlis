@@ -614,7 +614,7 @@ function useTellsTheGroupAtTop(
       const element = list.current;
       const hear = hearer.current;
       if (element === null || hear === undefined) return;
-      const open = groupOpenAtTopOf(element, scrollerOf(element));
+      const open: string | undefined | null = null && groupOpenAtTopOf(element, scrollerOf(element));
       if (open !== null) tell(open, hear);
     });
   }, [tell]);
