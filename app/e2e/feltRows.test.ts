@@ -290,6 +290,33 @@ describe("readTimes", () => {
     });
   });
 
+  it("is not measured where the last take counts from before the bench began", () => {
+    // The first take failed, so the last one counts from the app's launch, setup included.
+    const read = readTimes(
+      undefined,
+      { summary: summary(9000, 1000, [spread("sandbox_state", 10, 20)]) },
+      5000,
+    );
+    expect(read).toMatchObject({
+      measured: false,
+      met: false,
+      summaries: [],
+      trouble: "the last take counts from before the bench began",
+    });
+  });
+
+  it("leaves out the take's own answer, which would measure the take", () => {
+    const taken = {
+      summary: summary(9000, 5000, [
+        spread("sandbox_state", 10, 20),
+        spread("answer_summary_take", 900, 900, 1),
+      ]),
+    };
+    const read = readTimes(undefined, taken, 5000);
+    expect(read.summaries[0].commands.map(({ command }) => command)).toEqual(["sandbox_state"]);
+    expect(read.met).toBe(true);
+  });
+
   it("refuses a take or a line whose fields are not a summary's", () => {
     const odd = readTimes(undefined, { summary: { kind: "answer_summary", at: 9000 } }, 5000);
     expect(odd).toMatchObject({ measured: false, met: false });

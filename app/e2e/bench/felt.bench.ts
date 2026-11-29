@@ -109,7 +109,7 @@ describe("what the operator feels, with fifty chats busy", () => {
 
   it("holds frames, switches, echo, the new-chat dialog and every answer to their rows", async () => {
     await browser.setWindowSize(1600, 1000);
-    // L17's count starts here: what the core answered for the bench's setup is thrown away.
+    // L17's count starts here: what the core answered before this point is thrown away.
     const began = Date.now();
     await takeTheSummary();
     const logWritten = await theSlowLogIsWritten();

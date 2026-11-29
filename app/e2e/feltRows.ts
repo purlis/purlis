@@ -279,19 +279,27 @@ function aSummaryLine(line: string): AnswerSummary | undefined {
   }
 }
 
-/** A summary's commands, each held to {@link READ_BUDGET}. */
+/**
+ * The bench's own command for taking the summary: a window read itself (`Class::Window`), so a
+ * take would show in the summary it answers as a read of 1, the take measuring itself.
+ */
+const THE_TAKE = "answer_summary_take";
+
+/** A summary's commands, each held to {@link READ_BUDGET}, but the take's own. */
 function heldToTheBudget({ since, at, commands }: AnswerSummary): Summary {
   return {
     since,
     at,
-    commands: commands.map((spread) => ({
-      command: spread.command,
-      class: spread.class,
-      n: spread.n,
-      p50Ms: spread.p50_ms,
-      p99Ms: spread.p99_ms,
-      met: spread.p50_ms < READ_BUDGET.p50Ms && spread.p99_ms < READ_BUDGET.p99Ms,
-    })),
+    commands: commands
+      .filter((spread) => spread.command !== THE_TAKE)
+      .map((spread) => ({
+        command: spread.command,
+        class: spread.class,
+        n: spread.n,
+        p50Ms: spread.p50_ms,
+        p99Ms: spread.p99_ms,
+        met: spread.p50_ms < READ_BUDGET.p50Ms && spread.p99_ms < READ_BUDGET.p99Ms,
+      })),
   };
 }
 
@@ -308,8 +316,9 @@ function heldToTheBudget({ since, at, commands }: AnswerSummary): Summary {
  * @param log the slow log's text, or `undefined` where none was written.
  * @param taken what the last take answered.
  * @param since when the first take was asked (ms since the epoch): a row counting from before it
- *   has the bench's setup in it, or is another run's. No summary at all is not met: the run
- *   measured no read (ADR 0086, amended 2026-11-27).
+ *   has the bench's setup in it, or is another run's, and is left out; a last take counting from
+ *   before it (the first take having failed) leaves the run not measured. No summary at all is
+ *   not met: the run measured no read (ADR 0086, amended 2026-11-27 and 2026-11-29).
  */
 export function readTimes(
   log: string | undefined,
@@ -328,8 +337,11 @@ export function readTimes(
     .filter((row): row is AnswerSummary => row !== undefined && row.since >= since);
   let trouble: string | undefined;
   if ("trouble" in taken) trouble = `the last summary was not taken: ${taken.trouble}`;
-  else if (anAnswerSummary(taken.summary)) found.push(taken.summary);
-  else if (taken.summary !== null)
+  else if (anAnswerSummary(taken.summary)) {
+    // A first take that failed left the count running from the app's launch, setup included.
+    if (taken.summary.since < since) trouble = "the last take counts from before the bench began";
+    else found.push(taken.summary);
+  } else if (taken.summary !== null)
     trouble = "the last take answered something other than a summary";
   const summaries = found.map(heldToTheBudget);
   const measured = summaries.length > 0 && trouble === undefined;
