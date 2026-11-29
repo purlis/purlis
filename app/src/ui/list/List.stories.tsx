@@ -1538,6 +1538,8 @@ export const ARowTipStandsBesideItsRowAndOnlyOneShows: Story = {
     await expect(chosenSaid(canvas)).toHaveTextContent("1 chosen");
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(chosenSaid(canvas)).toHaveTextContent("0 chosen"));
+    // The pointer's next rest on the row brings it back (#5038).
+    await userEvent.unhover(folder(canvas, 3));
     await userEvent.hover(folder(canvas, 3));
     await waitFor(() => expect(tipShown()).toHaveTextContent(FOLDERS[3].tip));
   },
