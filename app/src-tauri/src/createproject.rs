@@ -329,10 +329,14 @@ pub async fn project_lives_here(
     plane: PlaneId,
 ) -> Result<Option<String>, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window("reading where the project lives", move || {
-        Ok(purlis_core::publishproject::lives_only_here(&root)
-            .then(|| purlis_core::publishproject::suggested_name(&root)))
-    })
+    crate::answer(
+        "project_lives_here",
+        "reading where the project lives",
+        move || {
+            Ok(purlis_core::publishproject::lives_only_here(&root)
+                .then(|| purlis_core::publishproject::suggested_name(&root)))
+        },
+    )
     .await
 }
 

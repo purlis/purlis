@@ -73,17 +73,6 @@ fn the_door_tells_its_commands_answer_with_its_class_its_time_in_line_and_its_wo
 }
 
 #[test]
-fn an_answer_through_the_unnamed_door_is_told_as_unnamed() {
-    let (_, _, summary) = answered(|| {
-        tauri::async_runtime::block_on(crate::off_the_window("reading the sidebar", || Ok(())))
-    });
-    assert_eq!(
-        summarised(summary),
-        [("unnamed".to_owned(), "unmeasured".to_owned(), 1)]
-    );
-}
-
-#[test]
 fn the_sandbox_state_is_told_under_its_own_name_and_class_not_as_unnamed() {
     // FS-M1b (#7897): the window asks it on every plane change, and a log of 2026-11-28 could
     // not split its cost from the rest of the unnamed door's.

@@ -185,7 +185,8 @@ pub(crate) fn note_a_locks_read() {
 }
 
 /// Work entered a door that carried this thread's scope to it: the app's one way of answering
-/// off the window's thread (`off_the_window`) calls it on its blocking thread.
+/// off the window's thread (its `answer`, and `off_the_window_background`) calls it on its
+/// blocking thread.
 pub fn note_a_door() {
     #[cfg(any(test, feature = "test-support"))]
     note(|counts| &counts.doors);

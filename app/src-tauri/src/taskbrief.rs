@@ -187,7 +187,7 @@ pub(crate) async fn task_brief(
     of: BriefOf,
 ) -> Result<TaskBrief, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading the task's brief", move || {
+    crate::answer("task_brief", "reading the task's brief", move || {
         read_for(held.root(), &of, |session| {
             crate::dispatches::chat_ref(&held, session)
         })

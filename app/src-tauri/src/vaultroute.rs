@@ -673,7 +673,7 @@ pub async fn allow_refused_vault(
     let held = planes.held(&plane)?;
     let network = planes.network().cloned();
     // Off the window's thread (#1949): the grant is audited and kept on disk.
-    crate::off_the_window("keeping your Allow", move || {
+    crate::answer("allow_refused_vault", "keeping your Allow", move || {
         let root = held.root().to_path_buf();
         let open = held
             .chats()
@@ -750,15 +750,19 @@ pub async fn keep_vault_blocked(
     let network = planes.network().cloned();
     // Off the window's thread (#5424): a Run grant's ask open on the vault is answered Don't
     // allow, and that answer is audited on disk.
-    crate::off_the_window("keeping the vault blocked", move || {
-        Ok(kept_vault_blocked_said(
-            &held,
-            network.as_ref(),
-            session,
-            &vault,
-            reason.as_deref(),
-        ))
-    })
+    crate::answer(
+        "keep_vault_blocked",
+        "keeping the vault blocked",
+        move || {
+            Ok(kept_vault_blocked_said(
+                &held,
+                network.as_ref(),
+                session,
+                &vault,
+                reason.as_deref(),
+            ))
+        },
+    )
     .await
 }
 
