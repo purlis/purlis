@@ -1879,6 +1879,14 @@ fn identity_in(config: &Path, hosts: &[HostFound]) -> Identity {
     }
 }
 
+/// **Whether an account's host is a repo's host**: the same, or the same name where one of them
+/// names a port and the other none (an account keeps the port it signed in on, a remote may not
+/// name one).
+fn same_host(account: &str, repo: &str) -> bool {
+    let name = |host: &str| host.split_once(':').map_or(host, |(name, _)| name).to_owned();
+    account == repo || (account.contains(':') != repo.contains(':') && name(account) == name(repo))
+}
+
 /// [`identity_in`] of `accounts` already read: signed in on one of `hosts`, else signed out of
 /// the first of them purlis knows a forge at (the first of them, where it knows none), else of
 /// github.com.
@@ -1888,7 +1896,8 @@ fn identity_of(accounts: &[crate::forge::accounts::ForgeAccount], hosts: &[HostF
         accounts
             .iter()
             .find(|account| {
-                account.state == State::SignedIn && on.is_none_or(|host| account.host == host)
+                account.state == State::SignedIn
+                    && on.is_none_or(|host| same_host(&account.host, host))
             })
             .map(|account| Identity::SignedIn {
                 host: account.host.clone(),

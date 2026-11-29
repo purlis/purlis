@@ -33,7 +33,7 @@ function Row({ row, busy, onRemove }: { row: GitlabRow; busy: boolean; onRemove:
       <p className="agent-identity-say">
         {setUp
           ? `A token set up before is kept for ${row.personas.join(", ")}.`
-          : "Nothing is set up for this host."}
+          : "This host has no token set up."}
       </p>
       {row.by_hand.length > 0 && (
         <p className="agent-identity-term">

@@ -140,6 +140,7 @@ export function IdentityStep({
       {forge && signingIn === "token" && (
         <ForgeTokenSignIn
           forge={forge.kind === "gitlab" ? "gitlab" : "github"}
+          host={forge.host}
           onCancel={() => setSigningIn(undefined)}
           onSignedIn={signedIn}
         />

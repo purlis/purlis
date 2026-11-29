@@ -431,6 +431,59 @@ fn choices_are_kept_and_taken_back() {
     assert!(read_choices(config.path()).unwrap().skipped.is_empty());
 }
 
+/// **A setup saved with Agent identity skipped loads with Forge sign-in skipped** (#8244): the
+/// step kept its id, so the file an older build wrote reads as it was left.
+#[test]
+fn a_setup_saved_with_the_identity_step_skipped_loads_with_it_skipped() {
+    let config = tempfile::tempdir().unwrap();
+    a_pool_kept(config.path(), "dev-box");
+    let dir = crate::machine::dir(config.path());
+    std::fs::create_dir_all(&dir).unwrap();
+    purlis_same_user::PrivateDirectory::open(&dir)
+        .and_then(|folder| {
+            folder.replace_file(
+                CHOICES_FILE,
+                br#"{"version": 1, "kind": "docker", "pool": "dev-box", "skipped": {"dev-box": ["identity"]}}"#,
+            )
+        })
+        .unwrap();
+    let chose = read_choices(config.path()).expect("an older build's file loads");
+    assert_eq!(chose.skipped["dev-box"], [StepId::Identity]);
+    let setup = of(Kind::Docker, &on_a_pool(Runner::Running, signed_in()), &chose);
+    assert_eq!(setup.step(StepId::Identity).unwrap().state, Skipped);
+    assert_eq!(
+        try_lines(&of(Kind::Docker, &on_a_pool(Runner::Running, signed_in()), &chose))[2].0,
+        Verdict::Skip
+    );
+}
+
+#[test]
+fn an_account_signed_in_on_a_port_serves_a_repo_on_that_host() {
+    use crate::forge::accounts::State::SignedIn;
+    let github = Some(crate::forge::Kind::GitHub);
+    assert_eq!(
+        identity_of(
+            &[account("ghe.acme.internal:8443", "sam", SignedIn)],
+            &[found("ghe.acme.internal", github)]
+        ),
+        Identity::SignedIn {
+            host: "ghe.acme.internal:8443".into(),
+            login: "sam".into()
+        }
+    );
+    assert_eq!(
+        identity_of(
+            &[account("ghe.acme.internal:8443", "sam", SignedIn)],
+            &[found("ghe.acme.internal:9443", github)]
+        ),
+        Identity::SignedOut {
+            host: "ghe.acme.internal:9443".into(),
+            forge: github
+        },
+        "another port is another server"
+    );
+}
+
 #[test]
 fn a_pool_this_machine_doesnt_keep_is_never_skipped_on() {
     let config = tempfile::tempdir().unwrap();

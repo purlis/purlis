@@ -96,6 +96,19 @@ describe("IdentityStep", () => {
     });
   });
 
+  it("opens the token sign-in on the step's own host", async () => {
+    core({
+      forge_token_help: () => ({ host: "ghe.acme.internal", scopes: ["repo"], create_at: "" }),
+    });
+    draw({
+      ...SIGNED_OUT,
+      next: { ...SIGNED_OUT.next!, label: "Sign in to ghe.acme.internal" },
+      forge: { kind: "github", host: "ghe.acme.internal" },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Sign in with a token…" }));
+    expect(await screen.findByDisplayValue("ghe.acme.internal")).toBeTruthy();
+  });
+
   it("never calls Agent identity's or GitLab access's refused routes, in any state", async () => {
     const calls = core();
     const states: PoolSetupStep[] = [

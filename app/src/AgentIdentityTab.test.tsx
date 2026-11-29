@@ -72,7 +72,7 @@ describe("Agent identity", () => {
   it("says nothing is set up where nothing is", async () => {
     fake({ agent_identities: NONE });
     render(<AgentIdentityTab plane="p" />);
-    expect(await screen.findByText("Nothing is set up here.")).toBeTruthy();
+    expect(await screen.findByText("Nothing is set up here")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Create the GitHub App" })).toBeNull();
   });
 
@@ -123,7 +123,7 @@ describe("Agent identity", () => {
     });
     render(<AgentIdentityTab plane="p" />);
     await userEvent.click(await screen.findByRole("button", { name: "Read again" }));
-    expect(await screen.findByText("Nothing is set up here.")).toBeTruthy();
+    expect(await screen.findByText("Nothing is set up here")).toBeTruthy();
   });
 
   it("offers no Remove on a line written by hand", async () => {

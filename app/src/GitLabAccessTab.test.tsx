@@ -42,7 +42,7 @@ describe("GitLab access", () => {
     const asked = fake({ gitlab_access_list: NONE });
     render(<GitLabAccessTab plane="p" />);
     expect(await screen.findByRole("heading", { name: "git.acme.internal" })).toBeTruthy();
-    expect(screen.getByText("Nothing is set up for this host.")).toBeTruthy();
+    expect(screen.getByText("This host has no token set up.")).toBeTruthy();
     expect(screen.queryByLabelText(/GitLab token/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Set up GitLab access" })).toBeNull();
     expect(screen.queryByRole("checkbox")).toBeNull();

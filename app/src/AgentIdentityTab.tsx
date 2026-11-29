@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ExternalLink } from "lucide-react";
+import { BadgeCheck, ExternalLink } from "lucide-react";
 import {
   commands,
   type IdentitiesShown,
@@ -16,6 +16,7 @@ import { answer, whyOf } from "./commandAnswer";
 import { Notice } from "./Notice";
 import { askSettingsLink, type SettingsLink } from "./settings/links";
 import { Badge } from "./ui/badge/Badge";
+import { EmptyState } from "./ui/empty-state/EmptyState";
 import { Button, ButtonRow } from "./ui/button/Button";
 import { Fact, Facts } from "./ui/card/Facts";
 import { AlertDialog } from "./ui/dialog/Dialog";
@@ -255,7 +256,14 @@ export function AgentIdentityTab({ plane }: { plane: PlaneId }) {
           {read.trouble}
         </Notice>
       )}
-      {nothing && <p className="agent-identity-term">Nothing is set up here.</p>}
+      {nothing && (
+        <EmptyState
+          mark={BadgeCheck}
+          headline="Nothing is set up here"
+          body="Chats use your own sign-in, so there is nothing to set up."
+          testid="agent-identity-nothing"
+        />
+      )}
       {shown?.rows.map((row, at) => (
         <Row
           key={`${row.app}-${at}`}

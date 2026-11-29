@@ -39,7 +39,7 @@ export const NotSetUp: Story = {
   beforeEach: () => fake(NONE),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(await canvas.findByText("Nothing is set up for this host.")).toBeTruthy();
+    await expect(await canvas.findByText("This host has no token set up.")).toBeTruthy();
     await expect(canvas.queryByRole("checkbox")).toBeNull();
   },
 };

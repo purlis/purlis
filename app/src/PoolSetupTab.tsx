@@ -75,8 +75,8 @@ import { STEP_STATES, StepList, type StepState } from "./ui/steps/Steps";
  * read ({@link usePoolSetupStart}).
  *
  * Every step has its screen. Forge sign-in signs the person in to their forge in place, as
- * Settings › Accounts does (#8244). Try it ends setup on a real chat started on the pool (#4483), and its last screen opens
- * a chat there in the window's own picker.
+ * Settings › Accounts does (#8244). Try it ends setup on a real chat started on the pool (#4483),
+ * and its last screen opens a chat there in the window's own picker.
  */
 
 /** How often the tab asks again while it waits on Docker. */
