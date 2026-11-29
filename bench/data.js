@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795970328949,
+  "lastUpdate": 1795979376895,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -61026,6 +61026,48 @@ window.BENCHMARK_DATA = {
             "value": 100.652228,
             "unit": "ms",
             "extra": "median of 5 runs: 100.265, 100.570, 100.652, 102.987, 103.281 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b3fbcc2401356799d9e0ac9986666f1206f34968",
+          "message": "deny: RUSTSEC-2026-0620 does not reach purlis's builds (#8297)\n\ncurve25519-dalek's AVX-512 backend bug (published 2026-11-29, no fixed release yet). purlis\nbuilds on the pinned stable toolchain with no curve25519_dalek_backend cfg, no target-cpu=native\nand no avx512 target feature, so neither locked version (4.1.3, 5.0.0) can select the affected\nbackend. Ignored with that reason until a fixed release is in the lock.\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T17:51:18Z",
+          "tree_id": "6e2a716d3dc5e11abe68f80c9767227468b0a358",
+          "url": "https://github.com/purlis/purlis/commit/b3fbcc2401356799d9e0ac9986666f1206f34968"
+        },
+        "date": 1795979370624,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5650115,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.555, 0.555, 0.565, 0.567, 0.587 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.291811,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.185, 16.276, 16.292, 16.294, 16.387 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.06591399999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.453, 99.666, 101.066, 101.395, 102.178 ms"
           }
         ]
       }
