@@ -7721,6 +7721,276 @@ fn a_hibernation_the_host_refuses_leaves_the_chat_as_it_was() {
     held.hibernate_chat(session).expect("it hibernates now");
 }
 
+/// A report of `event` from chat `session`'s own harness naming its conversation, as
+/// [`a_named_report`] sends it, heard as the socket hears it but without one: for a test that
+/// must run where the plane cannot listen.
+fn heard_from_its_harness(held: &Held, session: u32, event: purlis_core::state::Event) {
+    let conversation = held
+        .board()
+        .conversation(session)
+        .unwrap_or_else(|| format!("conversation-{session}"));
+    let _ = held
+        .hooks()
+        .hear_as_the_socket_does(&purlis_core::hookwire::Report {
+            chat: session,
+            event,
+            conversation: purlis_core::hookwire::Conversation::Named(conversation),
+            pid: None,
+            agent: None,
+            detail: purlis_core::state::Detail::default(),
+        });
+}
+
+/// [`a_chat_at_rest`], its harness heard without the plane's socket.
+fn a_chat_at_rest_heard(held: &Held, dir: &Path) -> u32 {
+    use purlis_core::state::Event::{SessionStart, Stop, UserPromptSubmit};
+    let session = a_codex_chat(held, dir);
+    heard_from_its_harness(held, session, SessionStart);
+    // What the socket's listener does as the harness names its conversation: the record
+    // resumes it by that one.
+    let conversation = held.board().conversation(session).expect("taken");
+    held.chats()
+        .follow_conversation(session, &conversation, None);
+    for event in [UserPromptSubmit, Stop] {
+        heard_from_its_harness(held, session, event);
+    }
+    assert!(
+        becomes(|| {
+            purlis_core::rested::by_hand(&crate::hibernation::facts_of(held, session, false))
+                .is_ok()
+        }),
+        "it never came to rest: {:?}",
+        crate::hibernation::facts_of(held, session, false)
+    );
+    session
+}
+
+#[test]
+fn a_close_while_a_hibernation_is_in_flight_ends_its_run_superseded_in_the_host_s_log() {
+    // #7677, 1: the window's Close waits behind Hibernate on the same link, so it reaches the
+    // host once the program is forgotten, and ends nothing there. The host wrote the
+    // hibernation's `run.moved` and, for a hibernation, no `run.ended`: the close ends the run.
+    let dir = tempfile::tempdir().expect("a directory");
+    let logs = dir.path().join("events");
+    // The log the session host keeps, which the window writes through.
+    let in_the_host = an_event_log(&logs);
+    let events = {
+        let log = in_the_host.clone();
+        hooks::Events::in_the_host(move |entry| log.record(entry).map_err(|why| why.to_string()))
+    };
+    let host = Pretend::default();
+    let (planes, _told) = planes_on(&host);
+    let planes = planes.recording_events(Some(events));
+    let plane = planes.open(&a_plane(&dir.path().join("plane")));
+    let held = planes.held(&plane).expect("it is held");
+    let session = held
+        .chats()
+        .start(&one_chat_on("/nowhere/a-harness").chats[0], STARTING)
+        .expect("the host starts it");
+    let (run, _) = a_chat_with_sub_agents(&in_the_host, plane.root(), session, &[]);
+    assert!(
+        held.hibernated()
+            .latch_and_intend(session, crate::hibernation::By::Operator)
+    );
+    // The host ends its program as the hibernation, writes so, and forgets it.
+    host.program_exits(
+        session,
+        purlis_core::session::Exit::Signal("Terminated".to_owned()),
+    );
+    its_run_hibernates(
+        in_the_host.held().expect("the host's own"),
+        plane.root(),
+        session,
+        purlis_core::state::run::Cause::Operator,
+    );
+    assert!(
+        held.hibernated().in_flight(session),
+        "its answer is to come"
+    );
+
+    let closed = held.close_chat(session);
+
+    assert!(closed.is_err(), "the host no longer holds it: {closed:?}");
+    assert_eq!(
+        own_run_lines(&logs),
+        [
+            ("run.started".to_owned(), run.clone(), "start".to_owned()),
+            (
+                "run.moved".to_owned(),
+                run.clone(),
+                "hibernated | operator".to_owned()
+            ),
+            (
+                "run.ended".to_owned(),
+                run,
+                "completed | superseded".to_owned()
+            ),
+        ]
+    );
+    assert_eq!(held.hibernated().of(session), None);
+    assert!(!held.hibernated().settle(session), "nothing left to settle");
+}
+
+#[test]
+fn a_line_purlis_typed_whose_turn_has_not_begun_holds_hibernate_back_until_it_has() {
+    // #7677, 2: the host has the line, and the board still reads the chat waiting until its
+    // harness says the turn began. A hibernation then would end the program with the line
+    // unread: it is refused, with the reason the window words, and nothing ends.
+    use purlis_core::state::Event::{Stop, UserPromptSubmit};
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, _logs, held) = hibernating_on(&host, dir.path());
+    let session = a_chat_at_rest_heard(&held, dir.path());
+
+    held.type_in_turn(
+        session,
+        crate::vaultroute::sent_as("purlis allowed the vault you asked for").as_bytes(),
+    )
+    .expect("the host has it");
+
+    assert_eq!(
+        held.hibernate_chat(session),
+        Err(crate::hibernation::Refused::Not(
+            purlis_core::rested::NotRested::LineComing
+        ))
+    );
+    assert_eq!(host.hibernated(), Vec::<u32>::new(), "nothing ended");
+    heard_from_its_harness(&held, session, UserPromptSubmit);
+    heard_from_its_harness(&held, session, Stop);
+    held.hibernate_chat(session)
+        .expect("it hibernates once the line's turn is over");
+}
+
+#[test]
+fn a_key_purlis_typed_holds_no_hibernation_back() {
+    // #7677, 2: only a line begins a turn. An interrupt is a key, and no turn follows it.
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, _logs, held) = hibernating_on(&host, dir.path());
+    let session = a_chat_at_rest_heard(&held, dir.path());
+
+    held.type_in_turn(session, purlis_core::dispatched::INTERRUPT)
+        .expect("the host has it");
+
+    held.hibernate_chat(session).expect("it hibernates");
+}
+
+#[test]
+fn every_restart_while_a_hibernation_is_in_flight_is_refused_and_starts_nothing() {
+    // #7677, 3: Restart without the sandbox and Start fresh, as Resume already was: either
+    // would start a second program beside the one ending.
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, _logs, held) = hibernating_on(&host, dir.path());
+    let session = a_chat_at_rest_heard(&held, dir.path());
+    let asked = host.asked().len();
+    assert!(
+        held.hibernated()
+            .latch_and_intend(session, crate::hibernation::By::Operator)
+    );
+
+    assert_eq!(
+        held.restart_chat_without_sandbox(session, STARTING),
+        Err(crate::hibernation::STILL_HIBERNATING_NOT_RESTARTED.to_owned())
+    );
+    assert_eq!(
+        held.start_chat_fresh(session, STARTING),
+        Err(crate::hibernation::STILL_HIBERNATING_NOT_RESTARTED.to_owned())
+    );
+    assert_eq!(host.asked().len(), asked, "nothing started");
+    assert!(is_open(&held, session));
+}
+
+#[test]
+fn a_hibernated_chat_is_not_restarted_without_its_sandbox_but_resumed() {
+    // #7677, 3: waking a hibernated chat is a `wake` run, which Resume begins.
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, _logs, held) = hibernating_on(&host, dir.path());
+    let session = a_chat_at_rest_heard(&held, dir.path());
+    held.hibernate_chat(session).expect("it hibernates");
+    let asked = host.asked().len();
+
+    assert_eq!(
+        held.restart_chat_without_sandbox(session, STARTING),
+        Err(crate::hibernation::HIBERNATED_NOT_RESTARTED.to_owned())
+    );
+    assert_eq!(host.asked().len(), asked, "nothing started");
+    assert_eq!(
+        held.hibernated().of(session),
+        Some(crate::hibernation::By::Operator)
+    );
+}
+
+/// The causes of the runs begun in the log at `dir`, in order.
+fn runs_begun(dir: &Path) -> Vec<String> {
+    own_run_lines(dir)
+        .into_iter()
+        .filter(|(kind, _, _)| kind == "run.started")
+        .map(|(_, _, cause)| cause)
+        .collect()
+}
+
+#[test]
+fn a_hibernated_chat_whose_project_settings_changed_is_woken_as_a_wake_run() {
+    // #7677, 3: the containment restart of a hibernated chat wakes it, never an ordinary
+    // restart, and its hibernated run ends `superseded` once.
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, logs, held) = hibernating_on(&host, dir.path());
+    let session = a_chat_at_rest_heard(&held, dir.path());
+    held.hibernate_chat(session).expect("it hibernates");
+
+    let woken = held.contain_project_settings(session).expect("it is woken");
+
+    assert_eq!(runs_begun(&logs), ["start", "wake"]);
+    assert_eq!(own_runs_ended(&logs).len(), 1, "{:?}", own_run_lines(&logs));
+    assert!(is_open(&held, woken) && !is_open(&held, session));
+    assert_eq!(held.hibernated().of(session), None);
+}
+
+#[test]
+fn a_project_settings_change_heard_while_a_hibernation_is_in_flight_waits_for_it_then_wakes() {
+    // #7677, 3: the core's own restart takes its turn behind the hibernation, so no second
+    // program starts beside the one ending, and then wakes the chat it finds hibernated.
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, logs, held) = hibernating_on(&host, dir.path());
+    let session = a_chat_at_rest_heard(&held, dir.path());
+    let asked = host.asked().len();
+    let (contained, at_the_host) = (
+        Arc::new(Mutex::new(None)),
+        Arc::new(Mutex::new(None::<usize>)),
+    );
+    host.as_it_hibernates({
+        let (held, host) = (Arc::clone(&held), host.clone());
+        let (contained, at_the_host) = (Arc::clone(&contained), Arc::clone(&at_the_host));
+        move || {
+            let containing = std::thread::spawn(move || held.contain_project_settings(session));
+            // Time enough for a containment that did not wait to start its program.
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            *at_the_host.lock().expect("the count") = Some(host.asked().len());
+            *contained.lock().expect("its answer") = Some(containing);
+        }
+    });
+
+    held.hibernate_chat(session).expect("it hibernates");
+
+    assert_eq!(
+        *at_the_host.lock().expect("the count"),
+        Some(asked),
+        "nothing started while it was in flight"
+    );
+    let containing = contained
+        .lock()
+        .expect("its answer")
+        .take()
+        .expect("it was asked");
+    let woken = containing.join().expect("it answers").expect("it is woken");
+    assert_eq!(runs_begun(&logs), ["start", "wake"]);
+    assert!(is_open(&held, woken) && !is_open(&held, session));
+}
+
 #[test]
 fn a_chat_whose_wait_on_its_own_work_lapsed_is_not_hibernated() {
     // MEDIUM 3 of #7659's review (spec #1391): own work still out after its wait lapsed counts,
@@ -10147,6 +10417,11 @@ fn a_mark_whose_host_cannot_say_yet_what_it_runs_is_read_hot_at_a_restart() {
 /// board, not sent over the plane's socket, so no hook is heard and nothing pokes the gate:
 /// the test reads it.
 fn a_claude_chat_resting(held: &Held, dir: &Path, name: &str) -> u32 {
+    a_claude_chat_resting_in(held, &dir.join("plane"), name)
+}
+
+/// [`a_claude_chat_resting`], in the project at `root`.
+fn a_claude_chat_resting_in(held: &Held, root: &Path, name: &str) -> u32 {
     use purlis_core::state::Event::{SessionStart, Stop, UserPromptSubmit};
     let beside = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/hibernate-stand-ins");
     std::fs::create_dir_all(&beside).expect("a folder for the stand-in");
@@ -10154,7 +10429,7 @@ fn a_claude_chat_resting(held: &Held, dir: &Path, name: &str) -> u32 {
     let claude = stand_in::claude_code(beside.path(), "claude", "#!/bin/sh\nexit 0\n");
     let mut chat = one_chat_on(&claude.display().to_string()).chats.remove(0);
     chat.name = name.to_owned();
-    let here = dir.join("plane/workspaces/alpha");
+    let here = root.join("workspaces/alpha");
     std::fs::create_dir_all(&here).expect("a folder of the project");
     chat.cwd = Some(here);
     let session = held
@@ -10408,6 +10683,214 @@ fn the_app_s_act_reads_the_looked_at_clock_and_the_count_again() {
         held.hibernated().of(session),
         Some(crate::hibernation::By::Idle)
     );
+}
+
+/// Project `held`'s `[chats] hibernate_after`, written by hand into its local file.
+fn rests_for_by_hand(held: &Held, value: &str) {
+    let file = held
+        .root()
+        .join(purlis_core::settings::Which::Local.file_at(held.root()));
+    // Appended: the file already holds the test's sandbox opt-out, which must stay.
+    let mut text = std::fs::read_to_string(&file).unwrap_or_default();
+    text.push_str(&format!("\n[chats]\nhibernate_after = \"{value}\"\n"));
+    std::fs::write(file, text).expect("the local settings file");
+}
+
+#[test]
+fn off_hibernates_nothing_by_itself_however_long_and_far_over_the_target_and_hibernate_still_works()
+{
+    use crate::autohibernate::Read;
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let clock = crate::autohibernate::HeldClock::new();
+    let (planes, _logs, held) = gated_on(&host, dir.path(), &clock, 0);
+    rests_for_by_hand(&held, "off");
+    let one = a_claude_chat_resting(&held, dir.path(), "one");
+    let two = a_claude_chat_resting(&held, dir.path(), "two");
+    let three = a_claude_chat_resting(&held, dir.path(), "three");
+    nothing_on_screen(&held);
+
+    assert_eq!(planes.gate().read(), Read::Nothing);
+    clock.advance(std::time::Duration::from_secs(7 * 24 * 60 * 60));
+    assert_eq!(planes.gate().read(), Read::Nothing);
+    assert_eq!(planes.gate().armed(), None);
+    assert_eq!(
+        held.hibernate_chat_idle(one, &|| true),
+        Err(crate::hibernation::Refused::Said(
+            crate::hibernation::OFF_HERE.to_owned()
+        )),
+        "nor does the act take it, had the gate picked it before the setting changed"
+    );
+    assert_eq!(host.hibernated(), Vec::<u32>::new());
+
+    // The person's own Hibernate does not read the setting.
+    held.hibernate_chat(two).expect("it hibernates");
+    assert_eq!(
+        held.hibernated().of(two),
+        Some(crate::hibernation::By::Operator)
+    );
+    assert_eq!(held.hibernated().of(three), None);
+}
+
+#[test]
+fn two_projects_rest_their_chats_each_by_its_own_time_over_one_device_wide_count() {
+    use crate::autohibernate::{Clock, Read};
+    const MINUTE: std::time::Duration = std::time::Duration::from_secs(60);
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let clock = crate::autohibernate::HeldClock::new();
+    let (planes, _logs, slow) = gated_on(&host, dir.path(), &clock, 1);
+    let other = a_plane(&dir.path().join("other"));
+    crate::sandboxing::no_sandbox_here_for_tests(&other);
+    let quick = planes.held(&planes.open(&other)).expect("it is held");
+    rests_for_by_hand(&slow, "2h");
+    rests_for_by_hand(&quick, "15m");
+    // The slow project's chat rests first and longest. One chat in each: two hot, target 1.
+    let resting_longest = a_claude_chat_resting(&slow, dir.path(), "slow");
+    nothing_on_screen(&slow);
+    let start = clock.now();
+    assert_eq!(planes.gate().read(), Read::Nothing, "one hot is the target");
+    clock.advance(5 * MINUTE);
+    let due_first = a_claude_chat_resting_in(&quick, &other, "quick");
+    nothing_on_screen(&quick);
+
+    assert_eq!(planes.gate().hot(), 2, "one count across both projects");
+    assert_eq!(
+        planes.gate().read(),
+        Read::Armed(start + 20 * MINUTE),
+        "the quick project's chat is the first due, though the other rested longer"
+    );
+    clock.advance(15 * MINUTE);
+    assert_eq!(
+        planes.gate().read(),
+        Read::Hibernated((quick.plane_id().clone(), due_first))
+    );
+    assert_eq!(
+        planes.gate().read(),
+        Read::Nothing,
+        "it stops at the target"
+    );
+    assert_eq!(slow.hibernated().of(resting_longest), None);
+}
+
+#[test]
+fn a_project_turned_off_after_its_chat_was_chosen_lets_the_pass_take_another_project_s() {
+    use crate::autohibernate::Read;
+    const MINUTE: std::time::Duration = std::time::Duration::from_secs(60);
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let clock = crate::autohibernate::HeldClock::new();
+    let (planes, _logs, turned_off) = gated_on(&host, dir.path(), &clock, 1);
+    let other = a_plane(&dir.path().join("other"));
+    crate::sandboxing::no_sandbox_here_for_tests(&other);
+    let still_on = planes.held(&planes.open(&other)).expect("it is held");
+    let chosen = a_claude_chat_resting(&turned_off, dir.path(), "chosen");
+    nothing_on_screen(&turned_off);
+    clock.advance(MINUTE);
+    let next = a_claude_chat_resting_in(&still_on, &other, "next");
+    nothing_on_screen(&still_on);
+    assert!(
+        matches!(planes.gate().read(), Read::Armed(_)),
+        "both clocks start"
+    );
+    clock.advance(crate::autohibernate::AFTER + MINUTE);
+    // Rested only from now, so not due: it keeps the count over the target once `next` goes.
+    a_claude_chat_resting_in(&still_on, &other, "later");
+    nothing_on_screen(&still_on);
+
+    // The read chose `chosen`, and its project was turned off before the act took it.
+    turned_off
+        .set_rests_for("off")
+        .expect("Settings turns it off");
+    let turns = turned_off.board().glance(chosen).turns;
+    let chat = (turned_off.plane_id().clone(), chosen);
+    assert_eq!(
+        planes.gate().refused(
+            chat.clone(),
+            turns,
+            &crate::hibernation::Refused::Said(crate::hibernation::OFF_HERE.to_owned())
+        ),
+        Read::Refused(chat.clone()),
+        "the pass goes on"
+    );
+    assert_eq!(
+        planes.gate().read(),
+        Read::Hibernated((still_on.plane_id().clone(), next)),
+        "the next read skips the project turned off and takes another's chat"
+    );
+    assert_eq!(turned_off.hibernated().of(chosen), None);
+
+    // Nothing was kept of the refusal: set back to a time, the next read takes `chosen`.
+    turned_off
+        .set_rests_for("30m")
+        .expect("Settings sets it back");
+    assert_eq!(
+        planes.gate().read(),
+        Read::Hibernated(chat),
+        "the refusal was kept, so `chosen` was passed over"
+    );
+}
+
+#[test]
+fn changing_the_setting_through_settings_re_arms_the_gate_s_thread_by_its_poke() {
+    use crate::autohibernate::{AFTER, Clock};
+    const MINUTE: std::time::Duration = std::time::Duration::from_secs(60);
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let clock = crate::autohibernate::HeldClock::new();
+    let (planes, _logs, held) = gated_on(&host, dir.path(), &clock, 1);
+    a_claude_chat_resting(&held, dir.path(), "first");
+    a_claude_chat_resting(&held, dir.path(), "second");
+    nothing_on_screen(&held);
+    let start = clock.now();
+    let _thread = planes.gate().start().expect("its thread starts");
+    let until = |armed: Option<std::time::Instant>, what: &str| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while planes.gate().armed() != armed {
+            assert!(std::time::Instant::now() < deadline, "{what}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    until(
+        Some(start + AFTER),
+        "its first pass never armed the default",
+    );
+
+    held.set_rests_for("1h").expect("Settings sets it");
+
+    until(
+        Some(start + 60 * MINUTE),
+        "the thread never read the new setting: nothing poked it",
+    );
+}
+
+#[test]
+fn changing_the_setting_arms_the_deadline_anew() {
+    use crate::autohibernate::{AFTER, Clock, Read};
+    const MINUTE: std::time::Duration = std::time::Duration::from_secs(60);
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let clock = crate::autohibernate::HeldClock::new();
+    let (planes, _logs, held) = gated_on(&host, dir.path(), &clock, 1);
+    let first = a_claude_chat_resting(&held, dir.path(), "first");
+    let second = a_claude_chat_resting(&held, dir.path(), "second");
+    nothing_on_screen(&held);
+    let start = clock.now();
+    assert_eq!(planes.gate().read(), Read::Armed(start + AFTER));
+
+    assert_eq!(
+        held.set_rests_for("1h"),
+        Ok(Some(60 * MINUTE)),
+        "Settings sets it"
+    );
+    assert_eq!(planes.gate().read(), Read::Armed(start + 60 * MINUTE));
+    // Past the old time and not the new: nothing goes, and the new deadline stays armed.
+    clock.advance(AFTER + MINUTE);
+    assert_eq!(planes.gate().read(), Read::Armed(start + 60 * MINUTE));
+    assert_eq!(held.hibernated().of(first), None);
+    assert_eq!(held.hibernated().of(second), None);
+    clock.advance(30 * MINUTE);
+    assert!(matches!(planes.gate().read(), Read::Hibernated(_)));
 }
 
 /// Chat `session`'s harness reports `events`, in its own conversation, to the board.

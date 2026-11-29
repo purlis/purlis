@@ -1,0 +1,40 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+
+# **Cargo's, rustup's, npm's and the temporary folder of a persistent runner are the job's own**
+# (#8012). `~/.cargo`, `~/.rustup` and `~/.npm` of a self-hosted Mac hold whatever the last job
+# fetched (registry sources, packages, installed tools, a toolchain), and `$TMPDIR` whatever it
+# left, so a build that read them would be reading a cache. They go under `$RUNNER_TEMP/job-home`,
+# which the runner empties before each job, and the job's last step removes it. Used before the
+# toolchain and rust-cache, which read `CARGO_HOME` and `RUSTUP_HOME` when they run, and only where
+# `runner.environment` is `self-hosted`: release.yml's build, outcome-bars.yml and budget-run.yml
+# (`tools/self-hosted-mac-actions.test.mjs`). The folder is named here alone (#8095): a step after
+# this one reads it as `steps.<id>.outputs.path`. Whether a job sees that output when a step here
+# fails is not something GitHub documents for a composite action, so the last step, which removes
+# nothing when the path is empty, may leave a half-made folder; the runner empties `$RUNNER_TEMP`
+# before the next job, and that is what removes it (#8099).
+name: A self-hosted runner's own homes
+description: Points Cargo, rustup, npm, XDG's cache and the temporary folder at a folder of this job's own.
+outputs:
+  path:
+    description: The job's own folder, for the steps that write into it and the last step, which removes it.
+    value: ${{ steps.home.outputs.path }}
+runs:
+  using: composite
+  steps:
+    - id: home
+      shell: bash
+      run: |
+        set -euo pipefail
+        home="$RUNNER_TEMP/job-home"
+        echo "path=$home" >> "$GITHUB_OUTPUT"
+        mkdir -p "$home/crate_home/bin" "$home/rustup_home" "$home/tmp" "$home/npm" "$home/cache"
+        {
+          echo "CARGO_HOME=$home/crate_home"
+          echo "RUSTUP_HOME=$home/rustup_home"
+          echo "TMPDIR=$home/tmp"
+          echo "npm_config_cache=$home/npm"
+          echo "XDG_CACHE_HOME=$home/cache"
+        } >> "$GITHUB_ENV"
+        echo "$home/crate_home/bin" >> "$GITHUB_PATH"
+        echo "job home: $home"

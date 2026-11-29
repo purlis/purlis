@@ -61,6 +61,14 @@ impl CredentialSource for Shared {
     fn credential_for(&self, request: &CredentialRequest) -> Result<Credential, CredentialError> {
         self.0.credential_for(request)
     }
+
+    fn refused(
+        &self,
+        request: &CredentialRequest,
+        refused: &[u8],
+    ) -> purlis_core::forge::proxy::CredentialRefused {
+        self.0.refused(request, refused)
+    }
 }
 
 struct Scene {
@@ -908,5 +916,141 @@ fn an_account_whose_scopes_the_forge_never_said_is_given_to_no_chat() {
     assert_eq!(
         chat.token_sent("api.github.com", HELLO).unwrap_err(),
         Refusal::NoCredential
+    );
+}
+
+/// A token endpoint that renews each time it is asked, and counts the asks.
+#[derive(Default)]
+struct Renews {
+    asked: std::sync::Mutex<usize>,
+}
+
+impl Endpoint for Renews {
+    fn post(&self, _url: &str, form: &[(&str, &str)]) -> Result<Answer, String> {
+        assert!(form.contains(&("grant_type", "refresh_token")));
+        *self.asked.lock().unwrap() += 1;
+        Ok(Answer::of(
+            200,
+            r#"{"access_token": "canaryRENEWEDroute71f", "token_type": "bearer",
+                "scope": "repo,read:org", "expires_in": 28800,
+                "refresh_token": "canaryRENEWEDrefresh"}"#,
+        ))
+    }
+}
+
+#[test]
+fn a_token_the_forge_refused_is_renewed_once_for_the_account_that_serves_the_chat() {
+    purlis_core::unsteered!();
+    // #8025: an account whose token has hours left, and that the forge answers 401 to.
+    let home = tempfile::tempdir().unwrap();
+    let tokens = Tokens::default();
+    tokens.know(PERSONAL, "octocat", "repo, read:org");
+    let keyring = accounts::keyring_at(home.path());
+    let granted = Answer::of(
+        200,
+        &format!(
+            r#"{{"access_token": "{PERSONAL}", "token_type": "bearer", "scope": "repo,read:org",
+                "expires_in": 28800, "refresh_token": "canaryFIRSTrefresh"}}"#
+        ),
+    )
+    .granted()
+    .unwrap();
+    let account = accounts::sign_in_with_grant(
+        &scope(),
+        home.path(),
+        keyring.as_ref(),
+        &tokens.reach(),
+        Kind::GitHub,
+        "github.com",
+        granted,
+        Method::Device,
+        OWN_CLIENT,
+    )
+    .unwrap();
+    let renews = Arc::new(Renews::default());
+    let registration = registration::on(Kind::GitHub, "github.com").unwrap();
+    let route = Arc::new(ChatRoute::through(
+        SignedIn::through(
+            Refresher::through(
+                &scope(),
+                home.path(),
+                renews.clone(),
+                Endpoints::of(registration),
+            ),
+            home.path(),
+        ),
+        home.path(),
+    ));
+    let hello = tempfile::tempdir().unwrap();
+    confirm(
+        home.path(),
+        hello.path(),
+        "github.com",
+        "octocat/hello",
+        1001,
+        &account,
+    );
+    let chat = chat(&route, "github.com", "octocat/hello", vec![hello.path()]);
+    let Outcome::Forward(refused) = chat.reads("api.github.com", HELLO) else {
+        panic!("the chat's own repo is served");
+    };
+    assert_eq!(
+        *renews.asked.lock().unwrap(),
+        0,
+        "hours left: nothing renewed yet"
+    );
+    assert_eq!(
+        chat.proxy.credential_refused(&chat.chat, &refused),
+        purlis_core::forge::proxy::CredentialRefused::Renewed
+    );
+    assert_eq!(*renews.asked.lock().unwrap(), 1);
+    let Outcome::Forward(next) = chat.reads("api.github.com", HELLO) else {
+        panic!("the renewed token serves the chat");
+    };
+    assert!(
+        !next.same_credential(&refused),
+        "the refused token is not sent again"
+    );
+    assert_eq!(
+        chat.token_sent("api.github.com", HELLO).unwrap(),
+        "Bearer canaryRENEWEDroute71f"
+    );
+    assert_eq!(
+        *renews.asked.lock().unwrap(),
+        1,
+        "renewed once, and only once"
+    );
+}
+
+#[test]
+fn a_refused_token_with_nothing_to_renew_it_with_asks_no_forge_and_says_to_sign_in_again() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    // `Never` panics if a renewal is asked of it: these grants carry no refresh token.
+    let route = github(scene.home.path());
+    let hello = tempfile::tempdir().unwrap();
+    confirm(
+        scene.home.path(),
+        hello.path(),
+        "github.com",
+        "octocat/hello",
+        1001,
+        &scene.emu,
+    );
+    let chat = chat(&route, "github.com", "octocat/hello", vec![hello.path()]);
+    let Outcome::Forward(refused) = chat.reads("api.github.com", HELLO) else {
+        panic!("the chat's own repo is served");
+    };
+    // Nothing will renew it, so the chat is refused as with no sign-in, never told to wait.
+    assert_eq!(
+        chat.proxy.credential_refused(&chat.chat, &refused),
+        purlis_core::forge::proxy::CredentialRefused::SignInAgain
+    );
+    let Outcome::Forward(next) = chat.reads("api.github.com", HELLO) else {
+        panic!("the token is still the account's");
+    };
+    assert!(
+        next.same_credential(&refused),
+        "the same token: the listener sends nothing more with it"
     );
 }

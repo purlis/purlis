@@ -1,0 +1,62 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+
+# **sccache for the workspace's own crates, on macOS** (2026-10-12, an experiment kept only if it
+# pays; one copy since #8012). rust-cache keeps the dependencies but never the workspace's crates,
+# so each macOS part compiled purlis-core and the app afresh: 3.5 to 4 of its minutes on the
+# slowest runners. sccache keeps each compiled crate in the Actions cache, written by `main` and
+# only read by any other ref, as rust-cache's is (#1547). Used AFTER rust-cache: rust-cache keys
+# its cache on every RUST* and CARGO* variable, and a RUSTC_WRAPPER set before it would key it
+# apart from the one `stress` restores (#1826). Used by ci.yml's scenario steps (and so by
+# outcome-bars.yml's copy of them) and by budget-run.yml.
+name: sccache
+description: Puts sccache in front of rustc when it arrives and answers, writing the Actions cache on main alone; a job without it is slower, never failed.
+outputs:
+  arrived:
+    description: The outcome of sccache's download (success when it arrived).
+    value: ${{ steps.sccache.outcome }}
+runs:
+  using: composite
+  steps:
+    # Its own download of sccache from GitHub's releases is never fatal either (#5403): it asks
+    # three times, and a 504 on all three failed two merge groups on 2026-11-05. A job whose
+    # sccache did not arrive compiles without it: the next step finds no `sccache` to start and
+    # takes the same way as a cache that does not answer.
+    - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      id: sccache
+      continue-on-error: true
+      with:
+        version: v0.18.0
+    # A cache that does not answer is a slower job, never a failed one: the storage behind the
+    # Actions cache refuses reads once the account's egress is over its limit ("ServerBusy"), and
+    # sccache then failed `rustc -vV` and the whole job with it (2026-10-30, three merge-queue
+    # drops). The server is started here; only one that comes up is put in front of rustc, and
+    # SCCACHE_IGNORE_SERVER_IO_ERROR has a later failure compile without it.
+    #
+    # `SCCACHE_IDLE_TIMEOUT=0`: the server lives as long as the job, and so does one the wrapper
+    # starts again after a failure (it is in `$GITHUB_ENV` too). With sccache's default of 600 s it
+    # stopped in every one of 8 outcome-bars runs on 2026-11-25/26, about ten minutes into
+    # purlis-core's release compile, during which no new request came ("The server looks like it
+    # shut down unexpectedly, compiling locally instead"). Every crate after that compiled without
+    # it, and its notice counted one request. A hosted runner is discarded with the job; on a
+    # self-hosted one, the job's last step stops the server.
+    - name: Compile through sccache
+      shell: bash
+      env:
+        MODE: ${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
+        ARRIVED: ${{ steps.sccache.outcome }}
+      run: |
+        export SCCACHE_GHA_ENABLED=true SCCACHE_GHA_RW_MODE="$MODE" SCCACHE_IDLE_TIMEOUT=0
+        if sccache --start-server >/dev/null 2>&1 && sccache --show-stats >/dev/null 2>&1; then
+          {
+            echo "RUSTC_WRAPPER=sccache"
+            echo "SCCACHE_GHA_ENABLED=true"
+            echo "SCCACHE_GHA_RW_MODE=$MODE"
+            echo "SCCACHE_IGNORE_SERVER_IO_ERROR=1"
+            echo "SCCACHE_IDLE_TIMEOUT=0"
+          } >> "$GITHUB_ENV"
+        elif [ "$ARRIVED" = success ]; then
+          echo "::warning title=sccache::the build cache did not answer, so this job compiles without it"
+        else
+          echo "::warning title=sccache::sccache could not be downloaded, so this job compiles without it"
+        fi

@@ -95,33 +95,6 @@ jobs:
         shell: bash
         run: |
           echo "**Built on a self-hosted runner** ($RUNNER_NAME, $RUNNER_OS $RUNNER_ARCH): these outcome bars' times are this machine's, not macos-latest's, which their guards were set on (docs/updating.md)." >> "$GITHUB_STEP_SUMMARY"
-      # **The window the bars drive has to paint** (#7738): WebKit runs no `requestAnimationFrame`
-      # for a window behind the lock screen, on a display asleep or on a Mac with no display, and
-      # the Library draws its rows a screen a frame. On the benchmark Mac's first run (45897228656)
-      # the first screen was drawn and nothing after it, for all three harnesses. Before the build,
-      # so a locked Mac fails in seconds and not after it: only what macOS says for certain fails
-      # the job (the runner's user is not on the console, or its screen is locked); the rest is
-      # said. No sudo: `ioreg`, `pmset -g` and `system_profiler` read.
-      - name: A self-hosted Mac's window can be painted
-        if: runner.environment == 'self-hosted'
-        shell: bash
-        run: |
-          set -uo pipefail
-          mine=$(ioreg -n Root -d1 | grep '"IOConsoleUsers"' | tr '{' '\n' | grep -F "\"kCGSSessionUserNameKey\"=\"$USER\"" || true)
-          displays=$(system_profiler SPDisplaysDataType 2>/dev/null | grep -c 'Resolution:' || true)
-          displaysleep=$(pmset -g 2>/dev/null | awk '$1 == "displaysleep" { print $2 }')
-          echo "$USER's session: ${mine:-none}"
-          echo "displays: $displays; display sleep after: ${displaysleep:-unknown} min (0 is never)"
-          said="docs/updating.md, \"The outcome bars on a self-hosted Mac\""
-          case "$mine" in
-            "") echo "::error title=No session::$USER has no login session on this Mac, so the app's window is drawn nowhere ($said)"; exit 1 ;;
-            *'"CGSSessionScreenIsLocked"=Yes'*) echo "::error title=Screen locked::$USER's screen is locked, so WebKit paints no frame of the app's window ($said)"; exit 1 ;;
-            *'"kCGSSessionOnConsoleKey"=Yes'*) ;;
-            *) echo "::error title=Not on the console::$USER's session is not the one on the display, so the app's window is drawn nowhere ($said)"; exit 1 ;;
-          esac
-          [ "$displays" = 0 ] && echo "::warning title=No display::system_profiler lists no display: without one (or a dummy one) WebKit paints no frame ($said)"
-          [ -n "$displaysleep" ] && [ "$displaysleep" != 0 ] && echo "::notice title=Display sleep::the display sleeps after $displaysleep min; the bars keep it awake with caffeinate, but a Mac that locks as it sleeps locks between runs ($said)"
-          exit 0
       # **A persistent runner starts from nothing**, as `release.yml`'s build does: a self-hosted Mac
       # keeps its workspace between jobs, so the folder is emptied before the checkout, and only
       # rust-cache's and sccache's own restores (as on a hosted runner) bring a build back.
@@ -136,26 +109,22 @@ jobs:
           esac
           find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # **Cargo's, rustup's, npm's and the temporary folder of a persistent runner are this job's
-      # own**, as in `release.yml`'s build: under `$RUNNER_TEMP/job-home`, which the runner empties
-      # before each job and the last step removes. Before the toolchain and rust-cache, which read
-      # `CARGO_HOME` and `RUSTUP_HOME` when they run.
-      - name: A self-hosted runner's Cargo, rustup and temporary folder are this job's own
+      # **The window the bars drive has to paint** (#7738): `.github/actions/mac-paint-check`.
+      # Before the build, so a locked Mac fails in seconds and not after it; after the checkout
+      # that brings the action (#8012).
+      - name: A self-hosted Mac's window can be painted
         if: runner.environment == 'self-hosted'
-        shell: bash
-        run: |
-          set -euo pipefail
-          home="$RUNNER_TEMP/job-home"
-          mkdir -p "$home/crate_home/bin" "$home/rustup_home" "$home/tmp" "$home/npm" "$home/cache"
-          {
-            echo "CARGO_HOME=$home/crate_home"
-            echo "RUSTUP_HOME=$home/rustup_home"
-            echo "TMPDIR=$home/tmp"
-            echo "npm_config_cache=$home/npm"
-            echo "XDG_CACHE_HOME=$home/cache"
-          } >> "$GITHUB_ENV"
-          echo "$home/crate_home/bin" >> "$GITHUB_PATH"
-          echo "job home: $home"
+        uses: ./.github/actions/mac-paint-check
+        with:
+          runbook: The outcome bars on a self-hosted Mac
+          keeps-awake: The bars keep the display awake with caffeinate.
+      # **Cargo's, rustup's, npm's and the temporary folder of a persistent runner are this job's
+      # own** (`.github/actions/job-home`): under the folder it names as `outputs.path`, which the
+      # last step removes. Before the toolchain and rust-cache, which read `CARGO_HOME` and `RUSTUP_HOME`.
+      - name: A self-hosted runner's Cargo, rustup and temporary folder are this job's own
+        id: job-home
+        if: runner.environment == 'self-hosted'
+        uses: ./.github/actions/job-home
       - uses: ./.github/actions/rust-toolchain
       # Pool setup's run restores `scenario-linux`'s cache, the same app build, and saves none
       # (#5858): a cache of its own was 1.7 GB of the repository's 10.
@@ -168,57 +137,13 @@ jobs:
           # `-no-line-tables` since the build below drops them: rust-cache writes nothing over an
           # exact hit, so the old key's dependencies, built with them, would be rebuilt every run.
           key: ${{ matrix.outcome && 'dev-release-no-line-tables' || '' }}
-      # **sccache for the workspace's own crates, on macOS** (2026-10-12, an experiment kept only
-      # if it pays). rust-cache keeps the dependencies but never the workspace's crates, so each
-      # macOS part compiled purlis-core and the app afresh: 3.5 to 4 of its minutes on the
-      # slowest runners. sccache keeps each compiled crate in the Actions cache, written by
-      # `main` and only read by a pull request, as rust-cache's is (#1547). Turned on AFTER
-      # rust-cache: rust-cache keys its cache on every RUST* and CARGO* variable, and a
-      # RUSTC_WRAPPER set before it would key it apart from the one `stress` restores (#1826).
-      # Its own download of sccache from GitHub's releases is never fatal either (#5403): it
-      # asks three times, and a 504 on all three failed two merge groups on 2026-11-05. A job
-      # whose sccache did not arrive compiles without it: the next step finds no `sccache` to
-      # start and takes the same way as a cache that does not answer.
-      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      # **sccache for the workspace's own crates, on macOS**, writing the Actions cache on main
+      # alone: `.github/actions/sccache` (#8012). After rust-cache, which keys its cache on every
+      # RUST* and CARGO* variable (#1826).
+      - name: Compile through sccache
         id: sccache
         if: runner.os == 'macOS'
-        continue-on-error: true
-        with:
-          version: v0.18.0
-      # A cache that does not answer is a slower job, never a failed one: the storage behind
-      # the Actions cache refuses reads once the account's egress is over its limit
-      # ("ServerBusy"), and sccache then failed `rustc -vV` and the whole job with it
-      # (2026-10-30, three merge-queue drops). The server is started here; only one that comes
-      # up is put in front of rustc, and SCCACHE_IGNORE_SERVER_IO_ERROR has a later failure
-      # compile without it.
-      #
-      # `SCCACHE_IDLE_TIMEOUT=0`: the server lives as long as the job, and so does one the wrapper
-      # starts again after a failure (it is in `$GITHUB_ENV` too). With sccache's default of
-      # 600 s it stopped in every one of 8 outcome-bars runs on 2026-11-25/26, about ten minutes
-      # into purlis-core's release compile, during which no new request came ("The server looks
-      # like it shut down unexpectedly, compiling locally instead"). Every crate after that
-      # compiled without it, and its notice counted one request. A hosted runner is discarded with
-      # the job; on a self-hosted one, `outcome-bars.yml`'s last step stops the server.
-      - name: Compile through sccache
-        if: runner.os == 'macOS'
-        env:
-          MODE: ${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
-          ARRIVED: ${{ steps.sccache.outcome }}
-        run: |
-          export SCCACHE_GHA_ENABLED=true SCCACHE_GHA_RW_MODE="$MODE" SCCACHE_IDLE_TIMEOUT=0
-          if sccache --start-server >/dev/null 2>&1 && sccache --show-stats >/dev/null 2>&1; then
-            {
-              echo "RUSTC_WRAPPER=sccache"
-              echo "SCCACHE_GHA_ENABLED=true"
-              echo "SCCACHE_GHA_RW_MODE=$MODE"
-              echo "SCCACHE_IGNORE_SERVER_IO_ERROR=1"
-              echo "SCCACHE_IDLE_TIMEOUT=0"
-            } >> "$GITHUB_ENV"
-          elif [ "$ARRIVED" = success ]; then
-            echo "::warning title=sccache::the build cache did not answer, so this job compiles without it"
-          else
-            echo "::warning title=sccache::sccache could not be downloaded, so this job compiles without it"
-          fi
+        uses: ./.github/actions/sccache
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
@@ -293,7 +218,7 @@ jobs:
           retention-days: 7
       # What sccache found, as a notice: whether the experiment pays, without the log.
       - name: sccache's hits and misses
-        if: runner.os == 'macOS' && !cancelled() && steps.sccache.outcome == 'success'
+        if: runner.os == 'macOS' && !cancelled() && steps.sccache.outputs.arrived == 'success'
         continue-on-error: true
         # Its whole report, or what it said instead: the first version filtered it to five lines
         # and #1829's run showed no notice at all.
@@ -308,10 +233,12 @@ jobs:
       - name: A self-hosted Mac keeps its display awake for the bars
         if: runner.environment == 'self-hosted'
         shell: bash
+        env:
+          JOB_HOME: ${{ steps.job-home.outputs.path }}
         run: |
           set -euo pipefail
           nohup caffeinate -d -i -u -t 7800 >/dev/null 2>&1 &
-          echo $! > "$RUNNER_TEMP/job-home/caffeinate.pid"
+          echo $! > "$JOB_HOME/caffeinate.pid"
           echo "caffeinate: pid $!"
       # What GitHub's macOS image is busy with around each harness's bars (#4351), to read beside
       # their numbers. Spotlight went off before the build. Nothing waits for the runner: waiting
@@ -390,8 +317,12 @@ jobs:
       - name: A self-hosted runner keeps no job folder
         if: always() && runner.environment == 'self-hosted'
         shell: bash
+        env:
+          JOB_HOME: ${{ steps.job-home.outputs.path }}
         run: |
           set -uo pipefail
           sccache --stop-server >/dev/null 2>&1 || true
-          [ -f "$RUNNER_TEMP/job-home/caffeinate.pid" ] && kill "$(cat "$RUNNER_TEMP/job-home/caffeinate.pid")" 2>/dev/null || true
-          rm -rf "$RUNNER_TEMP/job-home"
+          if [ -n "$JOB_HOME" ]; then
+            [ -f "$JOB_HOME/caffeinate.pid" ] && kill "$(cat "$JOB_HOME/caffeinate.pid")" 2>/dev/null || true
+            rm -rf "$JOB_HOME"
+          fi

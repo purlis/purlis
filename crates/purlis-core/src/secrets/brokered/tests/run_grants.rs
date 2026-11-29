@@ -4759,3 +4759,178 @@ fn the_guest_tools_of_8047_are_offered_no_run_grant() {
         refused_as_running_others(name);
     }
 }
+
+/// JetBrains' other IDEs #8055 names, each with a terminal, run configurations and plugins that
+/// run as it opens a project, as `idea`'s are: `pycharm`, `goland`, `clion`, `rider`,
+/// `rustrover`, `datagrip`, `webstorm` and Android Studio's `studio`, and the ones its comment
+/// adds: PyCharm's command `charm`, `dataspell`, `aqua` and `gateway`.
+#[test]
+fn the_jetbrains_ides_of_8055_are_offered_no_run_grant() {
+    for name in [
+        "pycharm",
+        "goland",
+        "clion",
+        "rider",
+        "rustrover",
+        "datagrip",
+        "webstorm",
+        "studio",
+        "charm",
+        "dataspell",
+        "aqua",
+        "gateway",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The editors #8055 and its comment name, each of which runs a shell command, a plugin or the
+/// code it is handed, or starts an editor that does: `vscodium`, the agent IDEs `antigravity`,
+/// `qoder` and `pearai`, LunarVim's `lvim`, the Neovim front-ends `fvim` and `nvui`, vim's `evim`,
+/// `vimx`, `eview` and `rvim` by their own names, `vile` and `xvile`, `lem`, `amp`, `howl`,
+/// qemacs's `qe`, and the IDEs `spyder`, `thonny` and `rstudio`.
+#[test]
+fn the_editors_of_8055_are_offered_no_run_grant() {
+    for name in [
+        "vscodium",
+        "antigravity",
+        "qoder",
+        "pearai",
+        "lvim",
+        "fvim",
+        "nvui",
+        "evim",
+        "vimx",
+        "eview",
+        "rvim",
+        "vile",
+        "xvile",
+        "lem",
+        "amp",
+        "howl",
+        "qe",
+        "spyder",
+        "thonny",
+        "rstudio",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The notebook runners #8055 names, each of which runs the cells of the notebook it is handed:
+/// `papermill`, `voila` and `marimo`.
+#[test]
+fn the_notebook_runners_of_8055_are_offered_no_run_grant() {
+    for name in ["papermill", "voila", "marimo"] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The query consoles #8055's comment names, each of which runs a shell command or the code it is
+/// handed: `duckdb` by its `.shell` and `.system`, Hive's `beeline` by its `!sh` and `hive` by
+/// its `!`, Pig's `pig` by its `sh`, and Spark's consoles `spark-shell`, `pyspark` and `sparkR`, by
+/// the name it is run by; and Spark's `spark-submit`, which runs the application it is handed.
+#[test]
+fn the_query_consoles_of_8055_are_offered_no_run_grant() {
+    for name in [
+        "duckdb",
+        "beeline",
+        "hive",
+        "pig",
+        "spark-shell",
+        "spark-submit",
+        "pyspark",
+        "sparkR",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The file managers #8055 and its comment name, each of which runs a shell command or opens a
+/// file with a program: Midnight Commander's `mcview` and `mcdiff`, `xplr`, `broot`, whose
+/// `--conf` names the files of the verbs it runs and whose `--cmd` runs verbs, `joshuto`, `clifm`,
+/// `fff`, `far2l` and superfile's `spf`.
+#[test]
+fn the_file_managers_of_8055_are_offered_no_run_grant() {
+    for name in [
+        "mcview", "mcdiff", "xplr", "broot", "joshuto", "clifm", "fff", "far2l", "spf",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The shells #8055 and its comment name, each of which runs the script or the command it is
+/// handed: `sash`, `brush`, `mrsh`, `oh`, `closh`, `rash` and `xs`.
+#[test]
+fn the_shells_of_8055_are_offered_no_run_grant() {
+    for name in ["sash", "brush", "mrsh", "oh", "closh", "rash", "xs"] {
+        refused_as_running_others(name);
+    }
+}
+
+/// plan9port's programs #8055's comment names: `9`, which runs the command it is handed, `9term`,
+/// a terminal that runs a shell, and `win`, which runs one in an `acme` window.
+#[test]
+fn the_plan9port_programs_of_8055_are_offered_no_run_grant() {
+    for name in ["9", "9term", "win"] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The interpreters #8055 and its comment name, each of which runs the code or the script it is
+/// handed: `rexx`, `raku`, `rakudo`, `moar` and `nqp`, Python's `idle` and `idle3`, bpython's
+/// `bpdb`, Maxima's `xmaxima` and `rmaxima`, the JavaScript runtimes `gjs`, `seed`, `cjs`,
+/// txiki.js as `txiki` and `tjs`, and `llrt`, `luvit`, and Mono's `csharp`.
+#[test]
+fn the_interpreters_of_8055_are_offered_no_run_grant() {
+    for name in [
+        "rexx", "raku", "rakudo", "moar", "nqp", "idle", "idle3", "bpdb", "xmaxima", "rmaxima",
+        "gjs", "seed", "cjs", "luvit", "txiki", "tjs", "llrt", "csharp",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The array languages, Prologs and Forth #8055's comment names, each of which runs the code or
+/// the script it is handed: GNU APL as `gnu-apl` and `apl`, `dyalog`, J's `jconsole`, `bqn` and
+/// `cbqn`, kdb+'s `q`, `gprolog`, `yap`, `scryer-prolog`, Trealla as `trealla` and `tpl`, and
+/// `pforth`.
+#[test]
+fn the_array_languages_prologs_and_forth_of_8055_are_offered_no_run_grant() {
+    for name in [
+        "gnu-apl",
+        "apl",
+        "dyalog",
+        "jconsole",
+        "bqn",
+        "cbqn",
+        "q",
+        "gprolog",
+        "yap",
+        "scryer-prolog",
+        "trealla",
+        "tpl",
+        "pforth",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The maths systems #8055's comment names, each of which runs the code or the script it is
+/// handed, and a shell command by its own: PARI/GP's `gp`, `gap`, Macaulay2's `M2`, by the name
+/// it is run by, `wolframscript`, `matlab` and `gnuplot`; and `dc`, whose `!` runs one in GNU's
+/// dc.
+#[test]
+fn the_maths_systems_of_8055_are_offered_no_run_grant() {
+    for name in [
+        "gp",
+        "gap",
+        "M2",
+        "wolframscript",
+        "matlab",
+        "gnuplot",
+        "dc",
+    ] {
+        refused_as_running_others(name);
+    }
+}

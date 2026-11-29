@@ -2462,9 +2462,11 @@ pub(crate) async fn task_question_answered(
     number: u32,
 ) -> Result<Option<ChatAnsweredShown>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading what a chat answered a task", move || {
-        Ok(chat_answered_of(&held, session, number))
-    })
+    crate::answer(
+        "task_question_answered",
+        "reading what a chat answered a task",
+        move || Ok(chat_answered_of(&held, session, number)),
+    )
     .await
 }
 
@@ -2497,13 +2499,17 @@ pub(crate) async fn answer_task_question(
     overrides: bool,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("answering a task's question", move || {
-        if overrides {
-            person_overrides(&held, session, number, &question, &text)
-        } else {
-            person_answers(&held, session, number, &question, &text)
-        }
-    })
+    crate::answer(
+        "answer_task_question",
+        "answering a task's question",
+        move || {
+            if overrides {
+                person_overrides(&held, session, number, &question, &text)
+            } else {
+                person_answers(&held, session, number, &question, &text)
+            }
+        },
+    )
     .await
 }
 

@@ -25,7 +25,7 @@ pub const FILE: &str = crate::names::PLANE_MANIFEST.reads[0];
 
 /// A named set of hosts a sandboxed chat may reach (ADR 0067 §3). What each holds is
 /// [`hosts`]; SD-4 and SD-31 add to the set.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Preset {
     ModelProviders,
     Forge,
@@ -5382,10 +5382,12 @@ impl Applied {
     /// wrapped Claude Code's config folder ([`claude_wrap::prepare`]), for a chat in `cwd`. Called
     /// by each start after its line and every later check (its settings' file), just before it
     /// spawns the chat, so a start refused after its line was built marks nothing trusted and
-    /// changes nothing in the folder. Nothing for any other form.
-    pub fn ready_to_start(&self, cwd: &Path) {
-        if let Form::ClaudeWrapped(wrap) = &*self.form {
-            claude_wrap::prepare(wrap, cwd);
+    /// changes nothing in the folder. Nothing for any other form. Where it cannot be readied, the
+    /// sentence saying why, and the chat is not started.
+    pub fn ready_to_start(&self, cwd: &Path) -> Result<(), String> {
+        match &*self.form {
+            Form::ClaudeWrapped(wrap) => claude_wrap::prepare(wrap, cwd),
+            _ => Ok(()),
         }
     }
 
@@ -9114,8 +9116,6 @@ pub mod wrapper;
 mod arrived_tests;
 #[cfg(test)]
 mod claude_tests;
-#[cfg(all(test, unix))]
-mod claude_wrap_tests;
 #[cfg(test)]
 mod codex_tests;
 #[cfg(test)]

@@ -8,8 +8,10 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import {
   HIBERNATION_CHANGED,
+  HibernateRefusedNotice,
   HibernatedNotice,
   UnsentNotice,
+  hibernateRefused,
   useHibernationChanges,
 } from "./HibernatedNotice";
 import type { ChatHibernation, HandedBack } from "./bindings";
@@ -244,5 +246,36 @@ describe("what a woken chat never read, handed back (SC-4j, #7639)", () => {
       await Promise.resolve();
     });
     expect(screen.queryByRole("status", { name: "Not sent" })).toBeNull();
+  });
+});
+
+describe("why a chat was not hibernated (#7677)", () => {
+  it("goes once a later Hibernate takes, so the pane never shows it beside the band", async () => {
+    const held = core(null);
+    render(
+      <>
+        <HibernatedNotice plane={PLANE} session={7} onResume={() => {}} />
+        <HibernateRefusedNotice plane={PLANE} session={7} />
+      </>,
+    );
+    act(() => hibernateRefused(PLANE, 7, "Not hibernated: this chat is asking you something."));
+    expect(await screen.findByRole("status", { name: "Not hibernated" })).toBeVisible();
+    held.hibernate(BY_YOU);
+    await act(async () => {
+      await emit(HIBERNATION_CHANGED, { plane: PLANE, session: 7, hibernated: true });
+    });
+    expect(await screen.findByRole("status", { name: "Hibernated" })).toBeVisible();
+    expect(screen.queryByRole("status", { name: "Not hibernated" })).toBeNull();
+  });
+
+  it("stays on the pane of a chat that is still not hibernated, until it is put away", async () => {
+    core(null);
+    render(<HibernateRefusedNotice plane={PLANE} session={8} />);
+    act(() =>
+      hibernateRefused(PLANE, 8, "Not hibernated: this chat is paused. Let it go on first."),
+    );
+    expect(await screen.findByRole("status", { name: "Not hibernated" })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("status", { name: "Not hibernated" })).toBeNull();
   });
 });
