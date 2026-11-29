@@ -364,17 +364,20 @@ fn a_workflow_too_large_to_show_is_held_and_says_plainly_its_lines_are_not_shown
         panic!("held");
     };
     let (shown, digest) = held.shown(id).unwrap();
-    let unshown = shown
+    let at = shown
         .rows
         .iter()
-        .find(|r| r.label == "CI files not shown")
+        .position(|r| r.label == "CI files not shown")
         .unwrap_or_else(|| panic!("said plainly: {shown:?}"));
+    let unshown = &shown.rows[at];
     assert!(
         unshown.value.starts_with(&format!(
-            "{WORKFLOW}: 10003 lines changed, too large to show here."
+            "{WORKFLOW}: +10000 / −3 lines, too large to show here."
         )) && unshown.value.contains("approving pushes it unseen"),
         "{unshown:?}"
     );
+    // It stands beside the list of CI files it is one of (Q340.6), not after the sign-in.
+    assert_eq!(shown.rows[at - 1].label, "CI files", "{shown:?}");
     // Held for the person's two presses, as any CI-file push is.
     press(&held, &world, id, &digest).unwrap();
     assert!(forge.log().is_empty());
@@ -416,6 +419,100 @@ fn beside_a_workflow_too_large_to_show_a_small_one_is_still_shown_line_by_line()
         .map(|f| (f.path.as_str(), f.shown))
         .collect();
     assert_eq!(shown, vec![(big, false), (WORKFLOW, true)]);
+}
+
+#[test]
+fn a_large_workflow_sorted_first_never_spends_the_room_a_small_one_after_it_is_shown_in() {
+    purlis_core::unsteered!();
+    // The existing test's large file is more than the ask shows on its own. This one fits alone,
+    // and with the small one beside it does not: read in path order, it would take the room and
+    // the small change after it would read "too large to show here", which is untrue (F1).
+    let clone = Clone::new();
+    git(&clone.path, &["checkout", "-q", "-b", "two", "main"]);
+    let big = ".github/workflows/a-big.yml";
+    write(
+        &clone.path,
+        big,
+        &"# padding line that makes the patch big\n".repeat(6_300),
+    );
+    let release = ".github/workflows/release.yml";
+    write(
+        &clone.path,
+        release,
+        &"  - run: echo a step of the release\n".repeat(160),
+    );
+    commit(&clone.path, "two");
+    let tip = clone.sha("HEAD");
+    let main = clone.sha("main");
+    let patch_of = |paths: &[&str]| {
+        let mut args = vec!["diff-tree", "-r", "-p", main.as_str(), tip.as_str(), "--"];
+        args.extend_from_slice(paths);
+        git(&clone.path, &args).stdout.len()
+    };
+    let most = purlis_core::heldact::MOST_DIFF;
+    assert!(patch_of(&[big]) <= most, "the large one fits on its own");
+    assert!(patch_of(&[big, release]) > most, "the two do not fit");
+
+    let PushCheck::Hold(diff) = check_push(Kind::GitHub, None, &clone.trees(), &main, &tip) else {
+        panic!("held");
+    };
+    assert!(
+        diff.diff.contains("+  - run: echo a step of the release"),
+        "the small one is shown"
+    );
+    let shown: Vec<(&str, bool)> = diff
+        .changes
+        .iter()
+        .filter(|f| f.ci)
+        .map(|f| (f.path.as_str(), f.shown))
+        .collect();
+    assert_eq!(shown, vec![(big, false), (release, true)]);
+}
+
+#[test]
+fn a_ci_file_too_large_to_show_is_counted_as_added_and_removed_and_a_removed_one_says_so() {
+    purlis_core::unsteered!();
+    let clone = Clone::new();
+    let gone = ".github/workflows/gone.yml";
+    write(
+        &clone.path,
+        gone,
+        &"# padding line that makes the patch big\n".repeat(10_000),
+    );
+    commit(&clone.path, "a large workflow on main");
+    git(&clone.path, &["checkout", "-q", "-b", "drop", "main"]);
+    git(&clone.path, &["rm", "-q", gone]);
+    write(
+        &clone.path,
+        WORKFLOW,
+        &"# padding line that makes the patch big\n".repeat(10_000),
+    );
+    commit(&clone.path, "drop one, grow another");
+    let tip = clone.sha("HEAD");
+    let PushCheck::Hold(diff) =
+        check_push(Kind::GitHub, None, &clone.trees(), &clone.sha("main"), &tip)
+    else {
+        panic!("held");
+    };
+    let said = |path: &str| {
+        purlis_core::heldact::too_large_to_show(
+            diff.changes.iter().find(|f| f.path == path).unwrap(),
+        )
+    };
+    let grown = said(WORKFLOW);
+    assert!(
+        grown.starts_with(&format!(
+            "{WORKFLOW}: +10000 / −3 lines, too large to show here."
+        )) && grown.contains("at the new tip"),
+        "{grown}"
+    );
+    let removed = said(gone);
+    assert!(
+        removed.starts_with(&format!(
+            "{gone}: removed, −10000 lines, too large to show here."
+        )) && !removed.contains("new tip"),
+        "{removed}"
+    );
 }
 
 #[test]
@@ -515,6 +612,9 @@ fn a_push_more_than_purlis_sends_is_refused_in_purlis_words_not_the_forges() {
         said.starts_with("purlis did not send the push: ") && !said.contains("forge did not"),
         "{said}"
     );
+    // Every cause of it is permanent for this tip, so the ask ends: nothing waits to be pressed.
+    assert!(held.shown(id).is_none(), "the ask must end");
+    assert!(forge.log().is_empty());
 }
 
 #[test]
@@ -747,4 +847,55 @@ fn a_forge_refusal_that_is_not_the_second_sign_ins_keeps_the_ask_waiting() {
     assert!(matches!(refused, NotDone::Forge(_)), "{refused:?}");
     assert_eq!(second.refusals(), 0);
     assert!(held.shown(id).is_some(), "the ask waits again");
+}
+
+#[test]
+fn a_push_of_more_files_than_purlis_sends_is_refused_before_the_person_approves_it() {
+    purlis_core::unsteered!();
+    let clone = Clone::new();
+    git(&clone.path, &["checkout", "-q", "-b", "wide", "main"]);
+    for n in 0..purlis_core::heldact::MOST_FILES {
+        write(&clone.path, &format!("src/f{n}.rs"), "// one\n");
+    }
+    write(&clone.path, WORKFLOW, "name: ci2\non: push\njobs: {}\n");
+    commit(&clone.path, "wide");
+    let tip = clone.sha("HEAD");
+    let (forge, held) = (forge_at(&clone), HeldActs::default());
+    let (second, rec) = (Second::there(), Rec::acme());
+    let trees = clone.trees();
+    let world = world(&forge, &trees, &second, &rec);
+    let asked = held.ask(&world, 1, true, &push("wide", &tip), 10);
+    let Asked::Refused(Refused::CiDiff(why)) = &asked else {
+        panic!("refused before any press: {asked:?}")
+    };
+    assert!(
+        why.contains(&format!(
+            "more than {} files",
+            purlis_core::heldact::MOST_FILES
+        )),
+        "{why}"
+    );
+    assert!(forge.log().is_empty());
+}
+
+#[test]
+fn a_path_that_is_not_a_ci_file_with_a_character_that_draws_nothing_refuses_the_push() {
+    purlis_core::unsteered!();
+    let clone = Clone::new();
+    git(&clone.path, &["checkout", "-q", "-b", "hidden", "main"]);
+    // A right-to-left override in a source file's name: the summary of the push draws every path
+    // (#8274), so it must never reach it raw.
+    write(&clone.path, "src/a\u{202e}sr.b", "// x\n");
+    write(&clone.path, WORKFLOW, "name: ci2\non: push\njobs: {}\n");
+    commit(&clone.path, "hidden");
+    let tip = clone.sha("HEAD");
+    let (forge, held) = (forge_at(&clone), HeldActs::default());
+    let (second, rec) = (Second::there(), Rec::acme());
+    let trees = clone.trees();
+    let world = world(&forge, &trees, &second, &rec);
+    let asked = held.ask(&world, 1, true, &push("hidden", &tip), 10);
+    let Asked::Refused(Refused::CiDiff(why)) = &asked else {
+        panic!("refused: {asked:?}")
+    };
+    assert!(why.contains("draws nothing"), "{why}");
 }

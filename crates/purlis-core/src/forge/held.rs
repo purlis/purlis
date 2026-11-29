@@ -246,7 +246,7 @@ impl GitHubHeld {
         base: &HeadSha,
         new_branch: bool,
     ) -> Result<(), PushError> {
-        ref_name(branch.as_str())?;
+        ref_name(branch.as_str()).map_err(PushError::NotSent)?;
         let path = Self::repo_path(repo);
         // The lease, read before anything is sent: the branch must be where the ask showed it (or
         // not be there at all). A forge's non-forced update accepts any fast-forward of the
@@ -256,16 +256,15 @@ impl GitHubHeld {
         match (new_branch, &now) {
             (false, Some(at)) if at == base => {}
             (false, _) => {
-                return Err(format!(
+                return Err(PushError::NotSent(format!(
                     "the branch is no longer at {}, so nothing was pushed",
                     &base.as_str()[..12]
-                )
-                .into());
+                )));
             }
             (true, Some(_)) => {
-                return Err("the branch exists now, so nothing was pushed"
-                    .to_owned()
-                    .into());
+                return Err(PushError::NotSent(
+                    "the branch exists now, so nothing was pushed".to_owned(),
+                ));
             }
             (true, None) => {}
         }
@@ -821,22 +820,21 @@ impl GitLabHeld {
         tip: &HeadSha,
         new_branch: bool,
     ) -> Result<(), PushError> {
-        ref_name(branch.as_str())?;
+        ref_name(branch.as_str()).map_err(PushError::NotSent)?;
         // The lease: the branch is read right before, and must be where the ask said.
         let now = self.branch_tip(repo, branch)?;
         match (new_branch, &now) {
             (false, Some(at)) if at == base => {}
             (false, _) => {
-                return Err(format!(
+                return Err(PushError::NotSent(format!(
                     "the branch is no longer at {}, so nothing was pushed",
                     &base.as_str()[..12]
-                )
-                .into());
+                )));
             }
             (true, Some(_)) => {
-                return Err("the branch exists now, so nothing was pushed"
-                    .to_owned()
-                    .into());
+                return Err(PushError::NotSent(
+                    "the branch exists now, so nothing was pushed".to_owned(),
+                ));
             }
             (true, None) => {}
         }

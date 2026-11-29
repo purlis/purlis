@@ -229,9 +229,16 @@ impl Prepared {
     }
 }
 
-/// **One changed file's lines**, as git counts them: its path, and the lines it adds and removes,
-/// or `None` where git counts none (a binary file).
-pub type Counted = (String, Option<(u64, u64)>);
+/// **One changed file's lines**, as git counts them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Counted {
+    /// The path, as the tip has it (or the base, for a file the push removes).
+    pub path: String,
+    /// The lines it adds and removes, or `None` where git counts none (a binary file).
+    pub lines: Option<(u64, u64)>,
+    /// Whether the new tip has no such file: the push removes it.
+    pub gone: bool,
+}
 
 /// **The trees of a clone**: the pushed commit's tree against the base's, as [`ci`] reads them.
 pub trait Trees: Send + Sync {
@@ -267,6 +274,18 @@ pub trait Trees: Send + Sync {
     /// A store that cannot say counts nothing, and a CI file too large to show is then refused.
     fn counted(&self, _against: &HeadSha, _tip: &HeadSha) -> Result<Vec<Counted>, String> {
         Ok(Vec::new())
+    }
+    /// **How large each of `paths` is, the file at `against` and the file at `tip` together**, in
+    /// bytes: a file one side lacks counts nothing there. The ask shows CI files smallest first by
+    /// it, so a large file never takes the room a small one is shown in (#8275). A store that
+    /// cannot say has no order to show them in, and the push is refused.
+    fn sizes(
+        &self,
+        _against: &HeadSha,
+        _tip: &HeadSha,
+        _paths: &[String],
+    ) -> Result<Vec<(String, u64)>, String> {
+        Err("no clone".to_owned())
     }
     /// The message of the commit `tip`, as a push of it sends it. A store that cannot say has no
     /// push to show.
@@ -363,7 +382,9 @@ pub enum PushError {
     /// Any other refusal or failure, in the forge's words.
     Failed(String),
     /// **purlis refused to send it**, in its words: the tip's files could not be read within
-    /// what purlis sends through the forge's API, say. The forge was asked nothing (#8275).
+    /// what purlis sends through the forge's API, the branch is no longer where the ask showed
+    /// it, or its name is not one git allows. The forge was asked nothing (#8275), and the ask
+    /// ends ([`NotDone::NotSent`]).
     NotSent(String),
 }
 

@@ -104,8 +104,10 @@ pub enum NotDone {
     #[error("the forge did not do it: {0}")]
     Forge(String),
     /// purlis did not send it, in its words: the push was more than purlis sends through the
-    /// forge's API, say (#8275). The forge was asked nothing. The ask waits.
-    #[error("purlis did not send the push: {0}")]
+    /// forge's API, the branch had moved from the base the ask showed, or its name is not one git
+    /// allows (#8275). The forge was asked nothing. Every such cause is permanent for this tip, so
+    /// **the ask ends**: pressing again could never send it.
+    #[error("purlis did not send the push: {0}. The ask has ended")]
     NotSent(String),
     /// The forge answered 401 to the second sign-in: it is dead and sending the push again can
     /// never work, so the ask ends. Carries the host and the forge's words.
@@ -413,8 +415,9 @@ impl HeldActs {
                 by: scope_of(by),
                 forked,
             }))),
-            // The second sign-in is dead: the ask ends, with no offer to press once more.
-            Err(why @ NotDone::SecondSignInRefused { .. }) => Err(why),
+            // The second sign-in is dead, or purlis could never send this push: the ask ends, with
+            // no offer to press once more.
+            Err(why @ (NotDone::SecondSignInRefused { .. } | NotDone::NotSent(_))) => Err(why),
             Err(why) => {
                 let mut state = locked(&self.state);
                 // The ask waits again, as it was, unless the chat asked it again meanwhile.
