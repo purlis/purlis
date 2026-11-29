@@ -154,7 +154,8 @@ function rowAndKey(
   if (!(target instanceof Element)) return null;
   const row = target.closest('[role="row"]');
   if (!(row instanceof HTMLElement)) return null;
-  if (row.closest('[data-scope="list"][data-part="keys"]') !== list) return null;
+  // The row's own list, not a list inside one of this list's rows: its grid's keys element.
+  if (row.closest('[role="grid"]')?.closest('[data-part="keys"]') !== list) return null;
   const control = target.closest(OWN_CONTROLS);
   if (control !== null && control !== row && row.contains(control)) return null;
   const said = row.getAttribute("data-key");
