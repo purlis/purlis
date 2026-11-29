@@ -15,6 +15,19 @@
 //!   ([`Tally::doors`]).
 //! - **Scoped to the test**: [`counted`] opens a scope of its own, so tests running at once on
 //!   other threads never count into it.
+//! - **A long-lived thread is handed its scope** (D25.3): it takes an `Option<Carried>` as an
+//!   argument where it is built (through a test constructor; production passes none), keeps it,
+//!   and calls [`Carried::enter`] for each unit of work: each run, each measure, each poll. It
+//!   never takes [`carried`] from the thread that builds it: a sweeper built where a project opens
+//!   would put its work into the opening thread's count. A thread handed none counts in none;
+//!   [`Tally::doors`] says which.
+//! - **Read part way** ([`Carried::snapshot`]): the tally so far, without closing the scope, so
+//!   a zero and its positive control can share one scope.
+//! - **Every zero count has a positive control.** A test that asserts a zero count also asserts,
+//!   in the same scope, a case that must count at least one (or `doors` at least one), so a scope
+//!   that never reached the work cannot pass. Where both are in one scope, the zero is the
+//!   difference of two snapshots taken around its work ([`Tally::since`]), and the control is
+//!   read after it, from a third: an exact total over both is not a zero.
 //! - **Nothing outside a test build.** The noting calls compile to nothing, and [`Carried`] holds
 //!   nothing, unless the crate is built for its own tests or with `test-support`: the product
 //!   pays no lookup for a count nobody reads.
@@ -39,9 +52,38 @@ pub struct Tally {
     /// Times the work entered a door that carries the scope to its blocking thread
     /// ([`note_a_door`]): none means the work ran somewhere the scope never reached.
     pub doors: usize,
+    /// Times a waiting thread woke because its time came ([`note_a_wakeup`]): never for a stop,
+    /// a release, or a notify with nothing due.
+    pub wakeups: usize,
+    /// Reads of a folder's stamp ([`note_a_stamp_read`]).
+    pub stamp_reads: usize,
+    /// Asks of the app's state cache for its folders' states ([`note_a_state_ask`]).
+    pub state_asks: usize,
     /// What each program started was asked to run, its program and arguments, in the order the
     /// starts were noted: for a test to print what a count is made of.
     pub programs: Vec<String>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Tally {
+    /// What was counted after `before`, an earlier reading of the same scope: the counts less
+    /// `before`'s, and the programs started since.
+    pub fn since(&self, before: &Tally) -> Tally {
+        Tally {
+            started: self.started.saturating_sub(before.started),
+            plane_reads: self.plane_reads.saturating_sub(before.plane_reads),
+            locks_reads: self.locks_reads.saturating_sub(before.locks_reads),
+            doors: self.doors.saturating_sub(before.doors),
+            wakeups: self.wakeups.saturating_sub(before.wakeups),
+            stamp_reads: self.stamp_reads.saturating_sub(before.stamp_reads),
+            state_asks: self.state_asks.saturating_sub(before.state_asks),
+            programs: self
+                .programs
+                .get(before.programs.len()..)
+                .unwrap_or_default()
+                .to_vec(),
+        }
+    }
 }
 
 /// One scope's counts, shared by every thread it is carried to.
@@ -52,19 +94,26 @@ struct Counts {
     plane_reads: AtomicUsize,
     locks_reads: AtomicUsize,
     doors: AtomicUsize,
+    wakeups: AtomicUsize,
+    stamp_reads: AtomicUsize,
+    state_asks: AtomicUsize,
     programs: std::sync::Mutex<Vec<String>>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
 impl Counts {
-    /// Read once the work is done: every thread that counted into it was joined first, and the
-    /// join orders their adds before these loads, so `Relaxed` reads them all.
+    /// Read once the work is done, or part way ([`Carried::snapshot`]): every thread that
+    /// counted into it was joined first, or handed back what it did over a channel, and either
+    /// orders its adds before these loads, so `Relaxed` reads them all.
     fn tally(&self) -> Tally {
         Tally {
             started: self.started.load(Ordering::Relaxed),
             plane_reads: self.plane_reads.load(Ordering::Relaxed),
             locks_reads: self.locks_reads.load(Ordering::Relaxed),
             doors: self.doors.load(Ordering::Relaxed),
+            wakeups: self.wakeups.load(Ordering::Relaxed),
+            stamp_reads: self.stamp_reads.load(Ordering::Relaxed),
+            state_asks: self.state_asks.load(Ordering::Relaxed),
             programs: self
                 .programs
                 .lock()
@@ -127,6 +176,23 @@ impl Carried {
         }
         #[cfg(not(any(test, feature = "test-support")))]
         then()
+    }
+
+    /// Runs one unit of a long-lived thread's work in this scope, noting one door
+    /// ([`note_a_door`]): the thread was handed the scope, and this is where it used it.
+    pub fn enter<T>(&self, work: impl FnOnce() -> T) -> T {
+        self.within(|| {
+            note_a_door();
+            work()
+        })
+    }
+
+    /// The scope's tally so far, without closing it: none for a scope that holds none.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn snapshot(&self) -> Tally {
+        self.counts
+            .as_ref()
+            .map_or_else(Tally::default, |counts| counts.tally())
     }
 }
 
@@ -191,6 +257,25 @@ pub fn note_a_door() {
     note(|counts| &counts.doors);
 }
 
+/// A waiting thread woke because its time came. Never for a stop, a release, or a notify
+/// with nothing due.
+pub fn note_a_wakeup() {
+    #[cfg(any(test, feature = "test-support"))]
+    note(|counts| &counts.wakeups);
+}
+
+/// A folder's stamp is being read.
+pub fn note_a_stamp_read() {
+    #[cfg(any(test, feature = "test-support"))]
+    note(|counts| &counts.stamp_reads);
+}
+
+/// The app's state cache is being asked for its folders' states.
+pub fn note_a_state_ask() {
+    #[cfg(any(test, feature = "test-support"))]
+    note(|counts| &counts.state_asks);
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use std::process::Command;
@@ -231,7 +316,9 @@ mod tests {
 
         /// Runs `unit` on the worker's thread and waits for it.
         fn run(&self, unit: impl FnOnce() + Send + 'static) {
-            self.units.send(Box::new(unit)).expect("the worker takes it");
+            self.units
+                .send(Box::new(unit))
+                .expect("the worker takes it");
             self.done.recv().expect("the worker ran it");
         }
     }

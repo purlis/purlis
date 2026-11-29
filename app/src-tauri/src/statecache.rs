@@ -46,6 +46,7 @@ use std::time::{Duration, Instant};
 
 use notify::event::{EventKind, ModifyKind};
 use notify::{EventHandler, RecursiveMode, Watcher};
+use purlis_core::forklock::counting::{self, Carried};
 
 /// What one folder's read said: the count of uncommitted files, or why it could not be read.
 pub type Read = (Option<u32>, Option<String>);
@@ -153,7 +154,9 @@ impl Entry {
 #[derive(Default)]
 struct Shared {
     entries: HashMap<PathBuf, Entry>,
-    queue: VecDeque<PathBuf>,
+    /// Each folder waiting for a worker, with the scope of the ask that queued it, so what its
+    /// read starts counts where the asker counts (`counting`, R-623): none outside a test build.
+    queue: VecDeque<(PathBuf, Carried)>,
     workers: usize,
     /// The workers reading a folder now; the others are about to take one from the queue.
     busy: usize,
@@ -365,6 +368,8 @@ impl StateCache {
     /// that round has had.
     pub fn states(&self, folders: &[Folder], round: Option<Round>) -> (Round, Vec<Said>) {
         let inner = &self.0;
+        counting::note_a_state_ask();
+        let scope = counting::carried();
         let (round, since, begun) = lock(&inner.shared.0).round(round, Instant::now());
         let keys: Vec<PathBuf> = folders
             .iter()
@@ -403,7 +408,7 @@ impl StateCache {
                         let ready = entry.began.map_or(now, |began| began + READ_EVERY);
                         if ready <= now {
                             entry.reading = true;
-                            guard.queue.push_back(key.clone());
+                            guard.queue.push_back((key.clone(), scope.clone()));
                             queued = true;
                         } else {
                             due = Some(due.map_or(ready, |d| d.min(ready)));
@@ -482,7 +487,7 @@ impl Inner {
                 Ok(()) => shared.workers += 1,
                 Err(err) if shared.workers == 0 => {
                     let why = format!("No thread could be started to read this folder: {err}");
-                    for key in std::mem::take(&mut shared.queue) {
+                    for (key, _) in std::mem::take(&mut shared.queue) {
                         if let Some(entry) = shared.entries.get_mut(&key) {
                             entry.reading = false;
                             entry.fresh = true;
@@ -502,9 +507,9 @@ impl Inner {
     fn work(&self) {
         let (shared, finished) = &*self.shared;
         loop {
-            let (key, path, heard, began) = {
+            let (key, path, heard, began, scope) = {
                 let mut guard = lock(shared);
-                let Some(key) = guard.queue.pop_front() else {
+                let Some((key, scope)) = guard.queue.pop_front() else {
                     guard.workers -= 1;
                     return;
                 };
@@ -513,12 +518,12 @@ impl Inner {
                 };
                 let began = Instant::now();
                 entry.began = Some(began);
-                let took = (key, entry.path.clone(), entry.heard, began);
+                let took = (key, entry.path.clone(), entry.heard, began, scope);
                 guard.busy += 1;
                 took
             };
             self.reads.fetch_add(1, Ordering::Relaxed);
-            let said = (self.read)(&path);
+            let said = scope.enter(|| (self.read)(&path));
             let mut guard = lock(shared);
             guard.busy -= 1;
             let Some(entry) = guard.entries.get_mut(&key) else {
