@@ -438,6 +438,10 @@ const NOT_FOLLOWED: Readonly<Record<string, string>> = {
     "a parameter: the closure `batches` runs over the batches held; it writes no words",
   "app/src-tauri/src/curation.rs: StartRefused::from":
     "carries the sentence it is handed into a start refusal's words, unchanged: it writes none",
+  "app/src-tauri/src/skilldrafts.rs: crate::curation::StartRefused::from":
+    "curation.rs's StartRefused::from, called where the door is now named: it writes none",
+  "app/src-tauri/src/themegallery.rs: crate::curation::StartRefused::from":
+    "curation.rs's StartRefused::from, called where the door is now named: it writes none",
 };
 
 /**
@@ -1381,6 +1385,21 @@ function faultsOf(place: Place): string[] {
   );
 }
 
+/**
+ * **Where "landed" is the right word** (R-608): a cross-repo change's member lands, which is
+ * CONTEXT.md's term and D21.1's "Land the change…", so a sentence written under `change/` says
+ * it of a member, not of a branch. Anywhere else it is retired like the others, and a use that
+ * is not about a branch is a debt entry with its reason, not an exception here.
+ */
+const LANDED_IS_A_CHANGE_S_WORD = "crates/purlis-core/src/change/";
+const LANDED = "a retired term: say on its base or carried, not landed";
+
+/** The retired terms a string the window shows uses, but "landed" under `change/`. */
+const retiredOf = ({ file, text }: Said) =>
+  retiredTerms(text, "shown").filter(
+    (fault) => !(fault === LANDED && file.startsWith(LANDED_IS_A_CHANGE_S_WORD)),
+  );
+
 describe("the errors a command answers the window with", () => {
   const place = commandErrors("x.rs");
   const texts = (source: string) => shownIn(source, place).map((one) => one.text);
@@ -1930,9 +1949,32 @@ describe("the window's copy written in Rust", { timeout: 30_000 }, () => {
     expect(unique(notRead).filter((key) => NOT_READ[key] === undefined)).toEqual([]);
   });
 
+  it("the Rust copy guard refuses a planted stale and spares a change's landed (R-608)", () => {
+    const card = PLACES.find(({ file }) => file === "crates/purlis-core/src/harness_card.rs");
+    if (card === undefined) throw new Error("the harness card's empty state left PLACES");
+    const planted = shownOf(
+      oneFile(
+        card.file,
+        `empty: Empty { headline: "No harness yet".into(), body: Some("The list is stale.".into()), offer: None },`,
+      ),
+      card,
+    );
+    expect(planted.map(retiredOf)).toEqual([
+      [],
+      ["a retired term: say when it was measured, not stale"],
+    ]);
+    // A change's member lands: CONTEXT.md's own word, so change/ is not asked to drop it.
+    const landed = "…: blocker … has not landed (…).";
+    const said = (file: string): Said => ({ file, text: landed, start: 0, line: 1 });
+    expect(retiredOf(said("crates/purlis-core/src/change/land.rs"))).toEqual([]);
+    expect(retiredOf(said("crates/purlis-core/src/worktree/mod.rs"))).toEqual([
+      "a retired term: say on its base or carried, not landed",
+    ]);
+  });
+
   it("says no retired term but the ones listed as debt or as the terminal's words (#602)", () => {
     const retired = ALL.flatMap(shown)
-      .filter(({ text }) => retiredTerms(text, "shown").length > 0)
+      .filter((said) => retiredOf(said).length > 0)
       .map(keyOf);
     expect(unique(retired)).toEqual(
       unique([...Object.keys(RETIRED_TERM_DEBT), ...Object.keys(TERMINAL_WORDS)]),

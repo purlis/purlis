@@ -1,10 +1,10 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState } from "react";
-import { useOnShownAgain } from "./projectShown";
+import { useState } from "react";
 import { commands, type PlaneId } from "./bindings";
 import { Notice } from "./Notice";
+import { READS, useRead, wroteThrough } from "./reads";
 
 /**
  * **The one-time offer of the sandbox to a project made before it existed** (ADR 0067 §1,
@@ -23,42 +23,24 @@ import { Notice } from "./Notice";
  * window without answering leaves it to be asked next time.
  */
 export function SandboxOffer({ plane }: { plane: PlaneId }) {
-  const [due, setDue] = useState(false);
-  // The harnesses never sandboxed on this machine (`sandbox::never_on`): said by name, so
-  // "every new chat runs sandboxed" never reads as covering them.
-  const [never, setNever] = useState<readonly string[]>([]);
+  // Read from the project's sandbox state (`reads.ts`) as it is first drawn, and again each
+  // time its project comes back to the front (`projectShown.tsx`): a view that is kept is not
+  // built again, and nothing else says the offer was answered elsewhere meanwhile. A project
+  // whose state cannot be read is offered nothing: the offer can wait.
+  const state = useRead(READS.sandboxState(plane));
   const [trouble, setTrouble] = useState<string>();
 
-  // Read as it is first drawn, and again each time its project comes back to the front
-  // (`projectShown.tsx`): a view that is kept is not built again, and nothing else says the
-  // offer was answered elsewhere meanwhile.
-  const [again, setAgain] = useState(0);
-  useOnShownAgain(() => setAgain((n) => n + 1));
-  useEffect(() => {
-    let live = true;
-    void commands
-      .sandboxState(plane)
-      .then((said) => {
-        if (live && said.status === "ok") {
-          setDue(said.data?.offer === true);
-          setNever(said.data?.never ?? []);
-        }
-      })
-      // A project whose state cannot be read is offered nothing: the offer can wait.
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [plane, again]);
-
-  if (!due) return null;
+  if (state?.offer !== true) return null;
+  // The harnesses never sandboxed on this machine (`sandbox::never_on`): said by name, so
+  // "every new chat runs sandboxed" never reads as covering them.
+  const never = state.never ?? [];
 
   const answer = (turnOn: boolean) =>
     void commands
       .answerSandboxOffer(plane, turnOn)
       .then((said) => {
         if (said.status === "ok") {
-          setDue(said.data?.offer === true);
+          wroteThrough(READS.sandboxState(plane), said.data);
           setTrouble(undefined);
         } else setTrouble(said.error);
       })

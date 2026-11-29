@@ -34,7 +34,7 @@ pub struct KubeContext {
 #[tauri::command]
 #[specta::specta]
 pub async fn kube_contexts() -> Result<Vec<KubeContext>, String> {
-    crate::off_the_window(READING_KUBECONFIG, || {
+    crate::answer("kube_contexts", READING_KUBECONFIG, || {
         let view = kubectl_view(&["config", "view", "-o", "json"])?;
         Ok(listed(&view))
     })
@@ -52,7 +52,7 @@ pub async fn point_kubectl(
     context: String,
 ) -> Result<String, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(READING_KUBECONFIG, move || {
+    crate::answer("point_kubectl", READING_KUBECONFIG, move || {
         point(held.chats(), session, &context, &kubectl_view)
     })
     .await

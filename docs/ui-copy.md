@@ -218,8 +218,10 @@ English and passes.
 
 A rule of its own, `retiredTerms` in `copy.ts`, refuses **the retired terms** in text the window
 shows (FR-3, ADR 0072): _plane_ (say project), _worktree_ and _piece_ (say branch, or its
-folder), and _sync_ anywhere but `purlis sync` and the _Sync repos_ row. _A piece of_ is
-English and passes. A code span, a path, an id and an assignment (`NAME=value`) are not read
+folder), _sync_ anywhere but `purlis sync` and the _Sync repos_ row, _landed_ (say on its
+base, or carried) and _stale_ (say when it was measured; R-608). _A piece of_ is English and
+passes. A cross-repo change's member lands, so the Rust guard does not read _landed_ in
+`crates/purlis-core/src/change/`. A code span, a path, an id and an assignment (`NAME=value`) are not read
 as words, but a hyphenated word is: _plane-wide_ is refused. The code and the plane format
 still say plane until the rename lands, so only shown text is read. Both guards run it, each
 with a debt list of its own (`RETIRED_TERM_DEBT`), exact and with a reason per entry, so paying
