@@ -124,7 +124,10 @@ fn listed(loaded: machine::Loaded) -> ThisMachine {
 #[specta::specta]
 pub async fn forget_project(planes: tauri::State<'_, Planes>, path: String) -> Result<(), String> {
     let store = planes.machine_store();
-    crate::off_the_window(WRITING, move || store.forget(Path::new(&path))).await
+    crate::answer("forget_project", WRITING, move || {
+        store.forget(Path::new(&path))
+    })
+    .await
 }
 
 /// What this page's commands name their work, off the window's thread (#1949): each writes this
@@ -142,7 +145,7 @@ pub async fn locate_project(
     picked: String,
 ) -> Result<String, String> {
     let store = planes.machine_store();
-    crate::off_the_window(WRITING, move || {
+    crate::answer("locate_project", WRITING, move || {
         store
             .locate(Path::new(&gone), Path::new(&picked))
             .map(|found| found.display().to_string())
@@ -156,7 +159,10 @@ pub async fn locate_project(
 #[specta::specta]
 pub async fn revoke_approval(planes: tauri::State<'_, Planes>, path: String) -> Result<(), String> {
     let store = planes.machine_store();
-    crate::off_the_window(WRITING, move || store.revoke(Path::new(&path))).await
+    crate::answer("revoke_approval", WRITING, move || {
+        store.revoke(Path::new(&path))
+    })
+    .await
 }
 
 /// Pins or unpins a project, or one workspace in it, by the path the store holds it under —
@@ -172,7 +178,7 @@ pub async fn pin_on_this_machine(
     at: Option<u32>,
 ) -> Result<(), String> {
     let store = planes.machine_store();
-    crate::off_the_window(WRITING, move || {
+    crate::answer("pin_on_this_machine", WRITING, move || {
         let root = Path::new(&path);
         match (workspace, at) {
             (Some(name), Some(at)) if pinned => {

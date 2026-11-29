@@ -1446,28 +1446,32 @@ pub async fn allow_sandbox_block_for_tasks(
     let network = planes.network().cloned();
     let tell = planes.block_teller();
     // Off the window's thread (#1949): each task's grant is judged, audited and kept on disk.
-    crate::off_the_window("keeping your Allow", move || {
-        let done = allow_for_tasks(
-            &plane,
-            &purlis_core::sandbox::Machine::this(),
-            held.chats(),
-            (session, &seen, level),
-            &held.audit_then_record(network.as_ref()),
-            (crate::sandboxing::now_secs(), &|told| tell(told)),
-        )?;
-        // Each task allowed starts its block count again (R-211, Q253), and is the person's
-        // Allow in its Chat log (R-229).
-        for task in &done.answered {
-            crate::pausing::allowed(&held, *task);
-            crate::chatlog::answered_in_the_window(
-                held.hooks(),
-                *task,
-                purlis_core::eventlog::stops::AskGroup::Sandbox,
-                true,
-            );
-        }
-        Ok(done)
-    })
+    crate::answer(
+        "allow_sandbox_block_for_tasks",
+        "keeping your Allow",
+        move || {
+            let done = allow_for_tasks(
+                &plane,
+                &purlis_core::sandbox::Machine::this(),
+                held.chats(),
+                (session, &seen, level),
+                &held.audit_then_record(network.as_ref()),
+                (crate::sandboxing::now_secs(), &|told| tell(told)),
+            )?;
+            // Each task allowed starts its block count again (R-211, Q253), and is the person's
+            // Allow in its Chat log (R-229).
+            for task in &done.answered {
+                crate::pausing::allowed(&held, *task);
+                crate::chatlog::answered_in_the_window(
+                    held.hooks(),
+                    *task,
+                    purlis_core::eventlog::stops::AskGroup::Sandbox,
+                    true,
+                );
+            }
+            Ok(done)
+        },
+    )
     .await
 }
 

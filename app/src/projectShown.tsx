@@ -90,6 +90,29 @@ export function afterPaint(run: () => void): () => void {
 }
 
 /**
+ * **Whether the project this is drawn in is in front and painted there**: true at the mount of
+ * a part drawn in front, false the moment its project goes behind, and true again only once it
+ * has been painted back in front. For a read that asks while it holds (`reads.ts`): a project
+ * that comes back is painted before anything it owes is asked, as {@link useOnShownAgain} has
+ * it. Outside a project, always true.
+ */
+export function useShownAndPainted(): boolean {
+  const shown = useProjectShown();
+  const [painted, setPainted] = useState(shown);
+  const [wasShown, setWasShown] = useState(shown);
+  // Set as it is drawn, not in an effect, so going behind is one draw and not two (React's
+  // "storing information from previous renders").
+  if (shown !== wasShown) {
+    setWasShown(shown);
+    setPainted(false);
+  }
+  useEffect(() => {
+    if (shown && !painted) return afterPaint(() => setPainted(true));
+  }, [shown, painted]);
+  return shown && painted;
+}
+
+/**
  * Calls `run` each time the project this is drawn in comes back to the front, once it has been
  * painted there: where a part reads again what it held while it was away. Never at its mount,
  * which reads for itself, and never outside a project. The latest `run` is the one called.

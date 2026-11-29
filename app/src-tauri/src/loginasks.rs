@@ -1247,20 +1247,24 @@ pub async fn answer_browser_login(
 ) -> Result<Pressed, String> {
     let held = planes.held(&plane)?;
     let network = planes.network().cloned();
-    crate::off_the_window("answering a browser login", move || {
-        pressed(
-            &held,
-            network.as_ref(),
-            &Asked {
-                session,
-                id,
-                press,
-                shown: &shown,
-                typed: typed.as_deref(),
-                reason: reason.as_deref(),
-            },
-        )
-    })
+    crate::answer(
+        "answer_browser_login",
+        "answering a browser login",
+        move || {
+            pressed(
+                &held,
+                network.as_ref(),
+                &Asked {
+                    session,
+                    id,
+                    press,
+                    shown: &shown,
+                    typed: typed.as_deref(),
+                    reason: reason.as_deref(),
+                },
+            )
+        },
+    )
     .await
 }
 

@@ -959,41 +959,44 @@ pub async fn theme_chat(
     let level = level_of(from.as_deref())?;
     let held = planes.held(&at.plane)?;
     let config = config_root()?;
-    crate::curation::off_the_window_refused("starting the theme chat", move || {
-        let root = held.root().to_path_buf();
-        let workspace = at.workspace;
-        let chosen = match theme {
-            None => themechat::chat(&root, workspace.as_deref(), themechat::Asked::New)?,
-            Some(theme) => {
-                let place = Place::read(config, Some(root.clone()), workspace.clone());
-                let card = gallery::cards(&place.shelf())
-                    .into_iter()
-                    .find(|card| card.is(&theme, level))
-                    .ok_or_else(|| {
-                        format!(
-                            "{} is not a theme here any more, so no chat was opened",
-                            purlis_core::shown::short(&theme)
-                        )
-                    })?;
-                themechat::chat(&root, workspace.as_deref(), themechat::Asked::Edit(&card))?
-            }
-        };
-        let shown = workspace.clone().unwrap_or_else(|| {
-            root.file_name().map_or_else(
-                || root.display().to_string(),
-                |name| name.to_string_lossy().into_owned(),
+    crate::answer("theme_chat", "starting the theme chat", move || {
+        crate::curation::kept_whole(move || {
+            let root = held.root().to_path_buf();
+            let workspace = at.workspace;
+            let chosen = match theme {
+                None => themechat::chat(&root, workspace.as_deref(), themechat::Asked::New)?,
+                Some(theme) => {
+                    let place = Place::read(config, Some(root.clone()), workspace.clone());
+                    let card = gallery::cards(&place.shelf())
+                        .into_iter()
+                        .find(|card| card.is(&theme, level))
+                        .ok_or_else(|| {
+                            format!(
+                                "{} is not a theme here any more, so no chat was opened",
+                                purlis_core::shown::short(&theme)
+                            )
+                        })?;
+                    themechat::chat(&root, workspace.as_deref(), themechat::Asked::Edit(&card))?
+                }
+            };
+            let shown = workspace.clone().unwrap_or_else(|| {
+                root.file_name().map_or_else(
+                    || root.display().to_string(),
+                    |name| name.to_string_lossy().into_owned(),
+                )
+            });
+            crate::curation::open_chosen(
+                &held,
+                chosen,
+                &shown,
+                purlis_core::engine::Size { columns, rows },
+                // A theme chat is no curation action: only a direct start's run is said to be asked for.
+                None,
             )
-        });
-        crate::curation::open_chosen(
-            &held,
-            chosen,
-            &shown,
-            purlis_core::engine::Size { columns, rows },
-            // A theme chat is no curation action: only a direct start's run is said to be asked for.
-            None,
-        )
+        })
     })
     .await
+    .map_err(crate::curation::StartRefused::from)?
 }
 
 #[cfg(test)]
