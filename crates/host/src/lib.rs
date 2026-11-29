@@ -48,46 +48,46 @@
 //! program running, with no grace period. Finding another host serving, it has nothing to do,
 //! and exits as a success, so the manager does not start it again.
 
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 mod browsers;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 mod code;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 mod confining;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 mod connector;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 mod grading;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 mod hearing;
 mod hosting;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 mod hostrecord;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 mod killswitch;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 mod lateness;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 mod lifetime;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 mod ownlog;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 mod reach;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 mod recording;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 mod relay;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 mod routing;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 mod serving;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 mod signingin;
 #[cfg(all(unix, any(test, feature = "test-support")))]
 pub mod standin;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 mod stopping;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 mod unattended;
 
 pub use browsers::NotStarted as BrowserNotStarted;

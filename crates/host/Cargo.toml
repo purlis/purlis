@@ -42,6 +42,20 @@ nix = { version = "0.31", default-features = false, features = ["fs", "signal"] 
 # Where a bundle of code is kept while it crosses the link (#2046), removed with it.
 tempfile.workspace = true
 
+
+# T5.1 spike stub (never merges): the portable crates of the unix section above, on Windows too.
+[target."cfg(windows)".dependencies]
+purlis-session-protocol = { path = "../session-protocol" }
+purlis-terminal.workspace = true
+bytes = "1"
+futures = "0.3"
+ulid = "3"
+sha2 = "0.11"
+purlis-same-user.workspace = true
+serde_json.workspace = true
+serde.workspace = true
+tempfile.workspace = true
+
 [features]
 # `standin`: a program that stands in for a terminal's, for tests of what drives the host.
 test-support = []

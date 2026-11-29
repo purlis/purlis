@@ -40,7 +40,7 @@ pub mod cliname;
 pub mod clipath;
 pub mod cloneupdate;
 pub mod cloning;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 pub mod clusterpool;
 pub mod codelink;
 pub mod commitgate;
@@ -83,7 +83,7 @@ pub mod dispatchunattended;
 pub mod dispatchwaits;
 pub mod dispatchwants;
 pub mod dispatchwithin;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 pub mod dockercontext;
 pub mod dockerpool;
 pub mod docsrc;
@@ -94,7 +94,7 @@ pub use purlis_terminal::engine;
 pub mod askrules;
 pub mod browserfiles;
 pub mod browserlimits;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 pub mod browserlogins;
 pub mod browserposture;
 pub mod browserproof;
@@ -141,13 +141,13 @@ pub mod harness_card;
 pub mod harness_declaration;
 pub mod harness_icon;
 pub mod harness_plugin;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 pub(crate) mod held;
 pub mod heldact;
 pub mod heredoc;
 pub mod hibernateafter;
 pub mod hibernatedscreens;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 pub mod hookchannel;
 pub mod hookreg;
 pub mod hookstate;
@@ -168,12 +168,12 @@ pub mod leftwork;
 pub(crate) mod lfsupload;
 #[cfg(test)]
 mod lineartime;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 pub mod linkkey;
 pub mod livesub;
 pub mod localproject;
 pub mod loginask;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 pub mod loginitem;
 pub mod loginstart;
 pub mod looping;
@@ -218,12 +218,12 @@ pub mod planeroot;
 pub mod planesave;
 pub mod plugin;
 pub mod plugin_install;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 pub mod poollimits;
 pub mod poollogins;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 pub mod pools;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 pub mod poolsetup;
 pub mod prerequisites;
 pub mod process;
@@ -263,16 +263,16 @@ pub mod rootupdate;
 pub mod roster;
 pub mod rulespelling;
 pub mod runnercursors;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 pub mod runnerhost;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 pub mod runnerhours;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 pub mod runnerimage;
 pub mod runnerinstall;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 pub mod runnerlink;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 pub mod runners;
 pub mod runnertaint;
 pub mod runnerwrite;
@@ -331,7 +331,7 @@ pub mod testrun;
 pub mod theme;
 pub mod themechat;
 pub mod themepreview;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 pub mod tipsfetched;
 pub mod tomlmerge;
 pub mod toolgate;
@@ -344,9 +344,9 @@ pub mod usage;
 pub mod version;
 pub mod wakeline;
 pub mod wallclock;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 pub mod windowline;
-#[cfg(unix)]
+// T5.1 spike stub (never merges): was #[cfg(unix)]; the port decides what Windows gets here.
 pub mod windownames;
 pub mod windowonly;
 pub mod windowprefs;

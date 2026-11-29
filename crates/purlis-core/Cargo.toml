@@ -385,6 +385,14 @@ nix = { version = "0.31", default-features = false, features = ["signal", "net",
 # in local time, nor its Windows COM settings.
 trash = { version = "5", default-features = false, features = ["freedesktop"] }
 
+# T5.1 spike stub (never merges): the portable crates of the unix section above, on Windows too,
+# so the modules behind them compile and their errors are counted.
+[target."cfg(windows)".dependencies]
+purlis-browser-engine.workspace = true
+purlis-host.workspace = true
+bytes = "1"
+purlis-same-user.workspace = true
+
 [target."cfg(target_os = \"macos\")".dependencies]
 # Keyring items held to charter's app (ruling V90a): the helper that writes them turns the
 # Keychain's dialogs off, so a write it may not make fails instead of asking, and reads the
