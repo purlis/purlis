@@ -481,6 +481,61 @@ mod tests {
         Arc::new(At(AtomicU64::new(now)))
     }
 
+    #[test]
+    fn the_shared_clock_moves_only_when_told() {
+        let clock = VirtualClock::new(1_000_000, 0);
+        let first = (clock.wall(), clock.monotonic());
+        // Work between two readings moves neither.
+        let _ = (0..10_000).map(|n: u64| n.wrapping_mul(n)).sum::<u64>();
+        std::thread::yield_now();
+        assert_eq!((clock.wall(), clock.monotonic()), first);
+        assert_eq!(first, (1_000_000, 0));
+        clock.advance(250);
+        assert_eq!((clock.wall(), clock.monotonic()), (1_000_250, 250));
+        clock.set_wall(5_000_000);
+        assert_eq!((clock.wall(), clock.monotonic()), (5_000_000, 250));
+        clock.set_monotonic(9_000);
+        assert_eq!((clock.wall(), clock.monotonic()), (5_000_000, 9_000));
+        assert_eq!(Clock::now(&clock), 5_000);
+    }
+
+    #[test]
+    fn a_waiting_thread_wakes_once_when_the_clock_passes_its_time() {
+        let clock = Arc::new(VirtualClock::new(1_000_000, 0));
+        let (woke, heard) = std::sync::mpsc::channel();
+        let waiter = {
+            let clock = Arc::clone(&clock);
+            std::thread::spawn(move || {
+                clock.wait_until(60_000);
+                woke.send(clock.monotonic()).expect("the test listens");
+            })
+        };
+        clock.until_waiting(1);
+        for _ in 0..239 {
+            clock.advance(250);
+        }
+        assert_eq!(clock.monotonic(), 59_750);
+        assert_eq!(heard.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
+        assert_eq!(clock.waits_begun(), 1);
+        clock.advance(250);
+        assert_eq!(heard.recv(), Ok(60_000));
+        waiter.join().expect("the waiter");
+        for _ in 0..10 {
+            clock.advance(250);
+        }
+        assert!(heard.try_recv().is_err(), "it woke once");
+        assert_eq!(clock.waits_begun(), 1);
+    }
+
+    #[test]
+    fn the_system_clock_waits_until_its_monotonic_time_has_come() {
+        let clock = SystemClock::new();
+        let at = clock.monotonic() + 20;
+        clock.wait_until(at);
+        assert!(clock.monotonic() >= at);
+        assert!(clock.wall() / 1_000 >= Clock::now(&clock).saturating_sub(1));
+    }
+
     fn account(kind: Kind) -> Account {
         Account {
             kind,
