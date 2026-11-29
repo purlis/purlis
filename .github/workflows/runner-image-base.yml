@@ -1,0 +1,428 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+
+name: runner image base
+
+# **The runner image's OS and apt layer, built on main and pulled by digest** (#8248). The
+# `base` stage of `runner-image/Dockerfile` (Ubuntu, the archive's packages, gh and glab, and the
+# image's user) asked Ubuntu's archive in every build of the image, and an archive outage failed
+# main twice on 2026-11-29 (runs 46242047198 and 46242796504). So the base is built here, from
+# main, for linux/amd64 and linux/arm64, each on a runner of its own architecture, pushed by digest
+# to `ghcr.io/purlis/purlis-runner-base` as a public package under one index tagged
+# `sha-<commit>`, given SLSA build provenance, and pinned by the index's digest in
+# `runner-image/base.json` beside the digest of the Dockerfile's text through that stage. Every
+# build of the runner image, the release's and each CI job's, is then handed that pin as `BASE`
+# and adds purlis's own layers only (`tools/fixture-images.mjs --manifest runner-image/base.json
+# from runner-base`), so no run of a pull request or of main asks the archive for anything. This
+# follows the parity fixture images (#7983, `parity-fixture-images.yml`).
+#
+# Four ways in, and what each makes:
+#
+#   a push to `main`        -> the base, when its pin is missing or behind its stage: built,
+#                              pushed, indexed, attested, checked to pull without signing in,
+#                              and its new pin pushed to `runner-image-base/pins`, whose pull
+#                              request a person opens from the run's notice, and merges.
+#   each Monday             -> the same, whether or not the stage moved, so the base carries the
+#                              archive's security fixes of that week.
+#   `workflow_dispatch`     -> the same, run on `main` only; on any other branch, built only.
+#   a pull request          -> the same builds, pushed nowhere, with a read-only token.
+#
+# **No pull request's code holds anything that writes.** `build`, the one job that runs on a pull
+# request, holds `contents: read`. `publish` and `index` (`packages: write`), `attest` (and
+# `id-token: write`, `attestations: write`) and `pin` (`contents: write`) run only where `plan`
+# says this run publishes, which only a push, a schedule or a run by hand on `main` does, and
+# check out nothing but that commit. No job restores or saves a cache. Every job runs on a
+# GitHub-hosted runner.
+#
+# The pins a publish pushes change `runner-image/base.json`, which is not among the push's paths
+# below, so merging them starts no publish of its own.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - runner-image/Dockerfile
+      - runner-image/fetch-forge-programs.sh
+      - tools/fixture-images.mjs
+      - .github/workflows/runner-image-base.yml
+  pull_request:
+    paths:
+      - runner-image/Dockerfile
+      - runner-image/fetch-forge-programs.sh
+      - runner-image/base.json
+      - tools/fixture-images.mjs
+      - .github/workflows/runner-image-base.yml
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+# One publish at a time, never cancelled once started; a pull request's run is grouped by its
+# ref and superseded by its next push.
+concurrency:
+  group: runner-image-base-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/purlis-runner-base
+
+jobs:
+  plan:
+    name: what this run makes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+      build: ${{ steps.plan.outputs.build }}
+      sha: ${{ steps.plan.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [ "$REF" = refs/heads/main ] && { [ "$EVENT" = push ] || [ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ]; }; then
+            publish=true
+          else
+            publish=false
+          fi
+          # A push or a pull request builds a base whose pin its stage has moved past; the week's
+          # run and a run by hand build it anyway, for the archive's fixes since.
+          stale=$(node tools/fixture-images.mjs --manifest runner-image/base.json stale)
+          if [ "$stale" != '[]' ] || [ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ]; then
+            build=true
+          else
+            build=false
+          fi
+          sha=$(git rev-parse HEAD)
+          {
+            echo "publish=$publish"
+            echo "build=$build"
+            echo "sha=$sha"
+          } >> "$GITHUB_OUTPUT"
+          if [ "$build" = false ]; then
+            made='its pin is current, nothing to make'
+          elif [ "$publish" = true ]; then
+            made='built, pushed, attested and its pin pushed to a branch'
+          else
+            made='built, pushed nowhere'
+          fi
+          echo "The runner image's base at \`$sha\`: $made." >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: build (${{ matrix.arch }})
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      PUBLISH: ${{ needs.plan.outputs.publish }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      # gh's and glab's packages, fetched and checked against the Dockerfile's sums; the build is
+      # handed them and runs none of its ADDs. The context is otherwise empty: the base stage
+      # copies nothing in.
+      - name: gh's and glab's packages, checked, and an empty context
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          runner-image/fetch-forge-programs.sh "$ARCH" "$RUNNER_TEMP/forge-programs"
+          mkdir -p "$RUNNER_TEMP/context" "$RUNNER_TEMP/out"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the base into a file
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ runner.temp }}/context
+          file: runner-image/Dockerfile
+          target: base
+          build-contexts: forge-programs-${{ matrix.arch }}=${{ runner.temp }}/forge-programs
+          platforms: linux/${{ matrix.arch }}
+          provenance: false
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ needs.plan.outputs.sha }}
+            org.opencontainers.image.title=purlis runner base
+            org.opencontainers.image.description=the OS and packages purlis's runner image is built on
+            org.opencontainers.image.licenses=Apache-2.0
+          outputs: type=docker,name=purlis-runner-base:candidate,dest=${{ runner.temp }}/out/base.tar
+      # The file's one manifest names the image by its digest; that is the digest pushed. It is
+      # read here alone, and written beside the file for `publish`.
+      - name: Name the file's digest
+        run: |
+          set -euo pipefail
+          digest=$(tar -xOf "$RUNNER_TEMP/out/base.tar" index.json \
+            | jq -r '.manifests | if length == 1 then .[0].digest else error("the file holds \(length) manifests") end')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] \
+            || { echo "::error::the file's manifest is '$digest'"; exit 1; }
+          echo "$digest" > "$RUNNER_TEMP/out/digest"
+          echo "$ARCH: $digest" | tee -a "$GITHUB_STEP_SUMMARY"
+      # What the runner image's last stage takes for granted of its base: the programs, and the
+      # one user, 10001, whose home only it may enter. The runner image's own contract runs on
+      # every image built on it (`runner-image.yml`).
+      - name: The base holds what the runner image is built on
+        run: |
+          set -euo pipefail
+          docker load --input "$RUNNER_TEMP/out/base.tar"
+          docker run --rm purlis-runner-base:candidate sh -c \
+            'git --version && tini --version && gh --version && glab --version && test "$(id -u purlis)" = 10001 && test "$(stat -c %a /home/purlis)" = 700 && ! id ubuntu'
+      - if: env.PUBLISH == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: base-${{ matrix.arch }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    name: push (${{ matrix.arch }})
+    needs: [plan, build]
+    if: needs.plan.outputs.publish == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      packages: write
+    env:
+      ARCH: ${{ matrix.arch }}
+    # No checkout: this job runs nothing of the repository's, only skopeo on the file `build`
+    # made from main's commit.
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: base-${{ matrix.arch }}
+          path: ${{ runner.temp }}
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Untagged, by its digest: nothing names it until `index` does. skopeo sends the file as it
+      # is, and `--preserve-digests` refuses to change its digest.
+      - name: Push the file by its digest
+        run: |
+          set -euo pipefail
+          digest=$(cat "$RUNNER_TEMP/digest")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::build wrote the digest '$digest'"; exit 1; }
+          skopeo copy --preserve-digests "oci-archive:$RUNNER_TEMP/base.tar" "docker://$IMAGE@$digest"
+          mkdir -p "$RUNNER_TEMP/digests"
+          echo "$digest" > "$RUNNER_TEMP/digests/$ARCH"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 7
+
+  # Both architectures' images under one index, tagged `sha-<commit>`, which every build of the
+  # runner image names by its digest and pulls without signing in.
+  index:
+    name: index
+    needs: [plan, publish]
+    if: needs.plan.outputs.publish == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    outputs:
+      digest: ${{ steps.index.outputs.digest }}
+    env:
+      SHA: ${{ needs.plan.outputs.sha }}
+    steps:
+      # By name, never by pattern: a pattern takes whatever any job of the run uploaded under a
+      # name that matches.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: digest-amd64
+          path: ${{ runner.temp }}/digests
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: digest-arm64
+          path: ${{ runner.temp }}/digests
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: One index for both architectures, tagged sha-<commit>
+        id: index
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            [[ "$(cat "$RUNNER_TEMP/digests/$arch")" =~ ^sha256:[0-9a-f]{64}$ ]] \
+              || { echo "::error::digests/$arch holds no sha256 digest"; exit 1; }
+          done
+          docker buildx imagetools create --tag "$IMAGE:sha-$SHA" \
+            "$IMAGE@$(cat "$RUNNER_TEMP/digests/amd64")" \
+            "$IMAGE@$(cat "$RUNNER_TEMP/digests/arm64")"
+          digest=$(docker buildx imagetools inspect "$IMAGE:sha-$SHA" --format '{{json .Manifest}}' | jq -r .digest)
+          # The index holds exactly the two images built, whatever the tag was moved to.
+          children=$(docker buildx imagetools inspect "$IMAGE@$digest" --format '{{json .Manifest}}' \
+            | jq -r '[.manifests[] | "\(.platform.os)/\(.platform.architecture) \(.digest)"] | sort | join(" ")')
+          built="linux/amd64 $(cat "$RUNNER_TEMP/digests/amd64") linux/arm64 $(cat "$RUNNER_TEMP/digests/arm64")"
+          if [ "$children" != "$built" ]; then
+            echo "::error::the index holds $children, not the images built, $built"
+            exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      # Every build of the runner image pulls it without signing in, from a fork's pull request
+      # too, so a package that is not public is a pin nobody can use. A new package starts
+      # private: make it public in its settings and re-run this job.
+      - name: It pulls by digest without signing in
+        env:
+          DIGEST: ${{ steps.index.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if ! skopeo inspect --raw --no-creds "docker://$IMAGE@$DIGEST" > "$RUNNER_TEMP/index.json"; then
+            echo "::error::$IMAGE cannot be pulled without signing in: make the package public in its settings (https://github.com/orgs/${GITHUB_REPOSITORY_OWNER}/packages/container/purlis-runner-base/settings) and re-run this job"
+            exit 1
+          fi
+          served="sha256:$(sha256sum "$RUNNER_TEMP/index.json" | cut -d' ' -f1)"
+          [ "$served" = "$DIGEST" ] || { echo "::error::the registry serves $served for $DIGEST"; exit 1; }
+
+  # **Build provenance on the index**, stored by GitHub and pushed beside it, then verified as the
+  # release's build of the runner image checks it before building on it: signed by this workflow
+  # on main, on a GitHub-hosted runner, for this commit. The one job that may store an
+  # attestation; it checks nothing out and runs nothing of the commit's.
+  attest:
+    name: provenance, attested and verified
+    needs: [plan, index]
+    if: needs.plan.outputs.publish == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      attestations: write
+      contents: read
+      id-token: write
+      packages: write
+    env:
+      SHA: ${{ needs.plan.outputs.sha }}
+      DIGEST: ${{ needs.index.outputs.digest }}
+    steps:
+      - name: The digest attested is a sha256 digest
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::index handed back '$DIGEST'"; exit 1; }
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ needs.index.outputs.digest }}
+          push-to-registry: true
+      - name: The provenance verifies against this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/runner-image-base.yml" \
+            --signer-digest "$GITHUB_WORKFLOW_SHA" \
+            --source-digest "$SHA" \
+            --source-ref refs/heads/main \
+            --deny-self-hosted-runners
+          mkdir -p "$RUNNER_TEMP/pin"
+          echo "$IMAGE@$DIGEST" > "$RUNNER_TEMP/pin/runner-base"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pin-runner-base
+          path: ${{ runner.temp }}/pin/runner-base
+          if-no-files-found: error
+          retention-days: 7
+
+  # The new pin, pushed to one branch a person opens a pull request from, once the index pulls
+  # without signing in and its provenance verifies. GitHub Actions may not open pull requests here,
+  # and one it opened would start no checks; a person's does. Until it merges, a build of the
+  # runner image whose base stage moved builds the base itself, from the archive, and says so.
+  pin:
+    name: push the pin
+    needs: [plan, attest]
+    if: needs.plan.outputs.publish == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          # The token reaches git for the push alone, never the checkout's config.
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pin-runner-base
+          path: ${{ runner.temp }}/pins
+      # The branch is replaced only over this workflow's own commit, or made where there is none:
+      # a commit a person pushed there stops the run, by name, and the lease holds the head seen
+      # against one pushed meanwhile (#8009).
+      - name: Write the pin and push its branch
+        env:
+          TOKEN: ${{ github.token }}
+          SHA: ${{ needs.plan.outputs.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          set -euo pipefail
+          BRANCH=runner-image-base/pins
+          node tools/fixture-images.mjs --manifest runner-image/base.json pin runner-base "$(cat "$RUNNER_TEMP/pins/runner-base")"
+          if git diff --quiet -- runner-image/base.json; then
+            echo "no new pin to push"
+            exit 0
+          fi
+          # The commit's message is the pull request's title and body when it is opened from the
+          # compare page.
+          {
+            echo "Runner image base: pin it by digest"
+            echo
+            echo "The runner image's base of $SHA, built, pushed and attested by $RUN_URL, checked to"
+            echo "pull by digest without signing in. Merging this makes every build of the runner image"
+            echo "start from it instead of asking Ubuntu's archive (#8248)."
+          } > "$RUNNER_TEMP/message"
+          git switch -C "$BRANCH"
+          git commit -q -F "$RUNNER_TEMP/message" -- runner-image/base.json
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git() { command git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" "$@"; }
+          seen=$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)
+          if [ -n "$seen" ]; then
+            git fetch -q --depth=1 origin "$seen"
+            by=$(git log -1 --format=%ae "$seen")
+            if [ "$by" != "$GIT_COMMITTER_EMAIL" ]; then
+              echo "::error title=The pin's branch holds a person's commit::$BRANCH's head $seen is $by's, not this workflow's: merge or delete $BRANCH, then re-run this job"
+              exit 1
+            fi
+          fi
+          git push --force-with-lease="refs/heads/$BRANCH:$seen" origin "HEAD:refs/heads/$BRANCH"
+          compare="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$BRANCH?expand=1"
+          echo "::notice title=Open the pin's pull request::the new pin is on $BRANCH; open its pull request at $compare"
+          echo "The runner image base's new pin is on \`$BRANCH\`: [open its pull request]($compare), which starts its checks." >> "$GITHUB_STEP_SUMMARY"

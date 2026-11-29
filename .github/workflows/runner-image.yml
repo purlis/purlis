@@ -49,6 +49,7 @@ on:
       - runner-image/**
       - tools/runner-image-*
       - tools/image-registry*
+      - tools/fixture-images*
       - .github/workflows/runner-image.yml
   workflow_call:
     inputs:
@@ -189,7 +190,9 @@ jobs:
             syft_sha256: c46d5e4c28e12aa4c5becfaa343ef1c7f89045b6b895f2c21d471c62db09c706
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    # `attestations: read` is for checking the base's provenance before anything is built on it.
     permissions:
+      attestations: read
       contents: read
       packages: write
     env:
@@ -212,10 +215,32 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
+      # **The base, by digest, and its provenance checked** (#8248): the image is purlis's own
+      # layers on the base `runner-image/base.json` pins, which `runner-image-base.yml` built on
+      # `main`, on a GitHub-hosted runner, and attested. Nothing is built on a pinned base whose
+      # provenance does not verify as that. A pin this commit's base stage has moved past, or none,
+      # builds the base here, from Ubuntu's archive, as before, and warns that it did; the image's
+      # own provenance and SBOM, below, then cover the base too.
+      - name: The base this image is built on
+        id: base
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base=$(node tools/fixture-images.mjs --manifest runner-image/base.json from runner-base)
+          if [ "$base" != base ]; then
+            gh attestation verify "oci://$base" --repo "$GITHUB_REPOSITORY" \
+              --cert-identity "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/runner-image-base.yml@refs/heads/main" \
+              --deny-self-hosted-runners
+          fi
+          mkdir -p "$RUNNER_TEMP/forge-programs"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      # gh's and glab's packages, fetched and checked against the Dockerfile's sums; the build is
-      # handed them and runs none of its ADDs (runner-image/fetch-forge-programs.sh).
+      # gh's and glab's packages, for a base built here: fetched and checked against the
+      # Dockerfile's sums; the build is handed them and runs none of its ADDs
+      # (runner-image/fetch-forge-programs.sh). A pinned base holds them already.
       - name: gh's and glab's packages, checked
+        if: steps.base.outputs.base == 'base'
         env:
           GH_TOKEN: ${{ github.token }}
         run: runner-image/fetch-forge-programs.sh ${{ matrix.arch }} "$RUNNER_TEMP/forge-programs"
@@ -226,6 +251,7 @@ jobs:
         with:
           context: ${{ runner.temp }}/context
           file: runner-image/Dockerfile
+          build-args: BASE=${{ steps.base.outputs.base }}
           build-contexts: forge-programs-${{ matrix.arch }}=${{ runner.temp }}/forge-programs
           platforms: linux/${{ matrix.arch }}
           provenance: false
