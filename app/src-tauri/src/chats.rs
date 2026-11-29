@@ -4218,15 +4218,6 @@ impl Chats {
         }
     }
 
-    /// The size chat `session`'s pane last told it, or a terminal's default: what a start that
-    /// no pane asked for (a wake by a tell, SC-4j, #7639) is drawn at.
-    pub fn last_size(&self, session: u32) -> Size {
-        lock(&self.sizes).get(&session).copied().unwrap_or(Size {
-            columns: 80,
-            rows: 24,
-        })
-    }
-
     /// Wakes hibernated chat `session` (SC-4a, #7630): the same chat on its conversation, in
     /// a new run under a new number whose beginning is ADR 0066's `wake`. The caller has read
     /// that the chat is hibernated; this refuses a chat with no conversation to pick up. The old
