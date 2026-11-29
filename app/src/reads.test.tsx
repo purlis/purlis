@@ -177,6 +177,25 @@ describe("a read asked after the one in flight answered", () => {
     await tick();
     expect(core.count("signing_waiting")).toBe(2);
   });
+
+  it("asks the core afresh for a followed read a reader holds, never handing back what it holds", async () => {
+    // A followed read holds its answer until a reason (`staleTime: Infinity`); an ask of the
+    // caller's own is one, as the caller asks for the core's answer now.
+    const core = aCoreAnsweringWhenTold();
+    function Quiet() {
+      const quiet = useRead(READS.taskQuiet("/p", 7));
+      return <p data-testid="quiet">{quiet === undefined ? "unread" : String(quiet)}</p>;
+    }
+    render(<Quiet />);
+    await tick();
+    core.release("task_quiet", "quiet for an hour");
+    await waitFor(() => expect(screen.getByTestId("quiet")).toHaveTextContent("quiet for an hour"));
+    const asked = askRead(READS.taskQuiet("/p", 7));
+    await tick();
+    expect(core.count("task_quiet")).toBe(2);
+    core.release("task_quiet", "quiet for two hours");
+    await expect(asked).resolves.toEqual({ status: "ok", data: "quiet for two hours" });
+  });
 });
 
 describe("a read in a lane", () => {

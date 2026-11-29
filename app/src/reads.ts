@@ -436,7 +436,9 @@ export function askRead<T, K extends QueryKey>(
 ): Promise<{ status: "ok"; data: T } | { status: "error"; error: string }> {
   const query = reads.getQueryCache().find({ queryKey: read.queryKey, exact: true });
   if (query !== undefined) askedAnew(query);
-  return reads.fetchQuery(read as FetchQueryOptions<T, Error, T, K>).then(
+  // Asked always, even of a followed read (`staleTime: Infinity`), which would hand back what it
+  // holds without asking: the caller asks for the core's answer now.
+  return reads.fetchQuery({ ...(read as FetchQueryOptions<T, Error, T, K>), staleTime: 0 }).then(
     (data) => ({ status: "ok", data }),
     (error: unknown) => {
       if (error instanceof Refused) return { status: "error", error: error.message };
