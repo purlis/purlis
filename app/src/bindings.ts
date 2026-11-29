@@ -4919,6 +4919,12 @@ export const commands = {
 	 */
 	setRemotePoolOwned: (name: string, owned: boolean, pin: string) => typedError<null, string>(__TAURI_INVOKE("set_remote_pool_owned", { name, owned, pin })),
 	/**
+	 *  **The person turns pool `name`'s warming on open on or off** (#7866, #7186 Q5): on, a project
+	 *  that uses it opening opens its forward and checks its engine's pin; off, nothing reaches its
+	 *  machine until a chat needs it. The window's alone: no chat reaches it.
+	 */
+	setPoolWarmsOnOpen: (name: string, on: boolean) => typedError<null, string>(__TAURI_INVOKE("set_pool_warms_on_open", { name, on })),
+	/**
 	 *  **The cluster pools whose Pool began minting without asking, for the person to be told** (#4442,
 	 *  the person's ruling of 2026-11-01): one Notice for each change. It holds and refuses nothing, as
 	 *  the admin's opt-in stands. The window's alone (`ui::WINDOW_ONLY`).
@@ -15400,6 +15406,12 @@ export type PoolRow = {
 	 *  which is refused where the machine was trusted again since.
 	 */
 	pin?: string | null,
+	/**
+	 *  **Whether it warms as a project that uses it opens** (#7866, #7186 Q5): its forward opened
+	 *  and its engine's pin checked, so the first start skips both. Only a pool reached over SSH
+	 *  has it; left out for the rest, which have no forward to open.
+	 */
+	warms_on_open?: boolean | null,
 };
 
 /**  One step's next action. */

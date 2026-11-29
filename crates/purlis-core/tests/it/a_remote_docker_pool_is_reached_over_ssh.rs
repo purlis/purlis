@@ -1049,6 +1049,44 @@ fn a_start_on_a_remote_pool_times_each_of_its_steps() {
         let docker = through(&fixture, pool, &remote).expect("the engine answers");
         runtime.block_on(linked_once(&docker, &made, ours(), runner_pinned.clone()));
     });
+    // **Warm on workspace open** (#7866, #7186 Q5): the project opening warms its pool, and the
+    // first start after it opens no forward and checks no pin. With warming off, the opening
+    // reaches nothing.
+    let kept = |on: bool| {
+        purlis_core::runners::Pool::new(
+            pool,
+            Image::pinned(&std::env::var("DOCKER_POOL_TEST_IMAGE").unwrap()).unwrap(),
+            purlis_core::runners::Set::default(),
+        )
+        .unwrap()
+        .on(Some(remote.clone()))
+        .warming_on_open(on)
+    };
+    let warm = |on: bool| {
+        pool::warm_through(
+            &fixture.docker,
+            &fixture.ssh,
+            &kept(on),
+            &fixture.engine_links(),
+            &fixture.settings_in(),
+        )
+    };
+    forward::let_go_of_all();
+    scenario("warming off: the workspace opens", &mut || {
+        warm(false).expect("nothing to do");
+    });
+    assert_eq!(
+        forward::ssh_of(pool),
+        None,
+        "with warming off, opening a workspace opened no forward"
+    );
+    scenario("warming on: the workspace opens", &mut || {
+        warm(true).expect("the pool warms");
+    });
+    scenario("warming on: the first start after", &mut || {
+        let docker = through(&fixture, pool, &remote).expect("the engine answers");
+        runtime.block_on(linked_once(&docker, &made, ours(), runner_pinned.clone()));
+    });
 
     let mut out = format!(
         "### Start on a remote Docker pool over SSH (round trip {rtt} ms, a ping through the forward, median of 5)\n\n"
@@ -1099,8 +1137,9 @@ fn a_start_on_a_remote_pool_times_each_of_its_steps() {
             .sum()
     };
     // Cold, warm, stopped, as the table runs them: #7185's gates, 1.5 × the baseline's 3021, 2041
-    // and 2439 ms in all, rounded as that resolution states them.
-    let budgets = [4500, 3000, 3700];
+    // and 2439 ms in all, rounded as that resolution states them. The scenarios of warming on
+    // open (#7866) after them are held to the warm start's.
+    let budgets = [4500, 3000, 3700, 3000, 4500, 3000];
     out += "| scenario | link (rows with no parent, ms) | budget (ms) |\n|---|---|---|\n";
     for ((label, _, steps), budget) in table.iter().zip(budgets) {
         out += &format!("| {label} | {} | {budget} |\n", link_ms(steps));
@@ -1132,7 +1171,12 @@ fn a_start_on_a_remote_pool_times_each_of_its_steps() {
     for step in ["ssh_forward_open", "engine_pin_check", "docker_info"] {
         assert!(said(0, step), "the cold start timed no {step}: {out}");
     }
-    for (at, (label, ..)) in table.iter().enumerate() {
+    // Each scenario that links: an opening that only warms links nothing (#7866).
+    for (at, (label, ..)) in table
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| ![3, 4].contains(at))
+    {
         for step in [
             "container_check",
             "docker_container_inspect",
@@ -1154,6 +1198,17 @@ fn a_start_on_a_remote_pool_times_each_of_its_steps() {
         !said(1, "ssh_forward_open"),
         "a warm start reopened the forward: {out}"
     );
+    assert!(
+        table[3].2.is_empty(),
+        "with warming off, the workspace's opening reached the machine: {out}"
+    );
+    for step in ["ssh_forward_open", "engine_pin_check"] {
+        assert!(said(4, step), "warming timed no {step}: {out}");
+        assert!(
+            !said(5, step),
+            "the first start after a warm open ran {step}: {out}"
+        );
+    }
     // A step inside another names it, so that the rows with no parent are the ones to sum: the
     // container's check runs inside the link's check, and a start of the container inside it.
     for (label, _, steps) in &table {

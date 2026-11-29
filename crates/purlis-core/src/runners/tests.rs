@@ -766,6 +766,8 @@ fn a_file_of_an_unknown_shape_is_refused_whole_and_never_replaced() {
         serde_json::json!({ "version": 1, "runners": [], "pools": [row, row] }).to_string(),
         with(&|row| row["kind"] = "podman".into()),
         with(&|row| row["owned"] = true.into()),
+        // Warming is a pool on another machine's (#7866), and a yes or no.
+        with(&|row| row["warmOnOpen"] = false.into()),
         with(&|row| row["mintInCluster"] = true.into()),
         with(&|row| row["image"] = "ghcr.io/purlis/purlis-runner:latest".into()),
         with(&|row| row["name"] = "Builds".into()),
@@ -2319,6 +2321,48 @@ fn only_a_pool_on_another_machine_is_marked_owned() {
     let before = the_file(config.path());
     assert!(set_remote_owned(config.path(), "here", true, &remote().pin.to_json()).is_err());
     assert!(set_remote_owned(config.path(), "nowhere", true, &remote().pin.to_json()).is_err());
+    assert_eq!(the_file(config.path()), before);
+}
+
+/// **A pool on another machine warms when a workspace that uses it opens, unless the person
+/// turned it off** (#7866, #7186 Q5): on by default and left out of its row, so a build before it
+/// reads the row as it did; off is written `"warmOnOpen": false`, and turned on again is left out.
+#[test]
+fn a_pool_warms_on_open_by_default_and_only_off_is_written() {
+    let config = tempfile::tempdir().unwrap();
+    record_pool(
+        config.path(),
+        &pool("build-box", Set::default()).on(Some(remote())),
+    )
+    .unwrap();
+    let on = the_file(config.path());
+    assert!(on["pools"][0].get("warmOnOpen").is_none(), "{on}");
+    assert!(pools(config.path()).unwrap()[0].warms_on_open());
+    let digest = pools(config.path()).unwrap()[0].definition_digest();
+
+    set_pool_warms_on_open(config.path(), "build-box", false).unwrap();
+    assert_eq!(the_file(config.path())["pools"][0]["warmOnOpen"], false);
+    assert!(!pools(config.path()).unwrap()[0].warms_on_open());
+    assert_eq!(
+        pools(config.path()).unwrap()[0].definition_digest(),
+        digest,
+        "warming is not how the pool is defined: its runner is not made again"
+    );
+
+    set_pool_warms_on_open(config.path(), "build-box", true).unwrap();
+    assert_eq!(the_file(config.path()), on);
+}
+
+/// **Only a pool reached over SSH warms** (#7866): a pool on this machine has no forward to open,
+/// and a pool named by nothing kept is refused, with the file as it was.
+#[test]
+fn only_a_pool_reached_over_ssh_warms_on_open() {
+    let config = tempfile::tempdir().unwrap();
+    record_pool(config.path(), &pool("here", Set::default())).unwrap();
+    let before = the_file(config.path());
+    assert!(!pools(config.path()).unwrap()[0].warms_on_open());
+    assert!(set_pool_warms_on_open(config.path(), "here", false).is_err());
+    assert!(set_pool_warms_on_open(config.path(), "nowhere", false).is_err());
     assert_eq!(the_file(config.path()), before);
 }
 

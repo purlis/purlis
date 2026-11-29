@@ -119,6 +119,10 @@ pub struct Pool {
     /// a pool on another machine has one, and only for the pin it was given for. A pin kept again
     /// that differs takes it away ([`Pool::on_engine`]).
     owned: bool,
+    /// **Whether it warms as a project that uses it opens** (#7866, #7186 Q5, `warmOnOpen`): on
+    /// unless the person turned it off, and only of use to a pool reached over SSH
+    /// ([`Pool::warms_on_open`]).
+    warm_on_open: bool,
 }
 
 /// **The engine of a pool on another machine** (#6266, ADR 0123 §2–§3): the SSH route to it, and
@@ -289,6 +293,7 @@ impl Pool {
             remote: None,
             docker_context: None,
             owned: false,
+            warm_on_open: true,
         })
     }
 
@@ -329,6 +334,27 @@ impl Pool {
     /// 0123 §5): never for a pool on this machine's own engine, which needs no mark.
     pub fn owned(&self) -> bool {
         self.owned && self.remote.is_some()
+    }
+
+    /// **Whether a workspace that uses it opening warms it** (#7866, #7186 Q5): its forward opened
+    /// and its engine's pin checked, so the first start skips both. Only a pool reached over SSH,
+    /// which has a forward, and on unless the person turned it off.
+    pub fn warms_on_open(&self) -> bool {
+        self.warm_on_open && self.over_ssh()
+    }
+
+    /// **Whether its engine is on another machine reached over SSH** (#6266), which has a forward.
+    pub fn over_ssh(&self) -> bool {
+        matches!(self.remote, Some(RemoteEngine::Ssh(_)))
+    }
+
+    /// **This pool, warming on open or not** (#7866): what the person set in its settings.
+    #[must_use]
+    pub fn warming_on_open(self, on: bool) -> Pool {
+        Pool {
+            warm_on_open: on,
+            ..self
+        }
     }
 
     /// **This pool, its route read from the Docker context `name`** (#6268), or from none.
@@ -443,6 +469,8 @@ impl Pool {
             // The person's mark is not how the pool is defined (#6271): taking it back forgets
             // the pool's opt-ins on its own.
             fields.remove("owned");
+            // Warming opens a forward ahead of a start: nothing the runner is made with (#7866).
+            fields.remove("warmOnOpen");
             // These apply from the next attempt, so a change makes nothing again (Q13).
             for limit in crate::poollimits::all() {
                 if limit.takes_effect == crate::poollimits::TakesEffect::NextAttempt {
@@ -463,6 +491,7 @@ impl Pool {
             remote: self.remote.clone(),
             docker_context: self.docker_context.clone(),
             owned: self.owned,
+            warm_on_open: self.warm_on_open,
             ..Pool::new(&self.name, self.image.clone(), set)?
         })
     }
@@ -2144,6 +2173,10 @@ fn pool_to_row(pool: &Pool) -> serde_json::Value {
     if pool.owned() {
         row["owned"] = row["pin"].clone();
     }
+    // Left out while on, its default, so a build before #7866 reads the row as it did.
+    if !pool.warm_on_open && pool.over_ssh() {
+        row["warmOnOpen"] = false.into();
+    }
     row["image"] = pool.image().as_str().into();
     let set = pool.set();
     if let Some(millicpus) = set.millicpus {
@@ -2271,6 +2304,7 @@ fn plain_pool_from_row(row: &serde_json::Value) -> Option<Pool> {
         "tls",
         "dockerContext",
         "owned",
+        "warmOnOpen",
     ];
     if fields
         .keys()
@@ -2286,7 +2320,8 @@ fn plain_pool_from_row(row: &serde_json::Value) -> Option<Pool> {
                 && !fields.contains_key("identity")
                 && !fields.contains_key("tls")
                 && !fields.contains_key("dockerContext")
-                && !fields.contains_key("owned") =>
+                && !fields.contains_key("owned")
+                && !fields.contains_key("warmOnOpen") =>
         {
             None
         }
@@ -2301,6 +2336,11 @@ fn plain_pool_from_row(row: &serde_json::Value) -> Option<Pool> {
             owned.as_object()?;
             Some(owned) == fields.get("pin")
         }
+    };
+    // Only off is written (#7866): on is its default, left out.
+    let warm_on_open = match fields.get("warmOnOpen") {
+        None => true,
+        Some(on) => on.as_bool()?,
     };
     // A key that is there must be a number of its kind; one left out is the default.
     fn count<T: TryFrom<u64>>(value: Option<&serde_json::Value>) -> Option<Option<T>> {
@@ -2358,6 +2398,7 @@ fn plain_pool_from_row(row: &serde_json::Value) -> Option<Pool> {
             remote,
             docker_context,
             owned,
+            warm_on_open,
             ..pool
         })
 }
@@ -3024,6 +3065,28 @@ pub fn set_remote_owned(
         return Ok(());
     }
     held.pools[at].owned = owned;
+    write(config_root, &held)
+}
+
+/// **Has pool `name` warm when a workspace that uses it opens, or not** (#7866, #7186 Q5): the
+/// person's setting. Refused where no pool reached over SSH is kept by that name, and what is
+/// kept stays.
+pub fn set_pool_warms_on_open(config_root: &Path, name: &str, on: bool) -> Result<(), Refused> {
+    let _locked = lock(config_root);
+    let mut held = load(config_root)?;
+    let Some(at) = held
+        .pools
+        .iter()
+        .position(|pool| pool.name() == name && pool.over_ssh())
+    else {
+        return Err(Refused::Other(format!(
+            "no pool reached over SSH named {name} is on this machine, so there is nothing to warm"
+        )));
+    };
+    if held.pools[at].warm_on_open == on {
+        return Ok(());
+    }
+    held.pools[at] = held.pools[at].clone().warming_on_open(on);
     write(config_root, &held)
 }
 

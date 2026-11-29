@@ -5729,3 +5729,62 @@ fn another_desktops_untagged_successor_with_the_same_config_label_survives_the_s
         assert!(!log.contains(changed), "{changed}: {log}");
     }
 }
+
+/// **The pools a project warms as it opens** (#7866, #7186 Q5): each pool reached over SSH that a
+/// workspace of it runs its chats on, its own or the project's, and only while the person left
+/// warming on. A pool on this machine has no forward, and one turned off waits for a chat.
+#[test]
+fn a_project_warms_each_pool_over_ssh_its_workspaces_run_on_unless_turned_off() {
+    let config = tempfile::tempdir().unwrap();
+    let plane = tempfile::tempdir().unwrap();
+    let plane = plane.path();
+    for workspace in ["ide", "web", "here", "cold"] {
+        std::fs::create_dir_all(plane.join("workspaces").join(workspace)).unwrap();
+    }
+    let remote = crate::runners::tests::remote_on;
+    for (name, on) in [
+        ("first", Some("one")),
+        ("second", Some("two")),
+        ("local", None),
+    ] {
+        let kept = pool(name, Set::default()).on(on.map(remote));
+        crate::runners::record_pool(config.path(), &kept).unwrap();
+    }
+    let unused = pool("unused", Set::default()).on(Some(remote("three")));
+    crate::runners::record_pool(config.path(), &unused).unwrap();
+    crate::machine::update(config.path(), |store| {
+        store.remember(plane, 1);
+        store
+            .set_project_chats_run_on(plane, Some("first"))
+            .unwrap();
+        store
+            .set_chats_run_on(plane, "web", Some("second"))
+            .unwrap();
+        store
+            .set_chats_run_on(plane, "here", Some("local"))
+            .unwrap();
+    })
+    .unwrap();
+    let names = |pools: Vec<crate::runners::Pool>| -> Vec<String> {
+        pools.iter().map(|pool| pool.name().to_owned()).collect()
+    };
+    assert_eq!(
+        names(to_warm_on_open(config.path(), plane)),
+        ["first", "second"]
+    );
+
+    crate::runners::set_pool_warms_on_open(config.path(), "second", false).unwrap();
+    assert_eq!(names(to_warm_on_open(config.path(), plane)), ["first"]);
+    crate::runners::set_pool_warms_on_open(config.path(), "first", false).unwrap();
+    assert_eq!(to_warm_on_open(config.path(), plane), Vec::new());
+}
+
+/// **A project this machine never opened warms nothing** (#7866): no pool is named for it.
+#[test]
+fn a_project_with_no_pool_named_warms_nothing() {
+    let config = tempfile::tempdir().unwrap();
+    let plane = tempfile::tempdir().unwrap();
+    let kept = pool("first", Set::default()).on(Some(crate::runners::tests::remote_on("one")));
+    crate::runners::record_pool(config.path(), &kept).unwrap();
+    assert_eq!(to_warm_on_open(config.path(), plane.path()), Vec::new());
+}

@@ -418,7 +418,35 @@ pub fn hold_noting(from: &Opening<'_>) -> Result<(PathBuf, bool), String> {
     let opened = open(from)?;
     let socket = opened.socket().to_path_buf();
     *held = Some(opened);
+    OPENINGS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(from.pool.to_owned(), next_opening());
     Ok((socket, true))
+}
+
+/// The number of each pool's forward as this process last opened it: a forward opened again,
+/// here or by another process's dropping, is another number.
+static OPENINGS: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
+
+fn next_opening() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// **Which opening of pool `pool`'s forward this process holds**, where it holds one: what a
+/// check made over the forward is kept against, so it holds for as long as that forward does
+/// and no longer (#7866). One dropped, let go of or opened again answers another, or none.
+#[must_use]
+pub fn opening_of(pool: &str) -> Option<u64> {
+    let slot = slot_held(pool)?;
+    let held = locked(&slot);
+    held.as_ref()?;
+    OPENINGS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(pool)
+        .copied()
 }
 
 /// Whether another process holds the lock beside `socket`.

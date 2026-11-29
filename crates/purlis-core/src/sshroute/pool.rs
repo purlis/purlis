@@ -56,6 +56,42 @@ pub fn docker_of(docker: &Docker, pool: &Pool) -> Result<Docker, Finding> {
     reached
 }
 
+/// **Warms pool `pool`** (#7866, #7186 Q5): its forward opened and held, and its engine checked
+/// against the pin, as [`docker_of`] does before a run, so a start straight after skips both.
+/// Nothing for a pool that does not warm on open ([`Pool::warms_on_open`]): it reaches its
+/// machine only when a chat needs it.
+///
+/// **A warm that fails holds back no start** (#7866): what it failed on is not kept as a failing
+/// forward, so the start that needs the pool tries its machine afresh rather than being answered
+/// the warm's failure while it waits to try again. What it found of the pin is kept for the
+/// window, as any check's is.
+pub fn warm(docker: &Docker, pool: &Pool) -> Result<(), Finding> {
+    if !pool.warms_on_open() {
+        return Ok(());
+    }
+    docker_of(docker, pool)
+        .map(drop)
+        .inspect_err(|_| forget_failing(pool.name()))
+}
+
+/// [`warm`], with its folders and `ssh` named, as [`docker_through`] takes them.
+pub fn warm_through(
+    docker: &Docker,
+    ssh: &Path,
+    pool: &Pool,
+    engine_links: &Path,
+    settings_in: &Path,
+) -> Result<(), Finding> {
+    match pool.remote_engine() {
+        Some(crate::runners::RemoteEngine::Ssh(remote)) if pool.warms_on_open() => {
+            docker_through(docker, ssh, pool.name(), remote, engine_links, settings_in)
+                .map(drop)
+                .inspect_err(|_| forget_failing(pool.name()))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// **`f`, asked of the engine `engine` names, reached with its pin before any pool is made on
 /// it** (#6272, Connect's checks of the engine): over SSH through a forward of its own, opened
 /// for this alone and let go of after; over Docker's TLS API at its route. The engine is held to
@@ -375,29 +411,46 @@ pub fn docker_for_kept_link(config: &Path, docker: &Docker, name: &str) -> Resul
     docker_for_link(config, docker, name)
 }
 
-/// **How long an engine found to be the pinned one is taken as it, over the same forward**: a
-/// pool's surfaces ask after its runner often, and each ask would otherwise be a `docker info`
-/// over SSH. A forward opened again is checked again at once.
-pub const ENGINE_CHECKED_FOR: std::time::Duration = std::time::Duration::from_secs(30);
-
-/// When each pool's engine was last found to be its pin's, in this process.
-type Checked = std::collections::BTreeMap<String, (crate::sshroute::Pin, std::time::Instant)>;
+/// When each pool's engine was last found to be its pin's, in this process, and over which
+/// opening of its forward ([`forward::opening_of`]). A check holds for as long as that forward
+/// does (#7866, ruled on #7186's Q5): a pool's surfaces ask after its runner often, and a start
+/// long after a warm runs no `docker info` over SSH again. A forward dropped, let go of or opened
+/// again is another opening, and its engine is checked again at once; a pin changed, an engine
+/// found otherwise or the pool gone forgets it. The forward's `ssh` keeps itself alive
+/// (`ServerAliveInterval`), so a machine gone away ends it rather than leaving it held.
+type Checked = std::collections::BTreeMap<String, (crate::sshroute::Pin, u64)>;
 static CHECKED: std::sync::Mutex<Checked> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 fn checked_lately(pool: &str, pin: &crate::sshroute::Pin) -> bool {
-    CHECKED
+    let kept = CHECKED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get(pool)
-        .is_some_and(|(checked, at)| checked == pin && at.elapsed() < ENGINE_CHECKED_FOR)
+        .cloned();
+    still_checked(kept.as_ref(), pin, forward::opening_of(pool))
+}
+
+/// Whether `kept`, a check of the engine against a pin over an opening of the forward, still
+/// holds for `pin` over `held`, the opening held now: the same pin over the same forward, however
+/// long ago it was made.
+fn still_checked(
+    kept: Option<&(crate::sshroute::Pin, u64)>,
+    pin: &crate::sshroute::Pin,
+    held: Option<u64>,
+) -> bool {
+    kept.zip(held)
+        .is_some_and(|((checked, over), held)| checked == pin && *over == held)
 }
 
 fn note_checked(pool: &str, pin: &crate::sshroute::Pin) {
+    let Some(opening) = forward::opening_of(pool) else {
+        return;
+    };
     CHECKED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(pool.to_owned(), (pin.clone(), std::time::Instant::now()));
+        .insert(pool.to_owned(), (pin.clone(), opening));
 }
 
 fn forget_checked(pool: &str) {
@@ -442,6 +495,15 @@ fn forget_failing(pool: &str) {
 pub fn look_again() {
     crate::tlsroute::pool::look_again();
     FAILING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
+    forget_every_check();
+}
+
+/// Every engine checked over SSH is checked again at its next ask.
+fn forget_every_check() {
+    CHECKED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clear();

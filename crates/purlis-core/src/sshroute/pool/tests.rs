@@ -340,3 +340,87 @@ fn a_forward_just_opened_or_an_engine_not_the_pinned_one_is_never_opened_again()
     assert_eq!(through.checked, Err(changed));
     assert_eq!(opened, 0);
 }
+
+/// **A warm that fails holds back no start** (#7866): a pool whose machine does not answer as
+/// its project opens keeps no failing forward, so the start after it tries the machine afresh;
+/// the start's own failure is kept as before.
+#[cfg(unix)]
+#[test]
+fn a_warm_that_fails_leaves_the_next_start_to_try_its_machine_afresh() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let ssh = dir.path().join("ssh");
+    std::fs::write(&ssh, "#!/bin/sh\nexit 255\n").unwrap();
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (links, settings) = (dir.path().join("l"), dir.path().join("s"));
+    let remote = crate::runners::tests::remote_on("asleep");
+    let image = crate::dockerpool::Image::pinned(&format!(
+        "ghcr.io/purlis/purlis-runner@sha256:{}",
+        "4f".repeat(32)
+    ))
+    .unwrap();
+    let pool = crate::runners::Pool::new("warm-asleep", image, crate::runners::Set::default())
+        .unwrap()
+        .on(Some(remote.clone()));
+    let fake = crate::dockerpool::tests::FakeDocker::new(&crate::dockerpool::tests::inspected());
+    let docker = fake.docker();
+
+    assert!(warm_through(&docker, &ssh, &pool, &links, &settings).is_err());
+    assert_eq!(failing("warm-asleep", &remote.pin), None);
+
+    assert!(docker_through(&docker, &ssh, "warm-asleep", &remote, &links, &settings).is_err());
+    assert!(
+        failing("warm-asleep", &remote.pin).is_some(),
+        "a start's failure still waits before its machine is tried again"
+    );
+    forget_failing("warm-asleep");
+}
+
+/// **A pin checked over a forward is taken for as long as that forward is held, and no longer**
+/// (#7866, the steward's ruling on #7186's Q5): a start long after a warm runs no
+/// `engine_pin_check` again, while a forward dropped and opened again, or a pin changed, is
+/// checked anew.
+/// Seen red: with the 30 s the check was kept for, one made 31 minutes before over the forward
+/// still held was not taken.
+#[test]
+fn a_pin_checked_over_a_forward_is_taken_while_that_forward_is_held_however_long_ago() {
+    let pin = crate::runners::tests::remote_on("held").pin;
+    let kept = (pin.clone(), 7);
+    assert!(
+        still_checked(Some(&kept), &pin, Some(7)),
+        "the forward it was checked over"
+    );
+    assert!(
+        !still_checked(Some(&kept), &pin, Some(8)),
+        "a forward opened again"
+    );
+    assert!(
+        !still_checked(Some(&kept), &pin, None),
+        "a forward dropped or let go of"
+    );
+    assert!(
+        !still_checked(None, &pin, Some(7)),
+        "never checked, or forgotten"
+    );
+    let moved = crate::sshroute::Pin {
+        engine: crate::sshroute::EnginePin::Docker("ANOTHER:ENGINE".to_owned()),
+        ..pin.clone()
+    };
+    assert!(
+        !still_checked(Some(&kept), &moved, Some(7)),
+        "the pool's pin changed"
+    );
+}
+
+/// **Check again in Pool setup checks every engine again** (#7866): a check kept for the life of
+/// its forward is forgotten when the person asks ([`look_again`] calls it).
+#[test]
+fn check_again_forgets_every_engine_checked_over_ssh() {
+    let pin = crate::runners::tests::remote_on("held").pin;
+    CHECKED
+        .lock()
+        .unwrap()
+        .insert("checked-before".to_owned(), (pin, 7));
+    forget_every_check();
+    assert!(!CHECKED.lock().unwrap().contains_key("checked-before"));
+}

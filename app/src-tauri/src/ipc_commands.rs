@@ -772,6 +772,7 @@ macro_rules! app_commands {
                 clusterpools::add_cluster_pool,
                 clusterpools::set_cluster_pool_owned,
                 dockerpools::set_remote_pool_owned,
+                dockerpools::set_pool_warms_on_open,
                 clusterpools::pools_minting_without_asking,
                 clusterpools::put_away_pool_minting_notice,
                 poolprofiles::pool_profiles,
