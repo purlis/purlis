@@ -315,7 +315,8 @@ export const skillsInTheSet = (budget: SkillBudget) => budget.skills + budget.ma
 type HeldSet = Omit<ChatSkillsSaid, "changed"> & { budget: SkillBudget };
 
 /**
- * **The skill sets of chats `sessions` of `plane`** (#2775, #3953), read once each, and how to
+ * **The skill sets of chats `sessions` of `plane`** (#2775, #3953), read once each, those read
+ * together in one ask (`chats_skills`, #2786) so a window's reads never grow with its chats, and how to
  * set one read elsewhere (Use skill… reads a chat's skills as it opens). The one place a window holds them: the chip on each pane draws it.
  *
  * **Read again where it can have moved** (#4094), never on a chat's open:
@@ -373,6 +374,23 @@ export function useChatSkillSets(
     },
     [plane, set],
   );
+  /** Reads the sets of chats `sessions` in one ask (`chats_skills`, #2786), so reading every
+   *  open chat's costs one ask however many are open: only the latest read of a chat is kept. */
+  const readMany = useCallback(
+    (sessions: readonly number[]) => {
+      const read = ++reads.current;
+      for (const session of sessions) asked.current.set(session, read);
+      void commands
+        .chatsSkills(plane, [...sessions])
+        .then((said) => {
+          if (said.status !== "ok") return;
+          for (const one of said.data)
+            if (asked.current.get(one.session) === read) set(one.session, one.skills);
+        })
+        .catch(() => undefined);
+    },
+    [plane, set],
+  );
   const key = sessions.join(",");
   useEffect(() => {
     const open = key === "" ? [] : key.split(",").map(Number);
@@ -384,11 +402,9 @@ export function useChatSkillSets(
     const gone = new Set([...asked.current.keys()].filter((one) => !openNow.has(one)));
     for (const session of gone) asked.current.delete(session);
     if (gone.size > 0) setHeld((was) => without(was, gone));
-    for (const session of open) {
-      if (!again && asked.current.has(session)) continue;
-      readOne(session);
-    }
-  }, [key, readOne, moved]);
+    const toRead = again ? open : open.filter((session) => !asked.current.has(session));
+    if (toRead.length > 0) readMany(toRead);
+  }, [key, readMany, moved]);
   usePromptRoutingMoved(plane, true, (session) => {
     if (asked.current.has(session)) readOne(session);
   });

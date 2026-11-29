@@ -319,3 +319,30 @@ fn a_chat_no_longer_open_is_told_it_is_not_running_never_that_it_runs_no_tool_61
     // Nothing is picked yet where the list says it: it says nothing of what was typed.
     assert_eq!(shown.none_because.as_deref(), Some(NOT_RUNNING_LISTED));
 }
+
+/// #2786: the window reads every open chat's set in one ask, `chats_skills`, as each would be
+/// read alone: each session asked answered in the order asked, by what `chat_skills` says of it.
+#[test]
+fn the_open_chats_skills_are_read_in_one_ask_each_as_it_would_be_read_alone_2786() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = dir.path().join("project");
+    std::fs::create_dir_all(&root).expect("the project");
+    std::fs::write(purlis_core::names::manifest(&root), "schema = 1\n").expect("its file");
+    let planes = crate::planes::Planes::telling(
+        std::sync::Arc::new(|_| {}),
+        crate::Shipped::default(),
+        None,
+    );
+    let held = planes.held(&planes.open(&root)).expect("held");
+
+    let each = skills_of_each(&held, &[7, 3, 5]);
+
+    assert_eq!(
+        each.iter().map(|one| one.session).collect::<Vec<_>>(),
+        [7, 3, 5]
+    );
+    for one in &each {
+        assert_eq!(one.skills, skills_shown(&held, one.session));
+    }
+    assert!(skills_of_each(&held, &[]).is_empty());
+}

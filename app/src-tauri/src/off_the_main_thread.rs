@@ -332,6 +332,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "chat_work_link",
             "chat_work_unlink",
             "chats_run_on",
+            "chats_skills",
             "clear_finished_tasks",
             "close_browser",
             "close_plane",

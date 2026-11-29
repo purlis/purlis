@@ -74,6 +74,26 @@ const TOGETHER: SkillBudget = {
   },
 };
 
+/**
+ * **A core answering each chat's read by `handler`**, as `chat_skills` asks it: a `chats_skills`
+ * ask (#2786) is answered chat by chat from it, in the order asked, and refused if any is.
+ */
+function mockEachIPC(
+  handler: (cmd: string, args: unknown) => unknown,
+  options?: Parameters<typeof mockIPC>[1],
+) {
+  mockIPC((cmd, args) => {
+    if (cmd !== "chats_skills") return handler(cmd, args);
+    const { plane, sessions } = args as { plane: string; sessions: number[] };
+    return Promise.all(
+      sessions.map(async (session) => ({
+        session,
+        skills: (await handler("chat_skills", { plane, session })) as ChatSkills,
+      })),
+    );
+  }, options);
+}
+
 function skills(listed: ChatSkill[], budget: SkillBudget | null = BUDGET): ChatSkills {
   return {
     known: true,
@@ -354,7 +374,7 @@ describe("the Skills chip on a chat's pane", () => {
    *  `prompt()`; the reads, in order. */
   function chipReadBy(prompt: () => ChatSkills) {
     const reads: number[] = [];
-    mockIPC(
+    mockEachIPC(
       (cmd, args) => {
         if (cmd === "chat_skills") {
           reads.push((args as { session: number }).session);
@@ -592,7 +612,7 @@ describe("the Skills chip on a chat's pane", () => {
       beside_a_built_in: [],
       runner: null,
     };
-    mockIPC((cmd, args) => {
+    mockEachIPC((cmd, args) => {
       if (cmd.startsWith("plugin:event")) return 0;
       const session = (args as { session: number }).session;
       asked.push(`${cmd}:${session}`);
@@ -634,7 +654,7 @@ describe("the Skills chip on a chat's pane", () => {
   it("reads every open chat's set again when what it is made of moved, and only then (#4094)", async () => {
     const asked: number[] = [];
     let inTheSet = 3;
-    mockIPC((cmd, args) => {
+    mockEachIPC((cmd, args) => {
       if (cmd !== "chat_skills") throw new Error(`unexpected ${cmd}`);
       asked.push((args as { session: number }).session);
       return skills([], { ...BUDGET, skills: inTheSet });
@@ -659,8 +679,43 @@ describe("the Skills chip on a chat's pane", () => {
     expect(asked).toHaveLength(4);
   });
 
+  it.each([10, 50])(
+    "reads the sets of %i open chats in one ask, as they open and again when what they are made of moved (#2786)",
+    async (chats) => {
+      const asked: { cmd: string; sessions: number[] }[] = [];
+      let inTheSet = 3;
+      mockIPC((cmd, args) => {
+        if (cmd.startsWith("plugin:event")) return 0;
+        const { session, sessions } = args as { session?: number; sessions?: number[] };
+        asked.push({ cmd, sessions: sessions ?? [session ?? -1] });
+        if (cmd !== "chats_skills") throw new Error(`unexpected ${cmd}`);
+        return (sessions ?? []).map((one) => ({
+          session: one,
+          skills: skills([], { ...BUDGET, skills: inTheSet }),
+        }));
+      });
+      const open = Array.from({ length: chats }, (_, at) => at + 1);
+      const { result, rerender } = renderHook(
+        ({ moved }) => useChatSkillSets("p", open, {}, moved),
+        { initialProps: { moved: 0 } },
+      );
+      await waitFor(() => expect(Object.keys(result.current[0])).toHaveLength(chats));
+      expect(asked).toEqual([{ cmd: "chats_skills", sessions: open }]);
+      // A skill turned off on disk: every chat's budget read again, in the one ask.
+      inTheSet = 2;
+      rerender({ moved: 1 });
+      await waitFor(() =>
+        expect(Object.values(result.current[0]).every((one) => one.budget.skills === 2)).toBe(true),
+      );
+      expect(asked).toEqual([
+        { cmd: "chats_skills", sessions: open },
+        { cmd: "chats_skills", sessions: open },
+      ]);
+    },
+  );
+
   it("reads a restarted chat's set, which takes the old session's place, and lets the old one go (#4094)", async () => {
-    mockIPC((cmd, args) => {
+    mockEachIPC((cmd, args) => {
       if (cmd !== "chat_skills") throw new Error(`unexpected ${cmd}`);
       const session = (args as { session: number }).session;
       // The new run started with a router that fell back, which the old one's had not.
@@ -681,7 +736,7 @@ describe("the Skills chip on a chat's pane", () => {
 
   it("keeps the latest answer where two reads of one chat land out of order (#4094)", async () => {
     const answers: ((said: ChatSkills) => void)[] = [];
-    mockIPC((cmd) => {
+    mockEachIPC((cmd) => {
       if (cmd !== "chat_skills") throw new Error(`unexpected ${cmd}`);
       return new Promise<ChatSkills>((resolve) => answers.push(resolve));
     });
@@ -699,7 +754,7 @@ describe("the Skills chip on a chat's pane", () => {
 
   it("keeps a chat's set where a read again is refused (#4094)", async () => {
     let refuse = false;
-    mockIPC((cmd) => {
+    mockEachIPC((cmd) => {
       if (cmd !== "chat_skills") throw new Error(`unexpected ${cmd}`);
       // The core's refusal, as a command's `Err` reaches the window.
       if (refuse) return Promise.reject("the plane is not held");

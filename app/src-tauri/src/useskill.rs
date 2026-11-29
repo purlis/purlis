@@ -471,6 +471,43 @@ pub(crate) async fn chat_skills(
     .await
 }
 
+/// One open chat's skills, as [`chats_skills`] answers them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct ChatSkillsOf {
+    /// The chat's session.
+    pub session: u32,
+    /// What [`chat_skills`] says of it.
+    pub skills: ChatSkills,
+}
+
+/// **The skills of each of chats `sessions`, as [`chat_skills`] says them, in one ask** (#2786):
+/// the window reads every open chat's set at once as they open and when what a set is made of
+/// moves on disk, so that costs one ask per window, never one per chat. On a blocking thread.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn chats_skills(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    sessions: Vec<u32>,
+) -> Result<Vec<ChatSkillsOf>, String> {
+    let held = planes.held(&plane)?;
+    crate::answer("chats_skills", "reading the open chats' skills", move || {
+        Ok(skills_of_each(&held, &sessions))
+    })
+    .await
+}
+
+/// [`chats_skills`] of `held`'s chats `sessions`, in the order asked.
+fn skills_of_each(held: &Held, sessions: &[u32]) -> Vec<ChatSkillsOf> {
+    sessions
+        .iter()
+        .map(|&session| ChatSkillsOf {
+            session,
+            skills: skills_shown(held, session),
+        })
+        .collect()
+}
+
 /// [`chat_skills`] of `held`'s chat `session`.
 fn skills_shown(held: &Held, session: u32) -> ChatSkills {
     let Some(chat) = held.chats().skills_of(session) else {

@@ -130,7 +130,7 @@ function core(
   stripOf: (session: number) => string = () => "alpha",
 ) {
   mockIPC(
-    (cmd) => {
+    (cmd, args) => {
       if (cmd === "chat_usage") {
         reads++;
         return usage;
@@ -160,6 +160,12 @@ function core(
       // The studio chip opens its tab; what that tab reads is not what these tests look at.
       if (cmd === "skill_studio") return new Promise(() => {});
       if (cmd === "chat_skills") return skillsOf;
+      // Every open chat's set, read in one ask (#2786): each the same as its own read.
+      if (cmd === "chats_skills")
+        return (args as { sessions: number[] }).sessions.map((session) => ({
+          session,
+          skills: skillsOf,
+        }));
       if (cmd === "open_view") return { kind: "gone", why: "Not read in this test." };
       return null;
     },

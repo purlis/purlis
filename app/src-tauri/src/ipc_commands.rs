@@ -583,6 +583,7 @@ macro_rules! app_commands {
                 skillsources::extension::skill_extension_update,
                 skillstudio::skill_studio_switch,
                 useskill::chat_skills,
+                useskill::chats_skills,
                 useskill::use_skill,
                 dispatches::dispatch_worktree_loss,
                 dispatches::dispatch_worktree_discard,

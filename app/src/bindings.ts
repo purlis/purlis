@@ -3612,6 +3612,12 @@ export const commands = {
 	 */
 	chatSkills: (plane: PlaneId, session: number) => typedError<ChatSkills, string>(__TAURI_INVOKE("chat_skills", { plane, session })),
 	/**
+	 *  **The skills of each of chats `sessions`, as [`chat_skills`] says them, in one ask** (#2786):
+	 *  the window reads every open chat's set at once as they open and when what a set is made of
+	 *  moves on disk, so that costs one ask per window, never one per chat. On a blocking thread.
+	 */
+	chatsSkills: (plane: PlaneId, sessions: number[]) => typedError<ChatSkillsOf[], string>(__TAURI_INVOKE("chats_skills", { plane, sessions })),
+	/**
 	 *  **Types skill `skill` of chat `session`'s set into it, in its harness's syntax, with `values`
 	 *  for the arguments it declares in their order, and never sends it** — or copies it, with the
 	 *  reason, where it cannot be typed now. A skill that was typed has its run start, by Use
@@ -8751,6 +8757,14 @@ export type ChatSkills = {
 	 *  so the chip on its pane says every need of the chat's own with no read of its own (#3953).
 	 */
 	missing: SkillsMissing | null,
+};
+
+/**  One open chat's skills, as [`chats_skills`] answers them. */
+export type ChatSkillsOf = {
+	/**  The chat's session. */
+	session: number,
+	/**  What [`chat_skills`] says of it. */
+	skills: ChatSkills,
 };
 
 /**  One step of one chat's stop, as the window is told it. */
