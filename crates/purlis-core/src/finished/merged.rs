@@ -38,8 +38,10 @@ pub enum Request {
         head: String,
         head_ref: String,
     },
-    /// It is open, or there is none.
-    NotMerged,
+    /// It is open, and this is its number (R-269).
+    Open { number: u64 },
+    /// No request has the branch as its head.
+    None,
     /// The forge could not be asked, and why: offline, or no forge for the clone.
     Unasked(String),
 }
@@ -155,9 +157,11 @@ fn read(
                 head_ref: head_ref(kind, request.number),
                 head: request.head,
             },
-            State::Open => Request::NotMerged,
+            State::Open => Request::Open {
+                number: request.number,
+            },
         },
-        Ok(None) => Request::NotMerged,
+        Ok(None) => Request::None,
         Err(why) => Request::Unasked(why.to_string()),
     }
 }
@@ -214,7 +218,7 @@ pub fn holding(
             head,
             head_ref,
         } => (number, head, head_ref, false),
-        Request::NotMerged => return Ok(Found::Nothing),
+        Request::Open { .. } | Request::None => return Ok(Found::Nothing),
         Request::Unasked(why) => return Err(why),
     };
     // A head is a whole commit id, SHA-1 or SHA-256, and nothing else is passed to git as one:
