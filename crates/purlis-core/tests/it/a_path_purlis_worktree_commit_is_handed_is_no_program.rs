@@ -25,12 +25,24 @@ fn unresolved_name_of(cmd: &str) -> Option<&'static str> {
         .find(|name| cmd.split_whitespace().any(|w| w == *name) && !on_path(name))
 }
 
+/// Whether a word of `cmd` names a forge CLI, as a word or as a path (`tests/fakes/glab`).
+fn names_a_forge_cli(cmd: &str) -> bool {
+    cmd.split_whitespace()
+        .any(|w| matches!(w.rsplit('/').next(), Some("gh" | "glab")))
+}
+
 /// Each passes the hold, the floor's merge half and the release floor, attended or not, where
-/// the `purlis` or `charter` it runs is on `PATH`; where it is not, it is held.
+/// the `purlis` or `charter` it runs is on `PATH`. Where it is not, the name is trusted with
+/// nothing, so its words are read as behind any program: one that names a forge CLI is a call,
+/// and held, and `tests/fakes/git push origin` names none, so nothing in it is held.
 fn passes(cmds: &[&str]) {
     for cmd in cmds {
         if unresolved_name_of(cmd).is_some() {
-            assert!(mergehold::held(cmd).is_some(), "not held: {cmd}");
+            if names_a_forge_cli(cmd) {
+                assert!(mergehold::held(cmd).is_some(), "not held: {cmd}");
+            } else {
+                assert_eq!(mergehold::held(cmd), None, "held: {cmd}");
+            }
             continue;
         }
         assert_eq!(mergehold::held(cmd), None, "held: {cmd}");
