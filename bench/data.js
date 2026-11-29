@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795905106864,
+  "lastUpdate": 1795911775795,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -59850,6 +59850,48 @@ window.BENCHMARK_DATA = {
             "value": 100.94976349999999,
             "unit": "ms",
             "extra": "median of 5 runs: 99.809, 100.852, 100.950, 101.130, 102.896 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e7dcb3004325a516abe170ba61064498b0a39688",
+          "message": "FS-C3: the window asks finishedTurns only for the chat that ended (#8065)\n\n* FS-C3: the window asks finishedTurns only for the chat that ended (#7903)\n\nA turn's end named every chat the window knew of (50 at 50 chats); it now\nnames the chat whose turn ended, and each chat not asked yet. Each chat's\nanswer is held under the end it was read at and numbered per chat, so an\nolder read never overwrites a newer one and a failed read's chats are asked\nagain at the next end. The shown list is every chat's, in the order one\nread of all of them answers.\n\nThe G1b gate (windowAsks.cost.test.tsx) now counts the chats each\nfinished_turns read names: [[2]] and [[1]] for the two turn ends, where the\ncode before named all 50.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HRRWCW1Q48Y9C0QC05DX4Z\nPurlis-Persona: steward\n\n* FS-C3 review: a read that beats the log write asks the chat again (#7903)\n\nA chat is read through its end only once finished_turns answers a finish\nof it not held before: on the session host's path (#2003) the window is\ntold of the move before the hook.stop line is written. Such a chat is\nasked again once, READ_AGAIN_MS later, then at the next read. Adds the\nSF4 edge tests, and an answer for a chat let go of mid-read is not kept.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HTYS4NP98546EKCS4NY140\nPurlis-Persona: steward\n\n* FS-C3 review 2: an end with no finish costs a bounded number of reads (#7903)\n\nA chat whose answer holds no new finish of its end is asked again 1 s\nlater, named once more at the next read, then read through. A clean exit\n(waiting to done) expects no finish. A short read before the timed read\nagain re-arms it. G1b's fixture answers real lists, with a new finish for\nthe chat that ended.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HX1B8PYTBHK9WJ9AVWQ0D6\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-28T23:48:00Z",
+          "tree_id": "722467066ecbc15a3773287de8aaf9b9781fe047",
+          "url": "https://github.com/purlis/purlis/commit/e7dcb3004325a516abe170ba61064498b0a39688"
+        },
+        "date": 1795911768655,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.699611,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.691, 0.697, 0.700, 0.709, 0.718 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.7558435,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.494, 16.631, 16.756, 16.790, 16.806 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.63393099999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.014, 101.451, 101.634, 101.715, 104.066 ms"
           }
         ]
       }
