@@ -20,7 +20,7 @@ fn remote_facts(connect: Connecting) -> Facts {
         elsewhere: None,
         connect: Some(connect),
         pool: None,
-        identity: Identity::None,
+        identity: Identity::signed_out_of_github(),
         repos: true,
         cluster: super::super::cluster::ClusterFacts::default(),
     }

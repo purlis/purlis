@@ -6,7 +6,8 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import { HostLostNotice, LOST } from "./HostLostNotice";
+import { HostLostNotice } from "./HostLostNotice";
+import { LOST } from "./paneEvents";
 import type { LostChat } from "./bindings";
 
 /**

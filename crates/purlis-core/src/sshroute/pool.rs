@@ -48,12 +48,25 @@ pub fn folders() -> Result<(PathBuf, PathBuf), Finding> {
 /// **What it finds of the pin is kept for the window** ([`crate::poolsetup::pinchange`], #6270): a
 /// changed key, CA or engine is found, and a run that gets through says the pin holds.
 pub fn docker_of(docker: &Docker, pool: &Pool) -> Result<Docker, Finding> {
-    let reached = reach(docker, pool);
+    pin_kept(pool, reach(docker, pool, Keeps::Failing))
+}
+
+/// What a reach found of pool `pool`'s pin, kept for the window ([`docker_of`]).
+fn pin_kept(pool: &Pool, reached: Result<Docker, Finding>) -> Result<Docker, Finding> {
     match &reached {
         Ok(_) => crate::poolsetup::pinchange::holds(pool.name()),
         Err(finding) => crate::poolsetup::pinchange::found(pool.name(), finding),
     }
     reached
+}
+
+/// Whether a reach of a pool's machine keeps what it failed on as the pool's failing forward: a
+/// start's does, so the next waits before trying the machine again; a warm's never does
+/// (#7866), so it neither holds back a start nor writes over what one found while it ran.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Keeps {
+    Failing,
+    Nothing,
 }
 
 /// **Warms pool `pool`** (#7866, #7186 Q5): its forward opened and held, and its engine checked
@@ -63,34 +76,15 @@ pub fn docker_of(docker: &Docker, pool: &Pool) -> Result<Docker, Finding> {
 ///
 /// **A warm that fails holds back no start** (#7866): what it failed on is not kept as a failing
 /// forward, so the start that needs the pool tries its machine afresh rather than being answered
-/// the warm's failure while it waits to try again; an earlier start's wait is left as it was
-/// ([`as_it_found_it`]). What it found of the pin is kept for the
+/// the warm's failure while it waits to try again. A warm writes no failing forward at all
+/// ([`Keeps::Nothing`]), so a start's wait, from before it or found while it ran, stays as the
+/// start left it. What it found of the pin is kept for the
 /// window, as any check's is.
 pub fn warm(docker: &Docker, pool: &Pool) -> Result<(), Finding> {
     if !pool.warms_on_open() {
         return Ok(());
     }
-    as_it_found_it(pool.name(), || docker_of(docker, pool).map(drop))
-}
-
-/// **`warm`, leaving pool `pool`'s failing forward as it found it where it fails** (#7866): a
-/// warm's failure is never kept as one, and the wait an earlier start's failure left is neither
-/// cleared nor lengthened by it. One that succeeds clears it, as any start's does.
-fn as_it_found_it(pool: &str, warm: impl FnOnce() -> Result<(), Finding>) -> Result<(), Finding> {
-    let before = FAILING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(pool)
-        .cloned();
-    warm().inspect_err(|_| {
-        let mut failing = FAILING
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match before {
-            Some(before) => failing.insert(pool.to_owned(), before),
-            None => failing.remove(pool),
-        };
-    })
+    pin_kept(pool, reach(docker, pool, Keeps::Nothing)).map(drop)
 }
 
 /// [`warm`], with its folders and `ssh` named, as [`docker_through`] takes them.
@@ -102,12 +96,16 @@ pub fn warm_through(
     settings_in: &Path,
 ) -> Result<(), Finding> {
     match pool.remote_engine() {
-        Some(crate::runners::RemoteEngine::Ssh(remote)) if pool.warms_on_open() => {
-            as_it_found_it(pool.name(), || {
-                docker_through(docker, ssh, pool.name(), remote, engine_links, settings_in)
-                    .map(drop)
-            })
-        }
+        Some(crate::runners::RemoteEngine::Ssh(remote)) if pool.warms_on_open() => through(
+            docker,
+            ssh,
+            pool.name(),
+            remote,
+            engine_links,
+            settings_in,
+            Keeps::Nothing,
+        )
+        .map(drop),
         _ => Ok(()),
     }
 }
@@ -157,8 +155,8 @@ pub fn with_engine<T>(
     Ok(answered)
 }
 
-/// [`docker_of`], before what it found is kept.
-fn reach(docker: &Docker, pool: &Pool) -> Result<Docker, Finding> {
+/// [`docker_of`], before what it found of the pin is kept.
+fn reach(docker: &Docker, pool: &Pool, keeps: Keeps) -> Result<Docker, Finding> {
     let remote = match pool.remote_engine() {
         None => return Ok(docker.clone()),
         Some(crate::runners::RemoteEngine::Tls(remote)) => {
@@ -168,13 +166,14 @@ fn reach(docker: &Docker, pool: &Pool) -> Result<Docker, Finding> {
     };
     let (engine_links, settings_in) = folders_for(docker)?;
     let ssh = super::ssh_here().map_err(Finding::Here)?;
-    docker_through(
+    through(
         docker,
         &ssh,
         pool.name(),
         remote,
         &engine_links,
         &settings_in,
+        keeps,
     )
 }
 
@@ -186,6 +185,27 @@ pub fn docker_through(
     remote: &Remote,
     engine_links: &Path,
     settings_in: &Path,
+) -> Result<Docker, Finding> {
+    through(
+        docker,
+        ssh,
+        pool,
+        remote,
+        engine_links,
+        settings_in,
+        Keeps::Failing,
+    )
+}
+
+/// [`docker_through`], keeping what it failed on as `keeps` says.
+fn through(
+    docker: &Docker,
+    ssh: &Path,
+    pool: &str,
+    remote: &Remote,
+    engine_links: &Path,
+    settings_in: &Path,
+    keeps: Keeps,
 ) -> Result<Docker, Finding> {
     let opening = Opening {
         ssh,
@@ -222,7 +242,7 @@ pub fn docker_through(
             };
             let finding = failed.finding.clone();
             // Try now was pressed while this try ran: its failure is not remembered.
-            if !cleared_since(pool, began) {
+            if keeps == Keeps::Failing && !cleared_since(pool, began) {
                 note_failing(pool, &remote.pin, failed);
             }
             return Err(finding);
@@ -265,7 +285,7 @@ pub fn docker_through(
         ) {
             forward::let_go(pool);
         }
-        if matches!(finding, Finding::ForwardingRefused { .. }) {
+        if keeps == Keeps::Failing && matches!(finding, Finding::ForwardingRefused { .. }) {
             // A forward the server refuses opens here all the same and carries nothing: it
             // waits, and is looked at again, as one that won't open does (#6349).
             let now = Instant::now();

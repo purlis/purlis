@@ -3437,6 +3437,7 @@ fn dispatch_noting(
                 piece: cut.piece.clone(),
                 branch: Some(cut.branch.clone()),
                 removed: None,
+                kept: Vec::new(),
             }),
             // **A task starts in its asking chat's mode, capped at auto** (#3787): as the
             // app heard it from that chat's own harness, never as the dispatch says. A
@@ -3466,6 +3467,7 @@ fn dispatch_noting(
         piece: cut.piece.clone(),
         branch: Some(cut.branch.clone()),
         removed: None,
+        kept: Vec::new(),
     };
     let started = match (started, &cut, &isolation) {
         (Ok(arrived), _, _) => Ok(arrived),
@@ -4417,6 +4419,7 @@ fn early_record(
                     piece: piece.to_owned(),
                     branch: Some(piece.to_owned()),
                     removed: None,
+                    kept: Vec::new(),
                 }),
             },
             brief: facts.brief.to_owned(),

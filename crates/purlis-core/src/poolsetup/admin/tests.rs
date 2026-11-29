@@ -37,7 +37,7 @@ fn on_the_cluster(report: doctor::Report) -> Facts {
         elsewhere: None,
         connect: None,
         pool: None,
-        identity: Identity::None,
+        identity: Identity::signed_out_of_github(),
         repos: true,
         cluster: cluster::ClusterFacts {
             contexts: vec!["kind-team".into()],

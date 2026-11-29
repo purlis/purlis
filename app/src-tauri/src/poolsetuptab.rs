@@ -71,6 +71,17 @@ pub struct PoolSetupStep {
     pub undo: Option<PoolSetupSee>,
     /// What Set up Docker on another machine, or Connect again, opens Connect with (#6268).
     pub prefill: Option<PoolSetupPrefill>,
+    /// The forge host Forge sign-in signs in to (#8244), where the person is signed out there.
+    pub forge: Option<PoolSetupForge>,
+}
+
+/// **A forge host to sign in to** (#8244): its kind (`github`, `gitlab`), its host, and whether it
+/// has a browser sign-in; where it has none, the window signs in with a token.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PoolSetupForge {
+    pub kind: String,
+    pub host: String,
+    pub browser: bool,
 }
 
 /// **A machine to open Connect with** (#6268): its route, and the Docker context it was read
@@ -318,6 +329,11 @@ pub fn shown(found: purlis_core::poolsetup::Resumed) -> PoolSetupShown {
                     })
                     .collect(),
                 admin: step.admin.clone(),
+                forge: step.forge.as_ref().map(|forge| PoolSetupForge {
+                    kind: word(&forge.kind),
+                    host: forge.host.clone(),
+                    browser: forge.browser,
+                }),
                 undo: step.undo.as_ref().map(|undo| PoolSetupSee {
                     note: undo.note.clone(),
                     text: undo.text.clone(),
@@ -1925,10 +1941,6 @@ pub struct PoolSetupTried {
     pub failed: Option<PoolSetupFailed>,
     /// The person cancelled it (#4976): nothing was kept, and its chat is closed.
     pub cancelled: bool,
-    /// What Try it proved of the agent's identity itself (#4490), for the identity's line: a
-    /// read-only token GitHub made for the App, read with and revoked. None where the identity
-    /// step's own line stands: no App of Agent identity's, no repo, or a step not done.
-    pub identity: Option<PoolSetupCheck>,
     /// **The link's round trip** (#6272, ADR 0123 §6), measured once a chat started on a pool on
     /// another machine: `about` is `link`. None for a pool on this machine.
     pub link: Option<PoolSetupCheck>,
@@ -2115,7 +2127,6 @@ fn failed(why: String, step: Option<purlis_core::poolsetup::StepId>) -> PoolSetu
             step: step.as_ref().map(word),
         }),
         cancelled: false,
-        identity: None,
         link: None,
         workspace: None,
     }
@@ -2180,7 +2191,6 @@ impl Drop for Backstop {
 const CANCELLED: PoolSetupTried = PoolSetupTried {
     failed: None,
     cancelled: true,
-    identity: None,
     link: None,
     workspace: None,
 };
@@ -2454,7 +2464,6 @@ fn try_on(
     Ok(PoolSetupTried {
         failed: None,
         cancelled: false,
-        identity: proved_identity(&here, &root, pool),
         link: link_measured(config, docker, pool),
         workspace: Some(workspace),
     })
@@ -2484,82 +2493,6 @@ fn link_measured(
     })
 }
 
-/// **What Try it proves of the agent's identity** (#4490), where the identity step reads as set
-/// and the project has a repo: GitHub makes the App a token narrowed to reading metadata, one repo
-/// is read with it, and it is revoked (`agentidentity::prove`, Finish's own proof). It runs in
-/// this process, with the App's key read only to mint, and nothing of the token or the key goes
-/// anywhere. Only an App Agent identity set up is proved: a hand-written line is never signed
-/// with. It doesn't run `gh` or a push in the chat itself.
-#[cfg(unix)]
-fn proved_identity(
-    here: &purlis_core::poolsetup::Here<'_>,
-    root: &std::path::Path,
-    pool: &str,
-) -> Option<PoolSetupCheck> {
-    use purlis_core::forge::agentidentity;
-    use purlis_core::poolsetup::{CheckOf, StepId, Verdict};
-    let setup = purlis_core::poolsetup::read(here, Some(pool)).ok()?;
-    let line = setup
-        .step(StepId::Try)?
-        .checks
-        .iter()
-        .find(|check| check.about == CheckOf::Identity)?;
-    if line.verdict != Verdict::Ok {
-        return None;
-    }
-    // The App behind the very persona and tool the step reads as set, and only a line Agent
-    // identity wrote: a proof never stands in for another identity than the line it replaces.
-    let (persona, tool) = purlis_core::poolsetup::identity_set_in(root)?;
-    if tool != "gh" {
-        return None;
-    }
-    let app = agentidentity::held(root)
-        .ok()?
-        .into_iter()
-        .find(|held| held.ours() && held.personas.contains(&persona))?
-        .app;
-    let ctx = purlis_core::secrets::Ctx::new(root, purlis_core::secrets::Env::from_process());
-    let check = |verdict: Verdict, title: String, more: String| PoolSetupCheck {
-        about: word(&CheckOf::Identity),
-        verdict: word(&verdict),
-        title,
-        more: Some(more),
-        took_ms: None,
-        waiting_on: None,
-    };
-    Some(match agentidentity::prove(&ctx, &app) {
-        Ok(proof) => check(
-            Verdict::Ok,
-            match &proof.read {
-                Some(repo) => format!(
-                    "The agent's identity read {repo} on GitHub as {}",
-                    proof.stand.acts_as()
-                ),
-                None => format!(
-                    "The agent's identity got a token from GitHub as {}",
-                    proof.stand.acts_as()
-                ),
-            },
-            "purlis made a read-only token for it and revoked it at once. It doesn't run gh or \
-             git push in the chat itself yet."
-                .to_owned(),
-        ),
-        Err(why) => {
-            let why = purlis_core::shown::short(why.trim());
-            let why = if why.ends_with(['.', '!', '?']) {
-                why
-            } else {
-                format!("{why}.")
-            };
-            check(
-                Verdict::Missing,
-                "GitHub didn't confirm the agent's identity".to_owned(),
-                format!("{why} Open Agent identity to see how it stands."),
-            )
-        }
-    })
-}
-
 /// One pool as the chat picker offers it (#4484, D on #4469).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct PoolInPicker {
@@ -2571,15 +2504,15 @@ pub struct PoolInPicker {
 }
 
 /// **How each pool this machine keeps stands in the chat picker of `plane`** (#4484): read from
-/// what this machine keeps and the plane's personas, with nothing asked of Docker or a runner.
-/// It changes nothing.
+/// what this machine keeps and its forge accounts (#8244), with nothing asked of Docker, a runner
+/// or the keychain. A plane that isn't open is refused. It changes nothing.
 #[tauri::command]
 #[specta::specta]
 pub async fn pool_setup_in_the_picker(
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
 ) -> Result<Vec<PoolInPicker>, String> {
-    let root = planes.held(&plane)?.root().to_path_buf();
+    planes.held(&plane)?;
     #[cfg(unix)]
     {
         crate::answer(
@@ -2590,7 +2523,7 @@ pub async fn pool_setup_in_the_picker(
                 let config = config_root()?;
                 let pools =
                     purlis_core::runners::pool_names(&config).map_err(|why| why.to_string())?;
-                Ok(in_the_picker(&config, Some(&root), &pools)
+                Ok(in_the_picker(&config, &pools)
                     .into_iter()
                     .map(|(pool, standing)| {
                         let (offered, said) = match standing {
@@ -2612,7 +2545,6 @@ pub async fn pool_setup_in_the_picker(
     // No pool runs here.
     #[cfg(not(unix))]
     {
-        let _ = root;
         Ok(Vec::new())
     }
 }

@@ -12616,6 +12616,9 @@ mod blocks_are_never_asks;
 /// pushes it (#7685).
 mod held_ci_pushes;
 
+/// A task's Merge answers first, and its folder's tidy runs after, off the press (#8021).
+mod merge_tidies_after;
+
 /// **A task another chat dispatches starts where its asking chat runs** (#2003, D-2003-7): the
 /// window's answer to the dispatch (`task_dispatched`) starts it through the seam every chat
 /// starts through, so in a project whose chats run in the session host, the host runs it. Who

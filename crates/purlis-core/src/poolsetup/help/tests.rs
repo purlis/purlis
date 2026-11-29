@@ -22,7 +22,7 @@ fn stuck_on_check(holds: Vec<String>) -> Setup {
         elsewhere: None,
         connect: None,
         pool: None,
-        identity: Identity::None,
+        identity: Identity::signed_out_of_github(),
         repos: true,
         cluster: cluster::ClusterFacts {
             contexts: vec!["kind-team".into()],
@@ -154,6 +154,15 @@ fn a_chat_holds_none_of_the_pools_powers() {
     assert!(denies(&home, Access::Write), "{:?}", denied.paths);
     assert!(
         denies(&home.join(crate::machine::RUNNERS_FILE), Access::ReadWrite),
+        "{:?}",
+        denied.paths
+    );
+    // Which pools warm as a project opens (#7866): denied as the runners file beside it is.
+    assert!(
+        denies(
+            &home.join(crate::runners::NOT_WARMED_FILE),
+            Access::ReadWrite
+        ),
         "{:?}",
         denied.paths
     );
