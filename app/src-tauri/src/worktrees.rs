@@ -25,7 +25,7 @@ use purlis_core::{chatpiece, worktree};
 use crate::planes::{PlaneId, Planes};
 
 // What each command was doing, for the sentence a blocking thread that did not finish is
-// answered with (`crate::off_the_window`). Every command here runs git, so each runs off the
+// answered with (`crate::answer`). Every command here runs git, so each runs off the
 // window's thread (SC-2, #1007): see `off_the_main_thread.rs`.
 const LISTING: &str = "listing the branches";
 const REMOVING: &str = "removing the branch";

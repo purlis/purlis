@@ -720,9 +720,11 @@ pub async fn hibernated_chat_screen(
     session: u32,
 ) -> Result<Option<String>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading a hibernated chat's screen", move || {
-        Ok(screen_of(&held, session))
-    })
+    crate::answer(
+        "hibernated_chat_screen",
+        "reading a hibernated chat's screen",
+        move || Ok(screen_of(&held, session)),
+    )
     .await
 }
 
