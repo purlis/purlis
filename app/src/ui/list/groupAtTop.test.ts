@@ -38,29 +38,29 @@ describe("which group is open at the top of a list (R-452)", () => {
 describe("a list drawn in part tells its caller which group is open (R-452)", () => {
   it("tells each group once as the top reaches it, and nothing while it stays", () => {
     const told = vi.fn();
-    const tell = tellsOnceAGroup(told);
-    tell("needs");
-    tell("needs");
-    tell("working");
-    tell("working");
-    tell("finished");
+    const tell = tellsOnceAGroup();
+    tell("needs", told);
+    tell("needs", told);
+    tell("working", told);
+    tell("working", told);
+    tell("finished", told);
     expect(told.mock.calls).toEqual([["needs"], ["working"], ["finished"]]);
   });
 
   it("tells a group again once the top has left it and come back", () => {
     const told = vi.fn();
-    const tell = tellsOnceAGroup(told);
-    tell("needs");
-    tell("working");
-    tell("needs");
+    const tell = tellsOnceAGroup();
+    tell("needs", told);
+    tell("working", told);
+    tell("needs", told);
     expect(told.mock.calls).toEqual([["needs"], ["working"], ["needs"]]);
   });
 
   it("tells no group once the top is above every group", () => {
     const told = vi.fn();
-    const tell = tellsOnceAGroup(told);
-    tell("needs");
-    tell(undefined);
+    const tell = tellsOnceAGroup();
+    tell("needs", told);
+    tell(undefined, told);
     expect(told.mock.calls).toEqual([["needs"], [undefined]]);
   });
 });

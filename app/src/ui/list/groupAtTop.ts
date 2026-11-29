@@ -30,13 +30,14 @@ export function groupAtTop(groups: readonly GroupPlace[], line: number): string 
   return open?.id;
 }
 
-/** **A teller that says each change once**: the group the top reaches, then nothing until the
- *  top reaches another (or none). */
-export function tellsOnceAGroup(
+/** **A teller that says each change once**: it tells `tell` of the group the top reaches, then
+ *  nothing until the top reaches another (or none). `tell` is the hearer as it is now. */
+export function tellsOnceAGroup(): (
+  group: string | undefined,
   tell: (group: string | undefined) => void,
-): (group: string | undefined) => void {
+) => void {
   let told: { group: string | undefined } | undefined;
-  return (group) => {
+  return (group, tell) => {
     if (told !== undefined && told.group === group) return;
     told = { group };
     tell(group);

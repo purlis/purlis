@@ -52,11 +52,7 @@ function Folders({
   const of = (...states: Row["state"][]) => rows.filter((one) => states.includes(one.state));
   return (
     <div {...listScroller()} data-testid="scroller">
-      <List
-        aria-label="Folders"
-        drawnInPart={inPart}
-        onGroupAtTop={telling ? () => {} : undefined}
-      >
+      <List aria-label="Folders" drawnInPart={inPart} onGroupAtTop={telling ? () => {} : undefined}>
         <ListFoldSection id="needs" title="Needs you" count={of("needs").length}>
           {of("needs").map(row)}
         </ListFoldSection>
