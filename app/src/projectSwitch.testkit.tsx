@@ -226,7 +226,9 @@ function core(shape: Shape, answers: Answers = {}): Core {
     if (cmd === "planes_to_restore")
       return { windows: [{ planes: roots, active: 0 }], dropped: [], gone: [] };
     if (cmd === "open_plane") {
-      // Back, every chat with it, as the core says once the open has answered (#5322).
+      // Back, every chat with it, as the core says (#5322). The core tells it from the thread
+      // that puts the chats back, so it races the answer; App takes it in either order. Here it
+      // comes just after the answer.
       setTimeout(() => ready(given.path as string));
       return { plane: given.path, ask: null };
     }
@@ -528,6 +530,9 @@ export async function switches(shape: Shape, visits: readonly number[]): Promise
       );
     await settled(asked);
     expect(document.querySelector('[data-cause="layout-changed"]')).toBeNull();
+    // Every project is back (#8106): no row is still loading, so the 15 s "still loading" can
+    // never come due inside a measured switch.
+    expect(document.querySelector('[data-scope="rail"][data-part="loading"]')).toBeNull();
   }
 
   const out: Switch[] = [];
