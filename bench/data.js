@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795998195648,
+  "lastUpdate": 1796000220087,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -61740,6 +61740,48 @@ window.BENCHMARK_DATA = {
             "value": 101.9027445,
             "unit": "ms",
             "extra": "median of 5 runs: 101.151, 101.332, 101.903, 102.248, 102.728 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e064040b5f5b8f6f2a576d41e73d8d1487a71bbc",
+          "message": "Request::NotMerged splits into Open { number } and None (S0, #8112) (#8334)\n\n* One forge setup for every tidy, explorer_reads on Located, one squash-head test setup (#8006)\n\nA close's tidy, an open's and a merge's each built the forges they ask the same way. They\nnow share dispatches::forges_of. A merge's tidy takes its forges from the project held\n(Held::forges), which a test can set up with its own (Planes::setting_up_forges_with).\nexplorer_reads takes the folder as a worktree::Located in place of three of its arguments.\nThe squash-merged request's head that both finished-folder suites built is now\nsupport::folders::squash_merged_past. No behaviour changes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8KRHK0JZ0J8N10ENK2RPM96\nPurlis-Persona: steward\n\n* Tests: a merge answers before its tidy, and the tidy's end re-reads the tasks (#8021)\n\nRed on purpose, before the code. The app tests hold the forges a merge's tidy is handed on\nthe thread they are set up on, so a merge that sets them up on its own thread (the press\nwaiting for the forge) fails, and a chat opened after the press must keep the folder. The\nwindow tests expect the merge to answer TaskMerged { branch }, say the new notice, and read\nthe finished tasks and the Dispatches tab again once the tidy says the rows changed.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8KRHK0JZ0J8N10ENK2RPM96\nPurlis-Persona: steward\n\n* The Dispatches tab reads its rows again when the core says they changed (D26, #8021)\n\nA dispatch record changes without a file of the project moving, so the tab never heard of it.\nIt now reads again on the change Held::rows_changed tells, the one the chats list reads its\nfinished tasks on, so a task's row says what became of its folder once a merge's tidy has run.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8KRHK0JZ0J8N10ENK2RPM96\nPurlis-Persona: steward\n\n* Merge answers before its tidy, which runs off the press (#8021, #8006)\n\ntaskchanges::merge answers TaskMerged { branch } as soon as the branch is merged, and tidies\nthe task's folder on a thread of its own: it reads the chats open as it runs, so a chat that\ncame to stand in the folder after the press keeps it, asks the forges the one setup gives\n(Held::forges), and tells the window the rows changed when it ends. The merge can no longer\nknow the folder's fate, so TaskMerged.folder_removed is gone (bindings.ts, uiRpc.ts), and the\nnotice says “<branch>” is merged. purlis removes its folder if nothing is left in it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8KRHK0JZ0J8N10ENK2RPM96\nPurlis-Persona: steward\n\n* Deliberate mutation: the merge's tidy back on the press (to be reverted)\n\nShows merge_tidies_after red in CI, where its chats start; the next commit reverts it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8KRHK0JZ0J8N10ENK2RPM96\nPurlis-Persona: steward\n\n* Revert the deliberate mutation; the tidy reads the chats last, and the Changes tab follows the rows\n\nThe mutation showed merge_tidies_after red in CI (both tests at the press's assertion). With\nthe tidy off the press again, it now sets up its forges before it reads the chats open, so a\nchat that comes to the folder while they are set up keeps it. The task's Changes tab reads\nagain when the core says the rows changed: it no longer offers Merge… on a folder the tidy\nhas taken away (review).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8KRHK0JZ0J8N10ENK2RPM96\nPurlis-Persona: steward\n\n* The last two squash-head setups use the one helper; rustfmt\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8KRHK0JZ0J8N10ENK2RPM96\nPurlis-Persona: steward\n\n* Scenario: the merge's notice, and the record's line once its tidy has run (#8021)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8KRHK0JZ0J8N10ENK2RPM96\nPurlis-Persona: steward\n\n* Tests: a kept folder says why on its record and row; a tidy with no thread keeps the folder (D26.7, #8021)\n\nWritten before the code, and each seen red: the core's tidy writes no reason (shown by\nmutation, left: []), the row and its words had no reason (window and unit tests against\nmain's dispatches.ts), and a merge that spawned its tidy past the seam ran it anyway (shown by\nmutation). The spy test's doc says what keeps the forge off the press.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8KRHK0JZ0J8N10ENK2RPM96\nPurlis-Persona: steward\n\n* A kept folder says why, on its record and its Dispatches row; the merge's tidy fails closed (D26.7, #8021)\n\nThe merge's notice no longer says why a folder stays, so the tidy writes it: each look that\nkeeps a task's worktree puts the kinds of reason on its record (place.worktree.kept, in\nplane-format.md), never a path or a name of the folder's, and a look that takes it away clears\nthem. The Dispatches row says them in the words purlis already uses for each.\n\nThe merge gives its tidy a named thread (merge-tidy) through Held's seam; where none is had, it\nlogs it, still answers, and the folder stays. However the tidy ends, a panic too, the window is\ntold the rows changed.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8KRHK0JZ0J8N10ENK2RPM96\nPurlis-Persona: steward\n\n* finished::merged reads the forge's answer in one function\n\nThe match from by_head's answer to a Request moves into merged::read, so it can be tested\nalone. No behaviour changes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8KRHK0JZ0J8N10ENK2RPM96\nPurlis-Persona: steward\n\n* Test: an open request carries its number, and no request reads None (R-269, #8112)\n\nRed first: Request has no Open or None yet.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8KRHK0JZ0J8N10ENK2RPM96\nPurlis-Persona: steward\n\n* Request::NotMerged splits into Open { number } and None (R-269, #8112)\n\nfinished::merged::Request said \"open, or none\" in one variant. An open request now reads\nOpen { number }, with its number, and no request reads None, so dormancy can tell them apart\n(design §6.1). Every match that read NotMerged reads Open { .. } | None and does what it did,\nso no folder stands any differently. The four other types named NotMerged (dispatchplace's,\nmergehold's, LeftIn's, NotDeleted's) are merge refusals, not this answer, and are untouched.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8KRHK0JZ0J8N10ENK2RPM96\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T00:14:45Z",
+          "tree_id": "178b7baaab2243979b7f41c37357d402247310bb",
+          "url": "https://github.com/purlis/purlis/commit/e064040b5f5b8f6f2a576d41e73d8d1487a71bbc"
+        },
+        "date": 1796000212293,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6964915,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.670, 0.691, 0.696, 0.721, 0.749 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.573064000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.402, 16.469, 16.573, 16.595, 16.790 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.55356950000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.706, 101.362, 101.554, 101.598, 102.413 ms"
           }
         ]
       }
