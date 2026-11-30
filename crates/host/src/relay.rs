@@ -501,6 +501,9 @@ fn taken_back_as(name: &Secret) -> String {
         .collect()
 }
 
+/// **What a command on a client link that has ended is told**: the relay sends it nowhere, so
+/// nothing of it ran on the other host, and it stays [`session::NOT_STARTED`] (#3833). A command
+/// already sent on when a link ends is [`refused`]'s.
 fn ended() -> Refusal {
     Refusal {
         code: session::NOT_STARTED.into(),
@@ -1616,9 +1619,12 @@ fn heard_by_the_window_alone(pushed: &Pushed) -> bool {
     pushed.heard_with().is_some_and(the_windows_power)
 }
 
+/// **What the relay says of a command it sent on**: the other host's own refusal as it said it;
+/// else [`session::NOT_ANSWERED`] (#3833), since the command went on and may have run there, so a
+/// start refused so is never read as one that did not begin.
 fn refused(why: &CallError) -> Refusal {
     why.refusal().cloned().unwrap_or_else(|| Refusal {
-        code: session::NOT_STARTED.into(),
+        code: session::NOT_ANSWERED.into(),
         why: format!("the host this one relays to did not answer: {why}"),
     })
 }
