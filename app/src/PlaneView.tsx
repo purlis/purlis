@@ -13484,6 +13484,8 @@ export const PlaneView = memo(function PlaneView({
                     place={pickingIn ?? projectName(plane)}
                     starting={starting}
                     readStage={readStage}
+                    // The step this window's Start is on (#7865).
+                    readStep={commands.startChatStep}
                     prefer={"prefer" in picking.where ? picking.where.prefer : undefined}
                     pool={"pool" in picking.where ? picking.where.pool?.name : undefined}
                     trouble={pickerTrouble}

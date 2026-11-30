@@ -5,6 +5,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -42,6 +43,9 @@ import { RowLabel, RowLead, RowTrail } from "./ui/list/Row";
 import { Select } from "./ui/select/Select";
 import { reachableWords, START_WITHOUT_SANDBOX, startAnswer } from "./StartChatApproval";
 import { Reserved } from "./ui/dialog/Reserved";
+import { stepSaid } from "./poolsetup/stepWords";
+import { clockNow } from "./rowClock";
+import { everyWhileShown } from "./whileShown";
 import { RaiseLimit } from "./RaiseLimit";
 import type { Offered, Shown } from "./bindings";
 import { SecretAskNotice, type SecretAskGiven } from "./SecretAskNotice";
@@ -260,6 +264,7 @@ export function StartChat({
   place,
   starting = false,
   readStage,
+  readStep,
   prefer,
   trouble,
   signIn,
@@ -291,6 +296,11 @@ export function StartChat({
   starting?: boolean;
   /** Where the runner of this start has got to, asked while it waits (#3709). */
   readStage?: (runsOn: RunsOnPick | null) => Promise<RunnerStage | undefined>;
+  /**
+   * The step of the step contract the start in flight is on (`runner_start`), or none, asked
+   * each second while it starts (#7865): said in plain words, with the seconds since Start.
+   */
+  readStep?: () => Promise<string | null>;
   /**
    * The harness (a profile's `kind`) to start on, when something already knows which one is
    * wanted — a harness started by hand in a shell tab, opened as a chat instead (ADR 0062).
@@ -491,6 +501,44 @@ export function StartChat({
       setHostSlow(false);
     };
   }, [starting]);
+  // **What a start is doing, from its first second** (#7865 part 2): the step it is on, in plain
+  // words, and the seconds since Start, read each second while the window is shown. Never a
+  // budget: a start takes the time it takes.
+  const startedAt = useMemo(() => (starting ? clockNow() : undefined), [starting]);
+  const [step, setStep] = useState<{ at: number; name: string | null } | undefined>();
+  useEffect(() => {
+    if (startedAt === undefined) return;
+    let left = false;
+    const ask = () => {
+      const at = clockNow();
+      const read = readStep?.() ?? Promise.resolve(null);
+      void read.then(
+        (name) => !left && setStep({ at, name }),
+        () => !left && setStep({ at, name: null }),
+      );
+    };
+    const stop = everyWhileShown(1000, ask);
+    return () => {
+      left = true;
+      stop();
+      setStep(undefined);
+    };
+  }, [startedAt, readStep]);
+  const stepPool =
+    runsOn === undefined || runsOn.at_root
+      ? null
+      : runsOnChoice === AS_SET
+        ? runsOn.pool
+        : runsOnChoice === HERE
+          ? null
+          : runsOnChoice;
+  const stepLine =
+    startedAt !== undefined && step !== undefined && step.name !== null
+      ? `${stepSaid(step.name, stepPool ?? "this machine")}… ${Math.max(
+          0,
+          Math.floor((step.at - startedAt) / 1000),
+        )} s`
+      : undefined;
   const [stage, setStage] = useState<RunnerStage | undefined>();
   /** Where the start in flight chose to run, which its stage line is read for. */
   const [startedOn, setStartedOn] = useState<RunsOnPick | undefined>();
@@ -877,6 +925,10 @@ export function StartChat({
           <span className="start-chat-summary" role="status" data-testid="start-chat-stage">
             <strong>{stage.said}</strong> {stage.more}
             {stage.cluster_said !== null && ` The cluster says: ${stage.cluster_said}`}
+          </span>
+        ) : stepLine !== undefined ? (
+          <span className="start-chat-summary" role="status" data-testid="start-chat-step">
+            {stepLine}
           </span>
         ) : hostSlow ? (
           <span className="start-chat-summary" role="status" data-testid="start-chat-host">

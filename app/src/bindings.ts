@@ -4563,6 +4563,11 @@ export const commands = {
 	 */
 	poolSetupStanding: (pool: string) => typedError<PoolSetupStanding, string>(__TAURI_INVOKE("pool_setup_standing", { pool })),
 	/**
+	 *  **The step under way for the chat starting now**, by its name in the step contract
+	 *  (`runner_start`), or none: no Start runs, or none of its steps has begun.
+	 */
+	startChatStep: () => __TAURI_INVOKE<string | null>("start_chat_step"),
+	/**
 	 *  **Forget the pool an add refused** (#7191), from the status bar: no pool was made, so the
 	 *  refusal Pool setup keeps is all there is to forget. Nothing on any machine is touched.
 	 */

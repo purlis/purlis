@@ -2107,6 +2107,7 @@ export const commands = {
 	poolSetupCheckAgain: __WINDOW_ONLY_RESULT,
 	poolSetupTryNow: __WINDOW_ONLY_RESULT,
 	poolSetupStanding: __WINDOW_ONLY_RESULT,
+	startChatStep: __WINDOW_ONLY,
 	poolSetupForgetRefused: __WINDOW_ONLY_RESULT,
 	poolSetupTrustAndCreate: __WINDOW_ONLY_RESULT,
 	poolSetupChooseDocker: __WINDOW_ONLY_RESULT,

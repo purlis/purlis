@@ -275,6 +275,7 @@ mod smartclose;
 mod specimen;
 mod staleclones;
 mod startkept;
+mod startstep;
 mod starttiming;
 mod statecache;
 mod stopping;

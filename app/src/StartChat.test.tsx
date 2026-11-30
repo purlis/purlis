@@ -416,6 +416,35 @@ describe("a start already running (GL-1)", () => {
     expect(onStart).not.toHaveBeenCalled();
   });
 
+  it("says the step a start is on in plain words, with the seconds since Start from the first", async () => {
+    vi.useFakeTimers();
+    try {
+      const readStep = vi.fn(async () => "runner_start");
+      render(
+        <StartChat
+          options={options()}
+          starting
+          readStep={readStep}
+          onStart={vi.fn()}
+          onApprove={vi.fn()}
+          onCancel={vi.fn()}
+        />,
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      const line = screen.getByTestId("start-chat-step");
+      expect(line).toHaveTextContent("Starting the runner on this machine… 1 s");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4000);
+      });
+      expect(line).toHaveTextContent("… 5 s");
+      expect(line.textContent).not.toMatch(/budget|runner_start/i);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("says it starts the session host once a start takes a moment, with Cancel to hand", () => {
     vi.useFakeTimers();
     try {
