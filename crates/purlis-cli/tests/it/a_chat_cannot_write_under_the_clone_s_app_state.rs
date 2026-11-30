@@ -70,9 +70,10 @@ fn laid() -> Laid {
     }
 }
 
-/// The profile purlis compiles for a wrapped chat in `laid`'s project, on this machine, whose
-/// data home is the test's.
-fn profile(laid: &Laid) -> String {
+/// The profiles purlis compiles for a wrapped chat in `laid`'s project, on this machine, whose
+/// data home is the test's: the full sandbox's, and the floor's, the default level, which lets a
+/// chat write almost anywhere, so it is the app state's own denial that holds it there.
+fn profiles(laid: &Laid) -> [(&'static str, String); 2] {
     let data = laid.data.display().to_string();
     let machine = Machine {
         env: Env::of(&[(purlis_core::datahome::HOME_VAR, data.as_str())]),
@@ -84,7 +85,7 @@ fn profile(laid: &Laid) -> String {
         },
     };
     let denied = sandbox::Denied::of(&laid.root, &machine);
-    seatbelt::profile(
+    let full = seatbelt::profile(
         &denied.paths,
         &seatbelt::Own::default(),
         &laid.root.join("w"),
@@ -92,7 +93,10 @@ fn profile(laid: &Laid) -> String {
         &[],
         None,
     )
-    .expect("a profile")
+    .expect("a profile");
+    let floor = seatbelt::floor_profile(&denied.paths, &[], &seatbelt::Own::default(), &[], None)
+        .expect("a profile");
+    [("full", full), ("floor", floor)]
 }
 
 /// What `script` prints run by `/bin/sh` inside `profile`, or `None` where this process cannot
@@ -148,7 +152,11 @@ fn tries(what: &str) -> String {
 fn a_chat_cannot_write_under_the_clone_s_app_state() {
     let l = laid();
     let written = l.state.join("planted.json");
+    // Beside the data home, where the floor lets a chat write: the control that shows the floor's
+    // refusal below is the app state's denial, not a refusal of everything.
+    let beside = l.data.parent().unwrap().join("beside.txt");
     let script = [
+        tries(&format!("printf x > '{}'", beside.display())),
         tries(&format!("printf x > '{}'", written.display())),
         tries(&format!("mkdir '{}'", l.state.join("removing").display())),
         tries(&format!(
@@ -158,16 +166,19 @@ fn a_chat_cannot_write_under_the_clone_s_app_state() {
         )),
     ]
     .join("; ");
-    let Some(said) = inside(&profile(&l), &l.root.join("w"), &script) else {
-        return;
-    };
-    assert_eq!(
-        said.lines().collect::<Vec<_>>(),
-        ["no", "no", "yes"],
-        "write, make, read"
-    );
-    assert!(!written.exists());
-    assert!(!l.state.join("removing").exists());
+    for (level, profile) in profiles(&l) {
+        let Some(said) = inside(&profile, &l.root.join("w"), &script) else {
+            return;
+        };
+        let beside_written = if level == "floor" { "yes" } else { "no" };
+        assert_eq!(
+            said.lines().collect::<Vec<_>>(),
+            [beside_written, "no", "no", "yes"],
+            "{level}: beside, write, make, read"
+        );
+        assert!(!written.exists(), "{level}");
+        assert!(!l.state.join("removing").exists(), "{level}");
+    }
 }
 
 #[test]
@@ -182,14 +193,16 @@ fn a_chat_reads_removed_and_cannot_write_it() {
         tries(&format!("rm '{}'", l.month.display())),
     ]
     .join("; ");
-    let Some(said) = inside(&profile(&l), &l.root.join("w"), &script) else {
-        return;
-    };
-    assert_eq!(
-        said.lines().collect::<Vec<_>>(),
-        ["yes", "no", "no", "no"],
-        "read, append, make, remove"
-    );
-    assert_eq!(std::fs::read(&l.month).unwrap(), was);
-    assert!(!next.exists());
+    for (level, profile) in profiles(&l) {
+        let Some(said) = inside(&profile, &l.root.join("w"), &script) else {
+            return;
+        };
+        assert_eq!(
+            said.lines().collect::<Vec<_>>(),
+            ["yes", "no", "no", "no"],
+            "{level}: read, append, make, remove"
+        );
+        assert_eq!(std::fs::read(&l.month).unwrap(), was, "{level}");
+        assert!(!next.exists(), "{level}");
+    }
 }
