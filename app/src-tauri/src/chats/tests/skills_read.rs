@@ -32,8 +32,11 @@ fn a_plane() -> tempfile::TempDir {
     for one in 0..41 {
         let name = format!("project-{one}");
         skill("skills", &name);
-        std::fs::write(root.join(format!("skills/{name}.toml")), "grant = \"all\"\n")
-            .expect("its grant");
+        std::fs::write(
+            root.join(format!("skills/{name}.toml")),
+            "grant = \"all\"\n",
+        )
+        .expect("its grant");
     }
     skill("skills.local", "mine");
     std::fs::create_dir_all(root.join("workspaces/alpha")).expect("alpha");
@@ -63,11 +66,12 @@ fn a_plane() -> tempfile::TempDir {
             "A plane",
         ],
     ] {
-        let status = std::process::Command::new("git")
-            .current_dir(root)
-            .args(args)
-            .status()
-            .expect("git runs");
+        let status = purlis_core::forklock::status(
+            std::process::Command::new("git")
+                .current_dir(root)
+                .args(args),
+        )
+        .expect("git runs");
         assert!(status.success(), "git {args:?}");
     }
     plane
@@ -134,13 +138,18 @@ fn asked_after_a_change(chats: &Chats) -> (Vec<u32>, counting::Tally, std::time:
     let began = std::time::Instant::now();
     let (changed, tally) = counting::counted(|| chats.skills_changed_while_on());
     let took = began.elapsed();
-    (changed.into_iter().map(|(session, _)| session).collect(), tally, took)
+    (
+        changed.into_iter().map(|(session, _)| session).collect(),
+        tally,
+        took,
+    )
 }
 
 /// #8320's gate: **an ask after the instructions changed reads the plane's skills once, however
 /// many chats are open.** Each chat used to read every level for itself, so its local skill was
-/// asked of git once per chat: 10 starts at 10 chats, 50 at 50, a second and more on the plane
-/// the slow log came from. Counted, never timed.
+/// asked of git once per chat, two programs each (git's config, then `check-ignore`): 20 starts
+/// at 10 chats, 100 at 50, a second and more on the plane the slow log came from. Counted, never
+/// timed.
 #[test]
 fn an_ask_after_an_instruction_change_reads_the_skills_once_for_10_or_50_chats() {
     let plane = a_plane();
@@ -149,16 +158,20 @@ fn an_ask_after_an_instruction_change_reads_the_skills_once_for_10_or_50_chats()
         let (changed, tally, _) = asked_after_a_change(&chats);
         assert!(changed.is_empty(), "nothing changed since they started");
         // The positive control: the read did reach the local skill's `git check-ignore`.
+        // Two: the one local skill's `git check-ignore`, and the read of git's config before it.
         assert_eq!(
-            tally.started, 1,
+            tally.started, 2,
             "{count} chats: one read of the levels, its one local skill asked of git once \
              ({:?})",
             tally.programs
         );
         // And the answer is still each chat's own.
         let mine = plane.path().join("skills/project-3/SKILL.md");
-        std::fs::write(&mine, "---\nname: project-3\ndescription: Does more.\n---\n")
-            .expect("an edit");
+        std::fs::write(
+            &mine,
+            "---\nname: project-3\ndescription: Does more.\n---\n",
+        )
+        .expect("an edit");
         let (changed, _, _) = asked_after_a_change(&chats);
         assert_eq!(changed, (1..=count).collect::<Vec<_>>(), "{count} chats");
         std::fs::write(
@@ -200,11 +213,13 @@ fn chats_plane_updated_asked_while_a_read_runs_waits_for_the_next_read() {
             .map(|_| scope.spawn(move || held.plane_updated()))
             .collect();
         std::thread::sleep(std::time::Duration::from_millis(200));
+        let answered_beside = asks.iter().any(|ask| ask.is_finished());
+        // Released before the verdict, so a red run ends rather than waits on the held read.
+        release.send(()).expect("released");
         assert!(
-            asks.iter().all(|ask| !ask.is_finished()),
+            !answered_beside,
             "an ask was answered beside the read that was running"
         );
-        release.send(()).expect("released");
         assert!(running.join().expect("the read").is_empty());
         for ask in asks {
             assert!(ask.join().expect("an ask").is_empty());

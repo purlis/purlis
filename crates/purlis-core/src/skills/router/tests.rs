@@ -1320,6 +1320,10 @@ fn the_stamps_of_many_chats_read_at_once_are_each_chats_own_8320() {
     let (tmp, bundle) = a_plane_of(4);
     let root = tmp.path();
     persona(root, "skills:\n  - skill-01\n");
+    write(
+        &root.join("personas/reviewer/skills/reviewer-own"),
+        "---\nname: reviewer-own\ndescription: The reviewer's own.\n---\n",
+    );
     workspace_skills(root, serde_json::json!({ "router": "relevance" }));
     let clone = root.join("workspaces/smart-ide/svc");
     std::fs::create_dir_all(clone.join(".git")).unwrap();
@@ -1335,13 +1339,7 @@ fn the_stamps_of_many_chats_read_at_once_are_each_chats_own_8320() {
         Some("reviewer"),
         &as_asker(&Fake::hiding(&[])),
     );
-    let in_the_clone = ChatSkills::read(
-        true,
-        root,
-        Some(Harness::ClaudeCode),
-        Some(&clone),
-        None,
-    );
+    let in_the_clone = ChatSkills::read(true, root, Some(Harness::ClaudeCode), Some(&clone), None);
     assert!(!in_the_clone.repo.is_empty(), "the clone's repo skills");
     let codex = Running {
         harness: Harness::Codex,
@@ -1357,6 +1355,7 @@ fn the_stamps_of_many_chats_read_at_once_are_each_chats_own_8320() {
     ];
     let one_by_one: Vec<crate::skills::Stamp> = chats.iter().map(crate::skills::stamp_of).collect();
     assert_ne!(one_by_one[0], one_by_one[1], "each router's own answer");
+    assert_ne!(one_by_one[0], one_by_one[2], "the persona's own skills");
     assert_ne!(one_by_one[0], one_by_one[3], "the clone's own skills");
     assert_eq!(crate::skills::stamps_of(&chats), one_by_one);
 }

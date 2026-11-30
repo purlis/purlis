@@ -4932,15 +4932,17 @@ impl Chats {
             let built_in = built_in_skills_here();
             let running: Vec<purlis_core::skills::Running<'_>> = unkept
                 .iter()
-                .map(|(workspace, persona, harness, start)| purlis_core::skills::Running {
-                    plane: &self.project,
-                    workspace: workspace.as_deref(),
-                    persona: persona.as_deref(),
-                    harness: *harness,
-                    built_in: built_in.as_deref(),
-                    plane_skills: true,
-                    start: Some(start),
-                })
+                .map(
+                    |(workspace, persona, harness, start)| purlis_core::skills::Running {
+                        plane: &self.project,
+                        workspace: workspace.as_deref(),
+                        persona: persona.as_deref(),
+                        harness: *harness,
+                        built_in: built_in.as_deref(),
+                        plane_skills: true,
+                        start: Some(start),
+                    },
+                )
                 .collect();
             purlis_core::skills::stamps_of(&running)
         });

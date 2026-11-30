@@ -1461,8 +1461,7 @@ pub fn stamps_of(chats: &[Running<'_>]) -> Vec<Stamp> {
         Option<PathBuf>,
     );
     let mut sets: Vec<(ReadFrom, SkillSet)> = Vec::new();
-    let mut texts: std::collections::HashMap<PathBuf, Vec<u8>> =
-        std::collections::HashMap::new();
+    let mut texts: std::collections::HashMap<PathBuf, Vec<u8>> = std::collections::HashMap::new();
     chats
         .iter()
         .map(|chat| {
@@ -1483,13 +1482,7 @@ pub fn stamps_of(chats: &[Running<'_>]) -> Vec<Stamp> {
                     set
                 }
             };
-            let set = routed_set(
-                set,
-                at,
-                persona,
-                route,
-                Some(budget_at(at, chat.harness)),
-            );
+            let set = routed_set(set, at, persona, route, Some(budget_at(at, chat.harness)));
             Stamp::of_reading(&set, chat.harness.skills_reload(), |path| {
                 texts
                     .entry(path.to_path_buf())
