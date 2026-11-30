@@ -434,11 +434,15 @@ removal's ULID, so a removed folder can come back without the forge: by hand now
   hidden ref and deletes the branch, both at the commit the branch was judged at, or neither.
   A branch open in any folder, the clone's own checkout included, is never deleted. The
   branch's `branch.<name>` section of the clone's config goes with it.
-- **Never a chat's.** A chat's own git that writes or deletes anything under `refs/purlis/`
-  (`update-ref`, `update-ref -d`, every `update-ref --stdin`, `branch`, `tag`, `symbolic-ref`,
-  `notes --ref`, a fetch refspec whose destination is there, any push of one) is refused by the
-  Bash guard's arm A9c. It is the only thing in the way: a sandboxed chat may write its clone's
-  `.git/refs/`, as ordinary git work does.
+- **A chat's own git line that writes or deletes under `refs/purlis/` is refused** by the Bash
+  guard's arm A9c: `update-ref` or `update-ref -d` naming one, every `update-ref --stdin` (any
+  prefix git reads as it), `branch`, `tag`, `symbolic-ref` or `notes --ref` naming one, a fetch
+  refspec or `--refmap` whose destination is there or a pattern that may name it, any push of
+  one, and an alias, a remote's refspec or a refmap given on git's own line (`-c`,
+  `--config-env`) that may write there. **It is a mistake guard, not a boundary**: a sandboxed
+  chat may write its clone's `.git/refs/` as ordinary git work does, so a git the guard cannot
+  read (a script, an alias in a config file the chat could write, a program other than git)
+  still could. Nothing else stands in the way today.
 - **Never pushed.** A default push and `push --all` do not send `refs/purlis/`; nothing purlis
   runs uses `push --mirror`.
 - **No loss reading counts it.** A commit only a hidden ref holds is lost with its folder:

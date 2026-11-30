@@ -41,12 +41,41 @@ fn base_key(branch: &str) -> String {
 /// The branch `branch` was cut from, as the clone at `clone` recorded it: one value, a name
 /// purlis would hand git, and not a detached commit. `None` otherwise.
 pub fn recorded_base(clone: &Path, branch: &str) -> Option<String> {
-    let recorded = git::run(
+    match recorded_base_of(clone, branch) {
+        RecordedBase::Base(base) => Some(base),
+        RecordedBase::None | RecordedBase::Unread => None,
+    }
+}
+
+/// **What the clone records of the branch `branch` was cut from**, where telling "none" from
+/// "cannot be read" decides whether the branch may be deleted (D9.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecordedBase {
+    /// git says no base is recorded: its `config` answers 1 and nothing else.
+    None,
+    /// One base, a name purlis would hand git.
+    Base(String),
+    /// git did not answer, or the record holds two values, a detached commit or a name purlis
+    /// would not hand git: nothing can be said the branch reached.
+    Unread,
+}
+
+/// [`RecordedBase`] of `branch` in the clone at `clone`.
+pub fn recorded_base_of(clone: &Path, branch: &str) -> RecordedBase {
+    let Ok(recorded) = git::run(
         clone,
         &["config", "--get-all", &base_key(branch)],
         git::READ,
-    )
-    .ok()?;
+    ) else {
+        return RecordedBase::Unread;
+    };
+    if recorded.code == Some(1) && recorded.out.trim().is_empty() && recorded.err.trim().is_empty()
+    {
+        return RecordedBase::None;
+    }
+    if !recorded.ok() {
+        return RecordedBase::Unread;
+    }
     let values: Vec<&str> = recorded
         .out
         .lines()
@@ -55,9 +84,9 @@ pub fn recorded_base(clone: &Path, branch: &str) -> Option<String> {
         .collect();
     match values.as_slice() {
         [base] if !base.starts_with(DETACHED_PREFIX) && name::branch_name_ok(base).is_ok() => {
-            Some((*base).to_owned())
+            RecordedBase::Base((*base).to_owned())
         }
-        _ => None,
+        _ => RecordedBase::Unread,
     }
 }
 

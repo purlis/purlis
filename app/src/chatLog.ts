@@ -338,7 +338,6 @@ const ARM_SAID: Readonly<Record<string, string>> = {
   A8: "a commit that skips the hooks",
   A9: "a git command that would stop on the project's lock",
   A9b: "a git add or commit in a branch folder",
-  A9c: "a git command that writes where purlis keeps removed branches",
   A10: "a dispatch, handoff or commit with a rider",
 };
 

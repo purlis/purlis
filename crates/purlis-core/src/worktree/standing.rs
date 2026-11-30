@@ -375,8 +375,11 @@ pub(crate) fn reached(clone: &Path, branch: &str, tip: &str) -> bool {
         )
         .is_ok_and(|seen| seen.ok())
     };
-    if let Some(base) = super::recorded_base(clone, branch) {
-        return inside(&name::as_ref(&base));
+    match super::recorded_base_of(clone, branch) {
+        super::RecordedBase::Base(base) => return inside(&name::as_ref(&base)),
+        // What cannot be read says nothing the branch reached (fail closed).
+        super::RecordedBase::Unread => return false,
+        super::RecordedBase::None => {}
     }
     let upstream = format!("{}@{{upstream}}", name::as_ref(branch));
     let has_upstream = git::run(
@@ -913,6 +916,32 @@ fn carried(changed: &[String], differs: &[String]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::carried;
+
+    #[test]
+    fn a_clone_whose_folders_git_will_not_list_keeps_the_branch() {
+        // drop_in_clone's first read: `git worktree list` failing is not "open nowhere".
+        let dir = tempfile::tempdir().unwrap();
+        let clone = dir.path();
+        assert!(crate::testgit::run(clone, &["init", "-q", "-b", "main", "."]).ok());
+        assert!(crate::testgit::run(clone, &["commit", "-q", "--allow-empty", "-m", "a"]).ok());
+        assert!(crate::testgit::run(clone, &["branch", "lane"]).ok());
+        let tip = crate::testgit::run(clone, &["rev-parse", "lane"])
+            .out
+            .trim()
+            .to_owned();
+        std::fs::write(clone.join(".git/HEAD"), "bogus\n").unwrap();
+
+        let answer = super::drop_in_clone(
+            clone,
+            "lane",
+            &tip,
+            ulid::Ulid::from_parts(1_780_000_000_000, 7),
+            &mut || false,
+        );
+
+        assert!(matches!(answer, super::Dropped::Kept(_)), "{answer:?}");
+        assert!(clone.join(".git/refs/heads/lane").is_file());
+    }
 
     fn paths(names: &[&str]) -> Vec<String> {
         names.iter().map(|name| (*name).to_owned()).collect()

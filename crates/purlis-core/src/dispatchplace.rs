@@ -1912,8 +1912,9 @@ pub struct BranchLeft {
     pub ahead: u32,
     /// Whether the clone has it checked out: git deletes no such branch.
     pub checked_out: bool,
-    /// Whether git's own `branch -d` would delete it: the branch the clone is on holds every
-    /// commit of it, and the clone is not on it. The one case purlis offers to.
+    /// Whether purlis may delete it: every commit of it is on the branch it was cut from, as
+    /// recorded (the clone's HEAD only where none is recorded, D9.1), and the clone is not on
+    /// it. The one case purlis offers to.
     pub deletable: bool,
 }
 
@@ -2026,7 +2027,17 @@ fn left_in(clone: &Path, branch: &str) -> Result<Option<BranchLeft>, NotDone> {
     };
     let on = answered(clone, &["symbolic-ref", "--quiet", "HEAD"]);
     let checked_out = on.as_deref() == Some(named.as_str());
-    let base = worktree::recorded_base(clone, branch);
+    // The recorded base alone where one is (D9.1); the clone's HEAD only where none is. One
+    // that cannot be read is no reading at all.
+    let base = match worktree::recorded_base_of(clone, branch) {
+        worktree::RecordedBase::Base(base) => Some(base),
+        worktree::RecordedBase::None => None,
+        worktree::RecordedBase::Unread => {
+            return Err(NotDone::Git(format!(
+                "purlis could not read which branch '{branch}' was cut from."
+            )));
+        }
+    };
     let against = base
         .as_deref()
         .map_or_else(|| "HEAD".to_owned(), name::as_ref);
@@ -2046,14 +2057,13 @@ fn left_in(clone: &Path, branch: &str) -> Result<Option<BranchLeft>, NotDone> {
     )
     .and_then(|count| count.parse().ok())
     .ok_or_else(unread)?;
-    let in_head = is_in(clone, &named, "HEAD").ok_or_else(unread)?;
     Ok(Some(BranchLeft {
         tip,
         base,
         landed,
         ahead,
         checked_out,
-        deletable: in_head && !checked_out,
+        deletable: landed == LeftIn::Merged && !checked_out,
     }))
 }
 

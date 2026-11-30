@@ -344,6 +344,16 @@ fn read_workspace(
             there.push((plain(&item.folder), at.to_owned(), read.links));
         }
         match read.judged {
+            // A branch goes only at the tip read before its judge: with none, the folder is
+            // kept whole, so it never leaves without the branch that holds its commits.
+            Some(Ok(commits)) if commits != Commits::NoBranch && read.tip.is_none() => {
+                kept.push((
+                    item.folder.clone(),
+                    PruneKept::NotFinished(NotFinished::Unread(
+                        "the commit its branch is at could not be read".to_owned(),
+                    )),
+                ));
+            }
             Some(Ok(commits)) => candidates.push(Candidate {
                 folder: item.folder.clone(),
                 commits,
