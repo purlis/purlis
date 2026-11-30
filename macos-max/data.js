@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796077379691,
+  "lastUpdate": 1796078800178,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -1846,6 +1846,78 @@ window.BENCHMARK_DATA = {
             "value": 42,
             "unit": "ms",
             "extra": "median of 10 switches: 39, 34, 42, 39, 44, 42, 43, 43, 44, 41 ms; worst 44 ms; commit 9418f1940b01882ec8fead55c56fc193c1d966fa, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e113ee3bab341b9994ca56282f00696ec0fd2f21",
+          "message": "The sandbox's state builds no ground it does not judge (#8323) (#8474)\n\nsandbox_state built what the sandbox denies a chat up to three times per\nask (Settings' count of folders, and the project's expects list twice),\nonly to judge grants and sockets that were not there. Both now return\nearly when there is nothing to judge, with the same answer; a chat's\nstart skips the same work where it has no folder to judge.\n\nA denial_builds count holds it: 0 per ask on both fixtures (3 on the old\ncode), with a positive control that still counts 1 for a folder you let\nand 3 once a socket is expected.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MHQK4GG3SRA1JQCKB8C03X\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T20:09:15Z",
+          "tree_id": "7355de718521bc809ee9831dd956db3615172c69",
+          "url": "https://github.com/purlis/purlis/commit/e113ee3bab341b9994ca56282f00696ec0fd2f21"
+        },
+        "date": 1796078790995,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 40, 36, 40, 42, 44, 41, 40, 42 ms; worst 46 ms; commit e113ee3bab341b9994ca56282f00696ec0fd2f21, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 44, 44, 44, 46, 42, 45, 43, 44, 45 ms; worst 53 ms; commit e113ee3bab341b9994ca56282f00696ec0fd2f21, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 51, 46, 50, 51, 52, 53, 50, 52, 49 ms; worst 56 ms; commit e113ee3bab341b9994ca56282f00696ec0fd2f21, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 48.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 51, 50, 45, 51, 49, 48, 47, 52, 46 ms; worst 52 ms; commit e113ee3bab341b9994ca56282f00696ec0fd2f21, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 44, 39, 40, 39, 38, 40, 40, 41, 45 ms; worst 46 ms; commit e113ee3bab341b9994ca56282f00696ec0fd2f21, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 41, 41, 38, 40, 38, 39, 40, 39, 40 ms; worst 41 ms; commit e113ee3bab341b9994ca56282f00696ec0fd2f21, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 41, 39, 43, 41, 44, 40, 44, 40, 44 ms; worst 44 ms; commit e113ee3bab341b9994ca56282f00696ec0fd2f21, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 36, 42, 41, 42, 42, 40, 43, 44, 40 ms; worst 44 ms; commit e113ee3bab341b9994ca56282f00696ec0fd2f21, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
