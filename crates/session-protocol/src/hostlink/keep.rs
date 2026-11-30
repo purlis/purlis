@@ -214,6 +214,21 @@ impl Links {
         self.wake.notify_one();
     }
 
+    /// **Links told by hand, through `told`, not dialled** (#3833): what a test that must say
+    /// when a link is up, down or ended, apart from the link itself, takes them from. Dropping
+    /// the sender ends them.
+    #[must_use]
+    pub fn told_by(told: mpsc::Receiver<Linked>) -> Links {
+        Links {
+            told,
+            wake: std::sync::Arc::default(),
+            ups: 0,
+            moved: watch::channel(0).0,
+            on_try_now: None,
+            status: watch::channel(Status::default()).1,
+        }
+    }
+
     /// These links, with `on_try_now` run first each time Try now is pressed (#7187).
     #[must_use]
     pub fn with_try_now(mut self, on_try_now: impl Fn() + Send + Sync + 'static) -> Links {

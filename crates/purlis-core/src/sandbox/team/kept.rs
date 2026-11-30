@@ -26,7 +26,11 @@
 //! nothing, so its answer never comes back under the stamp it was not read from. It is checked
 //! on every read: no event is trusted to say the answer moved. **Unsure is a full read**: where
 //! any of it cannot be read, or git did not answer every ask of the read
-//! ([`super::History::answered`]), nothing is kept. Objects are named by their content, so an
+//! ([`super::History::answered`]), nothing is kept, with one exception: in a shallow repository
+//! the arrival's first parent read missing is the clone's shape, not an unanswered ask, so the
+//! `Local` read without it is kept, and a parent that arrives later without the `shallow` file,
+//! `HEAD` or the upstream moving is read only once the stamp changes or the app restarts
+//! (`super::written_parent`). It never names the upstream, so that is safe. Objects are named by their content, so an
 //! answer kept for these ids is one a read of the same bytes gives again; a store whose bytes
 //! are later changed under the same ids takes nothing back from what was verified of them.
 //!
@@ -56,7 +60,7 @@ pub(super) struct Stamp {
     /// Whether the repository has a grafts file.
     pub(super) grafts: bool,
     /// The SHA-256 of the `shallow` file, or none where the repository is not shallow.
-    shallow: Option<[u8; 32]>,
+    pub(super) shallow: Option<[u8; 32]>,
 }
 
 /// An arrival as it was read (none where no commit turns the sandbox off), and what from.
@@ -109,6 +113,7 @@ pub(super) fn keep(root: &Path, stamp: Stamp, arrival: Option<Arrival>) {
 }
 
 /// Lets go of what is kept for `root`.
+#[cfg(test)]
 pub(super) fn forget(root: &Path) {
     KEPT.lock()
         .unwrap_or_else(PoisonError::into_inner)
