@@ -323,6 +323,12 @@ fn folder(profile: &Profile, variable: Option<&str>) -> Option<PathBuf> {
         .map(|(_, value)| PathBuf::from(value))
 }
 
+/// The config folder `profile` names for its harness, by its declared variable.
+fn config_folder(profile: &Profile) -> Option<PathBuf> {
+    crate::harness_declaration::builtin(&profile.kind)
+        .and_then(|d| folder(profile, d.folders.config_env.as_deref()))
+}
+
 /// **Whether `profile` is signed in on this device**, as its harness says it through `look`.
 pub fn standing(profile: &Profile, look: &dyn Look) -> Standing {
     let Some(flow) = flow(&profile.kind) else {
@@ -347,12 +353,10 @@ pub fn standing(profile: &Profile, look: &dyn Look) -> Standing {
                 // A program that failed for its own reasons answers one too: signed out only
                 // with no sign-in of its in its folder.
                 Some(1) => {
-                    let config = crate::harness_declaration::builtin(&profile.kind)
-                        .and_then(|d| folder(profile, d.folders.config_env.as_deref()))
-                        .or_else(|| {
-                            let home = crate::profiles::home()?;
-                            super::defaults(&profile.kind, &home).map(|(config, ..)| config)
-                        });
+                    let config = config_folder(profile).or_else(|| {
+                        let home = crate::profiles::home()?;
+                        super::defaults(&profile.kind, &home).map(|(config, ..)| config)
+                    });
                     if config.is_some_and(|config| look.is_there(&config.join(sign_in))) {
                         Standing::CannotTell
                     } else {
@@ -398,9 +402,7 @@ fn asked_holding_the_lock(
     state: &str,
     asked: impl FnOnce() -> Option<i32>,
 ) -> Option<i32> {
-    let config = crate::harness_declaration::builtin(&profile.kind)
-        .and_then(|d| folder(profile, d.folders.config_env.as_deref()));
-    match config {
+    match config_folder(profile) {
         Some(config) => crate::sandbox::claude_wrap::holding_state_lock(
             &config.join(state),
             CHECK_LOCK_WAIT,

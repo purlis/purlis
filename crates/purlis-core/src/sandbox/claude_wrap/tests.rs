@@ -1031,34 +1031,6 @@ fn purlis_s_own_lock_file_is_never_opened_through_a_link() {
     assert!(!lock.exists());
 }
 
-/// **Claude Code 2.1.332's `auth status`, as it treats the state file** (#8057), measured on the
-/// operator's Mac: where the file lacks its first-run marks it saves them as it starts, under its
-/// lock, and exits with that lock still there, untouched, as often as not. Where the lock is
-/// already held it saves without it after about 1.5 s, and never makes one. It answers 0, signed
-/// in, either way.
-struct ClaudeCodesAuthStatus;
-
-impl crate::profilestore::sign_in::Look for ClaudeCodesAuthStatus {
-    fn status(&self, _: &str, args: &[&str], env: &[(String, String)]) -> Option<i32> {
-        assert_eq!(args, ["auth", "status"]);
-        let (_, config) = env.iter().find(|(name, _)| name == "CLAUDE_CONFIG_DIR")?;
-        let state = Path::new(config).join(claude_wrap::STATE_FILE);
-        // Made here, the lock is left behind: the process exits before it lets go. Held by
-        // another, it is waited for and then saved without.
-        let _ = std::fs::create_dir(claude_wrap::state_lock_of(&state));
-        let mut doc: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&state).ok()?).ok()?;
-        doc["firstStartTime"] = "2026-11-30T00:00:00.000Z".into();
-        doc["migrationVersion"] = 15.into();
-        std::fs::write(&state, doc.to_string()).ok()?;
-        Some(0)
-    }
-
-    fn is_there(&self, _: &Path) -> bool {
-        false
-    }
-}
-
 /// A Claude Code profile purlis made, whose config folder is `config`.
 fn a_made_profile_in(config: &Path) -> crate::profiles::Profile {
     let record = crate::profilestore::MachineProfile {
@@ -1095,7 +1067,10 @@ fn a_chat_started_right_after_a_keep_does_not_wait_for_the_stale_mark() {
     claude_wrap::keep_mcp_servers(&state, Some(&servers)).expect("kept");
     let profile = a_made_profile_in(&home);
     assert_eq!(
-        crate::profilestore::sign_in::standing(&profile, &ClaudeCodesAuthStatus),
+        crate::profilestore::sign_in::standing(
+            &profile,
+            &claude_wrap::stand_in::ClaudeCodesAuthStatus
+        ),
         crate::profilestore::sign_in::Standing::SignedIn
     );
     let wrap = wrap_of(&started(&place, &home));
@@ -1133,7 +1108,10 @@ fn a_sign_in_check_is_asked_all_the_same_while_another_holds_the_lock() {
     let profile = a_made_profile_in(&home);
 
     let asked_at = std::time::Instant::now();
-    let said = crate::profilestore::sign_in::standing(&profile, &ClaudeCodesAuthStatus);
+    let said = crate::profilestore::sign_in::standing(
+        &profile,
+        &claude_wrap::stand_in::ClaudeCodesAuthStatus,
+    );
 
     assert_eq!(said, crate::profilestore::sign_in::Standing::SignedIn);
     let waited = asked_at.elapsed();

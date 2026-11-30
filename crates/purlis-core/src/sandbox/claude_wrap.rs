@@ -689,6 +689,11 @@ pub(crate) const STATE_LOCK_WAIT: std::time::Duration =
 /// every half of it; a holder that stops touching it has stopped, and its lock is taken over.
 pub(crate) const STATE_LOCK_STALE: std::time::Duration = std::time::Duration::from_secs(10);
 
+// A sign-in check holding the lock is ended at its patience (#8057), so it never outlasts the
+// stale mark: the two may not drift apart.
+const _: () =
+    assert!(crate::profilestore::sign_in::PATIENCE.as_millis() <= STATE_LOCK_STALE.as_millis());
+
 /// How often a keep looks again at a lock that is held.
 const STATE_LOCK_POLL: std::time::Duration = std::time::Duration::from_millis(20);
 
@@ -911,6 +916,9 @@ pub(super) fn no_links_below(dir: &Path) {
 /// chat is wrapped there either.
 #[cfg(not(unix))]
 pub(super) fn no_links_below(_dir: &Path) {}
+
+#[cfg(test)]
+pub(crate) mod stand_in;
 
 #[cfg(all(test, unix))]
 mod tests;
