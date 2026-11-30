@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796005559984,
+  "lastUpdate": 1796006313284,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -61950,6 +61950,48 @@ window.BENCHMARK_DATA = {
             "value": 101.8606445,
             "unit": "ms",
             "extra": "median of 5 runs: 101.182, 101.261, 101.861, 102.182, 102.776 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c3273bcba0f552aa7ac2fb96a3e694c38e261a65",
+          "message": "Remove Agent identity's unreachable setup commands (#8313) (#8338)\n\n* Remove Agent identity's unreachable setup commands (#8313)\n\nSince #8276 no window caller asks agent_identity_create, _create_cancel,\n_reopen, _create_from_address, _stand, _lines or _finish, and _finish and\n_stand still read an App's key. They are unregistered and deleted with their\nbindings, uiRpc entries, commandOrder and writeSites lines, and the fields\nonly setup drew. agent_identities and agent_identity_remove stay; removal\nstill signs the App's JWT for its page and mints no installation token.\nThe core's refused setup functions stay until the switch goes (ADR 0128,\namended 2026-11-30).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MT7XTSNHGKFK0QQ842TT38\nPurlis-Persona: steward\n\n* Agent identity: trim the last stale fixtures; the amendment names the narrowed criterion (#8313)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MT7XTSNHGKFK0QQ842TT38\nPurlis-Persona: steward\n\n* Agent identity: removal's stand asks for no access token, tested (#8313)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MT7XTSNHGKFK0QQ842TT38\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T01:51:47Z",
+          "tree_id": "e3e1186222d56783747bdaf0c7142da5895b9193",
+          "url": "https://github.com/purlis/purlis/commit/c3273bcba0f552aa7ac2fb96a3e694c38e261a65"
+        },
+        "date": 1796006305126,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.576484,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.569, 0.570, 0.576, 0.587, 0.587 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.294199,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.189, 16.255, 16.294, 16.371, 16.450 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.8014735,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.334, 101.748, 101.801, 102.035, 102.713 ms"
           }
         ]
       }
