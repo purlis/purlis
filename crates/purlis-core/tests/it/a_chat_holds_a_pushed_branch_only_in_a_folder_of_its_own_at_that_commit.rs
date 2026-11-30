@@ -226,34 +226,22 @@ fn a_path_that_is_not_the_clone_itself_holds_nothing() {
     ));
 }
 
-/// #8356: a chat's cut is fetched first, `--base HEAD` too, so a branch name the forge has is
-/// refused even where the clone had not seen it: the chat cannot cut another pull request's
-/// head under a claim that says it originated the name.
-#[test]
-fn a_chat_s_cut_from_head_of_a_name_the_forge_has_is_refused_though_the_clone_never_saw_it() {
-    purlis_core::unsteered!();
-    let f = support::plane_with_clone("thing");
-    let forge = tempfile::tempdir().unwrap();
-    let bare = std::fs::canonicalize(forge.path())
+/// A bare repository standing in for a forge, by `file://` address, added to `f`'s clone as
+/// remote `name` with the clone's `main` pushed to it, and the address.
+fn forge_remote(f: &support::Fixture, dir: &Path, name: &str) -> String {
+    let bare = std::fs::canonicalize(dir)
         .unwrap()
-        .join("forge.git");
-    support::git(
-        forge.path(),
-        &["init", "-q", "--bare", bare.to_str().unwrap()],
-    );
+        .join(format!("{name}.git"));
+    support::git(dir, &["init", "-q", "--bare", bare.to_str().unwrap()]);
     let url = format!("file://{}", bare.display());
-    support::git(&f.clone, &["remote", "add", "origin", &url]);
-    support::git(
-        &f.clone,
-        &["push", "-q", "origin", "HEAD:main", "HEAD:theirs-pr"],
-    );
-    // The clone has not seen the other pull request's branch.
-    support::git(
-        &f.clone,
-        &["update-ref", "-d", "refs/remotes/origin/theirs-pr"],
-    );
+    support::git(&f.clone, &["remote", "add", name, &url]);
+    support::git(&f.clone, &["push", "-q", name, "HEAD:main"]);
+    url
+}
 
-    let answer = purlis_core::gitbroker::answer(
+/// The app's cut of branch `branch` from `base` for this chat, as the broker answers it.
+fn brokered_cut(f: &support::Fixture, branch: &str, base: &str) -> purlis_core::hookwire::Answer {
+    purlis_core::gitbroker::answer(
         &f.plane,
         &purlis_core::gitbroker::Asker {
             chat: 7,
@@ -275,22 +263,165 @@ fn a_chat_s_cut_from_head_of_a_name_the_forge_has_is_refused_though_the_clone_ne
             work: purlis_core::hookwire::GitWork::WorktreeCut {
                 repo: f.repo.clone(),
                 piece: "mine".to_owned(),
-                branch: Some("theirs-pr".to_owned()),
-                base: Some(purlis_core::piececmd::HEAD.to_owned()),
+                branch: Some(branch.to_owned()),
+                base: Some(base.to_owned()),
             },
         },
         &purlis_core::worktree::git::Isolated::identity(Some("Tester"), Some("t@e.invalid")),
         jiff::Timestamp::now(),
+    )
+}
+
+fn cut_folder(f: &support::Fixture) -> PathBuf {
+    f.workspace().join(".worktrees").join(&f.repo).join("mine")
+}
+
+fn was_cut(answer: &purlis_core::hookwire::Answer) -> bool {
+    matches!(answer, purlis_core::hookwire::Answer::Said { code: 0, .. })
+}
+
+/// #8356: a chat's cut is fetched first, `--base HEAD` too, so a branch name the forge has is
+/// refused even where the clone had not seen it: the chat cannot cut another pull request's
+/// head under a claim that says it originated the name.
+#[test]
+fn a_chat_s_cut_from_head_of_a_name_the_forge_has_is_refused_though_the_clone_never_saw_it() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("thing");
+    let forge = tempfile::tempdir().unwrap();
+    forge_remote(&f, forge.path(), "origin");
+    support::git(&f.clone, &["push", "-q", "origin", "HEAD:theirs-pr"]);
+    // The clone has not seen the other pull request's branch.
+    support::git(
+        &f.clone,
+        &["update-ref", "-d", "refs/remotes/origin/theirs-pr"],
     );
 
-    let cut = matches!(&answer, purlis_core::hookwire::Answer::Said { code: 0, .. });
-    assert!(!cut, "the cut took a name the forge has: {answer:?}");
+    let answer = brokered_cut(&f, "theirs-pr", purlis_core::piececmd::HEAD);
+
     assert!(
-        !f.workspace()
-            .join(".worktrees")
-            .join(&f.repo)
-            .join("mine")
-            .exists(),
-        "{answer:?}"
+        !was_cut(&answer),
+        "the cut took a name the forge has: {answer:?}"
     );
+    assert!(!cut_folder(&f).exists(), "{answer:?}");
+}
+
+/// #8356: with a fork and its upstream, a cut from a branch that follows `upstream` still
+/// fetches `origin`: a name only `origin` has is another pull request's head, and is refused.
+#[test]
+fn a_chat_s_cut_from_a_branch_of_a_second_remote_sees_a_name_only_origin_has() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("thing");
+    let forge = tempfile::tempdir().unwrap();
+    forge_remote(&f, forge.path(), "origin");
+    forge_remote(&f, forge.path(), "upstream");
+    support::git(&f.clone, &["fetch", "-q", "upstream"]);
+    support::git(
+        &f.clone,
+        &["branch", "-q", "--set-upstream-to", "upstream/main"],
+    );
+    support::git(&f.clone, &["push", "-q", "origin", "HEAD:theirs-pr"]);
+    support::git(
+        &f.clone,
+        &["update-ref", "-d", "refs/remotes/origin/theirs-pr"],
+    );
+
+    let answer = brokered_cut(&f, "theirs-pr", "main");
+
+    assert!(
+        !was_cut(&answer),
+        "the cut took a name only origin has: {answer:?}"
+    );
+    assert!(!cut_folder(&f).exists(), "{answer:?}");
+}
+
+/// #8356: a cut whose fetch of some remote failed is still made where the cut never needed
+/// that fetch, but nothing proved its name free there, so the chat does not hold it as one it
+/// originated.
+#[test]
+fn a_chat_s_cut_with_a_remote_it_could_not_fetch_is_cut_but_not_originated() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("thing");
+    let forge = tempfile::tempdir().unwrap();
+    forge_remote(&f, forge.path(), "origin");
+    forge_remote(&f, forge.path(), "upstream");
+    support::git(&f.clone, &["fetch", "-q", "upstream"]);
+    support::git(
+        &f.clone,
+        &["branch", "-q", "--set-upstream-to", "upstream/main"],
+    );
+    let gone = forge.path().join("gone.git");
+    support::git(
+        &f.clone,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            &format!("file://{}", gone.display()),
+        ],
+    );
+
+    let answer = brokered_cut(&f, "fresh-name", "main");
+
+    assert!(was_cut(&answer), "{answer:?}");
+    let head = head_of(&cut_folder(&f));
+    assert!(!piececlaim::holds_branch_at(
+        &f.plane,
+        CHAT,
+        &f.clone,
+        "fresh-name",
+        &head
+    ));
+}
+
+/// #8356: a cut from `HEAD` used to need no network; offline it is still made, and is not
+/// originated, since no fetch proved its name free.
+#[test]
+fn an_offline_cut_from_head_is_made_and_is_not_originated() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("thing");
+    let forge = tempfile::tempdir().unwrap();
+    let gone = forge.path().join("gone.git");
+    support::git(
+        &f.clone,
+        &[
+            "remote",
+            "add",
+            "origin",
+            &format!("file://{}", gone.display()),
+        ],
+    );
+
+    let answer = brokered_cut(&f, "fresh-name", purlis_core::piececmd::HEAD);
+
+    assert!(was_cut(&answer), "{answer:?}");
+    let head = head_of(&cut_folder(&f));
+    assert!(!piececlaim::holds_branch_at(
+        &f.plane,
+        CHAT,
+        &f.clone,
+        "fresh-name",
+        &head
+    ));
+}
+
+/// #8356: a cut whose every remote was fetched, and none had the name, is the chat's own.
+#[test]
+fn a_cut_after_every_remote_was_fetched_is_originated() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("thing");
+    let forge = tempfile::tempdir().unwrap();
+    forge_remote(&f, forge.path(), "origin");
+    forge_remote(&f, forge.path(), "upstream");
+
+    let answer = brokered_cut(&f, "fresh-name", purlis_core::piececmd::HEAD);
+
+    assert!(was_cut(&answer), "{answer:?}");
+    let head = head_of(&cut_folder(&f));
+    assert!(piececlaim::holds_branch_at(
+        &f.plane,
+        CHAT,
+        &f.clone,
+        "fresh-name",
+        &head
+    ));
 }

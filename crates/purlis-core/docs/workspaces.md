@@ -405,6 +405,10 @@ piece, these run in the app for a chat (and here from a terminal):
   app's plain update merges the base in instead, as `--merge` does, and says so, so a pull
   request's branch is never left needing a force-push no chat can make. From the person's own
   terminal it rebases, and the push that follows goes over the copy the update saw (#3895).
+  **For a chat, an update never takes its branch's own remote copy** (#8356): a base that
+  carries commits of `<remote>/<the folder's branch>` the folder does not have is refused, and
+  nothing is moved, so a name a chat cut before someone else pushed it never puts the folder on
+  their commits. To work on such a branch, cut a folder of a new branch from it.
 - `purlis worktree done` and `abandon "<reason>"` write the workspace's piece log, which a
   sandboxed chat may not, so in a chat the app writes the declaration (#8357). Only for the
   chat that holds the folder, or where no live chat does: another chat's declaration is

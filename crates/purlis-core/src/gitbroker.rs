@@ -571,24 +571,39 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
                 Ok(sandboxed) => sandboxed,
                 Err(why) => return no(why),
             };
-            // **Every cut for a chat is fetched first**, `--base HEAD` too (#8356): the
-            // remote-tracking branches a cut may start from are the app's own fetch's, and a cut
-            // may not take a branch name the forge has, which only a fresh fetch shows. So a
-            // branch a chat's cut names is one the chat originated, and its claim says so.
-            if let Ok(clone) = crate::worktree::clone_dir(root, &ask.workspace, repo)
-                && let Some(remote) = crate::pieceupdate::remote_of(&clone, base.unwrap_or("HEAD"))
-                && let Err(why) =
-                    crate::repocmd::sync::fetch_remote(root, &clone, &remote, hosts.as_deref())
-            {
-                return no(format!("{why}. Nothing was cut"));
-            }
+            // **Every remote of the clone is fetched before a chat's cut**, `--base HEAD` too
+            // (#8356): the remote-tracking branches a cut may start from are the app's own
+            // fetch's, and a cut may not take a branch name a remote has, which only a fresh
+            // fetch shows. Only where every fetch ran and succeeded is the cut's name one the
+            // chat originated, and its claim says so. A sandboxed chat's cut from a remote base
+            // still needs that base's remote, and is refused without it (qw387); any other
+            // failed fetch cuts the folder all the same, with no such claim.
+            let needs_base = sandboxed && base != Some(crate::piececmd::HEAD);
+            let originated = match crate::worktree::clone_dir(root, &ask.workspace, repo) {
+                Ok(clone) => match fetched_for_a_cut(
+                    root,
+                    &clone,
+                    base.unwrap_or("HEAD"),
+                    needs_base,
+                    hosts.as_deref(),
+                ) {
+                    Ok(every) => every,
+                    Err(why) => return no(format!("{why}. Nothing was cut")),
+                },
+                Err(_) => false,
+            };
             let judged = |clone: &Path, start: &str, folder: &Path| {
                 crate::cloneupdate::judged_cut(clone, start, folder, root, asker.cwd.as_deref())
                     .map_or(Ok(()), Err)
             };
             let vet: Option<crate::worktree::Vet<'_>> = sandboxed.then_some(&judged);
             let add = |say: &mut dyn FnMut(Say)| {
-                crate::piececmd::add_for_a_chat(
+                let cut = if originated {
+                    crate::piececmd::add_for_a_chat
+                } else {
+                    crate::piececmd::add
+                };
+                cut(
                     root,
                     &ask.workspace,
                     repo,
@@ -635,6 +650,46 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
         needs,
         pushed: sent.filter(|_| code == 0),
     }
+}
+
+/// **Fetches every remote of the clone at `clone` before a chat's cut from `base`** (#8356), and
+/// whether every one was fetched: no where the clone has no remote, its remotes could not be
+/// listed, one has a name git could read as an option, or a fetch failed. Where `needs_base`,
+/// the remote `base` follows is fetched first, and its failure is the refusal.
+fn fetched_for_a_cut(
+    root: &Path,
+    clone: &Path,
+    base: &str,
+    needs_base: bool,
+    hosts: Option<&[String]>,
+) -> Result<bool, String> {
+    let needed = needs_base
+        .then(|| crate::pieceupdate::remote_of(clone, base))
+        .flatten();
+    if let Some(remote) = &needed {
+        crate::repocmd::sync::fetch_remote(root, clone, remote, hosts)?;
+    }
+    let listed = match git::run(clone, &["remote"], git::READ) {
+        Ok(listed) if listed.ok() => listed,
+        _ => return Ok(false),
+    };
+    let remotes: Vec<&str> = listed
+        .out
+        .lines()
+        .map(str::trim)
+        .filter(|remote| !remote.is_empty())
+        .collect();
+    let mut every = !remotes.is_empty();
+    for remote in remotes {
+        if needed.as_deref() == Some(remote) {
+            continue;
+        }
+        // The clone's config is one a chat may write: a name git would read as an option is
+        // never handed to it, and nothing proved the cut's name free there.
+        every &= !remote.starts_with('-')
+            && crate::repocmd::sync::fetch_remote(root, clone, remote, hosts).is_ok();
+    }
+    Ok(every)
 }
 
 /// Runs `then` in the clone of `repo` in workspace `ws` **as a brokered git action is run**,

@@ -1852,3 +1852,36 @@ fn a_branch_never_pushed_is_still_rebased_by_a_chat_s_plain_update() {
     assert!(said.contains("is rebased onto"), "{said}");
     assert!(!said.contains("merged in"), "{said}");
 }
+
+/// #8356: a chat cuts a name before anyone has pushed it; once someone else pushes that name,
+/// no update for the chat puts the folder on their commits, by naming the remote copy or by
+/// way of another branch cut from it. A folder at the forge's very tip of a branch the chat
+/// did not write would pass for that branch's holder.
+#[test]
+fn a_chat_s_update_never_takes_its_branch_s_remote_copy_someone_else_pushed() {
+    purlis_core::unsteered!();
+    let w = world();
+    let (code, cut) = add(&w, "p1", None);
+    assert_eq!(code, 0, "{cut}");
+    let before = out(&w.piece("p1"), &["rev-parse", "HEAD"]);
+    // Someone else pushes a branch of the same name.
+    git(&w.theirs, &["checkout", "-q", "-B", "p1", "origin/main"]);
+    commit_in(&w.theirs, "theirs-on-branch.txt", "theirs\n");
+    git(&w.theirs, &["push", "-q", "origin", "HEAD:p1"]);
+    git(&w.theirs, &["checkout", "-q", "main"]);
+    git(&w.clone, &["fetch", "-q", "origin"]);
+    let (code, cut) = add(&w, "w", Some("origin/p1"));
+    assert_eq!(code, 0, "{cut}");
+
+    for base in ["origin/p1", "w"] {
+        let (code, said) = update(&w, "p1", &start(Some(base)), &for_a_chat());
+        assert_ne!(code, 0, "moved onto {base}: {said}");
+        assert_eq!(
+            out(&w.piece("p1"), &["rev-parse", "HEAD"]),
+            before,
+            "{said}"
+        );
+    }
+    let (code, said) = update(&w, "p1", &start(Some("w")), &for_a_chat());
+    assert!(said.contains("origin/p1"), "{code}: {said}");
+}
