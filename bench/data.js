@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796046344811,
+  "lastUpdate": 1796048540230,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -62832,6 +62832,48 @@ window.BENCHMARK_DATA = {
             "value": 102.091366,
             "unit": "ms",
             "extra": "median of 5 runs: 101.402, 101.770, 102.091, 102.672, 102.731 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "64c33f1dd9da25b76e34a8eebb0b15ed6a5ad212",
+          "message": "A milestone is carried on the chat's repo; a quoted shell-filled field is no merge (#8360, #8361) (#8419)\n\n#8360: gh sends labelIds/assigneeIds/projectIds as null or [] beside a\nmilestone, and the forge proxy refused any labelIds key as LabelById.\nA null or empty list now names no label. A milestoneId is carried only\nwhen the forge places it in the same repo as the call's other ids;\notherwise it is refused as MilestoneNotCarried, whose advice names the\nREST way. The app's object lookup now places Milestone nodes.\n\n#8361: the unquoted -f milestone=$m stays held (the shell can split it\ninto -X DELETE); its refusal now names the quoted form, which passes on\na fixed non-merge path.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NJ7VK5Z4RVFJ5W16Z1BR95\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T12:28:43Z",
+          "tree_id": "a80547df6475b3b312276e65b245b2899b9f878b",
+          "url": "https://github.com/purlis/purlis/commit/64c33f1dd9da25b76e34a8eebb0b15ed6a5ad212"
+        },
+        "date": 1796048530970,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5395475000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.519, 0.539, 0.540, 0.549, 0.554 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.485647,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.246, 16.267, 16.486, 16.579, 16.789 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.60137449999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.332, 100.993, 101.601, 101.820, 102.623 ms"
           }
         ]
       }
