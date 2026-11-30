@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796026943992,
+  "lastUpdate": 1796027733459,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -62496,6 +62496,48 @@ window.BENCHMARK_DATA = {
             "value": 101.650834,
             "unit": "ms",
             "extra": "median of 5 runs: 100.597, 101.576, 101.651, 101.767, 101.928 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "9366e4243467e8e49de15aa8cb9e84f59350b523",
+          "message": "The store's reads stay stale at once through a clock step (#8255) (#8392)\n\nTanStack judges staleness from Date.now() against dataUpdatedAt. With\nstaleTime 0, an answer dated ahead of a wall clock stepped back looked\nfresh: a withinOneTick reader that mounted or came to the front was not\nasked for and drew nothing (H15 forbids it the held answer), and\naskRead handed back the held answer, a read from before its ask.\nstaleTime -Infinity (STALE_AT_ONCE) is stale whatever the clock says\nand sets no stale timer. Followed reads keep staleTime Infinity with\nrefetchOnMount \"always\".\n\n\nAssisted-by: claude-code\nPurlis-Chat: 01M8NH7T76A3D0FYQCZMF27V44\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T07:49:03Z",
+          "tree_id": "86c5acaaeaf0120f9bb5f8fb4c1f45d07977c0b2",
+          "url": "https://github.com/purlis/purlis/commit/9366e4243467e8e49de15aa8cb9e84f59350b523"
+        },
+        "date": 1796027726591,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.69977,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.678, 0.687, 0.700, 0.703, 0.707 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.7264945,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.394, 16.493, 16.726, 16.781, 16.803 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5934285,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.991, 101.312, 101.593, 101.961, 101.998 ms"
           }
         ]
       }
