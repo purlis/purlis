@@ -898,8 +898,13 @@ fn the_read_asks_for_the_commit_stamped() {
     let stamp = kept::stamp(root.path()).unwrap();
     commit(root.path(), "[sandbox]\nmode = \"on\"\n", "Bob");
     commit(root.path(), OFF, "Carol");
-    // A fetch since then moves the upstream too (#8100).
-    fetched(root.path(), &head(root.path()));
+    // A fetch since then moves the upstream too (#8100), to Bob's commit, where the sandbox is
+    // on: read from it, the off would be local.
+    let bob = crate::testgit::run(root.path(), &["rev-parse", "HEAD~1"])
+        .out
+        .trim()
+        .to_owned();
+    fetched(root.path(), &bob);
     let history = History::read_from(root.path(), Some(&stamp));
     assert_eq!(
         history.upstream.as_deref(),
@@ -910,6 +915,15 @@ fn the_read_asks_for_the_commit_stamped() {
     assert_eq!(
         (arrived.commit.as_str(), arrived.author.as_str()),
         (sha.as_str(), "Ada Lovelace")
+    );
+    let named = match arrival_read(&history) {
+        Some(Arrival::Upstream(arrived)) => Some((arrived.commit, arrived.author)),
+        _ => None,
+    };
+    assert_eq!(
+        named,
+        Some((sha.clone(), "Ada Lovelace".to_owned())),
+        "named from the upstream stamped"
     );
     assert!(history.answered());
 }
@@ -991,4 +1005,27 @@ fn a_read_whose_stamp_moved_keeps_what_another_read_kept_meanwhile() {
         0,
         "the other read's answer is kept"
     );
+}
+
+/// #8100 (review): **a depth-1 clone with the off at `HEAD` is kept**: the arrival's first parent
+/// is below where its history stops, and `cat-file --batch` names it missing. That is the clone's
+/// shape, not an unanswered ask, so the read again starts no program (#7901).
+#[test]
+fn a_shallow_clone_with_the_off_at_head_is_kept() {
+    let source = project("[sandbox]\nmode = \"on\"\n", "Bob");
+    commit(source.path(), OFF, "Ada Lovelace");
+    let top = tempfile::tempdir().unwrap();
+    let from = format!("file://{}", source.path().display());
+    let cloned = crate::testgit::run(top.path(), &["clone", "-q", "--depth", "1", &from, "copy"]);
+    assert!(cloned.ok(), "{cloned:?}");
+    let root = top.path().join("copy");
+    assert!(root.join(".git/shallow").exists(), "the clone is shallow");
+    let sha = head(&root);
+    fetched(&root, &sha);
+    let (first, started) = team_off_counted(&root);
+    assert!(matches!(first, TeamOff::Asks(Arrival::Local)), "{first:?}");
+    assert!(started > 0, "the first read reads the history");
+    let (again, started) = team_off_counted(&root);
+    assert_eq!(again, first);
+    assert_eq!(started, 0, "read again unchanged");
 }

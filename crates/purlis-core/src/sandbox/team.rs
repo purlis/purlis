@@ -249,7 +249,11 @@ struct History<'a> {
     upstream: Option<String>,
     /// Whether the repository has grafts, as gitoxide read it; none where it could not.
     grafts: Option<bool>,
-    /// Whether an ask went unanswered: git did not start, was stopped, or refused it.
+    /// Whether the repository is shallow, as stamped; not where it was not stamped. Its
+    /// history stops at the commits its `shallow` file names, whose parents it does not hold.
+    shallow: bool,
+    /// Whether an ask went unanswered: git did not start, was stopped, refused it, or named an
+    /// object missing.
     unanswered: std::cell::Cell<bool>,
 }
 
@@ -265,6 +269,7 @@ impl History<'_> {
                 None => super::local::fetched_upstream(root),
             },
             grafts: stamp.map(|stamp| stamp.grafts),
+            shallow: stamp.is_some_and(|stamp| stamp.shallow.is_some()),
             unanswered: std::cell::Cell::new(false),
         }
     }
@@ -429,6 +434,15 @@ fn written(
     history: &History<'_>,
     ids: &[gix::ObjectId],
 ) -> Option<std::collections::HashMap<gix::ObjectId, (gix::objs::Kind, Vec<u8>)>> {
+    written_as(history, ids, true)
+}
+
+/// [`written`], an object missing noted unanswered only where `missing_unanswered`.
+fn written_as(
+    history: &History<'_>,
+    ids: &[gix::ObjectId],
+    missing_unanswered: bool,
+) -> Option<std::collections::HashMap<gix::ObjectId, (gix::objs::Kind, Vec<u8>)>> {
     let mut asked = String::new();
     for id in ids {
         asked.push_str(&format!("{id}\n"));
@@ -442,7 +456,9 @@ fn written(
         let Some((id, object, bytes)) = record else {
             // git names it missing and still exits 0. In a partial clone it can arrive later
             // with no stamp moving, so a read without it is not kept (#8100).
-            history.unanswered.set(true);
+            if missing_unanswered {
+                history.unanswered.set(true);
+            }
             continue;
         };
         let hashed = gix::objs::compute_hash(id.kind(), object, bytes);
@@ -498,7 +514,7 @@ fn written_arrival(history: &History<'_>, commit: &str) -> Option<String> {
         return None;
     }
     if let Some(parent) = arrived.parent
-        && written_off(history, written_commit(history, parent)?.tree, &path)?
+        && written_off(history, written_parent(history, parent)?.tree, &path)?
     {
         return None;
     }
@@ -517,7 +533,24 @@ struct WrittenCommit {
 
 /// The commit `id` names, read as written ([`written`]). None where it is not, or is no commit.
 fn written_commit(history: &History<'_>, id: gix::ObjectId) -> Option<WrittenCommit> {
-    let read = written(history, &[id])?;
+    written_commit_as(history, id, true)
+}
+
+/// **An arrival's first parent `id`, read as written** ([`written_commit`]). In a shallow
+/// repository it may be below where the history stops: missing there is the clone's shape, not an
+/// unanswered ask, so the read is kept (#8100). The `shallow` file is in the stamp, so a deepen
+/// that brings the parent reads it again.
+fn written_parent(history: &History<'_>, id: gix::ObjectId) -> Option<WrittenCommit> {
+    written_commit_as(history, id, !history.shallow)
+}
+
+/// [`written_commit`], an object missing noted unanswered only where `missing_unanswered`.
+fn written_commit_as(
+    history: &History<'_>,
+    id: gix::ObjectId,
+    missing_unanswered: bool,
+) -> Option<WrittenCommit> {
+    let read = written_as(history, &[id], missing_unanswered)?;
     let (object, bytes) = read.get(&id)?;
     if *object != gix::objs::Kind::Commit {
         return None;

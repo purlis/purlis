@@ -56,7 +56,7 @@ pub(super) struct Stamp {
     /// Whether the repository has a grafts file.
     pub(super) grafts: bool,
     /// The SHA-256 of the `shallow` file, or none where the repository is not shallow.
-    shallow: Option<[u8; 32]>,
+    pub(super) shallow: Option<[u8; 32]>,
 }
 
 /// An arrival as it was read (none where no commit turns the sandbox off), and what from.
