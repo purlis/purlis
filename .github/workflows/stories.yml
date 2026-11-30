@@ -166,18 +166,6 @@ jobs:
           directory: app
       - name: The image is the Playwright the lockfile names, by its tag and its digest
         run: node ../tools/story-image.mjs
-      # TEMPORARY (#8468): K0's composed play, in every WebKit cell, five times over; every run
-      # passes. Taken out before the pull request merges.
-      - name: K0's play, repeated in WebKit
-        if: ${{ matrix.browser == 'webkit' && matrix.shard == 1 }}
-        run: |
-          for round in 1 2 3 4 5; do
-            echo "::group::round $round"
-            npx vitest run --project "stories * (webkit)" --retry=0 \
-              src/ui/list/ChosenToConfirm.stories.tsx || { echo "::error::round $round failed"; failed=1; }
-            echo "::endgroup::"
-          done
-          exit "${failed:-0}"
       # One browser and one part of its story files; every cell of the matrix is a project of its
       # own, `stories <cell> (<browser>)`. The failures are kept by `tools/story-failures.mjs`'s
       # reporter rather than Vitest's JSON one, which keeps an error's stack alone: WebKit's does
