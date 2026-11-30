@@ -221,6 +221,8 @@ export const a_confirm_list_of_chosen_cut_names_opens_above_the_sticky_line_and_
     play: async ({ canvas, userEvent }) => {
       // TEMPORARY (#8468): where the play's time goes in WebKit.
       let since = performance.now();
+      const cellName = ((globalThis as Record<string, unknown>).__PURLIS_STORY_CELL__ as { name?: string } | undefined)?.name;
+      console.log(`K0 at ${cellName} start ${Math.round(since)}`);
       const lap = (step: string) => {
         const now = performance.now();
         console.log(`K0 timing: ${step} ${Math.round(now - since)} ms`);
@@ -329,6 +331,7 @@ export const a_confirm_list_of_chosen_cut_names_opens_above_the_sticky_line_and_
       await expect(opener).toHaveAccessibleName(purlis[last].name);
       await focusLandsOnANamedElement("Esc");
       lap("named element");
+      console.log(`K0 at ${cellName} end ${Math.round(performance.now())}`);
     },
   };
 
@@ -338,6 +341,9 @@ const again: Story = {
   ...a_confirm_list_of_chosen_cut_names_opens_above_the_sticky_line_and_gives_focus_back,
   parameters: { screenshot: false },
 };
-export const repeat_1_of_k0s_play: Story = again;
+export const repeat_1_of_k0s_play: Story = {
+  ...again,
+  parameters: { screenshot: false, a11y: { test: "off" } },
+};
 export const repeat_2_of_k0s_play: Story = again;
 export const repeat_3_of_k0s_play: Story = again;
