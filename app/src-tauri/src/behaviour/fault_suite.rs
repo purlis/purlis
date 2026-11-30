@@ -403,20 +403,25 @@ mod b4_an_app_quit_with_a_runner_browser_open_leaves_it_running_on_its_runner {
 
 /// **B5: two runners that start browsers at once run them in parallel** (#7188, #7187 item 8):
 /// one window, two pools, each runner on a machine of its own. Each runner first starts and ends
-/// a browser alone, which fetches its engine (the runner image has none), so what is timed after
-/// is a start and nothing else. Then [`ROUNDS`] rounds, each a start on each runner alone and a
-/// start on each at the same moment, read by their medians, so one start slowed by the rig's
-/// simulated loss decides nothing. **The check**: at once, neither waits for the other, the slower
-/// start well short of the twice the faster that a start queued behind it would take. **The
-/// bound**: the two at once take about as long as one alone, under twice the slower runner's.
-/// The rig's machines share one CI runner's processors, so two engines starting side by side are
-/// each somewhat slower than one alone, queued or not; the job runs this case by itself
-/// (`.config/nextest.toml`), so the other cases load neither machine. Both views of the last round
-/// open and draw, each browser kept with its own pool.
+/// a browser alone, which fetches its engine (the runner image has none), so what is watched after
+/// is a start and nothing else. Then [`ROUNDS`] rounds, each a start on each runner at the same
+/// moment. **The check**: in every round the window had both starts on their way to their runners
+/// at once, the second sent before the first was answered. A window that queues one start behind
+/// the other never does, however fast the runners are.
+///
+/// **Not a ratio of times** (#8396). It was: the slower of the two at once under twice one start
+/// alone. The rig's machines share one CI runner's processors, so two engines starting side by
+/// side are each slower than one alone, queued or not, and a start of half a second is mostly
+/// fixed cost: on 2026-11-30 one round took 0.52 s and 1.04 s, which a queue and a busy runner
+/// both draw, and the medians came to 2.06 against 2.0. Where the starts are on their way is the
+/// window's own word (`enginedownload`, which marks each as it is sent and as it is answered), and
+/// a busy runner only keeps both on their way longer. The times are still printed. Both views of
+/// the last round open and draw, each browser kept with its own pool.
 mod b5_two_runners_that_start_browsers_at_once_run_them_in_parallel {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
-    /// How many times each start is timed: its median is what is read.
+    /// How many rounds of two starts at once are watched; every one has to overlap.
     const ROUNDS: usize = 3;
 
     /// A browser started on `pool`'s runner, and how long its start took.
@@ -424,12 +429,6 @@ mod b5_two_runners_that_start_browsers_at_once_run_them_in_parallel {
         let began = Instant::now();
         let program = a_browser_on(browsers, root, pool);
         (program, began.elapsed())
-    }
-
-    /// The median of `times`.
-    fn median(mut times: Vec<Duration>) -> Duration {
-        times.sort();
-        times[times.len() / 2]
     }
 
     /// One browser started on each of `pools` at the same moment, each with how long it took.
@@ -457,6 +456,82 @@ mod b5_two_runners_that_start_browsers_at_once_run_them_in_parallel {
         })
     }
 
+    /// Sets its flag as it goes, so the watch ends even where what it watched panicked.
+    struct Ends<'a>(&'a AtomicBool);
+
+    impl Drop for Ends<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+
+    /// What `starts` answers, and each set of starts the window had on their way, looked at
+    /// every millisecond while it ran.
+    fn watching_the_starts_in_flight<T>(starts: impl FnOnce() -> T) -> (T, Vec<Vec<String>>) {
+        let done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let watching = scope.spawn(|| {
+                let mut seen = Vec::new();
+                while !done.load(Ordering::Acquire) {
+                    let now = crate::enginedownload::here().under_way();
+                    if !now.is_empty() {
+                        seen.push(now);
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                seen
+            });
+            let answered = {
+                let _ends = Ends(&done);
+                starts()
+            };
+            (answered, watching.join().expect("the watch ends"))
+        })
+    }
+
+    /// Whether `one` and `other` were seen on their way at the same moment.
+    fn in_flight_at_once(seen: &[Vec<String>], one: &str, other: &str) -> bool {
+        seen.iter()
+            .any(|now| now.iter().any(|p| p == one) && now.iter().any(|p| p == other))
+    }
+
+    /// Two stand-in starts, each sent and answered as the window marks a real one
+    /// (`enginedownload`), released together, and serialised by `queue` where there is one.
+    fn two_stand_in_starts(queue: Option<&Mutex<()>>) -> [String; 2] {
+        let ids = [
+            purlis_core::browsers::a_browsers_id(),
+            purlis_core::browsers::a_browsers_id(),
+        ];
+        let together = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            for id in &ids {
+                let together = &together;
+                scope.spawn(move || {
+                    together.wait();
+                    let _turn = queue.map(|queue| queue.lock().expect("the queue"));
+                    crate::enginedownload::here().started(id);
+                    std::thread::sleep(Duration::from_millis(100));
+                    crate::enginedownload::here().finished(id);
+                });
+            }
+        });
+        ids
+    }
+
+    #[test]
+    fn two_starts_on_their_way_together_are_seen_in_flight_at_once() {
+        let (ids, seen) = watching_the_starts_in_flight(|| two_stand_in_starts(None));
+        assert!(in_flight_at_once(&seen, &ids[0], &ids[1]));
+    }
+
+    /// The red case B5 keeps (#8396): a window that queues one start behind the other fails it.
+    #[test]
+    fn two_starts_one_queued_behind_the_other_are_never_seen_in_flight_at_once() {
+        let queue = Mutex::new(());
+        let (ids, seen) = watching_the_starts_in_flight(|| two_stand_in_starts(Some(&queue)));
+        assert!(!in_flight_at_once(&seen, &ids[0], &ids[1]));
+    }
+
     #[test]
     fn in_a_remote_docker_pool() {
         let Some((target, machine, one, _again)) = super::super::a_remote_docker_pool() else {
@@ -472,18 +547,18 @@ mod b5_two_runners_that_start_browsers_at_once_run_them_in_parallel {
             browsers.close(&program).expect("the first browser ends");
         }
 
-        let (mut alone, mut faster, mut slower) = ([Vec::new(), Vec::new()], vec![], vec![]);
+        let mut took = Vec::new();
         let mut last = Vec::new();
         for round in 0..ROUNDS {
-            for (times, pool) in alone.iter_mut().zip(pools) {
-                let (program, took) = timed(&browsers, root, pool);
-                times.push(took);
-                browsers.close(&program).expect("the browser alone ends");
-            }
-            let started = at_once(&browsers, root, pools);
-            let (a, b) = (started[0].1, started[1].1);
-            faster.push(a.min(b));
-            slower.push(a.max(b));
+            let (started, seen) = watching_the_starts_in_flight(|| at_once(&browsers, root, pools));
+            took.push((started[0].1, started[1].1));
+            assert!(
+                in_flight_at_once(&seen, &started[0].0, &started[1].0),
+                "round {round}: the window never had both starts on their way at once, so one \
+                 waited for the other (they took {:?} and {:?})",
+                started[0].1,
+                started[1].1,
+            );
             if round + 1 < ROUNDS {
                 for (program, _) in &started {
                     browsers.close(program).expect("the browser ends");
@@ -492,21 +567,7 @@ mod b5_two_runners_that_start_browsers_at_once_run_them_in_parallel {
                 last = started;
             }
         }
-        let [alone_one, alone_two] = alone;
-        println!(
-            "B5: alone {alone_one:?} and {alone_two:?}; at once, faster {faster:?}, slower {slower:?}"
-        );
-        let alone = median(alone_one).max(median(alone_two));
-        let (faster, slower) = (median(faster), median(slower));
-        assert!(
-            slower < faster * 3 / 2,
-            "at once the starts took {faster:?} and {slower:?} (medians): one waited for the other"
-        );
-        assert!(
-            slower < alone * 2,
-            "at once the slower start took {slower:?} where one alone took {alone:?} (medians): \
-             as long as two"
-        );
+        println!("B5: at once, on {one} and {two}, each round took {took:?}");
 
         for ((program, _), pool) in last.iter().zip(pools) {
             assert_eq!(
