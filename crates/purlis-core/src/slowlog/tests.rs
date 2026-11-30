@@ -766,7 +766,10 @@ fn a_record_in_a_full_log_is_appended_reading_it_once_and_cutting_it_once_in_hal
 
     assert_eq!(log.reads, 1, "the log is read once, to count it");
     // At its cap already, it passes half its cap again once in a cap's more.
-    assert_eq!(log.cuts, 1, "the log is written whole once in half a cap of stalls");
+    assert_eq!(
+        log.cuts, 1,
+        "the log is written whole once in half a cap of stalls"
+    );
 }
 
 #[test]
