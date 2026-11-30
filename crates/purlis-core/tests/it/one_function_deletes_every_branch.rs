@@ -88,7 +88,7 @@ fn the_branch_s_config_section_goes_with_it() {
 }
 
 #[test]
-fn a_tip_moved_since_the_judge_writes_neither_ref() {
+fn the_one_delete_function_writes_both_refs_or_neither() {
     purlis_core::unsteered!();
     let f = support::plane_with_clone("api");
     let judged = cut(&f, "lane");
@@ -438,4 +438,102 @@ fn a_commit_only_a_hidden_ref_holds_is_still_listed_as_only_in_the_folder_s_refl
         "{:?}",
         own.reflog_only
     );
+}
+
+#[test]
+fn the_broker_takes_no_ask_that_names_a_ref() {
+    // R-165: a chat's git reaches `refs/purlis/` only through its own git line, which the Bash
+    // guard reads (A9c): no ask of the app's broker names a ref. `branch` is a new branch's
+    // name, written under `refs/heads/`, and `base` a start point it is read from. A field
+    // added here is a question for that guard first.
+    let source = std::fs::read_to_string(crate_path("src/hookwire.rs")).unwrap();
+    let from = source.find("pub enum GitWork {").expect("GitWork");
+    let body = &source[from..];
+    let body = &body[..body.find("\n}\n").unwrap()];
+    let mut fields: Vec<&str> = body
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            let (name, _) = line.split_once(':')?;
+            (!line.starts_with("//") && name.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
+                .then_some(name)
+        })
+        .collect();
+    fields.sort_unstable();
+    fields.dedup();
+    assert_eq!(
+        fields,
+        [
+            "act",
+            "base",
+            "branch",
+            "delete_branch",
+            "dry_run",
+            "keep_branches",
+            "lease",
+            "message",
+            "no_push",
+            "piece",
+            "pull",
+            "repo",
+            "repos",
+            "sign",
+            "step",
+            "vision",
+        ]
+    );
+}
+
+#[test]
+fn a_branch_its_recorded_base_lacks_is_kept_by_a_removal_asked_to_delete_it() {
+    purlis_core::unsteered!();
+    // D9.1: where a base is recorded, it alone says whether the branch reached it. The clone
+    // standing on another branch that holds it, as `git branch -d` would ask, is not its base.
+    let f = support::plane_with_clone("api");
+    let code = purlis_core::piececmd::add(
+        &f.plane,
+        &f.ws,
+        &f.repo,
+        "lane",
+        None,
+        Some(purlis_core::piececmd::HEAD),
+        None,
+        None,
+        &purlis_core::pieces::Who::here(None, None, None),
+        jiff::Timestamp::from_second(1_780_000_000).unwrap(),
+        &mut |_| {},
+    );
+    assert_eq!(code, 0);
+    let lane = f.workspace().join(".worktrees").join(&f.repo).join("lane");
+    f.commit(&lane, "only on lane");
+    git(&f.clone, &["checkout", "-q", "-b", "side"]);
+    git(&f.clone, &["merge", "-q", "--ff-only", "lane"]);
+
+    let removed =
+        purlis_core::worktree::remove(&f.plane, &f.ws, &f.repo, "lane", false, true).unwrap();
+
+    assert!(!removed.branch_deleted);
+    assert!(has_branch(&f.clone, "lane"));
+}
+
+#[test]
+fn a_judged_tip_or_a_name_that_could_carry_another_line_writes_nothing() {
+    purlis_core::unsteered!();
+    // The transaction is git's input: a tip that is not a whole commit id, or a name holding a
+    // line break, never reaches it.
+    let f = support::plane_with_clone("api");
+    let tip = cut(&f, "lane");
+    for (branch, judged) in [
+        ("lane", format!("{tip}\ndelete refs/heads/main {tip}")),
+        ("lane", "HEAD".to_owned()),
+        ("lane\ndelete refs/heads/main", tip.clone()),
+    ] {
+        let answer = dropped(&f, branch, &judged);
+        assert!(
+            matches!(answer, Dropped::Kept(_)),
+            "{branch:?} {judged:?}: {answer:?}"
+        );
+    }
+    assert!(has_branch(&f.clone, "lane") && has_branch(&f.clone, "main"));
+    assert_eq!(hidden(&f.clone), "");
 }
