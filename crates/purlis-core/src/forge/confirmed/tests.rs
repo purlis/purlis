@@ -729,6 +729,7 @@ fn the_window_reads_a_repos_number_from_the_forge_as_the_account_with_its_own_to
     let lookup = AsThePerson {
         keyring: keyring.as_ref(),
         reach: &reach,
+        reads: &HostReads::new(READS_PER_HOST),
     };
     assert_eq!(lookup.repo_id(&who, "octocat/hello"), Ok(1001));
     let answers = seen.lock().unwrap().clone().unwrap();
@@ -767,6 +768,7 @@ fn a_gitlab_project_is_asked_by_its_encoded_path_and_a_signed_out_account_asks_n
     let lookup = AsThePerson {
         keyring: keyring.as_ref(),
         reach: &reach,
+        reads: &HostReads::new(READS_PER_HOST),
     };
     // No token in the keyring: signed out, and the forge is never reached.
     assert!(
@@ -951,6 +953,7 @@ fn a_starts_repos_are_read_side_by_side_no_more_than_reads_at_once_each_answered
     let lookup = AsThePerson {
         keyring: keyring.as_ref(),
         reach: &reach,
+        reads: &HostReads::new(READS_PER_HOST),
     };
     // Repos the forge shows, one it does not, and one of a signed-out account.
     let mut wanted: Vec<(&ForgeAccount, String)> = (1..=many)
@@ -990,4 +993,226 @@ fn a_starts_repos_are_read_side_by_side_no_more_than_reads_at_once_each_answered
             .contains("did not show octocat/gone")
     );
     assert!(all[last].as_ref().unwrap_err().contains("signed out"));
+}
+
+/// A slow forge host that holds each read until `gate` reads have been in flight together, so
+/// the most a limit lets through is reached however the threads are scheduled, then keeps it a
+/// little longer for any read the limit failed to hold back to pile on. It keeps the most reads
+/// there ever were at once in `peak`.
+struct Crowded {
+    gate: usize,
+    in_flight: std::sync::Mutex<usize>,
+    reached: std::sync::Condvar,
+    peak: std::sync::atomic::AtomicUsize,
+}
+
+impl crate::forge::transport::Transport for Crowded {
+    fn send(
+        &self,
+        _forge: &Forge,
+        call: &Call,
+    ) -> Result<crate::forge::transport::Reply, crate::forge::transport::NoAnswer> {
+        use std::sync::atomic::Ordering::SeqCst;
+        {
+            let mut now = self.in_flight.lock().unwrap();
+            *now += 1;
+            self.peak.fetch_max(*now, SeqCst);
+            self.reached.notify_all();
+            // A safety net only: no assertion rests on how long anything takes.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while self.peak.load(SeqCst) < self.gate && std::time::Instant::now() < deadline {
+                now = self
+                    .reached
+                    .wait_timeout(now, std::time::Duration::from_millis(50))
+                    .unwrap()
+                    .0;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        *self.in_flight.lock().unwrap() -= 1;
+        let n = call.path().rsplit('r').next().unwrap_or("1").to_string();
+        Ok(crate::forge::transport::Reply::of(
+            0,
+            format!(r#"{{"id": {n}, "default_branch": "main"}}"#),
+            String::new(),
+        ))
+    }
+
+    fn check_auth(&self, _forge: &Forge) -> Result<(), ForgeError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn many_starts_at_once_ask_one_host_no_more_than_its_limit_between_them() {
+    let home = tempfile::tempdir().unwrap();
+    let keyring = accounts::keyring_at(home.path());
+    let who = account("01SLOW", Kind::GitHub, "forge.slow.example", "octocat");
+    keyring
+        .set(&accounts::service(&who), "token", "canarySLOWtoken")
+        .unwrap();
+    // Fewer than one start reads at once, so only a limit shared across starts holds the peak.
+    let limit = 3;
+    let host = Arc::new(Crowded {
+        gate: limit,
+        in_flight: Default::default(),
+        reached: Default::default(),
+        peak: Default::default(),
+    });
+    let forge = host.clone();
+    let reach = move |_: &Forge, _: Arc<dyn TokenSource>| {
+        Ok(forge.clone() as Arc<dyn crate::forge::transport::Transport>)
+    };
+    let reads = HostReads::new(limit);
+    let paths: Vec<String> = (1..=6).map(|n| format!("octocat/r{n}")).collect();
+    let wanted: Vec<(&ForgeAccount, &str)> = paths.iter().map(|p| (&who, p.as_str())).collect();
+
+    // Five chats put back at once, each reading its six repos side by side with its own lookup,
+    // as each start of the app builds its own, under the one limit they share.
+    let all: Vec<Vec<Result<RepoRead, String>>> = std::thread::scope(|scope| {
+        let starts: Vec<_> = (0..5)
+            .map(|_| {
+                scope.spawn(|| {
+                    let keyring = accounts::keyring_at(home.path());
+                    AsThePerson {
+                        keyring: keyring.as_ref(),
+                        reach: &reach,
+                        reads: &reads,
+                    }
+                    .read_all(&wanted)
+                })
+            })
+            .collect();
+        starts.into_iter().map(|s| s.join().unwrap()).collect()
+    });
+
+    assert_eq!(host.peak.load(std::sync::atomic::Ordering::SeqCst), limit);
+    for answers in all {
+        let ids: Vec<u64> = answers.into_iter().map(|a| a.unwrap().id).collect();
+        assert_eq!(ids, [1, 2, 3, 4, 5, 6]);
+    }
+}
+
+#[test]
+fn the_process_wide_limit_is_one_for_every_reader() {
+    assert!(std::ptr::eq(HostReads::process(), HostReads::process()));
+    assert_eq!(HostReads::process().most, READS_PER_HOST);
+}
+
+/// What a host answers each ask of a path, in turn: `Ok(code, status)` or no answer at all. It
+/// logs every path asked, in the order asked.
+struct Scripted {
+    script: std::sync::Mutex<HashMap<String, std::collections::VecDeque<Result<u16, NoAnswer>>>>,
+    asked: std::sync::Mutex<Vec<String>>,
+}
+
+impl crate::forge::transport::Transport for Scripted {
+    fn send(
+        &self,
+        _forge: &Forge,
+        call: &Call,
+    ) -> Result<crate::forge::transport::Reply, NoAnswer> {
+        self.asked.lock().unwrap().push(call.path().to_string());
+        let next = self
+            .script
+            .lock()
+            .unwrap()
+            .get_mut(call.path())
+            .and_then(|answers| answers.pop_front())
+            .expect("asked more often than scripted");
+        let status = next?;
+        let ok = status == 200;
+        Ok(crate::forge::transport::Reply {
+            code: if ok { 0 } else { 1 },
+            out: if ok {
+                r#"{"id": 9, "default_branch": "main"}"#.to_string()
+            } else {
+                String::new()
+            },
+            err: String::new(),
+            status: Some(status),
+            headers: Vec::new(),
+        })
+    }
+
+    fn check_auth(&self, _forge: &Forge) -> Result<(), ForgeError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_read_answered_429_or_left_unanswered_is_asked_once_more_after_the_others() {
+    let home = tempfile::tempdir().unwrap();
+    let keyring = accounts::keyring_at(home.path());
+    let who = personal();
+    keyring
+        .set(&accounts::service(&who), "token", "canaryPERSONALtoken")
+        .unwrap();
+    let timeout = || NoAnswer::Timeout("timed out after 10s".to_string());
+    let script: Vec<(&str, Vec<Result<u16, NoAnswer>>)> = vec![
+        ("o/limited", vec![Ok(429), Ok(200)]),
+        ("o/slow", vec![Err(timeout()), Ok(200)]),
+        (
+            "o/dropped",
+            vec![Err(NoAnswer::Missing("reset".into())), Ok(200)],
+        ),
+        ("o/fine", vec![Ok(200)]),
+        ("o/gone", vec![Ok(404)]),
+        ("o/refused", vec![Err(NoAnswer::Refused("no".into()))]),
+        ("o/busy", vec![Ok(429), Ok(429)]),
+        ("o/down", vec![Err(timeout()), Err(timeout())]),
+    ];
+    let host = Arc::new(Scripted {
+        script: std::sync::Mutex::new(
+            script
+                .iter()
+                .map(|(path, answers)| (format!("repos/{path}"), answers.iter().cloned().collect()))
+                .collect(),
+        ),
+        asked: Default::default(),
+    });
+    let forge = host.clone();
+    let reach = move |_: &Forge, _: Arc<dyn TokenSource>| {
+        Ok(forge.clone() as Arc<dyn crate::forge::transport::Transport>)
+    };
+    let lookup = AsThePerson {
+        keyring: keyring.as_ref(),
+        reach: &reach,
+        reads: &HostReads::new(READS_PER_HOST),
+    };
+    let wanted: Vec<(&ForgeAccount, &str)> = script.iter().map(|(p, _)| (&who, *p)).collect();
+
+    let all = lookup.read_all(&wanted);
+
+    let asked = host.asked.lock().unwrap().clone();
+    let times = |path: &str| asked.iter().filter(|a| a.ends_with(path)).count();
+    // Each read the host turned away for now or left unanswered is asked exactly twice; a refusal
+    // that would answer the same again is asked once.
+    for (path, answers) in &script {
+        assert_eq!(times(path), answers.len(), "{path}: {asked:?}");
+    }
+    // The second asks come after every first one: after the burst.
+    let firsts = script.len();
+    assert!(
+        asked[..firsts]
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            == firsts,
+        "{asked:?}"
+    );
+    // What answered the second time is read; what did not is said, in the host's terms.
+    for at in 0..3 {
+        assert_eq!(all[at].as_ref().unwrap().id, 9, "{}", wanted[at].1);
+    }
+    assert!(all[3].is_ok());
+    assert!(all[4].as_ref().unwrap_err().contains("did not show o/gone"));
+    assert!(all[5].as_ref().unwrap_err().contains("could not reach"));
+    let busy = all[6].as_ref().unwrap_err();
+    assert!(
+        busy.contains("HTTP 429") && busy.contains("o/busy"),
+        "{busy}"
+    );
+    let down = all[7].as_ref().unwrap_err();
+    assert!(down.contains("could not reach github.com"), "{down}");
 }

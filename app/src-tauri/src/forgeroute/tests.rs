@@ -108,6 +108,8 @@ struct FakeRecorded {
     /// Reads of repos under way now, and the most there were at once.
     reading: AtomicUsize,
     most_reading: AtomicUsize,
+    /// What each project's read leaves out, as a forge that did not answer it does.
+    left_out: Mutex<HashMap<PathBuf, Vec<LeftOut>>>,
 }
 
 impl FakeRecorded {
@@ -206,7 +208,7 @@ impl Recorded for FakeRecorded {
             ));
         }
     }
-    fn repos(&self, project: &Path) -> Vec<AllowedRepo> {
+    fn repos(&self, project: &Path) -> Repos {
         let slow = *lock(&self.reads_for);
         if let Some(read) = slow {
             let now = self.reading.fetch_add(1, Ordering::SeqCst) + 1;
@@ -214,7 +216,7 @@ impl Recorded for FakeRecorded {
             std::thread::sleep(read);
             self.reading.fetch_sub(1, Ordering::SeqCst);
         }
-        lock(&self.repos)
+        let allowed = lock(&self.repos)
             .get(project)
             .into_iter()
             .flatten()
@@ -226,7 +228,14 @@ impl Recorded for FakeRecorded {
                         7_000 + u64::from(*kind == Kind::GitLab),
                     ))
             })
-            .collect()
+            .collect();
+        Repos {
+            allowed,
+            left_out: lock(&self.left_out)
+                .get(project)
+                .cloned()
+                .unwrap_or_default(),
+        }
     }
     fn account(&self, project: &Path, host: &str) -> Option<String> {
         lock(&self.accounts)
@@ -1799,6 +1808,52 @@ fn the_doctor_lists_only_the_newest_refusals_and_says_how_many_it_left_out() {
     );
     assert!(
         row.detail.contains("3 older blocked requests not shown"),
+        "{row:?}"
+    );
+}
+
+#[test]
+fn the_doctor_row_names_a_repo_the_newest_start_left_out_until_a_start_reads_it() {
+    let scene = Scene::new();
+    let project = Path::new("/p/one");
+    let missed = LeftOut {
+        repo: "git.slow.example/team/api".to_owned(),
+        why: "git.slow.example asked purlis to slow down (HTTP 429)".to_owned(),
+    };
+    lock(&scene.recorded.left_out).insert(project.to_path_buf(), vec![missed]);
+    // What a start read is kept whether or not its route is made after.
+    let _ = scene.routes.start("chat-1", "run-1", project);
+    // The forge answers the doctor's own read, but the chat started without the repo.
+    lock(&scene.recorded.left_out).clear();
+
+    let row = scene.routes.row(project);
+    assert!(row.problem, "{row:?}");
+    assert!(
+        row.detail.contains("git.slow.example/team/api") && row.detail.contains("HTTP 429"),
+        "{row:?}"
+    );
+    assert!(row.hint.contains("start it again"), "{row:?}");
+
+    // A start that reads every repo clears it.
+    let _ = scene.routes.start("chat-1", "run-2", project);
+    assert!(!scene.routes.row(project).problem);
+}
+
+#[test]
+fn the_doctor_row_names_a_repo_its_own_read_left_out_even_when_no_repo_was_given() {
+    let scene = Scene::new();
+    let project = Path::new("/p/none");
+    lock(&scene.recorded.left_out).insert(
+        project.to_path_buf(),
+        vec![LeftOut {
+            repo: "git.slow.example/team/api".to_owned(),
+            why: "purlis could not reach git.slow.example: timed out".to_owned(),
+        }],
+    );
+
+    let row = scene.routes.row(project);
+    assert!(
+        row.problem && row.detail.contains("could not reach git.slow.example"),
         "{row:?}"
     );
 }
