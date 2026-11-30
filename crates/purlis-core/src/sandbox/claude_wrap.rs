@@ -650,16 +650,16 @@ fn rewritten_under_lock(
 }
 
 /// **`run`, run holding Claude Code's lock on the state file `state`** (#8057), waited for at
-/// most `wait`: what purlis runs that may save the file itself, so that a Claude Code that would
+/// most `wait`, and told whether it holds it: what purlis runs that may save the file itself, so that a Claude Code that would
 /// save it under a lock of its own and exit before it lets go makes none. Where the lock is not
 /// taken in time, or the file has no folder to be in, `run` is run all the same, without it.
 pub(crate) fn holding_state_lock<T>(
     state: &Path,
     wait: std::time::Duration,
-    run: impl FnOnce() -> T,
+    run: impl FnOnce(bool) -> T,
 ) -> T {
     if state.parent().is_some_and(|folder| !folder.is_dir()) {
-        return run();
+        return run(false);
     }
     let held = StateLock::take(state, wait)
         .inspect_err(|not| {
@@ -669,7 +669,7 @@ pub(crate) fn holding_state_lock<T>(
             );
         })
         .ok();
-    let answer = run();
+    let answer = run(held.is_some());
     drop(held);
     answer
 }
@@ -689,10 +689,12 @@ pub(crate) const STATE_LOCK_WAIT: std::time::Duration =
 /// every half of it; a holder that stops touching it has stopped, and its lock is taken over.
 pub(crate) const STATE_LOCK_STALE: std::time::Duration = std::time::Duration::from_secs(10);
 
-// A sign-in check holding the lock is ended at its patience (#8057), so it never outlasts the
-// stale mark: the two may not drift apart.
-const _: () =
-    assert!(crate::profilestore::sign_in::PATIENCE.as_millis() <= STATE_LOCK_STALE.as_millis());
+// A sign-in check holding the lock is ended at its patience (#8057), with more than a second to
+// spare before the stale mark, so no one takes purlis's lock over while the check still runs.
+const _: () = assert!(
+    crate::profilestore::sign_in::PATIENCE_UNDER_LOCK.as_millis() + 1000
+        < STATE_LOCK_STALE.as_millis()
+);
 
 /// How often a keep looks again at a lock that is held.
 const STATE_LOCK_POLL: std::time::Duration = std::time::Duration::from_millis(20);
@@ -762,7 +764,8 @@ impl NotTaken {
 /// up to the wait given; one not touched for [`STATE_LOCK_STALE`] is taken over. Purlis holds it
 /// for less than that, so it never touches it: for one read and one write, or for one sign-in
 /// check ([`holding_state_lock`]), which is ended at
-/// [`PATIENCE`](crate::profilestore::sign_in::PATIENCE), the stale mark itself.
+/// [`PATIENCE_UNDER_LOCK`](crate::profilestore::sign_in::PATIENCE_UNDER_LOCK), short of the stale
+/// mark.
 ///
 /// No crate speaks this protocol, which is `proper-lockfile`'s, so it is written here: a folder
 /// made, looked at, and taken out again. Before it purlis takes its own lock, an exclusive
@@ -891,9 +894,8 @@ impl StateLock {
 
 /// The folder goes only while it is still the one purlis made. Between that look and the
 /// `rmdir` another holder could take it over and make its own, but only once purlis's own lock
-/// has already turned stale, past [`STATE_LOCK_STALE`], which one read and one write never reach,
-/// and a sign-in check reaches only in the instant before it is ended. A Claude Code that took
-/// it over then leaves its own, which turns stale as any other.
+/// has already turned stale, past [`STATE_LOCK_STALE`], which neither one read and one write nor
+/// a sign-in check, ended short of it, ever reach.
 impl Drop for StateLock {
     fn drop(&mut self) {
         if self.made.is_some() && identity(&self.path) == self.made {
@@ -917,8 +919,5 @@ pub(super) fn no_links_below(dir: &Path) {
 #[cfg(not(unix))]
 pub(super) fn no_links_below(_dir: &Path) {}
 
-#[cfg(test)]
-pub(crate) mod stand_in;
-
 #[cfg(all(test, unix))]
-mod tests;
+pub(crate) mod tests;

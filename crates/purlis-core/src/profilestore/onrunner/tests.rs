@@ -3457,6 +3457,7 @@ fn a_computer_use_choice_a_chat_left_on_a_runner_is_never_held_as_kept() {
 /// Claude Code's `auth status` after each keep, which saves its first-run marks into a file a keep
 /// wrote and, on its own, exits with its lock still there. The keep made next takes the lock at
 /// once.
+#[cfg(unix)]
 #[test]
 fn a_keeps_own_sign_in_check_leaves_no_lock_on_the_state_file() {
     let dir = tempfile::tempdir().unwrap();
@@ -3473,7 +3474,7 @@ fn a_keeps_own_sign_in_check_leaves_no_lock_on_the_state_file() {
         &runner,
         dir.path(),
         sent,
-        &crate::sandbox::claude_wrap::stand_in::ClaudeCodesAuthStatus,
+        &crate::sandbox::claude_wrap::tests::stand_in::ClaudeCodesAuthStatus(0),
     )
     .expect("kept");
 

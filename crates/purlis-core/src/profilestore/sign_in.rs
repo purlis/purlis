@@ -104,6 +104,19 @@ pub trait Look {
     /// away; `None` where it could not be found or run, was ended by a signal, or did not end
     /// within [`PATIENCE`].
     fn status(&self, program: &str, args: &[&str], env: &[(String, String)]) -> Option<i32>;
+    /// [`Look::status`], ended where it has not answered within `patience`: what a check holding
+    /// a lock is given ([`PATIENCE_UNDER_LOCK`]). A look with no clock of its own answers as
+    /// [`Look::status`] does.
+    fn status_within(
+        &self,
+        program: &str,
+        args: &[&str],
+        env: &[(String, String)],
+        patience: Duration,
+    ) -> Option<i32> {
+        let _ = patience;
+        self.status(program, args, env)
+    }
     /// Whether something is at `path`, by its name, without opening it.
     fn is_there(&self, path: &Path) -> bool;
     /// **The program of the version `record` is pinned to, where this machine installs it**
@@ -127,6 +140,16 @@ pub struct ThisMachine;
 
 impl Look for ThisMachine {
     fn status(&self, program: &str, args: &[&str], env: &[(String, String)]) -> Option<i32> {
+        self.status_within(program, args, env, PATIENCE)
+    }
+
+    fn status_within(
+        &self,
+        program: &str,
+        args: &[&str],
+        env: &[(String, String)],
+        patience: Duration,
+    ) -> Option<i32> {
         use std::process::{Command, Stdio};
         let program = crate::programs::resolve(program).ok()?;
         let mut command = Command::new(program);
@@ -137,7 +160,7 @@ impl Look for ThisMachine {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         let mut child = crate::forklock::spawn(&mut command).ok()?;
-        let until = Instant::now() + PATIENCE;
+        let until = Instant::now() + patience;
         loop {
             match child.try_wait() {
                 Ok(Some(status)) => return status.code(),
@@ -343,10 +366,10 @@ pub fn standing(profile: &Profile, look: &dyn Look) -> Standing {
             let Some(program) = program_of(profile) else {
                 return Standing::CannotTell;
             };
-            let asked = || look.status(&program, words, &profile.env);
+            let asked = |patience| look.status_within(&program, words, &profile.env, patience);
             let said = match saves {
                 Some(state) => asked_holding_the_lock(profile, state, asked),
-                None => asked(),
+                None => asked(PATIENCE),
             };
             match said {
                 Some(0) => Standing::SignedIn,
@@ -400,17 +423,23 @@ pub const CHECK_LOCK_WAIT: Duration = Duration::from_secs(1);
 fn asked_holding_the_lock(
     profile: &Profile,
     state: &str,
-    asked: impl FnOnce() -> Option<i32>,
+    asked: impl FnOnce(Duration) -> Option<i32>,
 ) -> Option<i32> {
     match config_folder(profile) {
         Some(config) => crate::sandbox::claude_wrap::holding_state_lock(
             &config.join(state),
             CHECK_LOCK_WAIT,
-            asked,
+            |held| asked(if held { PATIENCE_UNDER_LOCK } else { PATIENCE }),
         ),
-        None => asked(),
+        None => asked(PATIENCE),
     }
 }
+
+/// **How long a status command run holding the lock on its state file has to answer** (#8057):
+/// short of the lock's stale mark by more than a second, so that the lock is let go of before
+/// anyone could take it over as left behind. A check that has not answered by then is ended, and
+/// its harness cannot tell.
+pub const PATIENCE_UNDER_LOCK: Duration = Duration::from_secs(8);
 
 /// How long what a harness said of a profile is remembered.
 pub const REMEMBERED: Duration = Duration::from_secs(60);

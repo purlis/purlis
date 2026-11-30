@@ -16,6 +16,8 @@ use crate::sandbox::claude_wrap::{self, Wrap};
 use crate::sandbox::signin::ProfileFolders;
 use crate::sandbox::{Applied, At, Form, Level, Machine, NotStarted, Os, Words, for_start};
 
+pub(crate) mod stand_in;
+
 const FULL: &str = "[sandbox]\nmode = \"on\"\negress = [\"model-providers\"]\n";
 const FLOOR: &str = "schema = 1\n";
 
@@ -1067,10 +1069,7 @@ fn a_chat_started_right_after_a_keep_does_not_wait_for_the_stale_mark() {
     claude_wrap::keep_mcp_servers(&state, Some(&servers)).expect("kept");
     let profile = a_made_profile_in(&home);
     assert_eq!(
-        crate::profilestore::sign_in::standing(
-            &profile,
-            &claude_wrap::stand_in::ClaudeCodesAuthStatus
-        ),
+        crate::profilestore::sign_in::standing(&profile, &stand_in::ClaudeCodesAuthStatus(0)),
         crate::profilestore::sign_in::Standing::SignedIn
     );
     let wrap = wrap_of(&started(&place, &home));
@@ -1108,10 +1107,8 @@ fn a_sign_in_check_is_asked_all_the_same_while_another_holds_the_lock() {
     let profile = a_made_profile_in(&home);
 
     let asked_at = std::time::Instant::now();
-    let said = crate::profilestore::sign_in::standing(
-        &profile,
-        &claude_wrap::stand_in::ClaudeCodesAuthStatus,
-    );
+    let said =
+        crate::profilestore::sign_in::standing(&profile, &stand_in::ClaudeCodesAuthStatus(0));
 
     assert_eq!(said, crate::profilestore::sign_in::Standing::SignedIn);
     let waited = asked_at.elapsed();
@@ -1120,4 +1117,29 @@ fn a_sign_in_check_is_asked_all_the_same_while_another_holds_the_lock() {
         "the check waited {waited:?} for the lock"
     );
     assert!(lock.is_dir(), "the other holder's lock stays");
+}
+
+/// **A sign-in check that says signed out, holding the lock, leaves no lock either** (#8057):
+/// Claude Code's `auth status` exits 1 on a profile with no sign-in, and saves its first-run
+/// marks all the same.
+#[test]
+fn a_check_that_says_signed_out_under_the_lock_leaves_no_lock() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let home = dir.path().join("work");
+    std::fs::create_dir_all(&home).expect("a folder");
+    let state = home.join(claude_wrap::STATE_FILE);
+    std::fs::write(&state, r#"{"mcpServers":{}}"#).expect("its state, as a keep leaves it");
+    let profile = a_made_profile_in(&home);
+
+    let said =
+        crate::profilestore::sign_in::standing(&profile, &stand_in::ClaudeCodesAuthStatus(1));
+
+    assert_eq!(said, crate::profilestore::sign_in::Standing::SignedOut);
+    assert!(
+        !claude_wrap::state_lock_of(&state).exists(),
+        "no lock stays"
+    );
+    let doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&state).expect("it reads")).expect("JSON");
+    assert_eq!(doc["migrationVersion"], 15, "the check's save stays: {doc}");
 }
