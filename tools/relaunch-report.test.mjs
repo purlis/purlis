@@ -12,6 +12,7 @@ import {
   annotations,
   checkLine,
   linesWritten,
+  othersOfTheApp,
   stepTimer,
   stopLine,
 } from "./relaunch-report.mjs";
@@ -186,4 +187,25 @@ test("a run that stopped prints its stack, with a line that looks like a secret 
 
 test("a run that stopped on something that is not an Error says what it was", () => {
   assert.equal(stopLine("the record is not JSON"), "the record is not JSON");
+});
+
+test("a launch that did not come up is told which other copies of the app still run (#8344)", () => {
+  // \`ps -A -o pid=,ppid=,command=\` as macOS prints it: right-aligned pids, then the command.
+  const listed = [
+    "  101     1 /work/target/debug/purlis-app",
+    "  102   101 /work/target/debug/purlis-app purlis-serve-for-the-window",
+    "  103     1 /Applications/purlis.app/Contents/MacOS/purlis-app",
+    "  104     1 /work/target/debug/purlis-app-helper",
+    "  105     1 /bin/zsh -c /work/target/debug/purlis-app",
+    "  200     1 /work/target/debug/purlis-app",
+  ].join("\n");
+  assert.deepEqual(othersOfTheApp(listed, "/work/target/debug/purlis-app", 200), [
+    "pid 101 (parent 1): /work/target/debug/purlis-app",
+    "pid 102 (parent 101): /work/target/debug/purlis-app purlis-serve-for-the-window",
+  ]);
+});
+
+test("no other copy of the app is none", () => {
+  assert.deepEqual(othersOfTheApp("  200     1 /work/purlis-app\n", "/work/purlis-app", 200), []);
+  assert.deepEqual(othersOfTheApp("", "/work/purlis-app", 200), []);
 });
