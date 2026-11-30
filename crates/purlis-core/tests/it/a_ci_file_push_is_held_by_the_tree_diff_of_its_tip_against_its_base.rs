@@ -12,8 +12,8 @@ use std::path::Path;
 
 use purlis_core::forge::Kind;
 use purlis_core::heldact::{
-    Against, Asked, GitTrees, HeldActs, NotDone, Pressed, PushCheck, Refused, Requested, TipFiles,
-    check_push, said,
+    Against, Asked, GitTrees, HeldActs, NotDone, Pressed, PushCheck, PushError, Refused, Requested,
+    TipFiles, check_push, said,
 };
 use purlis_core::mergehold::HeadSha;
 
@@ -676,7 +676,7 @@ fn a_push_more_than_purlis_sends_is_refused_in_purlis_words_not_the_forges() {
     );
 
     let (forge, held) = (forge_at(&clone), HeldActs::default());
-    forge.with(|s| s.not_sent = Some(why.clone()));
+    forge.with(|s| s.push_fails = Some(PushError::NotSent(why.clone())));
     let (second, rec) = (Second::there(), Rec::acme());
     let trees = clone.trees();
     let world = world(&forge, &trees, &second, &rec);
