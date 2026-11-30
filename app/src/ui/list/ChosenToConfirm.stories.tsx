@@ -202,7 +202,15 @@ export const a_confirm_list_of_chosen_cut_names_opens_above_the_sticky_line_and_
       const last = purlis.findIndex((row) => row.name.length > 100);
       const first = last - 3;
       if (first < 0) throw new Error("the rows hold no very long branch past purlis's third");
-      const row = (at: number) => within(list).getByRole("row", { name: purlis[at].name });
+      // A title is carried by several folders, so a folder is found by its place: purlis's
+      // folders are the list's first rows that are not a fold's line.
+      const row = (at: number) => {
+        const found = within(list)
+          .getAllByRole("row")
+          .filter((one) => !one.hasAttribute("data-fold"))[at];
+        if (found === undefined) throw new Error(`no folder is drawn at ${at + 1}`);
+        return found;
+      };
       const line = within(list).getByRole("row", { name: `purlis, ${purlis.length}` });
 
       // L3: scrolled so the range's first row is a little under the top, purlis's line sticks.
