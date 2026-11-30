@@ -439,8 +439,9 @@ removal's ULID, so a removed folder can come back without the forge: by hand now
   `push`, `replace`, `symbolic-ref`, `notes`, `config`, `pull`, `remote`, and a subcommand that
   is not git's own, which may be an alias) any of whose words, a message aside, names the
   namespace in any letter case or is a refspec whose destination is a pattern that may name it
-  (`refs/*`); any `-c` value that does; a read, a grep or a commit message naming it goes on; any alias given on git's own line (`-c alias.*`, `--config-env
-  alias.*`); a remote's refspec or refmap given through `--config-env`; `git fast-import`; and
+  (`refs/*`); any `-c` value that does; a read, a grep or a commit message naming it goes on; an alias given on git's own line that runs a shell or comes through
+  `--config-env` (one given with `-c` that runs git is read as the words it stands for, and
+  judged by the same rules); a remote's refspec or refmap given through `--config-env`; `git fast-import`; and
   `update-ref` with `--stdin` or any prefix of it. **It is a mistake guard, not a boundary**: a
   sandboxed chat may write its clone's `.git/refs/` as ordinary git work does, so a git the guard
   cannot read (a script, an alias in a config file, another program) still could. The boundary

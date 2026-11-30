@@ -20,9 +20,10 @@
 //!   own, which may be an alias) and any of whose words, a message aside, names `refs/purlis`
 //!   or is a refspec whose destination is a pattern that may name it (`refs/*`); or any of
 //!   whose `-c` values does. A read, a grep or a commit's message that names it goes on;
-//! - that gives an alias on its own line which runs a shell, names the namespace, or comes
-//!   through the environment (`--config-env`); or a remote's refspec or refmap that way, whose
-//!   value it cannot read;
+//! - that gives an alias on its own line which runs a shell (`!`) or comes through the
+//!   environment (`--config-env`), or a remote's refspec or refmap that way, whose value it
+//!   cannot read. An alias given with `-c` that runs git is read as the words it stands for,
+//!   its arguments after them, and judged by these same rules;
 //! - that runs `fast-import`, or `update-ref` with `--stdin` or any prefix of it git reads as
 //!   one: their input names refs the line does not show.
 //!
@@ -70,20 +71,75 @@ fn touches(argv: &[String]) -> Option<String> {
     if let Some(key) = configured(&globals) {
         return Some(format!("git -c {key}"));
     }
-    if globals.iter().any(|word| names_it(word)) {
+    let aliases = aliases_given(&globals);
+    // An alias's value is read as the words it stands for, below; every other `-c` value here.
+    let named = globals
+        .iter()
+        .filter(|word| !word.to_ascii_lowercase().starts_with("alias."))
+        .any(|word| names_it(word));
+    if named {
         return Some("git -c naming refs/purlis/".to_owned());
     }
     let (sub, args) = rest.split_first()?;
-    match sub.as_str() {
+    judged(sub, args.to_vec(), &aliases, 0)
+}
+
+/// The most aliases given on one line that are read through one another.
+const MOST_ALIASES: usize = 4;
+
+/// `git <sub> <args>`, with an alias given on the line (`aliases`) read as the words it stands
+/// for, as git runs it; `depth` aliases deep.
+fn judged(
+    sub: &str,
+    args: Vec<String>,
+    aliases: &[(String, String)],
+    depth: usize,
+) -> Option<String> {
+    let own = crate::branchgit::GITS_OWN.contains(&sub);
+    if let Some((_, value)) = aliases.iter().find(|(name, _)| !own && name == sub) {
+        let segments = shellseg::segment_argv(value);
+        let [words] = segments.as_slice() else {
+            return Some(format!("git -c alias.{sub}"));
+        };
+        let Some((first, more)) = words.split_first() else {
+            return Some(format!("git -c alias.{sub}"));
+        };
+        if depth >= MOST_ALIASES {
+            return Some(format!("git -c alias.{sub}"));
+        }
+        let mut expanded = more.to_vec();
+        expanded.extend(args);
+        return judged(first, expanded, aliases, depth + 1);
+    }
+    let args = args.as_slice();
+    match sub {
         "fast-import" => return Some("git fast-import".to_owned()),
         "update-ref" if args.iter().any(|arg| is_stdin(arg)) => {
             return Some("git update-ref --stdin".to_owned());
         }
         _ => {}
     }
-    let may_write =
-        WRITES_REFS.contains(&sub.as_str()) || !crate::branchgit::GITS_OWN.contains(&sub.as_str());
+    let may_write = WRITES_REFS.contains(&sub) || !own;
     (may_write && outside_messages(args).any(names_it)).then(|| format!("git {sub}"))
+}
+
+/// Each alias given with `-c` on git's line, by its name (lower case) and its value.
+fn aliases_given(globals: &[String]) -> Vec<(String, String)> {
+    let mut given = Vec::new();
+    let mut each = globals.iter();
+    while let Some(opt) = each.next() {
+        let pair = match opt.as_str() {
+            "-c" => each.next().map(String::as_str),
+            other => other.strip_prefix("-c").filter(|p| !p.is_empty()),
+        };
+        let Some((key, value)) = pair.and_then(|pair| pair.split_once('=')) else {
+            continue;
+        };
+        if let Some(name) = key.to_ascii_lowercase().strip_prefix("alias.") {
+            given.push((name.to_owned(), value.to_owned()));
+        }
+    }
+    given
 }
 
 /// git's own subcommands that may write a ref a word names. Any other of git's own reads, or
@@ -159,13 +215,9 @@ fn configured(globals: &[String]) -> Option<String> {
             .map_or(pair, |(key, _)| key)
             .to_ascii_lowercase();
         let value = pair.split_once('=').map_or("", |(_, value)| value);
-        // An alias given on the line that runs a shell, which cannot be read, or whose words
-        // name the namespace; one that runs git with the namespace in its arguments is read
-        // as a subcommand that is not git's own (`touches`).
-        let alias = key.starts_with("alias.")
-            && (from_env
-                || value.trim_start().starts_with('!')
-                || value.to_ascii_lowercase().contains("refs/purlis"));
+        // A shell alias, or one moved into the environment, cannot be read; one that runs git is
+        // read as the words it stands for ([`judged`]).
+        let alias = key.starts_with("alias.") && (from_env || value.trim_start().starts_with('!'));
         if alias || (from_env && writes_refs(&key)) {
             return Some(key);
         }
@@ -241,6 +293,9 @@ mod tests {
             "printf 'reset refs/purlis/removed/x\\nfrom HEAD\\n' | git fast-import",
             // An alias given on the line that runs a shell, or whose words name the namespace.
             "git -c alias.s='!git update-ref -d x' s",
+            "git -c alias.d='update-ref -d' d refs/purlis/removed/x",
+            "git -c alias.i='update-ref --stdin' i",
+            "git -c alias.f=fast-import f",
             // A git that names the namespace at all, a read among them: a mistake guard is
             // broad (the boundary is #8423's).
             "git branch x refs/purlis/removed/x",
@@ -284,6 +339,8 @@ mod tests {
             "git config alias.p 'push -o merge_request.auto_merge'",
             "git config alias.x '!git push --tags'",
             "git -c alias.l=log l",
+            // An alias is read as the words it stands for: a read through one goes on.
+            "git -c alias.l='log refs/purlis/removed/x' l",
             "git push origin HEAD:refs/heads/x",
             // Reads and messages that name the namespace: everyday work in a repo whose docs
             // name it.
