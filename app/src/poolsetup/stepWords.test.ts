@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import { STEP_NAMES } from "../bindings";
-import { stepSaid } from "./stepWords";
+import { sentSaid, stepSaid } from "./stepWords";
 
 describe("a step in words", () => {
   it("says every step the contract names, in plain words with the pool's name", () => {
@@ -18,5 +18,13 @@ describe("a step in words", () => {
 
   it("shows a step this window has no words for as it is, never a guess", () => {
     expect(stepSaid("a_step_from_a_newer_purlis", "lab")).toBe("a_step_from_a_newer_purlis");
+  });
+
+  it("says how much of a large send has gone, and that the runner takes it in once all has (#3070)", () => {
+    expect(sentSaid({ mib: 120, of_mib: 412 })).toBe("120 of 412 MiB");
+    expect(sentSaid({ mib: 412, of_mib: 412 })).toBe("412 MiB sent, the runner is taking it in");
+    // A send under a MiB says nothing: it is over before anyone reads it.
+    expect(sentSaid({ mib: 0, of_mib: 0 })).toBeUndefined();
+    expect(sentSaid(null)).toBeUndefined();
   });
 });

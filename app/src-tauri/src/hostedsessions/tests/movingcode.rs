@@ -145,6 +145,15 @@ fn a_host_that_does_not_know_a_move_of_code_is_said_to_be_older_in_purliss_words
 
 /// A link to a host that moves code, holding the project.
 fn a_link_moving_code(runtime: &tokio::runtime::Runtime, home: &Path) -> HostLink {
+    a_link_moving_code_with(runtime, home, Gives(8))
+}
+
+/// [`a_link_moving_code`], its code moved by `code`.
+fn a_link_moving_code_with(
+    runtime: &tokio::runtime::Runtime,
+    home: &Path,
+    code: impl purlis_host::Code,
+) -> HostLink {
     let projects = std::fs::canonicalize(home).unwrap().join("projects");
     std::fs::create_dir_all(&projects).unwrap();
     let hosting = Hosting::running_with(
@@ -152,7 +161,7 @@ fn a_link_moving_code(runtime: &tokio::runtime::Runtime, home: &Path) -> HostLin
         StandIns::default(),
     )
     .keeping_projects_in(projects)
-    .moving_code_with(Gives(8));
+    .moving_code_with(code);
     let link = runtime
         .block_on(a_link_to(hosting, || {}))
         .expect("the window speaks to the host");
@@ -202,6 +211,7 @@ fn a_send_out_of_its_time_says_the_limit_and_double_it() {
             within_secs: 0,
         }),
         late: Some(CodeSendTime.limit().waited(10, None)),
+        ..SendHeld::fixed(1024)
     };
 
     let refused = link
@@ -230,6 +240,7 @@ fn past_its_time_an_answer_within_the_grace_counts_and_a_refusal_is_said_beside_
         within: Duration::ZERO,
         given: None,
         late: Some(CodeSendTime.limit().waited(10, None)),
+        ..SendHeld::fixed(1024)
     };
     let after_its_time = Duration::from_millis(100);
 
@@ -270,6 +281,7 @@ fn a_definite_refusal_past_its_time_offers_no_longer_wait() {
         within: Duration::ZERO,
         given: None,
         late: Some(CodeSendTime.limit().waited(10, None)),
+        ..SendHeld::fixed(1024)
     };
 
     let refused = link
@@ -286,4 +298,95 @@ fn a_definite_refusal_past_its_time_offers_no_longer_wait() {
 
     assert!(refused.contains("takes no more code"), "{refused}");
     assert!(!refused.contains("Longest code send"), "{refused}");
+}
+
+/// **A send where nothing moves ends as stalled, long before its time** (#3070): its time is
+/// ten minutes, but the runner never opens its stream, so after its stall bound it is given up
+/// in a sentence that says so, and is known as stalled.
+#[test]
+fn a_send_where_nothing_moves_ends_stalled_long_before_its_time() {
+    let runtime = runtime();
+    let home = tempfile::tempdir().unwrap();
+    let link = a_link_moving_code(&runtime, home.path());
+    let bundle = home.path().join("a.bundle");
+    std::fs::write(&bundle, vec![b'x'; 64 * 1024]).unwrap();
+    let held = SendHeld {
+        most: 1 << 20,
+        within: Duration::from_secs(600),
+        stalls_after: Duration::from_millis(300),
+        ..SendHeld::fixed(1 << 20)
+    };
+
+    let started = Instant::now();
+    let stalled = link
+        .write_on_a_stream(Some(&bundle), held, move |_client, _transfer| {
+            Box::pin(std::future::pending::<Result<(), session::CallError>>())
+        })
+        .unwrap_err();
+
+    assert!(started.elapsed() < PATIENCE, "{:?}", started.elapsed());
+    assert!(stalled.stalled, "{stalled:?}");
+    assert!(stalled.why.contains("stalled"), "{}", stalled.why);
+}
+
+/// What a runner takes, writing down where the window's Start `start` had got to as it takes it.
+#[derive(Clone)]
+struct SeesTheStart {
+    start: purlis_session_protocol::steps::StartId,
+    seen: Arc<Mutex<Option<purlis_session_protocol::steps::Now>>>,
+}
+
+impl purlis_host::Code for SeesTheStart {
+    fn take(
+        &self,
+        _project: &Path,
+        _repo: &str,
+        _bundle: Option<&Path>,
+        refs: &[CodeRef],
+        _checkout: Option<&str>,
+    ) -> Result<Vec<CodeRef>, Refusal> {
+        *self.seen.lock().unwrap() = purlis_session_protocol::steps::now_for(&self.start);
+        Ok(refs.to_vec())
+    }
+
+    fn give(
+        &self,
+        _project: &Path,
+        _repo: &str,
+        _have: &[String],
+        _into: &Path,
+    ) -> Result<(Vec<CodeRef>, bool), Refusal> {
+        Ok((Vec::new(), false))
+    }
+}
+
+/// **How much of a start's send has gone reaches its step line** (#3070): by the time the runner
+/// takes the bundle, the start's step is `code_send`, with every byte of it gone.
+#[test]
+fn a_starts_send_says_on_its_step_how_much_of_the_bundle_has_gone() {
+    use purlis_session_protocol::steps::{self, StartId};
+    let runtime = runtime();
+    let home = tempfile::tempdir().unwrap();
+    let start = StartId::mint();
+    let seen = Arc::new(Mutex::new(None));
+    let link = a_link_moving_code_with(
+        &runtime,
+        home.path(),
+        SeesTheStart {
+            start: start.clone(),
+            seen: Arc::clone(&seen),
+        },
+    );
+    let bundle = home.path().join("a.bundle");
+    let bytes: u64 = 3 << 20;
+    std::fs::write(&bundle, vec![b'x'; 3 << 20]).unwrap();
+
+    let starting = steps::starting(start.clone());
+    link.send_code(PROJECT, REPO, Vec::new(), None, Some(&bundle))
+        .expect("sent");
+    drop(starting);
+
+    let seen = seen.lock().unwrap().take().expect("the start had a step");
+    assert_eq!(seen.name, "code_send");
+    assert_eq!(seen.moved, Some((bytes, bytes)));
 }

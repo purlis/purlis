@@ -4563,10 +4563,15 @@ export const commands = {
 	 */
 	poolSetupStanding: (pool: string) => typedError<PoolSetupStanding, string>(__TAURI_INVOKE("pool_setup_standing", { pool })),
 	/**
-	 *  **The step under way for the Start `start`**, by its name in the step contract
-	 *  (`runner_start`), or none: it has not begun one, has ended, or `start` names no Start.
+	 *  **The step under way for the Start `start`**, or none: it has not begun one, has ended, or
+	 *  `start` names no Start.
 	 */
-	startChatStep: (start: string) => __TAURI_INVOKE<string | null>("start_chat_step", { start }),
+	startChatStep: (start: string) => __TAURI_INVOKE<{
+	/**  Its name in the step contract (`runner_start`). */
+	name: string,
+	/**  How much of its send has gone, where it is a send. */
+	sent: SentSoFar | null,
+} | null>("start_chat_step", { start }),
 	/**
 	 *  **Forget the pool an add refused** (#7191), from the status bar: no pool was made, so the
 	 *  refusal Pool setup keeps is all there is to forget. Nothing on any machine is touched.
@@ -19152,6 +19157,14 @@ export type SentReport = {
 	waiting: boolean,
 };
 
+/**  **How much of a step's send has gone** (#3070), in whole MiB. */
+export type SentSoFar = {
+	/**  The MiB gone so far. */
+	mib: number,
+	/**  The MiB the send carries in all. */
+	of_mib: number,
+};
+
 /**  One session record, as the palette and the Sessions panel name it. */
 export type SessionRecordRow = {
 	/**  Its plane-relative path — what it is opened and resumed by (`sessionrecord::locate`). */
@@ -21334,6 +21347,17 @@ export type StartSecretAsk = {
 	 *  was declined.
 	 */
 	declined: string,
+};
+
+/**
+ *  **The step a Start is on** (#7865), and how much of what it sends has gone where it sends
+ *  any (#3070).
+ */
+export type StartStep = {
+	/**  Its name in the step contract (`runner_start`). */
+	name: string,
+	/**  How much of its send has gone, where it is a send. */
+	sent: SentSoFar | null,
 };
 
 /**  A chat that started: its session, and the name it was given as charter holds it. */

@@ -11,7 +11,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { expect, waitFor, within } from "storybook/test";
-import type { ProfileRow, StartOptions } from "./bindings";
+import type { ProfileRow, StartOptions, StartStep } from "./bindings";
 import { StartChat, type RunsOnInPicker, type StartSecretAsk } from "./StartChat";
 import { ENTRIES, secretAsk } from "./secretAsk.testkit";
 import {
@@ -149,7 +149,7 @@ function Window({
   missing?: boolean;
   /** A start is running (#7865), and the step it is on. */
   starting?: boolean;
-  readStep?: () => Promise<string | null>;
+  readStep?: () => Promise<StartStep | null>;
 }) {
   const [open, setOpen] = useState(true);
   const [said, setSaid] = useState("Nothing started");
@@ -754,7 +754,7 @@ export const StartingOnAPool: Story = {
   args: {
     runsOn: { pool: "builds", level: "project", at_root: false, pools: POOLS, ran_on: POOLS },
     starting: true,
-    readStep: () => Promise.resolve("runner_start"),
+    readStep: () => Promise.resolve({ name: "runner_start", sent: null }),
   },
   decorators: [pinnedNow("2026-11-29T12:00:00Z")],
   play: async ({ userEvent }) => {
@@ -772,12 +772,31 @@ export const StartingOnAPool: Story = {
   },
 };
 
+/**
+ * **A large first send to a pool's runner** (#3070): how much of the code has gone, beside the
+ * step and the seconds, so a send that takes minutes is seen moving.
+ */
+export const StartingWithALargeSend: Story = {
+  args: {
+    runsOn: { pool: "builds", level: "project", at_root: false, pools: POOLS, ran_on: POOLS },
+    starting: true,
+    readStep: () => Promise.resolve({ name: "code_send", sent: { mib: 120, of_mib: 412 } }),
+  },
+  decorators: [pinnedNow("2026-11-29T12:00:00Z")],
+  play: async () => {
+    const page = within(document.body);
+    const line = await page.findByTestId("start-chat-step", {}, { timeout: 3000 });
+    await expect(line).toHaveTextContent("Sending the code to builds… 120 of 412 MiB, 0 s");
+    await pictureNow();
+  },
+};
+
 /** A step this window has no words for, from a newer purlis: shown as it is, never a guess. */
 export const StartingOnAStepItHasNoWordsFor: Story = {
   args: {
     runsOn: { pool: "builds", level: "project", at_root: false, pools: POOLS, ran_on: POOLS },
     starting: true,
-    readStep: () => Promise.resolve("a_step_from_a_newer_purlis"),
+    readStep: () => Promise.resolve({ name: "a_step_from_a_newer_purlis", sent: null }),
   },
   decorators: [pinnedNow("2026-11-29T12:00:00Z")],
   play: async () => {
@@ -795,7 +814,7 @@ export const StartingBetweenSteps: Story = {
     starting: true,
     readStep: (() => {
       let asked = 0;
-      return () => Promise.resolve(asked++ === 0 ? "first_link" : null);
+      return () => Promise.resolve(asked++ === 0 ? { name: "first_link", sent: null } : null);
     })(),
   },
   decorators: [pinnedNow("2026-11-29T12:00:00Z")],

@@ -472,7 +472,7 @@ fn unread(why: code::Unread) -> Refusal {
             code: session::TOO_LARGE.into(),
             why: why.to_string(),
         },
-        code::Unread::Io(_) => not_started(why.to_string()),
+        code::Unread::Stalled { .. } | code::Unread::Io(_) => not_started(why.to_string()),
     }
 }
 

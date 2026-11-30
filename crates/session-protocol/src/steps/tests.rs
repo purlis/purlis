@@ -340,8 +340,41 @@ fn every_cause_has_a_word_of_its_own() {
             "handshake",
             "timed_out",
             "ended",
+            "stalled",
         ]
     );
+}
+
+/// **A step that moves bytes says how many, while it runs** (#3070): what a start's step line
+/// reads of a large send, and nothing once the step ends.
+#[test]
+fn a_step_moving_bytes_says_how_many_have_moved_of_how_many_while_it_runs() {
+    let id = StartId::mint();
+    let _start = starting(id.clone());
+    let step = begin(Name::CodeSend);
+    let moved = Moved::default();
+    step.moving(&moved, 400);
+    moved.add(150);
+
+    let now = now_for(&id).expect("its step is under way");
+    assert_eq!((now.name, now.moved), ("code_send", Some((150, 400))));
+    moved.add(250);
+    assert_eq!(now_for(&id).and_then(|now| now.moved), Some((400, 400)));
+
+    step.done();
+    assert!(now_for(&id).is_none(), "nothing once it ends");
+}
+
+/// A step inside a moving one is the one under way, and moves nothing of its own.
+#[test]
+fn a_step_that_moves_nothing_says_no_bytes() {
+    let id = StartId::mint();
+    let _start = starting(id.clone());
+    let step = begin(Name::HoldProject);
+    let now = now_for(&id).expect("its step is under way");
+    assert_eq!((now.name, now.moved), ("hold_project", None));
+    assert_eq!(under_way_for(&id), Some("hold_project"));
+    step.done();
 }
 
 #[test]

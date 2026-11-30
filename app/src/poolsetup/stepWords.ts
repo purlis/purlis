@@ -40,3 +40,13 @@ export function stepSaid(step: string, pool: string): string {
   const said = SAID[step];
   return said === undefined ? step : said.replace("{pool}", pool);
 }
+
+/**
+ * **How much of a step's send has gone** (#3070): a large first send to a runner says how far it
+ * has got, so a send that takes minutes is seen moving. A send under a MiB says nothing.
+ */
+export function sentSaid(sent: { mib: number; of_mib: number } | null): string | undefined {
+  if (sent === null || sent.of_mib < 1) return undefined;
+  if (sent.mib >= sent.of_mib) return `${sent.of_mib} MiB sent, the runner is taking it in`;
+  return `${sent.mib} of ${sent.of_mib} MiB`;
+}

@@ -42,11 +42,11 @@ import { RowLabel, RowLead, RowTrail } from "./ui/list/Row";
 import { Select } from "./ui/select/Select";
 import { reachableWords, START_WITHOUT_SANDBOX, startAnswer } from "./StartChatApproval";
 import { Reserved } from "./ui/dialog/Reserved";
-import { stepSaid } from "./poolsetup/stepWords";
+import { sentSaid, stepSaid } from "./poolsetup/stepWords";
 import { clockNow } from "./rowClock";
 import { everyWhileShown } from "./whileShown";
 import { RaiseLimit } from "./RaiseLimit";
-import type { Offered, Shown } from "./bindings";
+import type { Offered, Shown, StartStep } from "./bindings";
 import { SecretAskNotice, type SecretAskGiven } from "./SecretAskNotice";
 import type { VaultEntries } from "./VaultEntryPicker";
 
@@ -297,9 +297,10 @@ export function StartChat({
   readStage?: (runsOn: RunsOnPick | null) => Promise<RunnerStage | undefined>;
   /**
    * The step of the step contract the start in flight is on (`runner_start`), or none, asked
-   * each second while it starts (#7865): said in plain words, with the seconds since Start.
+   * each second while it starts (#7865): said in plain words, with the seconds since Start, and
+   * how much of a large send has gone (#3070).
    */
-  readStep?: () => Promise<string | null>;
+  readStep?: () => Promise<StartStep | null>;
   /**
    * The harness (a profile's `kind`) to start on, when something already knows which one is
    * wanted — a harness started by hand in a shell tab, opened as a chat instead (ADR 0062).
@@ -505,7 +506,7 @@ export function StartChat({
   // The last step said is kept through a read of none, between steps or while a runner works on
   // its own machine. Never a budget: a start takes the time it takes.
   const [startedAt, setStartedAt] = useState(() => (starting ? clockNow() : undefined));
-  const [lastStep, setLastStep] = useState<string | undefined>();
+  const [lastStep, setLastStep] = useState<StartStep | undefined>();
   const [wasStarting, setWasStarting] = useState(starting);
   if (starting !== wasStarting) {
     setWasStarting(starting);
@@ -518,8 +519,8 @@ export function StartChat({
     let left = false;
     const ask = () => {
       void (readStep?.() ?? Promise.resolve(null)).then(
-        (name) => {
-          if (!left && name !== null) setLastStep(name);
+        (step) => {
+          if (!left && step !== null) setLastStep(step);
         },
         () => {},
       );
@@ -547,7 +548,8 @@ export function StartChat({
   const stepLine =
     startedAt !== undefined && lastStep !== undefined
       ? {
-          words: `${stepSaid(lastStep, stepPool ?? "this machine")}…`,
+          words: `${stepSaid(lastStep.name, stepPool ?? "this machine")}…`,
+          sent: sentSaid(lastStep.sent),
           seconds: Math.max(0, Math.floor((clockNow() - startedAt) / 1000)),
         }
       : undefined;
@@ -938,7 +940,10 @@ export function StartChat({
         ) : stepLine !== undefined ? (
           <span className="start-chat-summary" data-testid="start-chat-step">
             {/* Heard once a step, not each second: the seconds are beside the live region. */}
-            <span role="status">{stepLine.words}</span> <span>{stepLine.seconds} s</span>
+            {/* So is how much of a send has gone, which changes as often (#3070). */}
+            <span role="status">{stepLine.words}</span>{" "}
+            {stepLine.sent !== undefined && <span>{stepLine.sent}, </span>}
+            <span>{stepLine.seconds} s</span>
           </span>
         ) : hostSlow ? (
           <span className="start-chat-summary" role="status" data-testid="start-chat-host">
