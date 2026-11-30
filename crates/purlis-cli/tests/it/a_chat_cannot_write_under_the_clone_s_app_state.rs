@@ -99,8 +99,7 @@ fn profile(laid: &Laid) -> String {
 /// apply one (macOS, already sandboxed, off CI).
 fn inside(profile: &str, cwd: &Path, script: &str) -> Option<String> {
     let out = if cfg!(target_os = "macos") {
-        const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
-        let can = Command::new(SANDBOX_EXEC)
+        let can = Command::new("/usr/bin/sandbox-exec")
             .args(["-p", "(version 1)(allow default)", "/usr/bin/true"])
             .status()
             .is_ok_and(|s| s.success());
@@ -112,7 +111,7 @@ fn inside(profile: &str, cwd: &Path, script: &str) -> Option<String> {
             eprintln!("skipped: this process is sandboxed, so it cannot apply a profile");
             return None;
         }
-        Command::new(SANDBOX_EXEC)
+        Command::new("/usr/bin/sandbox-exec")
             .args(["-p", profile, "/bin/sh", "-c", script])
             .current_dir(cwd)
             .output()
