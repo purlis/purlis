@@ -21,14 +21,14 @@
 //!   deleted, and its path keeps naming the directory that was checked. That is Windows' form of
 //!   `openat` (#992): what is written by name under it lands in it.
 //!
-//! What it does not do yet: the directory is not synced after a write (Windows has no `fsync`
-//! of a directory; NTFS journals the rename), and the account's home and name are unix-only.
-//! **Nor does it say who is at the other end of a named pipe.** The client's pid
+//! Left out on purpose: the directory is not synced after a write, as Windows has no `fsync` of
+//! a directory and NTFS journals the rename; the account's home and name are unix's alone.
+//! **Nor does it say who is at the other end of a named pipe** (#8279, T5.2b). The client's pid
 //! (`GetNamedPipeClientProcessId`) is a number, not the connection: it can be another
 //! process's by the time it is read, a remote client's is another machine's, and on the client
 //! end it is the caller's own. The unix half's `peer_of` is the kernel's word for the
-//! connection, so its Windows form waits for the host's port (T5.2b) and the calls that read the
-//! connection's own token, rather than ship a weaker check under the same name.
+//! connection, so its Windows form is built in #8279 on the host's port and the calls that read
+//! the connection's own token, rather than ship a weaker check under the same name.
 
 use std::fs::File;
 use std::io::{self, Read, Write};

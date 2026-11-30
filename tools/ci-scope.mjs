@@ -261,9 +261,6 @@ export const GATES = {
     "^(crates/purlis-cli/src/listen|tests/listen-shim/|\\.github/workflows/ci\\.yml$)",
   "browser-engine":
     "^(crates/browser-engine/|Cargo\\.lock$|rust-toolchain\\.toml$)",
-  // purlis-same-user's SIDs and DACLs on a real Windows (#8278): a pull request's alone.
-  "same-user-windows":
-    "^(crates/same-user/|Cargo\\.(toml|lock)$|rust-toolchain\\.toml$|\\.github/workflows/ci\\.yml$|\\.github/actions/(rust-toolchain|change-base)/)",
   "confinement":
     "^(crates/studio-probe/|\\.github/actions/studio-probe-names/|crates/purlis-core/src/(executor|extension)(\\.rs|/)|crates/purlis-core/src/sandbox/(seatbelt|confined|egress|reach|wrapper|hosts|localport|door|tunnel|sshproxy|floor_tests|codex|opencode|claude)(\\.rs|/)|crates/purlis-core/src/names\\.rs|crates/purlis-core/src/hookwire/serve(\\.rs|/)|crates/purlis-core/src/secrets/(brokered|keyhold)(\\.rs|/)|crates/purlis-cli/src/listen/|crates/purlis-core/tests/it/a_sandboxed_chat_listens_nowhere_under_seatbelt\\.rs|crates/purlis-cli/tests/it/a_chats_ssh_route_carries_from_inside_its_sandbox\\.rs|Cargo\\.lock$|rust-toolchain\\.toml$)",
   "parity":

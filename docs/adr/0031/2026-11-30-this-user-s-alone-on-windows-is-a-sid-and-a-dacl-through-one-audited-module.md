@@ -78,8 +78,9 @@ kept in the same module (below).
   block added or
   taken away without its count changing there. A seventh place is a new ruling.
 - **Proof that the DACL bites** is asked of Windows' own tools on a real Windows, on each pull
-  request that changes the crate, the workspace manifest or the CI that runs it (`ci.yml`'s
-  `same-user-windows`): `whoami` for the SID,
+  request that changes the crate, the workspace manifest or the workflow that runs it
+  (`.github/workflows/same-user-windows.yml`, a pull request's alone and listed in
+  `tools/ci-stages.mjs`'s `PR_ONLY`, ADR 0127): `whoami` for the SID,
   `Get-Acl` for the owner and the rules, `icacls` to open a file to others,
   `Get-CimInstance` for a parent. A second account on the runner, which this record asked for,
   is still not used. Granting another SID is what the check reads, and the kernel's enforcement

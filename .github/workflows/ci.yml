@@ -146,7 +146,6 @@ jobs:
       web-parts: ${{ steps.scope.outputs.web-parts }}
       listen-shim: ${{ steps.scope.outputs.listen-shim }}
       browser-engine: ${{ steps.scope.outputs.browser-engine }}
-      same-user-windows: ${{ steps.scope.outputs.same-user-windows }}
       confinement: ${{ steps.scope.outputs.confinement }}
       parity: ${{ steps.scope.outputs.parity }}
       bench: ${{ steps.scope.outputs.bench }}
@@ -2272,53 +2271,6 @@ jobs:
       - name: The engine's tests, the runner's Chrome
         if: steps.scope.outputs.run == 'true'
         run: cargo test --locked --no-fail-fast -p purlis-browser-engine -- --test-threads=2
-
-  # purlis-same-user on Windows (#8278): what makes a directory, a file or a pipe's peer this
-  # user's alone there (SIDs and DACLs, through the audited `win_ffi` module, D27.4), asked of
-  # a real Windows on a pull request that changes the crate. **A pull request's alone, and not a
-  # required check**: it never runs on main's push, a merge group or the nightly, because a red
-  # job there turns main's run red, and it gates nothing until T5.2e makes Windows a gate. The
-  # nightly `windows` job below still surveys the rest of the workspace.
-  same-user-windows:
-    name: same-user on windows (SIDs and DACLs, when the crate changes)
-    needs: changes
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.same-user-windows != 'false' }}
-    runs-on: windows-latest
-    timeout-minutes: 40
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
-      - name: The commit this change is measured against
-        id: base
-        uses: ./.github/actions/change-base
-      - name: Whether this change touches the crate
-        id: scope
-        env:
-          BASE: ${{ steps.base.outputs.sha }}
-        run: |
-          changed=$(git diff --name-only "$BASE" HEAD)
-          if echo "$changed" | grep -qE '^(crates/same-user/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$|\.github/actions/(rust-toolchain|change-base)/)'; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::purlis-same-user has not changed; not run"
-          fi
-      - if: steps.scope.outputs.run == 'true'
-        uses: ./.github/actions/rust-toolchain
-      - if: steps.scope.outputs.run == 'true'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: false
-      - name: Clippy, as the gate runs it
-        if: steps.scope.outputs.run == 'true'
-        run: cargo clippy --locked -p purlis-same-user --all-targets -- -D warnings
-      # Its tests run even when clippy fails, so one run says both.
-      - name: The crate's tests, on Windows
-        if: ${{ !cancelled() && steps.scope.outputs.run == 'true' }}
-        run: cargo test --locked --no-fail-fast -p purlis-same-user
 
   # An extension that declares a studio capability, confined on macOS by Seatbelt (ADR 0101,
   # #2777): the studio probe tries from inside its sandbox to read the project, write outside its

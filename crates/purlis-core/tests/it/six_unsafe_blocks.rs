@@ -207,6 +207,7 @@ fn module_faults(text: &str) -> (Vec<String>, usize) {
 
 #[test]
 fn the_audited_module_s_rules_refuse_a_block_without_its_reason_and_a_second_allow() {
+    purlis_core::unsteered!();
     let good = "//! Head.\n\n#![allow(\n    unsafe_code,\n    reason = \"r\"\n)]\n\nfn a() {\n    // SAFETY: why.\n    let x = unsafe { f() };\n}\n";
     assert_eq!(module_faults(good), (Vec::new(), 1));
     let undocumented = good.replace("    // SAFETY: why.\n", "    // Something else.\n");
@@ -233,6 +234,7 @@ fn reaches_the_module(line: &str) -> bool {
 
 #[test]
 fn the_audited_module_is_reached_only_by_its_one_declaration() {
+    purlis_core::unsteered!();
     assert!(reaches_the_module(r#"#[path = "win_ffi.rs"]"#));
     assert!(reaches_the_module(r#"include!("win_ffi.rs");"#));
     assert!(reaches_the_module("pub mod win_ffi;"));

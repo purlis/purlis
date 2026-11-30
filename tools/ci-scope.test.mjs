@@ -950,7 +950,6 @@ test("a job that only asks whether it is needed is not started on a pull request
     {
       "listen-shim": false,
       "browser-engine": false,
-      "same-user-windows": false,
       confinement: false,
       parity: false,
       bench: false,
@@ -963,10 +962,6 @@ test("a job that only asks whether it is needed is not started on a pull request
   yes("tests/listen-shim/check.mjs", "listen-shim");
   yes("crates/purlis-cli/src/listen/mod.rs", "listen-shim");
   yes("crates/browser-engine/src/lib.rs", "browser-engine");
-  yes("crates/same-user/src/windows.rs", "same-user-windows");
-  yes("Cargo.toml", "same-user-windows");
-  yes(".github/workflows/ci.yml", "same-user-windows");
-  yes(".github/actions/rust-toolchain/action.yml", "same-user-windows");
   yes("crates/studio-probe/src/lib.rs", "confinement");
   yes("crates/purlis-core/src/secrets/brokered/tests.rs", "confinement");
   yes("crates/purlis-core/src/secrets/keyhold.rs", "confinement");
@@ -1185,31 +1180,6 @@ test("the macOS scenarios run in the merge queue and on main, never on a pull re
   );
   // Linux runs the same specs on the pull request.
   assert.doesNotMatch(job("scenario-linux", "outcome-bars-linux"), /event_name != 'pull_request'/);
-});
-
-// purlis-same-user's Windows job is a pull request's alone (D27.4's condition, #8278): a red
-// job on main's push or in a merge group turns main's run red, and this one gates nothing yet.
-test("the same-user Windows job runs on a pull request that changes the crate, and only then", () => {
-  const ci = read(".github/workflows/ci.yml");
-  const from = ci.indexOf("\n  same-user-windows:\n");
-  assert.ok(from > 0, "the job is there");
-  const body = ci.slice(from + 1);
-  const text = body.slice(0, body.slice(1).search(/\n  [a-z][a-z0-9-]*:\n/) + 1);
-  assert.match(text, /\n    needs: changes\n/);
-  assert.ok(
-    text.includes(
-      "github.event_name == 'pull_request' && needs.changes.outputs.same-user-windows != 'false'",
-    ),
-    "started only on a pull request its gate does not rule out",
-  );
-  assert.ok(text.includes(GATES["same-user-windows"]), "its step greps its gate");
-  assert.match(text, /runs-on: windows-latest/);
-  assert.match(text, /cargo test --locked --no-fail-fast -p purlis-same-user/);
-  assert.match(text, /cargo clippy --locked -p purlis-same-user --all-targets -- -D warnings/);
-  assert.match(
-    ci.slice(ci.indexOf("\n  changes:\n"), ci.indexOf("\n  rust:\n")),
-    /\bsame-user-windows: \$\{\{ steps\.scope\.outputs\.same-user-windows \}\}/,
-  );
 });
 
 // A gate says what the job's own step decides: the step stays, for the merge group and the push,

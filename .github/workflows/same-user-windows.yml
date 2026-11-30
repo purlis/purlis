@@ -1,0 +1,58 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+
+name: same-user on windows
+
+# purlis-same-user on Windows (#8278): what makes a directory or a file this user's alone there
+# (SIDs and DACLs, through the audited `win_ffi` module, D27.4), asked of a real Windows on a pull
+# request that changes the crate. **A pull request's alone, and not a required check** (the
+# operator's ruling on #8278): it never runs on main's push, a merge group or the nightly, and it
+# gates nothing until T5.2e makes Windows a gate. It is a workflow of its own because a pull
+# request's run of `ci.yml` is a subset of the queue's (ADR 0127); `tools/ci-stages.mjs` lists it
+# in `PR_ONLY` with why. `ci.yml`'s nightly `windows` job still surveys the rest of the workspace.
+
+on:
+  pull_request:
+    paths:
+      - crates/same-user/**
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - .github/actions/rust-toolchain/**
+      - .github/workflows/same-user-windows.yml
+  workflow_dispatch:
+
+# Nothing by default: the job names what it needs.
+permissions: {}
+
+concurrency:
+  group: same-user-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: same-user on windows (SIDs and DACLs, when the crate changes)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: always
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - name: Clippy, as the gate runs it
+        run: cargo clippy --locked -p purlis-same-user --all-targets -- -D warnings
+      # Its tests run even when clippy fails, so one run says both.
+      - name: The crate's tests, on Windows
+        if: ${{ !cancelled() }}
+        run: cargo test --locked --no-fail-fast -p purlis-same-user
