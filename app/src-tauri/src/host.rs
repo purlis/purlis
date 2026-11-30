@@ -1051,6 +1051,9 @@ pub trait SessionHost: Send + Sync {
 #[derive(Debug, Clone, PartialEq)]
 pub struct LeftBrowser {
     pub pool: Option<String>,
+    /// The draining runner of `pool` it runs on, as `<pool>/<runner>` (#8484): reached by its own
+    /// name, not the pool's, whose runner is another now. None on the pool's runner now.
+    pub runner: Option<String>,
     pub browser: purlis_session_protocol::session::HeldProgram,
 }
 
@@ -2260,6 +2263,7 @@ pub(crate) mod pretend {
                 .into_iter()
                 .map(|browser| crate::host::LeftBrowser {
                     pool: None,
+                    runner: None,
                     browser,
                 })
                 .collect()

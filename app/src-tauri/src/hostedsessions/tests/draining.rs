@@ -4,7 +4,7 @@
 //! **A start while a pool's runner drains, and a start on a slow host** (#4248, #4264), through
 //! the desktop's host as it serves each link (`Routed`).
 
-use purlis_host::standin::StandInConfines;
+use purlis_host::standin::{StandInBrowsers, StandInConfines};
 
 use super::*;
 
@@ -66,6 +66,9 @@ struct Pool {
     connection: Arc<Connection>,
     old: StandIns,
     new: StandIns,
+    /// The browsers the old runner, then the draining one, runs (#8484).
+    old_browsers: StandInBrowsers,
+    _browsers_in: tempfile::TempDir,
     followed: Arc<std::sync::atomic::AtomicBool>,
     config: tempfile::TempDir,
     relays: Arc<Mutex<Vec<String>>>,
@@ -82,21 +85,31 @@ impl Pool {
     /// the desktop that holds a start relayed to it (#4988).
     fn whose_old_runner_starts_after(after: Duration, runtime: &tokio::runtime::Runtime) -> Pool {
         let (old, new) = (StandIns::default(), StandIns::default());
-        let host_of = |stand_ins: &StandIns, after: Duration| SlowToStart {
-            inner: Hosting::confining(
-                ComposesConfined,
-                StandInConfines::default(),
-                stand_ins.clone(),
-            ),
-            after,
-            closed: Arc::default(),
-            close_takes: Arc::default(),
-            next_hold_takes: Arc::default(),
-            holds: Arc::default(),
-            code_taken: Arc::default(),
-        };
-        let (old_host, new_host) =
-            runtime.block_on(async { (host_of(&old, after), host_of(&new, Duration::ZERO)) });
+        let browsers_in = tempfile::tempdir().unwrap();
+        let old_browsers = StandInBrowsers::in_folder(browsers_in.path().join("old"));
+        let new_browsers = StandInBrowsers::in_folder(browsers_in.path().join("new"));
+        let host_of =
+            |stand_ins: &StandIns, browsers: &StandInBrowsers, after: Duration| SlowToStart {
+                inner: Hosting::confining(
+                    ComposesConfined,
+                    StandInConfines::default(),
+                    stand_ins.clone(),
+                )
+                .with_browsers(browsers.clone())
+                .keeping_projects_in(browsers_in.path().join("projects")),
+                after,
+                closed: Arc::default(),
+                close_takes: Arc::default(),
+                next_hold_takes: Arc::default(),
+                holds: Arc::default(),
+                code_taken: Arc::default(),
+            };
+        let (old_host, new_host) = runtime.block_on(async {
+            (
+                host_of(&old, &old_browsers, after),
+                host_of(&new, &new_browsers, Duration::ZERO),
+            )
+        });
         let followed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let relays = Arc::<Mutex<Vec<String>>>::default();
         let (desktop, runner) = (
@@ -160,6 +173,8 @@ impl Pool {
             connection,
             old,
             new,
+            old_browsers,
+            _browsers_in: browsers_in,
             followed,
             config,
             relays,
@@ -408,6 +423,182 @@ fn a_window_that_restarts_during_a_drain_takes_back_both_runners_chats() {
         "the draining runner starts no chat"
     );
     assert_eq!(sessions.pool_of(stayed).as_deref(), Some(OLD));
+}
+
+/// A browser of the project at `root` that a window on `window` starts on pool `builds`'s runner
+/// now, and leaves running as the window goes with no goodbye.
+fn a_runner_browser(window: &Arc<Connection>, root: &Path) -> String {
+    use crate::chatbrowsers::Driver as _;
+    let browsers = crate::browsers::WindowBrowsers::new(Arc::clone(window));
+    let program = browsers
+        .start(
+            root,
+            Some("builds"),
+            purlis_session_protocol::browsing::BrowserReach::default(),
+            None,
+        )
+        .expect("it starts on the runner");
+    std::mem::forget(browsers);
+    program
+}
+
+/// The project's chats on `window`, every start on pool `builds`, each pool's held where its runner
+/// keeps its projects, as the app routes them (`RoutedSessions::of_the_project`): where a runner's
+/// browser is held too.
+fn routed_as_the_app(
+    window: &Arc<Connection>,
+    root: &Path,
+) -> crate::routedsessions::RoutedSessions {
+    let connection = Arc::clone(window);
+    let place = root.to_path_buf();
+    crate::routedsessions::RoutedSessions::new(
+        root,
+        Box::new(HostedSessions::new(Arc::clone(window), root)),
+        Arc::new(|_, _| Ok(Some("builds".to_owned()))),
+        Arc::new(Default::default),
+        Arc::new(move |name| {
+            Ok(Box::new(HostedSessions::on_a_pools_runner(
+                connection.to_a_pool(name),
+                &place,
+            )) as Box<dyn SessionHost>)
+        }),
+    )
+    .every_start_on("builds")
+}
+
+/// [`routed_as_the_app`], as a restarted `window` routes the chats, asking pool `builds`'s draining
+/// runner for what it left there (#4271).
+fn restarted(window: &Arc<Connection>, root: &Path) -> crate::routedsessions::RoutedSessions {
+    routed_as_the_app(window, root)
+        .taking_back_from(Arc::new(|_| vec![Ok::<_, String>(format!("{OLD}/{OLD}"))]))
+}
+
+/// Each browser left, as the pool and the draining runner it is taken back or ended on.
+fn placed(left: &[crate::host::LeftBrowser]) -> Vec<(Option<&str>, Option<&str>, &str)> {
+    left.iter()
+        .map(|left| {
+            (
+                left.pool.as_deref(),
+                left.runner.as_deref(),
+                left.browser.program.as_str(),
+            )
+        })
+        .collect()
+}
+
+/// A window before this one started `program` on pool `builds`'s runner beside the person's shell,
+/// and the
+/// runner began to drain: after a restart, the put back is handed what that draining runner left.
+fn a_browser_left_on_a_draining_runner(
+    pool: &Pool,
+    root: &Path,
+    runtime: &tokio::runtime::Runtime,
+) -> (Arc<Connection>, String, Vec<crate::host::LeftBrowser>) {
+    let program = a_runner_browser(&pool.connection, root);
+    // The person's own shell, which leaves the runner trusted with a browser: a chat that may run
+    // without the sandbox would not (D-2050-27).
+    let their_shell = Opening {
+        size: SIZE,
+        ..Opening::default()
+    };
+    let stayed = routed_as_the_app(&pool.connection, root)
+        .open(None, &their_shell, &|_| {})
+        .expect("it starts on the runner");
+    pool.follows();
+
+    let window = pool.window_restarts(runtime);
+    let sessions = restarted(&window, root);
+    until("the draining runner gives its chat back", || {
+        sessions.left_running_in(stayed, None)
+    });
+    sessions.reattach(stayed, &|_| {}).expect("taken back");
+    sessions.close_what_was_not_reattached();
+    let left = sessions.browsers_left();
+    (window, program, left)
+}
+
+/// **A browser left on a draining runner reaches a restarted window's put back** (#8484), named by
+/// that runner, so it is taken back or ended where it runs, not on the pool's runner now.
+#[test]
+fn a_browser_left_on_a_draining_runner_reaches_the_put_back_named_by_its_runner() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+
+    let (_window, program, left) = a_browser_left_on_a_draining_runner(&pool, &root, &runtime);
+
+    assert_eq!(
+        placed(&left),
+        [(Some("builds"), Some("builds/builds"), program.as_str())]
+    );
+}
+
+/// **A browser left on a draining runner that nothing takes back is ended there** (#8484), over
+/// that runner's own link: none runs on with no row or tab.
+#[test]
+fn a_browser_left_on_a_draining_runner_that_nothing_takes_back_is_ended_there() {
+    use crate::chatbrowsers::{AsPersona, Back, ChatBrowsers, Driver};
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let (window, _, left) = a_browser_left_on_a_draining_runner(&pool, &root, &runtime);
+    let driver: Arc<dyn Driver> = Arc::new(crate::browsers::WindowBrowsers::new(window));
+    assert!(
+        !pool.old_browsers.started()[0].shown().stopped,
+        "it runs on the draining runner until the put back"
+    );
+
+    crate::chatbrowsers::take_back_from(
+        left,
+        &Back {
+            open: &|_| None,
+            as_persona: &|_| AsPersona::default(),
+            may_log_in: &|_, _| Ok(()),
+        },
+        &ChatBrowsers::default(),
+        Some(&driver),
+        &root,
+    );
+
+    until("it is ended on the draining runner", || {
+        pool.old_browsers.started()[0].shown().stopped
+    });
+}
+
+/// **A browser left on a draining runner is taken back there** (#8484): driven over that runner's
+/// own link, its chip still naming its pool.
+#[test]
+fn a_browser_left_on_a_draining_runner_is_taken_back_and_driven_there() {
+    use crate::chatbrowsers::Driver as _;
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let (window, program, left) = a_browser_left_on_a_draining_runner(&pool, &root, &runtime);
+    let browsers = crate::browsers::WindowBrowsers::new(window);
+    let [left] = left.as_slice() else {
+        panic!("one browser is left: {left:?}");
+    };
+
+    browsers.taken_back(
+        &root,
+        left.pool.as_deref(),
+        left.runner.as_deref(),
+        &left.browser.program,
+    );
+    let browsed = browsers.act(
+        &program,
+        "c-2",
+        purlis_session_protocol::browsing::Act::Pages,
+        purlis_session_protocol::browsing::BrowserReach::default(),
+    );
+
+    assert_eq!(browsers.pool_of(&program).as_deref(), Some("builds"));
+    assert!(
+        browsed
+            .expect("its act reaches it on the draining runner")
+            .settled
+    );
+    assert_eq!(pool.old_browsers.started()[0].shown().acts.len(), 1);
 }
 
 /// **A draining runner's log is read beside the pool's runner's** (#4271), said once for the pool.

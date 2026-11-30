@@ -618,7 +618,12 @@ pub(crate) fn take_back_from(
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
-    for crate::host::LeftBrowser { pool, browser } in left {
+    for crate::host::LeftBrowser {
+        pool,
+        runner,
+        browser,
+    } in left
+    {
         let note = Note::read(browser.note.as_ref());
         // One whose engine ended while no window was there is gone.
         let taken = if browser.exit.is_some() {
@@ -637,14 +642,20 @@ pub(crate) fn take_back_from(
                 now,
             )
         };
-        end_or_keep(driver, root, pool.as_deref(), &browser.program, taken);
+        end_or_keep(
+            driver,
+            root,
+            (pool.as_deref(), runner.as_deref()),
+            &browser.program,
+            taken,
+        );
     }
 }
 
 fn end_or_keep(
     driver: Option<&Arc<dyn Driver>>,
     root: &Path,
-    pool: Option<&str>,
+    (pool, runner): (Option<&str>, Option<&str>),
     program: &str,
     taken: TakenBack,
 ) {
@@ -656,7 +667,7 @@ fn end_or_keep(
                  back, so it is ended"
             );
             if let Some(driver) = driver {
-                driver.end_left(root, pool, program);
+                driver.end_left(root, pool, runner, program);
             }
         }
         taken => {
@@ -664,7 +675,7 @@ fn end_or_keep(
                 "purlis: browser {program} was left in the session host and is back ({taken:?})"
             );
             if let Some(driver) = driver {
-                driver.taken_back(root, pool, program);
+                driver.taken_back(root, pool, runner, program);
             }
         }
     }

@@ -1732,8 +1732,9 @@ impl SessionHost for RoutedSessions {
                 host.close_what_was_not_reattached();
             }
         }
-        // What a draining runner holds that nothing took back would keep its drain open.
-        let asked = std::mem::take(&mut *lock(&self.shared.asked));
+        // What a draining runner holds that nothing took back would keep its drain open. Each
+        // asked one is kept until the put back has read its browsers (#8484).
+        let asked = lock(&self.shared.asked).clone();
         for (named, (made, host)) in asked {
             let pool = named.split('/').next().unwrap_or_default();
             if routed.contains(pool)
@@ -1752,15 +1753,45 @@ impl SessionHost for RoutedSessions {
     }
 
     /// This machine's host's, and each pool's runner's, named by its pool (#3380): what the put
-    /// back takes back or ends, so no browser on a runner runs on with no row or tab (#4434).
+    /// back takes back or ends, so no browser on a runner runs on with no row or tab (#4434). A
+    /// draining runner's, kept with its chats or asked for them, are named by that runner too,
+    /// where they are taken back or ended (#8484). The draining runners asked are let go of here,
+    /// once the put back has read them.
     fn browsers_left(&self) -> Vec<crate::host::LeftBrowser> {
+        let mut hosts: Vec<(String, Option<String>, Arc<dyn SessionHost>)> =
+            lock(&self.shared.pools)
+                .iter()
+                .map(|(pool, host)| (pool.clone(), None, Arc::clone(host)))
+                .collect();
+        let kept: Vec<u64> = {
+            let left = lock(&self.shared.left);
+            hosts.extend(left.iter().map(|left| {
+                (
+                    left.pool.clone(),
+                    left.runner.clone(),
+                    Arc::clone(&left.host),
+                )
+            }));
+            left.iter().map(|left| left.made).collect()
+        };
+        let asked = std::mem::take(&mut *lock(&self.shared.asked));
+        hosts.extend(
+            asked
+                .into_iter()
+                .filter(|(_, (made, _))| !kept.contains(made))
+                .map(|(named, (_, host))| {
+                    let pool = named.split('/').next().unwrap_or_default().to_owned();
+                    (pool, Some(named), host)
+                }),
+        );
         let mut left = self.here.browsers_left();
-        for (pool, host) in lock(&self.shared.pools).clone() {
+        for (pool, runner, host) in hosts {
             left.extend(
                 host.browsers_left()
                     .into_iter()
                     .map(|browser| crate::host::LeftBrowser {
                         pool: Some(pool.clone()),
+                        runner: runner.clone(),
                         ..browser
                     }),
             );

@@ -6354,6 +6354,7 @@ impl SessionHost for HostedSessions {
             .into_iter()
             .map(|browser| crate::host::LeftBrowser {
                 pool: pool.clone(),
+                runner: None,
                 browser,
             })
             .collect()
