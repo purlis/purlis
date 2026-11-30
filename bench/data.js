@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796034475007,
+  "lastUpdate": 1796037004424,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -62622,6 +62622,48 @@ window.BENCHMARK_DATA = {
             "value": 101.059811,
             "unit": "ms",
             "extra": "median of 5 runs: 100.205, 100.286, 101.060, 101.582, 103.245 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "ed59c7e733b16ab8b88cd9525858b71bb581c2a5",
+          "message": "B5 checks the two starts overlap; the relaunch test says why a launch didn't come up (#8396, #8344) (#8405)\n\n* B5 asserts the two starts were on their way at once, not a ratio of times (#8396)\n\nThe bound (the slower start at once under twice one alone) flaked at 2.06 on the remote\nDocker pool: the rig's machines share one runner's processors, and a 0.5 s start is mostly\nfixed cost, so a busy runner and a queue drew the same times (round 2 of run 46366704259:\n0.517 s and 1.036 s). B5 now watches the window's own marks of each start sent and answered\n(enginedownload) and requires both on their way at the same moment in every round: a window\nthat queues one start behind the other never has them so. A stand-in pair serialised by a\nmutex fails the measure; the times are still printed.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NV1EFKRCQN53NDQQBQMF4V\nPurlis-Persona: steward\n\n* The relaunch test says what else of the app runs when a launch does not come up (#8344)\n\nRun 46332900120's 'restarted-to-update is still there' was not a race: take_restart runs in\nsetup, before the question the launch answers, and launches 4 to 6 never reached setup. Each\nstopped at 'building' for its whole 90 s. Polling the marker would wait out the same failure.\nSo a launch that does not come up now lists the other copies of purlis-app still running\n(the single-instance socket in /tmp is one name for every copy of the build), an app SIGTERM\ndoes not end in 3 s is killed and its steps say so, and the marker check says when its launch\nnever reached setup.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NV1EFKRCQN53NDQQBQMF4V\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T10:24:49Z",
+          "tree_id": "b2267a83e54262fd72fa7d0de7d5be0254ef2a11",
+          "url": "https://github.com/purlis/purlis/commit/ed59c7e733b16ab8b88cd9525858b71bb581c2a5"
+        },
+        "date": 1796036993496,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7015534999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.693, 0.698, 0.702, 0.706, 0.707 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6103625,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.518, 16.569, 16.610, 16.635, 16.745 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.464269,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.047, 101.349, 101.464, 102.023, 102.081 ms"
           }
         ]
       }
