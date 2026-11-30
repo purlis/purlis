@@ -595,18 +595,17 @@ impl HarnessAdapter for ClaudeCode {
                 .concat(),
                 // Its own temporary folder (#5675): Claude Code roots its temporary files
                 // and its sandbox's `$TMPDIR` there, not in the `/tmp/claude-<uid>` every chat
-                // on the machine would share.
+                // on the machine would share; and xcrun's cache in it (#8383).
                 env: at
                     .confinement
                     .and_then(crate::sandbox::Confinement::tmp)
                     .map(|tmp| {
-                        (
-                            crate::sandbox::claude_wrap::TMP_ENV.to_owned(),
-                            tmp.display().to_string(),
+                        crate::sandbox::claude_wrap::temp_env(
+                            tmp,
+                            rustix::process::getuid().as_raw(),
                         )
                     })
-                    .into_iter()
-                    .collect(),
+                    .unwrap_or_default(),
             }),
             _ => Err(super::adapter::not_compiled_for(Harness::ClaudeCode)),
         }

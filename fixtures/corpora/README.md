@@ -355,6 +355,15 @@ shell fills in), the floor now reads `bash <<'EOF'` as a shell reading its scrip
 as every other guard reads it, so the noun is refused as a program built by the shell before it
 is refused as a noun filled in. No verdict moved in those 161.
 
+**And purlis's own prose on stdin is data (#8382).** The frozen Python took a quoted heredoc's
+body as data only when it fed a reader (`cat` …), a `git commit -F -` or a `gh` body, so a
+`charter report` or `charter dispatch` body was read as commands, and a report naming a vault
+path beside an apostrophe was refused as a read of it. Those two commands keep or send their
+stdin and run none of it, so their quoted body is now data on the same terms: quoted, and no
+executor in its pipeline. `hl` (the body's lines now dropped) and `srh` (the text without
+them) are the only keys that moved, on generated rows 627, 1382 and 2093. In 2093 the second,
+unquoted body (`<<B`) still expands and stays visible. No verdict moved.
+
 ## The session recording
 
 Re-record with:
