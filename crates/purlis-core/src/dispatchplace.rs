@@ -2361,8 +2361,8 @@ fn links_of(root: &Path, ws: &str, isolation: &git::Isolated) -> crate::finished
 }
 
 /// [`tidy`], with the links of `tree`'s workspace already read: [`tidy_all`] reads them once
-/// for each workspace, not once for each folder. Links read before a removal can only keep a
-/// folder that a fresh read would let go.
+/// for each workspace, not once for each folder. A link made after that read is missed: a
+/// folder another starts linking into after it is judged as though nothing did (#8004).
 fn tidy_linked(
     root: &Path,
     tree: &Tree,
