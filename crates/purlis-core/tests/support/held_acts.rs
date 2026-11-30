@@ -272,7 +272,7 @@ impl HeldForge for Fake {
         base: &HeadSha,
         new_branch: bool,
         workflow: Option<&Secret>,
-    ) -> Result<(), PushError> {
+    ) -> Result<HeadSha, PushError> {
         self.with(|s| {
             if let Some(why) = &s.refuses {
                 return Err(why.clone().into());
@@ -289,7 +289,8 @@ impl HeldForge for Fake {
                 new_branch,
                 workflow.is_some()
             ));
-            Ok(())
+            // The forge's commit on the base, never the tip: one id that is neither.
+            Ok(HeadSha::try_from("e".repeat(40)).expect("a commit id"))
         })
     }
 }

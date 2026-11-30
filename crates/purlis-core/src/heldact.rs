@@ -12,7 +12,7 @@
 //! |---|---|---|
 //! | **Tag** | repo, name, **the commit**, and **whether it is on the default branch** | creates the tag at that commit. An existing tag is never moved: refused, not held |
 //! | **Release** | the same, plus the title, the notes and whether it makes the tag | makes the tag at the commit shown, then the release **against the tag**, with no `target_commitish` |
-//! | **CI-file push** | the branch, the new tip, what it was compared with and **the changed lines of the CI files** | pushes the held tip: on GitHub with **the second credential** ([`WorkflowCredential`]), on GitLab with the everyday sign-in |
+//! | **CI-file push** | the branch, the new tip, what it was compared with and **the changed lines of the CI files** | pushes the held tip: on GitHub with **the second credential** ([`WorkflowCredential`]), on GitLab with the everyday sign-in; then the app brings the chat's branch to the commit it published, where that holds exactly the tip's files ([`published_as_approved`], #8273) |
 //! | **Fork** | the source (a recorded repo) and the person's own account as the only place it goes | forks into that account, and says what it made |
 //!
 //! # The ask is what happens
@@ -67,6 +67,7 @@ use crate::harness::asks::{Answerer, HumanScope};
 use crate::mergehold::{Base, HeadSha, Repo};
 use crate::secrets::keyring::Secret;
 
+mod adopt;
 mod ci;
 mod handoff;
 mod holds;
@@ -78,6 +79,7 @@ pub mod said;
 mod tag;
 mod tip;
 
+pub use adopt::{Adopted, NotAdopted, follow_published, published_as_approved};
 pub use ci::{
     CiDiff, FetchingTrees, GITLAB_DEFAULT, GitTrees, MOST_DIFF, NoClone, PushCheck,
     cannot_check_said, check_push, check_push_since,
@@ -319,7 +321,8 @@ pub trait HeldForge: Send + Sync {
     /// the commit objects of `tip`; this sends exactly them as one commit **whose parent is
     /// `base`**, the commit the ask showed (never a default branch's tip read again), and updates
     /// only `branch`: with `new_branch` false it must still be at `base` (a lease), and with it
-    /// true it must still not exist.
+    /// true it must still not exist. **Answers the commit it published**, as the forge named it:
+    /// what the app brings the chat's branch to (#8273).
     fn push_tip(
         &self,
         repo: &Repo,
@@ -328,7 +331,7 @@ pub trait HeldForge: Send + Sync {
         base: &HeadSha,
         new_branch: bool,
         workflow: Option<&Secret>,
-    ) -> Result<(), PushError>;
+    ) -> Result<HeadSha, PushError>;
 }
 
 /// Why a push to the forge did not happen.

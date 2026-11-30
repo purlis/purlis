@@ -18,11 +18,11 @@
 use std::sync::Arc;
 
 use super::{
-    Asked, HeldActs, HeldForge, Recorded, Refused, Requested, Trees, WorkflowCredential, World,
-    said,
+    Act, Asked, HeldActs, HeldForge, Recorded, Refused, Requested, Trees, WorkflowCredential,
+    World, said,
 };
 use crate::forge::proxy::{ChatId, HeldSink};
-use crate::mergehold::{Repo, Request};
+use crate::mergehold::{HeadSha, Repo, Request};
 
 /// The forge and the clone a held act of one repo reads, owned for one ask.
 pub struct OwnedWorld {
@@ -58,6 +58,13 @@ pub trait HeldContext: Send + Sync {
     fn world(&self, session: u32, repo: &Repo) -> Result<OwnedWorld, String>;
     /// A merge of `request`: raised on the merge hold, and the sentence the chat is told.
     fn merge(&self, chat: &ChatId, request: &Request) -> String;
+    /// **The person's press of chat `session`'s CI-file push `act` published `published`**
+    /// (#8273): the app brings the chat's branch to it where it is the push approved
+    /// ([`super::published_as_approved`]), and says what it did. `None` where nothing is to be
+    /// said; the default does nothing.
+    fn pushed(&self, _session: u32, _act: &Act, _published: &HeadSha) -> Option<String> {
+        None
+    }
 }
 
 /// **Where the person is asked** (#7685): the window's Asks, told of each held act as it waits.
