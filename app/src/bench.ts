@@ -484,6 +484,14 @@ export type Plan =
   /** Press a tab and wait only for its pane to open: for getting somewhere, not timing it.
    *  A session whose output has no sentinel in it has nothing a `switch` could wait for. */
   | { kind: "select tab"; tab: string }
+  /**
+   * **A pane switch** (L2, #8012): press the pane of `session`, another pane of the tab in front,
+   * as a person's click does (`SessionPane`'s `take`, on `mousedown`), and measure until the
+   * frame after the window has marked it focused with the keyboard in its terminal. Both panes
+   * are on screen and drawn already, so that frame is the switch. `patienceMs`, 30 s unless
+   * said, is how long it waits for the keyboard to arrive.
+   */
+  | { kind: "pane switch"; session: number; patienceMs?: number }
   /** Split the pane in front, and measure until the new pane has painted. */
   | { kind: "split"; direction: "Split right" | "Split down"; sentinel: string }
   /**
@@ -740,6 +748,46 @@ async function work(plan: Plan): Promise<unknown> {
       ]);
       if (at === undefined) throw new Error(`the pane never painted ${plan.sentinel}`);
       return { session, tab, ms: at - from };
+    }
+
+    case "pane switch": {
+      const one = onScreen().get(plan.session);
+      const element = one?.terminal.element;
+      if (one === undefined || element === undefined)
+        throw new Error(`no pane of session ${plan.session} is on screen`);
+      const taken = () =>
+        element.closest(".pane-frame")?.hasAttribute("data-focused") === true &&
+        element.contains(document.activeElement);
+      // **Seen the moment it happens**, not at the next frame's look: the frame's mark by an
+      // observer, the keyboard by `focusin`, and the frame after that is the switch's end.
+      const frame = element.closest(".pane-frame") ?? element;
+      let looking: () => void = () => undefined;
+      const took = new Promise<true>((done) => {
+        looking = () => {
+          if (taken()) done(true);
+        };
+      });
+      const marked = new MutationObserver(() => looking());
+      marked.observe(frame, { attributes: true, attributeFilter: ["data-focused"] });
+      document.addEventListener("focusin", looking);
+      // On the pane's holder, where `take` listens, and not inside xterm's own element: there a
+      // press with no release behind it would start a selection that never ends.
+      const holder = element.closest('[data-testid="pane"]') ?? element;
+      const from = performance.now();
+      holder.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      looking();
+      const arrived = await Promise.race([
+        took,
+        sleep(plan.patienceMs ?? 30_000).then(() => false as const),
+      ]);
+      marked.disconnect();
+      document.removeEventListener("focusin", looking);
+      if (!arrived) throw new Error(`the pane of session ${plan.session} never took the keyboard`);
+      const at = await new Promise<number>((done) =>
+        requestAnimationFrame(() => done(performance.now())),
+      );
+      subject = plan.session;
+      return { session: plan.session, ms: at - from };
     }
 
     case "dialog open": {
