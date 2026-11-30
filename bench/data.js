@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796006313284,
+  "lastUpdate": 1796007044124,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -61992,6 +61992,48 @@ window.BENCHMARK_DATA = {
             "value": 101.8014735,
             "unit": "ms",
             "extra": "median of 5 runs: 100.334, 101.748, 101.801, 102.035, 102.713 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "36d7c48b81745ee33a8b1ec3f6b2218db2d66794",
+          "message": "The sign-in check runs holding Claude Code's state-file lock, so it leaves none (#8057) (#8336)\n\n* The sign-in check runs holding Claude Code's state-file lock, so it leaves none (#8057)\n\nClaude Code 2.1.332's auth status saves its first-run marks under its own\nlock and exits with the lock often still there; the next chat or keep\non the profile waited up to 10 s for it to turn stale. purlis now runs\nthe check holding that lock (its flock, then the mkdir folder, as\nkeeps do), so the check makes none, and lets go of only its own.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MV2WFJRDD8N6S5M526JW9Q\nPurlis-Persona: steward\n\n* Changelog fragment for #8057\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MV2WFJRDD8N6S5M526JW9Q\nPurlis-Persona: steward\n\n* Review fixes for #8057: the check through the keep path, one stand-in, patience tied to the stale mark\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MV2WFJRDD8N6S5M526JW9Q\nPurlis-Persona: steward\n\n* The auth status stand-in, shared by the lock tests (#8057)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MV2WFJRDD8N6S5M526JW9Q\nPurlis-Persona: steward\n\n* Review of #8336: a locked check ends short of the stale mark, the stand-in lives under tests/, signed out leaves no lock\n\n- A check holding the state file's lock is given PATIENCE_UNDER_LOCK (8 s),\n  asserted to end more than 1 s before the 10 s stale mark (Look::status_within).\n- stand_in moves to claude_wrap/tests/stand_in.rs and takes the exit code.\n- a_check_that_says_signed_out_under_the_lock_leaves_no_lock.\n- The changelog says what was measured.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MV2WFJRDD8N6S5M526JW9Q\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T01:56:19Z",
+          "tree_id": "9c0cb2de3f185d3356dfc9e3c239299a40389edf",
+          "url": "https://github.com/purlis/purlis/commit/36d7c48b81745ee33a8b1ec3f6b2218db2d66794"
+        },
+        "date": 1796007035965,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5653105,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.553, 0.565, 0.565, 0.596, 0.618 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.374697500000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.366, 16.371, 16.375, 16.380, 16.492 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.85672,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.405, 101.512, 101.857, 101.941, 102.211 ms"
           }
         ]
       }
