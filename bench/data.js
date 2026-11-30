@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796053984079,
+  "lastUpdate": 1796054251746,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -63126,6 +63126,48 @@ window.BENCHMARK_DATA = {
             "value": 102.0327445,
             "unit": "ms",
             "extra": "median of 5 runs: 101.345, 101.459, 102.033, 102.473, 103.347 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "6d406e962ee32ddc8b5c161011668df8c5dcf71a",
+          "message": "Runners: a runner chat's permission ask goes once the link to its runner goes down (#3800) (#8445)\n\n* Runners: a runner chat's permission ask goes once the link to its runner goes down (#3800)\n\nWhen the link to a pool's runner went down, the runner let go of every line it handed on, and\nthe window ended its secret execs (#3408), but kept each permission ask it held for a runner\nchat until its deadline, though nothing waited for its answer. Heeding::lost_its_host now lets\ngo of every permission ask held over that link through the same hand-back a host's word that\nits hook left uses (Heard::Left), as a new Left::Lost. The window withdraws it with its own\nreason, Refused::LinkDown, so an answer afterwards reaches nothing and says the link to the\nchat's runner went down. Held asks are keyed by link and number, since a host numbers its\nlines on each link. ADR 0078 amended; changelog fragment added.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P838SF2SE5M5FNE93R63NA\nPurlis-Persona: steward\n\n* Runners: a permission ask is known from its admission, so a link lost before it is held lets it go (#3800)\n\nA permission line is heard on a thread of its own, and its hold was registered there, so a\nlink_down handled between the line's admission and its hold missed it: the ask lived until its\ndeadline and lapsed, still answerable. Heeding::admit now takes it in line order as Taken, as a\nsecret exec is (#2571); lost_its_host marks a taken ask Lost, and hold() lets it go at once, never\nraised, or withdrawn as Lost if the window raised it meanwhile. One whose thread could not be had\nis let go of through not_begun. Tests: an ask lost before its hold is never held; one taken after\nthe loss is; a hook that left over another link leaves the same number alone; a host lost\nfurther on reaches the window as closed (D-3800-3).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P838SF2SE5M5FNE93R63NA\nPurlis-Persona: steward\n\n* Runners: a hook that left before its ask is held keeps the ask from being raised (#3800)\n\nA Heard::Left heard while its permission ask was only taken removed the mark, so the ask's thread\nraised it anyway and a later link_down could not let it go. The mark now stays as Gone, with how\nit was let go of (Hold::Gone(Left), which a lost host is too), and hold() never raises it, or lets\nit go as it was told if the window raised it meanwhile. Tests: an ask whose host is lost while the\nwindow raises it goes as it is held, refused as LinkDown; not_begun keeps no mark; a hook that left\nbefore its ask is held is never raised. Each seen to fail under its mutation or before the fix.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P838SF2SE5M5FNE93R63NA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T14:56:37Z",
+          "tree_id": "be3cb565b36ee01a8bfb24f3ae3024d57f11007a",
+          "url": "https://github.com/purlis/purlis/commit/6d406e962ee32ddc8b5c161011668df8c5dcf71a"
+        },
+        "date": 1796054244055,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.705203,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.691, 0.703, 0.705, 0.714, 0.734 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.7460865,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.533, 16.605, 16.746, 16.760, 16.818 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.284457,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.810, 101.889, 102.284, 102.402, 103.160 ms"
           }
         ]
       }
