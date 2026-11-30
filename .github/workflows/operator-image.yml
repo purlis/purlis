@@ -199,7 +199,8 @@ jobs:
           if [ "$PUBLISH" = true ]; then
             echo "The published image installs ca-certificates here, with the archive's packages of today."
           else
-            base=$(node tools/fixture-images.mjs --manifest runner-image/base.json from runner-base)
+            # The job's token is for gh's check of the pin alone.
+            base=$(env -u GH_TOKEN node tools/fixture-images.mjs --manifest runner-image/base.json from runner-base)
             if [ "$base" = base ]; then
               echo "::warning title=The operator image's certificates fetched here::runner-image/base.json holds no current pin of the runner base, so this image installs ca-certificates from Ubuntu's archive"
             else

@@ -5,7 +5,7 @@
 // every CI build of `operator/Dockerfile` copies its CA bundle out of the runner base that
 // `runner-image/base.json` pins by digest, so none of them asks Ubuntu's archive; the published
 // image still installs `ca-certificates` from the archive on the day it is built (ADR 0078 as
-// amended 2026-11-29, D-8248-4). Run with `node --test tools/`.
+// amended 2026-11-30, D-8248-4). Run with `node --test tools/`.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -21,65 +21,56 @@ const REF = `ghcr.io/purlis/purlis-runner-base@sha256:${"cd".repeat(32)}`;
 const APT = /\bapt(-get)?\b|\bdpkg\b/;
 
 /**
- * The text of every stage a build of `text` with `args` builds: the last stage, the stage it is
- * `FROM`, and each stage a `COPY --from=` of them names, transitively, as BuildKit builds them.
- * An `ARG` before the first `FROM` reaches a `FROM`, with its default unless `args` names it.
+ * The stages of a Dockerfile, in order: `{ from, name, body }`, where `from` is the `FROM`'s
+ * image with any `--platform=` left out, `name` its `AS` name (in any case) and `body` its
+ * instructions, comments and blank lines left out.
  */
-function stagesBuilt(text, args = {}) {
-  const lines = text.split("\n");
-  const first = lines.findIndex((l) => l.startsWith("FROM "));
-  const globals = {};
-  for (const line of lines.slice(0, first)) {
-    const m = /^ARG (\w+)(?:=(.*))?$/.exec(line);
-    if (m) globals[m[1]] = m[2] ?? "";
+function stages(text) {
+  const all = [];
+  for (const line of text.split("\n")) {
+    if (line.trim() === "" || line.trim().startsWith("#")) continue;
+    const from = /^FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?\s*$/i.exec(line);
+    if (from) all.push({ from: from[1], name: from[2]?.toLowerCase() ?? null, body: [] });
+    else all.at(-1)?.body.push(line);
   }
-  const expand = (s) => s.replace(/\$\{(\w+)\}/g, (_, k) => args[k] ?? globals[k] ?? "");
-  const stages = [];
-  for (const line of lines.slice(first)) {
-    const m = /^FROM (\S+)(?: AS (\S+))?$/.exec(line);
-    if (m) stages.push({ from: expand(m[1]), name: m[2] ?? null, body: [] });
-    else stages.at(-1).body.push(line);
-  }
-  const byName = new Map(stages.filter((s) => s.name).map((s) => [s.name, s]));
-  const built = [];
-  const visit = (stage) => {
-    if (built.includes(stage)) return;
-    built.push(stage);
-    if (byName.has(stage.from)) visit(byName.get(stage.from));
-    for (const line of stage.body) {
-      const m = /^COPY .*--from=(\S+)/.exec(line);
-      if (m && byName.has(m[1])) visit(byName.get(m[1]));
-    }
-  };
-  visit(stages.at(-1));
-  return built.map((s) => ({ ...s, text: s.body.filter((l) => !l.trim().startsWith("#")).join("\n") }));
+  return all;
 }
 
 const dockerfile = read("operator/Dockerfile");
+const named = (name) => {
+  const stage = stages(dockerfile).find((s) => s.name === name);
+  assert.ok(stage, `operator/Dockerfile has no stage ${name}`);
+  return stage;
+};
+const RUN = /^RUN\b/i;
 
-test("a build handed the pinned runner base runs no apt, and copies the CA bundle from that base", () => {
-  const built = stagesBuilt(dockerfile, { CERTIFICATES: "pinned", RUNNER_BASE: REF });
-  for (const stage of built) assert.doesNotMatch(stage.text, APT, `stage ${stage.name ?? "(last)"} runs apt`);
-  assert.ok(built.some((s) => s.from === REF), "nothing is taken from the pinned runner base");
-  assert.ok(built.some((s) => /^COPY --from=\S+ \/etc\/ssl\/certs\/ca-certificates\.crt \/etc\/ssl\/certs\/ca-certificates\.crt$/m.test(s.text)), "the CA bundle is not copied in");
-  // The C library the binary runs on is still Ubuntu's, by the digest Dependabot moves.
-  assert.ok(built.some((s) => /^ubuntu:26\.04@sha256:[0-9a-f]{64}$/.test(s.from)), "the pinned build is not on the pinned Ubuntu");
+test("the image is built on the stage CERTIFICATES names, the archive's unless a build says otherwise", () => {
+  assert.match(dockerfile, /^ARG CERTIFICATES=archive$/m);
+  assert.equal(stages(dockerfile).at(-1).from, "${CERTIFICATES}");
 });
 
-test("a build handed nothing installs ca-certificates from the archive, as the published image does", () => {
-  const built = stagesBuilt(dockerfile);
-  assert.ok(built.some((s) => /apt-get[^\n]*install[^\n]*ca-certificates|install --yes --no-install-recommends ca-certificates/.test(s.text)), "the published image does not install ca-certificates");
-  assert.ok(!built.some((s) => s.from.includes("purlis-runner-base")), "the published image takes something of the runner base");
+test("the pinned stage runs nothing: it copies the CA bundle out of the runner base onto Ubuntu", () => {
+  const pinned = named("pinned");
+  assert.deepEqual(pinned.body, ["COPY --from=runner-base /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt"]);
+  assert.equal(named("runner-base").from, "${RUNNER_BASE}");
+  // The C library the binary runs on is still Ubuntu's, by the digest Dependabot moves.
+  const os = named(pinned.from);
+  assert.match(os.from, /^ubuntu:26\.04@sha256:[0-9a-f]{64}$/);
+  assert.equal(os.body.filter((l) => RUN.test(l)).length, 0, `the ${pinned.from} stage under pinned runs something`);
+});
+
+test("the archive stage installs ca-certificates, as the published image does", () => {
+  const archive = named("archive");
+  assert.equal(archive.from, named("pinned").from, "the two ways start from different images");
+  assert.match(archive.body.join("\n"), /apt-get install --yes --no-install-recommends ca-certificates/);
 });
 
 test("the image built on either is the operator alone, as a numbered user", () => {
-  for (const args of [{}, { CERTIFICATES: "pinned", RUNNER_BASE: REF }]) {
-    const last = stagesBuilt(dockerfile, args)[0].text;
-    assert.match(last, /^COPY --chmod=0755 purlis-cluster-operator \/usr\/local\/bin\/purlis-cluster-operator$/m);
-    assert.match(last, /^USER 65532:65532$/m);
-    assert.match(last, /^ENTRYPOINT \["\/usr\/local\/bin\/purlis-cluster-operator"\]$/m);
-    assert.doesNotMatch(last, /^RUN /m, "the operator's own layer runs something");
-  }
+  const last = stages(dockerfile).at(-1).body;
+  assert.ok(last.includes("COPY --chmod=0755 purlis-cluster-operator /usr/local/bin/purlis-cluster-operator"), last.join("\n"));
+  assert.ok(last.includes("USER 65532:65532"), last.join("\n"));
+  assert.ok(last.includes('ENTRYPOINT ["/usr/local/bin/purlis-cluster-operator"]'), last.join("\n"));
+  assert.equal(last.filter((l) => RUN.test(l)).length, 0, "the operator's own layer runs something");
 });
 
 // ---- The build CI runs: operator/build-here.sh ----
@@ -88,7 +79,7 @@ test("the image built on either is the operator alone, as a numbered user", () =
  * Runs `operator/build-here.sh` with a `node` that answers `from runner-base` with `base` and a
  * `docker` that records its arguments and exits `dockerExit`: `{ status, docker, out }`.
  */
-function buildHere(base, dockerExit = 0) {
+function buildHere(base, dockerExit = 0, { runnerTemp = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "operator-build-here-"));
   const calls = join(dir, "calls");
   writeFileSync(calls, "");
@@ -102,7 +93,7 @@ function buildHere(base, dockerExit = 0) {
   for (const p of ["node", "docker", "sleep"]) chmodSync(join(dir, p), 0o755);
   const run = spawnSync("bash", ["operator/build-here.sh", join(dir, "context"), "purlis-cluster-operator:test"], {
     cwd: new URL(".", root),
-    env: { PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, TMPDIR: dir },
+    env: { PATH: `${dir}:${process.env.PATH}`, ...(runnerTemp ? { RUNNER_TEMP: dir } : {}), TMPDIR: dir },
     encoding: "utf8",
   });
   const lines = readFileSync(calls, "utf8").trim().split("\n").filter(Boolean);
@@ -118,6 +109,12 @@ test("CI's build of the operator image is handed the pinned runner base, pulled 
   assert.ok(docker[0].includes(`--build-arg RUNNER_BASE=${REF}`), docker[0]);
   assert.ok(docker[0].includes("--file operator/Dockerfile"), docker[0]);
   assert.ok(docker[0].endsWith("/context"), `the context is not the one folder: ${docker[0]}`);
+});
+
+test("a build on a laptop, with no runner's temporary folder, builds as CI's does", () => {
+  const { status, docker, out } = buildHere(REF, 0, { runnerTemp: false });
+  assert.equal(status, 0, out);
+  assert.ok(docker[0]?.includes("--build-arg CERTIFICATES=pinned"), out);
 });
 
 test("with no current pin it installs from the archive, and warns that it did", () => {
@@ -137,7 +134,7 @@ test("a build whose apt could not reach the archive names that cause, after four
 test("every CI build of the operator image goes through operator/build-here.sh", () => {
   const code = (text) => text.split("\n").filter((l) => !l.trim().startsWith("#")).join("\n");
   for (const path of [".github/workflows/operator.yml", ".github/workflows/ci.yml", "tests/kind-cluster/up.sh"]) {
-    assert.doesNotMatch(code(read(path)), /docker (buildx )?build[^\n]*operator\/Dockerfile|--file operator\/Dockerfile/, `${path} builds the operator image around the pin`);
+    assert.doesNotMatch(code(read(path)), /docker (buildx )?build[^\n]*operator\/Dockerfile|--file operator\/Dockerfile|file: operator\/Dockerfile/, `${path} builds the operator image around the pin`);
   }
   assert.match(code(read(".github/workflows/operator.yml")), /operator\/build-here\.sh "\$RUNNER_TEMP\/operator" purlis-cluster-operator:e2e/);
   assert.match(code(read("tests/kind-cluster/up.sh")), /operator\/build-here\.sh "\$context" "localhost:\$port\/purlis-cluster-operator:scenario"/);
@@ -169,19 +166,20 @@ function certificatesStep(publish) {
   const calls = join(dir, "calls");
   writeFileSync(calls, "");
   for (const [program, answer] of [["node", REF], ["gh", ""]]) {
-    writeFileSync(join(dir, program), `#!/bin/sh\necho "${program} $*" >> "${calls}"\necho "${answer}"\n`);
+    writeFileSync(join(dir, program), `#!/bin/sh\necho "${program} $*" >> "${calls}"\n[ -z "$GH_TOKEN" ] || echo "${program} saw the token" >> "${calls}"\necho "${answer}"\n`);
     chmodSync(join(dir, program), 0o755);
   }
   const output = join(dir, "output");
   writeFileSync(output, "");
   execFileSync("bash", ["-c", stepScript(body, STEP)], {
-    env: { PATH: `${dir}:${process.env.PATH}`, PUBLISH: publish, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "purlis/purlis", GITHUB_SERVER_URL: "https://github.com" },
+    env: { ...stepEnv(body, STEP), PATH: `${dir}:${process.env.PATH}`, PUBLISH: publish, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "purlis/purlis", GITHUB_SERVER_URL: "https://github.com" },
     stdio: ["ignore", "pipe", "pipe"],
   });
   const said = readFileSync(output, "utf8");
   const args = /^args<<(\S+)\n([\s\S]*?)\n\1$/m.exec(said)?.[2].split("\n");
   const outputs = Object.fromEntries([...said.replace(/^\w+<<(\S+)\n[\s\S]*?\n\1$/gm, "").matchAll(/^(\w+)=(.*)$/gm)].map((m) => [m[1], m[2]]));
-  return { args, outputs, calls: readFileSync(calls, "utf8").trim().split("\n").filter(Boolean) };
+  const lines = readFileSync(calls, "utf8").trim().split("\n").filter(Boolean);
+  return { args, outputs, calls: lines.filter((l) => !l.endsWith(" saw the token")), sawToken: lines.filter((l) => l.endsWith(" saw the token")).map((l) => l.split(" ")[0]) };
 }
 
 test("the published operator image installs its certificates fresh, and never takes the pin", () => {
@@ -195,6 +193,10 @@ test("a pull request's build of the operator image takes the pin, once its prove
   assert.deepEqual(args, ["CERTIFICATES=pinned", `RUNNER_BASE=${REF}`]);
   assert.equal(calls[0], "node tools/fixture-images.mjs --manifest runner-image/base.json from runner-base");
   assert.match(calls[1] ?? "", /^gh attestation verify oci:\/\/\S+ --repo purlis\/purlis --cert-identity https:\/\/github\.com\/purlis\/purlis\/\.github\/workflows\/runner-image-base\.yml@refs\/heads\/main --deny-self-hosted-runners$/);
+});
+
+test("the job's token reaches gh's check of the pin, and nothing else the step runs", () => {
+  assert.deepEqual(certificatesStep("false").sawToken, ["gh"]);
 });
 
 test("operator-image.yml builds on the certificates its step names, once they are settled", () => {
@@ -212,7 +214,8 @@ test("operator-image.yml builds on the certificates its step names, once they ar
 
 /**
  * The `env:` of the step named `name` in `job`'s lines, each `${{ steps.<id>.outputs.<key> }}`
- * read from `outputs[id][key]` and any other expression left empty, as the runner would see it.
+ * read from `outputs[id][key]`, and any other expression left as its own text, standing in for
+ * the value the runner would give it.
  */
 function stepEnv(body, name, outputs = {}) {
   const at = body.findIndex((l) => l.trim() === `- name: ${name}`);
@@ -227,7 +230,7 @@ function stepEnv(body, name, outputs = {}) {
     if (line.trim() === "env:") { inEnv = indent; continue; }
     if (inEnv >= 0 && indent > inEnv) {
       const m = /^\s*(\w+): (.*)$/.exec(line);
-      if (m) env[m[1]] = m[2].replace(/\$\{\{\s*steps\.(\w+)\.outputs\.(\w+)\s*\}\}|\$\{\{[^}]*\}\}/g, (_, id, key) => (id ? outputs[id]?.[key] ?? "" : ""));
+      if (m) env[m[1]] = m[2].replace(/\$\{\{\s*steps\.(\w+)\.outputs\.(\w+)\s*\}\}|\$\{\{[^}]*\}\}/g, (expr, id, key) => (id ? outputs[id]?.[key] ?? "" : expr));
     } else inEnv = -1;
   }
   return env;

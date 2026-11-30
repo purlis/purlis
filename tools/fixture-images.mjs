@@ -177,7 +177,7 @@ export function baseOf({ name, fixture, readFile = repoRead, docker, pull = fals
   return {
     base: fixture.target,
     how: "built",
-    notice: `${name}: built in this job from the ${fixture.target} stage of ${fixture.dockerfile}, because ${whyBuilt(fixture, state)}; its apt layer asks Ubuntu's archive`,
+    notice: `${name}: its pin is not used, because ${whyBuilt(fixture, state)}, so this job asks Ubuntu's archive for what the ${fixture.target} stage of ${fixture.dockerfile} holds`,
   };
 }
 
@@ -292,7 +292,7 @@ function main(argv) {
     const { base, how, notice } = baseOf({ name: rest[0], fixture: fixtureOf(rest[0]), docker: realDocker, pull: rest.length === 2 });
     // The notice on stderr, which the runner reads workflow commands from too; the base alone on
     // stdout, for `--build-arg BASE=$(…)`.
-    console.error(how === "pinned" ? notice : `::warning title=The runner image's base built here::${notice}`);
+    console.error(how === "pinned" ? notice : `::warning title=The pinned base not used::${notice}`);
     console.log(base);
   } else if (command === "cause" && rest.length === 1) {
     const cause = archiveCause(readFileSync(rest[0], "utf8"));

@@ -30,7 +30,7 @@ if [ "$base" = base ]; then
 else
   args+=(--build-arg CERTIFICATES=pinned --build-arg "RUNNER_BASE=$base")
 fi
-log=$(mktemp "${RUNNER_TEMP:?}/operator-build-log.XXXXXX")
+log=$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/operator-build-log.XXXXXX")
 build() { docker build "${args[@]}" "$context" 2>&1 | tee "$log"; }
 if ! again build; then
   node tools/fixture-images.mjs cause "$log" || echo "::error title=The operator image did not build::docker build of operator/Dockerfile failed 4 times; its log is above"
