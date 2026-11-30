@@ -117,6 +117,10 @@ struct Shared {
     asked: Mutex<BTreeMap<String, NumberedHost>>,
     /// The chats that stayed on a draining runner, and how they are found in `left`.
     stayed: Mutex<HashMap<u32, u64>>,
+    /// **The chats that stayed on a host a fetch let go of as its runner went** (#8472), and that
+    /// host, until each is closed: a live one's end is told on its link's own thread, maybe after
+    /// the fetch, and is read through the host it ran on, as it would be while that was held.
+    let_go: Mutex<HashMap<u32, Arc<dyn SessionHost>>>,
     /// Held while a pool's host is replaced for a start: two starts make one host between them.
     /// One lock per pool (#7862, T6 Q7), so a start on one pool never waits on another's.
     replacing: Mutex<BTreeMap<String, Arc<Mutex<()>>>>,
@@ -283,6 +287,20 @@ impl RoutedSessions {
         self
     }
 
+    /// The branches of `workspace` back from `pool`, its draining runners' too, as a chat's end
+    /// or the window's focus fetches them: what a test lets go of a host whose runner went by.
+    #[cfg(test)]
+    pub(crate) fn fetches_back_from(&self, pool: &str, workspace: &str) -> Vec<String> {
+        fetch_back_pool(
+            &self.shared,
+            &self.to_a_pool,
+            &self.draining_of,
+            pool,
+            workspace,
+            false,
+        )
+    }
+
     /// Once where each chat runs is written down (#4590): what a test cuts a window after.
     #[cfg(test)]
     pub(crate) fn chats_kept_settled(&self) {
@@ -312,6 +330,7 @@ impl RoutedSessions {
         self.shared.dealt.fetch_max(number, Ordering::Relaxed);
         lock(&self.shared.chats).insert(number, pool.to_owned());
         lock(&self.shared.stayed).remove(&number);
+        lock(&self.shared.let_go).remove(&number);
         lock(&self.shared.unkept).remove(&number);
         // A chat's fresh runner is its own record's, not the pool's kept chats' (#4569): it goes
         // with the chat, and nothing is owed from it once it went.
@@ -448,6 +467,7 @@ impl RoutedSessions {
     fn landed_here(&self, number: u32) {
         lock(&self.shared.chats).remove(&number);
         lock(&self.shared.stayed).remove(&number);
+        lock(&self.shared.let_go).remove(&number);
         lock(&self.shared.unkept).remove(&number);
         self.chats_kept.leave(number);
     }
@@ -549,11 +569,23 @@ impl RoutedSessions {
 
 /// [`RoutedSessions::host_of`].
 fn host_of(shared: &Shared, id: u32) -> Option<Arc<dyn SessionHost>> {
-    if let Some(made) = lock(&shared.stayed).get(&id).copied() {
-        return lock(&shared.left)
+    let stayed = lock(&shared.stayed).get(&id).copied();
+    if let Some(made) = stayed {
+        let left = lock(&shared.left)
             .iter()
             .find(|left| left.made == made)
             .map(|left| Arc::clone(&left.host));
+        if left.is_some() {
+            return left;
+        }
+    }
+    // A fetch let go of its host (#8472), maybe since `stayed` was read: it is moved here before
+    // that host leaves `left` ([`fetch_back_pool`]), so one of the two finds it.
+    if let Some(host) = lock(&shared.let_go).get(&id) {
+        return Some(Arc::clone(host));
+    }
+    if stayed.is_some() {
+        return None;
     }
     let pool = lock(&shared.chats).get(&id).cloned()?;
     lock(&shared.pools).get(&pool).cloned()
@@ -764,18 +796,32 @@ fn fetch_back_pool(
             None
         }
     };
-    // Those whose runner went are let go of first, with their chats.
-    let gone: Vec<u64> = lock(&shared.left)
+    // Those whose runner went are let go of first. Their chats are still read through them until
+    // each is closed (#8472): a live one's end comes after, with its runner.
+    let gone: Vec<NumberedHost> = lock(&shared.left)
         .iter()
         .filter(|left| left.pool == pool)
         .map(|left| (left.made, Arc::clone(&left.host)))
         .collect::<Vec<_>>()
         .into_iter()
         .filter(|(_, host)| host.runner_is_gone())
-        .map(|(made, _)| made)
         .collect();
-    lock(&shared.left).retain(|left| !gone.contains(&left.made));
-    lock(&shared.stayed).retain(|_, made| !gone.contains(made));
+    {
+        // Moved before the host leaves `left`, with `stayed` held, so [`host_of`] never reads
+        // between them.
+        let mut stayed = lock(&shared.stayed);
+        let mut let_go = lock(&shared.let_go);
+        stayed.retain(
+            |chat, made| match gone.iter().find(|(gone, _)| gone == made) {
+                Some((_, host)) => {
+                    let_go.insert(*chat, Arc::clone(host));
+                    false
+                }
+                None => true,
+            },
+        );
+        lock(&shared.left).retain(|left| !gone.iter().any(|(made, _)| *made == left.made));
+    }
     let mut still_asked: Vec<Arc<dyn SessionHost>> = Vec::new();
     let mut draining: Vec<Arc<dyn SessionHost>> = lock(&shared.left)
         .iter()
@@ -1005,6 +1051,8 @@ impl SessionHost for RoutedSessions {
         // A close tells no end, and a person's close is the chat's last word whatever the host
         // answered: no restart asks for it. Its branches come back with the next fetch, not now,
         // since a chat that moves is closed before its work comes back into the same clones.
+        // Nothing more is read of it through a host a fetch let go of (#8472).
+        lock(&self.shared.let_go).remove(&id);
         self.chats_kept.leave(id);
         lock(&self.shared.unkept).remove(&id);
         closed
