@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796072289502,
+  "lastUpdate": 1796075545541,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -1702,6 +1702,78 @@ window.BENCHMARK_DATA = {
             "value": 41.5,
             "unit": "ms",
             "extra": "median of 10 switches: 40, 34, 43, 40, 43, 45, 41, 42, 43, 40 ms; worst 45 ms; commit f297e4cf93ecd74df9a86b670554d9c0800f2fd5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d813ec8a4b6c3ea14265dce4a3401ef616c1e63d",
+          "message": "A start waited out at the pool's answer wait stays marked asked to run (#8446) (#8466)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PVKVSN1WJ590X909E49P4W\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T19:47:46Z",
+          "tree_id": "46c3f746c6364ef5d5ad8b15f425c8282c95771a",
+          "url": "https://github.com/purlis/purlis/commit/d813ec8a4b6c3ea14265dce4a3401ef616c1e63d"
+        },
+        "date": 1796075537244,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 40, 43, 43, 42, 45, 42, 39, 37, 44 ms; worst 46 ms; commit d813ec8a4b6c3ea14265dce4a3401ef616c1e63d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 46, 43, 43, 43, 44, 44, 42, 43, 43 ms; worst 56 ms; commit d813ec8a4b6c3ea14265dce4a3401ef616c1e63d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 51, 44, 52, 50, 52, 46, 52, 45, 51 ms; worst 52 ms; commit d813ec8a4b6c3ea14265dce4a3401ef616c1e63d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 54, 51, 47, 49, 55, 48, 49, 50, 48 ms; worst 55 ms; commit d813ec8a4b6c3ea14265dce4a3401ef616c1e63d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 42, 40, 39, 42, 40, 43, 39, 43, 39 ms; worst 43 ms; commit d813ec8a4b6c3ea14265dce4a3401ef616c1e63d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 35, 40, 38, 51, 40, 39, 39, 36, 37, 37 ms; worst 51 ms; commit d813ec8a4b6c3ea14265dce4a3401ef616c1e63d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 41, 42, 43, 42, 45, 43, 44, 41, 44 ms; worst 45 ms; commit d813ec8a4b6c3ea14265dce4a3401ef616c1e63d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 32, 37, 43, 38, 43, 40, 43, 39, 43 ms; worst 43 ms; commit d813ec8a4b6c3ea14265dce4a3401ef616c1e63d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
