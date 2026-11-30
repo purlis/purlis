@@ -33,7 +33,13 @@ export async function job<T = Record<string, unknown>>(
 ): Promise<T> {
   // A person may have clicked another window since the last job.
   await paints();
-  await browser.execute((plan) => (window.charterBench as Bench).begin(plan), plan);
+  // The window ends the job by the time this waits for it, so a job that never finishes gives
+  // the window back for the next test and the spec file's retry (run 46358494406).
+  await browser.execute(
+    (plan, withinMs) => (window.charterBench as Bench).begin(plan, withinMs),
+    plan,
+    patienceMs,
+  );
   let state: { running: boolean; result?: unknown; trouble?: string } = { running: true };
   await browser.waitUntil(
     async () => {

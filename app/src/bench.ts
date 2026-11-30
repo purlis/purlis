@@ -822,9 +822,18 @@ async function work(plan: Plan): Promise<unknown> {
   }
 }
 
+/** How long a job is given unless its driver says: the driver's own default wait. */
+const JOB_PATIENCE_MS = 600_000;
+
 /** Everything the benchmark can ask of the window. */
 export type Bench = {
-  begin(plan: Plan): void;
+  /**
+   * Starts `plan`, the window's one job at a time. **It ends by `withinMs`** (ten minutes unless
+   * said), finished or not, with trouble that says so: a job waiting for something that never
+   * comes would otherwise hold the window after its driver gave up, and refuse every job after it
+   * (run 46358494406). The driver gives it the time it waits itself.
+   */
+  begin(plan: Plan, withinMs?: number): void;
   poll(): Job;
   /** Starts, or restarts, watching how long a frame takes. */
   watchFrames(): void;
@@ -877,20 +886,32 @@ export type Bench = {
 };
 
 const bench: Bench = {
-  begin(plan) {
+  begin(plan, withinMs = JOB_PATIENCE_MS) {
     if (job.running) throw new Error("a job is already running");
     job = { running: true };
     const mine = job;
-    work(plan).then(
-      (result) => {
-        mine.running = false;
-        mine.result = result;
-      },
-      (err: unknown) => {
-        mine.running = false;
-        mine.trouble = err instanceof Error ? err.message : String(err);
-      },
-    );
+    let outOfTime: ReturnType<typeof setTimeout> | undefined;
+    Promise.race([
+      work(plan),
+      new Promise<never>((_, failed) => {
+        outOfTime = setTimeout(() => {
+          // What it was waiting for can come later: it is no longer this job's.
+          awaited = undefined;
+          failed(new Error(`${plan.kind} did not finish within ${withinMs} ms`));
+        }, withinMs);
+      }),
+    ])
+      .finally(() => clearTimeout(outOfTime))
+      .then(
+        (result) => {
+          mine.running = false;
+          mine.result = result;
+        },
+        (err: unknown) => {
+          mine.running = false;
+          mine.trouble = err instanceof Error ? err.message : String(err);
+        },
+      );
   },
   poll: () => ({ ...job }),
   watchFrames() {
