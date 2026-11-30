@@ -58,6 +58,7 @@ pub mod curate;
 pub mod curation;
 pub mod datahome;
 pub mod detailedlog;
+pub mod diagnostics;
 pub mod didnotstart;
 pub mod diffscan;
 pub mod dispatch;

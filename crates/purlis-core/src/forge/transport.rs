@@ -256,7 +256,8 @@ impl Reply {
 pub enum NoAnswer {
     /// The deadline passed. Carries Python's `ProcTimeout` sentence.
     Timeout(String),
-    /// It could not be sent: the CLI is missing, or nothing recorded this request.
+    /// No answer came: the CLI is missing, nothing recorded this request, or, over HTTPS, the
+    /// request failed before any status came back (a timeout, a reset, a DNS or TLS error).
     Missing(String),
     /// The caller may not ask at all: [`super::route`] refused it any forge credential.
     Refused(String),

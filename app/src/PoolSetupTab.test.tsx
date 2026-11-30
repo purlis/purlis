@@ -37,6 +37,7 @@ const step = (id: string, name: string, state: string, more: Partial<PoolSetupSt
     parts: [],
     undo: null,
     prefill: null,
+    forge: null,
     ...more,
   }) as PoolSetupStep;
 

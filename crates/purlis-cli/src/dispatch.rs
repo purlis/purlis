@@ -562,6 +562,7 @@ pub fn send(
             | Answer::Chats { .. }
             | Answer::Prerequisites { .. }
             | Answer::PoolStatus(_)
+            | Answer::PoolStandings(_)
             | Answer::Pointed { .. }
             | Answer::Task(_),
         ) => Err(no_answer(&name, cuts_a_worktree, tries)),
@@ -840,6 +841,7 @@ pub fn report(outcome: &str, text: &str, changed: Option<&str>) -> Result<String
             | Answer::Chats { .. }
             | Answer::Prerequisites { .. }
             | Answer::PoolStatus(_)
+            | Answer::PoolStandings(_)
             | Answer::Pointed { .. }
             | Answer::Dispatched { .. }
             | Answer::NeedsGrant { .. }

@@ -21,6 +21,7 @@ import {
   type Taken,
   type Watched,
 } from "../feltRows.js";
+import { stallCauses } from "../../../tools/stall-causes.mjs";
 import { nextLoad } from "../load.js";
 import { LOGS } from "../processes.js";
 import {
@@ -44,6 +45,8 @@ import {
   watchFrames,
 } from "./window.js";
 
+/** The row of FS-W9's stall causes (#7899): evidence, never a verdict, so never a miss. */
+const W9_CAUSES = "W9 stall causes";
 /** Agents streaming behind the chat in front while frames are timed (L11). */
 const STREAMING_FOR_FRAMES = 20;
 /** Chats open while switching (L12, L13): the chat in front, the targets, the rest streaming. */
@@ -222,10 +225,18 @@ describe("what the operator feels, with fifty chats busy", () => {
     await closeTheProjectsOfItsOwn();
 
     // L15: every answer while a row was measured, read off the window's slow log.
-    results["L15 no late answers"] = {
-      ...lateAnswers(logWritten ? readFileSync(SLOW_LOG, "utf8") : undefined, phases),
-      phases,
-    };
+    const log = logWritten ? readFileSync(SLOW_LOG, "utf8") : undefined;
+    results["L15 no late answers"] = { ...lateAnswers(log, phases), phases };
+    // FS-W9 (#7899): each stall of L11's streaming and L12's switches named to its cause, from
+    // the log alone. Evidence, never a verdict: it carries no `met`. A Web Inspector timeline
+    // recorded over the same run is read beside it with `node tools/stall-causes.mjs`.
+    results[W9_CAUSES] =
+      log === undefined
+        ? { evidence: true, logWritten: false }
+        : {
+            evidence: true,
+            ...stallCauses(log, { phases: phases.filter(({ name }) => name !== "L14") }),
+          };
 
     // L17: the core's answers over the phases, taken before the chats are closed.
     const taken = await takeTheSummary();

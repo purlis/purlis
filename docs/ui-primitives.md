@@ -963,6 +963,14 @@ for a run's one notice, in the Inbox's card. Only the wrapper writes `data-scope
 - **The place sets** `--chat-mark-size` and `--chat-mark-ground`, nothing else.
 - **`who` is its own part** so a control can stand in it (the grip, #5290), with the badge left beside it. `ChatPersonaState`'s `grip` puts one there.
 
+## The pending family
+
+`Pending` (`app/src/ui/pending`, ADR 0104 amended 2026-11-29, #8115, R-448) is what purlis is still reading, said in a view: "Reading the project…" in the Changes view and the Explorer, "Finding files…" in the Explorer. A turning mark stands before its words. It is the one place in a view where motion earns its place, since nothing else can tell "still happening" from "stopped with nothing back". Reduced motion stops the spin and keeps the mark.
+
+- **Props:** `children` (what is being read, ending "…"), and `secondary`, which puts its words in the secondary role, as the Explorer's are. Without it, where it stands colours them (the Changes view's muted bar).
+- **Parts:** `root`, `mark` and `words`. Only `root` has a property (`text`, its words' colour). The root keeps the window's `pending` class, so where it stands lays out its line as before.
+- **Takes no keyboard**, and has no role. A surface that must announce the reading says so itself.
+
 ## The grip family
 
 `Grip` (`app/src/ui/grip`, ADR 0104 amended 2026-11-06, #5290, spec #5288) is what a pane or a chat is picked up by: the persona's mark in a chat's row and its pane's head, and a view's mark at the head of a view in a split. At rest it is the mark; under the pointer, or with the keyboard on it or on the row it stands in, six dots in three rows of two take the mark's place in the same box. Only the grip under the pointer changes, so a list keeps its marks.

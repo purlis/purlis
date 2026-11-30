@@ -163,6 +163,37 @@ pub enum Removed {
     Discarded,
 }
 
+/// **Why purlis's last look kept a worktree** (#8021, D26.7): a kind, and never the folder's
+/// own words, so nothing a chat chose reaches the record. The window says each in its words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kept {
+    /// A chat stands in its folder or holds it.
+    ChatOpen,
+    /// It holds uncommitted changes.
+    Uncommitted,
+    /// Its branch holds commits its base does not have.
+    Ahead,
+    /// Its branch holds commits its base does not have, and whether a merged request holds
+    /// them could not be told.
+    Unasked,
+    /// Its pull request closed without merging, and its commits are on no branch of origin.
+    ClosedNotOnOrigin,
+    /// It holds files git ignores that are not a build's.
+    Ignored,
+    /// Another folder links into it.
+    LinkedInto,
+    /// It holds git state of its own: a ref, settings, a commit only its HEAD's history has.
+    OwnGitState,
+    /// Its folder is on a branch purlis did not cut.
+    OtherBranch,
+    /// What would say how it stands could not be read.
+    Unread,
+    /// A word a newer build wrote.
+    #[serde(other)]
+    Unknown,
+}
+
 /// A worktree a persona chat worked in, on a branch of its own (#1453): the repo it was cut
 /// from, in the dispatch's workspace, and the folder and branch purlis named
 /// ([`crate::dispatchplace::piece_name`]). **The app's own record of what it cut**: it is what
@@ -177,6 +208,10 @@ pub struct Worktree {
     /// one removed by other means, which the folder's absence says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub removed: Option<Removed>,
+    /// Why purlis's last look kept it, each reason once ([`Kept`]). Empty where no look kept
+    /// it, and once it is taken away.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<Kept>,
 }
 
 /// Where the persona chat worked.
@@ -672,6 +707,25 @@ pub fn worktree_removed(root: &Path, id: &str, how: Removed) -> io::Result<bool>
         match record.place.worktree.as_mut() {
             Some(tree) if tree.removed.is_none() => {
                 tree.removed = Some(how);
+                tree.kept.clear();
+                true
+            }
+            _ => false,
+        }
+    })
+}
+
+/// Writes why purlis's look kept the worktree of dispatch `id` (#8021, D26.7), in place of
+/// what the last look said. `false` for a record that is not there, names no worktree, says it
+/// was taken away, still runs, or already says exactly that.
+pub fn worktree_kept(root: &Path, id: &str, why: &[Kept]) -> io::Result<bool> {
+    change(root, id, |record| {
+        if record.running() {
+            return false;
+        }
+        match record.place.worktree.as_mut() {
+            Some(tree) if tree.removed.is_none() && tree.kept != why => {
+                tree.kept = why.to_vec();
                 true
             }
             _ => false,
@@ -2002,6 +2056,7 @@ fn capped(record: &Record) -> Record {
                 piece: name(&tree.piece),
                 branch: tree.branch.as_deref().map(name),
                 removed: tree.removed,
+                kept: tree.kept.clone(),
             }),
         },
         brief: cut(&record.brief, MOST_BRIEF_BYTES),

@@ -19,7 +19,7 @@ use purlis_core::dispatchplace::{
     self, Discarded, Ground, LeftIn, NotDeleted, NotDone, NotMerged, Refused, Repo, Tidied, Tree,
     Where,
 };
-use purlis_core::dispatchrecord::{self, Removed};
+use purlis_core::dispatchrecord::{self, Kept, Removed};
 use purlis_core::finished::{Forges, Request};
 use purlis_core::worktree::{self, git::Isolated, standing};
 
@@ -766,19 +766,7 @@ fn a_task_folder_inside_a_merged_requests_head_is_taken_away_and_its_branch_kept
     let iso = Isolated::default();
     let lane = cut(&f, "merges through a request");
     f.commit(&lane.path, "one");
-    support::git(&f.clone, &["branch", "-q", "pr-head", &lane.branch]);
-    let head_tree = f.workspace().join("pr-head-tree");
-    let at = head_tree.to_str().unwrap();
-    support::git(&f.clone, &["worktree", "add", "-q", at, "pr-head"]);
-    std::fs::write(head_tree.join("one"), "one, reviewed\n").unwrap();
-    f.commit(&head_tree, "two");
-    let head = String::from_utf8_lossy(&support::git(&head_tree, &["rev-parse", "HEAD"]).stdout)
-        .trim()
-        .to_owned();
-    support::git(&f.clone, &["merge", "-q", "--squash", "pr-head"]);
-    support::git(&f.clone, &["commit", "-q", "-m", "squashed request 7"]);
-    support::git(&f.clone, &["worktree", "remove", "--force", at]);
-    support::git(&f.clone, &["branch", "-q", "-D", "pr-head"]);
+    let head = support::folders::squash_merged_past(&f, &lane.branch, "one", "two");
     let branch = lane.branch.clone();
     let ws = f.ws.clone();
     let forge = move |asked_ws: &str, _: &str, asked: &str| {
@@ -1103,6 +1091,7 @@ fn recorded_as(
                     piece: cut.piece.clone(),
                     branch: Some(cut.branch.clone()),
                     removed: None,
+                    kept: Vec::new(),
                 }),
             },
             brief: "b".to_owned(),
@@ -1115,6 +1104,57 @@ fn recorded_as(
         dispatchrecord::close(root, &record.id, dispatchrecord::Ending::default(), now).unwrap();
     }
     record.id
+}
+
+#[test]
+fn a_folder_the_tidy_keeps_says_why_on_its_record_and_one_it_takes_says_nothing_kept() {
+    purlis_core::unsteered!();
+    // D26.7 (#8021): a merge's answer no longer says why a folder stays, so the record does.
+    let f = support::plane_with_clone("api");
+    let iso = Isolated::default();
+    let id = dispatchrecord::mint();
+    let lane = cut_for(&f, "keeps a note", &id);
+    let record = recorded_as(&f.plane, &id, &lane, 7, true);
+    let tidy = |open: &dispatchplace::OpenChats| {
+        dispatchplace::tidy_recorded(
+            &f.plane,
+            &dispatchrecord::read(&f.plane, &record).unwrap(),
+            open,
+            &iso,
+            Forges::none(),
+        )
+    };
+    let kept = || {
+        dispatchrecord::read(&f.plane, &record)
+            .unwrap()
+            .place
+            .worktree
+            .unwrap()
+            .kept
+    };
+
+    std::fs::write(lane.path.join("note.md"), "not committed\n").unwrap();
+    assert_eq!(tidy(&dispatchplace::OpenChats::nobody()), Tidied::Kept);
+    assert_eq!(kept(), vec![Kept::Uncommitted]);
+
+    // A chat standing in it is the reason, whatever the folder holds.
+    std::fs::remove_file(lane.path.join("note.md")).unwrap();
+    let standing_in = dispatchplace::OpenChats {
+        stand_at: vec![lane.path.clone()],
+        ..dispatchplace::OpenChats::nobody()
+    };
+    assert_eq!(tidy(&standing_in), Tidied::Kept);
+    assert_eq!(kept(), vec![Kept::ChatOpen]);
+
+    // Taken away: the record says how, and keeps no reason it no longer has.
+    assert_eq!(tidy(&dispatchplace::OpenChats::nobody()), Tidied::Removed);
+    let tree = dispatchrecord::read(&f.plane, &record)
+        .unwrap()
+        .place
+        .worktree
+        .unwrap();
+    assert_eq!(tree.removed, Some(Removed::Merged));
+    assert_eq!(tree.kept, Vec::<Kept>::new());
 }
 
 #[test]

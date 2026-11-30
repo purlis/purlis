@@ -18,9 +18,10 @@ the ruling asked.
    (the machine is off, the pin no longer holds) is said in the log, and holds back no start:
    what it failed on is not kept as a failing forward, so the start that needs the pool tries its
    machine afresh rather than being answered the warm's failure while it waits to try again. A
-   start that failed before it keeps its wait as it was: a warm neither clears it nor makes it
-   longer. A pin found changed is kept for the window as any check's is, and the pool's row says
-   so.
+   warm writes no failing forward at all, so a start's wait, from before the warm or found while
+   it ran, stays as the start left it; only a warm that reaches the machine clears it, as any
+   reach does. A pin found changed is kept for the window as any check's is, and the pool's row
+   says so.
 3. **The setting is the pool's, on this machine, beside `runners.json` and never in it.** Set from
    the pool's row in Settings › This machine › Pools (*Connect to `<machine>` when a project
    opens*), the pools turned off are named in `pools-not-warmed.json` (docs/plane-format.md). A

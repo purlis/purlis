@@ -1726,6 +1726,18 @@ pub enum Ask {
     /// pool, with no host, user, path or key ([`crate::poolstatus`]), or [`Answer::No`] for a
     /// pool it has not. No ticket, for a record's reason: it reads.
     PoolStatus(PoolStatusAsk),
+    /// **Where every one of this machine's pools' link stands** (#7865): what `purlis report
+    /// diagnostics` asks in a chat. The app answers [`Answer::PoolStandings`], as it answers
+    /// [`Ask::PoolStatus`] for each pool. No ticket: it reads.
+    PoolStandings(PoolStandingsAsk),
+}
+
+/// **A chat's ask for every pool's standing** ([`Ask::PoolStandings`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PoolStandingsAsk {
+    /// The chat asking, from [`CHAT_ENV`]: the chat whose token the line must carry.
+    pub chat: u32,
 }
 
 /// **A chat's ask for a pool's standing** ([`Ask::PoolStatus`]).
@@ -2707,6 +2719,8 @@ pub enum Answer {
     Prerequisites { data: serde_json::Value },
     /// Where a pool's link stands ([`Ask::PoolStatus`]): typed words and numbers only.
     PoolStatus(Box<crate::poolstatus::Standing>),
+    /// Where every pool's link stands ([`Ask::PoolStandings`]), in Pool setup's order.
+    PoolStandings(Vec<crate::poolstatus::Standing>),
     /// What a chat's router points its prompt at (SK-15c): the text its hook adds to the turn's
     /// context, in purlis's own words, or none.
     Pointed {
@@ -2980,6 +2994,7 @@ impl Ask {
             Self::RemoteRefs(asked) => asked.chat,
             Self::Prerequisites(asked) => asked.chat,
             Self::PoolStatus(asked) => asked.chat,
+            Self::PoolStandings(asked) => asked.chat,
         }
     }
 }
