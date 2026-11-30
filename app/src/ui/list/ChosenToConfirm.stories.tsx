@@ -331,3 +331,13 @@ export const a_confirm_list_of_chosen_cut_names_opens_above_the_sticky_line_and_
       lap("named element");
     },
   };
+
+// TEMPORARY (#8468): the same play three more times in every cell, unpictured, so one run of
+// the stories shows whether it passes every time in WebKit. Taken out before merge.
+const again: Story = {
+  ...a_confirm_list_of_chosen_cut_names_opens_above_the_sticky_line_and_gives_focus_back,
+  parameters: { screenshot: false },
+};
+export const repeat_1_of_k0s_play: Story = again;
+export const repeat_2_of_k0s_play: Story = again;
+export const repeat_3_of_k0s_play: Story = again;
