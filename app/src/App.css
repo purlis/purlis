@@ -9063,9 +9063,11 @@ nav.piece-files-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2) var(--space-4);
-  /* A dot that falls before a line's first fact, where the row wraps, is outside it. */
-  overflow: hidden;
+  gap: var(--space-2) var(--space-6);
+  /* A dot that falls before a line's first fact, where the row wraps, is outside it: clipped
+     across alone, so no letter's descender is. */
+  overflow-x: clip;
+  overflow-y: visible;
 }
 .pool-setup-link-row > * {
   position: relative;
@@ -9074,8 +9076,8 @@ nav.piece-files-head {
 .pool-setup-link-row > * + *::before {
   content: "·";
   position: absolute;
-  inset-inline-start: calc(-1 * var(--space-4));
-  inline-size: var(--space-4);
+  inset-inline-start: calc(-1 * var(--space-6));
+  inline-size: var(--space-6);
   text-align: center;
   color: var(--text-secondary);
 }
