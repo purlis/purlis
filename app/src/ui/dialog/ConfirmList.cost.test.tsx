@@ -127,6 +127,41 @@ describe("the confirm list's cost, at 35 going (W1, W2)", () => {
     }
   });
 
+  it("watches each list's room with one observer, never an item's", async () => {
+    // Each list's name room (`CutRoom`) is watched once; nothing in an item is watched.
+    const watched: Element[] = [];
+    class Watch {
+      observe(target: Element) {
+        watched.push(target);
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", Watch);
+    try {
+      render(
+        <ConfirmList
+          title="Remove what can go?"
+          description="Finished folders are removed."
+          act="Remove"
+          goes={GOES}
+          stays={[{ id: "kept-1", name: "A kept folder", repo: "purlis", reason: "Not finished" }]}
+          bytes={0}
+          unmeasured={0}
+          onAct={() => Promise.resolve()}
+          onClose={() => undefined}
+          returnTo={[]}
+        />,
+      );
+      await screen.findByRole("grid", { name: /^Stays\b/ });
+      const rooms = new Set(watched.filter((one) => one.matches('[data-part="cut-room"]')));
+      expect(rooms.size).toBe(2);
+      expect(watched.filter((one) => one.closest("[data-confirm-item]") !== null)).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("adds no listener for an item, and one of its own for each list's scroll", async () => {
     // Added less taken away: React's strict mode takes every effect down and puts it back once.
     const held = new Map<EventTarget, number>();
