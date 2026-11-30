@@ -315,6 +315,7 @@ pub mod start;
 pub mod state;
 pub(crate) mod steer;
 pub mod stuck;
+pub mod sweep;
 pub mod taskchanges;
 pub mod template;
 pub mod tlsroute;

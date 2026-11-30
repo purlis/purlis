@@ -133,14 +133,15 @@ jobs:
           --config src-tauri/tauri.e2e.conf.json -- -p purlis-app -p fake-harness -p purlis-cli
           --profile dev-release
         working-directory: app
-      # **L2, a tab or pane switch**, in each renderer arm: `burst.bench.ts`'s switch test alone,
-      # ten switches to a light tab and ten to one with 5,000 lines of history. A spec that fails
-      # is kept in the results beside what it did record, and the series step says what is missing.
-      - name: L2, a tab switch, in both renderer arms
+      # **L2, a tab or pane switch**, in each renderer arm: `burst.bench.ts`'s two switch tests
+      # alone, ten switches to a light tab and ten to one with 5,000 lines of history, and the same
+      # between two panes of one tab (#8012). A spec that fails is kept in the results beside what
+      # it did record, and the series step says what is missing.
+      - name: L2, a tab or pane switch, in both renderer arms
         timeout-minutes: 30
         run: >-
           node tools/bench.mjs --skip-build --only window --arms dom,webgl
-          --specs burst.bench.ts --grep "tab switch" --target-dir target/dev-release
+          --specs burst.bench.ts --grep "tab switch|pane switch" --target-dir target/dev-release
       # **The point's metadata**: the Mac's model and its screen, read here, where the run was; the
       # OS is in the bench's own `results.json`. **This step fails the job when a row asked for was
       # not measured** (run 46263494936, whose every spec failed and whose job still passed): the

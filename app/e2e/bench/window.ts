@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import process from "node:process";
 import { browser } from "@wdio/globals";
 import type { Bench, Plan } from "../../src/bench.ts";
 import type { Renderer } from "../../src/renderer.ts";
+import { recordCases } from "../../../tools/bench-record.mjs";
 import { bringToFront } from "../../../tools/front-window.mjs";
 import { framesPainted } from "../drawn.js";
 import { built } from "../harness.js";
@@ -33,7 +33,13 @@ export async function job<T = Record<string, unknown>>(
 ): Promise<T> {
   // A person may have clicked another window since the last job.
   await paints();
-  await browser.execute((plan) => (window.charterBench as Bench).begin(plan), plan);
+  // The window ends the job by the time this waits for it, so a job that never finishes gives
+  // the window back for the next test and the spec file's retry (run 46358494406).
+  await browser.execute(
+    (plan, withinMs) => (window.charterBench as Bench).begin(plan, withinMs),
+    plan,
+    patienceMs,
+  );
   let state: { running: boolean; result?: unknown; trouble?: string } = { running: true };
   await browser.waitUntil(
     async () => {
@@ -237,8 +243,7 @@ export function sleep(ms: number): Promise<void> {
 /** Where a spec's numbers go: one JSON file per spec and arm, merged by `tools/bench.mjs`. */
 export function record(spec: string, results: Record<string, unknown>): void {
   const out = process.env.CHARTER_BENCH_OUT ?? join(process.cwd(), "..", "target", "bench");
-  const file = join(out, `${arm}-${spec}.json`);
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, `${JSON.stringify({ arm, spec, results }, null, 2)}\n`);
-  console.log(`charter-bench ${arm} ${spec}\n${JSON.stringify(results, null, 2)}`);
+  // Beside what an earlier attempt of this spec file recorded: a retry keeps its cases.
+  const all = recordCases(join(out, `${arm}-${spec}.json`), { arm, spec }, results);
+  console.log(`charter-bench ${arm} ${spec}\n${JSON.stringify(all, null, 2)}`);
 }

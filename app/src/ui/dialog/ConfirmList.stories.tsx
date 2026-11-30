@@ -22,6 +22,8 @@ import { Button } from "../button/Button";
 import { Checkbox } from "../choice/Checkbox";
 import { List, ListRow } from "../list/List";
 import { RowLabel } from "../list/Row";
+import { expectCutAtWords, untilFitted } from "../list/cutAtWords.testkit";
+import { drawnCut } from "../drawnCut";
 import { ConfirmList, type ConfirmListProps } from "./ConfirmList";
 import { focusLandsOnANamedElement } from "./closed.testkit";
 import {
@@ -775,5 +777,79 @@ export const FocusLandsOnANamedElement: Story = {
         await focusLandsOnANamedElement(`${how}, the opener ${gone ? "gone" : "there"}`);
       }
     }
+  },
+};
+
+/** **The narrowed list's very long branch**, as words (#7998's `AVeryLongBranchName`). */
+const LONG =
+  "when a person clicks a branch in the repos view the sidebar file list opens narrowed to that branch folder and says so";
+
+/**
+ * **`a_confirm_list_cuts_its_names_at_words`** (D8.8, C81; #7990): a very long name going, changed
+ * and measured hours ago, beside going and staying names of the case. Every drawn name is whole or
+ * whole words then "…", fitting its row beside its repo, its branch's fate or reason, its mark and
+ * its size; no label is cut by the stylesheet; each row is still named and heard by its whole name.
+ */
+export const NamesCutAtWords: Story = {
+  args: {
+    list: {
+      ...REVIEW,
+      goes: [
+        {
+          id: "the-long-one",
+          name: LONG,
+          repo: "purlis",
+          branch: "deleted",
+          size: { state: "known", total: 12.4 * GB, measured_at: NOW_S - 3 * 3600, stale: true },
+          changed: true,
+        },
+        ...PUT_AWAY_GOES.slice(0, 4),
+        {
+          id: "a-short-one",
+          name: "Chat pane band rows",
+          repo: "site",
+          branch: "kept",
+          size: known(0.4 * GB),
+        },
+        { ...FOLDERS[12], branch: "kept", size: unmeasured },
+      ],
+      stays: [
+        { id: "the-long-stay", name: LONG, repo: "site", reason: "Held by “Fix the parser”" },
+        staying(FOLDERS[22], NOT_FINISHED),
+      ],
+    },
+  },
+  play: async ({ userEvent }) => {
+    const dialog = await opened(userEvent, "Remove what can go?");
+    await untilFitted(dialog);
+    expectCutAtWords(dialog, "the confirm list's names");
+    // The long name is cut in both lists, and heard whole.
+    const long = [...dialog.querySelectorAll<HTMLElement>('[data-part="cut-words"]')].filter(
+      (one) => one.querySelector(".sr-only")?.textContent === LONG,
+    );
+    await expect(long).toHaveLength(2);
+    for (const name of long) await expect(name.dataset.cut).toBe("true");
+    // A name that fits is drawn whole.
+    const short = [...dialog.querySelectorAll<HTMLElement>('[data-part="cut-words"]')].find(
+      (one) => one.querySelector(".sr-only")?.textContent === "Chat pane band rows",
+    );
+    await expect(short?.dataset.cut).toBeUndefined();
+    await expect(short?.querySelector('[aria-hidden="true"]')).toHaveTextContent(
+      /^Chat pane band rows$/,
+    );
+    // No label the stylesheet cuts: each is a name cut at words, or fits whole.
+    const labels = [...dialog.querySelectorAll<HTMLElement>('[data-part="label"]')];
+    const cutByCss = labels.filter(
+      (label) => label.querySelector('[data-part="cut-words"]') === null && drawnCut(label),
+    );
+    await expect(cutByCss.map((one) => one.textContent)).toEqual([]);
+    // Each row is named by its whole name, as it was.
+    await expect(within(listOf(dialog, "Goes")).getAllByRole("row", { name: LONG })).toHaveLength(
+      1,
+    );
+    await expect(within(listOf(dialog, "Stays")).getAllByRole("row", { name: LONG })).toHaveLength(
+      1,
+    );
+    await pictureNow();
   },
 };

@@ -92,7 +92,7 @@ function followFonts(told: () => void): () => void {
 }
 
 /** The font `element` draws its words in, as a canvas pen takes it. */
-function fontOf(element: Element): string {
+export function fontOf(element: Element): string {
   const style = getComputedStyle(element);
   return `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
 }

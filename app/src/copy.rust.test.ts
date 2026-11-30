@@ -299,6 +299,11 @@ const REPO: Tree = {
 
 const PLACES: readonly Place[] = [
   {
+    file: "crates/purlis-core/src/sweep.rs",
+    what: "the sweep's sentences the window shows (R-633)",
+    opener: /\bpub mod said \{/g,
+  },
+  {
     file: "app/src-tauri/src/panels.rs",
     what: "purlis's own panels' empty states",
     opener: EMPTY,
