@@ -472,6 +472,10 @@ describe("the stylesheet and the vocabulary agree", () => {
     "--tree-depth",
     // How tall the whole of a list drawn in part is (#5501).
     "--list-rows-size",
+    // How tall the block its view pins over a list is, and its selection bar (#8117,
+    // `listScroller()`): the view's to measure, 0 while it has none.
+    "--list-pinned-size",
+    "--list-bar-size",
     // How tall a terminal's line is, as `SessionPane` measures it, for the pane's three-line floor.
     "--terminal-row",
   ];

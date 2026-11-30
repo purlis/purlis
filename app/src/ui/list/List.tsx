@@ -54,6 +54,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type Ref,
+  type RefObject,
 } from "react";
 import {
   Collection,
@@ -104,6 +105,7 @@ import {
   movedInARadioGroup,
 } from "./rowKeys";
 import type { Tip } from "../tooltip/Tooltip";
+import { groupAtTop, tellsOnceAGroup, type GroupPlace } from "./groupAtTop";
 import { onAMac } from "../../mac";
 
 export type { Key, Selection };
@@ -167,6 +169,19 @@ function rowAndKey(
 /** Whether a press is the one that toggles a row: ⌘ on a Mac, Ctrl elsewhere. */
 const toggles = (event: { metaKey: boolean; ctrlKey: boolean }) =>
   onAMac() ? event.metaKey : event.ctrlKey;
+
+/**
+ * **Whether the list is drawn in part** (`drawnInPart`): its group's lines then stick nothing
+ * themselves (`Fold.tsx`), since a line held by CSS would leave with its group's first rows, and
+ * the list tells its view which group is open at its top (`onGroupAtTop`, R-452).
+ */
+export const ListDrawnInPart = createContext(false);
+
+/**
+ * **What a fold calls once it has folded or unfolded** (`Fold.tsx`): a list drawn in part reads
+ * again which group is open at its top, since its rows moved with no scroll. Nothing elsewhere.
+ */
+export const ListRetells = createContext<(() => void) | undefined>(undefined);
 
 /**
  * **An attribute React Aria does not hand a row, written on its cell** (`aria-expanded` on a row
@@ -539,6 +554,134 @@ export interface ListProps<T extends object>
    * `className` gives it a height. For a list that may hold every chat of every open project.
    */
   drawnInPart?: boolean;
+  /**
+   * **Hears which group is open at the list's top** (R-452, design C96), by the `id` of its
+   * `ListFoldSection`, or none above every group: each time another group's rows reach the top
+   * as a list drawn in part scrolls, and never twice for the same group in a row. A list drawn
+   * in part sticks no group's line itself, so its view pins the line of the group it is told
+   * of. A list drawn whole tells nothing: its lines stick by CSS.
+   */
+  onGroupAtTop?: (group: string | undefined) => void;
+}
+
+/**
+ * **The element a list scrolls in with what its view pins over it** (#8117, R-392, R-452): the
+ * view's own scroller, holding a pinned block above the list and a selection bar below it, each
+ * `position: sticky`, spreads these attributes. Its view gives the list their heights as
+ * `--list-pinned-size` and `--list-bar-size` (each 0 while it has none), and the list family
+ * (`list.css`) keeps the row the keyboard is on clear of the block, of one group's line and of
+ * the bar (WCAG 2.4.11), and sticks each group's own line under the block.
+ */
+export function listScroller() {
+  return { "data-scope": "list", "data-part": "scroller" } as const;
+}
+
+/**
+ * **The element `list` scrolls in**: itself where it scrolls (a list drawn in part given a
+ * height), else its nearest ancestor that scrolls, else the page. React Aria's virtualizer lays
+ * the rows out in whichever it is.
+ */
+function scrollerOf(list: HTMLElement): HTMLElement {
+  for (let at: HTMLElement | null = list; at !== null; at = at.parentElement) {
+    const { overflowY } = getComputedStyle(at);
+    if (overflowY === "auto" || overflowY === "scroll") return at;
+  }
+  return (list.ownerDocument.scrollingElement ?? list.ownerDocument.documentElement) as HTMLElement;
+}
+
+/**
+ * **The group open at the top of `list`**, in `scroller`: each group's place spans the rows of
+ * it that are drawn, and the group is the last whose rows begin at or above the scroller's top
+ * line, the top of what it shows below its `scroll-padding` (what its view pins there). Read
+ * from the rows, not the groups' boxes, so it holds however the virtualizer places a group
+ * around its rows; and only from the list's own groups, never an element round the list that
+ * happens to carry `data-group`. `null` where the drawn rows cannot say (the scroller is
+ * scrolled, but its top line falls above every drawn row: in the gap between two, say), so the
+ * group told last stands.
+ */
+function groupOpenAtTopOf(list: HTMLElement, scroller: HTMLElement): string | undefined | null {
+  const places = new Map<string, GroupPlace>();
+  for (const row of list.querySelectorAll('[role="row"]')) {
+    // The nearest group round the row, kept only where it is one of this list's own sections.
+    const section = row.closest("[data-group]");
+    const own =
+      section instanceof HTMLElement &&
+      list.contains(section) &&
+      section.dataset.scope === "list" &&
+      section.dataset.part === "section";
+    const id = own ? section.dataset.group : undefined;
+    if (id === undefined) continue;
+    const box = row.getBoundingClientRect();
+    const was = places.get(id);
+    places.set(id, {
+      id,
+      top: Math.min(was?.top ?? Number.POSITIVE_INFINITY, box.top),
+      bottom: Math.max(was?.bottom ?? Number.NEGATIVE_INFINITY, box.bottom),
+    });
+  }
+  const page = scroller === scroller.ownerDocument.scrollingElement;
+  const line =
+    (page ? 0 : scroller.getBoundingClientRect().top + scroller.clientTop) +
+    (Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0);
+  const open = groupAtTop([...places.values()], line);
+  return open === undefined && scroller.scrollTop > 0 ? null : open;
+}
+
+/**
+ * **A list drawn in part tells `onGroupAtTop` which group is open at its top**: read once a
+ * frame at most, after every draw of the list, every fold of one of its groups (`ListRetells`)
+ * and every scroll of what it scrolls in. That scroll is heard by one listener on the scroller,
+ * added only where the list is asked (`Fold.cost.test.tsx`). A group is told once however often
+ * it is read; the hearer is the one given at the last draw.
+ */
+function useTellsTheGroupAtTop(
+  drawnInPart: boolean,
+  onGroupAtTop: ((group: string | undefined) => void) | undefined,
+): {
+  telling: boolean;
+  list: RefObject<HTMLDivElement | null>;
+  retell: () => void;
+} {
+  const telling = drawnInPart && onGroupAtTop !== undefined;
+  const list = useRef<HTMLDivElement | null>(null);
+  const hearer = useRef(onGroupAtTop);
+  const frame = useRef<number | undefined>(undefined);
+  const [tell] = useState(tellsOnceAGroup);
+  useLayoutEffect(() => {
+    hearer.current = telling ? onGroupAtTop : undefined;
+  });
+  const retell = useCallback(() => {
+    if (frame.current !== undefined) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = undefined;
+      const element = list.current;
+      const hear = hearer.current;
+      if (element === null || hear === undefined) return;
+      const open = groupOpenAtTopOf(element, scrollerOf(element));
+      if (open !== null) tell(open, hear);
+    });
+  }, [tell]);
+  // After every draw: rows that came or went (a filter, new data) may change the group on top.
+  useLayoutEffect(() => {
+    if (telling) retell();
+  });
+  // Every scroll of what the list scrolls in.
+  useLayoutEffect(() => {
+    const element = list.current;
+    if (!telling || element === null) return;
+    const scroller = scrollerOf(element);
+    const heard =
+      scroller === element.ownerDocument.scrollingElement ? element.ownerDocument : scroller;
+    heard.addEventListener("scroll", retell, { passive: true });
+    return () => heard.removeEventListener("scroll", retell);
+  }, [telling, retell]);
+  useLayoutEffect(
+    () => () => {
+      if (frame.current !== undefined) cancelAnimationFrame(frame.current);
+    },
+    [],
+  );
+  return { telling, list, retell };
 }
 
 /**
@@ -554,8 +697,10 @@ export function List<T extends object>({
   onAction,
   onEscape,
   drawnInPart = false,
+  onGroupAtTop,
   ...rest
 }: ListProps<T>) {
+  const told = useTellsTheGroupAtTop(drawnInPart, onGroupAtTop);
   const own = useCollectionElement(keys, ref);
   const [laid, setLaid] = useState<Laid>(UNLAID);
   // A list drawn in part reads its room between rows and around them from its own CSS, as it is
@@ -565,7 +710,10 @@ export function List<T extends object>({
     const read = laidOf(element);
     setLaid((was) => (was.gap === read.gap && was.padding === read.padding ? was : read));
   }, []);
-  const measured = useMemo(() => mergeRefs<HTMLDivElement>(measure, own), [measure, own]);
+  const measured = useMemo(
+    () => mergeRefs<HTMLDivElement>(measure, own, told.list),
+    [measure, own, told.list],
+  );
   const chooses = rest.selectionMode !== undefined && rest.selectionMode !== "none";
   const [folds] = useState(() => new Map<string, ((open: boolean) => void) | undefined>());
   const foldKeys = useFoldKeys(folds, rest.disallowTypeAhead !== true);
@@ -613,6 +761,7 @@ export function List<T extends object>({
       onEscape();
       return;
     }
+    inOrderForTheKey(event);
     if (event.key === "Enter" && enterActs(event)) return;
     foldKeys(event);
   };
@@ -651,27 +800,34 @@ export function List<T extends object>({
           <ListChooses.Provider value={chooses}>
             <RowScope.Provider value="list">
               <ListSize.Provider value={size}>
-                <InPart drawnInPart={drawnInPart} laid={laid}>
-                  <AriaGridList
-                    {...rest}
-                    // A list that chooses never chooses a fold's row, and still reaches and runs it.
-                    disabledBehavior={rest.disabledBehavior ?? (chooses ? "selection" : undefined)}
-                    // A row that folds runs only its fold (`Fold.tsx`).
-                    onAction={
-                      onAction === undefined
-                        ? undefined
-                        : (key) => {
-                            if (!folds.has(String(key))) onAction(key);
-                          }
-                    }
-                    ref={drawnInPart ? measured : own}
-                    className={className}
-                    data-scope="list"
-                    data-part="body"
-                    data-size={size}
-                    renderEmptyState={empty === undefined ? undefined : () => empty}
-                  />
-                </InPart>
+                <ListDrawnInPart.Provider value={drawnInPart}>
+                  <ListRetells.Provider value={told.telling ? told.retell : undefined}>
+                    <InPart drawnInPart={drawnInPart} laid={laid}>
+                      <AriaGridList
+                        {...rest}
+                        data-tells={told.telling ? "" : undefined}
+                        // A list that chooses never chooses a fold's row, and still reaches and runs it.
+                        disabledBehavior={
+                          rest.disabledBehavior ?? (chooses ? "selection" : undefined)
+                        }
+                        // A row that folds runs only its fold (`Fold.tsx`).
+                        onAction={
+                          onAction === undefined
+                            ? undefined
+                            : (key) => {
+                                if (!folds.has(String(key))) onAction(key);
+                              }
+                        }
+                        ref={drawnInPart ? measured : own}
+                        className={className}
+                        data-scope="list"
+                        data-part="body"
+                        data-size={size}
+                        renderEmptyState={empty === undefined ? undefined : () => empty}
+                      />
+                    </InPart>
+                  </ListRetells.Provider>
+                </ListDrawnInPart.Provider>
               </ListSize.Provider>
             </RowScope.Provider>
           </ListChooses.Provider>
@@ -679,6 +835,28 @@ export function List<T extends object>({
       </ListStateHeld.Provider>
     </div>
   );
+}
+
+/**
+ * **↑ and ↓ from a group's line that is stuck go to the row before and after it** (#8117,
+ * R-392). A line stuck at the top of its scroller stands over the rows scrolling up under it,
+ * so its top is below the next row's; React Aria reads that as a list laid out bottom to top
+ * and would send ↑ to the row under the line and ↓ to the row above it
+ * (`ListKeyboardDelegate.isReversed`). So for that one key the line is drawn where it stands in
+ * the list's order, and React Aria makes its own move: what it passes over, what it chooses as
+ * it moves, and bringing the row into sight. The line sticks again before the next frame is
+ * drawn. Only a line that is stuck: one in a list drawn in part sticks nothing.
+ */
+function inOrderForTheKey(event: ReactKeyboardEvent<HTMLElement>): void {
+  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+  const line = event.target;
+  if (!(line instanceof HTMLElement) || !line.matches('[role="row"][data-sticky]')) return;
+  if (getComputedStyle(line).position !== "sticky") return;
+  const was = line.style.position;
+  line.style.position = "static";
+  requestAnimationFrame(() => {
+    if (line.style.position === "static") line.style.position = was;
+  });
 }
 
 /** The room a list drawn in part keeps between its rows and around them, in px. */

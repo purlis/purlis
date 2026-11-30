@@ -55,6 +55,20 @@ const fromADependencyLine = [
 
 const FEATURE = { crate: "purlis-session-protocol", feature: "any-stream" };
 
+// `purlis-core`'s `specta` ships: the app's release build turns it on to export the Repos
+// view's model from core's own types (D28.1, #8131). So it is in neither list, and a build that
+// leaves it out (the `purlis` CLI's) is not refused for it either.
+test("purlis-core's specta feature ships, so it is neither test-only nor never shipped", () => {
+  const listed = [...TEST_ONLY, ...NEVER_SHIPPED].filter(
+    ({ crate, feature }) => crate === "purlis-core" && feature === "specta",
+  );
+  assert.deepEqual(listed, []);
+  const manifest = readFileSync(new URL("../crates/purlis-core/Cargo.toml", import.meta.url), "utf8");
+  assert.match(manifest, /^specta = \["dep:specta"\]$/m, "the feature is declared, so this pins a real one");
+  const app = readFileSync(new URL("../app/src-tauri/Cargo.toml", import.meta.url), "utf8");
+  assert.match(app, /^purlis-core = \{ workspace = true, features = \["specta"\] \}$/m);
+});
+
 test("a release build without the feature has nothing to name", () => {
   assert.deepEqual(enablers(clean, FEATURE), []);
 });
@@ -132,20 +146,6 @@ test("a feature flag on a cargo build is an error", () => {
   }
 });
 
-// The macOS `build` job's first pass (#7851) compiles everything but the app lib before Tauri's
-// own run, so it asks for the one feature Tauri's run adds: `tauri/custom-protocol`. That
-// feature, spelled that way, is read and handed to `cargo tree`; any other feature is still an
-// error, alone or beside it.
-test("a cargo build asking for Tauri's own tauri/custom-protocol is read with that feature", () => {
-  assert.deepEqual(
-    one('cargo auditable build --profile "$PROFILE" --locked -p purlis-app -p purlis-cli --features tauri/custom-protocol --bin purlis'),
-    { line: 1, manifest: "Cargo.toml", packages: ["purlis-app", "purlis-cli"], features: ["tauri/custom-protocol"] },
-  );
-  for (const flags of ["--features tauri/custom-protocol,e2e", "--features e2e --features tauri/custom-protocol", "-F tauri/custom-protocol", "--all-features --features tauri/custom-protocol"]) {
-    assert.match(one(`cargo build -p a ${flags}`).error, /feature flag/, flags);
-  }
-});
-
 test("a cargo build this check cannot read whole is an error", () => {
   assert.match(one("cargo build --locked").error, /default members/);
   assert.match(one("cargo build --workspace").error, /not a flag this check reads/);
@@ -193,14 +193,7 @@ test("the shipping workflows' builds, as read, one by one", () => {
   const app = { manifest: `${TAURI_PROJECT}/Cargo.toml`, packages: [] };
   assert.deepEqual(read, {
     "release.yml": [
-      // On macOS, `build`'s first pass before Tauri's run (#7851): the same packages and the feature
-      // Tauri adds, every binary but the app's, so Tauri's run finds purlis-core built.
-      {
-        manifest: "Cargo.toml",
-        packages: ["purlis-app", "purlis-cli", "persona-statistics"],
-        features: ["tauri/custom-protocol"],
-      },
-      // `build`'s cargo run by Tauri, the second pass on macOS: the app, the command line and the extensions, one
+      // `build`'s one cargo run, Tauri's: the app, the command line and the extensions, one
       // feature set (R1, #7380).
       { manifest: `${TAURI_PROJECT}/Cargo.toml`, packages: ["purlis-app", "purlis-cli", "persona-statistics"] },
       // `build-signer`: `cargo build --release -p release-manifest --bin sign-updater-archive`,

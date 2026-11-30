@@ -355,6 +355,28 @@ fn shapes(deep: usize) -> Vec<Shape> {
                 fill(&format!("{unit}\n"), b)
             }),
         ),
+        (
+            // Each trusted name is looked up on `PATH`, and each line fed to a shell carries what
+            // the one before it planted (#7982, round 2).
+            "a trusted name before a forge word on every line, fed to a shell",
+            Box::new(|b| {
+                format!(
+                    "{{ {} }} | sh",
+                    fill("echo 'cat tests/fakes/gh x'; echo 'grep -n gh src'; ", b)
+                )
+            }),
+        ),
+        (
+            // The text is read whole once for a name assigned where no word starts with it, and
+            // each word for a definition under a trusted name (#7982, round 2).
+            "quoted names and definitions on every line",
+            Box::new(|b| {
+                fill(
+                    "a P''A\"T\"H_x=1 {R,S}=z; cat() { :; }; n=x; cat tests/fakes/hg\n",
+                    b,
+                )
+            }),
+        ),
     ]
 }
 
