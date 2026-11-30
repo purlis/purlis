@@ -4563,6 +4563,11 @@ export const commands = {
 	 */
 	poolSetupStanding: (pool: string) => typedError<PoolSetupStanding, string>(__TAURI_INVOKE("pool_setup_standing", { pool })),
 	/**
+	 *  **The step under way for the Start `start`**, by its name in the step contract
+	 *  (`runner_start`), or none: it has not begun one, has ended, or `start` names no Start.
+	 */
+	startChatStep: (start: string) => __TAURI_INVOKE<string | null>("start_chat_step", { start }),
+	/**
 	 *  **Forget the pool an add refused** (#7191), from the status bar: no pool was made, so the
 	 *  refusal Pool setup keeps is all there is to forget. Nothing on any machine is touched.
 	 */
@@ -7772,6 +7777,12 @@ export type Boxes = {
 	 *  It never writes a setting.
 	 */
 	runs_on?: RunsOnPick | null,
+	/**
+	 *  The id of this Start, minted by the window as the person pressed Start (session protocol
+	 *  1.98, #7865): every step the start makes names it, and the dialog asks for its step by it
+	 *  (`start_chat_step`). One that has not a Start id's shape is none, and one is minted.
+	 */
+	start?: string | null,
 };
 
 /**  What `branch-changed` carries: the branches, of those this window listens to, that moved. */

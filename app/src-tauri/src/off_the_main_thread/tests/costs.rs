@@ -450,6 +450,8 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             "dismiss_sandbox_only",
             "keep_sandbox_block_for_tasks",
             "choose_sandbox_block_target",
+            // The step this window's Start is on (#7865): a name the steps hold in memory.
+            "start_chat_step",
             "take_up_sandbox_block",
             "task_question",
             "persona_chats_of",

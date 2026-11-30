@@ -687,6 +687,7 @@ import {
   useChatMovesHeard,
 } from "./chatMoves";
 import { anyPoolKept, readRunnerStage, refusedWith, saveLimits, usePools } from "./pools";
+import { mintStartId } from "./startId";
 import { useSignOutTerminals } from "./settings/signOutTerminals";
 import { LEAST, LEAST_CHIP, leastAt, pinnedFirst, useRoom } from "./fits";
 import type { Naming } from "./tabFace";
@@ -4463,6 +4464,8 @@ export const PlaneView = memo(function PlaneView({
    * or `undefined` once the chat is on a tab. `filedIn` names the strip the tab goes on when the
    * caller has just focused one this render cannot see yet.
    */
+  /** The Start the picker's last press made (#7865), whose step its dialog reads. */
+  const [pickedStart, setPickedStart] = useState<string | undefined>();
   const startOn = useCallback(
     async (
       where: Where,
@@ -4475,6 +4478,9 @@ export const PlaneView = memo(function PlaneView({
       filedIn?: string,
       withoutSandbox: WithoutSandbox | null = null,
       runsOn: RunsOnPick | null = null,
+      // The Start this call makes (#7865): each call a new one, unless its caller named it, as
+      // the picker does to read its step by it.
+      startId: string = mintStartId(),
     ): Promise<LimitRefused | undefined> => {
       // A tab asked for in one directory starts there; everything else starts where the
       // explorer's pick says (charter-app#174).
@@ -4507,6 +4513,8 @@ export const PlaneView = memo(function PlaneView({
             new_branch: newBranch,
             without_sandbox: withoutSandbox,
             ...(runsOn === null ? {} : { runs_on: runsOn }),
+            // This call's Start, whose steps name it (#7865).
+            start: startId,
           },
           STARTING_SIZE.columns,
           STARTING_SIZE.rows,
@@ -4569,6 +4577,10 @@ export const PlaneView = memo(function PlaneView({
     (runsOn: RunsOnPick | null) => readRunnerStage(plane, pickingIn, runsOn),
     [plane, pickingIn],
   );
+  const readStep = useCallback(
+    () => (pickedStart === undefined ? Promise.resolve(null) : commands.startChatStep(pickedStart)),
+    [pickedStart],
+  );
   /** The person cancelled the start in flight: what it answers is said to nobody. */
   const startLeft = useRef(false);
   /** Which start is the dialog's: one the person cancelled may still be winding down. */
@@ -4591,6 +4603,9 @@ export const PlaneView = memo(function PlaneView({
       startingNow.current = true;
       startLeft.current = false;
       const thisStart = ++startRun.current;
+      // This press's Start (#7865): its steps name it, and the dialog reads its step by it.
+      const startId = mintStartId();
+      setPickedStart(startId);
       setStarting(true);
       const started = await startOn(
         picking.where,
@@ -4603,6 +4618,7 @@ export const PlaneView = memo(function PlaneView({
         undefined,
         withoutSandbox,
         runsOn,
+        startId,
       ).finally(() => {
         if (startRun.current !== thisStart) return;
         startingNow.current = false;
@@ -13484,6 +13500,8 @@ export const PlaneView = memo(function PlaneView({
                     place={pickingIn ?? projectName(plane)}
                     starting={starting}
                     readStage={readStage}
+                    // The step this press's Start is on (#7865).
+                    readStep={readStep}
                     prefer={"prefer" in picking.where ? picking.where.prefer : undefined}
                     pool={"pool" in picking.where ? picking.where.pool?.name : undefined}
                     trouble={pickerTrouble}

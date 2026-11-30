@@ -2107,6 +2107,7 @@ export const commands = {
 	poolSetupCheckAgain: __WINDOW_ONLY_RESULT,
 	poolSetupTryNow: __WINDOW_ONLY_RESULT,
 	poolSetupStanding: __WINDOW_ONLY_RESULT,
+	startChatStep: __WINDOW_ONLY,
 	poolSetupForgetRefused: __WINDOW_ONLY_RESULT,
 	poolSetupTrustAndCreate: __WINDOW_ONLY_RESULT,
 	poolSetupChooseDocker: __WINDOW_ONLY_RESULT,
@@ -4309,6 +4310,12 @@ export type Boxes = {
 	 *  It never writes a setting.
 	 */
 	runs_on?: RunsOnPick | null,
+	/**
+	 *  The id of this Start, minted by the window as the person pressed Start (session protocol
+	 *  1.98, #7865): every step the start makes names it, and the dialog asks for its step by it
+	 *  (`start_chat_step`). One that has not a Start id's shape is none, and one is minted.
+	 */
+	start?: string | null,
 };
 
 /**  What `branch-changed` carries: the branches, of those this window listens to, that moved. */

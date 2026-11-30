@@ -713,3 +713,40 @@ fn a_step_begun_for_a_start_names_it_inside_itself_after_the_start_ends() {
     );
     assert!(!line_of(&out, "link_check").contains("start"), "{out}");
 }
+
+#[test]
+fn the_step_under_way_for_a_start_is_its_innermost_running_one_and_none_once_it_ends() {
+    // #7865: what the window says while a chat starts.
+    let id = StartId::mint();
+    let held = starting(id.clone());
+    assert_eq!(under_way_for(&id), None, "no step yet");
+    let outer = begin(Name::FirstLink);
+    assert_eq!(under_way_for(&id), Some(Name::FirstLink.as_str()));
+    outer.inside(|| {
+        let dial = begin(Name::LinkDial);
+        assert_eq!(under_way_for(&id), Some(Name::LinkDial.as_str()));
+        dial.done();
+    });
+    assert_eq!(under_way_for(&id), Some(Name::FirstLink.as_str()));
+    outer.done();
+    assert_eq!(under_way_for(&id), None, "its steps ended");
+
+    let late = begin(Name::CodeSend);
+    drop(held);
+    assert_eq!(under_way_for(&id), None, "a Start cancelled says no step");
+    late.done();
+}
+
+#[test]
+fn a_step_for_no_start_or_a_debug_call_is_no_starts_step_under_way() {
+    let id = StartId::mint();
+    let _held = starting(id.clone());
+    let docker = begin_debug("docker_inspect");
+    let other = {
+        let later = current().without_start();
+        later.run(|| begin(Name::LinkDial))
+    };
+    assert_eq!(under_way_for(&id), None);
+    docker.done();
+    other.done();
+}
