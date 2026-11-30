@@ -208,7 +208,6 @@ async fn a_try_now_on_ended_links_is_let_go_of_before_new_links_are_taken() {
 fn a_command_whose_link_ended_before_its_answer_is_refused_as_not_answered() {
     let lost = refused(&CallError::Closed("the runner's link was cut".into()));
     assert_eq!(lost.code, session::NOT_ANSWERED, "{lost:?}");
-    assert_ne!(lost.code, session::NOT_STARTED);
 }
 
 /// #3833: a command the other host answered with something that is no answer to it was not

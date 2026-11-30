@@ -5276,8 +5276,8 @@ fn start_step_ends(
 }
 
 /// **The refusals of a start that say nothing started** (#3702): any other, or none, may have
-/// started it, a relay's [`session::NOT_ANSWERED`] among them (#3833), and on a pool's runner a chat that may have run without the sandbox counts as one
-/// that did (D-2050-27).
+/// started it (a relay's [`session::NOT_ANSWERED`] is one, #3833), and on a pool's runner a chat
+/// that may have run without the sandbox counts as one that did (D-2050-27).
 const NOTHING_STARTED: &[&str] = &[
     session::UNKNOWN_COMMAND,
     session::MALFORMED,
@@ -5289,8 +5289,7 @@ const NOTHING_STARTED: &[&str] = &[
     session::PROFILE_CHANGED,
 ];
 
-/// **Whether a start refused with `code` started nothing** ([`NOTHING_STARTED`]): any other code,
-/// [`session::NOT_ANSWERED`] among them (#3833), may have started it.
+/// **Whether a start refused with `code` started nothing** ([`NOTHING_STARTED`]).
 fn says_nothing_started(code: &str) -> bool {
     NOTHING_STARTED.contains(&code)
 }

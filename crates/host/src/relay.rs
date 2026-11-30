@@ -316,6 +316,14 @@ impl Relay {
         }
     }
 
+    /// **Whether a command of `peer`'s the relay holds may have gone on to the other host** (#3833):
+    /// only over a link that is up. While it links, or no link is up, a command waits for one and
+    /// nothing of it has been sent.
+    pub(crate) fn may_have_sent_on(&self, peer: &Peer) -> bool {
+        self.relayed(peer)
+            .is_ok_and(|relayed| matches!(&*relayed.standing.borrow(), Standing::Up(_)))
+    }
+
     /// **Closes `program` on the other host, if a start that was given up on began it after all**
     /// (#7187): the start ran out of time and its client was told it failed, but the runner may
     /// have begun the program meanwhile, and a chat nobody knows of would run there for ever.

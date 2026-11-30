@@ -303,8 +303,11 @@ impl Routed {
         if let Some(program) = &program {
             crate::relay::stops_closing_a_late_start(program).await;
         }
+        // Whether the command reached the relay, which sends it on once its link is up.
+        let mut handed_on = false;
         let answered = async {
             let waited = self.before_sending(relay, &command, peer, Some(by)).await?;
+            handed_on = true;
             if waited.is_some_and(|waited| waited.waking) {
                 by = tokio::time::Instant::now() + within;
                 *lock(&self.start_by) = Some(by);
@@ -334,8 +337,15 @@ impl Routed {
                         )
                         .await;
                 }
+                // One that may have reached the runner may have run there (#3833); one still
+                // waiting to be sent did not start.
+                let code = if handed_on && relay.may_have_sent_on(peer) {
+                    session::NOT_ANSWERED
+                } else {
+                    session::NOT_STARTED
+                };
                 Err(Refusal {
-                    code: session::NOT_STARTED.into(),
+                    code: code.into(),
                     why: format!(
                         "the start took longer than {} and was stopped while {step}",
                         how_long(within),

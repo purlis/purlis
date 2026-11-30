@@ -1042,6 +1042,7 @@ async fn a_start_that_takes_too_long_is_stopped_naming_the_step_it_was_stuck_on(
         .expect("the start is answered, not left hanging")
         .expect_err("a start that cannot finish is refused");
     assert!(began.elapsed() >= Duration::from_millis(300));
+    // Still linking, so nothing was sent on: it did not start (#3833).
     assert_eq!(code(&refused), Some(session::NOT_STARTED));
     let said = refused.to_string();
     assert!(said.contains("300 milliseconds"), "{said}");
@@ -1087,7 +1088,8 @@ async fn a_start_given_up_on_is_closed_on_the_runner_if_it_began_after_all() {
         .start_program(start)
         .await
         .expect_err("the start was given up on");
-    assert_eq!(code(&refused), Some(session::NOT_STARTED), "{refused}");
+    // It reached the runner, so it may have run: not answered, never not started (#3833).
+    assert_eq!(code(&refused), Some(session::NOT_ANSWERED), "{refused}");
     // It began there all the same: the runner answers late, and the program is closed.
     let there = straight(b).await;
     there
