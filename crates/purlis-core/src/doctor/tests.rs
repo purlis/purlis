@@ -4315,3 +4315,25 @@ fn inside_a_chats_sandbox_no_row_looks_at_what_the_sandbox_denies_and_each_says_
         "a skip blocks nothing"
     );
 }
+
+/// R-161, R-501's later part: Removed's unreadable lines are a row, word for word, and only when
+/// there is one.
+#[test]
+fn a_removed_line_that_does_not_parse_is_skipped_and_counted() {
+    let (_dir, root) = plane("schema = 1\n");
+    assert!(removed::rows(&doctor(&root)).is_empty(), "no app state");
+    let state = crate::appstate::made(&root).expect("the app state");
+    let ws = state.join(crate::sweep::removed::DIR).join("alpha");
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::write(
+        ws.join("2026-11.jsonl"),
+        "{\"v\":1,\"freed_for\":\"01JDQ8Z2X5M3N4P6Q7R8S9T0VW\",\"bytes_freed\":1}\n",
+    )
+    .unwrap();
+    assert!(removed::rows(&doctor(&root)).is_empty(), "every line read");
+    std::fs::write(ws.join("2026-11.jsonl"), "garbage\n").unwrap();
+    let rows = removed::rows(&doctor(&root));
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].detail, "Removed lines purlis could not read: 1");
+    assert_eq!(rows[0].status, Status::Warn);
+}

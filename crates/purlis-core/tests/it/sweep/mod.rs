@@ -24,6 +24,7 @@ mod a_propose_run_removes_nothing_and_lists_every_finished_folder;
 mod a_run_over_three_repos_lists_each_repo_once;
 mod an_old_reader_reads_an_unknown_removed_variant_without_error;
 mod prune_dry_run_prints_from_swept;
+mod removed;
 mod the_open_read_starts_at_most_k_processes_per_folder;
 
 /// A second clone, `repo` in workspace `ws` of `f`'s plane, one commit on `main`.

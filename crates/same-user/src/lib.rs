@@ -340,6 +340,50 @@ impl PrivateDirectory {
         nix::unistd::fsync(&self.opened).map_err(io::Error::from)
     }
 
+    /// The file `name` in this directory, opened to read and to append to, `0600`, made where it
+    /// is not there: relative to the held descriptor and following no link (`O_NOFOLLOW`), so a
+    /// link put in its place is refused, never written through. Anything but a regular file is
+    /// refused. `name` is one plain name, as for [`PrivateDirectory::replace_file`].
+    pub fn append_file(&self, name: &str) -> io::Result<File> {
+        use nix::fcntl::OFlag;
+        self.opened_file(
+            name,
+            OFlag::O_RDWR | OFlag::O_APPEND | OFlag::O_CREAT | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+        )
+    }
+
+    /// The file `name` in this directory, opened to read: relative to the held descriptor and
+    /// following no link. Anything but a regular file is refused; a file not there is
+    /// [`io::ErrorKind::NotFound`].
+    pub fn open_file(&self, name: &str) -> io::Result<File> {
+        use nix::fcntl::OFlag;
+        self.opened_file(
+            name,
+            OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC | OFlag::O_NONBLOCK,
+        )
+    }
+
+    /// Removes the file `name` from this directory, relative to the held descriptor: a link of
+    /// that name is removed itself, never what it points at.
+    pub fn remove_file(&self, name: &str) -> io::Result<()> {
+        plain_name(name)?;
+        nix::unistd::unlinkat(&self.opened, name, nix::unistd::UnlinkatFlags::NoRemoveDir)
+            .map_err(io::Error::from)
+    }
+
+    fn opened_file(&self, name: &str, flags: nix::fcntl::OFlag) -> io::Result<File> {
+        use nix::sys::stat::Mode;
+        plain_name(name)?;
+        let file = File::from(
+            nix::fcntl::openat(&self.opened, name, flags, Mode::from_bits_truncate(0o600))
+                .map_err(|err| refused_open(&self.path.join(name), "a file", err.into()))?,
+        );
+        if !file.metadata()?.is_file() {
+            return Err(not_private(&self.path.join(name), "is not a regular file"));
+        }
+        Ok(file)
+    }
+
     /// The path the directory was opened by, for what is said of it.
     pub fn path(&self) -> &Path {
         &self.path
@@ -405,6 +449,17 @@ fn owned_by(path: &Path, found: &std::fs::Metadata, owner: Uid) -> io::Result<()
 
 /// `O_NOFOLLOW` on a link fails with `ELOOP` on Linux and macOS, which reads better as what it
 /// means.
+/// Refuses `name` unless it is one plain file name: not empty, not `.` or `..`, no `/` or NUL.
+fn plain_name(name: &str) -> io::Result<()> {
+    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\0']) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{name:?} is not one plain file name"),
+        ));
+    }
+    Ok(())
+}
+
 fn refused_open(path: &Path, what: &str, err: io::Error) -> io::Error {
     if err.raw_os_error() == Some(nix::libc::ELOOP) {
         not_private(path, &format!("is a link, not {what}"))

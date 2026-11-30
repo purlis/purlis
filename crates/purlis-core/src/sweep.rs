@@ -832,7 +832,14 @@ impl Default for Limits {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+mod memory;
 mod reading;
+pub mod removed;
+pub mod small;
+
+#[cfg(any(test, feature = "test-support"))]
+pub use memory::Memory;
 
 #[cfg(test)]
 mod tests;
