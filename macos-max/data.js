@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796050676085,
+  "lastUpdate": 1796052557960,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -1198,6 +1198,78 @@ window.BENCHMARK_DATA = {
             "value": 39.5,
             "unit": "ms",
             "extra": "median of 10 switches: 36, 34, 37, 40, 39, 43, 40, 43, 39, 43 ms; worst 43 ms; commit b87b6a079a26376ed00fab24ea7173729ea4cc00, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "46ec5cbead482793b90136b63b5b86b2b1489aa0",
+          "message": "slowlog: record_slow hands a line to the log's own writer thread, which only appends (#8319) (#8425)\n\n* slowlog: a record is only appended, by one writer thread (#8319)\n\nrecord_slow read the whole slow.jsonl and, with any kind at its cap,\nwrote it again whole on every record, under the lock the core's other\nslow-log writers share: in a full log (2.3 MB, 4,200 lines) one record\ntook p50 125 ms, 72.6 ms of it the rewrite. Now slowlog::record hands\nthe line to one writer thread and returns; the writer counts the log\nonce, appends, and cuts it back to the caps only once a kind passes its\ncap by half again. A read takes the newest of each kind up to its cap,\nas before. plane-format.md says so.\n\nPart of #7889.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MDF3ETJK93D0KC6BQYGAGY\nPurlis-Persona: steward\n\n* slowlog tests: cargo fmt (#8319)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8MDF3ETJK93D0KC6BQYGAGY\nPurlis-Persona: steward\n\n* slowlog tests: the evidence line writes to stderr by name, not eprintln (#8319)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8MDF3ETJK93D0KC6BQYGAGY\nPurlis-Persona: steward\n\n* slowlog tests: a busy stall names its terminal_ms, which main added (#8319)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8MDF3ETJK93D0KC6BQYGAGY\nPurlis-Persona: steward\n\n* plane-format: the slow log's queue drops a line when its writer is 1,024 behind (#8319)\n\nFrom review of #8425: the format doc now says what the rustdoc already did. A line asked for\nwhile the writer is 1,024 behind is dropped, lines still queued at exit are lost, and the\nexit summary can add one line past the between-cuts bound.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M6C6C5TP048KRJ0GFF03FF20\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T13:49:12Z",
+          "tree_id": "b1eb411e5901d9711072554d1b59f63e2adedf29",
+          "url": "https://github.com/purlis/purlis/commit/46ec5cbead482793b90136b63b5b86b2b1489aa0"
+        },
+        "date": 1796052548485,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 44, 43, 38, 42, 39, 39, 41, 44, 43 ms; worst 46 ms; commit 46ec5cbead482793b90136b63b5b86b2b1489aa0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 42, 41, 45, 43, 42, 44, 43, 42, 43 ms; worst 53 ms; commit 46ec5cbead482793b90136b63b5b86b2b1489aa0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 74, 50, 48, 51, 66, 57, 47, 51, 51, 51 ms; worst 74 ms; commit 46ec5cbead482793b90136b63b5b86b2b1489aa0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 54, 50, 51, 49, 58, 47, 49, 50, 49 ms; worst 58 ms; commit 46ec5cbead482793b90136b63b5b86b2b1489aa0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 40, 39, 39, 38, 41, 45, 40, 41, 41 ms; worst 46 ms; commit 46ec5cbead482793b90136b63b5b86b2b1489aa0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 41, 40, 36, 40, 38, 39, 40, 39, 41 ms; worst 41 ms; commit 46ec5cbead482793b90136b63b5b86b2b1489aa0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 40, 41, 43, 42, 44, 42, 44, 44, 43 ms; worst 44 ms; commit 46ec5cbead482793b90136b63b5b86b2b1489aa0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 39, 39, 44, 40, 42, 41, 44, 40, 43 ms; worst 44 ms; commit 46ec5cbead482793b90136b63b5b86b2b1489aa0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
