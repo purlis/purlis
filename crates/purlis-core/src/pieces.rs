@@ -154,6 +154,45 @@ pub fn record(
     who: &Who,
     when: Timestamp,
 ) -> Option<PathBuf> {
+    record_line(plane, ws, event, repo, piece, reason, who, when, false)
+}
+
+/// A `claimed` line for a chat's cut that the app fetched first, so its branch name was on no
+/// remote: it carries `originated: true`, which says the chat originated the name (#8356). Only
+/// [`crate::piececmd::add_for_a_chat`] writes one.
+pub fn record_originated(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    who: &Who,
+    when: Timestamp,
+) -> Option<PathBuf> {
+    record_line(
+        plane,
+        ws,
+        Event::Claimed,
+        repo,
+        piece,
+        None,
+        who,
+        when,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_line(
+    plane: &Path,
+    ws: &str,
+    event: Event,
+    repo: &str,
+    piece: &str,
+    reason: Option<&str>,
+    who: &Who,
+    when: Timestamp,
+    originated: bool,
+) -> Option<PathBuf> {
     let text = |v: &Option<String>| v.clone().map_or(Value::Null, Value::String);
     let mut line = serde_json::Map::new();
     line.insert("ts".into(), Value::String(iso_seconds(when)));
@@ -169,6 +208,9 @@ pub fn record(
     // Only where a chat speaks (#3901): a line of the person's or the window's is as it was.
     if let Some(chat) = &who.chat {
         line.insert("chat".into(), Value::String(chat.clone()));
+        if originated {
+            line.insert("originated".into(), Value::Bool(true));
+        }
     }
     let path = log_path(plane, ws, who.file());
     #[cfg(unix)]

@@ -677,13 +677,13 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "It stays mounted, so its word is heard as it comes.",
   },
   "StartChat.tsx": {
-    count: 6,
+    count: 7,
     why:
       "a dialog's refusal: an inline error, not a Notice (V91n). NO-8: the local file git " +
       "would carry offers the doctor's local-ignore fix, refused profiles link to Settings › " +
       "Harness, a sandbox it cannot apply offers its install, a start's refusal is ACTION's, a slow " +
       "start's status says what it waits for, or where its runner has got to, in the dialog's " +
-      "footer, and a Start pressed early that the details turned into a grant says, there, why " +
+      "footer, a start's step in plain words with its seconds there too (#7865), and a Start pressed early that the details turned into a grant says, there, why " +
       "nothing started (#4736, ADR 0097 §6); the turned button above it is the way on",
   },
   "ThemeDraftStrip.tsx": {

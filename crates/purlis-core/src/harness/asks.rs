@@ -172,6 +172,12 @@ pub enum Refused {
     Superseded,
     #[error("the chat withdrew this ask: its turn moved on or was stopped")]
     Withdrawn,
+    /// Withdrawn because the link to the runner the chat runs on went down (#3800): the runner
+    /// let go of the hook that waited on this answer, so it would reach nothing.
+    #[error(
+        "the link to this chat's runner went down, so nothing waits for this answer; the chat's own prompt decides it in its pane"
+    )]
+    LinkDown,
     #[error("no such ask is waiting")]
     Unknown,
     #[error("{0:?} is not one of the answers this ask offers")]
@@ -380,10 +386,16 @@ impl Asks {
     /// Withdraws ask `id`: its turn moved on, its hook went away, or its chat was stopped.
     /// Whether it was still waiting.
     pub fn withdraw(&self, id: &AskId) -> bool {
+        self.withdraw_as(id, Refused::Withdrawn)
+    }
+
+    /// Withdraws ask `id`, an answer to it refused afterwards as `why`. Whether it was still
+    /// waiting.
+    pub fn withdraw_as(&self, id: &AskId, why: Refused) -> bool {
         let mut held = self.held();
         match held.take(id) {
             Some(open) => {
-                held.close(open.raised.id, open.raised.chat, Refused::Withdrawn);
+                held.close(open.raised.id, open.raised.chat, why);
                 true
             }
             None => false,

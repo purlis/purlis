@@ -175,7 +175,10 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
     let placed = match &ask.work {
         GitWork::Create { .. } => in_the_project(root, asker.cwd.as_deref()),
         // A branch folder's own git: the chat stands in it, or above it in its workspace.
-        GitWork::WorktreeUpdate { repo, piece, .. } | GitWork::WorktreePush { repo, piece, .. } => {
+        GitWork::WorktreeUpdate { repo, piece, .. }
+        | GitWork::WorktreePush { repo, piece, .. }
+        | GitWork::WorktreeDone { repo, piece }
+        | GitWork::WorktreeAbandon { repo, piece, .. } => {
             bound(root, asker.cwd.as_deref(), &ask.workspace)
                 .and_then(|()| at_or_above(root, asker.cwd.as_deref(), repo, piece))
         }
@@ -426,6 +429,37 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
                 &mut say,
             )
         }
+        // The piece log a sandboxed chat may not write (#8357), written for it only where the
+        // folder's claim lets it: a folder another live chat holds is refused, naming it. The
+        // folder is read in its checked clone, as the chat's other branch folder asks are.
+        GitWork::WorktreeDone { repo, piece } | GitWork::WorktreeAbandon { repo, piece, .. } => {
+            let what = match &ask.work {
+                GitWork::WorktreeAbandon { reason, .. } => {
+                    crate::pieces::Declaration::Abandoned { reason }
+                }
+                _ => crate::pieces::Declaration::Done,
+            };
+            let folder = crate::worktree::Located {
+                workspace: ask.workspace.clone(),
+                repo: repo.clone(),
+                piece: piece.clone(),
+            };
+            let held = git::isolation().unwrap_or_default();
+            let ran = in_a_checked_folder(root, &ask.workspace, repo, piece, &held, || {
+                crate::piececlaim::declaring(
+                    root,
+                    &folder,
+                    &who(asker),
+                    asker.live.as_deref(),
+                    || crate::piececmd::declare_at(root, &folder, what, &who(asker), now, &mut say),
+                )
+            });
+            match ran {
+                Ok(Ok(code)) => code,
+                Ok(Err(why)) | Err(NotRun::Repo(why)) => return no(why),
+                Err(NotRun::Folder(why)) => return no(why.to_string()),
+            }
+        }
         // Answered before anything above was asked ([`claim`]), and never reaches here.
         GitWork::WorktreeClaim { .. } => unreachable!("a claim is answered before any check"),
         GitWork::RootUpdate {} => {
@@ -531,29 +565,45 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
                 GitWork::WorktreeCut { base, .. } => base.as_deref(),
                 _ => Some(crate::piececmd::HEAD),
             };
-            // For a sandboxed chat (qw387): the remote-tracking branches a cut may start from
-            // are the app's own fetch's, and the cut is judged as the chat's own checkout of
-            // its start would be.
+            // For a sandboxed chat (qw387): the cut is judged as the chat's own checkout of its
+            // start would be.
             let sandboxed = match commit::sandboxed(root, asker) {
                 Ok(sandboxed) => sandboxed,
                 Err(why) => return no(why),
             };
-            if sandboxed
-                && base != Some(crate::piececmd::HEAD)
-                && let Ok(clone) = crate::worktree::clone_dir(root, &ask.workspace, repo)
-                && let Some(remote) = crate::pieceupdate::remote_of(&clone, base.unwrap_or("HEAD"))
-                && let Err(why) =
-                    crate::repocmd::sync::fetch_remote(root, &clone, &remote, hosts.as_deref())
-            {
-                return no(format!("{why}. Nothing was cut"));
-            }
+            // **Every remote of the clone is fetched before a chat's cut**, `--base HEAD` too
+            // (#8356): the remote-tracking branches a cut may start from are the app's own
+            // fetch's, and a cut may not take a branch name a remote has, which only a fresh
+            // fetch shows. Only where every fetch ran and succeeded is the cut's name one the
+            // chat originated, and its claim says so. A sandboxed chat's cut from a remote base
+            // still needs that base's remote, and is refused without it (qw387); any other
+            // failed fetch cuts the folder all the same, with no such claim.
+            let needs_base = sandboxed && base != Some(crate::piececmd::HEAD);
+            let originated = match crate::worktree::clone_dir(root, &ask.workspace, repo) {
+                Ok(clone) => match fetched_for_a_cut(
+                    root,
+                    &clone,
+                    base.unwrap_or("HEAD"),
+                    needs_base,
+                    hosts.as_deref(),
+                ) {
+                    Ok(every) => every,
+                    Err(why) => return no(format!("{why}. Nothing was cut")),
+                },
+                Err(_) => false,
+            };
             let judged = |clone: &Path, start: &str, folder: &Path| {
                 crate::cloneupdate::judged_cut(clone, start, folder, root, asker.cwd.as_deref())
                     .map_or(Ok(()), Err)
             };
             let vet: Option<crate::worktree::Vet<'_>> = sandboxed.then_some(&judged);
             let add = |say: &mut dyn FnMut(Say)| {
-                crate::piececmd::add(
+                let cut = if originated {
+                    crate::piececmd::add_for_a_chat
+                } else {
+                    crate::piececmd::add
+                };
+                cut(
                     root,
                     &ask.workspace,
                     repo,
@@ -600,6 +650,46 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
         needs,
         pushed: sent.filter(|_| code == 0),
     }
+}
+
+/// **Fetches every remote of the clone at `clone` before a chat's cut from `base`** (#8356), and
+/// whether every one was fetched: no where the clone has no remote, its remotes could not be
+/// listed, one has a name git could read as an option, or a fetch failed. Where `needs_base`,
+/// the remote `base` follows is fetched first, and its failure is the refusal.
+fn fetched_for_a_cut(
+    root: &Path,
+    clone: &Path,
+    base: &str,
+    needs_base: bool,
+    hosts: Option<&[String]>,
+) -> Result<bool, String> {
+    let needed = needs_base
+        .then(|| crate::pieceupdate::remote_of(clone, base))
+        .flatten();
+    if let Some(remote) = &needed {
+        crate::repocmd::sync::fetch_remote(root, clone, remote, hosts)?;
+    }
+    let listed = match git::run(clone, &["remote"], git::READ) {
+        Ok(listed) if listed.ok() => listed,
+        _ => return Ok(false),
+    };
+    let remotes: Vec<&str> = listed
+        .out
+        .lines()
+        .map(str::trim)
+        .filter(|remote| !remote.is_empty())
+        .collect();
+    let mut every = !remotes.is_empty();
+    for remote in remotes {
+        if needed.as_deref() == Some(remote) {
+            continue;
+        }
+        // The clone's config is one a chat may write: a name git would read as an option is
+        // never handed to it, and nothing proved the cut's name free there.
+        every &= !remote.starts_with('-')
+            && crate::repocmd::sync::fetch_remote(root, clone, remote, hosts).is_ok();
+    }
+    Ok(every)
 }
 
 /// Runs `then` in the clone of `repo` in workspace `ws` **as a brokered git action is run**,
@@ -1045,6 +1135,8 @@ fn touched(root: &Path, ws: &str, work: &GitWork) -> Vec<PathBuf> {
         | GitWork::WorktreeUpdate { repo, .. }
         | GitWork::WorktreePush { repo, .. }
         | GitWork::WorktreeRemove { repo, .. }
+        | GitWork::WorktreeDone { repo, .. }
+        | GitWork::WorktreeAbandon { repo, .. }
         | GitWork::CloneUpdate { repo, .. } => {
             if crate::contain::workspace_name_ok(ws) {
                 // `piececmd::add` refuses a name `folder` refuses before git runs.

@@ -80,6 +80,7 @@ pub mod dispatchprofiles;
 pub mod dispatchqueue;
 pub mod dispatchrecord;
 pub mod dispatchrestart;
+pub mod dispatchstart;
 pub mod dispatchtalk;
 pub mod dispatchunattended;
 pub mod dispatchwaits;
