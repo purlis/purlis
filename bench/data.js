@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795997143400,
+  "lastUpdate": 1795997890028,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -61656,6 +61656,48 @@ window.BENCHMARK_DATA = {
             "value": 101.42379550000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.968, 101.173, 101.424, 101.628, 101.918 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "2a684619044206d929eb471eb6e812214742905f",
+          "message": "report diagnostics: a local file of remote starts' steps, pools and versions, with no host or path (#7865) (#8318)\n\n* pool status: a kept link says where it stands, and purlis pool status reads it (#7865)\n\nA kept link's Status (attempt, cause, next try, the last dial's step\ntimes, RTT from its pings), held by the window per pool and read by\na new read-only purlis pool status over the hook socket in a chat\nand the window line outside one. Typed words only: no host, user,\npath or key reaches the output.\n\nPart of #7865.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HMD5KHVE02DWA8GE0QF2AX\nPurlis-Persona: steward\n\n* pool status: a stopped link keeps its word, no path in a chat's refusal, a dropped link stops answering (#7865)\n\nReview fixes: a pool whose link stopped on a refusal, a changed host key or a\ngone runner still says so once the link ends; an unreadable pools file is\nrefused without its path; a link let go of during a pause stops at once; a link\nthat just ended reads as connecting; one OUTCOMES list, in steps.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HMD5KHVE02DWA8GE0QF2AX\nPurlis-Persona: steward\n\n* pool status: a later link clears a stopped word, a removed pool is forgotten, a chat's ask reads the window's own store (#7865)\n\nReview of #8094: a refusal or a changed host key no longer comes back once a later\nlink comes up or ends without stopping, or once the pool is removed and made again\nunder its name. The window line's answer is one function with a test, the CLI checks\nthe name with usable_pool_name itself, and the not-a-pool refusal is said once.\n\nThe hook socket's PoolStatus answer read machine::config_root(), which a fenced test\nrefuses: it reads the store the window keeps its pools in, as the other asks do.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HMD5KHVE02DWA8GE0QF2AX\nPurlis-Persona: steward\n\n* report diagnostics: a local file of the last 7 days' step lines, each pool's standing and last check, the link's tries and the versions, with no host or path (#7865)\n\nPart 4 of #7865. The core reads the step lines back from the app's log, keeping\nonly the contract's words, numbers and ids. A pool's standing says what the\nwindow's last doctor check found, as a cause word or 'passed'. A new ask,\nPoolStandings, on the hook socket and the window line answers every pool at once.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8HMD5KHVE02DWA8GE0QF2AX\nPurlis-Persona: steward\n\n* report diagnostics: review fixes: the log's docs name its new reader, counts agree, the file is named as the person finds it (#7865)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8HMD5KHVE02DWA8GE0QF2AX\nPurlis-Persona: steward\n\n* report diagnostics: the version test reads the session protocol's version, not a number of its own (#7865)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8HMD5KHVE02DWA8GE0QF2AX\nPurlis-Persona: steward\n\n* report diagnostics: owner-only file, says where it lands and that purlis save could commit it, a step line's target only where a target is (#7865)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8HMD5KHVE02DWA8GE0QF2AX\nPurlis-Persona: steward\n\n* pool standings: the every-kind-of-ask test counts the new ask (#7865)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8HMD5KHVE02DWA8GE0QF2AX\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T23:04:34Z",
+          "tree_id": "1ac1f61b438a2149f5067918a038d8f2dde095c8",
+          "url": "https://github.com/purlis/purlis/commit/2a684619044206d929eb471eb6e812214742905f"
+        },
+        "date": 1795997878408,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5718775,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.556, 0.569, 0.572, 0.575, 0.581 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.314822,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.258, 16.265, 16.315, 16.384, 16.405 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.9005995,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.525, 101.530, 101.901, 102.070, 103.013 ms"
           }
         ]
       }
