@@ -353,8 +353,14 @@ fn only_the_one_delete_function_and_restore_write_refs_purlis_removed() {
             !code.contains("refs/purlis/removed"),
             "{name} spells the hidden refs' namespace"
         );
+        let derives = path == crate_path("src/sweep/removed.rs");
         for (at, _) in code.match_indices("standing::REMOVED") {
             let before = &code[at.saturating_sub(40)..at];
+            // R-158: the one name a removal's hidden ref has, derived from the mark's id for
+            // Restore and expiry, and from nothing else.
+            if derives && before.contains("format!(\"{}{id}\", crate::worktree::") {
+                continue;
+            }
             assert!(
                 before.contains("--exclude="),
                 "{name} names the hidden refs other than to leave them out: {}",
@@ -481,6 +487,7 @@ fn the_broker_takes_no_ask_that_names_a_ref() {
             "no_push",
             "piece",
             "pull",
+            "reason",
             "repo",
             "repos",
             "sign",

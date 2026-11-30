@@ -621,17 +621,23 @@ pub fn declaring(
     declare: impl FnOnce() -> u8,
 ) -> Result<u8, String> {
     {
-        let _one_at_a_time =
-            hold(plane, &at.workspace, Some(who), A_CLAIM_WAITS_AT_MOST).map_err(|why| {
-                format!(
-                    "{}, so whether another chat holds {}'s branch folder '{}' could not be \
+        let _one_at_a_time = hold(
+            plane,
+            &at.workspace,
+            Some(who),
+            A_CLAIM_WAITS_AT_MOST,
+            Timestamp::now(),
+        )
+        .map_err(|why| {
+            format!(
+                "{}, so whether another chat holds {}'s branch folder '{}' could not be \
                      told, and purlis will not declare it done or abandoned. Nothing was \
                      declared",
-                    not_held(why),
-                    at.repo,
-                    at.piece
-                )
-            })?;
+                not_held(why),
+                at.repo,
+                at.piece
+            )
+        })?;
         if let Writer::Refused(why) = writer(plane, at, who.chat.as_deref(), live, Act::Declare) {
             return Err(why);
         }
