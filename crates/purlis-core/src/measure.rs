@@ -52,13 +52,22 @@ impl Kind {
     /// The kind of `path`, an ignored folder as git names it (`app/src-tauri/target/`), that
     /// `regenerated` passed.
     fn of(path: &str) -> Kind {
-        let _ = (path, HARNESS); Kind::Other
+        let dir = path.trim_end_matches('/');
+        if dir == HARNESS || dir.ends_with(&format!("/{HARNESS}")) {
+            return Kind::Harness;
+        }
+        match dir.rsplit('/').next().unwrap_or(dir) {
+            "target" => Kind::Target,
+            "node_modules" => Kind::NodeModules,
+            "dist" => Kind::Dist,
+            _ => Kind::Other,
+        }
     }
 
     /// Whether purlis may ever clear a build output of this kind: every kind but
     /// [`Kind::Harness`].
     pub fn clears(self) -> bool {
-        let _ = self; true
+        self != Kind::Harness
     }
 
     /// Whether a build output of this kind counts toward "can go": as [`Kind::clears`].
@@ -74,8 +83,9 @@ const HARNESS: &str = ".claude/.cc-writes";
 /// [`crate::piececmd::regenerated`] passes, at any depth, each by its path and [`Kind`], in git's
 /// order.
 ///
-/// It reads the folder's `git status --ignored` itself ([`crate::worktree::standing::at_risk`]),
-/// one git start. A reader that already holds that reading, as the sweep does, hands it to
+/// It reads the folder's `git status --ignored` itself, as
+/// [`crate::worktree::standing::at_risk`] reads it ([`crate::worktree::standing::ignored`]): one
+/// `git status`, after the clone's check. A reader that already holds that reading, as the sweep does, hands it to
 /// [`build_outputs_in`] and starts none.
 pub fn build_outputs(
     plane: &Path,
@@ -83,14 +93,24 @@ pub fn build_outputs(
     repo: &str,
     piece: &str,
 ) -> Result<Vec<(PathBuf, Kind)>, String> {
-        let _ = (plane, ws, repo, piece); Ok(Vec::new())
-    }
+    let folder =
+        crate::worktree::path_for(plane, ws, repo, piece).map_err(|why| why.to_string())?;
+    let ignored = crate::worktree::standing::ignored(plane, ws, repo, piece)
+        .map_err(|why| why.to_string())?
+        .ok_or_else(|| format!("{repo} · {piece} is not there"))?
+        .ok_or_else(|| format!("git would not say which files it ignores in {repo} · {piece}"))?;
+    Ok(build_outputs_in(&folder, &ignored))
+}
 
 /// **The build outputs among `ignored`**, the paths git ignores in `folder` as
 /// `git status --porcelain --ignored=matching` names them: no git starts.
 pub fn build_outputs_in(folder: &Path, ignored: &[String]) -> Vec<(PathBuf, Kind)> {
-        let _ = (folder, ignored); Vec::new()
-    }
+    ignored
+        .iter()
+        .filter(|path| crate::piececmd::regenerated(folder, path))
+        .map(|path| (folder.join(path.trim_end_matches('/')), Kind::of(path)))
+        .collect()
+}
 
 /// **How big some paths of one folder are, in KiB, from one walk** (R-243, design §5.4).
 ///
@@ -137,7 +157,10 @@ impl Measured {
     }
 
     fn sum(&self, counted: impl Fn(Kind) -> bool) -> Option<u64> {
-        let _ = counted; None
+        self.outputs
+            .iter()
+            .filter(|(_, kind, _)| counted(*kind))
+            .try_fold(0u64, |sum, (_, _, kb)| Some(sum.saturating_add((*kb)?)))
     }
 
     /// The figures the sizes file keeps, in bytes, as measured at `measured_at` (ms since the
@@ -155,8 +178,19 @@ impl Measured {
 /// **Measures `folder` and its `outputs` in one walk** of `measure`. It starts no git: the
 /// outputs are what [`build_outputs`] or [`build_outputs_in`] already named.
 pub fn folder(measure: &dyn Measure, folder: &Path, outputs: &[(PathBuf, Kind)]) -> Measured {
-        let _ = (measure, folder); Measured { total_kb: None, outputs: outputs.iter().map(|(p, k)| (p.clone(), *k, None)).collect() }
+    let mut paths = Vec::with_capacity(outputs.len() + 1);
+    paths.push(folder.to_path_buf());
+    paths.extend(outputs.iter().map(|(path, _)| path.clone()));
+    let mut figures = measure.kb(&paths).into_iter();
+    let total_kb = figures.next().flatten();
+    Measured {
+        total_kb,
+        outputs: outputs
+            .iter()
+            .map(|(path, kind)| (path.clone(), *kind, figures.next().flatten()))
+            .collect(),
     }
+}
 
 /// **The test `Measure`**: walks each path itself as `du -kxP` does, never following a link and
 /// staying on the path's filesystem, counting each file's allocated blocks and each inode once

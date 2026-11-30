@@ -69,7 +69,10 @@ fn run_on(platform: Platform, spy: &Spy) -> (Ran, String) {
 fn the_background_class_wraps_the_spawned_command_per_os() {
     let du = ["du", "-kxP", "-d", "1", "--", "/f"];
     for (platform, wrapped) in [
-        (Platform::MacOs, line(&[&["/usr/sbin/taskpolicy", "-b"][..], &du].concat())),
+        (
+            Platform::MacOs,
+            line(&[&["/usr/sbin/taskpolicy", "-b"][..], &du].concat()),
+        ),
         (
             Platform::Linux,
             line(&[&["ionice", "-c3", "nice", "-n", "19"][..], &du].concat()),
@@ -80,7 +83,14 @@ fn the_background_class_wraps_the_spawned_command_per_os() {
         let spy = Spy::answering(vec![Ok(0)]);
         let (ran, read) = run_on(platform, &spy);
         assert_eq!(spy.started(), [wrapped], "{platform:?}");
-        assert_eq!(ran, Ran { code: Some(0), lowered: true }, "{platform:?}");
+        assert_eq!(
+            ran,
+            Ran {
+                code: Some(0),
+                lowered: true
+            },
+            "{platform:?}"
+        );
         assert_eq!(read, "4\t/f\n");
     }
 
@@ -88,20 +98,38 @@ fn the_background_class_wraps_the_spawned_command_per_os() {
     let spy = Spy::answering(vec![Ok(70), Ok(1)]);
     let (ran, _) = run_on(Platform::MacOs, &spy);
     assert_eq!(spy.started()[1], line(&du), "then plain");
-    assert_eq!(ran, Ran { code: Some(1), lowered: false });
+    assert_eq!(
+        ran,
+        Ran {
+            code: Some(1),
+            lowered: false
+        }
+    );
 
     // The wrapper is not there: plain too.
     let spy = Spy::answering(vec![Err(io::ErrorKind::NotFound.into()), Ok(0)]);
     let (ran, _) = run_on(Platform::Linux, &spy);
     assert_eq!(spy.started().len(), 2);
     assert_eq!(spy.started()[1], line(&du));
-    assert_eq!(ran, Ran { code: Some(0), lowered: false });
+    assert_eq!(
+        ran,
+        Ran {
+            code: Some(0),
+            lowered: false
+        }
+    );
 
     // Only the wrapper's own failure runs it again: `du`'s exit 1 is `du`'s answer.
     let spy = Spy::answering(vec![Ok(1)]);
     let (ran, _) = run_on(Platform::Linux, &spy);
     assert_eq!(spy.started().len(), 1);
-    assert_eq!(ran, Ran { code: Some(1), lowered: true });
+    assert_eq!(
+        ran,
+        Ran {
+            code: Some(1),
+            lowered: true
+        }
+    );
 }
 
 #[test]
@@ -125,10 +153,15 @@ fn a_real_start_reads_the_program_s_output_in_the_background_class() {
             out.read_to_string(&mut read).unwrap();
         })
         .unwrap();
-    eprintln!("ran {ran:?} on {:?}", Platform::this());
+    println!("ran {ran:?} on {:?}", Platform::this());
     assert_eq!(read, "low\n");
     assert_eq!(ran.code, Some(0));
-    if cfg!(target_os = "macos") {
-        assert!(ran.lowered, "taskpolicy is on every Mac");
+    if cfg!(target_os = "macos") && !ran.lowered {
+        // Ran plain: only because taskpolicy could not lower it here (a sandbox that denies
+        // `setpriority` makes it exit 70), never because it is missing.
+        let refused =
+            crate::forklock::status(Command::new("/usr/sbin/taskpolicy").args(["-b", "true"]))
+                .unwrap();
+        assert_eq!(refused.code(), Some(70), "taskpolicy is on every Mac");
     }
 }

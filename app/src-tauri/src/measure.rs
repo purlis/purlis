@@ -16,25 +16,30 @@ mod tests;
 
 /// **`du`, one walk per folder**, started in the background class
 /// ([`purlis_core::background::Background::here`]).
-#[cfg_attr(not(test), allow(dead_code, reason = "D2's worker is its first caller"))]
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "D2's worker is its first caller")
+)]
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct Du;
 
 impl Measure for Du {
     fn kb(&self, paths: &[PathBuf]) -> Vec<Option<u64>> {
-        vec![None; paths.len()]
+        purlis_core::measure::du::walk(&purlis_core::background::Background::here(), paths)
     }
 }
 
 /// **The disk's free space**: `statfs` on macOS, `statvfs` elsewhere
 /// ([`purlis_core::measure::volume::free`]).
-#[cfg_attr(not(test), allow(dead_code, reason = "D3's Pressure is its first caller"))]
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "D3's Pressure is its first caller")
+)]
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct Disk;
 
 impl Volume for Disk {
     fn free(&self, at: &Path) -> io::Result<(u64, u64)> {
-        let _ = at;
-        Ok((0, 0))
+        purlis_core::measure::volume::free(at)
     }
 }

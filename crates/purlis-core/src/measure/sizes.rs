@@ -1,27 +1,68 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **The sizes file** (R-250).
+//! **The sizes file** (R-250, D5.15, D5.6, C27): each branch folder's last figures, in memory
+//! and at `<data>/folder-sizes/<project key>/sizes.json`, read at start so the view has figures
+//! before any `du`.
+//!
+//! - **Machine tier, device-bound, rebuildable** (`docs/plane-format.md`): losing it costs one
+//!   measure of each folder.
+//! - **The project's key digests its canonical path** ([`crate::sandbox::Homes::project_key`]),
+//!   so a moved project starts with none.
+//! - **Never keyed by mtime**: a deeper file's growth leaves a folder's mtime as it was. A folder
+//!   is measured again when it is marked dirty ([`Sizes::mark_dirty`]), and the file has no mtime.
+//! - **The user's alone**: the folder `0700` and the file `0600`, written through
+//!   `purlis-same-user`'s checked directory and read only when it is this user's and nobody
+//!   else's. A file that cannot be read so is read as none: it is rebuilt.
+//! - **Bounded**: [`Sizes::keep_existing`] drops the entry of every folder no longer there.
 
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
 
 use crate::sweep::Folder;
 
 /// The folder under `<data>`.
 pub const DIR: &str = "folder-sizes";
 
-/// One folder's kept figures.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// The file in a project's folder.
+pub const FILE: &str = "sizes.json";
+
+/// The file's version.
+const V: u32 = 1;
+
+/// **One folder's kept figures**, in bytes. `None` is a size not measured yet, never 0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FolderSizes {
+    /// The whole folder.
     pub total: Option<u64>,
+    /// Its build outputs, every kind ([`super::Measured::build_outputs_kb`]).
     pub build_outputs: Option<u64>,
+    /// When it was measured, in ms since the epoch on the injected clock.
     pub measured_at: u64,
+    /// Whether something moved in it since, so it is due to be measured again.
     pub dirty: bool,
 }
 
-/// The project's sizes.
+/// One line of the file: a folder and its figures.
+#[derive(Debug, Serialize, Deserialize)]
+struct Entry {
+    #[serde(flatten)]
+    folder: Folder,
+    #[serde(flatten)]
+    sizes: FolderSizes,
+}
+
+/// The file.
+#[derive(Debug, Serialize, Deserialize)]
+struct File {
+    v: u32,
+    folders: Vec<Entry>,
+}
+
+/// **A project's kept sizes**, by folder.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Sizes {
     dir: PathBuf,
@@ -29,41 +70,101 @@ pub struct Sizes {
 }
 
 impl Sizes {
-    /// Where the project at `root` keeps its sizes under `data`.
+    /// Where the project at `root` keeps its sizes under the data home `data`.
     pub fn dir(data: &Path, root: &Path) -> PathBuf {
-        let _ = root;
-        data.to_path_buf()
+        data.join(DIR)
+            .join(crate::sandbox::Homes::project_key(root))
     }
 
-    /// The kept sizes.
+    /// **The kept sizes of the project at `root`**: none where there is no file, or one that is
+    /// not this user's alone or does not read, since they are rebuilt by measuring.
     pub fn load(data: &Path, root: &Path) -> Sizes {
-        Sizes {
-            dir: Self::dir(data, root),
-            folders: BTreeMap::new(),
-        }
+        let dir = Self::dir(data, root);
+        let folders = read(&dir.join(FILE))
+            .map(|file| {
+                file.folders
+                    .into_iter()
+                    .map(|entry| (entry.folder, entry.sizes))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Sizes { dir, folders }
     }
 
+    /// `folder`'s figures, where it has been measured.
     pub fn get(&self, folder: &Folder) -> Option<&FolderSizes> {
         self.folders.get(folder)
     }
 
+    /// Keeps `sizes` as `folder`'s.
     pub fn set(&mut self, folder: Folder, sizes: FolderSizes) {
-        let _ = (folder, sizes);
+        self.folders.insert(folder, sizes);
     }
 
+    /// Marks `folder` as due to be measured again, keeping its figures until it is.
     pub fn mark_dirty(&mut self, folder: &Folder) {
-        let _ = folder;
+        if let Some(sizes) = self.folders.get_mut(folder) {
+            sizes.dirty = true;
+        }
     }
 
+    /// Every folder's figures, in the folders' order.
     pub fn folders(&self) -> impl Iterator<Item = (&Folder, &FolderSizes)> {
         self.folders.iter()
     }
 
-    pub fn save(&self) -> io::Result<()> {
-        Ok(())
+    /// **The retention rule**: drops each folder whose branch folder in `plane` is no longer
+    /// there.
+    pub fn keep_existing(&mut self, plane: &Path) {
+        self.folders.retain(|folder, _| {
+            crate::worktree::path_for(plane, &folder.ws, &folder.repo, &folder.piece)
+                .is_ok_and(|path| path.symlink_metadata().is_ok())
+        });
     }
 
-    pub fn keep_existing(&mut self, plane: &Path) {
-        let _ = plane;
+    /// Writes the figures to the file, replacing it whole.
+    pub fn save(&self) -> io::Result<()> {
+        let file = File {
+            v: V,
+            folders: self
+                .folders
+                .iter()
+                .map(|(folder, sizes)| Entry {
+                    folder: folder.clone(),
+                    sizes: *sizes,
+                })
+                .collect(),
+        };
+        let bytes = serde_json::to_vec(&file).map_err(io::Error::other)?;
+        write(&self.dir, &bytes)
     }
+}
+
+#[cfg(unix)]
+fn read(path: &Path) -> Option<File> {
+    let text = purlis_same_user::read_private_file(path).ok()?;
+    let file: File = serde_json::from_str(&text).ok()?;
+    (file.v == V).then_some(file)
+}
+
+#[cfg(unix)]
+fn write(dir: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(data) = dir.parent() {
+        purlis_same_user::private_directory(data)?;
+    }
+    purlis_same_user::PrivateDirectory::open(dir)?.replace_file(FILE, bytes)
+}
+
+/// Not kept on Windows before G1: every start measures again.
+#[cfg(not(unix))]
+fn read(_: &Path) -> Option<File> {
+    None
+}
+
+#[cfg(not(unix))]
+fn write(_: &Path, _: &[u8]) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "the sizes file is not kept on Windows yet",
+    ))
 }

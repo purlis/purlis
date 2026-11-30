@@ -16,11 +16,22 @@ fn sized(at: &std::path::Path, bytes: usize) {
 fn the_real_and_fake_measure_agree_on_a_temp_tree() {
     let dir = tempfile::tempdir().unwrap();
     let folder = std::fs::canonicalize(dir.path()).unwrap().join("lane");
-    for sub in ["app/src-tauri/target/debug/deps", "node_modules/a/b", "src", ".claude/.cc-writes"] {
+    for sub in [
+        "app/src-tauri/target/debug/deps",
+        "node_modules/a/b",
+        "src",
+        ".claude/.cc-writes",
+    ] {
         std::fs::create_dir_all(folder.join(sub)).unwrap();
     }
-    sized(&folder.join("app/src-tauri/target/debug/deps/libx.rlib"), 300 * 1024);
-    sized(&folder.join("app/src-tauri/target/debug/app"), 120 * 1024 + 17);
+    sized(
+        &folder.join("app/src-tauri/target/debug/deps/libx.rlib"),
+        300 * 1024,
+    );
+    sized(
+        &folder.join("app/src-tauri/target/debug/app"),
+        120 * 1024 + 17,
+    );
     std::fs::hard_link(
         folder.join("app/src-tauri/target/debug/app"),
         folder.join("app/src-tauri/target/debug/deps/app-1a2b"),
@@ -37,15 +48,27 @@ fn the_real_and_fake_measure_agree_on_a_temp_tree() {
         ".claude/.cc-writes",
     ]
     .iter()
-    .map(|sub| if sub.is_empty() { folder.clone() } else { folder.join(sub) })
+    .map(|sub| {
+        if sub.is_empty() {
+            folder.clone()
+        } else {
+            folder.join(sub)
+        }
+    })
     .collect();
 
     let real = Du.kb(&paths);
     let fake = WalkingMeasure::default().kb(&paths);
 
     eprintln!("du: {real:?}; the fake: {fake:?}");
-    assert!(real.iter().all(Option::is_some), "du measured every path: {real:?}");
-    assert_eq!(real, fake, "the app's du and the test fake give the same figures");
+    assert!(
+        real.iter().all(Option::is_some),
+        "du measured every path: {real:?}"
+    );
+    assert_eq!(
+        real, fake,
+        "the app's du and the test fake give the same figures"
+    );
 }
 
 #[test]

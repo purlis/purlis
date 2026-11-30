@@ -1,14 +1,36 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **The background class** (R-635, I-4).
+//! **The background class** (R-635, I-4, design §3.5, §5.2): the one seam that starts a command
+//! at the platform's lowest priority, so the measure's `du` and the sweep's deleting child never
+//! run at normal priority, and no other code builds a wrapper of its own.
+//!
+//! - **macOS**: `/usr/sbin/taskpolicy -b <command>`, the background policy for CPU and I/O.
+//! - **Linux**: `ionice -c3 nice -n 19 <command>`, the idle I/O class at the lowest CPU priority.
+//! - **Windows**: the idle priority class, `IDLE_PRIORITY_CLASS` in the process's creation flags.
+//!
+//! **Best effort.** Where the wrapper cannot be started, or exits 70 (`EX_SOFTWARE`: it could not
+//! lower the command before running it), the command runs plain and [`Ran::lowered`] says so,
+//! for the doctor's row (A4.2). Any other exit code is the command's own answer.
+//!
+//! Every start goes through [`crate::forklock::spawn`], so a counting scope sees it.
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 #[cfg(test)]
 mod tests;
+
+/// macOS's wrapper.
+const TASKPOLICY: &str = "/usr/sbin/taskpolicy";
+
+/// What a wrapper exits with when it could not lower the command, and so never ran it.
+const COULD_NOT_LOWER: i32 = 70;
+
+/// Windows' idle priority class, a process creation flag.
+#[cfg(windows)]
+const IDLE_PRIORITY_CLASS: u32 = 0x0000_0040;
 
 /// The platform whose background class a command runs in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,20 +41,28 @@ pub enum Platform {
 }
 
 impl Platform {
-    /// This machine's.
+    /// This machine's. Another Unix is treated as Linux.
     pub fn this() -> Platform {
-        Platform::Linux
+        if cfg!(target_os = "macos") {
+            Platform::MacOs
+        } else if cfg!(windows) {
+            Platform::Windows
+        } else {
+            Platform::Linux
+        }
     }
 }
 
-/// How a run went.
+/// **How a run went**: the command's exit code (`None` when a signal ended it), and whether it
+/// ran in the background class or, the wrapper having failed, plain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ran {
     pub code: Option<i32>,
     pub lowered: bool,
 }
 
-/// Starts a command and hands its output to a reader.
+/// **Starts a command and hands its standard output to a reader**, then waits for it: its exit
+/// code. The real one is [`Started`]; a test's records the command line.
 pub trait Spawn: Send + Sync {
     fn run(
         &self,
@@ -41,7 +71,8 @@ pub trait Spawn: Send + Sync {
     ) -> io::Result<Option<i32>>;
 }
 
-/// The real start.
+/// The real start: through [`crate::forklock::spawn`], nothing on its input, its errors
+/// dropped, its output read as it comes.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Started;
 
@@ -51,43 +82,92 @@ impl Spawn for Started {
         command: &mut Command,
         read: &mut dyn FnMut(&mut dyn BufRead),
     ) -> io::Result<Option<i32>> {
-        let _ = (command, read);
-        Ok(None)
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = crate::forklock::spawn(command)?;
+        if let Some(out) = child.stdout.take() {
+            let mut out = io::BufReader::new(out);
+            read(&mut out);
+            // Whatever the reader left is drained, so the program never blocks on a full pipe.
+            let _ = io::copy(&mut out, &mut io::sink());
+        }
+        Ok(child.wait()?.code())
     }
 }
 
-/// The seam.
+/// **The seam**: a platform and a start.
 pub struct Background<'a> {
     platform: Platform,
     spawn: &'a dyn Spawn,
 }
 
 impl<'a> Background<'a> {
+    /// The background class of `platform`, started by `spawn`.
     pub fn new(platform: Platform, spawn: &'a dyn Spawn) -> Background<'a> {
         Background { platform, spawn }
     }
 
+    /// This machine's, started for real.
     pub fn here() -> Background<'static> {
         Background::new(Platform::this(), &Started)
     }
 
+    /// `program` with `args`, wrapped in the background class.
     pub fn command(&self, program: &OsStr, args: &[OsString]) -> Command {
-        let _ = self.platform;
-        let mut command = Command::new(program);
+        let mut command = match self.platform {
+            Platform::MacOs => {
+                let mut command = Command::new(TASKPOLICY);
+                command.arg("-b").arg(program);
+                command
+            }
+            Platform::Linux => {
+                let mut command = Command::new("ionice");
+                command.args(["-c3", "nice", "-n", "19"]).arg(program);
+                command
+            }
+            Platform::Windows => {
+                #[allow(unused_mut)]
+                let mut command = Command::new(program);
+                #[cfg(windows)]
+                std::os::windows::process::CommandExt::creation_flags(
+                    &mut command,
+                    IDLE_PRIORITY_CLASS,
+                );
+                command
+            }
+        };
         command.args(args);
         command
     }
 
+    /// **Runs `program` with `args` in the background class**, handing its output to `read`:
+    /// plain where the class could not be had, which [`Ran::lowered`] says.
     pub fn run(
         &self,
         program: &OsStr,
         args: &[OsString],
         read: &mut dyn FnMut(&mut dyn BufRead),
     ) -> io::Result<Ran> {
-        let code = self.spawn.run(&mut self.command(program, args), read)?;
+        match self.spawn.run(&mut self.command(program, args), read) {
+            Ok(Some(COULD_NOT_LOWER)) if self.platform != Platform::Windows => {}
+            Ok(code) => {
+                return Ok(Ran {
+                    code,
+                    lowered: true,
+                });
+            }
+            Err(why) => {
+                tracing::info!(%why, program = %program.to_string_lossy(), "the background class could not be had: running plain");
+            }
+        }
+        let mut plain = Command::new(program);
+        plain.args(args);
+        let code = self.spawn.run(&mut plain, read)?;
         Ok(Ran {
             code,
-            lowered: true,
+            lowered: false,
         })
     }
 }

@@ -9594,6 +9594,24 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   chat's sandbox reads or writes the folder.
 - **Tier:** Machine, device-bound, transient — it lasts as long as one login on a runner.
 
+### `<data>/folder-sizes/<project key>/sizes.json` — each branch folder's last measured size
+- **Format:** one JSON object per project (#8149, design §5.3 of map #7990), `{"v": 1, "folders":
+  [...]}`, one entry per branch folder: `{"ws", "repo", "piece", "total", "build_outputs",
+  "measured_at", "dirty"}`. `total` and `build_outputs` are bytes from one `du -kxP` walk of the
+  folder (`measure::du`), each `null` while it is not measured, never 0 for that; `measured_at`
+  is milliseconds since the epoch; `dirty` says something moved in the folder since, so it is due
+  to be measured again. There is no mtime: a deeper file's growth leaves a folder's mtime as it
+  was. The figures are upper bounds (an APFS clone is counted in full). `<project key>` digests
+  the project's canonical path (`sandbox::Homes::project_key`), so a moved project starts with
+  none. Read at start so the view shows sizes before any `du`; an entry for a folder no longer
+  there is dropped (`Sizes::keep_existing`). The folder is `0700` and the file `0600`, written
+  through `purlis-same-user`'s checked directory and replaced whole; one that is not this user's
+  alone, or does not read, is read as none. Not kept on Windows yet (phase 4's G1).
+- **Status:** **purlis only**.
+- **Tier:** Machine, device-bound, rebuildable — every figure is measured again from the folders.
+- **Written by:** the app's measure worker alone (`measure::sizes`). No chat reads or writes it.
+- **Git:** outside every project, in the data home.
+
 ### `<data>/app-state/<clone key>/` — the app's own state of a project
 - **Format:** one folder per project clone (#3718; ADR 0067 as amended 2026-10-28), named by its
   clone key (`plane::CloneKey`), in the data home `<data>`, `0700`, as `<data>/app-state` is. It holds

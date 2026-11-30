@@ -10,17 +10,24 @@
 //! without its case. Later tickets add a row each and change nothing else: R1.2 the removal
 //! path's stores, M5 `folder-readings/`, C3.2 the merge watch's watermark.
 
+#[cfg(unix)]
 use std::collections::BTreeSet;
 
+#[cfg(unix)]
 use purlis_core::measure::sizes::{FolderSizes, Sizes};
+#[cfg(unix)]
 use purlis_core::sweep::Folder;
 
 /// Every store the effort adds that grows, by its path under its home.
+#[cfg(unix)]
 const STORES: [&str; 1] = ["folder-sizes/"];
 
 /// Each store's case: builds it, runs its retention rule, and asserts what stays and what goes.
+#[cfg(unix)]
 const ROWS: [(&str, fn()); 1] = [("folder-sizes/", folder_sizes)];
 
+/// The sizes file is kept on Unix only before G1.
+#[cfg(unix)]
 #[test]
 fn every_new_store_is_bounded() {
     let listed: BTreeSet<&str> = STORES.into_iter().collect();
@@ -35,6 +42,7 @@ fn every_new_store_is_bounded() {
     assert_eq!(run, listed, "every row ran");
 }
 
+#[cfg(unix)]
 /// `folder-sizes/`: an entry for a folder that no longer exists is dropped, and one for a folder
 /// that exists is kept.
 fn folder_sizes() {
@@ -68,6 +76,14 @@ fn folder_sizes() {
     kept.save().unwrap();
 
     let after = Sizes::load(data.path(), &plane);
-    assert_eq!(after.get(&there), Some(&figures), "a folder that exists keeps its sizes");
-    assert_eq!(after.get(&gone), None, "a folder that is gone loses its entry");
+    assert_eq!(
+        after.get(&there),
+        Some(&figures),
+        "a folder that exists keeps its sizes"
+    );
+    assert_eq!(
+        after.get(&gone),
+        None,
+        "a folder that is gone loses its entry"
+    );
 }

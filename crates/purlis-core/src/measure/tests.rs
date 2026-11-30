@@ -85,7 +85,13 @@ fn each_build_output_kind_is_found_at_any_depth_and_cc_writes_never_goes() {
     );
     files(
         &folder,
-        &["Cargo.toml", "package.json", "a/b/Cargo.toml", "a/b/package.json", ".env"],
+        &[
+            "Cargo.toml",
+            "package.json",
+            "a/b/Cargo.toml",
+            "a/b/package.json",
+            ".env",
+        ],
     );
     // As `git status --porcelain --ignored=matching` names them.
     let ignored: Vec<String> = [
@@ -179,11 +185,18 @@ fn gits(tally: &counting::Tally) -> usize {
         .count()
 }
 
-fn dus(tally: &counting::Tally) -> usize {
-    tally
+/// How many `du` walks ran: a wrapper that could not lower its `du` (and so never ran it) and
+/// the plain `du` the seam ran in its place are one walk.
+fn walks(tally: &counting::Tally) -> usize {
+    let du: Vec<&str> = tally
         .programs
         .iter()
         .filter(|argv| argv.split(' ').any(|word| word == "du"))
+        .map(|argv| &argv[argv.find("du ").unwrap_or(0)..])
+        .collect();
+    du.iter()
+        .enumerate()
+        .filter(|(at, argv)| du.get(at + 1) != Some(argv))
         .count()
 }
 
@@ -206,18 +219,33 @@ fn measuring_a_folder_after_a_sweep_starts_no_git() {
         let measured = super::folder(&Du, &folder, &build_outputs_in(&folder, &reading));
 
         let measuring = scope.snapshot().since(&swept);
-        assert_eq!(gits(&measuring), 0, "the measure starts no git: {measuring:?}");
-        assert_eq!(dus(&measuring), 1, "one du walk, the control: {measuring:?}");
+        assert_eq!(
+            gits(&measuring),
+            0,
+            "the measure starts no git: {measuring:?}"
+        );
+        assert_eq!(
+            walks(&measuring),
+            1,
+            "one du walk, the control: {measuring:?}"
+        );
         assert!(gits(&swept) >= 1, "the sweep's reading is git's: {swept:?}");
         assert_eq!(measured.outputs.len(), 1);
         assert!(measured.build_outputs_kb().is_some_and(|kb| kb >= 64));
 
-        // `build_outputs` itself reads the folder: exactly one git start.
+        // `build_outputs` itself reads the folder, never at_risk's whole reading: the clone's
+        // check, `git::run`'s read of the folder's config, and the one `git status --ignored`.
         let before = scope.snapshot();
         let named = build_outputs(&plane, "alpha", "api", "lane").unwrap();
         let reading_it = scope.snapshot().since(&before);
         assert_eq!(named, vec![(folder.join("target"), Kind::Target)]);
-        assert_eq!(gits(&reading_it), 1, "{reading_it:?}");
+        assert_eq!(gits(&reading_it), 3, "{reading_it:?}");
+        let statuses = reading_it
+            .programs
+            .iter()
+            .filter(|argv| argv.contains(" status --porcelain"))
+            .count();
+        assert_eq!(statuses, 1, "{reading_it:?}");
     });
     assert!(tally.started >= 3);
 }
@@ -234,10 +262,18 @@ fn the_harness_kind_is_never_cleared_or_counted_as_can_go() {
         total_kb: Some(1000),
         outputs: vec![
             (PathBuf::from("/f/target"), Kind::Target, Some(100)),
-            (PathBuf::from("/f/.claude/.cc-writes"), Kind::Harness, Some(7)),
+            (
+                PathBuf::from("/f/.claude/.cc-writes"),
+                Kind::Harness,
+                Some(7),
+            ),
         ],
     };
-    assert_eq!(measured.can_go_kb(), Some(100), "the harness's 7 KiB never can go");
+    assert_eq!(
+        measured.can_go_kb(),
+        Some(100),
+        "the harness's 7 KiB never can go"
+    );
     assert_eq!(measured.build_outputs_kb(), Some(107), "the figures see it");
     assert_eq!(measured.checkout_kb(), Some(893));
 }
@@ -247,7 +283,10 @@ fn a_du_that_exits_1_still_yields_the_figures_it_printed() {
     let folder = PathBuf::from("/p/lane");
     let target = folder.join("app/src-tauri/target");
     let node = folder.join("node_modules");
-    let outputs = [(target.clone(), Kind::Target), (node.clone(), Kind::NodeModules)];
+    let outputs = [
+        (target.clone(), Kind::Target),
+        (node.clone(), Kind::NodeModules),
+    ];
     assert_eq!(
         du::args(&folder, &[target.clone(), node.clone()]),
         ["-kxP", "-d", "3", "--", "/p/lane"].map(std::ffi::OsString::from),
@@ -273,7 +312,11 @@ fn a_du_that_exits_1_still_yields_the_figures_it_printed() {
         ],
         "a missing line is unmeasured, never 0"
     );
-    assert_eq!(measured.checkout_kb(), None, "nor is the checkout, while one is unmeasured");
+    assert_eq!(
+        measured.checkout_kb(),
+        None,
+        "nor is the checkout, while one is unmeasured"
+    );
 
     let whole = Printing {
         out: "800\t/p/lane/app/src-tauri/target\n\
@@ -283,7 +326,11 @@ fn a_du_that_exits_1_still_yields_the_figures_it_printed() {
     };
     let measured = super::folder(&Printed(&whole), &folder, &outputs);
     assert_eq!(measured.build_outputs_kb(), Some(1100));
-    assert_eq!(measured.checkout_kb(), Some(100), "the root less the outputs");
+    assert_eq!(
+        measured.checkout_kb(),
+        Some(100),
+        "the root less the outputs"
+    );
 }
 
 #[cfg(unix)]
@@ -300,7 +347,10 @@ fn a_hard_linked_file_inside_one_folder_is_counted_once() {
     .unwrap();
     let paths = [folder.clone(), folder.join("target")];
 
-    for (by, figures) in [("du", Du.kb(&paths)), ("the fake", WalkingMeasure::default().kb(&paths))] {
+    for (by, figures) in [
+        ("du", Du.kb(&paths)),
+        ("the fake", WalkingMeasure::default().kb(&paths)),
+    ] {
         for figure in figures {
             let kb = figure.unwrap_or_else(|| panic!("{by} measured it"));
             assert!(
@@ -316,7 +366,10 @@ fn a_hard_linked_file_inside_one_folder_is_counted_once() {
 fn du_reads_one_walk_per_folder() {
     let dir = tempfile::tempdir().unwrap();
     let folder = std::fs::canonicalize(dir.path()).unwrap().join("lane");
-    mkdirs(&folder, &["app/src-tauri/target/debug", "node_modules/x", "src"]);
+    mkdirs(
+        &folder,
+        &["app/src-tauri/target/debug", "node_modules/x", "src"],
+    );
     sized(&folder.join("app/src-tauri/target/debug/app"), 256 * 1024);
     std::fs::hard_link(
         folder.join("app/src-tauri/target/debug/app"),
@@ -335,16 +388,30 @@ fn du_reads_one_walk_per_folder() {
 
     let (figures, tally) = counting::counted(|| Du.kb(&paths));
 
-    eprintln!("du over {}: {figures:?}, started {:?}", folder.display(), tally.programs);
-    assert_eq!(tally.started, 1, "one walk: {:?}", tally.programs);
-    assert_eq!(dus(&tally), 1);
+    println!(
+        "du over {}: {figures:?}, started {:?}",
+        folder.display(),
+        tally.programs
+    );
+    assert_eq!(walks(&tally), 1, "one walk: {:?}", tally.programs);
+    assert!(
+        tally.started <= 2,
+        "the walk, and a wrapper refused before it: {:?}",
+        tally.programs
+    );
     let [Some(root), Some(target), Some(node), missing] = figures[..] else {
         panic!("the folder and both outputs are measured: {figures:?}");
     };
     assert_eq!(missing, None, "a path not there is unmeasured");
-    assert!((256..256 + 64).contains(&target), "the link counted once: {target}");
+    assert!(
+        (256..256 + 64).contains(&target),
+        "the link counted once: {target}"
+    );
     assert!((64..64 + 32).contains(&node), "{node}");
-    assert!(root >= target + node + 16, "the root holds them all: {root}");
+    assert!(
+        root >= target + node + 16,
+        "the root holds them all: {root}"
+    );
     assert!(root < target + node + 16 + 128, "and the link once: {root}");
 }
 
@@ -355,7 +422,7 @@ fn free_space_is_read_with_statfs_on_macos_and_statvfs_elsewhere() {
     let (free, size) = volume::free(dir.path()).unwrap();
 
     // `df -kP`, which reads the same call, as the independent figure.
-    let out = Command::new("df").args(["-kP"]).arg(dir.path()).output().unwrap();
+    let out = crate::forklock::output(Command::new("df").arg("-kP").arg(dir.path())).unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     let line = text.lines().nth(1).unwrap();
     let words: Vec<u64> = line
@@ -363,16 +430,24 @@ fn free_space_is_read_with_statfs_on_macos_and_statvfs_elsewhere() {
         .filter_map(|word| word.parse().ok())
         .collect();
     let (blocks, available) = (words[0], words[2]);
-    eprintln!(
+    println!(
         "{} on {}: free {free} of {size} bytes; df: {available} of {blocks} KiB",
-        if cfg!(target_os = "macos") { "statfs" } else { "statvfs" },
+        if cfg!(target_os = "macos") {
+            "statfs"
+        } else {
+            "statvfs"
+        },
         dir.path().display()
     );
     assert_eq!(size, blocks * 1024, "the size is df's");
     let drift = free.abs_diff(available * 1024);
-    assert!(drift < 256 * 1024 * 1024, "free is df's, give or take a write: {drift}");
+    assert!(
+        drift < 256 * 1024 * 1024,
+        "free is df's, give or take a write: {drift}"
+    );
 }
 
+#[cfg(unix)]
 #[test]
 fn a_restart_shows_sizes_before_any_du() {
     let data = tempfile::tempdir().unwrap();
@@ -398,7 +473,10 @@ fn a_restart_shows_sizes_before_any_du() {
 
     assert_eq!(
         restarted.get(&lane),
-        Some(&FolderSizes { dirty: true, ..kept }),
+        Some(&FolderSizes {
+            dirty: true,
+            ..kept
+        }),
         "the kept figures, and that the folder is still due"
     );
     assert_eq!(measure.calls(), 0, "answered with no du");
@@ -414,6 +492,7 @@ fn a_restart_shows_sizes_before_any_du() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn a_moved_project_starts_with_no_sizes() {
     let data = tempfile::tempdir().unwrap();
@@ -452,7 +531,11 @@ fn an_unmeasured_folder_keeps_no_size_never_zero() {
     };
     let sizes = measured.sizes(5);
     assert_eq!(sizes.total, None);
-    assert_eq!(sizes.build_outputs, Some(0), "no build outputs is a known 0");
+    assert_eq!(
+        sizes.build_outputs,
+        Some(0),
+        "no build outputs is a known 0"
+    );
     let measured = Measured {
         total_kb: Some(2),
         outputs: vec![(PathBuf::from("/f/target"), Kind::Target, None)],
