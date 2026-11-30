@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796007044124,
+  "lastUpdate": 1796010859195,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -62034,6 +62034,48 @@ window.BENCHMARK_DATA = {
             "value": 101.85672,
             "unit": "ms",
             "extra": "median of 5 runs: 100.405, 101.512, 101.857, 101.941, 102.211 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "5bb41894f6033686a4eb747799670da28f68b9a1",
+          "message": "sweep.rs holds the effort's types, Limits and the Records seam (V1.1, #8128) (#8343)\n\n* sweep: V1.1's tests, red before the module (#8128)\n\nThe unit tests of sweep's types, Limits, the Records seam and the mark id;\nthe compile test that names every type design §13 lists for V1; and the\nno-sleep lint's planted-sleep case for sweep's files. Red: the module is a stub.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n* sweep: the effort's types, Limits and the Records seam (#8128)\n\ncrates/purlis-core/src/sweep.rs holds what every later ticket of map #7990\nspeaks: Asked, Mode, Scope, Folder, Trigger, BranchPolicy, Swept, Kept and\nPruneKept's mapping onto it, Removal, Because, Failure, FailWhy, Step, Mark\nand its clock-minted id, RemovedLine, the Records trait with a counting fake,\nRecovered, Cleared and Limits. prune's Asker moves here with the derivation\nof who judges (ADR 0110 §5); prune imports it. Nothing reads, removes or\nstarts a timer. Removed's line shape, trigger_request among it (D26.10), is\nrecorded in plane-format.md; nothing writes the store yet.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n* sweep: review fixes (#8128)\n\nA gone folder whose task runs maps onto Kept::Task; a Removed line's id is a\nULID; the limit scan follows escapes, raw strings, char literals and strings\nacross lines (its own test, seen red without escapes); the counting fake's\ntest claims only the counting; mark ids say they sort by millisecond.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n* sweep: red tests, an unreadable record or lock is an error (D26.11)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n* sweep: open_marks and lock_mark answer io::Result (D26.11)\n\nAn intent record that cannot be read is an error, never \"nothing open\", and\na lock that cannot be opened is an error, never \"another holds it\": every\ncaller holds on Err and keeps the folder. The counting fake gains a failure\nmode, through which both are tested.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n* sweep: prune says its kept reasons from PruneKept, one copy of the words (#8128)\n\nprune's why_kept and gone_folder answer a PruneKept, and the Kept lines are\nprinted through Kept::from, so the words live once, in sweep. The kept-reason\ntable pins every reason to today's literal, collecting each mismatch (seen red\nrow by row against mutated words). The Removed line's test pins a trigger with\na stray request and the always-written title and bytes_freed, which\nplane-format.md now says. The compile test opens unsteered, as every it test does.\nGoneNotFinished keeps folding into Unread: carrying its NotFinished would\nchange prune's words.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T03:10:10Z",
+          "tree_id": "9eb01045f4f7cc3b544ca8f8617a6f51ed2195f5",
+          "url": "https://github.com/purlis/purlis/commit/5bb41894f6033686a4eb747799670da28f68b9a1"
+        },
+        "date": 1796010852855,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.568169,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.563, 0.568, 0.568, 0.570, 0.576 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.282360500000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.243, 16.264, 16.282, 16.310, 16.423 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.5527255,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.703, 101.863, 102.553, 102.584, 104.385 ms"
           }
         ]
       }
