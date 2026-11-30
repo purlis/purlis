@@ -94,7 +94,7 @@ impl HeldForge for Forge {
         _: &HeadSha,
         _: bool,
         second: Option<&Secret>,
-    ) -> Result<(), PushError> {
+    ) -> Result<HeadSha, PushError> {
         self.pushed.lock().unwrap().push(format!(
             "{} {} {} second:{}",
             repo.as_str(),
@@ -102,7 +102,7 @@ impl HeldForge for Forge {
             tip.as_str(),
             second.is_some()
         ));
-        Ok(())
+        Ok(sha('e'))
     }
 }
 

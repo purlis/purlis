@@ -26,6 +26,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use purlis_core::forge::accounts::{self, ForgeAccount};
 use purlis_core::forge::confirmed::{self, Admission, ConfirmedRepo, Serving};
+use purlis_core::forge::createdbranches::CreatedBranch;
 use purlis_core::forge::credential::{
     CredentialError as SourceError, CredentialSource as HostSource, SignedIn,
 };
@@ -38,8 +39,9 @@ use purlis_core::forge::transport::Transport;
 use purlis_core::forge::{Forge, ForgeError};
 use purlis_core::forgewire::{ExposeSecret, SecretString};
 use purlis_core::heldact::{
-    FetchingTrees, Handoff, HeldContext, NoClone, OwnedWorld, PushCheck, Quarantine, Recorded,
-    Requested, TipFiles, Trees, Unavailable, WorkflowCredential, check_push_since,
+    Act, FetchingTrees, Handoff, HeldContext, NoClone, NotAdopted, OwnedWorld, PushCheck,
+    Quarantine, Recorded, Requested, TipFiles, Trees, Unavailable, WorkflowCredential,
+    check_push_since, follow_published, published_as_approved,
 };
 use purlis_core::mergehold::{Base, HeadSha, Repo, Request};
 use purlis_core::secrets::keyring::Secret;
@@ -62,7 +64,28 @@ type Key = (u32, String);
 #[derive(Default)]
 pub struct Quarantines {
     kept: Mutex<Vec<(Key, Arc<Quarantine>)>>,
+    /// Whose push each kept quarantine was read from, by the same key (#8273).
+    pushers: Mutex<Vec<(Key, Arc<Pusher>)>>,
     fetching: AtomicUsize,
+}
+
+/// **Whose held push a quarantine was read from** (#8273): the route that checked it and let it
+/// through as the chat's own, the chat's clone, and the branch as the route would have recorded
+/// it, at the tip the person is asked about. What a press's published commit is recorded and
+/// followed by.
+pub(crate) struct Pusher {
+    pub(crate) proxy: Arc<ForgeProxy>,
+    /// The chat's run, as its route names it.
+    pub(crate) run: ChatId,
+    pub(crate) clone: PathBuf,
+    /// Its `tip` is the tip the push was of.
+    pub(crate) created: CreatedBranch,
+}
+
+/// Where a push was read for: the repo's forge id and the chat's clone of it.
+pub(crate) struct PushedAt {
+    pub(crate) repo_id: u64,
+    pub(crate) clone: PathBuf,
 }
 
 /// A place among the [`MOST_FETCHING`], given back when dropped.
@@ -85,7 +108,7 @@ impl Quarantines {
             .map(|_| Fetching(&self.fetching))
     }
 
-    fn keep(&self, session: u32, repo: &str, quarantine: Quarantine) {
+    fn keep(&self, session: u32, repo: &str, quarantine: Quarantine, pusher: Pusher) {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         let key = (session, repo.to_ascii_lowercase());
         kept.retain(|(of, _)| *of != key);
@@ -93,7 +116,24 @@ impl Quarantines {
         while kept.len() >= MOST_KEPT {
             kept.remove(0);
         }
-        kept.push((key, Arc::new(quarantine)));
+        kept.push((key.clone(), Arc::new(quarantine)));
+        let mut pushers = self.pushers.lock().unwrap_or_else(PoisonError::into_inner);
+        pushers.retain(|(of, _)| kept.iter().any(|(still, _)| still == of) && *of != key);
+        pushers.push((key, Arc::new(pusher)));
+    }
+
+    /// The quarantine of chat `session`'s push to `repo`, and whose push it was.
+    fn pushed_from(&self, session: u32, repo: &str) -> Option<(Arc<Quarantine>, Arc<Pusher>)> {
+        let key = (session, repo.to_ascii_lowercase());
+        let quarantine = self.of(session, repo)?;
+        let pusher = self
+            .pushers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|(of, _)| *of == key)
+            .map(|(_, pusher)| pusher.clone())?;
+        Some((quarantine, pusher))
     }
 
     fn of(&self, session: u32, repo: &str) -> Option<Arc<Quarantine>> {
@@ -113,11 +153,19 @@ impl Quarantines {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|(of, _)| *of != key);
+        self.pushers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(of, _)| *of != key);
     }
 
     /// A chat's session closed: none of its pushes waits.
     pub fn forget(&self, session: u32) {
         self.kept
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|((of, _), _)| *of != session);
+        self.pushers
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|((of, _), _)| *of != session);
@@ -498,6 +546,79 @@ impl HeldContext for ProjectContext {
             _ => "purlis did not hold this merge.".to_owned(),
         }
     }
+
+    /// **The chat's branch follows the commit the person's press published** (#8273), where it
+    /// is the push approved, read in the push's own quarantine. Its quarantine goes after.
+    fn pushed(&self, session: u32, act: &Act, published: &HeadSha) -> Option<String> {
+        let Act::CiPush {
+            repo, branch, tip, ..
+        } = act
+        else {
+            return None;
+        };
+        let said = match self.quarantines.pushed_from(session, repo.as_str()) {
+            None => NotAdopted::NotApproved(
+                "purlis no longer holds what the push was read from".to_owned(),
+            )
+            .to_string(),
+            Some((quarantine, pusher)) => match self
+                .served(repo)
+                .and_then(|served| self.compare_source(&served))
+            {
+                Ok(from) => follow_held_push(&quarantine, &pusher, &from, branch, tip, published),
+                Err(why) => NotAdopted::NotApproved(format!(
+                    "it could not reach the forge to read that commit ({why})"
+                ))
+                .to_string(),
+            },
+        };
+        self.quarantines.release(session, repo.as_str());
+        Some(said)
+    }
+}
+
+/// **The chat's branch brought to `published`**, the commit the person's press of `pusher`'s push
+/// of `tip` to `branch` published, and the sentence of what was done (#8273):
+///
+/// 1. it is the push approved, read in `quarantine` once fetched there by `from`: the tip's tree,
+///    on the tip's history ([`published_as_approved`]). Otherwise nothing is recorded or moved.
+/// 2. it is recorded as the chat's own tip on the branch, as the route records a push it let
+///    through ([`ForgeProxy::confirm_held_push`]): the chat's next push and update-branch, and
+///    those of the chat that dispatched it, start from it.
+/// 3. the chat's branch moves to it from `tip`, keeping its working tree ([`follow_published`]).
+pub(crate) fn follow_held_push(
+    quarantine: &Quarantine,
+    pusher: &Pusher,
+    from: &dyn purlis_core::heldact::BaseObjects,
+    branch: &Base,
+    tip: &HeadSha,
+    published: &HeadSha,
+) -> String {
+    if pusher.created.branch != branch.as_str() || pusher.created.tip != tip.as_str() {
+        return NotAdopted::NotApproved(
+            "the push it holds is not the one the person approved".to_owned(),
+        )
+        .to_string();
+    }
+    if let Err(why) = published_as_approved(quarantine, from, tip, published) {
+        tracing::warn!(branch = %branch.as_str(), "a published CI-file push is not followed: {why}");
+        return why.to_string();
+    }
+    pusher.proxy.confirm_held_push(
+        &pusher.run,
+        &[CreatedBranch {
+            tip: published.as_str().to_owned(),
+            ..pusher.created.clone()
+        }],
+    );
+    match follow_published(quarantine, &pusher.clone, branch, tip, published) {
+        Ok(_) => format!(
+            "The chat's {} is at {} now, as on the forge, so it pushes on from there.",
+            branch.as_str(),
+            &published.as_str()[..12]
+        ),
+        Err(why) => why.to_string(),
+    }
 }
 
 /// **The check of a push's objects** (ADR 0128 D8.3), made before the listener sends a push on.
@@ -602,7 +723,11 @@ impl PushGate for CiPushGate {
             };
             Ok((forge, Box::new(from)))
         };
-        self.read_push(chat, session, &repo, push, &sources)
+        let at = PushedAt {
+            repo_id: served.repo.repo_id,
+            clone: served.clone.clone(),
+        };
+        self.read_push(chat, session, &repo, push, &at, &sources)
     }
 }
 
@@ -622,6 +747,7 @@ impl CiPushGate {
         session: u32,
         repo: &Repo,
         push: &PushRead,
+        at: &PushedAt,
         sources: &dyn Fn(std::time::Duration) -> Result<Sources, String>,
     ) -> PushVerdict {
         // One deadline for every fetch of this push, whatever the number of branches it updates.
@@ -652,6 +778,9 @@ impl CiPushGate {
                 created,
                 fast_forward_only: update.fast_forward_only,
                 pack: &push.pack,
+                host: &push.host,
+                repo_path: &push.repo,
+                at,
             };
             if let Err(verdict) =
                 self.read_update(chat, session, forge.as_ref(), from.as_ref(), repo, &one)
@@ -674,6 +803,11 @@ struct Update<'a> {
     /// branch's tip on the forge (floor item 6 of ADR 0125's 2026-11-27 amendment; #7841).
     fast_forward_only: bool,
     pack: &'a [u8],
+    /// The host and the repo's path as the route names them, which its record of a branch is
+    /// keyed by.
+    host: &'a str,
+    repo_path: &'a str,
+    at: &'a PushedAt,
 }
 
 impl CiPushGate {
@@ -699,6 +833,9 @@ impl CiPushGate {
             created,
             fast_forward_only,
             pack,
+            host,
+            repo_path,
+            at,
         } = update;
         let created = *created;
         let refuse = |why: String| {
@@ -806,7 +943,23 @@ impl CiPushGate {
             PushCheck::Hold(_) => {
                 // The ask is made from the quarantine this push was read in, and the press
                 // reads the same one again.
-                self.quarantines.keep(session, repo.as_str(), quarantine);
+                // Whose push it is, as the route would have recorded it had it gone on: what the
+                // commit the press publishes is recorded and followed by (#8273).
+                let pusher = Pusher {
+                    proxy: self.proxy.clone(),
+                    run: chat.clone(),
+                    clone: at.clone.clone(),
+                    created: CreatedBranch {
+                        host: (*host).to_owned(),
+                        repo: repo_path.to_ascii_lowercase(),
+                        repo_id: Some(at.repo_id),
+                        branch: branch.as_str().to_owned(),
+                        tip: tip.as_str().to_owned(),
+                        fast_forward_only: *fast_forward_only,
+                    },
+                };
+                self.quarantines
+                    .keep(session, repo.as_str(), quarantine, pusher);
                 let asked = Requested::CiPush {
                     repo: repo.clone(),
                     branch: branch.clone(),
