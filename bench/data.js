@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796049882774,
+  "lastUpdate": 1796050832165,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -62916,6 +62916,48 @@ window.BENCHMARK_DATA = {
             "value": 102.0226045,
             "unit": "ms",
             "extra": "median of 5 runs: 100.942, 101.781, 102.023, 102.077, 102.646 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "73df90e4200b47e27e8e3fa2b32ad0aa30aa991f",
+          "message": "Benches: 13 MB beside and the panes count move shells beside; the split case is skipped, as nothing can time it (#8367) (#8420)\n\nThe bench plane declares no harness, so Split right asks for one and opens no pane.\nmove beside now takes the session to go beside and the place (right or below), so the\npanes count can keep placing each new shell beside the biggest pane.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P3M8XHNZDCHVSFBRNYKJB7\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T13:04:03Z",
+          "tree_id": "bb28ef41470a835ff170fe792bbd65c8dfc3dd75",
+          "url": "https://github.com/purlis/purlis/commit/73df90e4200b47e27e8e3fa2b32ad0aa30aa991f"
+        },
+        "date": 1796050822606,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.703935,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.686, 0.690, 0.704, 0.704, 0.707 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.579487999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.459, 16.573, 16.579, 16.600, 16.775 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.495375,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.695, 101.409, 101.495, 101.830, 102.696 ms"
           }
         ]
       }
