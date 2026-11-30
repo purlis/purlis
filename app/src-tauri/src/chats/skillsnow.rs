@@ -67,12 +67,13 @@ impl SkillsNow {
     }
 
     /// The stamp now of each chat in `chats`, by `read` where none is kept for what it is read
-    /// from. `read` runs with no lock held. What is kept afterwards is these chats' alone, so a
-    /// closed chat's goes with it.
+    /// from: `read` is handed every such chat's at once, so they share one read (#8320), and
+    /// answers their stamps in the same order. It runs with no lock held. What is kept afterwards
+    /// is these chats' alone, so a closed chat's goes with it.
     pub(super) fn of(
         &self,
         chats: Vec<(u32, ReadFrom)>,
-        read: impl Fn(&ReadFrom) -> Stamp,
+        read: impl FnOnce(&[&ReadFrom]) -> Vec<Stamp>,
     ) -> Vec<(u32, Stamp)> {
         let (watched, forgotten, found) = {
             let kept = self.lock();
@@ -89,10 +90,21 @@ impl SkillsNow {
                 .collect();
             (kept.watched, kept.forgotten, found)
         };
+        let unkept: Vec<&ReadFrom> = found
+            .iter()
+            .filter(|(_, _, stamp)| stamp.is_none())
+            .map(|(_, from, _)| from)
+            .collect();
+        let mut read_now = if unkept.is_empty() {
+            Vec::new()
+        } else {
+            read(&unkept)
+        }
+        .into_iter();
         let now: Vec<(u32, ReadFrom, Stamp)> = found
             .into_iter()
             .map(|(session, from, stamp)| {
-                let stamp = stamp.unwrap_or_else(|| read(&from));
+                let stamp = stamp.unwrap_or_else(|| read_now.next().unwrap_or_default());
                 (session, from, stamp)
             })
             .collect();

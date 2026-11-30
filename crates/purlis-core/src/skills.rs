@@ -1089,16 +1089,16 @@ impl Running<'_> {
     /// Its set, routed as its start routed it ([`lay_out_for_chat`]): from the same built-in
     /// skills, harness, scope, workspace, persona and repo skills (#3245).
     fn set(&self) -> SkillSet {
+        routed(self.built_in, self.at(), self.persona_read(), self.harness)
+    }
+
+    /// The persona whose skills its set holds: none for a Try it's scratch chat.
+    fn persona_read(&self) -> Option<&str> {
         let tried = self
             .start
             .filter(|start| start.on)
             .is_some_and(|start| start.tried);
-        routed(
-            self.built_in,
-            self.at(),
-            self.persona.filter(|_| !tried),
-            self.harness,
-        )
+        self.persona.filter(|_| !tried)
     }
 }
 
@@ -1443,6 +1443,63 @@ pub fn stamp_of(chat: &Running<'_>) -> Stamp {
     Stamp::of(&chat.set(), chat.harness.skills_reload())
 }
 
+/// **[`stamp_of`] each of `chats`, as one read** (#8320): the plane's levels are read once for
+/// every chat that reads them the same way (its scope, workspace, persona, route and built-in
+/// skills), and each `SKILL.md`'s text once for every chat that stamps it. What is the chat's
+/// own, its clone's repo skills, its harness's own skills, its router, pins and budget, is routed
+/// for each chat as [`stamp_of`] routes it, so each stamp is the one [`stamp_of`] gives. The
+/// stamps are in the order of `chats`.
+///
+/// A level written while this reads is read as one moment for the chats that share it, never
+/// as two: the change that wrote it is told after, and the window asks again.
+pub fn stamps_of(chats: &[Running<'_>]) -> Vec<Stamp> {
+    /// What a plane set is read from: its scope and workspace, persona, route and built-in skills.
+    type ReadFrom = (
+        Option<(PathBuf, Option<String>)>,
+        Option<String>,
+        Route,
+        Option<PathBuf>,
+    );
+    let mut sets: Vec<(ReadFrom, SkillSet)> = Vec::new();
+    let mut texts: std::collections::HashMap<PathBuf, Vec<u8>> =
+        std::collections::HashMap::new();
+    chats
+        .iter()
+        .map(|chat| {
+            let at = chat.at();
+            let persona = chat.persona_read();
+            let route = chat.harness.skills();
+            let from: ReadFrom = (
+                at.map(|at| (at.plane.to_path_buf(), at.workspace.map(str::to_owned))),
+                persona.map(str::to_owned),
+                route,
+                chat.built_in.map(Path::to_path_buf),
+            );
+            let set = match sets.iter().find(|(read, _)| *read == from) {
+                Some((_, set)) => set.clone(),
+                None => {
+                    let set = unrouted_set(chat.built_in, at, persona, route, None);
+                    sets.push((from, set.clone()));
+                    set
+                }
+            };
+            let set = routed_set(
+                set,
+                at,
+                persona,
+                route,
+                Some(budget_at(at, chat.harness)),
+            );
+            Stamp::of_reading(&set, chat.harness.skills_reload(), |path| {
+                texts
+                    .entry(path.to_path_buf())
+                    .or_insert_with(|| std::fs::read(path).unwrap_or_default())
+                    .clone()
+            })
+        })
+        .collect()
+}
+
 /// **The set of a chat on `harness` as its listing is routed** (SK-15): one ask, from the
 /// built-in skills in `built_in`, the plane's at `at` where they reach it, and its persona, by
 /// its harness's route and within its budget. The one routing the folder a chat is handed
@@ -1492,6 +1549,20 @@ fn ask(
     harness: Option<&[OnMachine]>,
     budget: Option<Budget>,
 ) -> SkillSet {
+    let set = unrouted_set(built_in, plane, persona, route, harness);
+    routed_set(set, plane, persona, route, budget)
+}
+
+/// [`ask`]'s read of the levels: the set of a chat at `plane`, as `persona`, on `route`, before
+/// what is its own alone (its clone's repo skills, its harness's own, its router and budget) is
+/// applied by [`routed_set`]. Two chats that read it the same way get the same set (#8320).
+fn unrouted_set(
+    built_in: Option<&Path>,
+    plane: Option<PlaneSkills<'_>>,
+    persona: Option<&str>,
+    route: Route,
+    harness: Option<&[OnMachine]>,
+) -> SkillSet {
     let kept = |folder: &Path| match plane {
         Some(at) => crate::profiles::kept_local(at.plane, folder),
         None => Err("there is no plane to ask git about".to_owned()),
@@ -1505,7 +1576,7 @@ fn ask(
         .unwrap_or_default();
     // A workspace or persona folder a running sandboxed chat could have made (SK-9).
     let made = plane.map(|at| levels::made_since(at.plane));
-    let set = purlis_skills::skill_set(
+    purlis_skills::skill_set(
         plane.map(|at| at.plane),
         &Machine {
             built_in,
@@ -1522,7 +1593,18 @@ fn ask(
             turned_off: &off,
             harness: HarnessSkills { route },
         },
-    );
+    )
+}
+
+/// [`ask`]'s routing of `set`, an [`unrouted_set`], for one chat: its harness's own skills taken
+/// out, its clone's repo skills put beside it, and its listing routed within `budget`.
+fn routed_set(
+    set: SkillSet,
+    plane: Option<PlaneSkills<'_>>,
+    persona: Option<&str>,
+    route: Route,
+    budget: Option<Budget>,
+) -> SkillSet {
     // One skill from two sources takes one slot where both are the same (#5737).
     let set = match plane {
         Some(at) => set.without_copies_of(at.own),
