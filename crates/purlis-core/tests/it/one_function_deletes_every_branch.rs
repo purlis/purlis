@@ -602,7 +602,10 @@ fn refs_that_cannot_be_read_keep_the_branch() {
     let answer = dropped(&f, "lane", &tip);
 
     std::fs::remove_file(&packed).unwrap();
-    assert!(matches!(answer, Dropped::Kept(_)), "{answer:?}");
+    let Dropped::Kept(why) = &answer else {
+        panic!("{answer:?}");
+    };
+    assert!(why.contains("would not read the branch's refs"), "{why}");
     assert!(has_branch(&f.clone, "lane"));
     assert_eq!(hidden(&f.clone), "");
 }
