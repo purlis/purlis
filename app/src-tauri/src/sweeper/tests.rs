@@ -132,7 +132,10 @@ fn holding_a_project_starts_one_sweeper_and_releasing_it_stops_it() {
     let planes = sweeping(&clock, &scope, &project, None);
     let plane = planes.open(&project.root);
     let held = planes.held(&plane).expect("held");
-    assert!(held.sweeper_seen().is_some(), "holding it started its sweeper");
+    assert!(
+        held.sweeper_seen().is_some(),
+        "holding it started its sweeper"
+    );
     // After the open sweep it waits for the timer's first due.
     clock.until_waiting(1);
     assert_eq!(planes.open(&project.root), plane, "held once");
@@ -226,7 +229,10 @@ fn run_once_is_counted_in_its_own_scope_and_an_act_only_to_accepted() {
         )
     });
     assert!(listings(&own) >= 1, "{own:?}");
-    assert_eq!(swept.proposed.iter().map(|(at, _)| at).collect::<Vec<_>>(), [&on_base()]);
+    assert_eq!(
+        swept.proposed.iter().map(|(at, _)| at).collect::<Vec<_>>(),
+        [&on_base()]
+    );
 
     // The sweeper's work lands in its own scope, and an act's in none but up to its answer.
     let (clock, scope) = (a_clock(), a_scope());
@@ -300,7 +306,10 @@ fn a_finished_folder_is_kept_until_the_session_host_answers() {
     let plane = planes.open(&project.root);
     let held = planes.held(&plane).expect("held");
     clock.until_waiting(1);
-    let swept = held.sweeper_seen().and_then(|seen| seen.swept).expect("it ran");
+    let swept = held
+        .sweeper_seen()
+        .and_then(|seen| seen.swept)
+        .expect("it ran");
     assert!(swept.proposed.is_empty(), "{swept:?}");
     assert_eq!(
         swept.kept,
@@ -313,7 +322,10 @@ fn a_finished_folder_is_kept_until_the_session_host_answers() {
     host.answered.store(true, Ordering::SeqCst);
     held.hand_to_sweeper(every_folder());
     clock.until_waiting(2);
-    let swept = held.sweeper_seen().and_then(|seen| seen.swept).expect("it ran");
+    let swept = held
+        .sweeper_seen()
+        .and_then(|seen| seen.swept)
+        .expect("it ran");
     assert_eq!(
         swept.proposed.iter().map(|(at, _)| at).collect::<Vec<_>>(),
         [&on_base()]
@@ -330,7 +342,12 @@ fn the_sweepers_thread_holds_no_lock_of_the_plane_while_it_reads_git() {
         held: std::sync::Mutex::new(None),
         reads_held: AtomicBool::new(false),
     });
-    let planes = Arc::new(sweeping(&clock, &scope, &project, Some(Arc::clone(&host) as _)));
+    let planes = Arc::new(sweeping(
+        &clock,
+        &scope,
+        &project,
+        Some(Arc::clone(&host) as _),
+    ));
     let plane = planes.open(&project.root);
     clock.until_waiting(1);
     *host.held.lock().unwrap() = Some((Arc::clone(&planes), plane.clone()));
@@ -338,7 +355,10 @@ fn the_sweepers_thread_holds_no_lock_of_the_plane_while_it_reads_git() {
     // its git would never be let go of.
     planes.held(&plane).unwrap().hand_to_sweeper(every_folder());
     clock.until_waiting(2);
-    assert!(host.reads_held.load(Ordering::SeqCst), "the reads ran inside the run");
+    assert!(
+        host.reads_held.load(Ordering::SeqCst),
+        "the reads ran inside the run"
+    );
     *host.held.lock().unwrap() = None;
     drop(project.dir);
 }
@@ -359,7 +379,10 @@ fn the_window_does_not_know_who_is_open_until_the_chats_are_back() {
     assert!(window.open_chats().unknown);
 
     // The control: opened and put back, its chats are known, and none is open.
-    let plane = match planes.open_if_approved(&project.root).expect("it is a plane") {
+    let plane = match planes
+        .open_if_approved(&project.root)
+        .expect("it is a plane")
+    {
         crate::planes::Opening::Open(plane) => plane,
         crate::planes::Opening::Ask(ask) => planes
             .approve_and_open(&project.root, &ask.contributes)
@@ -368,6 +391,9 @@ fn the_window_does_not_know_who_is_open_until_the_chats_are_back() {
     let held = planes.held(&plane).expect("held");
     assert!(held.chats_are_back());
     let known = crate::sweeper::Window(Arc::downgrade(&held)).open_chats();
-    assert!(!known.unknown && !known.unnamed && known.stand_at.is_empty(), "{known:?}");
+    assert!(
+        !known.unknown && !known.unnamed && known.stand_at.is_empty(),
+        "{known:?}"
+    );
     drop(project.dir);
 }

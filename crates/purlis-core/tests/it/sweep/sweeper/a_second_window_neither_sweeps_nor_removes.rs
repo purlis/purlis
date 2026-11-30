@@ -23,7 +23,11 @@ fn a_second_window_neither_sweeps_nor_removes() {
     let mut other = holder(state.path());
     let clock = Arc::new(VirtualClock::new(1_764_000_000_000, 0));
     let asked = Asked::default();
-    let second = started(recording(plane.path(), state.path(), &clock, &asked), &clock, 1);
+    let second = started(
+        recording(plane.path(), state.path(), &clock, &asked),
+        &clock,
+        1,
+    );
 
     let seen = second.seen();
     let standing = seen.standing.clone().expect("it tried the lock");
@@ -45,7 +49,10 @@ fn a_second_window_neither_sweeps_nor_removes() {
     clock.until_waiting(3);
     let seen = second.seen();
     assert_eq!((seen.runs, seen.records_read), (0, 2), "{seen:?}");
-    assert!(asked.lock().unwrap().is_empty(), "it proposes nothing of its own");
+    assert!(
+        asked.lock().unwrap().is_empty(),
+        "it proposes nothing of its own"
+    );
 
     // The other app quits; at the next tick this one takes over and sweeps.
     other.exits();

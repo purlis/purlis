@@ -108,7 +108,10 @@ pub fn holder(state: &Path) -> Holder {
         if said == "held" {
             return holder;
         }
-        assert!(!said.starts_with("refused"), "the child was refused: {said}");
+        assert!(
+            !said.starts_with("refused"),
+            "the child was refused: {said}"
+        );
     }
 }
 
@@ -120,7 +123,10 @@ pub struct Recording(pub Asked);
 
 impl Steps for Recording {
     fn recover(&self, limiter: &Limiter) {
-        self.0.lock().unwrap().push(format!("recover {}", limiter.width));
+        self.0
+            .lock()
+            .unwrap()
+            .push(format!("recover {}", limiter.width));
     }
 
     fn sweep(&self, pending: &Pending, limiter: &Limiter) -> Swept {
@@ -132,7 +138,10 @@ impl Steps for Recording {
     }
 
     fn measure(&self, limiter: &Limiter) {
-        self.0.lock().unwrap().push(format!("measure {}", limiter.width));
+        self.0
+            .lock()
+            .unwrap()
+            .push(format!("measure {}", limiter.width));
     }
 }
 

@@ -38,7 +38,11 @@ fn a_folder_purlis_may_not_touch_says_so() {
         std::fs::set_permissions(state.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
         let clock = Arc::new(VirtualClock::new(1_764_000_000_000, 0));
         let asked = Asked::default();
-        let sweeper = started(recording(plane.path(), state.path(), &clock, &asked), &clock, 1);
+        let sweeper = started(
+            recording(plane.path(), state.path(), &clock, &asked),
+            &clock,
+            1,
+        );
         let seen = sweeper.seen();
         drop(sweeper);
         std::fs::set_permissions(state.path(), std::fs::Permissions::from_mode(0o700)).unwrap();

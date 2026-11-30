@@ -27,7 +27,11 @@ fn a_second_sweeper_cannot_take_the_lock_and_does_not_run() {
 
     let clock = Arc::new(VirtualClock::new(1_764_000_000_000, 0));
     let asked = Asked::default();
-    let second = started(recording(plane.path(), state.path(), &clock, &asked), &clock, 1);
+    let second = started(
+        recording(plane.path(), state.path(), &clock, &asked),
+        &clock,
+        1,
+    );
     let seen = second.seen();
     assert_eq!(seen.standing, Some(Standing::AnotherWindow));
     assert_eq!((seen.runs, asked.lock().unwrap().len()), (0, 0), "{seen:?}");
@@ -36,7 +40,11 @@ fn a_second_sweeper_cannot_take_the_lock_and_does_not_run() {
     // The control: with the other app gone, the same project's sweeper runs once.
     other.exits();
     let clock = Arc::new(VirtualClock::new(1_764_000_000_000, 0));
-    let first = started(recording(plane.path(), state.path(), &clock, &asked), &clock, 1);
+    let first = started(
+        recording(plane.path(), state.path(), &clock, &asked),
+        &clock,
+        1,
+    );
     assert_eq!(first.seen().standing, Some(Standing::Sweeps));
     assert_eq!(first.seen().runs, 1);
     assert_eq!(

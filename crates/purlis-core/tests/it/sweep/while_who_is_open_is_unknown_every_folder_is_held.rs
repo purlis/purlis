@@ -30,7 +30,13 @@ fn while_who_is_open_is_unknown_every_folder_is_held() {
         unknown: true,
         ..OpenChats::nobody()
     };
-    let (held, _) = swept_with(&f.plane, every(), Mode::Propose, &Counting::default(), &unknown);
+    let (held, _) = swept_with(
+        &f.plane,
+        every(),
+        Mode::Propose,
+        &Counting::default(),
+        &unknown,
+    );
     assert!(held.proposed.is_empty(), "{held:?}");
     assert_eq!(
         held.kept,

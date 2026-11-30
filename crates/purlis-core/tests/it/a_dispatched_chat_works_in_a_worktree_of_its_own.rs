@@ -1284,7 +1284,10 @@ fn tidy_keeps_every_finished_folder_of_a_workspace_whose_claims_or_open_chats_ca
         ..dispatchplace::OpenChats::nobody()
     };
     assert_eq!(tidy(&unknown), Tidied::Kept);
-    assert!(finished.path.is_dir(), "an unanswered host may have a chat there");
+    assert!(
+        finished.path.is_dir(),
+        "an unanswered host may have a chat there"
+    );
 
     // Another device's claim log that cannot be read: bytes that are not text, which no one
     // reads as a log, root included.

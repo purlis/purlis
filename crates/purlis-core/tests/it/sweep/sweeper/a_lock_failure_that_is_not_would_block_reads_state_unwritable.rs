@@ -45,6 +45,9 @@ fn a_lock_failure_that_is_not_would_block_reads_state_unwritable() {
 
     // The control: only `WouldBlock` is another window.
     let blocked = Lock::of(Err(std::fs::TryLockError::WouldBlock), at);
-    assert_eq!(blocked.standing().because(false), Because::AnotherWindowSweeps);
+    assert_eq!(
+        blocked.standing().because(false),
+        Because::AnotherWindowSweeps
+    );
     assert_eq!(blocked.standing().because(true), Because::NewerVersion);
 }

@@ -23,7 +23,11 @@ fn the_sweepers_thread_runs_recover_then_the_sweep_then_the_measure_pass_on_one_
     let state = tempfile::tempdir().unwrap();
     let clock = Arc::new(VirtualClock::new(1_764_000_000_000, 0));
     let asked = Asked::default();
-    let sweeper = started(recording(plane.path(), state.path(), &clock, &asked), &clock, 1);
+    let sweeper = started(
+        recording(plane.path(), state.path(), &clock, &asked),
+        &clock,
+        1,
+    );
     let handed = sweeper.hand(Pending {
         scope: Scope::Every { ws: Vec::new() },
         trigger: Trigger::You,
