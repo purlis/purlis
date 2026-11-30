@@ -60,6 +60,10 @@ thread_local! {
     /// The config home a test stands in for the person's, so no test reads or writes theirs.
     pub(crate) static TEST_CONFIG_HOME: std::cell::RefCell<Option<PathBuf>> =
         const { std::cell::RefCell::new(None) };
+    /// A test on this thread reads no volume's UUID, as on a volume that has none or where the
+    /// read fails ([`purlis_same_user::volume::uuid_of`]).
+    pub(crate) static TEST_NO_VOLUME_UUID: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
 }
 
 /// **A config home of the test's own**, for as long as this value lives (#3507): for a test that
@@ -132,8 +136,9 @@ pub(crate) fn config_home() -> Option<PathBuf> {
 /// volumes mount, so after a reboot the same clone had another key and every record kept for it
 /// read as missing (its trust, its confirmed repos, its grants). **A volume whose UUID cannot be
 /// read** ([`purlis_same_user::volume::uuid_of`]) **keeps the key it had before #8359**, its
-/// `st_dev` beside each inode, so it is no weaker than it was. Records kept under the older key
-/// move to this one once ([`crate::rekey`]).
+/// `st_dev` beside each inode, so it is no weaker than it was, and takes no record kept under
+/// another device number. On a volume with a UUID, records kept under the older key move to this
+/// one once ([`crate::rekey`]).
 pub fn clone_key(root: &Path) -> String {
     let real = super::real(root);
     key_of(&real, &real)
@@ -141,17 +146,21 @@ pub fn clone_key(root: &Path) -> String {
 
 /// **The clone's key now, and the keys it had before #8359** ([`legacy_keys_of`]), from one look
 /// at its folder and its `.git`. The older ones never hold the key now.
-pub fn clone_keys(root: &Path) -> (String, Vec<String>) {
+///
+/// **`None` where the folder is not there or its volume's UUID cannot be read** (round 3 of
+/// #8442): such a clone's key holds `st_dev` as it did before #8359, so a record under another
+/// device number is another volume's and is never this clone's, and nothing is known yet of what
+/// a later look, once the UUID reads, would move.
+pub fn clone_keys(root: &Path) -> Option<(String, Vec<String>)> {
     let real = super::real(root);
-    let (folder, git) = (seen(&real), seen(&real.join(".git")));
-    let now = key_from(&real, folder.as_ref(), git.as_ref());
-    let older = folder
-        .map(|folder| legacy_keys_of(&real, &folder, git.as_ref()))
-        .unwrap_or_default()
+    let (folder, git) = (seen(&real)?, seen(&real.join(".git")));
+    folder.volume.as_ref()?;
+    let now = key_from(&real, Some(&folder), git.as_ref());
+    let older = legacy_keys_of(&real, &folder, git.as_ref())
         .into_iter()
         .filter(|key| *key != now)
         .collect();
-    (now, older)
+    Some((now, older))
 }
 
 /// One folder as a key names it: its device number, its inode and its volume's UUID, all read by
@@ -183,7 +192,7 @@ fn seen(folder: &Path) -> Option<Seen> {
         Some(Seen {
             dev: meta.dev(),
             ino: meta.ino(),
-            volume: purlis_same_user::volume::uuid_of(folder, meta.dev()),
+            volume: volume_of(folder, meta.dev()),
         })
     }
     #[cfg(not(unix))]
@@ -191,6 +200,17 @@ fn seen(folder: &Path) -> Option<Seen> {
         let _ = folder;
         None
     }
+}
+
+/// The UUID of the volume `folder` is on ([`purlis_same_user::volume::uuid_of`]), `dev` its
+/// `st_dev`.
+#[cfg(unix)]
+fn volume_of(folder: &Path, dev: u64) -> Option<String> {
+    #[cfg(test)]
+    if TEST_NO_VOLUME_UUID.with(std::cell::Cell::get) {
+        return None;
+    }
+    purlis_same_user::volume::uuid_of(folder, dev)
 }
 
 /// [`clone_key`] for a clone whose real path was `spelled`, its `.git` now in `at`.

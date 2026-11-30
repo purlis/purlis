@@ -19,7 +19,9 @@
 //! device number ([`crate::sandbox::local::clone_keys`]): a folder made again, another repository
 //! cloned into the same place, or a copy elsewhere has other inodes or another path, so its record
 //! matches nothing and stays where it is, as untrusted as before. A clone that has a record under
-//! its new key already keeps it, and nothing older replaces it.
+//! its new key already keeps it, and nothing older replaces it. **A clone whose volume UUID
+//! cannot be read takes nothing** (round 3 of #8442): its key holds `st_dev` as before #8359, so
+//! a record under another device number is another volume's.
 //!
 //! Run by the host alone, where the window reads a project's clones
 //! ([`crate::windowonly::look_at_clones`]): the config home is denied to every chat.
@@ -63,19 +65,21 @@ pub fn clones_of(root: &Path) -> Vec<PathBuf> {
 /// and the app's log says so: its records stay unmatched, which fails closed.
 ///
 /// Each clone is moved once per run of the app: the window reads a project's clones at every open
-/// and switch, and a clone already moved has nothing older left.
+/// and switch, and a clone already moved has nothing older left. A clone whose keys could not be
+/// read ([`crate::sandbox::local::clone_keys`]) is not done: a later look may move its records.
 pub fn project(root: &Path, config_root: &Path) -> Moved {
     static DONE: Mutex<BTreeSet<(PathBuf, PathBuf)>> = Mutex::new(BTreeSet::new());
+    let done = || DONE.lock().unwrap_or_else(|e| e.into_inner());
     let mut moved = Moved::default();
     for clone in clones_of(root) {
-        let first = DONE
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert((config_root.to_path_buf(), clone.clone()));
-        if !first {
+        let at = (config_root.to_path_buf(), clone.clone());
+        if !done().insert(at.clone()) {
             continue;
         }
-        let one = clone_records(config_root, &clone);
+        let Some(one) = clone_records(config_root, &clone) else {
+            done().remove(&at);
+            continue;
+        };
         moved.trusted += one.trusted;
         moved.confirmed += one.confirmed;
         moved.files += one.files;
@@ -93,11 +97,12 @@ pub fn project(root: &Path, config_root: &Path) -> Moved {
     moved
 }
 
-/// [`project`] for one clone.
-pub fn clone_records(config_root: &Path, clone: &Path) -> Moved {
-    let (now, older) = crate::sandbox::local::clone_keys(clone);
+/// [`project`] for one clone: `None` where its keys could not be read
+/// ([`crate::sandbox::local::clone_keys`]), so nothing was looked at.
+pub fn clone_records(config_root: &Path, clone: &Path) -> Option<Moved> {
+    let (now, older) = crate::sandbox::local::clone_keys(clone)?;
     if older.is_empty() {
-        return Moved::default();
+        return Some(Moved::default());
     }
     let trusted = usize::from(trust(config_root, &older, &now));
     let confirmed = match crate::forge::confirmed::rekey(config_root, &older, &now) {
@@ -108,11 +113,11 @@ pub fn clone_records(config_root: &Path, clone: &Path) -> Moved {
         }
     };
     let files = usize::from(own_file(config_root, &older, &now));
-    Moved {
+    Some(Moved {
         trusted,
         confirmed,
         files,
-    }
+    })
 }
 
 /// The trust list's record of the clone under one of `older`, moved to `now`. Where several older

@@ -64,7 +64,7 @@ fn a_changed_device_number_keeps_the_clone_trusted() {
         "not read before it moves"
     );
 
-    let moved = clone_records(config.path(), &clone);
+    let moved = clone_records(config.path(), &clone).unwrap();
 
     assert_eq!(moved.trusted, 1, "{moved:?}");
     assert!(vouch::trusted(config.path(), &clone));
@@ -82,7 +82,7 @@ fn the_key_holds_no_device_number() {
     let dir = tempfile::tempdir().unwrap();
     let clone = clone_in(dir.path());
     let key = clone_key(&clone);
-    let (now, older) = clone_keys(&clone);
+    let (now, older) = clone_keys(&clone).unwrap();
     assert_eq!(now, key);
     assert!(!older.contains(&key), "{key} is an older key");
 }
@@ -104,7 +104,7 @@ fn another_volume_with_the_same_path_and_inodes_is_untrusted() {
     assert_ne!(elsewhere, clone_key(&clone));
     trust_under(config.path(), &elsewhere);
 
-    let moved = clone_records(config.path(), &clone);
+    let moved = clone_records(config.path(), &clone).unwrap();
 
     assert_eq!(moved, Moved::default());
     assert!(!vouch::trusted(config.path(), &clone));
@@ -134,7 +134,7 @@ fn the_migration_moves_only_records_whose_path_and_inodes_match() {
     }
     let before = read_push_remotes(config.path());
 
-    let moved = clone_records(config.path(), &clone);
+    let moved = clone_records(config.path(), &clone).unwrap();
 
     assert_eq!(moved, Moved::default());
     assert!(!vouch::trusted(config.path(), &clone));
@@ -155,7 +155,7 @@ fn a_record_under_the_key_now_is_never_replaced() {
     );
     write_push_remotes(config.path(), &recorded).unwrap();
 
-    clone_records(config.path(), &clone);
+    clone_records(config.path(), &clone).unwrap();
 
     assert_eq!(
         vouch::recorded_remote(config.path(), &clone).as_deref(),
@@ -199,7 +199,7 @@ fn each_store_reads_the_new_key_after_the_move() {
             .is_empty()
     );
 
-    let moved = clone_records(config.path(), &clone);
+    let moved = clone_records(config.path(), &clone).unwrap();
 
     assert_eq!(
         moved,
@@ -320,7 +320,7 @@ fn moving_the_clone_s_own_file_takes_its_other_older_files_out() {
     );
     let theirs = grants_under(config.path(), "0123456789abcdef", "{}");
 
-    let moved = clone_records(config.path(), &clone);
+    let moved = clone_records(config.path(), &clone).unwrap();
 
     assert_eq!(moved.files, 1, "{moved:?}");
     let to = under_now.with_file_name(format!("{}.json", clone_key(&clone)));
@@ -342,9 +342,70 @@ fn a_file_under_the_key_now_stays_and_the_older_one_goes() {
         "{\"offer\":\"before\"}",
     );
 
-    let moved = clone_records(config.path(), &clone);
+    let moved = clone_records(config.path(), &clone).unwrap();
 
     assert_eq!(moved.files, 0, "{moved:?}");
     assert_eq!(std::fs::read_to_string(now).unwrap(), "{\"offer\":\"now\"}");
     assert!(!old.exists(), "the older file is taken out");
+}
+
+/// No volume UUID is read on this thread while this value lives.
+struct NoVolumeUuid;
+
+impl NoVolumeUuid {
+    fn new() -> Self {
+        local::TEST_NO_VOLUME_UUID.with(|no| no.set(true));
+        Self
+    }
+}
+
+impl Drop for NoVolumeUuid {
+    fn drop(&mut self) {
+        local::TEST_NO_VOLUME_UUID.with(|no| no.set(false));
+    }
+}
+
+/// **A clone on a volume with no UUID takes no record from another device number's key** (round
+/// 3 of #8442): its key holds `st_dev`, so a record under another device number with the same
+/// path and inodes is another volume's, as it was before #8359, and stays where it is.
+#[test]
+fn a_no_uuid_clone_takes_no_record_from_another_device_number_s_key() {
+    let (dir, config) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let clone = clone_in(dir.path());
+    let other = key_under_device(&clone, another_device(&clone));
+    let _no_uuid = NoVolumeUuid::new();
+    if other == clone_key(&clone) {
+        // Elsewhere than macOS only the device number it has now is tried: nothing is another's.
+        return;
+    }
+    trust_under(config.path(), &other);
+    let before = read_push_remotes(config.path());
+
+    let moved = clone_records(config.path(), &clone);
+
+    assert_eq!(moved, None, "nothing is looked at");
+    assert!(!vouch::trusted(config.path(), &clone));
+    assert_eq!(read_push_remotes(config.path()), before);
+}
+
+/// **A clone whose volume UUID could not be read is not done for the run** (round 3 of #8442):
+/// nothing was moved for it, so a later look in the same run, once the UUID reads, moves its
+/// records.
+#[test]
+fn a_clone_whose_uuid_read_fails_migrates_once_it_reads() {
+    let (dir, config) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let clone = clone_in(dir.path());
+    trust_under(
+        config.path(),
+        &key_under_device(&clone, another_device(&clone)),
+    );
+    {
+        let _no_uuid = NoVolumeUuid::new();
+        assert_eq!(project(&clone, config.path()), Moved::default());
+    }
+
+    let moved = project(&clone, config.path());
+
+    assert_eq!(moved.trusted, 1, "{moved:?}");
+    assert!(vouch::trusted(config.path(), &clone));
 }
