@@ -141,8 +141,9 @@
 //!   its own window's, another window's, or anything for a link that named none. A program's
 //!   note stays the window's on its own host: **the desktop's relay keeps the window's note of
 //!   each program it relays, and never sends it on** (1.102, #3380), so a link between hosts
-//!   still keeps none. The relay keeps it as that window's, by the name it gives the window's
-//!   link, and puts it only into what the runner answers a link of that same window.
+//!   still keeps none. The relaying host keeps it as that window's, by the runner, the name it
+//!   gives the window's link and the program, and puts it only into what that runner answers a
+//!   link of that same window: notes come only from the relay the window wrote them to.
 //! - **A window takes back its own runner chats' sandboxes after a re-link, and only its own**
 //!   (1.22, #2511, ruled 2026-10-17). `take_back` is the desktop's relay's own word over the
 //!   link between hosts, never a client's: on each link it makes for one window it names that

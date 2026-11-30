@@ -238,21 +238,40 @@ pub(crate) async fn a_bare_link_to<H: session::Host>(
     hosting: H,
     closed: impl FnOnce() + Send + 'static,
 ) -> Result<Link, String> {
+    let (a, b) = tokio::io::duplex(1 << 20);
+    a_bare_link_over_then(a, b, hosting, closed).await
+}
+
+/// [`a_bare_link_to`], the window speaking over `windows_end` and the host over `hosts_end`:
+/// two ends a test joins as it likes, a line it can cut among them.
+pub(crate) async fn a_bare_link_over<H: session::Host>(
+    windows_end: tokio::io::DuplexStream,
+    hosts_end: tokio::io::DuplexStream,
+    hosting: H,
+) -> Result<Link, String> {
+    a_bare_link_over_then(windows_end, hosts_end, hosting, || {}).await
+}
+
+async fn a_bare_link_over_then<H: session::Host>(
+    windows_end: tokio::io::DuplexStream,
+    hosts_end: tokio::io::DuplexStream,
+    hosting: H,
+    closed: impl FnOnce() + Send + 'static,
+) -> Result<Link, String> {
     use purlis_session_protocol::auth::{Credentials, Scope};
     use purlis_session_protocol::link;
 
     static HELD: std::sync::LazyLock<Credentials> =
         std::sync::LazyLock::new(|| Credentials::mint().expect("credentials"));
 
-    let (a, b) = tokio::io::duplex(1 << 20);
     let (client, served) = tokio::join!(
         link::connect(
-            a,
+            windows_end,
             session::speaks(),
             Scope::LocalUi,
             HELD.of(Scope::LocalUi)
         ),
-        link::serve_any(b, session::speaks(), &HELD)
+        link::serve_any(hosts_end, session::speaks(), &HELD)
     );
     let served = served.map_err(|why| why.to_string())?;
     tokio::spawn(async move {
@@ -3766,7 +3785,7 @@ impl<H: session::Host + Clone + Send + Sync + 'static> purlis_session_protocol::
 }
 
 /// The desktop's host, relaying to `runner_host` as the runner it keeps as `builds`.
-fn a_desktop_relaying_to(runner_host: Hosting) -> Hosting {
+pub(crate) fn a_desktop_relaying_to(runner_host: Hosting) -> Hosting {
     let (desktop, runner) = (
         Arc::new(KeptKey::new("01JA0DESKT0P00000000000000")),
         Arc::new(KeptKey::new("01JB0RUNNER0000000000000000")),

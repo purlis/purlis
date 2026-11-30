@@ -674,7 +674,8 @@ use crate::view::{Limits, Views};
 /// window that comes back after a crash takes a runner's browsers back as it takes its own host's
 /// (1.39, #2025). The relay answers a `local-ui` client's `note_program` itself, never sends it
 /// on (a link between hosts still keeps no note), and puts each note into what the other host
-/// answers a link of the same window to `programs_of`. A window sends a note of a browser on a
+/// answers a link of the same window to `programs_of`: notes come only from the relay the window
+/// wrote them to, so a note in the other host's answer is replaced by the relay's, or none. A window sends a note of a browser on a
 /// runner only to a host of 1.102 or later, so a relay before it, which sends one on to be
 /// refused, is sent none; a window before 1.102 sends none, as before. Nothing changes on the
 /// runner.
