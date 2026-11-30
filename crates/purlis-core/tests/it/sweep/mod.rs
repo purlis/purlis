@@ -10,22 +10,33 @@ use std::path::{Path, PathBuf};
 
 use purlis_core::dispatchplace::OpenChats;
 use purlis_core::finished::Forges;
+use purlis_core::forge::budget::VirtualClock;
 use purlis_core::pieces::Who;
 use purlis_core::repocmd::Say;
 use purlis_core::sweep::{
-    self, Asked, Asker, BranchPolicy, Counting, Limits, Mode, Scope, Trigger,
+    self, Asked, Asker, BranchPolicy, Counting, Folder, Limits, Mode, Scope, Timestamp, Trigger,
 };
 use purlis_core::worktree::git::Isolated;
 
 use super::support::{self, git};
 
+mod a_cache_only_sweep_sends_no_forge_request_and_keeps_an_unasked_branch;
 mod a_newer_v_closes_automatic_removal_and_proposes_with_newer_version;
 mod a_propose_run_removes_nothing_and_lists_every_finished_folder;
+mod a_run_of_some_workspaces_does_not_put_the_timer_off;
 mod a_run_over_three_repos_lists_each_repo_once;
+mod a_timer_merged_with_the_open_sweep_is_not_timer_only;
 mod an_old_reader_reads_an_unknown_removed_variant_without_error;
+mod as_poll_secs_is_the_one_conversion_to_the_poller;
+mod each_open_and_timer_trigger_yields_its_scope_delay_and_forge;
+mod five_triggers_during_a_run_yield_one_follow_up_with_the_joined_scope_and_the_first_trigger;
+mod one_fresh_trigger_does_not_make_a_cache_only_sweep_ask_the_forge;
 mod prune_dry_run_prints_from_swept;
 mod removed;
+mod the_follow_up_names_the_trigger_due_first;
 mod the_open_read_starts_at_most_k_processes_per_folder;
+mod the_open_sweep_asks_the_forge_nothing;
+mod the_schedule_answers_each_trigger_on_a_virtual_clock;
 
 /// A second clone, `repo` in workspace `ws` of `f`'s plane, one commit on `main`.
 pub fn another_clone(f: &support::Fixture, ws: &str, repo: &str) -> PathBuf {
@@ -81,6 +92,32 @@ pub fn swept_with(
     records: &dyn sweep::Records,
     open: &(dyn Fn() -> OpenChats + Sync),
 ) -> (sweep::Swept, Vec<String>) {
+    swept_asking(plane, scope, mode, records, open, Forges::none())
+}
+
+/// A propose run over `scope`, with no chat open, recording nothing, asking `forge`.
+pub fn swept_by(plane: &Path, scope: Scope, forge: Forges<'_>) -> sweep::Swept {
+    let records = Counting::default();
+    swept_asking(
+        plane,
+        scope,
+        Mode::Propose,
+        &records,
+        &OpenChats::nobody,
+        forge,
+    )
+    .0
+}
+
+/// [`swept_with`], asking `forge`.
+fn swept_asking(
+    plane: &Path,
+    scope: Scope,
+    mode: Mode,
+    records: &dyn sweep::Records,
+    open: &(dyn Fn() -> OpenChats + Sync),
+    forge: Forges<'_>,
+) -> (sweep::Swept, Vec<String>) {
     let who = Who::here(None, None, None);
     let isolation = Isolated::default();
     let limits = Limits::default();
@@ -97,7 +134,7 @@ pub fn swept_with(
         },
         who: &who,
         isolation: &isolation,
-        forge: Forges::none(),
+        forge,
         records,
         limits: &limits,
         trigger: Trigger::ProjectOpened,
@@ -124,4 +161,38 @@ pub fn proposed(plane: &Path, ws: &[&str]) -> sweep::Swept {
         &records,
     );
     answer
+}
+
+/// A folder [`cut`] as `name`, with one commit its base does not have: ahead.
+pub fn ahead(plane: &Path, ws: &str, repo: &str, name: &str) -> PathBuf {
+    let folder = cut(plane, ws, repo, name);
+    // A change of its own: an empty commit's tree is its base's, which reads as carried.
+    std::fs::write(folder.join("README.md"), format!("{name}\n")).unwrap();
+    git(&folder, &["commit", "-q", "-a", "-m", name]);
+    folder
+}
+
+/// The schedule's time `ms` milliseconds into a monotonic clock, read off T1's `VirtualClock`.
+pub fn at(ms: u64) -> Timestamp {
+    Timestamp::read(&VirtualClock::new(0, ms))
+}
+
+/// Every folder of the workspaces `ws`.
+pub fn every(ws: &[&str]) -> Scope {
+    Scope::Every {
+        ws: ws.iter().map(|w| (*w).to_owned()).collect(),
+    }
+}
+
+/// These folders, each as `(ws, repo, piece)`.
+pub fn folders(each: &[(&str, &str, &str)]) -> Scope {
+    Scope::Folders(
+        each.iter()
+            .map(|(ws, repo, piece)| Folder {
+                ws: (*ws).to_owned(),
+                repo: (*repo).to_owned(),
+                piece: (*piece).to_owned(),
+            })
+            .collect(),
+    )
 }
