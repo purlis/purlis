@@ -62,8 +62,8 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     (
         "app/src-tauri/src/hostedsessions.rs",
         "ANSWER_WITHIN",
-        Internal,
-        "the wait on this machine's own host: a pool's follows answerWait",
+        PoolLimit,
+        "the wait on this machine's own host: answerWait's default (poollimits::ANSWER_WAIT, #4470)",
     ),
     (
         "app/src-tauri/src/hostedsessions.rs",
@@ -151,12 +151,6 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     ),
     (
         "app/src-tauri/src/runnerlinks.rs",
-        "ANSWER_WITHIN",
-        Internal,
-        "what a link waits with no pool's limit to hand (#4275's leftovers)",
-    ),
-    (
-        "app/src-tauri/src/runnerlinks.rs",
         "CHECK_WITHIN",
         Internal,
         "how long the check before a link to a Docker runner is waited for",
@@ -166,12 +160,6 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "FIRST_LINK_WITHIN",
         Internal,
         "derived: outlasts the check's and the link protocol's own deadlines",
-    ),
-    (
-        "app/src-tauri/src/runnerlinks.rs",
-        "SIGN_IN_STARTS_WITHIN",
-        Internal,
-        "derived: the first link's wait and one answer",
     ),
     (
         "app/src-tauri/src/runnerlinks.rs",
