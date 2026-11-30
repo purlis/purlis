@@ -677,6 +677,7 @@ fn busy_stall(at: u64) -> Slow {
         opening: false,
         dark: false,
         render_ms: 230,
+        terminal_ms: 90,
         react: (0..5)
             .map(|n| Rendered {
                 name: format!("chat pane (focused) {n}"),
