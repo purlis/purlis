@@ -161,7 +161,9 @@ pub fn proposed(plane: &Path, ws: &[&str]) -> sweep::Swept {
 /// A folder [`cut`] as `name`, with one commit its base does not have: ahead.
 pub fn ahead(plane: &Path, ws: &str, repo: &str, name: &str) -> PathBuf {
     let folder = cut(plane, ws, repo, name);
-    git(&folder, &["commit", "-q", "--allow-empty", "-m", name]);
+    // A change of its own: an empty commit's tree is its base's, which reads as carried.
+    std::fs::write(folder.join("README.md"), format!("{name}\n")).unwrap();
+    git(&folder, &["commit", "-q", "-a", "-m", name]);
     folder
 }
 
