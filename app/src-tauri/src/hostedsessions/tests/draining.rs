@@ -1240,6 +1240,114 @@ fn a_host_that_stayed_on_a_runner_that_left_the_list_ends_its_chats_with_the_run
     );
 }
 
+/// What the window's end handler reads of each chat whose end it is told (`planes.rs`), through
+/// the routing and on the thread that tells it: whether it was lost with its host, and with its
+/// runner.
+type ReadAtItsEnd = Arc<Mutex<Vec<(u32, bool, bool)>>>;
+
+/// `sessions`, each end it tells read as the window reads it, into what this answers.
+fn read_at_each_end(sessions: &Arc<crate::routedsessions::RoutedSessions>) -> ReadAtItsEnd {
+    let read: ReadAtItsEnd = Arc::default();
+    let (into, routed) = (Arc::clone(&read), Arc::downgrade(sessions));
+    sessions.when_one_ends(Arc::new(move |id, _| {
+        if let Some(routed) = routed.upgrade() {
+            let with_the_host = routed.lost_with_its_host(id);
+            let with_the_runner = routed.lost_with_its_runner(id);
+            lock(&into).push((id, with_the_host, with_the_runner));
+        }
+    }));
+    read
+}
+
+/// Takes `runner` out of the runners `pool` keeps, as a drain that is over does.
+fn the_runner_leaves_the_list(pool: &Pool, runner: &str) {
+    let path =
+        purlis_core::machine::dir(pool.config.path()).join(purlis_core::machine::RUNNERS_FILE);
+    let mut kept: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    kept["runners"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|row| row["name"] != runner);
+    write_private(&path, &kept.to_string());
+}
+
+/// **A live chat on a link a branch fetch ends with its runner is said to have ended with its
+/// runner** (#8472), though the fetch let go of its host before its end was told: the window reads
+/// that end through the routing, on the link's own thread, after the fetch. Once, and the window's
+/// own end of the links to gone runners tells it nothing more.
+#[test]
+fn a_live_chat_on_a_link_a_fetch_ends_with_its_runner_is_told_runner_gone_once() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let sessions = Arc::new(routed(&pool, &root));
+    let read = read_at_each_end(&sessions);
+    let stayed = started(&*sessions).expect("it starts on the runner");
+    until("the runner runs it", || pool.old.ran().len() == 1);
+    pool.follows();
+    let moved_on = started(&*sessions).expect("a start during a drain just works");
+    until("the pool's runner now runs it", || {
+        pool.new.ran().len() == 1
+    });
+
+    the_runner_leaves_the_list(&pool, OLD);
+    let _ = sessions.fetches_back_from("builds", "app");
+    until("its end is told", || {
+        lock(&read).iter().any(|(id, ..)| *id == stayed)
+    });
+    // A link tells each program's end once, and a gone runner tells only the chats lost on it
+    // that are not yet marked lost with it: marked, this one is told nothing more.
+    assert!(sessions.lost_with_its_runner(stayed));
+    pool.connection
+        .links_to_gone_runners_end(pool.config.path());
+
+    let read = lock(&read).clone();
+    assert_eq!(
+        read.iter()
+            .filter(|(id, ..)| *id == stayed)
+            .collect::<Vec<_>>(),
+        [&(stayed, true, true)],
+        "told once, lost with its runner: {read:?}"
+    );
+    assert!(
+        read.iter().all(|(id, ..)| *id != moved_on),
+        "the chat on the pool's runner now runs on: {read:?}"
+    );
+}
+
+/// **A chat on that link whose program ended on its own is still an ordinary end** (#8472): it is
+/// not lost with its host as it ends, nor said to be lost with its runner once a fetch lets go of
+/// the host it ran on.
+#[test]
+fn a_chat_on_a_link_a_fetch_ends_whose_program_ended_on_its_own_is_an_ordinary_end() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let sessions = Arc::new(routed(&pool, &root));
+    let read = read_at_each_end(&sessions);
+    let ended = started(&*sessions).expect("it starts on the runner");
+    until("the runner runs it", || pool.old.ran().len() == 1);
+    pool.follows();
+    started(&*sessions).expect("a start during a drain just works");
+    until("the pool's runner now runs it", || {
+        pool.new.ran().len() == 1
+    });
+
+    pool.old.last().ends(Exit::Code(0));
+    until("its end is told", || !lock(&read).is_empty());
+    assert_eq!(*lock(&read), [(ended, false, false)], "an ordinary end");
+
+    the_runner_leaves_the_list(&pool, OLD);
+    let _ = sessions.fetches_back_from("builds", "app");
+    // Not lost with its host, so a gone runner has nothing to tell it.
+    assert!(!sessions.lost_with_its_host(ended));
+    assert!(!sessions.lost_with_its_runner(ended));
+    pool.connection
+        .links_to_gone_runners_end(pool.config.path());
+    assert_eq!(*lock(&read), [(ended, false, false)], "told nothing more");
+}
+
 /// **A host cannot say a runner went** (#4421): that word is the window's, and a host's signal is
 /// free text.
 #[test]
