@@ -552,3 +552,35 @@ fn an_unmeasured_folder_keeps_no_size_never_zero() {
     assert_eq!(measured.sizes(5).total, Some(2048));
     assert_eq!(measured.sizes(5).build_outputs, None);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_sizes_file_past_64_kib_reads_back_whole() {
+    let data = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let mut sizes = Sizes::load(data.path(), project.path());
+    // 800 folders with long names: well past the 64 KiB a credential file is held to.
+    for n in 0..800 {
+        sizes.set(
+            Folder {
+                ws: "smart-ide".to_owned(),
+                repo: "purlis".to_owned(),
+                piece: format!("repos-view-d1-build-outputs-and-du-folder-{n:04}-ayt8kbr7"),
+            },
+            FolderSizes {
+                total: Some(253_000_000_000),
+                build_outputs: Some(61_000_000_000),
+                measured_at: 1_764_000_000_000,
+                dirty: n % 2 == 0,
+            },
+        );
+    }
+    sizes.save().unwrap();
+    let file = Sizes::dir(data.path(), project.path()).join(super::sizes::FILE);
+    let written = std::fs::metadata(&file).unwrap().len();
+    assert!(written > 64 * 1024, "{written} bytes");
+
+    let restarted = Sizes::load(data.path(), project.path());
+
+    assert_eq!(restarted, sizes, "every folder's figures came back");
+}

@@ -9606,8 +9606,8 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   the project's canonical path (`sandbox::Homes::project_key`), so a moved project starts with
   none. Read at start so the view shows sizes before any `du`; an entry for a folder no longer
   there is dropped (`Sizes::keep_existing`). The folder is `0700` and the file `0600`, written
-  through `purlis-same-user`'s checked directory and replaced whole; one that is not this user's
-  alone, or does not read, is read as none. Not kept on Windows yet (phase 4's G1).
+  through `purlis-same-user`'s checked directory and replaced whole, and read to at most 4 MiB; one
+  that is not this user's alone, is longer, or does not read, is read as none and logged. Not kept on Windows yet (phase 4's G1).
 - **Status:** **purlis only**.
 - **Tier:** Machine, device-bound, rebuildable — every figure is measured again from the folders.
 - **Written by:** the app's measure worker alone (`measure::sizes`). No chat reads or writes it.

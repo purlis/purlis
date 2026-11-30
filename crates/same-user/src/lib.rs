@@ -353,10 +353,16 @@ pub const A_PRIVATE_FILE_IS_AT_MOST: u64 = 64 * 1024;
 /// The whole of `path`, read only when it is a regular file, not a link, owned by this user,
 /// that nobody else may read or write, and no longer than [`A_PRIVATE_FILE_IS_AT_MOST`].
 pub fn read_private_file(path: &Path) -> io::Result<String> {
-    read_private_file_of(path, Uid::effective())
+    read_private_file_at_most(path, A_PRIVATE_FILE_IS_AT_MOST)
 }
 
-fn read_private_file_of(path: &Path, owner: Uid) -> io::Result<String> {
+/// [`read_private_file`], with its checks, for a file that may be longer than a credential: no
+/// longer than `limit` bytes.
+pub fn read_private_file_at_most(path: &Path, limit: u64) -> io::Result<String> {
+    read_private_file_of(path, Uid::effective(), limit)
+}
+
+fn read_private_file_of(path: &Path, owner: Uid, limit: u64) -> io::Result<String> {
     let mut opened = File::options()
         .read(true)
         .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_CLOEXEC | nix::libc::O_NONBLOCK)
@@ -378,13 +384,10 @@ fn read_private_file_of(path: &Path, owner: Uid) -> io::Result<String> {
     }
     let mut text = String::new();
     (&mut opened)
-        .take(A_PRIVATE_FILE_IS_AT_MOST + 1)
+        .take(limit.saturating_add(1))
         .read_to_string(&mut text)?;
-    if text.len() as u64 > A_PRIVATE_FILE_IS_AT_MOST {
-        return Err(not_private(
-            path,
-            &format!("is longer than {A_PRIVATE_FILE_IS_AT_MOST} bytes"),
-        ));
+    if text.len() as u64 > limit {
+        return Err(not_private(path, &format!("is longer than {limit} bytes")));
     }
     Ok(text)
 }
@@ -772,8 +775,8 @@ mod tests {
     fn a_file_another_uid_owns_is_refused() {
         let home = tempfile::tempdir().unwrap();
         let path = private_file(home.path(), "abc");
-        assert!(read_private_file_of(&path, other()).is_err());
-        assert!(read_private_file_of(&path, Uid::OVERFLOW).is_err());
+        assert!(read_private_file_of(&path, other(), A_PRIVATE_FILE_IS_AT_MOST).is_err());
+        assert!(read_private_file_of(&path, Uid::OVERFLOW, A_PRIVATE_FILE_IS_AT_MOST).is_err());
     }
 
     #[test]

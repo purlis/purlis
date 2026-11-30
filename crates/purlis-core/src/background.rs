@@ -161,6 +161,11 @@ impl<'a> Background<'a> {
         match self.spawn.run(&mut self.command(program, args), read) {
             Ok(Some(COULD_NOT_LOWER)) if self.platform != Platform::Windows => {}
             Ok(code) => {
+                if matches!(code, Some(126 | 127)) {
+                    // The wrapper ran and could not start what it was to run (`nice` or the
+                    // command itself missing): the command printed nothing, so say why.
+                    tracing::warn!(program = %program.to_string_lossy(), ?code, "the background class's wrapper could not start the command");
+                }
                 return Ok(Ran {
                     code,
                     lowered: true,

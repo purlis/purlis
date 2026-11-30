@@ -13,7 +13,8 @@
 //!   is measured again when it is marked dirty ([`Sizes::mark_dirty`]), and the file has no mtime.
 //! - **The user's alone**: the folder `0700` and the file `0600`, written through
 //!   `purlis-same-user`'s checked directory and read only when it is this user's and nobody
-//!   else's. A file that cannot be read so is read as none: it is rebuilt.
+//!   else's, and at most 4 MiB. A file that cannot be read so is read as none, and the log says
+//!   so: it is rebuilt.
 //! - **Bounded**: [`Sizes::keep_existing`] drops the entry of every folder no longer there.
 
 use std::collections::BTreeMap;
@@ -145,11 +146,33 @@ impl Sizes {
     }
 }
 
+/// The most the file is read to: one folder's entry is about 160 bytes, so some 25,000 folders.
+/// `read_private_file`'s 64 KiB is a credential's, which a project of 400 folders passes.
+const AT_MOST: u64 = 4 * 1024 * 1024;
+
+/// The kept file, or none, said in the log where one was there and could not be read, since
+/// every figure in it is then measured again.
 #[cfg(unix)]
 fn read(path: &Path) -> Option<Stored> {
-    let text = purlis_same_user::read_private_file(path).ok()?;
-    let file: Stored = serde_json::from_str(&text).ok()?;
-    (file.v == V).then_some(file)
+    let text = match purlis_same_user::read_private_file_at_most(path, AT_MOST) {
+        Ok(text) => text,
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return None,
+        Err(why) => {
+            tracing::warn!(path = %path.display(), %why, "the kept folder sizes were not read: every folder is measured again");
+            return None;
+        }
+    };
+    match serde_json::from_str::<Stored>(&text) {
+        Ok(file) if file.v == V => Some(file),
+        Ok(file) => {
+            tracing::warn!(path = %path.display(), v = file.v, "the kept folder sizes are of another version: every folder is measured again");
+            None
+        }
+        Err(why) => {
+            tracing::warn!(path = %path.display(), %why, "the kept folder sizes do not read: every folder is measured again");
+            None
+        }
+    }
 }
 
 #[cfg(unix)]
