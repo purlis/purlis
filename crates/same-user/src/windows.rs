@@ -153,8 +153,10 @@ impl Uid {
         let mut authority = [0u8; 8];
         authority[2..].copy_from_slice(&sid[2..8]);
         let subs = sid[8..]
-            .chunks_exact(4)
-            .map(|sub| u32::from_le_bytes([sub[0], sub[1], sub[2], sub[3]]));
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|sub| u32::from_le_bytes(*sub));
         (u64::from_be_bytes(authority), subs)
     }
 
@@ -269,8 +271,10 @@ pub(crate) fn private_acl(owner: Uid, inherited: bool) -> Vec<u32> {
     bytes.extend_from_slice(&ALL_ACCESS.to_le_bytes());
     bytes.extend_from_slice(sid);
     bytes
-        .chunks_exact(4)
-        .map(|word| u32::from_ne_bytes([word[0], word[1], word[2], word[3]]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|word| u32::from_ne_bytes(*word))
         .collect()
 }
 

@@ -550,6 +550,13 @@ fn pidfd_pid(info: &str) -> Option<i64> {
 
 /// The decision [`admit_host`] makes, given what it read: the listener's pid, this process's
 /// ancestors, and whether the process with that pid holds a socket bound at the path.
+#[cfg_attr(
+    windows,
+    allow(
+        clippy::result_large_err,
+        reason = "a Windows Uid is a whole SID held inline, so it stays Copy as the unix uid is"
+    )
+)]
 pub fn judge(pid: u32, ancestors: &[u32], holds_the_socket: bool) -> Result<(), NotOurHost> {
     if !ancestors.contains(&pid) {
         return Err(NotOurHost::NotAnAncestor { pid });

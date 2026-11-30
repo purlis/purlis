@@ -211,6 +211,13 @@ pub enum NotThisUser {
 
 /// `Ok` when the peer `identified` as is `owner`, and otherwise why not. A peer that could not
 /// be identified is refused, and so is an unmapped uid on either end.
+#[cfg_attr(
+    windows,
+    allow(
+        clippy::result_large_err,
+        reason = "a Windows Uid is a whole SID held inline, so it stays Copy as the unix uid is"
+    )
+)]
 pub fn admit_peer(identified: io::Result<Uid>, owner: Uid) -> Result<(), NotThisUser> {
     #[cfg(unix)]
     {
@@ -233,6 +240,13 @@ fn admit_peer_on(
 }
 
 /// The one decision [`admit_peer`] makes on every platform, given what is unmapped there.
+#[cfg_attr(
+    windows,
+    allow(
+        clippy::result_large_err,
+        reason = "a Windows Uid is a whole SID held inline, so it stays Copy as the unix uid is"
+    )
+)]
 fn admit(
     identified: io::Result<Uid>,
     owner: Uid,
