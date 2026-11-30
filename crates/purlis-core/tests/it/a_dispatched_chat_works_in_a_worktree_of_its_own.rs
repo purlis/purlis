@@ -1180,6 +1180,7 @@ fn tidy_at_a_close_or_a_merge_keeps_a_finished_folder_another_live_chat_stands_i
         live: Some(vec![other.clone()]),
         stand_at: vec![stood.path.join("src")],
         unnamed: false,
+        unknown: false,
     };
     assert_eq!(
         dispatchplace::tidy_recorded(
@@ -1221,6 +1222,7 @@ fn tidy_at_a_close_or_a_merge_keeps_a_finished_folder_another_live_chat_stands_i
         live: Some(vec![other.clone()]),
         stand_at: Vec::new(),
         unnamed: false,
+        unknown: false,
     };
     let tidy = |open: &dispatchplace::OpenChats| {
         dispatchplace::tidy_recorded(
@@ -1238,6 +1240,7 @@ fn tidy_at_a_close_or_a_merge_keeps_a_finished_folder_another_live_chat_stands_i
         live: None,
         stand_at: Vec::new(),
         unnamed: false,
+        unknown: false,
     };
     assert_eq!(tidy(&unknown), Tidied::Kept);
     assert!(held.path.is_dir());
@@ -1275,6 +1278,13 @@ fn tidy_keeps_every_finished_folder_of_a_workspace_whose_claims_or_open_chats_ca
     };
     assert_eq!(tidy(&unnamed), Tidied::Kept);
     assert!(finished.path.is_dir(), "a chat with no id may hold it");
+    // Nor while who is open is not known yet (R-069).
+    let unknown = dispatchplace::OpenChats {
+        unknown: true,
+        ..dispatchplace::OpenChats::nobody()
+    };
+    assert_eq!(tidy(&unknown), Tidied::Kept);
+    assert!(finished.path.is_dir(), "an unanswered host may have a chat there");
 
     // Another device's claim log that cannot be read: bytes that are not text, which no one
     // reads as a log, root included.
