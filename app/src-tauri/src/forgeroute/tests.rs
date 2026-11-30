@@ -103,6 +103,11 @@ struct FakeRecorded {
     /// The lines the app recorded, oldest first: `(project, chat, branch, tip)`. For one branch
     /// the last line decides, as the real record does; a line with no chat is a `gone` line.
     cut: Mutex<Vec<(PathBuf, String, String, String)>>,
+    /// How long each read of a project's repos takes, as the forge's answers do; none by default.
+    reads_for: Mutex<Option<std::time::Duration>>,
+    /// Reads of repos under way now, and the most there were at once.
+    reading: AtomicUsize,
+    most_reading: AtomicUsize,
 }
 
 impl FakeRecorded {
@@ -202,6 +207,13 @@ impl Recorded for FakeRecorded {
         }
     }
     fn repos(&self, project: &Path) -> Vec<AllowedRepo> {
+        let slow = *lock(&self.reads_for);
+        if let Some(read) = slow {
+            let now = self.reading.fetch_add(1, Ordering::SeqCst) + 1;
+            self.most_reading.fetch_max(now, Ordering::SeqCst);
+            std::thread::sleep(read);
+            self.reading.fetch_sub(1, Ordering::SeqCst);
+        }
         lock(&self.repos)
             .get(project)
             .into_iter()
@@ -1569,6 +1581,40 @@ fn two_peers_asking_for_one_run_at_once_leave_it_to_exactly_one() {
             Some(made[0])
         );
     }
+}
+
+#[test]
+fn starts_of_routes_for_several_chats_read_their_repos_side_by_side() {
+    // A start reads its repos from the forge (seconds per repo, #8406) before it takes the start
+    // lock: chats put back after a relaunch start together, not one behind the other. The
+    // listener is refused so only the read is measured (a sandbox cannot bind its socket).
+    let scene = Scene::new();
+    let read = std::time::Duration::from_millis(300);
+    *lock(&scene.recorded.reads_for) = Some(read);
+    scene.listener.fail.store(true, Ordering::SeqCst);
+    let barrier = std::sync::Barrier::new(3);
+
+    let began = std::time::Instant::now();
+    std::thread::scope(|scope| {
+        for n in 1..=3 {
+            let (routes, barrier) = (&scene.routes, &barrier);
+            scope.spawn(move || {
+                barrier.wait();
+                let _ = routes.start(
+                    &format!("chat-{n}"),
+                    &format!("run-{n}"),
+                    Path::new("/p/one"),
+                );
+            });
+        }
+    });
+    let took = began.elapsed();
+
+    let most = scene.recorded.most_reading.load(Ordering::SeqCst);
+    assert!(most >= 2, "at most {most} read at a time, in {took:?}");
+    // Under 3× one read, which three reads one after another can never be; the margin is for
+    // the work each start still does under the lock, on a loaded runner.
+    assert!(took < read * 3, "three starts took {took:?}");
 }
 
 #[test]
