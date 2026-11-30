@@ -229,6 +229,7 @@ export const RUST_READERS = [
   "src/askLabels.guard.test.ts",
   "src/copy.rust.test.ts",
   "src/layoutProjects.test.ts",
+  "src/poolsetup/stepWords.test.ts",
   "src/settings/linkedGroups.test.ts",
   "src/specimen/Specimen.test.tsx",
   "src/theme/consentToggles.test.ts",

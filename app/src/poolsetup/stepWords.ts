@@ -32,7 +32,11 @@ const SAID: Record<string, string> = {
   profile_sign_in_done: "Waiting for the sign-in to finish",
 };
 
-/** **Step `step` of pool `pool`'s start, in words**: one a newer purlis named is still words. */
+/**
+ * **Step `step` of pool `pool`'s start, in words**: one this window has no words for, from a newer
+ * purlis, is shown as it is, never as a guess at what it does.
+ */
 export function stepSaid(step: string, pool: string): string {
-  return (SAID[step] ?? "Working on {pool}").replace("{pool}", pool);
+  const said = SAID[step];
+  return said === undefined ? step : said.replace("{pool}", pool);
 }

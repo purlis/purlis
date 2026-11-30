@@ -1,13 +1,17 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { PoolSetupStanding } from "../bindings";
 import { PoolStatusBar } from "./PoolStatusBar";
 import { poolStateOf, POOL_STATES } from "./poolState";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 const bar = (
   state: (typeof POOL_STATES)[number],
@@ -101,6 +105,127 @@ describe("PoolStatusBar (#7191)", () => {
   it("draws nothing for a forgotten pool, which has no state to hold", () => {
     bar("pool-forgotten");
     expect(screen.queryByRole("region")).not.toBeInTheDocument();
+  });
+});
+
+const RETRYING: PoolSetupStanding = {
+  state: "unreachable",
+  cause: "unreachable",
+  attempt: 4,
+  next_try_in_ms: 8000,
+  last_link: [
+    { step: "link_check", outcome: "done", ms: 40 },
+    { step: "link_dial", outcome: "refused", ms: 3 },
+  ],
+  rtt_ms: null,
+  last_found: "passed",
+};
+
+const LINKED: PoolSetupStanding = {
+  state: "linked",
+  cause: null,
+  attempt: 0,
+  next_try_in_ms: null,
+  last_link: [{ step: "link_dial", outcome: "done", ms: 182 }],
+  rtt_ms: 38,
+  last_found: "passed",
+};
+
+/** The bar of a pool the window keeps a link to, with Pool setup's own state where given. */
+const linked = (standing: PoolSetupStanding, status?: { state: (typeof POOL_STATES)[number] }) => {
+  const onTryNow = vi.fn();
+  render(
+    <PoolStatusBar
+      pool="lab"
+      where={{ kind: "machine", host: "lab.local" }}
+      status={status}
+      standing={standing}
+      onTryNow={onTryNow}
+      onCheckPool={vi.fn()}
+      onCheckKey={vi.fn()}
+      onRemake={vi.fn()}
+      onForget={vi.fn()}
+    />,
+  );
+  return onTryNow;
+};
+
+describe("PoolStatusBar, where a kept link says where it stands (#7865)", () => {
+  it("is one bar: one state, one Try now, its try and the next, and the last try's cause", async () => {
+    const onTryNow = linked(RETRYING, { state: "unreachable" });
+
+    expect(screen.getAllByRole("region")).toHaveLength(1);
+    expect(screen.getByText("Unreachable: pool lab")).toBeInTheDocument();
+    expect(screen.getAllByText(/^Unreachable/)).toHaveLength(1);
+    expect(screen.getByText("Try 4")).toBeInTheDocument();
+    expect(screen.getByText("Next try in 8 s")).toBeInTheDocument();
+    // A check that passed beside a try that failed, each said as what it is.
+    expect(screen.getByText("Last try: couldn't reach it")).toBeInTheDocument();
+    expect(screen.getByText("Last check passed")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Try now" })).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: "Try now" }));
+    expect(onTryNow).toHaveBeenCalled();
+  });
+
+  it("reads its state from the kept link, over Pool setup's", () => {
+    linked(LINKED, { state: "unreachable" });
+
+    expect(screen.getByText("Linked: pool lab")).toBeInTheDocument();
+    expect(screen.getByText("Round trip 38 ms")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try now" })).toBeNull();
+  });
+
+  it("reads Pool setup's state where the window keeps no link, and says no link's numbers", () => {
+    linked(
+      { ...RETRYING, state: "not-linked", attempt: 0, next_try_in_ms: null, last_link: [] },
+      {
+        state: "runner-gone",
+      },
+    );
+
+    expect(screen.getByText("Runner gone: pool lab")).toBeInTheDocument();
+    expect(screen.queryByText(/^Try \d/)).toBeNull();
+  });
+
+  it("says a refused link in the bar's one word for it", () => {
+    linked({ ...RETRYING, state: "refused", cause: "refused", next_try_in_ms: null });
+
+    expect(screen.getByText("Not added: pool lab")).toBeInTheDocument();
+  });
+
+  it("counts down to the next try from the first second, and says it is due at none left", () => {
+    vi.useFakeTimers();
+    linked(RETRYING);
+
+    act(() => vi.advanceTimersByTime(3000));
+    expect(screen.getByText("Next try in 5 s")).toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(6000));
+    expect(screen.getByText("Trying again now")).toBeInTheDocument();
+  });
+
+  it("folds the last link's steps, each in words with its time", async () => {
+    linked(RETRYING);
+    const fold = screen.getByRole("button", { name: "Last link" });
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+
+    await userEvent.click(fold);
+
+    expect(screen.getByText("Checking the link to lab: 40 ms")).toBeInTheDocument();
+    expect(screen.getByText("Reaching lab: failed after 3 ms")).toBeInTheDocument();
+  });
+
+  it("shows a step's or a cause's name it has no words for as it is, never a guess", async () => {
+    linked({
+      ...RETRYING,
+      cause: "a_cause_from_a_newer_purlis",
+      last_found: "a-check-from-a-newer-purlis",
+      last_link: [{ step: "a_step_from_a_newer_purlis", outcome: "done", ms: 1 }],
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Last link" }));
+
+    expect(screen.getByText("Last try: a_cause_from_a_newer_purlis")).toBeInTheDocument();
+    expect(screen.getByText("Last check: a-check-from-a-newer-purlis")).toBeInTheDocument();
+    expect(screen.getByText("a_step_from_a_newer_purlis: 1 ms")).toBeInTheDocument();
   });
 });
 

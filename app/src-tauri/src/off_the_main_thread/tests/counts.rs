@@ -195,6 +195,11 @@ const MEASURED: &[(&str, Ask)] = &[
             1,
         ))
     }),
+    // Read from the links the window keeps and the pools' file: no pool here, so refused, and
+    // nothing started either way.
+    ("pool_setup_standing", |_, _| {
+        counted(crate::poolsetuptab::pool_setup_standing("builds".to_owned()))
+    }),
     ("tasks_sharing_a_folder", |app, plane| {
         counted(crate::taskchanges::tasks_sharing_a_folder(
             app.state(),

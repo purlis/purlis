@@ -23,13 +23,13 @@ describe("a step in words", () => {
     expect(contract.length).toBeGreaterThan(20);
     for (const step of contract) {
       const said = stepSaid(step, "lab");
-      expect(said, step).not.toBe(stepSaid("an_unknown_step", "lab"));
+      expect(said, step).not.toBe(step);
       expect(said, step).not.toMatch(/_|\{pool\}/);
     }
     expect(stepSaid("runner_start", "lab")).toBe("Starting the runner on lab");
   });
 
-  it("says a step this window does not know without its contract name", () => {
-    expect(stepSaid("a_step_from_a_newer_purlis", "lab")).toBe("Working on lab");
+  it("shows a step this window has no words for as it is, never a guess", () => {
+    expect(stepSaid("a_step_from_a_newer_purlis", "lab")).toBe("a_step_from_a_newer_purlis");
   });
 });
