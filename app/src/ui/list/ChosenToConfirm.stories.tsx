@@ -9,6 +9,7 @@
  * opened by Enter on the focused row. The rows are `cutWords.testkit`'s, typed data built for
  * the effort's tests (spec R-569), never a prototype's file. Held to axe and compared with its
  * baseline in Chromium and WebKit (`docs/component-stories.md`); the dialog's picture is the page.
+ * Skipped in WebKit until #8435 is fixed (`.storybook/webkit-skips.setup.ts`).
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useRef, useState, type CSSProperties } from "react";

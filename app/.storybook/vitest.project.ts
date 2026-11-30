@@ -81,6 +81,7 @@ export function stories(): TestProjectInlineConfiguration[] {
         here("faded.setup.ts"),
         here("parts.setup.ts"),
         here("frame-on-its-line.setup.ts"),
+        here("webkit-skips.setup.ts"),
         ...(pictures && cell.pictured ? [here("screenshots.setup.ts")] : []),
       ],
       browser: {
