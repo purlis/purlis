@@ -105,8 +105,8 @@ impl HeldForge for Forge {
         _: &HeadSha,
         _: bool,
         _: Option<&Secret>,
-    ) -> Result<(), purlis_core::heldact::PushError> {
-        Ok(())
+    ) -> Result<HeadSha, purlis_core::heldact::PushError> {
+        Ok(HeadSha::try_from("e".repeat(40)).unwrap())
     }
 }
 

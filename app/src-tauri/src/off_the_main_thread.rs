@@ -213,6 +213,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "smart_close",
             "smart_close_offer",
             "smart_closing",
+            "start_chat_step",
             "start_the_session_host_again",
             "stop_chat",
             "stopping_chats",
