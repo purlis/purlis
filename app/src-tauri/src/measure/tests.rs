@@ -60,7 +60,7 @@ fn the_real_and_fake_measure_agree_on_a_temp_tree() {
     let real = Du.kb(&paths);
     let fake = WalkingMeasure::default().kb(&paths);
 
-    eprintln!("du: {real:?}; the fake: {fake:?}");
+    println!("du: {real:?}; the fake: {fake:?}");
     assert!(
         real.iter().all(Option::is_some),
         "du measured every path: {real:?}"
@@ -75,6 +75,6 @@ fn the_real_and_fake_measure_agree_on_a_temp_tree() {
 fn the_disk_answers_a_size_with_room_in_it() {
     let dir = tempfile::tempdir().unwrap();
     let (free, size) = Disk.free(dir.path()).unwrap();
-    eprintln!("free {free} of {size} bytes");
+    println!("free {free} of {size} bytes");
     assert!(size > 0 && free <= size, "{free} of {size}");
 }

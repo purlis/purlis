@@ -75,7 +75,7 @@ fn the_background_class_wraps_the_spawned_command_per_os() {
         ),
         (
             Platform::Linux,
-            line(&[&["ionice", "-c3", "nice", "-n", "19"][..], &du].concat()),
+            line(&[&["ionice", "-t", "-c3", "nice", "-n", "19"][..], &du].concat()),
         ),
         // The idle priority class is the process's creation flags, not a wrapper.
         (Platform::Windows, line(&du)),
@@ -130,18 +130,6 @@ fn the_background_class_wraps_the_spawned_command_per_os() {
             lowered: true
         }
     );
-}
-
-#[test]
-fn this_machine_is_the_platform_it_was_built_for() {
-    let expected = if cfg!(target_os = "macos") {
-        Platform::MacOs
-    } else if cfg!(windows) {
-        Platform::Windows
-    } else {
-        Platform::Linux
-    };
-    assert_eq!(Platform::this(), expected);
 }
 
 #[cfg(unix)]

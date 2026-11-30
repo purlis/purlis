@@ -6,9 +6,9 @@
 //!
 //! One row per store: the row names the store, builds it on a temp data or state folder, runs
 //! its retention rule, and asserts what is kept and what goes. [`STORES`] names every store, and
-//! the table fails when a store has no row or a row is never run, so a store cannot be listed
-//! without its case. Later tickets add a row each and change nothing else: R1.2 the removal
-//! path's stores, M5 `folder-readings/`, C3.2 the merge watch's watermark.
+//! the table fails when a store has no row, or a row's case is not its own store's, so a store
+//! cannot be listed without its case. Later tickets add a row each and change nothing else: R1.2
+//! the removal path's stores, M5 `folder-readings/`, C3.2 the merge watch's watermark.
 
 #[cfg(unix)]
 use std::collections::BTreeSet;
@@ -23,8 +23,12 @@ use purlis_core::sweep::Folder;
 const STORES: [&str; 1] = ["folder-sizes/"];
 
 /// Each store's case: builds it, runs its retention rule, and asserts what stays and what goes.
+/// A row's case: it builds its store, bounds it, asserts, and answers the store's name.
 #[cfg(unix)]
-const ROWS: [(&str, fn()); 1] = [("folder-sizes/", folder_sizes)];
+type Case = fn() -> &'static str;
+
+#[cfg(unix)]
+const ROWS: [(&str, Case); 1] = [("folder-sizes/", folder_sizes)];
 
 /// The sizes file is kept on Unix only before G1.
 #[cfg(unix)]
@@ -36,7 +40,9 @@ fn every_new_store_is_bounded() {
     assert_eq!(rowed.len(), ROWS.len(), "and no store two");
     let mut run = BTreeSet::new();
     for (store, case) in ROWS {
-        case();
+        // Each case answers the store it built and bounded, so a row whose case is another
+        // store's, or that never reaches its assertions, fails here.
+        assert_eq!(case(), store, "the row's case is its own store's");
         run.insert(store);
     }
     assert_eq!(run, listed, "every row ran");
@@ -45,7 +51,7 @@ fn every_new_store_is_bounded() {
 #[cfg(unix)]
 /// `folder-sizes/`: an entry for a folder that no longer exists is dropped, and one for a folder
 /// that exists is kept.
-fn folder_sizes() {
+fn folder_sizes() -> &'static str {
     let data = tempfile::tempdir().unwrap();
     let plane = tempfile::tempdir().unwrap();
     let plane = std::fs::canonicalize(plane.path()).unwrap();
@@ -86,4 +92,5 @@ fn folder_sizes() {
         None,
         "a folder that is gone loses its entry"
     );
+    "folder-sizes/"
 }

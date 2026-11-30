@@ -185,19 +185,28 @@ fn gits(tally: &counting::Tally) -> usize {
         .count()
 }
 
-/// How many `du` walks ran: a wrapper that could not lower its `du` (and so never ran it) and
-/// the plain `du` the seam ran in its place are one walk.
-fn walks(tally: &counting::Tally) -> usize {
-    let du: Vec<&str> = tally
-        .programs
-        .iter()
-        .filter(|argv| argv.split(' ').any(|word| word == "du"))
-        .map(|argv| &argv[argv.find("du ").unwrap_or(0)..])
-        .collect();
-    du.iter()
-        .enumerate()
-        .filter(|(at, argv)| du.get(at + 1) != Some(argv))
-        .count()
+/// The starts of exactly one `du` walk: the walk in the background class, or, where this
+/// machine refuses the class (a sandbox that denies `setpriority` makes `taskpolicy` exit 70),
+/// the refused wrapper and then the same `du` plain. Nothing else may have started.
+fn assert_one_walk(tally: &counting::Tally) {
+    let du = |argv: &String| argv.starts_with("du ");
+    let wrapped = |argv: &String| {
+        argv.starts_with("/usr/sbin/taskpolicy -b du ")
+            || argv.starts_with("ionice -t -c3 nice -n 19 du ")
+    };
+    match &tally.programs[..] {
+        [one] => assert!(wrapped(one), "one walk, in the background class: {one}"),
+        [refused, plain] => {
+            assert!(wrapped(refused) && du(plain), "{:?}", tally.programs);
+            assert!(
+                refused.ends_with(plain.as_str()),
+                "the same walk, plain: {:?}",
+                tally.programs
+            );
+        }
+        other => panic!("exactly one walk: {other:?}"),
+    }
+    assert_eq!(tally.started, tally.programs.len());
 }
 
 #[cfg(unix)]
@@ -206,15 +215,17 @@ fn measuring_a_folder_after_a_sweep_starts_no_git() {
     crate::unsteered!();
     let (_dir, plane, folder) = a_plane_with_a_built_folder();
 
-    let ((), tally) = counting::counted(|| {
+    counting::counted(|| {
         let scope = counting::carried();
-        // The sweep's own reading of the folder: one `git status --ignored`.
-        let reading = crate::worktree::standing::at_risk(&plane, "alpha", "api", "lane")
+        // The sweep's own `--ignored` reading of the folder, as it reads it: the clone's check,
+        // `git::run`'s read of the folder's config, and the one `git status --ignored`.
+        let reading = crate::worktree::standing::ignored(&plane, "alpha", "api", "lane")
             .unwrap()
             .unwrap()
-            .ignored
             .unwrap();
         let swept = scope.snapshot();
+        assert_eq!(gits(&swept), 3, "the reading, the control: {swept:?}");
+        assert_eq!(swept.started, 3, "{swept:?}");
 
         let measured = super::folder(&Du, &folder, &build_outputs_in(&folder, &reading));
 
@@ -224,22 +235,18 @@ fn measuring_a_folder_after_a_sweep_starts_no_git() {
             0,
             "the measure starts no git: {measuring:?}"
         );
-        assert_eq!(
-            walks(&measuring),
-            1,
-            "one du walk, the control: {measuring:?}"
-        );
-        assert!(gits(&swept) >= 1, "the sweep's reading is git's: {swept:?}");
+        assert_one_walk(&measuring);
         assert_eq!(measured.outputs.len(), 1);
         assert!(measured.build_outputs_kb().is_some_and(|kb| kb >= 64));
 
-        // `build_outputs` itself reads the folder, never at_risk's whole reading: the clone's
-        // check, `git::run`'s read of the folder's config, and the one `git status --ignored`.
+        // `build_outputs` reads the folder itself with that same reading, never at_risk's whole
+        // one (eleven git starts).
         let before = scope.snapshot();
         let named = build_outputs(&plane, "alpha", "api", "lane").unwrap();
         let reading_it = scope.snapshot().since(&before);
         assert_eq!(named, vec![(folder.join("target"), Kind::Target)]);
         assert_eq!(gits(&reading_it), 3, "{reading_it:?}");
+        assert_eq!(reading_it.started, 3, "{reading_it:?}");
         let statuses = reading_it
             .programs
             .iter()
@@ -247,7 +254,6 @@ fn measuring_a_folder_after_a_sweep_starts_no_git() {
             .count();
         assert_eq!(statuses, 1, "{reading_it:?}");
     });
-    assert!(tally.started >= 3);
 }
 
 #[test]
@@ -393,12 +399,7 @@ fn du_reads_one_walk_per_folder() {
         folder.display(),
         tally.programs
     );
-    assert_eq!(walks(&tally), 1, "one walk: {:?}", tally.programs);
-    assert!(
-        tally.started <= 2,
-        "the walk, and a wrapper refused before it: {:?}",
-        tally.programs
-    );
+    assert_one_walk(&tally);
     let [Some(root), Some(target), Some(node), missing] = figures[..] else {
         panic!("the folder and both outputs are measured: {figures:?}");
     };
@@ -468,8 +469,16 @@ fn a_restart_shows_sizes_before_any_du() {
     sizes.mark_dirty(&lane);
     sizes.save().unwrap();
 
-    let measure = WalkingMeasure::default();
-    let restarted = Sizes::load(data.path(), project.path());
+    let ((restarted, tally), _) = counting::counted(|| {
+        let scope = counting::carried();
+        let restarted = Sizes::load(data.path(), project.path());
+        let loading = scope.snapshot();
+        // The control, in the same scope: a measure does start its walk.
+        Du.kb(&[project.path().to_path_buf()]);
+        let measuring = scope.snapshot().since(&loading);
+        assert_one_walk(&measuring);
+        (restarted, loading)
+    });
 
     assert_eq!(
         restarted.get(&lane),
@@ -479,7 +488,7 @@ fn a_restart_shows_sizes_before_any_du() {
         }),
         "the kept figures, and that the folder is still due"
     );
-    assert_eq!(measure.calls(), 0, "answered with no du");
+    assert_eq!(tally.started, 0, "answered with no du: {tally:?}");
     let file = Sizes::dir(data.path(), project.path()).join("sizes.json");
     assert!(file.starts_with(data.path().join("folder-sizes")));
     let text = std::fs::read_to_string(&file).unwrap();

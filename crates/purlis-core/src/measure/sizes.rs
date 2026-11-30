@@ -55,15 +55,15 @@ struct Entry {
     sizes: FolderSizes,
 }
 
-/// The file.
+/// The file as it is stored.
 #[derive(Debug, Serialize, Deserialize)]
-struct File {
+struct Stored {
     v: u32,
     folders: Vec<Entry>,
 }
 
 /// **A project's kept sizes**, by folder.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sizes {
     dir: PathBuf,
     folders: BTreeMap<Folder, FolderSizes>,
@@ -114,17 +114,22 @@ impl Sizes {
     }
 
     /// **The retention rule**: drops each folder whose branch folder in `plane` is no longer
-    /// there.
+    /// there, or that names no folder purlis could hold. One that could not be looked at (a
+    /// folder that cannot be read) is kept: only "not there" drops an entry.
     pub fn keep_existing(&mut self, plane: &Path) {
         self.folders.retain(|folder, _| {
-            crate::worktree::path_for(plane, &folder.ws, &folder.repo, &folder.piece)
-                .is_ok_and(|path| path.symlink_metadata().is_ok())
+            let Ok(path) =
+                crate::worktree::path_for(plane, &folder.ws, &folder.repo, &folder.piece)
+            else {
+                return false;
+            };
+            !matches!(path.symlink_metadata(), Err(why) if why.kind() == io::ErrorKind::NotFound)
         });
     }
 
     /// Writes the figures to the file, replacing it whole.
     pub fn save(&self) -> io::Result<()> {
-        let file = File {
+        let file = Stored {
             v: V,
             folders: self
                 .folders
@@ -141,9 +146,9 @@ impl Sizes {
 }
 
 #[cfg(unix)]
-fn read(path: &Path) -> Option<File> {
+fn read(path: &Path) -> Option<Stored> {
     let text = purlis_same_user::read_private_file(path).ok()?;
-    let file: File = serde_json::from_str(&text).ok()?;
+    let file: Stored = serde_json::from_str(&text).ok()?;
     (file.v == V).then_some(file)
 }
 
@@ -157,7 +162,7 @@ fn write(dir: &Path, bytes: &[u8]) -> io::Result<()> {
 
 /// Not kept on Windows before G1: every start measures again.
 #[cfg(not(unix))]
-fn read(_: &Path) -> Option<File> {
+fn read(_: &Path) -> Option<Stored> {
     None
 }
 

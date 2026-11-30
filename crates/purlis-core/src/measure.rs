@@ -230,7 +230,8 @@ fn walked_kb(path: &Path) -> Option<u64> {
         }
         bytes = bytes.saturating_add(allocated(&meta));
         if meta.is_dir() && same_device(&meta, &top) {
-            for entry in std::fs::read_dir(&at).ok()?.flatten() {
+            // One that cannot be read counts itself and nothing below it, as `du` does.
+            for entry in std::fs::read_dir(&at).into_iter().flatten().flatten() {
                 if let Ok(meta) = entry.path().symlink_metadata() {
                     stack.push((entry.path(), meta));
                 }

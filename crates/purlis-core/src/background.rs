@@ -6,12 +6,20 @@
 //! run at normal priority, and no other code builds a wrapper of its own.
 //!
 //! - **macOS**: `/usr/sbin/taskpolicy -b <command>`, the background policy for CPU and I/O.
-//! - **Linux**: `ionice -c3 nice -n 19 <command>`, the idle I/O class at the lowest CPU priority.
+//! - **Linux**: `ionice -t -c3 nice -n 19 <command>`, the idle I/O class at the lowest CPU
+//!   priority. `-t` runs the command even where the I/O class cannot be set: without it `ionice`
+//!   exits 1 and never starts the command, which would read as the command's own answer.
 //! - **Windows**: the idle priority class, `IDLE_PRIORITY_CLASS` in the process's creation flags.
 //!
-//! **Best effort.** Where the wrapper cannot be started, or exits 70 (`EX_SOFTWARE`: it could not
-//! lower the command before running it), the command runs plain and [`Ran::lowered`] says so,
-//! for the doctor's row (A4.2). Any other exit code is the command's own answer.
+//! **Best effort.** Where the wrapper cannot be started, or exits 70 (`EX_SOFTWARE`: `taskpolicy`
+//! could not lower the command, a sandbox denying `setpriority` for one, and never started it),
+//! the command runs plain and [`Ran::lowered`] says so, for the doctor's row (A4.2). Any other
+//! exit code is the command's own answer.
+//!
+//! **A command whose own answer is 70 runs twice** on macOS and Linux: the exit code alone
+//! cannot tell the wrapper's refusal from the command's. `du` never exits 70 and is idempotent;
+//! a caller for which a second run matters (A4.1's deleting child) must exit with another code
+//! or be safe to run again.
 //!
 //! Every start goes through [`crate::forklock::spawn`], so a counting scope sees it.
 
@@ -124,11 +132,11 @@ impl<'a> Background<'a> {
             }
             Platform::Linux => {
                 let mut command = Command::new("ionice");
-                command.args(["-c3", "nice", "-n", "19"]).arg(program);
+                command.args(["-t", "-c3", "nice", "-n", "19"]).arg(program);
                 command
             }
             Platform::Windows => {
-                #[allow(unused_mut)]
+                #[cfg_attr(not(windows), allow(unused_mut, reason = "only Windows sets flags"))]
                 let mut command = Command::new(program);
                 #[cfg(windows)]
                 std::os::windows::process::CommandExt::creation_flags(
