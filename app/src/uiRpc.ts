@@ -202,6 +202,8 @@ export const commands = {
 	 */
 	windowHoldsPlanes: (held: WindowTabs) => __TAURI_INVOKE<void>("window_holds_planes", { held }),
 	projectReadOnly: __WINDOW_ONLY_RESULT,
+	/**  **The Repos view's model of the project, as known** (R-308, class `Model`). */
+	reposModel: (plane: PlaneId) => typedError<ReposModel, string>(__TAURI_INVOKE("repos_model", { plane })),
 	projectHarnessDeclarations: __WINDOW_ONLY_RESULT,
 	openHarnessDeclaration: __WINDOW_ONLY_RESULT,
 	/**
@@ -9661,7 +9663,12 @@ export type MergeShown = {
 };
 
 /**  **How the merge watch stands** (design §4.3). */
-export type MergeWatchState = { kind: "ok"; read_at: string } | { kind: "failing"; since: string; why: string };
+export type MergeWatchState = 
+/**
+ *  No merge watch has run: the window shows it as not read. Phase 1 answers this until
+ *  phase 2's C2 starts the watch (D28.11).
+ */
+{ kind: "not_yet" } | { kind: "ok"; read_at: string } | { kind: "failing"; since: string; why: string };
 
 /**  What a merge did, for the window to report. */
 export type Merged = {
@@ -14072,6 +14079,11 @@ export type ReposModel = {
 	merge_watch: MergeWatchState,
 	/**  One counter per plane, stepping by one with each event (design §7.2). */
 	generation: number,
+	/**
+	 *  [`crate::sweep::view_is_mounted`], carried so the window reads it from the model and
+	 *  keeps no constant of its own (R-625, D24.4).
+	 */
+	view_is_mounted: boolean,
 };
 
 /**  A row's pull request, from the RequestCache (design §4.3). */

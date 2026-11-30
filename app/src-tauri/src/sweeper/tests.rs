@@ -276,11 +276,30 @@ fn opening_a_project_starts_no_process_on_the_opening_thread() {
 
 #[test]
 fn a_project_open_starts_no_process_on_the_opening_thread() {
-    // R-556: the open and a `repos_model` ask on the opening thread, while the open sweep is
-    // held before its first reading ends.
+    // R-556, as design §3.2 bounds it: no process **from the Repos view's modules** on the
+    // opening thread, across a project's open and a `repos_model` ask there, while the open
+    // sweep is held before its first reading ends. Every git those modules run, runs in the
+    // project's folders (`git -C <plane>/workspaces/…`), which is how they are told apart here.
+    // The open's other reads are not this ticket's: auto-save's `HEAD` read on the opening
+    // thread is #8444, against ADR 0086's row A1.
     use crate::reposmodel::tests as model;
     use purlis_core::reposmodel::{FolderState, ReadState};
     let project = model::a_project();
+    let folders: Vec<String> = [
+        project.root.join("workspaces"),
+        std::fs::canonicalize(project.root.join("workspaces")).expect("its folders"),
+    ]
+    .iter()
+    .map(|at| format!(" -C {}/", at.display()))
+    .collect();
+    let in_its_folders = |tally: &Tally| -> Vec<String> {
+        tally
+            .programs
+            .iter()
+            .filter(|program| folders.iter().any(|at| program.contains(at.as_str())))
+            .cloned()
+            .collect()
+    };
     let (clock, scope, gate) = (a_clock(), a_scope(), Arc::new(model::Gate::default()));
     let planes = model::sweeping(&clock, &scope, &project, Some(&gate));
     let app = model::an_app(planes);
@@ -290,7 +309,11 @@ fn a_project_open_starts_no_process_on_the_opening_thread() {
         gate.until_held();
         model::asked(&app, &plane)
     });
-    assert_eq!(opening.started, 0, "{opening:?}");
+    assert_eq!(
+        in_its_folders(&opening),
+        Vec::<String>::new(),
+        "{opening:?}"
+    );
     // The control: the ask went through the door, in this scope.
     assert_eq!(opening.doors, 1, "{opening:?}");
     let alpha = &answer.workspaces[0];
@@ -309,9 +332,11 @@ fn a_project_open_starts_no_process_on_the_opening_thread() {
     );
     gate.release();
     clock.until_waiting(1);
-    // The control: the sweeper, handed its own scope, listed the repos there.
+    // The control: the same reading of a scope sees the Repos modules' processes, here the
+    // sweeper's, in the scope it was handed.
     let sweeper = scope.snapshot();
     assert!(listings(&sweeper) >= 2, "{sweeper:?}");
+    assert!(!in_its_folders(&sweeper).is_empty(), "{sweeper:?}");
     drop(project.dir);
 }
 

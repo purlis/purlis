@@ -24,8 +24,8 @@ use crate::planes::Held;
 /// How a held project is given its sweeper: `None` where its thread could not start.
 pub(crate) type Starts = Arc<dyn Fn(&Arc<Held>) -> Option<Sweeper> + Send + Sync>;
 
-/// A test's wrapping of the real steps: what it hands the sweeper in their place.
-#[cfg(test)]
+/// A test's wrapping of the real steps: what it hands the sweeper in their place. The app
+/// wraps nothing.
 pub(crate) type Wraps = Arc<dyn Fn(Box<dyn Steps>) -> Box<dyn Steps> + Send + Sync>;
 
 /// **The app's**: every project's sweeper on the one system clock this makes, reading who is
@@ -65,17 +65,12 @@ pub(crate) fn counted_wrapping(
     starting(time, Some(counts), open, Some(state), Some(wrap))
 }
 
-#[cfg(test)]
-type Wrap = Option<Wraps>;
-#[cfg(not(test))]
-type Wrap = Option<std::convert::Infallible>;
-
 fn starting(
     time: Arc<dyn Time>,
     counts: Option<purlis_core::forklock::counting::Carried>,
     open: Option<Arc<dyn WhoIsOpen>>,
     state: Option<std::path::PathBuf>,
-    wrap: Wrap,
+    wrap: Option<Wraps>,
 ) -> Starts {
     Arc::new(move |held: &Arc<Held>| {
         let open = open
@@ -100,14 +95,10 @@ fn starting(
                     isolation: crate::gitbroker::isolation(),
                     state,
                 });
-                #[cfg(test)]
-                let real = match &wrap {
+                match &wrap {
                     Some(wrap) => wrap(real),
                     None => real,
-                };
-                #[cfg(not(test))]
-                let _ = &wrap;
-                real
+                }
             }),
             limits: purlis_core::sweep::Limits::default(),
         };
