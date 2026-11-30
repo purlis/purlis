@@ -1,71 +1,55 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { BadgeCheck } from "lucide-react";
 import {
   commands,
   type IdentitiesShown,
-  type IdentityFinished,
+  type IdentityPending,
   type IdentityRemoved,
   type IdentityRow,
   type PlaneId,
 } from "./bindings";
-import { AgentIdentityFlow, Out, WhoUses, answer, openPage, whyOf } from "./AgentIdentityFlow";
+import { answer, whyOf } from "./commandAnswer";
 import { Notice } from "./Notice";
 import { askSettingsLink, type SettingsLink } from "./settings/links";
-import { Badge } from "./ui/badge/Badge";
+import { EmptyState } from "./ui/empty-state/EmptyState";
 import { Button, ButtonRow } from "./ui/button/Button";
 import { Fact, Facts } from "./ui/card/Facts";
 import { AlertDialog } from "./ui/dialog/Dialog";
 
 /**
- * **Agent identity** (#4485, Q6 as amended by Q40): the view tab with a row per App, the place an
- * identity is inspected and removed. Setting one up is the flow Pool setup shares
- * ({@link AgentIdentityFlow}). What it shows is read fresh as it opens and after each press: the
- * project file's lines, the vault's key names, and GitHub.
+ * **Agent identity** (#4485): the view tab with a row per App, where an identity set up before One
+ * login (ADR 0128) is inspected and removed. Nothing new is set up here any more (#8244): chats use
+ * the person's own sign-in, and the core refuses every setup. So there is no flow, no persona to
+ * tick and no Set up button; an App made and never finished is offered for removal alone. What it
+ * shows is read fresh as it opens and after each removal: the project file's lines and the vault's
+ * key names. GitHub is asked nothing until a removal, which asks it for the App's page (#8313).
  */
+
+/** A page of GitHub's, opened in the person's browser, or `onFail` told it didn't open. */
+function openPage(page: string, onFail: (why: string) => void) {
+  void openUrl(page).catch(() => onFail("The browser didn't open. Try again."));
+}
 
 /** Settings › You › Accounts, where one sign-in per forge host is made (ADR 0128). */
 const ACCOUNTS: SettingsLink = { group: "you.accounts" };
 
-const said = (row: IdentityRow) =>
-  row.acts_as === null
-    ? `App ${row.app}`
-    : `${row.acts_as} on ${row.repos ?? 0} ${row.repos === 1 ? "repo" : "repos"}`;
-
-function Row({
-  row,
-  personas,
-  busy,
-  takeFocus,
-  onRemove,
-  onAdd,
-  onOpenFailed,
-}: {
-  row: IdentityRow;
-  personas: readonly string[];
-  busy: boolean;
-  takeFocus: boolean;
-  onRemove: () => void;
-  onAdd: (persona: string) => void;
-  onOpenFailed: (why: string) => void;
-}) {
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    if (takeFocus) heading.current?.focus();
-  }, [takeFocus]);
-  const proved = row.acts_as !== null && row.trouble === null;
+/**
+ * **A line of the project's, as purlis can tell it without GitHub** (#8244): the App's client id and
+ * who uses it. Nothing is proved, so nothing says what the App acts as.
+ */
+function Row({ row, busy, onRemove }: { row: IdentityRow; busy: boolean; onRemove: () => void }) {
   return (
     <section className="agent-identity-row" aria-label={row.host}>
       <header className="agent-identity-row-head">
-        <h2 ref={heading} tabIndex={-1} className="agent-identity-title ui-text-title">
-          {row.host}
-        </h2>
-        {proved && <Badge variant="ok">Set up</Badge>}
+        <h2 className="agent-identity-title ui-text-title">{row.host}</h2>
       </header>
       <Facts aria-label={`The identity on ${row.host}`}>
-        <Fact label="Acts as">{said(row)}</Fact>
-        {row.by_hand && <Fact label="Who uses it">{row.personas.join(", ")}</Fact>}
+        <Fact label="App client ID">{row.app}</Fact>
+        <Fact label="Who uses it">{row.personas.join(", ")}</Fact>
       </Facts>
       {row.by_hand ? (
         <p className="agent-identity-term">
@@ -73,47 +57,51 @@ function Row({
           out of your project's settings.
         </p>
       ) : (
-        <>
-          <WhoUses
-            personas={personas}
-            ticked={row.personas}
-            fixed={row.personas}
-            off={busy}
-            onChange={(to) => {
-              const added = to.find((one) => !row.personas.includes(one));
-              if (added !== undefined) onAdd(added);
-            }}
-          />
-          <p className="agent-identity-term">Ticking another persona needs no second App.</p>
-        </>
-      )}
-      {row.trouble && (
-        <p className="agent-identity-term">GitHub couldn't confirm this. {row.trouble}</p>
-      )}
-      {(!row.by_hand || row.settings_page) && (
         <ButtonRow size="md">
-          {!row.by_hand && (
-            <Button
-              variant="secondary"
-              aria-disabled={busy || undefined}
-              onPress={() => {
-                if (!busy) onRemove();
-              }}
-            >
-              Remove
-            </Button>
-          )}
-          {row.settings_page && (
-            <Button
-              variant="ghost"
-              icon={<Out />}
-              onPress={() => openPage(row.settings_page ?? "", onOpenFailed)}
-            >
-              Open on GitHub
-            </Button>
-          )}
+          <Button
+            variant="secondary"
+            aria-disabled={busy || undefined}
+            onPress={() => {
+              if (!busy) onRemove();
+            }}
+          >
+            Remove
+          </Button>
         </ButtonRow>
       )}
+    </section>
+  );
+}
+
+/** An App purlis made and never finished: its key is kept, and removing it is all that is left. */
+function Unfinished({
+  pending,
+  busy,
+  onRemove,
+}: {
+  pending: IdentityPending;
+  busy: boolean;
+  onRemove: () => void;
+}) {
+  return (
+    <section className="agent-identity-row" aria-label={`App ${pending.app}`}>
+      <header className="agent-identity-row-head">
+        <h2 className="agent-identity-title ui-text-title">App {pending.app}</h2>
+      </header>
+      <p className="agent-identity-term">
+        purlis made this App and kept its key, and its setup never finished. Nothing uses it.
+      </p>
+      <ButtonRow size="md">
+        <Button
+          variant="secondary"
+          aria-disabled={busy || undefined}
+          onPress={() => {
+            if (!busy) onRemove();
+          }}
+        >
+          Remove
+        </Button>
+      </ButtonRow>
     </section>
   );
 }
@@ -143,18 +131,6 @@ function Removed({
   ) : (
     <Notice cause="agent-identity-removed" title="Removed from this project" onDismiss={onDismiss}>
       {sentence}
-    </Notice>
-  );
-}
-
-/** What Finish proved (Q17). */
-function Proved({ done, onDismiss }: { done: IdentityFinished; onDismiss: () => void }) {
-  return (
-    <Notice cause="agent-identity-proved" title="The agent has its identity" onDismiss={onDismiss}>
-      purlis got a real short-lived token{done.read ? `, and read ${done.read} with it` : ""}. Chats
-      won't ask about this again.
-      {done.to_allow.length > 0 &&
-        ` Give your Allow in Settings › Sandbox for ${done.to_allow.join(", ")}: this Allow covers more than these lines.`}
     </Notice>
   );
 }
@@ -189,14 +165,12 @@ type Read =
   | { state: "trouble"; trouble: string }
   | { state: "read"; shown: IdentitiesShown };
 
-export function AgentIdentityTab({ plane, asking }: { plane: PlaneId; asking?: string }) {
+export function AgentIdentityTab({ plane }: { plane: PlaneId }) {
   const [read, setRead] = useState<Read>({ state: "reading" });
-  const [removing, setRemoving] = useState<IdentityRow | null>(null);
+  const [removing, setRemoving] = useState<{ host: string; app: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [gone, setGone] = useState<IdentityRemoved | null>(null);
-  const [done, setDone] = useState<IdentityFinished | null>(null);
   const [trouble, setTrouble] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
   const again = useCallback(() => {
     void answer(commands.agentIdentities(plane)).then(
       (shown) => setRead({ state: "read", shown }),
@@ -205,55 +179,32 @@ export function AgentIdentityTab({ plane, asking }: { plane: PlaneId; asking?: s
   }, [plane]);
   useEffect(again, [again]);
 
-  const finished = (made: IdentityFinished) => {
-    setGone(null);
-    setAdding(false);
-    setDone(made);
-    again();
-  };
-
-  const remove = (row: IdentityRow) => {
+  const remove = (app: string) => {
     setRemoving(null);
     setTrouble(null);
     setBusy(true);
-    void answer(commands.agentIdentityRemove(plane, row.app))
-      .then(
-        (left) => {
-          setGone(left);
-          setDone(null);
-        },
-        (why: unknown) => setTrouble(whyOf(why)),
-      )
+    void answer(commands.agentIdentityRemove(plane, app))
+      .then(setGone, (why: unknown) => setTrouble(whyOf(why)))
       .finally(() => {
         setBusy(false);
         again();
       });
   };
 
-  const add = (row: IdentityRow, persona: string) => {
-    setTrouble(null);
-    setBusy(true);
-    void answer(commands.agentIdentityLines(row.app, [persona]))
-      .then((lines) => answer(commands.agentIdentityFinish(plane, row.app, [persona], lines)))
-      .then(finished, (why: unknown) => setTrouble(whyOf(why)))
-      .finally(() => setBusy(false));
-  };
-
   const shown = read.state === "read" ? read.shown : null;
-  const setUp = shown?.rows.some((row) => !row.by_hand) === true;
-  const flow = shown !== null && (!setUp || adding || shown.pending.length > 0);
+  const nothing = shown !== null && shown.rows.length === 0 && shown.pending.length === 0;
   return (
     <div className="agent-identity" data-testid="agent-identity">
       <Notice
         cause="agent-identity-one-login"
-        title="One sign-in per forge host is coming"
+        title="Your sign-in replaces this"
         fixes={[{ label: "Open accounts", onPress: () => askSettingsLink(plane, ACCOUNTS) }]}
       >
-        purlis is moving to your own sign-in, made once for each forge host, so a chat works as you
-        and needs no App of its own. Make it in Settings › You › Accounts. What is set up here keeps
-        working until then.
+        A chat on this machine works as you, through the sign-in you make once for each forge host
+        in Settings › You › Accounts. A chat on a pool uses its runner's token connection until
+        pools can use your sign-in. purlis sets up no new identity here. You can still remove one
+        set up before.
       </Notice>
-      {done && <Proved done={done} onDismiss={() => setDone(null)} />}
       {gone && <Removed gone={gone} onDismiss={() => setGone(null)} onOpenFailed={setTrouble} />}
       {trouble && (
         <Notice
@@ -275,44 +226,35 @@ export function AgentIdentityTab({ plane, asking }: { plane: PlaneId; asking?: s
           {read.trouble}
         </Notice>
       )}
+      {nothing && (
+        <EmptyState
+          mark={BadgeCheck}
+          headline="Nothing is set up here"
+          body="Your own sign-in, made in Settings › You › Accounts, replaces an agent identity."
+          testid="agent-identity-nothing"
+        />
+      )}
       {shown?.rows.map((row, at) => (
         <Row
           key={`${row.app}-${at}`}
           row={row}
-          personas={shown.personas}
           busy={busy}
-          takeFocus={done !== null && done.row.app === row.app}
-          onRemove={() => setRemoving(row)}
-          onAdd={(persona) => add(row, persona)}
-          onOpenFailed={setTrouble}
+          onRemove={() => setRemoving({ host: row.host, app: row.app })}
         />
       ))}
-      {flow && shown && (
-        <AgentIdentityFlow
-          key={shown.pending[0]?.app ?? "new"}
-          plane={plane}
-          shown={shown}
-          asking={asking}
-          onDone={finished}
-          onAbandoned={(left) => {
-            setGone(left);
-            setDone(null);
-            again();
-          }}
+      {shown?.pending.map((pending) => (
+        <Unfinished
+          key={pending.app}
+          pending={pending}
+          busy={busy}
+          onRemove={() => setRemoving({ host: "github.com", app: pending.app })}
         />
-      )}
-      {shown && !flow && (
-        <ButtonRow size="md">
-          <Button variant="ghost" onPress={() => setAdding(true)}>
-            Set up for another owner
-          </Button>
-        </ButtonRow>
-      )}
+      ))}
       {removing && (
         <RemoveIdentity
           host={removing.host}
           onClose={() => setRemoving(null)}
-          onRemove={() => remove(removing)}
+          onRemove={() => remove(removing.app)}
         />
       )}
     </div>

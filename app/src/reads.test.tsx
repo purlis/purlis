@@ -5,9 +5,11 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Profiler } from "react";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { emit } from "@tauri-apps/api/event";
 import { commands } from "./bindings";
 import { LANES, WRITERS, keepTheirOrder } from "./commandOrder";
 import { WAITS_BY_DESIGN, watchTheAnswers } from "./answerWatch";
+import { HIBERNATION_CHANGED, TASK_QUIET } from "./paneEvents";
 import { ProjectShownProvider, afterPaint } from "./projectShown";
 import {
   READS,
@@ -57,7 +59,7 @@ const painted = () =>
   act(() => new Promise<void>((settled) => requestAnimationFrame(() => setTimeout(settled, 0))));
 
 /** A core that answers each command only when the test says, and says what was sent. */
-function aCoreAnsweringWhenTold() {
+function aCoreAnsweringWhenTold({ events = false } = {}) {
   const sent: { cmd: string; args: unknown }[] = [];
   const waiting: { cmd: string; answer: (said: unknown) => void; fail: (why: string) => void }[] =
     [];
@@ -67,6 +69,7 @@ function aCoreAnsweringWhenTold() {
         sent.push({ cmd, args });
         waiting.push({ cmd, answer, fail });
       }),
+    { shouldMockEvents: events },
   );
   /** Answers every command `cmd` sent so far, and not yet answered, with `said`. */
   const release = (cmd: string, said: unknown = null) => {
@@ -174,6 +177,25 @@ describe("a read asked after the one in flight answered", () => {
     await tick();
     expect(core.count("signing_waiting")).toBe(2);
   });
+
+  it("asks the core afresh for a followed read a reader holds, never handing back what it holds", async () => {
+    // A followed read holds its answer until a reason (`staleTime: Infinity`); an ask of the
+    // caller's own is one, as the caller asks for the core's answer now.
+    const core = aCoreAnsweringWhenTold();
+    function Quiet() {
+      const quiet = useRead(READS.taskQuiet("/p", 7));
+      return <p data-testid="quiet">{quiet === undefined ? "unread" : String(quiet)}</p>;
+    }
+    render(<Quiet />);
+    await tick();
+    core.release("task_quiet", "quiet for an hour");
+    await waitFor(() => expect(screen.getByTestId("quiet")).toHaveTextContent("quiet for an hour"));
+    const asked = askRead(READS.taskQuiet("/p", 7));
+    await tick();
+    expect(core.count("task_quiet")).toBe(2);
+    core.release("task_quiet", "quiet for two hours");
+    await expect(asked).resolves.toEqual({ status: "ok", data: "quiet for two hours" });
+  });
 });
 
 describe("a read in a lane", () => {
@@ -279,6 +301,199 @@ describe("a read shared within one tick", () => {
     expect(screen.getByTestId("offer")).toHaveTextContent("unread");
     core.releaseOldest("sandbox_state", { offer: false });
     await waitFor(() => expect(screen.getByTestId("offer")).toHaveTextContent("false"));
+  });
+});
+
+describe("a read of one chat's, asked again by the core's word about it", () => {
+  /** A pane's notice of chat `session`: its quiet note and how it is hibernated. */
+  function Pane({ plane = "/p", session }: { plane?: string; session: number }) {
+    const quiet = useRead(READS.taskQuiet(plane, session));
+    const hibernated = useRead(READS.chatHibernated(plane, session));
+    return (
+      <p data-testid={`${plane}:${session}`}>
+        {quiet === undefined ? "unread" : String(quiet)} {hibernated === undefined ? "" : "read"}
+      </p>
+    );
+  }
+  const sentFor = (core: ReturnType<typeof aCoreAnsweringWhenTold>, cmd: string) =>
+    core.sent
+      .filter((one) => one.cmd === cmd)
+      .map((one) => {
+        const { plane, session } = one.args as { plane: string; session: number };
+        return `${plane}:${session}`;
+      });
+
+  it("is asked again for the chat it names, and for no other chat's pane", async () => {
+    const core = aCoreAnsweringWhenTold({ events: true });
+    render(
+      <>
+        <Pane session={7} />
+        <Pane session={8} />
+      </>,
+    );
+    await tick();
+    core.release("task_quiet", null);
+    await tick();
+    await act(() => emit(TASK_QUIET, { plane: "/p", session: 8, said: "quiet for an hour" }));
+    await painted();
+    expect(sentFor(core, "task_quiet")).toEqual(["/p:7", "/p:8", "/p:8"]);
+    // What is drawn is the core's answer to the ask after the word, never what the word carried.
+    core.release("task_quiet", "it has been quiet for 2 hours");
+    await waitFor(() =>
+      expect(screen.getByTestId("/p:8")).toHaveTextContent("it has been quiet for 2 hours"),
+    );
+    expect(screen.getByTestId("/p:7")).toHaveTextContent("null");
+  });
+
+  it("is asked again for every chat of the project a word about the project names, and no other project's", async () => {
+    const core = aCoreAnsweringWhenTold({ events: true });
+    render(
+      <>
+        <Pane session={7} />
+        <Pane session={8} />
+        <Pane plane="/q" session={7} />
+      </>,
+    );
+    await tick();
+    core.release("chat_hibernated", null);
+    await tick();
+    await act(() => emit(HIBERNATION_CHANGED, { plane: "/p", session: 7 }));
+    await painted();
+    expect(sentFor(core, "chat_hibernated")).toEqual(["/p:7", "/p:8", "/q:7", "/p:7", "/p:8"]);
+  });
+
+  it("is asked again for every chat's pane at a word that names no project", async () => {
+    // Asking is the safe way to be wrong: a word whose payload was misread asks, never misses.
+    const core = aCoreAnsweringWhenTold({ events: true });
+    render(
+      <>
+        <Pane session={7} />
+        <Pane plane="/q" session={8} />
+      </>,
+    );
+    await tick();
+    core.release("task_quiet", null);
+    await tick();
+    await act(() => emit(TASK_QUIET, { session: 8 }));
+    await painted();
+    expect(sentFor(core, "task_quiet")).toEqual(["/p:7", "/q:8", "/p:7", "/q:8"]);
+    core.release("task_quiet", null);
+    await tick();
+    await act(() => emit(TASK_QUIET));
+    await painted();
+    expect(core.count("task_quiet")).toBe(6);
+    // One that names the project and no chat names every chat of that project, and only them.
+    core.release("task_quiet", null);
+    await tick();
+    await act(() => emit(TASK_QUIET, { plane: "/q" }));
+    await painted();
+    expect(sentFor(core, "task_quiet").slice(6)).toEqual(["/q:8"]);
+  });
+
+  /** A chat's pane in a project in front, or `behind` another. */
+  const PaneIn = ({ behind = false }: { behind?: boolean }) => (
+    <ProjectShownProvider value={!behind}>
+      <Pane session={7} />
+    </ProjectShownProvider>
+  );
+
+  it("is not asked again as its project comes back, with nothing heard while it was behind", async () => {
+    const core = aCoreAnsweringWhenTold({ events: true });
+    const { rerender } = render(<PaneIn />);
+    await tick();
+    core.release("task_quiet", "quiet for an hour");
+    await waitFor(() => expect(screen.getByTestId("/p:7")).toHaveTextContent("quiet for an hour"));
+    rerender(<PaneIn behind />);
+    await painted();
+    rerender(<PaneIn />);
+    await painted();
+    expect(core.count("task_quiet")).toBe(1);
+    expect(screen.getByTestId("/p:7")).toHaveTextContent("quiet for an hour");
+  });
+
+  it("is asked once as its project comes back, where a word about it came while it was behind", async () => {
+    const core = aCoreAnsweringWhenTold({ events: true });
+    const { rerender } = render(<PaneIn />);
+    await tick();
+    core.release("task_quiet", null);
+    await tick();
+    rerender(<PaneIn behind />);
+    await painted();
+    await act(() => emit(TASK_QUIET, { plane: "/p", session: 7 }));
+    await act(() => emit(TASK_QUIET, { plane: "/p", session: 7 }));
+    await painted();
+    expect(core.count("task_quiet")).toBe(1);
+    rerender(<PaneIn />);
+    await painted();
+    expect(core.count("task_quiet")).toBe(2);
+    core.release("task_quiet", "quiet for an hour");
+    await waitFor(() => expect(screen.getByTestId("/p:7")).toHaveTextContent("quiet for an hour"));
+  });
+
+  it("is asked again as its project comes back, where the core refused the read after the one it holds", async () => {
+    const core = aCoreAnsweringWhenTold({ events: true });
+    const { rerender } = render(<PaneIn />);
+    await tick();
+    core.release("task_quiet", "quiet for an hour");
+    await waitFor(() => expect(screen.getByTestId("/p:7")).toHaveTextContent("quiet for an hour"));
+    await act(() => emit(TASK_QUIET, { plane: "/p", session: 7 }));
+    await painted();
+    expect(core.count("task_quiet")).toBe(2);
+    core.refuseOldest("task_quiet", "The chat is gone.");
+    await tick();
+    rerender(<PaneIn behind />);
+    await painted();
+    rerender(<PaneIn />);
+    await painted();
+    expect(core.count("task_quiet")).toBe(3);
+  });
+
+  it("is asked for a reader that first mounted behind, onto an answer another reader holds, as it comes to the front", async () => {
+    // It may not draw the answer from before its mount (H15), so it is the one ask it needs.
+    const core = aCoreAnsweringWhenTold({ events: true });
+    const Two = ({ second }: { second?: boolean }) => (
+      <>
+        <PaneIn />
+        {second !== undefined && (
+          <ProjectShownProvider value={second}>
+            <p data-testid="second">
+              <SecondReader />
+            </p>
+          </ProjectShownProvider>
+        )}
+      </>
+    );
+    function SecondReader() {
+      const quiet = useRead(READS.taskQuiet("/p", 7));
+      return <>{quiet === undefined ? "unread" : String(quiet)}</>;
+    }
+    const { rerender } = render(<Two />);
+    await tick();
+    core.release("task_quiet", "quiet for an hour");
+    await waitFor(() => expect(screen.getByTestId("/p:7")).toHaveTextContent("quiet for an hour"));
+    rerender(<Two second={false} />);
+    await painted();
+    expect(core.count("task_quiet")).toBe(1);
+    rerender(<Two second />);
+    await painted();
+    expect(core.count("task_quiet")).toBe(2);
+    core.release("task_quiet", "quiet for two hours");
+    await waitFor(() =>
+      expect(screen.getByTestId("second")).toHaveTextContent("quiet for two hours"),
+    );
+  });
+
+  it("is asked once for the band and the screen of the same chat", async () => {
+    const core = aCoreAnsweringWhenTold();
+    render(
+      <>
+        <Pane session={7} />
+        <Pane session={7} />
+      </>,
+    );
+    await tick();
+    expect(core.count("chat_hibernated")).toBe(1);
+    expect(core.count("task_quiet")).toBe(1);
   });
 });
 

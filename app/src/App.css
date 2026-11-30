@@ -3240,8 +3240,9 @@ body {
   border-color: var(--state-unreadable);
 }
 
-/* A sentence of the region's. A line of a tree of the tree family is laid out as its rows are. */
-.explorer :where(.none, .pending):not([data-part="root"]) {
+/* A sentence of the region's, the pending family's among them (`ui/pending`). A line of a tree of
+   the tree family is laid out as its rows are. */
+.explorer :is(.none, .pending):not(:where([data-part="root"]:not([data-scope="pending"]))) {
   display: flex;
   gap: var(--space-3);
   align-items: center;
@@ -9049,6 +9050,40 @@ nav.piece-files-head {
 }
 .pool-setup-term {
   margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-body);
+}
+/* Where the pool's link stands (#7865): a strip of cells, the last link folded under it. */
+.pool-setup-link {
+  display: grid;
+  gap: var(--space-2);
+}
+.pool-setup-link-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-6);
+  /* A dot that falls before a line's first fact, where the row wraps, is outside it: clipped
+     across alone, so no letter's descender is. */
+  overflow-x: clip;
+  overflow-y: visible;
+}
+.pool-setup-link-row > * {
+  position: relative;
+}
+/* Each fact apart from the one before it: a dot centred in the gap between them. */
+.pool-setup-link-row > * + *::before {
+  content: "·";
+  position: absolute;
+  inset-inline-start: calc(-1 * var(--space-6));
+  inline-size: var(--space-6);
+  text-align: center;
+  color: var(--text-secondary);
+}
+.pool-setup-link-steps {
+  margin: 0;
+  padding-inline-start: var(--space-4);
   color: var(--text-secondary);
   font-size: var(--font-size-sm);
   line-height: var(--line-height-body);

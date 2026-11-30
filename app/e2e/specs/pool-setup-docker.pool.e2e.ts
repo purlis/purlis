@@ -24,7 +24,7 @@ import { closeTheViewTabsOpenedSince, runFromThePalette, tabNames } from "../rea
  * terminal, and no tab is opened but Pool setup itself and Try it's own chat: a step that needed a
  * shell would fail here.
  *
- * Agent identity is the one step not set up: its main button signs in to GitHub, which no run
+ * Forge sign-in is the one step not set up: its main button signs in to GitHub, which no run
  * reaches, so it is skipped, as a project with no repo skips it (ruling C on #4469). Its skip is
  * what makes the last screen read "works, except for this".
  *
@@ -66,14 +66,14 @@ describe("Pool setup on Docker", () => {
     await on("Sign-ins", MAKING);
     await pressTheOneOf(["Sign in 1 profile", "Save and continue", "Continue"], MAKING);
 
-    // Agent identity: skipped (above).
-    await on("Agent identity", MAKING);
+    // Forge sign-in: skipped (above).
+    await on("Forge sign-in", MAKING);
     await press("Skip for now");
 
     // Try it: a real chat on the pool, seen to start by its harness's start hook, then closed.
     await on("Try it");
     await press("Start a test chat");
-    // Identity was skipped, so it reads "works, except for this", never "is ready".
+    // Forge sign-in was skipped, so it reads "works, except for this", never "is ready".
     await $(`aria/${POOL} works, except for this`)
       .waitForDisplayed({ timeout: TRYING, interval: 1_000 })
       .catch(async () => {

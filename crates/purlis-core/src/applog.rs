@@ -32,7 +32,10 @@
 //! holds a credential or personal data is replaced by a line naming the kind. Callers still say a chat's number and
 //! never its token: this is the net under that rule, not a licence to break it.
 //!
-//! **Not the audit and not telemetry** (O1, ADR 0075). Nothing reads this file but a person.
+//! **Not the audit and not telemetry** (O1, ADR 0075). Nothing reads this file but a person, and
+//! `purlis report diagnostics`, which copies out of it only the `purlis::step` lines' words of
+//! the step contract, into a file of the person's that it sends nowhere
+//! ([`crate::diagnostics`], #7865).
 
 use std::borrow::Cow;
 use std::ffi::OsString;
@@ -51,7 +54,7 @@ use tracing_subscriber::{Registry, reload};
 
 /// The directory the log is kept in: `$CHARTER_LOG_DIR` when it is set, else the app's own log
 /// directory, where `panics.log` already is.
-pub(crate) fn dir() -> Option<PathBuf> {
+pub fn dir() -> Option<PathBuf> {
     dir_from(crate::envvar::var_os("PURLIS_LOG_DIR"))
 }
 
@@ -98,7 +101,7 @@ pub fn log_dir_for(identifier: &str) -> Option<PathBuf> {
 
 /// How many daily files are kept, today's among them: a week is long enough to look back at
 /// what went wrong before somebody noticed, and short enough that nobody has to clean up.
-const DAYS_KEPT: usize = 7;
+pub(crate) const DAYS_KEPT: usize = 7;
 
 /// Sends every diagnostic this process raises to the log in [`dir`] and to standard error, from
 /// now on. The app calls it first, before anything that could have something to say.
@@ -312,6 +315,9 @@ pub fn expired(name: &'static str, after: std::time::Duration) {
     );
 }
 
+/// What every day's log file is named from: `charter.<YYYY-MM-DD>.log`.
+pub(crate) const FILE_PREFIX: &str = "charter";
+
 /// The file in `dir` that today's events go to.
 ///
 /// **Blocking, on purpose.** `tracing-appender`'s non-blocking writer hands lines to a thread
@@ -321,7 +327,7 @@ pub fn expired(name: &'static str, after: std::time::Duration) {
 fn daily_file(dir: &Path) -> std::io::Result<RollingFileAppender> {
     RollingFileAppender::builder()
         .rotation(Rotation::DAILY)
-        .filename_prefix("charter")
+        .filename_prefix(FILE_PREFIX)
         .filename_suffix("log")
         .max_log_files(DAYS_KEPT)
         .build(dir)

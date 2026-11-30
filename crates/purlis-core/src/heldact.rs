@@ -86,7 +86,8 @@ pub use ci::{
 };
 pub use handoff::{AsksWindow, Handoff, HeldContext, OwnedWorld};
 pub use holds::{
-    Asked, HeldActs, NotDone, Performed, Pressed, Waiting, holds_global_limit, holds_limits,
+    Asked, HeldActs, MOST_KEPT, MOST_WAIT, NotDone, Performed, Pressed, Told, Waiting,
+    holds_global_limit, holds_limits,
 };
 pub use objectcache::{
     FILL, FIRST_FILL, FIRST_FILL_TARGET, Fetch, LOG_EVERY, MOST, ObjectCache, PUSH, Progress,
@@ -96,7 +97,7 @@ pub use prepare::{pinned, prepare};
 pub use quarantine::{BaseObjects, FetchLimits, FromForge, Quarantine, sweep as sweep_quarantines};
 pub use recognise::{Call, Recognised, Recorded, Requested, Why, recognise, valid_rev};
 pub use tag::{InvalidTag, TagName};
-pub use tip::{MOST_BYTES, MOST_FILES, TipChange, TipFiles, behind};
+pub use tip::{MOST_BYTES, MOST_FILES, TipChange, TipFiles, behind, behind_why};
 
 /// The source a held act is listed under, and the one a rule made from an answer may never name.
 pub const SOURCE: &str = "held-act";
@@ -340,8 +341,17 @@ pub enum PushError {
     /// The forge answered 401 to the second credential: that token is dead, so sending the push
     /// again can never succeed. Carries the forge's words.
     SecondSignInRefused(String),
-    /// Any other refusal or failure, in the forge's or the app's words.
+    /// Any other refusal or failure, in the forge's or the app's words: a definite answer
+    /// (too large, a push rule, a protected branch, a lease the branch no longer holds) that
+    /// sending the same push again cannot change.
     Failed(String),
+    /// **Nothing was pushed, and sending it again may work** (#7691): the forge answered a call
+    /// before the branch moved with a server error or a rate limit, or did not answer it in time.
+    /// Told by the status alone, never by the forge's words.
+    Again(String),
+    /// **Whether it was pushed is not known** (#7691): the call that moves the branch got no
+    /// answer in time, or a server error, so the forge may have taken it.
+    Unknown(String),
 }
 
 impl From<String> for PushError {
@@ -353,7 +363,10 @@ impl From<String> for PushError {
 impl std::fmt::Display for PushError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            PushError::SecondSignInRefused(said) | PushError::Failed(said) => f.write_str(said),
+            PushError::SecondSignInRefused(said)
+            | PushError::Failed(said)
+            | PushError::Again(said)
+            | PushError::Unknown(said) => f.write_str(said),
         }
     }
 }

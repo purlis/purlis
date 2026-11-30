@@ -1249,17 +1249,12 @@ pub fn kept_from_the_explorer(
     no_discard_there: impl FnOnce() -> bool,
     forge: crate::finished::Forge<'_>,
 ) -> Option<String> {
-    explorer_reads(
-        root,
-        workspace,
-        repo,
-        piece,
-        merging,
-        force,
-        no_discard_there,
-        forge,
-    )
-    .err()
+    let at = worktree::Located {
+        workspace: workspace.to_owned(),
+        repo: repo.to_owned(),
+        piece: piece.to_owned(),
+    };
+    explorer_reads(root, &at, merging, force, no_discard_there, forge).err()
 }
 
 /// What [`kept_from_the_explorer`] reads of `piece`, where it does not keep it.
@@ -1272,17 +1267,15 @@ enum ExplorerRead {
     Goes,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn explorer_reads(
     root: &Path,
-    workspace: &str,
-    repo: &str,
-    piece: &str,
+    at: &worktree::Located,
     merging: bool,
     force: bool,
     no_discard_there: impl FnOnce() -> bool,
     forge: crate::finished::Forge<'_>,
 ) -> Result<ExplorerRead, String> {
+    let (workspace, repo, piece) = (&*at.workspace, &*at.repo, &*at.piece);
     let held = if merging {
         held_in_folder(root, workspace, repo, piece).map(|held| (held, false))
     } else {
@@ -1334,26 +1327,17 @@ pub fn remove_from_the_explorer(
     no_discard_there: impl FnOnce() -> bool,
     forge: crate::finished::Forge<'_>,
 ) -> Result<(), String> {
-    let commits = match explorer_reads(
-        root,
-        workspace,
-        repo,
-        piece,
-        false,
-        force,
-        no_discard_there,
-        forge,
-    )? {
+    let at = worktree::Located {
+        workspace: workspace.to_owned(),
+        repo: repo.to_owned(),
+        piece: piece.to_owned(),
+    };
+    let commits = match explorer_reads(root, &at, false, force, no_discard_there, forge)? {
         ExplorerRead::Finished(commits) => Some(commits),
         // A plain folder goes past git's guard only where nothing else keeps it: a chat that
         // holds it (asked as a terminal asks, with no word of which chats are open) or a
         // folder that links into it leaves it to git's guard, as before.
         ExplorerRead::NotATask if !force => {
-            let at = worktree::Located {
-                workspace: workspace.to_owned(),
-                repo: repo.to_owned(),
-                piece: piece.to_owned(),
-            };
             if crate::piececlaim::held_open(root, &at, None, None).is_some() {
                 None
             } else {
@@ -2377,8 +2361,8 @@ fn links_of(root: &Path, ws: &str, isolation: &git::Isolated) -> crate::finished
 }
 
 /// [`tidy`], with the links of `tree`'s workspace already read: [`tidy_all`] reads them once
-/// for each workspace, not once for each folder. Links read before a removal can only keep a
-/// folder that a fresh read would let go.
+/// for each workspace, not once for each folder. A link made after that read is missed: a
+/// folder another starts linking into after it is judged as though nothing did (#8004).
 fn tidy_linked(
     root: &Path,
     tree: &Tree,
@@ -2386,15 +2370,28 @@ fn tidy_linked(
     forges: crate::finished::Forges<'_>,
     links: &crate::finished::Links,
 ) -> Tidied {
+    tidy_linked_why(root, tree, isolation, forges, links).unwrap_or(Tidied::Kept)
+}
+
+/// [`tidy_linked`], saying why a folder is kept: each reason once, or none where there is no
+/// folder of a branch to look at.
+fn tidy_linked_why(
+    root: &Path,
+    tree: &Tree,
+    isolation: &git::Isolated,
+    forges: crate::finished::Forges<'_>,
+    links: &crate::finished::Links,
+) -> Result<Tidied, Vec<dispatchrecord::Kept>> {
+    use dispatchrecord::Kept;
     // A folder that could not be read may link into this one.
     let Ok(links) = links else {
-        return Tidied::Kept;
+        return Err(vec![Kept::Unread]);
     };
     let Some(branch) = tree.branch.as_deref() else {
-        return Tidied::Kept;
+        return Err(Vec::new());
     };
     if tree.folder(root).is_none() {
-        return Tidied::Kept;
+        return Err(Vec::new());
     }
     let (ws, repo, piece) = (&tree.workspace, &tree.repo, &tree.piece);
     let ask = |repo: &str, branch: &str| forges.ask(ws, repo, branch);
@@ -2407,17 +2404,22 @@ fn tidy_linked(
                 .any(|p| &p.piece == piece && p.branch.as_deref() == Some(branch))
         });
         if !on_its_branch {
-            return Tidied::Kept;
+            return Err(vec![Kept::OtherBranch]);
         }
-        let Ok(commits) = crate::finished::own(root, ws, repo, piece, forge) else {
-            return Tidied::Kept;
+        let commits = match crate::finished::own(root, ws, repo, piece, forge) {
+            Ok(commits) => commits,
+            Err(not) => {
+                let mut why = Vec::new();
+                kept_for(&not, &mut why);
+                return Err(why);
+            }
         };
         let folder = crate::finished::Folder {
             repo: repo.clone(),
             piece: piece.clone(),
         };
         if !crate::finished::linking_into(links, &folder).is_empty() {
-            return Tidied::Kept;
+            return Err(vec![Kept::LinkedInto]);
         }
         // Nor git state of the folder's own (#1472): a ref only it has, its own settings, a
         // commit only its HEAD's history holds. The person is asked, by Discard.
@@ -2426,7 +2428,7 @@ fn tidy_linked(
             .flatten()
             .is_none_or(|risk| risk.own.as_ref().is_none_or(|own| !own.is_empty()));
         if own_kept {
-            return Tidied::Kept;
+            return Err(vec![Kept::OwnGitState]);
         }
         let removed = if commits.git_sees_it_safe() {
             worktree::remove(root, ws, repo, piece, false, true)
@@ -2434,12 +2436,12 @@ fn tidy_linked(
             worktree::remove_keeping_branch(root, ws, repo, piece)
         };
         match removed {
-            Ok(removed) if removed.branch_deleted => Tidied::Removed,
-            Ok(_) => Tidied::FolderRemoved,
-            Err(_) => Tidied::Kept,
+            Ok(removed) if removed.branch_deleted => Ok(Tidied::Removed),
+            Ok(_) => Ok(Tidied::FolderRemoved),
+            Err(_) => Err(vec![Kept::Unread]),
         }
     })
-    .unwrap_or(Tidied::Kept)
+    .unwrap_or_else(|_| Err(vec![Kept::Unread]))
 }
 
 /// **The chats open as a tidy looks**: what a finished folder is still held by. What cannot be
@@ -2513,19 +2515,50 @@ fn tidy_recorded_with(
     let Some(tree) = Tree::of(record) else {
         return Tidied::Kept;
     };
-    if open.holds(root, &tree) {
-        return Tidied::Kept;
-    }
-    let tidied = tidy_linked(root, &tree, isolation, forges, &links(&tree.workspace));
-    let how = match tidied {
-        Tidied::Removed => Some(Removed::Merged),
-        Tidied::FolderRemoved => Some(Removed::MergedBranchKept),
-        Tidied::Kept => None,
+    // Why it is kept goes on the record (#8021, D26.7): the merge's answer no longer says it.
+    let kept = |why: &[dispatchrecord::Kept]| {
+        let _ = dispatchrecord::worktree_kept(root, &record.id, why);
+        Tidied::Kept
     };
-    if let Some(how) = how {
-        let _ = dispatchrecord::worktree_removed(root, &record.id, how);
+    if open.holds(root, &tree) {
+        return kept(&[dispatchrecord::Kept::ChatOpen]);
     }
-    tidied
+    match tidy_linked_why(root, &tree, isolation, forges, &links(&tree.workspace)) {
+        Ok(tidied) => {
+            let how = match tidied {
+                Tidied::Removed => Removed::Merged,
+                _ => Removed::MergedBranchKept,
+            };
+            let _ = dispatchrecord::worktree_removed(root, &record.id, how);
+            tidied
+        }
+        Err(why) if why.is_empty() => Tidied::Kept,
+        Err(why) => kept(&why),
+    }
+}
+
+/// The kinds of [`crate::finished::NotFinished`], each once, as a record keeps them.
+fn kept_for(not: &crate::finished::NotFinished, into: &mut Vec<dispatchrecord::Kept>) {
+    use crate::finished::NotFinished as Not;
+    use dispatchrecord::Kept;
+    let kind = match not {
+        Not::Several(each) => {
+            for one in each {
+                kept_for(one, into);
+            }
+            return;
+        }
+        Not::Unread(_) => Kept::Unread,
+        Not::Uncommitted(_) => Kept::Uncommitted,
+        Not::Ahead => Kept::Ahead,
+        Not::AheadUnasked(_) => Kept::Unasked,
+        Not::ClosedNotOnOrigin(_) => Kept::ClosedNotOnOrigin,
+        Not::Ignored(_) => Kept::Ignored,
+        Not::LinkedInto(_) => Kept::LinkedInto,
+    };
+    if !into.contains(&kind) {
+        into.push(kind);
+    }
 }
 
 /// [`tidy_recorded`] for every ended dispatch of the project whose worktree `in_use` does not

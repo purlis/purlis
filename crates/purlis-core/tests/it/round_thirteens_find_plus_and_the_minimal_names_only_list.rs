@@ -36,6 +36,28 @@ fn passes(cmds: &[&str]) {
     }
 }
 
+/// Whether the shell finds `program`: built in, or a file on `PATH`.
+fn resolves(program: &str) -> bool {
+    program == "type"
+        || std::env::var_os("PATH")
+            .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
+}
+
+/// Each passes, as [`passes`], where the program it starts with resolves; where it does not
+/// (`md5` on Linux, `md5sum` on macOS), the shell runs its handler of a name not found in its
+/// place, so the floor trusts the name with nothing and the `gh` after it is held (#7982,
+/// round 2).
+fn passes_where_it_resolves(cmds: &[&str]) {
+    for cmd in cmds {
+        let program = cmd.split_whitespace().next().unwrap_or_default();
+        if resolves(program) {
+            passes(&[cmd]);
+        } else {
+            assert!(mergehold::held(cmd).is_some(), "not held: {cmd}");
+        }
+    }
+}
+
 #[test]
 fn a_plus_that_does_not_follow_a_placeholder_does_not_end_a_find_run() {
     purlis_core::unsteered!();
@@ -116,7 +138,11 @@ fn a_program_off_the_minimal_list_gives_a_forge_call_no_cover() {
 #[test]
 fn the_kept_programs_still_take_gh_as_a_name() {
     purlis_core::unsteered!();
-    passes(&[
+    // Every machine has these, so the pass is proved wherever the rest do not resolve.
+    for program in ["cat", "grep", "git"] {
+        assert!(resolves(program), "{program} is not on PATH");
+    }
+    passes_where_it_resolves(&[
         "cp /opt/homebrew/bin/gh ~",
         "git add crates/gh *.md",
         "mv gh gh.old",

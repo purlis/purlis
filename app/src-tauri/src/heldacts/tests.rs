@@ -4,6 +4,7 @@
 //! The app's half of the held acts: what the window is shown, the two presses, and Don't, against a
 //! forge that stands in for the person's and records what it was asked to do.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use purlis_core::forge::Kind;
@@ -141,6 +142,8 @@ impl Recorded for Rec {
 
 struct Context {
     forge: Arc<Forge>,
+    /// The clock the asks are stamped and expired by.
+    now: Arc<AtomicU64>,
 }
 
 impl HeldContext for Context {
@@ -151,7 +154,7 @@ impl HeldContext for Context {
         true
     }
     fn now(&self) -> u64 {
-        50
+        self.now.load(Ordering::Relaxed)
     }
     fn world(&self, _: u32, _: &Repo) -> Result<OwnedWorld, String> {
         Ok(OwnedWorld {
@@ -176,12 +179,20 @@ impl purlis_core::heldact::AsksWindow for Shown {
 }
 
 fn state() -> (HeldActState, Arc<Forge>) {
+    let (state, forge, _) = state_with_clock();
+    (state, forge)
+}
+
+/// [`state`], with the clock its context reads, at 50.
+fn state_with_clock() -> (HeldActState, Arc<Forge>, Arc<AtomicU64>) {
     let state = HeldActState::default();
     let forge = Arc::new(Forge::default());
+    let now = Arc::new(AtomicU64::new(50));
     state.set_context(Arc::new(Context {
         forge: forge.clone(),
+        now: now.clone(),
     }));
-    (state, forge)
+    (state, forge, now)
 }
 
 fn ask_for_a_tag(state: &HeldActState) {
@@ -282,6 +293,59 @@ fn dont_puts_the_ask_away_and_makes_nothing() {
     assert_eq!(state.dont(1), Ok(false));
     assert!(state.waiting().is_empty());
     assert!(forge.log.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_persons_dont_is_told_to_the_chat_that_asked() {
+    let (state, _) = state();
+    let told: Arc<Mutex<Vec<(u32, purlis_core::askoutcome::Outcome)>>> = Arc::default();
+    let keep = told.clone();
+    state.tell_endings_to(Arc::new(move |session, outcome| {
+        keep.lock().unwrap().push((session, outcome));
+    }));
+    ask_for_a_tag(&state);
+    assert!(told.lock().unwrap().is_empty(), "nothing ended yet");
+    assert_eq!(state.dont(1), Ok(true));
+    let told = told.lock().unwrap();
+    let [(4, outcome)] = told.as_slice() else {
+        panic!("told chat 4 once: {told:?}")
+    };
+    assert_eq!(
+        outcome.answer,
+        purlis_core::askoutcome::Answer::KeptBlocked { reason: None }
+    );
+    assert!(
+        outcome
+            .line()
+            .contains("your held tag of `v1` in `acme/app` (Ask 1)"),
+        "{}",
+        outcome.line()
+    );
+}
+
+#[test]
+fn a_press_after_the_wait_ran_out_performs_nothing_and_the_chat_is_told_nobody_answered() {
+    let (state, forge, now) = state_with_clock();
+    let told: Arc<Mutex<Vec<(u32, purlis_core::askoutcome::Outcome)>>> = Arc::default();
+    let keep = told.clone();
+    state.tell_endings_to(Arc::new(move |session, outcome| {
+        keep.lock().unwrap().push((session, outcome));
+    }));
+    ask_for_a_tag(&state);
+    let digest = state.waiting()[0].digest.clone();
+    let HeldPress::AsksOnceMore { nonce, .. } = state.press(1, &digest, None).unwrap() else {
+        panic!("the first press asks once more");
+    };
+    // The wait runs out with the row still drawn: the window has not listed the asks since.
+    now.fetch_add(purlis_core::heldact::MOST_WAIT, Ordering::Relaxed);
+    let said = state.press(1, &digest, Some(&nonce)).unwrap_err();
+    assert!(said.contains("not waiting"), "{said}");
+    assert!(forge.log.lock().unwrap().is_empty(), "nothing was made");
+    let told = told.lock().unwrap();
+    let [(4, outcome)] = told.as_slice() else {
+        panic!("told chat 4 once: {told:?}")
+    };
+    assert_eq!(outcome.answer, purlis_core::askoutcome::Answer::NotAnswered);
 }
 
 #[test]

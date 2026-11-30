@@ -127,7 +127,8 @@ impl StepId {
             StepId::Install => "Install",
             StepId::Pool => "Pool",
             StepId::Signins => "Sign-ins",
-            StepId::Identity => "Agent identity",
+            // Still `identity` by its id, so a setup saved with it skipped loads (#8244).
+            StepId::Identity => "Forge sign-in",
             StepId::Try => "Try it",
         }
     }
@@ -209,8 +210,8 @@ pub enum ActionId {
     ChooseProfiles,
     SignIn,
     OpenProject,
-    SetUpIdentity,
-    AllowTool,
+    /// Forge sign-in: sign in to the forge the project's repos are on (#8244).
+    SignInToForge,
     StartTestChat,
     /// Where: set up a pool on another machine (ADR 0123 §6).
     UseRemoteDocker,
@@ -328,6 +329,10 @@ pub struct Step {
     pub parts: Vec<install::Part>,
     /// What undoes the step by hand, where only that does (uninstalling from a cluster, story 56).
     pub undo: Option<See>,
+    /// **The forge host Forge sign-in signs in to** (#8244), where the person is signed out there
+    /// and purlis knows the forge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub forge: Option<ForgeHost>,
     /// The words for the person's cluster's admin, where doctor shows they can't install
     /// (#4496): Check the cluster's alone, and held free of secrets.
     pub admin: Option<String>,
@@ -446,30 +451,63 @@ pub enum SignIns {
     NotYours,
 }
 
-/// An agent's forge identity, as this plane's personas declare one.
+/// **How the person is signed in to the forge their repos are on** (#8244, ADR 0128): what the
+/// Forge sign-in step reads, from this machine's forge accounts as Settings › Accounts lists them.
+/// The sign-in replaces an agent identity, so none is set up and none is read: not a
+/// persona's tool line, not an App's key or a token in a vault.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Identity {
-    /// There is no project open to read personas from.
-    NoProject,
-    /// No persona declares a forge tool.
-    None,
-    /// A persona declares `tool`, and this machine hasn't allowed it.
-    NotAllowed { persona: String, tool: String },
-    /// The person allowed it, and the persona's list changed since.
-    Changed { persona: String, tool: String },
-    /// A persona declares `tool`, and a policy or the check of its program keeps it off here.
-    KeptOff { persona: String, tool: String },
-    /// A persona has `tool`, allowed here.
-    Set { persona: String, tool: String },
-    /// No persona declares a forge tool, and the project's repos are on `host`, which purlis
-    /// can't set up by itself yet (story 36 of #4469): only github.com has one-click setup.
-    /// `program` is the forge's CLI there, none where purlis knows no forge at `host`, and
-    /// `persona` the project's first, for the line to name.
-    Elsewhere {
+    /// Signed in on `host` as `login`.
+    SignedIn { host: String, login: String },
+    /// No account is signed in on `host`: the first host the project's repos are on that purlis
+    /// knows a forge at, else the first they are on, else github.com. `forge` is the forge there,
+    /// none where purlis knows none. `browser` is whether there is a browser sign-in on it: purlis's
+    /// own registration of the host, or an application the person pinned there (ADR 0128 D1.3); a
+    /// GitHub Enterprise Server or self-managed GitLab with none takes a token.
+    SignedOut {
         host: String,
-        program: Option<String>,
-        persona: Option<String>,
+        forge: Option<crate::forge::Kind>,
+        browser: bool,
     },
+    /// This machine's forge accounts couldn't be read. Why is left to Settings › Accounts, which
+    /// says it in full: the core's sentence names the file's path, which the step doesn't show.
+    CannotTell,
+}
+
+impl Identity {
+    /// Signed out of github.com: what a machine with no account reads as.
+    #[must_use]
+    pub fn signed_out_of_github() -> Identity {
+        Identity::SignedOut {
+            host: crate::forge::agentidentity::HOST.to_owned(),
+            forge: Some(crate::forge::Kind::GitHub),
+            browser: true,
+        }
+    }
+}
+
+/// **The forge host the Forge sign-in step signs in to** (#8244): its kind (`github`, `gitlab`),
+/// its host, and whether it has a browser sign-in, for the window to open the sign-in Settings ›
+/// Accounts opens there: the browser's where it has one, else a token's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ForgeHost {
+    pub kind: crate::forge::Kind,
+    pub host: String,
+    pub browser: bool,
+}
+
+/// Whether `registration` signs in to `kind` in the browser: GitHub's device flow, GitLab's PKCE,
+/// as the window's two browser sign-ins take them.
+fn signs_in_by_browser(
+    kind: crate::forge::Kind,
+    registration: Option<&crate::forge::registration::Registration>,
+) -> bool {
+    use crate::forge::registration::Flow;
+    let flow = match kind {
+        crate::forge::Kind::GitHub => Flow::Device,
+        crate::forge::Kind::GitLab => Flow::Pkce,
+    };
+    registration.is_some_and(|registration| registration.flow == flow)
 }
 
 /// A pool's facts.
@@ -994,111 +1032,72 @@ fn open_project() -> Option<Action> {
 }
 
 fn identity_reading(facts: &Facts) -> Reading {
-    let set_up = || {
-        action(
-            ActionId::SetUpIdentity,
-            "Set up an identity",
-            "Gives the agent its own account on your forge. Your own sign-in never reaches a \
-             chat.",
-        )
-    };
-    let allow = || {
-        action(
-            ActionId::AllowTool,
-            "Allow it in Settings › Project",
-            "Opens Settings › Project: allow the persona's tool there, under Sandbox, on \
-             this machine. It never holds your own sign-in. This step is done once it's allowed.",
-        )
-    };
     match &facts.identity {
-        Identity::NoProject => Reading::to_do(
-            "purlis reads the agent's identity from a project, and none is open here.",
-            open_project(),
-        ),
-        Identity::None => Reading::to_do(
-            "The agent has no account of its own, so gh and git push won't work in a chat on \
-             the pool.",
-            set_up(),
-        ),
-        Identity::NotAllowed { persona, tool } => Reading::to_do(
-            format!("The persona {persona} declares {tool}, and this machine hasn't allowed it."),
-            allow(),
-        ),
-        Identity::Changed { persona, tool } => Reading::to_do(
-            format!("The persona {persona} has {tool}, and its list changed since you allowed it."),
-            allow(),
-        ),
-        Identity::KeptOff { persona, tool } => Reading::to_do(
-            format!("The persona {persona} declares {tool}, and this machine keeps it off."),
-            set_up(),
-        ),
-        Identity::Set { persona, tool } => Reading::done(format!("{tool} through {persona}")),
-        Identity::Elsewhere {
+        Identity::SignedIn { host, login } => Reading::done(format!("{login} on {host}")),
+        Identity::SignedOut {
             host,
-            program: Some(_),
-            ..
+            forge: Some(_),
+            browser,
+        } => Reading::to_do(
+            format!("You aren't signed in to {host}."),
+            Some(Action {
+                id: ActionId::SignInToForge,
+                label: format!("Sign in to {host}"),
+                does: if *browser {
+                    format!(
+                        "Signs you in to {host} in your browser, as Settings › Accounts does. Its \
+                         token stays in this machine's keychain."
+                    )
+                } else {
+                    format!(
+                        "Signs you in to {host} with a token you make there, as Settings › \
+                         Accounts does: {host} has no application for a browser sign-in. The \
+                         token stays in this machine's keychain."
+                    )
+                },
+                command: None,
+                url: None,
+            }),
+        ),
+        Identity::SignedOut {
+            host, forge: None, ..
         } => Reading::to_do(
             format!(
-                "purlis can't set up {host} by itself yet: one-click setup works for github.com. \
-                 You can still do this by hand, and it works just as well. Make a token on {host} \
-                 for the agent, never your own, keep it in a vault of its own and add the tool \
-                 line below. Once this machine allows it, this step is done."
+                "Your repos are on {host}, and purlis knows no forge there, so it can't sign you \
+                 in to it. If {host} is a GitHub Enterprise Server or a GitLab, add it in \
+                 Settings › Forges, then check again. Or skip this for now."
             ),
-            check_again(),
+            read_accounts_again(),
         ),
-        Identity::Elsewhere {
-            host,
-            program: None,
-            ..
-        } => Reading::to_do(
-            format!(
-                "Your repos are on {host}, and purlis knows no forge there, so it can't give the \
-                 agent an identity on it. If {host} is a GitHub Enterprise Server or a GitLab, add \
-                 it in Settings › Forges, then check again. Or skip this for now."
-            ),
-            check_again(),
+        Identity::CannotTell => Reading::to_do(
+            "purlis couldn't read this machine's forge accounts. Settings › Accounts says why.",
+            read_accounts_again(),
         ),
     }
 }
 
-fn check_again() -> Option<Action> {
+/// The forge host Forge sign-in signs in to, where the person is signed out of a forge purlis
+/// knows.
+fn sign_in_to(identity: &Identity) -> Option<ForgeHost> {
+    match identity {
+        Identity::SignedOut {
+            host,
+            forge: Some(kind),
+            browser,
+        } => Some(ForgeHost {
+            kind: *kind,
+            host: host.clone(),
+            browser: *browser,
+        }),
+        _ => None,
+    }
+}
+
+fn read_accounts_again() -> Option<Action> {
     action(
         ActionId::CheckAgain,
         "Check again",
-        "Reads the project's settings again. It changes nothing.",
-    )
-}
-
-/// The vault a token kept by hand for the agent goes in: one of its own, never a vault the
-/// person's own forge credential may be in.
-const BY_HAND_VAULT: &str = "agent-forge";
-
-/// **The tool line a person adds by hand for a forge purlis can't set up by itself** (story 36 of
-/// #4469), after the commands that make its vault, in the system keyring, and keep its token
-/// there: what the agent identity step's See what this does shows. The vault is made new, so a
-/// vault of that name already there refuses the command rather than mix the agent's token with
-/// what it holds. gitlab.com needs no `host`; `host` is a host's name ([`crate::forge::host_ok`]),
-/// and the persona's name is written as a TOML key.
-fn by_hand(host: &str, program: &str, persona: Option<&str>) -> String {
-    let var = if program == "glab" {
-        "GITLAB_TOKEN"
-    } else {
-        "GH_ENTERPRISE_TOKEN"
-    };
-    let host = if host == "gitlab.com" {
-        String::new()
-    } else {
-        format!(", host = \"{host}\"")
-    };
-    let persona = persona.map_or_else(
-        || "<persona>".to_owned(),
-        |name| toml_edit::Key::new(name).display_repr().into_owned(),
-    );
-    format!(
-        "purlis vault add {BY_HAND_VAULT} --provider keyring\n\
-         purlis secret set {BY_HAND_VAULT} token --stdin\n\n\
-         [sandbox.personas.{persona}.tools]\n\
-         {program} = {{ vault = \"{BY_HAND_VAULT}\", as = \"{var} env\", key = \"token\"{host} }}"
+        "Reads your forge accounts again. It changes nothing.",
     )
 }
 
@@ -1247,6 +1246,11 @@ pub fn of(kind: Kind, facts: &Facts, choices: &Choices) -> Setup {
             } else {
                 None
             },
+            forge: if id == StepId::Identity && says {
+                sign_in_to(&facts.identity)
+            } else {
+                None
+            },
             also: if id == StepId::Where && state != StepState::Done && facts.pool.is_none() {
                 cluster::also(kind, facts)
             } else if words.is_some() && state == StepState::Waiting {
@@ -1381,16 +1385,15 @@ fn try_checks(steps: &[Step], pool: &str, tried: bool, repos: bool) -> Vec<Check
             None,
         ),
     });
-    // How the agent identity step stands, and a step not done is never said as passed. What Try
-    // it proves of the identity itself, the window says in this line's place as it ends.
+    // How Forge sign-in stands, and a step not done is never said as passed (#8244).
     checks.push(match state(StepId::Identity) {
         Some(step) if step.state == StepState::Skipped => check(
             CheckOf::Identity,
             Verdict::Skip,
-            "gh and git push weren't checked: agent identity was skipped".to_owned(),
-            Some("In these chats, gh and git push say they have no identity."),
+            "Forge sign-in was skipped".to_owned(),
+            Some("Try it doesn't check gh or git push."),
         ),
-        // C on #4469: with no repo there is nothing to check them against, set up or not.
+        // C on #4469: with no repo there is nothing to check them against, signed in or not.
         _ if !repos => check(
             CheckOf::Identity,
             Verdict::Skip,
@@ -1403,16 +1406,16 @@ fn try_checks(steps: &[Step], pool: &str, tried: bool, repos: bool) -> Vec<Check
             CheckOf::Identity,
             Verdict::Ok,
             format!(
-                "The agent's identity is set: {}",
-                step.line.as_deref().unwrap_or("allowed here")
+                "You're signed in to your forge: {}",
+                step.line.as_deref().unwrap_or("signed in")
             ),
-            None,
+            Some(POOL_CHATS_TODAY),
         ),
         _ => check(
             CheckOf::Identity,
             Verdict::Todo,
-            "The agent's identity is set".to_owned(),
-            Some("The agent identity step sets it, for gh and git push in these chats."),
+            "You're signed in to your forge".to_owned(),
+            Some("Forge sign-in signs you in."),
         ),
     });
     checks
@@ -1427,34 +1430,6 @@ fn see_of(kind: Kind, id: StepId, facts: &Facts, choices: &Choices) -> Option<Se
         return Some(see);
     }
     let pool = facts.pool.as_ref();
-    if let (
-        StepId::Identity,
-        Identity::Elsewhere {
-            host,
-            program: Some(program),
-            persona,
-        },
-    ) = (id, &facts.identity)
-    {
-        // A tool line that hands a runner chat a forge token is no longer read (ADR 0128 D9): the
-        // runner uses the desktop's sign-in, or a token connection the operator provisions.
-        if cfg!(feature = "forge-wiring") {
-            return Some(See {
-                note: "A runner chat holds no forge token and needs no tool line. With this \
-                       desktop present its forge calls go through your sign-in; with none, the \
-                       operator gives the runner a token connection."
-                    .to_owned(),
-                text: "Sign in under Settings › Accounts".to_owned(),
-            });
-        }
-        return Some(See {
-            note: "These make a vault of the agent's own and keep its token there, then the \
-                   line goes in your project's settings. Never use your own token: a chat would \
-                   act as you."
-                .to_owned(),
-            text: by_hand(host, program, persona.as_deref()),
-        });
-    }
     match (id, pool) {
         (StepId::Connect, _) => Some(connecting::see(&facts.connect.clone().unwrap_or_default())),
         (StepId::Where, _) if kind != Kind::Cluster => Some(See {
@@ -1667,7 +1642,7 @@ pub fn read_pressed(
     // Each clone's remotes, read once: a git process a clone.
     let hosts = here
         .plane
-        .map(crate::forge::agentidentity::hosts_of_the_project)
+        .map(crate::forge::agentidentity::servers_of_the_project)
         .unwrap_or_default();
     // Contexts are read from the kubeconfig alone; the cluster itself only on a cluster's setup.
     let kubectl_named = here
@@ -1754,7 +1729,7 @@ pub fn read_pressed(
         elsewhere,
         connect: remote.then_some(connect),
         pool,
-        identity: identity_in(here.plane, &hosts),
+        identity: identity_in(here.config, &hosts),
         repos: !hosts.is_empty(),
         cluster,
     };
@@ -1923,77 +1898,71 @@ fn sign_ins_of(here: &Here<'_>, docker: &Docker, name: &str) -> SignIns {
     SignIns::Read(read)
 }
 
-/// **The persona and forge tool the agent identity step reads as set**, where it does, in the
-/// project at `root`: what Try it may prove, and only that (#4490). Reads no clone.
-#[must_use]
-pub fn identity_set_in(root: &Path) -> Option<(String, String)> {
-    match identity_in(Some(root), &[]) {
-        Identity::Set { persona, tool } => Some((persona, tool)),
-        _ => None,
+/// **How the person is signed in to the forge the project's repos are on** (#8244), from this
+/// machine's forge accounts as Settings › Accounts lists them: `forge::accounts::list`, which asks
+/// the keychain whether each account's item is still there. `hosts` are the hosts the project's
+/// clones have remotes on; with none, any account signed in counts.
+fn identity_in(config: &Path, hosts: &[HostFound]) -> Identity {
+    let keyring = crate::forge::accounts::keyring_at(config);
+    match crate::forge::accounts::list(config, keyring.as_ref()) {
+        // An application the person pinned on the host gives it a browser sign-in too (ADR 0128
+        // D1.3); one that can't be read gives none, so the token's sign-in is offered.
+        Ok(accounts) => match identity_of(&accounts, hosts) {
+            Identity::SignedOut {
+                host,
+                forge: Some(kind),
+                browser: false,
+            } => Identity::SignedOut {
+                browser: crate::forge::registration::resolve(config, kind, &host)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|registration| signs_in_by_browser(kind, Some(registration))),
+                host,
+                forge: Some(kind),
+            },
+            read => read,
+        },
+        Err(_) => Identity::CannotTell,
     }
 }
 
-fn identity_in(plane: Option<&Path>, hosts: &[HostFound]) -> Identity {
-    use crate::sandbox::persona::{Standing as Allow, looked_at};
-    let Some(root) = plane else {
-        return Identity::NoProject;
+/// [`identity_in`] of `accounts` already read: signed in on one of `hosts`, else signed out of
+/// the first of them purlis knows a forge at (the first of them, where it knows none), else of
+/// github.com.
+fn identity_of(accounts: &[crate::forge::accounts::ForgeAccount], hosts: &[HostFound]) -> Identity {
+    use crate::forge::accounts::State;
+    let signed_in = |on: Option<&str>| {
+        accounts
+            .iter()
+            .find(|account| {
+                account.state == State::SignedIn
+                    // On the same server, host and port, never the host alone (#1850).
+                    && on.is_none_or(|server| account.host == server)
+            })
+            .map(|account| Identity::SignedIn {
+                host: account.host.clone(),
+                login: account.login.clone(),
+            })
     };
-    // A project with no sandbox table has no persona's tools to read.
-    let personas = looked_at(root).unwrap_or_default();
-    let forge = |name: &str| crate::sandbox::tools::FORGE_PROGRAMS.contains(&name);
-    let mut short_of_it = None;
-    for (shown, declared) in personas {
-        let persona = shown.persona.clone();
-        if let Some(tool) = shown.tools.iter().find(|tool| forge(&tool.name)) {
-            let tool = tool.name.clone();
-            match shown.standing {
-                Allow::Allowed => return Identity::Set { persona, tool },
-                Allow::NotAllowed => {
-                    short_of_it.get_or_insert(Identity::NotAllowed { persona, tool });
-                }
-                Allow::Waiting => {
-                    short_of_it.get_or_insert(Identity::Changed { persona, tool });
-                }
-            }
-        } else if let Some(tool) = declared.iter().find(|tool| forge(&tool.name)) {
-            short_of_it.get_or_insert(Identity::KeptOff {
-                persona,
-                tool: tool.name.clone(),
-            });
-        }
+    if hosts.is_empty() {
+        return signed_in(None).unwrap_or_else(Identity::signed_out_of_github);
     }
-    short_of_it.unwrap_or_else(|| elsewhere(root, hosts))
-}
-
-/// **No persona has a forge tool**: one-click setup where the project's repos are on github.com
-/// or on no host at all, and plain words where they are only elsewhere (story 36 of #4469): the
-/// line by hand on a forge purlis knows, first, else what to declare.
-fn elsewhere(root: &Path, hosts: &[HostFound]) -> Identity {
-    use crate::forge::{Kind as Forge, agentidentity};
-    if hosts.iter().any(|found| found.host == agentidentity::HOST) {
-        return Identity::None;
+    if let Some(found) = hosts.iter().find_map(|found| signed_in(Some(&found.host))) {
+        return found;
     }
-    let Some(found) = hosts
+    hosts
         .iter()
         .find(|found| found.kind.is_some())
         .or_else(|| hosts.first())
-    else {
-        return Identity::None;
-    };
-    Identity::Elsewhere {
-        host: found.host.clone(),
-        program: found.kind.map(|kind| {
-            match kind {
-                Forge::GitHub => "gh",
-                Forge::GitLab => "glab",
+        .map_or_else(Identity::signed_out_of_github, |found| {
+            Identity::SignedOut {
+                host: found.host.clone(),
+                forge: found.kind,
+                browser: found.kind.is_some_and(|kind| {
+                    signs_in_by_browser(kind, crate::forge::registration::on(kind, &found.host))
+                }),
             }
-            .to_owned()
-        }),
-        persona: crate::workspaces::Plane::open(root.to_path_buf())
-            .personas()
-            .ok()
-            .and_then(|names| names.into_iter().next()),
-    }
+        })
 }
 
 /// **How a pool stands in the chat picker** (#4484, D on #4469, refining Q47): offered, offered
@@ -2008,26 +1977,28 @@ pub enum InThePicker {
     NotOffered(String),
 }
 
-/// What the picker says of a pool whose chats have no forge identity.
+/// What the picker says of a pool whose Forge sign-in step isn't done (#8244).
 pub const NO_IDENTITY_IN_THE_PICKER: &str =
-    "Setup not finished: chats start there, but gh and git push have no account to act as.";
+    "Setup not finished: chats start there, and you aren't signed in to your forge yet.";
+
+/// **What gh and git push use in a chat on a pool today** (#8244, ADR 0128 D9): the runner's token
+/// connection, until a runner's chat is paired with the desktop's proxy. Try it doesn't run them.
+pub const POOL_CHATS_TODAY: &str = "Try it doesn't check gh or git push. In a chat on a pool \
+     they use the runner's token connection until pools can use your sign-in.";
 
 /// What the picker says of a pool where a chat can't start.
 pub const CANNOT_START_IN_THE_PICKER: &str =
     "Setup not finished: a chat can't start there yet, as it has no runner ready.";
 
-/// **How each of `pools` stands in the chat picker of the project at `plane`**: read from what
-/// this machine keeps, its Pool setup choices and the plane's personas (read once), and nothing
+/// **How each of `pools` stands in the chat picker**: read from what this machine keeps, its Pool
+/// setup choices and its forge accounts file (read once, and the keychain never asked), and nothing
 /// asked of Docker or a runner, since the picker opens often. A pool whose host doctor found
 /// short of the Landlock purlis's sandbox needs isn't offered, with why (#7084). A Docker pool
-/// with no runner that starts chats isn't offered. One whose agent identity step was skipped there is offered as the
-/// person left it. A pool that isn't a Docker pool kept here is offered as it is: Pool setup
+/// with no runner that starts chats isn't offered. One whose Forge sign-in step was skipped there
+/// is offered as the person left it; otherwise one is marked not finished while no forge account
+/// is signed in (#8244). A pool that isn't a Docker pool kept here is offered as it is: Pool setup
 /// reads only Docker pools so far.
-pub fn in_the_picker(
-    config: &Path,
-    plane: Option<&Path>,
-    pools: &[String],
-) -> Vec<(String, InThePicker)> {
+pub fn in_the_picker(config: &Path, pools: &[String]) -> Vec<(String, InThePicker)> {
     let kept = runners::pools(config).unwrap_or_default();
     let skipped = read_choices(config)
         .map(|choices| choices.skipped)
@@ -2050,19 +2021,23 @@ pub fn in_the_picker(
             {
                 InThePicker::Offered
             } else {
-                // No clone's remotes are read: only whether the identity reads as set counts here.
-                in_the_picker_by(identity.get_or_insert_with(|| identity_in(plane, &[])))
+                // No clone's remotes are read: any account signed in counts here.
+                in_the_picker_by(identity.get_or_insert_with(|| {
+                    crate::forge::accounts::listed(config).map_or_else(
+                        |_| Identity::CannotTell,
+                        |accounts| identity_of(&accounts, &[]),
+                    )
+                }))
             };
             (pool.clone(), standing)
         })
         .collect()
 }
 
-/// [`in_the_picker`] for a pool whose runner starts chats, by the plane's forge identity.
+/// [`in_the_picker`] for a pool whose runner starts chats, by the person's forge sign-in.
 fn in_the_picker_by(identity: &Identity) -> InThePicker {
     match identity {
-        // No project open says nothing of its personas.
-        Identity::Set { .. } | Identity::NoProject => InThePicker::Offered,
+        Identity::SignedIn { .. } => InThePicker::Offered,
         _ => InThePicker::NotFinished(NO_IDENTITY_IN_THE_PICKER.to_owned()),
     }
 }
