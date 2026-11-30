@@ -14,6 +14,8 @@ use purlis_core::forklock::counting::{self, Carried, Tally};
 use purlis_core::sweep::sweeper::{Accepted, WhoIsOpen};
 use purlis_core::sweep::{Folder, Freshness, Kept, Limits, Pending, Scope, Trigger};
 
+use tauri::Manager;
+
 use crate::planes::{PlaneId, Planes};
 
 fn git(dir: &Path, args: &[&str]) {
@@ -269,6 +271,47 @@ fn opening_a_project_starts_no_process_on_the_opening_thread() {
     let sweeper = scope.snapshot();
     assert!(listings(&sweeper) >= 1, "{sweeper:?}");
     assert!(sweeper.doors >= 1, "{sweeper:?}");
+    drop(project.dir);
+}
+
+#[test]
+fn a_project_open_starts_no_process_on_the_opening_thread() {
+    // R-556: the open and a `repos_model` ask on the opening thread, while the open sweep is
+    // held before its first reading ends.
+    use crate::reposmodel::tests as model;
+    use purlis_core::reposmodel::{FolderState, ReadState};
+    let project = model::a_project();
+    let (clock, scope, gate) = (a_clock(), a_scope(), Arc::new(model::Gate::default()));
+    let planes = model::sweeping(&clock, &scope, &project, Some(&gate));
+    let app = model::an_app(planes);
+    let _released = model::Released(Arc::clone(&gate));
+    let (answer, opening) = counting::counted(|| {
+        let plane = app.state::<Planes>().open(&project.root);
+        gate.until_held();
+        model::asked(&app, &plane)
+    });
+    assert_eq!(opening.started, 0, "{opening:?}");
+    // The control: the ask went through the door, in this scope.
+    assert_eq!(opening.doors, 1, "{opening:?}");
+    let alpha = &answer.workspaces[0];
+    assert_eq!(
+        alpha.read,
+        ReadState::Reading { done: 0, of: 2 },
+        "{answer:#?}"
+    );
+    assert!(
+        alpha
+            .repos
+            .iter()
+            .flat_map(|repo| &repo.folders)
+            .all(|row| row.state == FolderState::NotRead),
+        "{answer:#?}"
+    );
+    gate.release();
+    clock.until_waiting(1);
+    // The control: the sweeper, handed its own scope, listed the repos there.
+    let sweeper = scope.snapshot();
+    assert!(listings(&sweeper) >= 2, "{sweeper:?}");
     drop(project.dir);
 }
 

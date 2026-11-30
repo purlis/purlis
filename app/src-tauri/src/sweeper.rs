@@ -17,18 +17,23 @@ use std::sync::{Arc, Weak};
 
 use purlis_core::dispatchplace::OpenChats;
 use purlis_core::forge::budget::Time;
-use purlis_core::sweep::sweeper::{Built, Real, Sweeper, WhoIsOpen};
+use purlis_core::sweep::sweeper::{Built, Real, Steps, Sweeper, WhoIsOpen};
 
 use crate::planes::Held;
 
 /// How a held project is given its sweeper: `None` where its thread could not start.
 pub(crate) type Starts = Arc<dyn Fn(&Arc<Held>) -> Option<Sweeper> + Send + Sync>;
 
+/// A test's wrapping of the real steps: what it hands the sweeper in their place.
+#[cfg(test)]
+pub(crate) type Wraps = Arc<dyn Fn(Box<dyn Steps>) -> Box<dyn Steps> + Send + Sync>;
+
 /// **The app's**: every project's sweeper on the one system clock this makes, reading who is
 /// open from the window.
 pub(crate) fn every_held_project() -> Starts {
     starting(
         Arc::new(purlis_core::forge::budget::SystemClock::new()),
+        None,
         None,
         None,
         None,
@@ -44,14 +49,33 @@ pub(crate) fn counted(
     state: std::path::PathBuf,
     open: Option<Arc<dyn WhoIsOpen>>,
 ) -> Starts {
-    starting(time, Some(counts), open, Some(state))
+    starting(time, Some(counts), open, Some(state), None)
 }
+
+/// **[`counted`], its real steps wrapped by `wrap`**: a test that holds a run part way, as a
+/// git that never answers would.
+#[cfg(test)]
+pub(crate) fn counted_wrapping(
+    time: Arc<dyn Time>,
+    counts: purlis_core::forklock::counting::Carried,
+    state: std::path::PathBuf,
+    open: Option<Arc<dyn WhoIsOpen>>,
+    wrap: Wraps,
+) -> Starts {
+    starting(time, Some(counts), open, Some(state), Some(wrap))
+}
+
+#[cfg(test)]
+type Wrap = Option<Wraps>;
+#[cfg(not(test))]
+type Wrap = Option<std::convert::Infallible>;
 
 fn starting(
     time: Arc<dyn Time>,
     counts: Option<purlis_core::forklock::counting::Carried>,
     open: Option<Arc<dyn WhoIsOpen>>,
     state: Option<std::path::PathBuf>,
+    wrap: Wrap,
 ) -> Starts {
     Arc::new(move |held: &Arc<Held>| {
         let open = open
@@ -60,6 +84,7 @@ fn starting(
         let root = held.root().to_path_buf();
         let plane = root.clone();
         let state = state.clone();
+        let wrap = wrap.clone();
         let built = Built {
             plane: root.clone(),
             state: Box::new(move || {
@@ -69,12 +94,20 @@ fn starting(
             }),
             time: Arc::clone(&time),
             steps: Box::new(move |state| {
-                Box::new(Real {
+                let real: Box<dyn Steps> = Box::new(Real {
                     plane: plane.clone(),
                     open: Arc::clone(&open),
                     isolation: crate::gitbroker::isolation(),
                     state,
-                })
+                });
+                #[cfg(test)]
+                let real = match &wrap {
+                    Some(wrap) => wrap(real),
+                    None => real,
+                };
+                #[cfg(not(test))]
+                let _ = &wrap;
+                real
             }),
             limits: purlis_core::sweep::Limits::default(),
         };

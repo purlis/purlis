@@ -258,6 +258,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "pool_setup_standing",
             "project_harness_declarations",
             "project_read_only",
+            "repos_model",
             "sandbox_kept_blocked",
             "session_record",
             "task_folder_shared",

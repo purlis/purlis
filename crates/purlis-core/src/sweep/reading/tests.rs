@@ -197,7 +197,8 @@ fn every_git_call_of_a_run_passes_through_the_checked_folder() {
         calls: Mutex::new(Vec::new()),
     };
 
-    let (swept, tally) = counting::counted(|| run_through(&plane, &asked, &mut |_| {}, &broker));
+    let (swept, tally) =
+        counting::counted(|| run_through(&plane, &asked, &mut |_| {}, &mut |_| {}, &broker));
 
     assert_eq!(swept.proposed.len(), 6, "{:?}", swept.kept);
     let mut calls = broker.calls.into_inner().unwrap();
@@ -316,7 +317,7 @@ fn a_folder_the_broker_refuses_keeps_its_workspace_s_folders() {
         refused: folder("site", "lane-0"),
     };
 
-    let swept = run_through(&plane, &asked, &mut |_| {}, &broker);
+    let swept = run_through(&plane, &asked, &mut |_| {}, &mut |_| {}, &broker);
 
     assert_eq!(
         swept

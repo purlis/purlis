@@ -22,7 +22,7 @@ use crate::piececlaim;
 use crate::repocmd::Say;
 use crate::worktree::{self, Located, git, standing};
 
-use super::{Asked, Because, Folder, Kept, Mode, PruneKept, Removal, Swept};
+use super::{Asked, Because, Folder, Heard, Kept, ListedFolder, Mode, PruneKept, Removal, Swept};
 
 /// **Where a folder's git runs**: inside its checked clone and folder, with the run's
 /// isolation. The real one is [`Checked`]; a test's records what it is asked.
@@ -110,6 +110,7 @@ pub(crate) fn run_through(
     plane: &Path,
     asked: &Asked<'_>,
     say: &mut dyn FnMut(Say),
+    heard: &mut dyn FnMut(Heard),
     broker: &dyn Broker,
 ) -> Swept {
     let prune = match &asked.mode {
@@ -135,7 +136,19 @@ pub(crate) fn run_through(
     };
     let mut swept = Swept::default();
     for ws in asked.scope.workspaces() {
-        let (proposed, kept) = read_workspace(plane, ws, asked, prune.as_ref(), say, broker);
+        let (proposed, kept) = read_workspace(plane, ws, asked, prune.as_ref(), say, heard, broker);
+        let answers = proposed
+            .iter()
+            .map(|folder| (folder.clone(), Ok(Removal::Proposed(because.clone()))))
+            .chain(
+                kept.iter()
+                    .map(|(folder, why)| (folder.clone(), Err(Kept::from(why.clone())))),
+            )
+            .collect();
+        heard(Heard::Read {
+            ws: ws.to_owned(),
+            answers,
+        });
         swept.proposed.extend(
             proposed
                 .into_iter()
@@ -165,6 +178,7 @@ fn read_workspace(
     asked: &Asked<'_>,
     prune: Option<&(bool, Option<String>)>,
     say: &mut dyn FnMut(Say),
+    heard: &mut dyn FnMut(Heard),
     broker: &dyn Broker,
 ) -> (Vec<Folder>, Vec<(Folder, PruneKept)>) {
     let listed = match finished::folders(plane, ws) {
@@ -177,6 +191,26 @@ fn read_workspace(
     for (repo, why) in &listed.unread {
         say(Say::Fail(format!("{repo}: {why}").into()));
     }
+    heard(Heard::Listed {
+        ws: ws.to_owned(),
+        repos: listed.repos.clone(),
+        folders: listed
+            .pieces
+            .iter()
+            .flat_map(|(repo, pieces)| {
+                pieces.iter().map(move |piece| ListedFolder {
+                    folder: Folder {
+                        ws: ws.to_owned(),
+                        repo: repo.clone(),
+                        piece: piece.piece.clone(),
+                    },
+                    branch: piece.branch.clone(),
+                    path: piece.path.clone(),
+                    gone: piece.prunable.is_some(),
+                })
+            })
+            .collect(),
+    });
     let repo = prune.and_then(|(_, repo)| repo.as_ref());
     let as_folder = |at: &finished::Folder| Folder {
         ws: ws.to_owned(),

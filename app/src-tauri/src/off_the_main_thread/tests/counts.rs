@@ -241,6 +241,11 @@ const MEASURED: &[(&str, Ask)] = &[
     ("plane_sidebar", |app, plane| {
         counted(crate::plane_sidebar(app.state(), plane.clone()))
     }),
+    // A project held with no sweeper here: the model of nothing heard. Its reads with a sweeper
+    // are [`the_repos_reads_start_no_process`]'s.
+    ("repos_model", |app, plane| {
+        counted(crate::reposmodel::repos_model(app.state(), plane.clone()))
+    }),
 ];
 
 /// **Each Git-class read's ceiling**: the programs it starts, cold and warm, on each fixture
@@ -655,4 +660,51 @@ fn a_team_off_projects_counts_do_not_move_once_its_git_files_are_old_enough_to_k
             "{name}: fresh, then with its git files settled"
         );
     }
+}
+
+/// **The Repos view's reads start no process, cold and warm** (R-539, R-480; ADR 0086
+/// 2026-11-27 row A1, ceiling 0): `repos_model` asked of a project whose sweeper is held after
+/// git's listing, before any folder is read (cold), and again once the open sweep has read
+/// every folder (warm). Each ask is counted in a scope carried through the door, which it
+/// passes once: the positive control of each zero. F2 adds `removed_earlier`,
+/// `folder_why_kept`, `folders_preview` and `proposal_preview`.
+#[test]
+fn the_repos_reads_start_no_process() {
+    use crate::reposmodel::tests as model;
+    use purlis_core::reposmodel::ReadState;
+    let project = model::a_project();
+    let (clock, scope, gate) = (
+        model::a_clock(),
+        model::a_scope(),
+        std::sync::Arc::new(model::Gate::default()),
+    );
+    let planes = model::sweeping(&clock, &scope, &project, Some(&gate));
+    let plane = planes.open(&project.root);
+    let app = model::an_app(planes);
+    let _released = model::Released(std::sync::Arc::clone(&gate));
+    gate.until_held();
+
+    let (before, cold) = counting::counted(|| model::asked(&app, &plane));
+    gate.release();
+    clock.until_waiting(1);
+    let (after, warm) = counting::counted(|| model::asked(&app, &plane));
+
+    assert!(
+        matches!(before.workspaces[0].read, ReadState::Reading { .. }),
+        "cold is before the open sweep: {before:#?}"
+    );
+    assert!(
+        matches!(after.workspaces[0].read, ReadState::Read { .. }),
+        "warm is after it: {after:#?}"
+    );
+    for (when, tally) in [("cold", &cold), ("warm", &warm)] {
+        assert_eq!(
+            (tally.started, tally.doors),
+            (0, 1),
+            "repos_model {when}: {:?}",
+            tally.programs
+        );
+    }
+    assert_eq!(answer_class("repos_model"), Class::Model);
+    drop(project.dir);
 }

@@ -23,6 +23,7 @@
 //!
 //! No file here sleeps or reads the real clock (R-606).
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,8 +37,8 @@ use crate::pieces::Who;
 use crate::worktree::git;
 
 use super::{
-    Asked, Asker, Because, BranchPolicy, Limits, Mark, Mode, Pending, Records, RemovedLine,
-    Schedule, Scope, Step, Swept, Timestamp, Trigger,
+    Asked, Asker, Because, BranchPolicy, Folder, Heard, Kept, Limits, ListedFolder, Mark, Mode,
+    Pending, Records, Removal, RemovedLine, Schedule, Scope, Step, Swept, Timestamp, Trigger,
 };
 
 /// The lock file in the project's app state (`<data>/app-state/<clone key>/`).
@@ -200,6 +201,12 @@ pub fn not_known() -> OpenChats {
 /// forge that answers only from the cache. Every per-run count is taken here, in the caller's
 /// scope: the sweeper's thread enters its handed scope around it.
 pub fn run_once(pending: &Pending, with: &Run<'_>) -> Swept {
+    run_once_heard(pending, with, &|_| {})
+}
+
+/// **[`run_once`], telling what it hears as it goes** ([`super::run_heard`]): what the
+/// sweeper's thread keeps for `repos_model` (V2.4).
+pub fn run_once_heard(pending: &Pending, with: &Run<'_>, heard: &(dyn Fn(Heard) + Sync)) -> Swept {
     let who = Who::here(None, None, None);
     let cache = crate::finished::RequestCache::empty();
     let open = || {
@@ -230,7 +237,13 @@ pub fn run_once(pending: &Pending, with: &Run<'_>) -> Swept {
         limits: with.limits,
         trigger: pending.trigger,
     };
-    super::run(with.plane, &asked, jiff::Timestamp::UNIX_EPOCH, &mut |_| {})
+    super::run_heard(
+        with.plane,
+        &asked,
+        jiff::Timestamp::UNIX_EPOCH,
+        &mut |_| {},
+        &mut |one| heard(one),
+    )
 }
 
 /// **The one limiter** of the sweeper's thread (R-072): at most [`Limits::readers`] folders read
@@ -246,12 +259,14 @@ pub trait Steps: Send + Sync {
     fn recover(&self, limiter: &Limiter) {
         let _ = limiter;
     }
-    /// The sweep: one [`run_once`], cut short once `stopped` answers true.
+    /// The sweep: one [`run_once_heard`], cut short once `stopped` answers true, telling
+    /// `heard` each listing and each workspace's answers as it goes.
     fn sweep(
         &self,
         pending: &Pending,
         limiter: &Limiter,
         stopped: &(dyn Fn() -> bool + Sync),
+        heard: &(dyn Fn(Heard) + Sync),
     ) -> Swept;
     /// Phase 2's D2: measures folders through the same limiter. Empty in phase 1.
     fn measure(&self, limiter: &Limiter) {
@@ -273,12 +288,13 @@ impl Steps for Real {
         pending: &Pending,
         limiter: &Limiter,
         stopped: &(dyn Fn() -> bool + Sync),
+        heard: &(dyn Fn(Heard) + Sync),
     ) -> Swept {
         let limits = Limits {
             readers: limiter.width,
             ..Limits::default()
         };
-        run_once(
+        run_once_heard(
             pending,
             &Run {
                 plane: &self.plane,
@@ -290,6 +306,7 @@ impl Steps for Real {
                 limits: &limits,
                 stopped,
             },
+            heard,
         )
     }
 }
@@ -310,6 +327,57 @@ pub struct Seen {
     pub runs: usize,
     /// How many times it read another app's records because they had changed (R-074).
     pub records_read: usize,
+    /// The workspaces it reads, as the plane listed them when it started.
+    pub workspaces: Vec<String>,
+    /// Each workspace's last listing ([`Heard::Listed`]), by name.
+    pub listings: BTreeMap<String, Listing>,
+    /// Each listed folder's last answer ([`Heard::Read`]), and when it was heard. A folder its
+    /// workspace's next listing lacks is dropped.
+    pub answers: BTreeMap<Folder, Answer>,
+}
+
+/// **A workspace's listing, as the sweeper heard it** (V2.4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listing {
+    /// When it was heard, on the wall of the sweeper's clock.
+    pub at: jiff::Timestamp,
+    pub repos: Vec<String>,
+    pub folders: Vec<ListedFolder>,
+}
+
+/// **A folder's answer, as the sweeper heard it** (V2.4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answer {
+    pub answer: Result<Removal, Kept>,
+    /// When it was heard, on the wall of the sweeper's clock.
+    pub at: jiff::Timestamp,
+}
+
+impl Seen {
+    /// Keeps what a run heard at `at`.
+    fn heard(&mut self, heard: Heard, at: jiff::Timestamp) {
+        match heard {
+            Heard::Listed { ws, repos, folders } => {
+                self.answers.retain(|folder, _| {
+                    folder.ws != ws || folders.iter().any(|one| one.folder == *folder)
+                });
+                self.listings.insert(ws, Listing { at, repos, folders });
+            }
+            Heard::Read { answers, .. } => {
+                for (folder, answer) in answers {
+                    self.answers.insert(folder, Answer { answer, at });
+                }
+            }
+        }
+    }
+}
+
+/// The wall time `time` reads now.
+fn wall(time: &dyn Time) -> jiff::Timestamp {
+    i64::try_from(time.wall())
+        .ok()
+        .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
 }
 
 /// What the sweeper's thread shares with its owner.
@@ -471,6 +539,7 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
     };
     let time = &*built.time;
     let mut every = every_folder(&built.plane);
+    lock(&shared.seen).workspaces = every.workspaces().into_iter().map(str::to_owned).collect();
     let mut schedule = Schedule::new(
         built.limits.clone(),
         every.workspaces().into_iter().map(str::to_owned).collect(),
@@ -506,9 +575,10 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
             }
             let steps =
                 steps.get_or_insert_with(|| (built.steps)(state.clone().unwrap_or_default()));
+            let heard = |one: Heard| lock(&shared.seen).heard(one, wall(time));
             let swept = counts.enter(|| {
                 steps.recover(&limiter);
-                let swept = steps.sweep(&pending, &limiter, &stopped);
+                let swept = steps.sweep(&pending, &limiter, &stopped, &heard);
                 steps.measure(&limiter);
                 swept
             });
@@ -542,6 +612,8 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                 // workspaces there now.
                 if matches!(held, Lock::Held(_)) {
                     every = every_folder(&built.plane);
+                    lock(&shared.seen).workspaces =
+                        every.workspaces().into_iter().map(str::to_owned).collect();
                     schedule.told(Trigger::ProjectOpened, every.clone(), Timestamp::read(time));
                 }
             }
