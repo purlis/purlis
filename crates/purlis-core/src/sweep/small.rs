@@ -36,14 +36,11 @@ pub fn read<T: serde::de::DeserializeOwned + Default>(state: &Path, which: Small
     use std::io::Read as _;
 
     let path = state.join(which.name());
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    let read = crate::contain::nofollow(&mut options)
-        .open(&path)
+    // Through the folder's held descriptor: a link, or a file or folder not this user's alone,
+    // reads as empty.
+    let read = purlis_same_user::PrivateDirectory::open_existing(state)
+        .and_then(|folder| folder.open_file(which.name()))
         .and_then(|mut file| {
-            if !file.metadata()?.is_file() {
-                return Err(io::Error::other("not a regular file"));
-            }
             let mut bytes = Vec::new();
             file.read_to_end(&mut bytes)?;
             serde_json::from_slice(&bytes).map_err(io::Error::other)

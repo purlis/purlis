@@ -9971,17 +9971,24 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   whose mark (the ULID's time) is within the last 30 days are shown. The entry carries no
   trigger. The hidden ref of a removal is `refs/purlis/removed/<id>`, derived from `id` and never
   read from a line (`sweep::removed::hidden_ref`).
-- **The newline rule:** every append reads the file's last byte first and writes `\n` before its
-  line where the file does not end in one, and writes the whole line in one write. A whole line
-  that does not parse, and a torn tail, are skipped and counted; `purlis doctor` shows the row
-  "Removed lines purlis could not read: N" when N is not 0. A line of a `v` this build does not
-  know is another version's: read where it reads as a line of this version's, skipped otherwise,
-  never counted, and it makes the version check answer that a newer purlis manages the project
-  (`sweep::newer_version_in`).
+- **The newline rule:** every append takes the file's `flock`, reads its last byte, and writes
+  `\n` before its line where the file does not end in one, and the whole line in one write; a
+  write or sync that fails part way (a full disk) is taken back to the file's length before it,
+  so no half line stays. A whole line that does not parse (or is not UTF-8), and a torn tail, are
+  skipped and counted; `purlis doctor` shows the row "Removed lines purlis could not read: N"
+  when N is not 0. A month file that cannot be read at all is carried whole with its error, never
+  counted as a line, and doctor names it in a row of its own. A line whose `v` is not this
+  build's `1` (a number above it, a string, a fraction) is another version's: read where it reads
+  as a line of this version's, skipped otherwise, never counted, and it makes the version check
+  answer that a newer purlis manages the project (`sweep::newer_version_in`), which reads `v` by
+  the same rule.
 - **Private:** the folders are `0700` and the files `0600`, this user's alone
-  (`purlis_same_user::PrivateDirectory`); each file is opened through its folder's held
-  descriptor without following a link, and a month file or a workspace folder that is a link is
-  never read, written or expired through. A chat's sandbox reads it and never writes it.
+  (`purlis_same_user::PrivateDirectory`); each workspace folder is opened through
+  `removed-folders`' held descriptor and each file through its folder's, never through a link. A
+  read makes and changes nothing, and refuses a folder others may reach or a file another user
+  owns. A month file or a workspace folder that is a link is never read, written or expired
+  through. A chat's sandbox reads it and never writes it. Unix only: Windows has no Removed yet
+  (D27.2).
 - **Status:** **internal**. The store, its reader, its writer and its expiry are built
   (`sweep::removed`, R1.1 #8139); nothing in a shipped path writes a line yet, since the removal
   path that does is phase 2's A2, after these readers ship in a stable release (D27.3).
@@ -9990,7 +9997,8 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   the person's processes (the app, its brokered half, or their own terminal).
 - **Removed by:** `sweep::removed::expire`, which deletes a month's file whole once that month
   ended more than 30 days ago, and only when the caller says the clocks agree (R1.2 builds that
-  verdict from `clock.json`). No file is rewritten.
+  verdict from `clock.json`). No file is rewritten. A file or folder it cannot expire is kept and
+  returned with its error.
 - **Git:** outside every project, in the data home.
 
 ### `<data>/app-state/<clone key>/folders-seen.json`, `sweep-consent.json` and `clock.json`
@@ -9999,13 +10007,15 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   monotonic time elapsed). Their contents are fixed by the tickets that write them (phase 2's R1.2
   and phase 3's B1); what is fixed here is how all three are read and written
   (`sweep::small`): a file that is not there or cannot be read (torn, not JSON, a link, not a
-  regular file) reads as empty, and every write is a temp file of its own renamed over the file,
+  regular file, not this user's alone, in a folder others may reach) reads as empty, and every write is a temp file of its own renamed over the file,
   `0600`, in a folder of this user's alone, so a reader never sees half of one.
   `setting-hold.json` is not one of them: it reads unreadable as held (design §3.10).
 - **Status:** **internal**, decided, not yet written: the reader and the writer are built
   (R1.1 #8139); nothing calls them yet.
-- **Tier:** Machine, device-bound — this machine's own. `folders-seen.json` is rebuildable from
-  the folders git lists; `sweep-consent.json` and `clock.json` are not, and are never expired.
+- **Tier:** Machine, device-bound — this machine's own; nothing rebuilds them.
+  `folders-seen.json` holds when a chat last stood in each folder, which git does not record, and
+  its entries go with their folders at the daily full sweep; `sweep-consent.json` and
+  `clock.json` are never expired.
 - **Written by:** `sweep::small::write`, from the sweeper.
 - **Git:** outside every project, in the data home.
 

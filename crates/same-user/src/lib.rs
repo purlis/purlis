@@ -240,7 +240,7 @@ impl PrivateDirectory {
     }
 
     /// `dir` where it is there, held open to read what is in it: a directory (never a link to
-    /// one) that this user owns. Nothing is made and nothing is changed, so a process that may
+    /// one) that this user owns and nobody else may reach. Nothing is made and nothing is changed, so a process that may
     /// only read (a chat's sandbox) opens it too; a directory not there is
     /// [`io::ErrorKind::NotFound`]. What is written through it is refused by the system where
     /// the caller may not write.
@@ -261,10 +261,64 @@ impl PrivateDirectory {
             return Err(not_private(dir, "is not a directory"));
         }
         owned_by(dir, &found, Uid::effective())?;
+        if found.mode() & 0o077 != 0 {
+            return Err(not_private(
+                dir,
+                &format!("may be reached by others (mode {:o})", found.mode() & 0o777),
+            ));
+        }
         Ok(PrivateDirectory {
             opened,
             path: dir.to_path_buf(),
         })
+    }
+
+    /// The folder `name` in this directory, held: opened through this directory's held
+    /// descriptor and never through a link, so a folder put in its place by path is never the one
+    /// opened. With `make`, it is made where it is not there and set `0700`; without, nothing is
+    /// made or changed, a folder not there is [`io::ErrorKind::NotFound`], and one others may
+    /// reach is refused. Either way it must be a directory this user owns.
+    pub fn open_dir(&self, name: &str, make: bool) -> io::Result<PrivateDirectory> {
+        use nix::fcntl::OFlag;
+        use nix::sys::stat::Mode;
+        plain_name(name)?;
+        let path = self.path.join(name);
+        if make {
+            match nix::sys::stat::mkdirat(&self.opened, name, Mode::from_bits_truncate(0o700)) {
+                Ok(()) | Err(nix::errno::Errno::EEXIST) => {}
+                Err(err) => return Err(err.into()),
+            }
+        }
+        let opened = File::from(
+            nix::fcntl::openat(
+                &self.opened,
+                name,
+                OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+                Mode::empty(),
+            )
+            .map_err(|err| {
+                let err = io::Error::from(err);
+                if err.kind() == io::ErrorKind::NotFound {
+                    err
+                } else {
+                    refused_open(&path, "a directory", err)
+                }
+            })?,
+        );
+        let found = opened.metadata()?;
+        if !found.is_dir() {
+            return Err(not_private(&path, "is not a directory"));
+        }
+        owned_by(&path, &found, Uid::effective())?;
+        if make {
+            opened.set_permissions(std::fs::Permissions::from_mode(0o700))?;
+        } else if found.mode() & 0o077 != 0 {
+            return Err(not_private(
+                &path,
+                &format!("may be reached by others (mode {:o})", found.mode() & 0o777),
+            ));
+        }
+        Ok(PrivateDirectory { opened, path })
     }
 
     fn open_of(dir: &Path, owner: Uid) -> io::Result<PrivateDirectory> {
@@ -369,13 +423,12 @@ impl PrivateDirectory {
             OFlag::O_RDWR | OFlag::O_APPEND | OFlag::O_CREAT | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
         )?;
         // A file that was there already is held to this user's alone too.
-        owned_by(&self.path.join(name), &file.metadata()?, Uid::effective())?;
         file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         Ok(file)
     }
 
     /// The file `name` in this directory, opened to read: relative to the held descriptor and
-    /// following no link. Anything but a regular file is refused; a file not there is
+    /// following no link. Anything but a regular file this user owns is refused; a file not there is
     /// [`io::ErrorKind::NotFound`].
     pub fn open_file(&self, name: &str) -> io::Result<File> {
         use nix::fcntl::OFlag;
@@ -400,9 +453,11 @@ impl PrivateDirectory {
             nix::fcntl::openat(&self.opened, name, flags, Mode::from_bits_truncate(0o600))
                 .map_err(|err| refused_open(&self.path.join(name), "a file", err.into()))?,
         );
-        if !file.metadata()?.is_file() {
+        let found = file.metadata()?;
+        if !found.is_file() {
             return Err(not_private(&self.path.join(name), "is not a regular file"));
         }
+        owned_by(&self.path.join(name), &found, Uid::effective())?;
         Ok(file)
     }
 

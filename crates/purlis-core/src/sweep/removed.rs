@@ -12,13 +12,17 @@
 //!   its line where the file does not end in one, so a line never welds onto a torn tail. A
 //!   whole line that does not parse, and a torn tail, are skipped and counted
 //!   ([`Read::unreadable`]), and `purlis doctor` says how many ([`said::could_not_read`]).
-//! - **The `v` rule.** A line of a `"v"` above this build's is a newer version's: it is read
-//!   where it reads as this version's line, skipped otherwise, and never counted as unreadable; [`Removed::newer_version`] is what closes automatic removal over it (R-105).
+//! - **The `v` rule.** A line of a `"v"` that is not this build's is another version's: it is
+//!   read where it reads as this version's line, skipped otherwise, and never counted as
+//!   unreadable; [`Removed::newer_version`] is what closes automatic removal over it (R-105).
 //! - **Private, and no link followed.** Every folder is this user's alone and `0700`, every file
 //!   `0600`, and each file is opened through its folder's held descriptor without following a
 //!   link ([`purlis_same_user::PrivateDirectory`]); a month file or a workspace folder that is a
 //!   link is never read, written or expired through. A chat's sandbox reads app state and never
 //!   writes it (`sandbox::kept_by_purlis`).
+//! - **Unix only.** The store is built on [`purlis_same_user`], which is unix's alone, so Windows
+//!   has no Removed yet: its first build carries core local work without the sweep's removals
+//!   (D27.2), and nothing there reads or writes these files.
 //! - **Nothing writes it yet** in a shipped path (D27.3): the removal path that calls
 //!   [`Removed::append`] is phase 2's A2, after these readers have shipped.
 
@@ -110,6 +114,35 @@ pub struct Read {
     pub entries: Vec<RemovedEntry>,
     /// The lines that could not be read: whole lines that do not parse, and torn tails.
     pub unreadable: usize,
+    /// The month files that could not be read at all, each with why: none of their lines is in
+    /// `entries` or counted in `unreadable` (D26.11).
+    pub files: Vec<Unread>,
+}
+
+/// A file or folder of Removed that could not be read, or expired, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unread {
+    pub path: PathBuf,
+    pub why: String,
+}
+
+/// What every workspace's Removed could not read, for `purlis doctor`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Unreadable {
+    /// Lines skipped and counted.
+    pub lines: usize,
+    /// Whole files that could not be read.
+    pub files: Vec<Unread>,
+}
+
+/// What an expiry did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Expired {
+    /// The month files deleted.
+    pub gone: Vec<PathBuf>,
+    /// What was due and could not be deleted, or a workspace's folder that could not be read,
+    /// each with why: kept until a later run (D26.11).
+    pub kept: Vec<Unread>,
 }
 
 /// `{"v":1,"freed_for":<id>,"bytes_freed":…}`: the bytes a removal's deletion freed.
@@ -244,12 +277,15 @@ impl Removed {
         Ok(read)
     }
 
-    /// The lines of every workspace's Removed that could not be read, for `purlis doctor`.
-    pub fn unreadable(&self) -> io::Result<usize> {
-        let mut unreadable = 0;
+    /// What every workspace's Removed could not read, for `purlis doctor`. A workspace's folder
+    /// that cannot be opened is an error.
+    pub fn unreadable(&self) -> io::Result<Unreadable> {
+        let mut unreadable = Unreadable::default();
         for ws in self.workspaces()? {
             if let Some(dir) = self.ws_dir(&ws, false)? {
-                unreadable += read_dir(&dir)?.unreadable;
+                let read = read_dir(&dir)?;
+                unreadable.lines += read.unreadable;
+                unreadable.files.extend(read.files);
             }
         }
         Ok(unreadable)
@@ -260,7 +296,9 @@ impl Removed {
         super::newer_version_in(&[&self.folder])
     }
 
-    /// `line`, as one line appended to `ws`'s month file `name` under the newline rule.
+    /// `line`, as one line appended to `ws`'s month file `name` under the newline rule. Writers
+    /// take the file's `flock` in turn; a write or sync that fails part way (a full disk) is
+    /// taken back to the file's length before it, and its error returned, so no half line stays.
     fn append_to(&self, ws: &str, name: &str, line: &impl Serialize) -> io::Result<()> {
         use std::io::Write as _;
         use std::os::unix::fs::FileExt as _;
@@ -270,6 +308,7 @@ impl Removed {
             .ws_dir(ws, true)?
             .ok_or_else(|| io::Error::other("the workspace's folder was not made"))?;
         let mut file = dir.append_file(name)?;
+        file.lock()?;
         let len = file.metadata()?.len();
         let mut bytes = Vec::with_capacity(text.len() + 2);
         if len > 0 {
@@ -282,29 +321,35 @@ impl Removed {
         bytes.extend_from_slice(&text);
         bytes.push(b'\n');
         // One write of the whole line, on a file opened to append.
-        file.write_all(&bytes)?;
-        file.sync_data()
+        if let Err(why) = file.write_all(&bytes).and_then(|()| file.sync_data()) {
+            return match file.set_len(len) {
+                Ok(()) => Err(why),
+                Err(also) => Err(io::Error::new(
+                    why.kind(),
+                    format!("{why}, and the part written could not be taken back: {also}"),
+                )),
+            };
+        }
+        Ok(())
     }
 
     /// `ws`'s folder, held: made where `make`, and `None` where it is not there and not made.
     /// A folder, or `removed-folders` itself, that is a link or not this user's is refused.
     fn ws_dir(&self, ws: &str, make: bool) -> io::Result<Option<PrivateDirectory>> {
         plain(ws)?;
-        let at = self.folder.join(ws);
         if make {
-            PrivateDirectory::open(&self.folder)?;
-            return PrivateDirectory::open(&at).map(Some);
+            return PrivateDirectory::open(&self.folder)?
+                .open_dir(ws, true)
+                .map(Some);
         }
         // Read without making or changing anything: a chat's sandbox reads it too.
-        for folder in [&self.folder, &at] {
-            match PrivateDirectory::open_existing(folder) {
-                Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(None),
-                Err(why) => return Err(why),
-                Ok(dir) if folder == &at => return Ok(Some(dir)),
-                Ok(_) => {}
-            }
+        let found = PrivateDirectory::open_existing(&self.folder)
+            .and_then(|removed| removed.open_dir(ws, false));
+        match found {
+            Ok(dir) => Ok(Some(dir)),
+            Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(why) => Err(why),
         }
-        Ok(None)
     }
 
     /// The workspaces Removed has a folder for: links and files are not one.
@@ -338,10 +383,10 @@ pub fn expire(
     now: jiff::Timestamp,
     keep_for: std::time::Duration,
     clocks: Clocks,
-) -> io::Result<Vec<PathBuf>> {
-    let mut gone = Vec::new();
+) -> io::Result<Expired> {
+    let mut expired = Expired::default();
     if clocks != Clocks::Agree {
-        return Ok(gone);
+        return Ok(expired);
     }
     let keep_for = jiff::SignedDuration::try_from(keep_for).map_err(io::Error::other)?;
     for ws in removed.workspaces()? {
@@ -353,34 +398,35 @@ pub fn expire(
         let (dir, files) = match files {
             Ok(found) => found,
             Err(why) => {
-                tracing::warn!("purlis: Removed of {ws} is kept, not expired: {why}");
+                expired.kept.push(Unread {
+                    path: removed.folder.join(&ws),
+                    why: why.to_string(),
+                });
                 continue;
             }
         };
         for (name, month) in files {
-            let expired = month_end(month).is_ok_and(|ended| {
+            let due = month_end(month).is_ok_and(|ended| {
                 ended
                     .checked_add(keep_for)
                     .is_ok_and(|expires| expires < now)
             });
-            if !expired {
+            if !due {
                 continue;
             }
             match dir.remove_file(&name) {
-                Ok(()) => gone.push(dir.path().join(&name)),
+                Ok(()) => expired.gone.push(dir.path().join(&name)),
                 // Another expiry deleted it first.
                 Err(why) if why.kind() == io::ErrorKind::NotFound => {}
-                Err(why) => {
-                    tracing::warn!(
-                        "purlis: {} is kept, not expired: {why}",
-                        dir.path().join(&name).display()
-                    );
-                }
+                Err(why) => expired.kept.push(Unread {
+                    path: dir.path().join(&name),
+                    why: why.to_string(),
+                }),
             }
         }
     }
-    gone.sort();
-    Ok(gone)
+    expired.gone.sort();
+    Ok(expired)
 }
 
 /// What Removed says.
@@ -388,6 +434,14 @@ pub mod said {
     /// `purlis doctor`'s row (R-161, design §10).
     pub fn could_not_read(lines: usize) -> String {
         format!("Removed lines purlis could not read: {lines}")
+    }
+
+    /// `purlis doctor`'s row for a whole month file that could not be read (D26.11).
+    pub fn file_could_not_be_read(path: &std::path::Path, why: &str) -> String {
+        format!(
+            "A file of removed folders purlis could not read: {} ({why})",
+            path.display()
+        )
     }
 }
 
@@ -473,6 +527,7 @@ fn read_dir(dir: &PrivateDirectory) -> io::Result<Read> {
     let mut branch: HashMap<ulid::Ulid, BranchFate> = HashMap::new();
     let mut restored: HashMap<ulid::Ulid, String> = HashMap::new();
     let mut unreadable = 0;
+    let mut files = Vec::new();
     for (name, _) in month_files(dir)? {
         let mut bytes = Vec::new();
         match dir
@@ -482,13 +537,13 @@ fn read_dir(dir: &PrivateDirectory) -> io::Result<Read> {
             Ok(_) => {}
             // Expired since it was listed.
             Err(why) if why.kind() == io::ErrorKind::NotFound => continue,
-            // One file that cannot be read hides no other: it is counted, and the rest read.
+            // One file that cannot be read hides no other: it is carried whole, with why, and
+            // the rest read.
             Err(why) => {
-                tracing::warn!(
-                    "purlis: {} could not be read: {why}",
-                    dir.path().join(&name).display()
-                );
-                unreadable += 1;
+                files.push(Unread {
+                    path: dir.path().join(&name),
+                    why: why.to_string(),
+                });
                 continue;
             }
         }
@@ -537,15 +592,17 @@ fn read_dir(dir: &PrivateDirectory) -> io::Result<Read> {
     Ok(Read {
         entries,
         unreadable,
+        files,
     })
 }
 
-/// Whether `text` is a JSON object whose `"v"` is a version above this build's: a newer
-/// purlis's line, which says nothing to this one and is not unreadable. Any other `"v"` (a
-/// string, a fraction, none) is a line that does not parse.
+/// Whether `text` is a JSON object with a `"v"` that is not this build's (a number above it, a
+/// string, a fraction): another version's line, which says nothing to this one and is not
+/// unreadable. It is the rule [`super::newer_version_in`] reads, so the version check closes
+/// automatic removal over every such line.
 fn another_version(text: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(text)
         .ok()
-        .and_then(|line| line.get("v").and_then(serde_json::Value::as_u64))
-        .is_some_and(|v| v > STORE_V)
+        .and_then(|line| line.get("v").cloned())
+        .is_some_and(|v| v.as_u64() != Some(STORE_V))
 }

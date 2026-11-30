@@ -61,16 +61,17 @@ fn an_append_cut_short_by_a_full_disk_leaves_the_file_as_it_was() {
     let before = std::fs::read(&file).unwrap();
     let state = removed.folder().parent().unwrap();
 
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
+    let out = purlis_core::forklock::output(
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
             "--exact",
             "sweep::removed::an_append_cut_short_by_a_full_disk_leaves_the_file_as_it_was::an_append_cut_short_by_a_full_disk_leaves_the_file_as_it_was",
             "--nocapture",
             "--test-threads=1",
         ])
-        .env(CHILD, state)
-        .output()
-        .unwrap();
+            .env(CHILD, state),
+    )
+    .unwrap();
     let said = String::from_utf8_lossy(&out.stdout);
     assert!(
         out.status.success(),
