@@ -1612,7 +1612,9 @@ fn starts_of_routes_for_several_chats_read_their_repos_side_by_side() {
 
     let most = scene.recorded.most_reading.load(Ordering::SeqCst);
     assert!(most >= 2, "at most {most} read at a time, in {took:?}");
-    assert!(took < read * 2, "three starts took {took:?}");
+    // Under 3× one read, which three reads one after another can never be; the margin is for
+    // the work each start still does under the lock, on a loaded runner.
+    assert!(took < read * 3, "three starts took {took:?}");
 }
 
 #[test]

@@ -809,8 +809,11 @@ impl ForgeRoutes {
         // a relaunch must not wait for one another's reads (#8406). It reads only the record and
         // the forge, never `live`, so a start that waits for the lock below loses nothing by it.
         let repos = self.unpinned(project, pin.as_ref());
-        // One start at a time: the check below and the insert at the end are atomic against
-        // another start, so two peers asking for one run cannot both pass the check.
+        // One check-to-insert at a time: the check below and the insert at the end are atomic
+        // against another start, so two peers asking for one run cannot both pass the check.
+        // Two starts of one run each read first, so the one that takes the lock last wins with
+        // its own read, which may have begun before the other's; both began inside their own
+        // call, seconds apart at most.
         let _starting = self.starting.lock().unwrap_or_else(PoisonError::into_inner);
         // **A runner never takes another route**: a run live for another peer or a desktop chat
         // is refused before anything of it is stopped.
