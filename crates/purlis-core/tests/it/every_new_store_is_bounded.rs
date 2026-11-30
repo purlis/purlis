@@ -34,6 +34,7 @@ const ROWS: [(&str, Case); 1] = [("folder-sizes/", folder_sizes)];
 #[cfg(unix)]
 #[test]
 fn every_new_store_is_bounded() {
+    purlis_core::unsteered!();
     let listed: BTreeSet<&str> = STORES.into_iter().collect();
     let rowed: BTreeSet<&str> = ROWS.iter().map(|(store, _)| *store).collect();
     assert_eq!(listed, rowed, "every store has exactly one row");
