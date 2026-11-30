@@ -21,6 +21,7 @@ use super::{
 };
 use crate::askoutcome::{About, Answer, Outcome};
 use crate::harness::asks::{Answerer, HumanScope};
+use crate::mergehold::HeadSha;
 
 /// **How long a held act waits on the person**, in seconds (#7691): past it, it goes unanswered
 /// and its chat is told so ([`Answer::NotAnswered`]), so no chat waits on an ask for ever.
@@ -83,6 +84,9 @@ pub struct Performed {
     pub by: HumanScope,
     /// A fork, made: the app records it (ADR 0128 D4).
     pub forked: Option<super::Forked>,
+    /// **The commit a CI-file push published**, as the forge named it (#8273): one commit on the
+    /// base with the tip's tree, never the tip itself. The app brings the chat's branch to it.
+    pub published: Option<HeadSha>,
 }
 
 /// Why a press performed nothing.
@@ -491,12 +495,13 @@ impl HeldActs {
         };
         let pushing = matches!(taken.prepared.act, Act::CiPush { .. });
         match perform(world, &taken.prepared.act) {
-            Ok(forked) => {
+            Ok(Made { forked, published }) => {
                 self.end(&taken, Answer::Done { pushed: pushing });
                 Ok(Pressed::Done(Box::new(Performed {
                     act: taken.prepared.act,
                     by: scope_of(by),
                     forked,
+                    published,
                 })))
             }
             // The second sign-in is dead: the ask ends, with no offer to press once more.
@@ -673,6 +678,13 @@ impl HeldActs {
     }
 }
 
+/// What a performed act made: a fork, or the commit a CI-file push published.
+#[derive(Default)]
+struct Made {
+    forked: Option<super::Forked>,
+    published: Option<HeadSha>,
+}
+
 /// **Why an ask the read before its press no longer offers is withdrawn**, as the chat is told
 /// it (#7691). The read fetches a moved base before it judges the push (#8243), so a push whose
 /// base moved since the ask is refused as behind it, and the chat is told to merge it in.
@@ -702,13 +714,13 @@ fn waits_said(why: &Refused) -> String {
 }
 
 /// **Performs `act`**, as the person, and nothing else.
-fn perform(world: &World<'_>, act: &Act) -> Result<Option<super::Forked>, NotDone> {
+fn perform(world: &World<'_>, act: &Act) -> Result<Made, NotDone> {
     let forge = world.forge;
     let said = NotDone::Forge;
     match act {
         Act::Tag { repo, name, target } => {
             forge.create_tag(repo, name, target).map_err(said)?;
-            Ok(None)
+            Ok(Made::default())
         }
         Act::Release {
             repo,
@@ -738,7 +750,7 @@ fn perform(world: &World<'_>, act: &Act) -> Result<Option<super::Forked>, NotDon
                         NotDone::Forge(why)
                     }
                 })?;
-            Ok(None)
+            Ok(Made::default())
         }
         Act::CiPush {
             repo,
@@ -760,7 +772,7 @@ fn perform(world: &World<'_>, act: &Act) -> Result<Option<super::Forked>, NotDon
                 crate::forge::Kind::GitLab => None,
             };
             let new_branch = !matches!(against, super::Against::BranchTip);
-            forge
+            let published = forge
                 .push_tip(repo, branch, tip, base, new_branch, secret.as_ref())
                 .map_err(|why| match why {
                     super::PushError::SecondSignInRefused(said) => {
@@ -775,7 +787,10 @@ fn perform(world: &World<'_>, act: &Act) -> Result<Option<super::Forked>, NotDon
                     super::PushError::Again(said) => NotDone::Forge(said),
                     super::PushError::Unknown(said) => NotDone::PushUnknown(said),
                 })?;
-            Ok(None)
+            Ok(Made {
+                forked: None,
+                published: Some(published),
+            })
         }
         Act::Fork {
             source,
@@ -792,7 +807,10 @@ fn perform(world: &World<'_>, act: &Act) -> Result<Option<super::Forked>, NotDon
                     account: into.clone(),
                 });
             }
-            Ok(Some(made))
+            Ok(Made {
+                forked: Some(made),
+                published: None,
+            })
         }
     }
 }

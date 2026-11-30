@@ -281,6 +281,7 @@ mod stopping;
 #[cfg(test)]
 mod storythemes;
 mod stuck;
+mod sweeper;
 mod syscontrast;
 mod tabwindows;
 mod taskblocks;
@@ -5343,6 +5344,8 @@ pub fn run() {
                         );
                     })
                 })
+                // Each project held reads its folders on a sweeper of its own (V2.3).
+                .telling_sweeper(sweeper::every_held_project())
                 .telling_activity({
                     let window = app.handle().clone();
                     std::sync::Arc::new(move |heard: activity::ActivityHeard| {
