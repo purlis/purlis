@@ -307,15 +307,8 @@ pub const WINDOW_ONLY: &[&str] = &[
     "signing_remove_other",
     "signing_replace_key",
     "signing_remove_everywhere",
-    // Agent identity (#4485): GitHub's App flow, the tool lines and the key, each the person's.
+    // Agent identity (#4485): what was set up before One login, listed and removed (#8313).
     "agent_identities",
-    "agent_identity_create",
-    "agent_identity_create_cancel",
-    "agent_identity_reopen",
-    "agent_identity_create_from_address",
-    "agent_identity_stand",
-    "agent_identity_lines",
-    "agent_identity_finish",
     "agent_identity_remove",
     "gitlab_access_list",
     "gitlab_access_lines",

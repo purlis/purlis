@@ -187,10 +187,6 @@ export const OUTSIDE_THE_LANES: Partial<Record<keyof typeof commands, string>> =
     "order of the person's own typing, which a lane behind a slow read would break. Its line in " +
     "the network record is a look back, read again at the next look.",
   keepSandboxBlockForTasks: "As keepSandboxBlock, for each task held on the block.",
-  agentIdentityFinish:
-    "It asks GitHub for seconds before it writes, which would hold every read of the sandbox's " +
-    "lane behind it. Its Allow is one the person made by pressing Finish, and Settings reads the " +
-    "standing again after it.",
   gitlabAccessSet:
     "It keeps a token in a vault and writes a tool line before its Allow, which would hold every " +
     "read of the sandbox's lane behind it. Its Allow is one the person made by pressing Set up, " +
