@@ -1311,3 +1311,51 @@ fn what_a_prompt_s_routing_says_holds_none_of_the_prompt() {
         assert!(!said.contains(PROMPT), "{said}");
     }
 }
+
+/// #8320: **one read of many chats' stamps is each chat's own stamp.** The chats share the read
+/// of the levels where they read them the same way, and what is each chat's own (its router's
+/// answer, its persona, its harness, its clone's repo skills) still routes its own set.
+#[test]
+fn the_stamps_of_many_chats_read_at_once_are_each_chats_own_8320() {
+    let (tmp, bundle) = a_plane_of(4);
+    let root = tmp.path();
+    persona(root, "skills:\n  - skill-01\n");
+    write(
+        &root.join("personas/reviewer/skills/reviewer-own"),
+        "---\nname: reviewer-own\ndescription: The reviewer's own.\n---\n",
+    );
+    workspace_skills(root, serde_json::json!({ "router": "relevance" }));
+    let clone = root.join("workspaces/smart-ide/svc");
+    std::fs::create_dir_all(clone.join(".git")).unwrap();
+    write(
+        &clone.join(".claude/skills/repo-one"),
+        "---\nname: repo-one\ndescription: The repo's.\n---\n",
+    );
+    let hiding_two = started(root, &bundle, None, &as_asker(&Fake::hiding(&["skill-02"])));
+    let hiding_one = started(root, &bundle, None, &as_asker(&Fake::hiding(&["skill-01"])));
+    let as_reviewer = started(
+        root,
+        &bundle,
+        Some("reviewer"),
+        &as_asker(&Fake::hiding(&[])),
+    );
+    let in_the_clone = ChatSkills::read(true, root, Some(Harness::ClaudeCode), Some(&clone), None);
+    assert!(!in_the_clone.repo.is_empty(), "the clone's repo skills");
+    let codex = Running {
+        harness: Harness::Codex,
+        ..running(root, &bundle, None, &hiding_two)
+    };
+    let chats = [
+        running(root, &bundle, None, &hiding_two),
+        running(root, &bundle, None, &hiding_one),
+        running(root, &bundle, Some("reviewer"), &as_reviewer),
+        running(root, &bundle, None, &in_the_clone),
+        codex,
+        running(root, &bundle, None, &hiding_two),
+    ];
+    let one_by_one: Vec<crate::skills::Stamp> = chats.iter().map(crate::skills::stamp_of).collect();
+    assert_ne!(one_by_one[0], one_by_one[1], "each router's own answer");
+    assert_ne!(one_by_one[0], one_by_one[2], "the persona's own skills");
+    assert_ne!(one_by_one[0], one_by_one[3], "the clone's own skills");
+    assert_eq!(crate::skills::stamps_of(&chats), one_by_one);
+}

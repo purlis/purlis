@@ -4925,21 +4925,27 @@ impl Chats {
                 (session, (workspace, persona, harness, start))
             })
             .collect();
-        // Looked for only where a stamp is read: a chat whose stamp is kept reads nothing.
-        let built_in = std::cell::OnceCell::new();
-        let now = self
-            .skills_now
-            .of(chats, |(workspace, persona, harness, start)| {
-                purlis_core::skills::stamp_of(&purlis_core::skills::Running {
-                    plane: &self.project,
-                    workspace: workspace.as_deref(),
-                    persona: persona.as_deref(),
-                    harness: *harness,
-                    built_in: built_in.get_or_init(built_in_skills_here).as_deref(),
-                    plane_skills: true,
-                    start: Some(start),
-                })
-            });
+        // Every chat whose stamp is not kept is read in one go, so the chats that read the plane
+        // the same way share its read (#8320); a chat whose stamp is kept reads nothing, and the
+        // built-in skills are looked for only where one is read.
+        let now = self.skills_now.of(chats, |unkept| {
+            let built_in = built_in_skills_here();
+            let running: Vec<purlis_core::skills::Running<'_>> = unkept
+                .iter()
+                .map(
+                    |(workspace, persona, harness, start)| purlis_core::skills::Running {
+                        plane: &self.project,
+                        workspace: workspace.as_deref(),
+                        persona: persona.as_deref(),
+                        harness: *harness,
+                        built_in: built_in.as_deref(),
+                        plane_skills: true,
+                        start: Some(start),
+                    },
+                )
+                .collect();
+            purlis_core::skills::stamps_of(&running)
+        });
         let mut changed: Vec<(u32, purlis_core::skills::SkillsChanged)> = now
             .into_iter()
             .filter_map(|(session, now)| {
@@ -10880,6 +10886,10 @@ mod letting_go_tests;
 #[cfg(test)]
 #[path = "chats/tests/windows.rs"]
 mod windows_tests;
+
+#[cfg(test)]
+#[path = "chats/tests/skills_read.rs"]
+mod skills_read_tests;
 
 #[cfg(test)]
 #[path = "chats/tests/switching.rs"]
