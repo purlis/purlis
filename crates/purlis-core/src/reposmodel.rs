@@ -25,7 +25,7 @@ use std::collections::BTreeSet;
 use jiff::Timestamp;
 use serde::Serialize;
 
-use crate::sweep::{BranchFate, Folder, Kept, Removal, SetAsideWhy, Why};
+use crate::sweep::{BranchFate, Folder, Kept, RemovedWhy, Removal, SetAsideWhy};
 
 /// **The model the Repos view draws** (design §7.1).
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -37,7 +37,7 @@ pub struct ReposModel {
     pub proposal: Option<Proposal>,
     pub merge_watch: MergeWatchState,
     /// One counter per plane, stepping by one with each event (design §7.2).
-    #[cfg_attr(feature = "specta", specta(type = f64))]
+    #[cfg_attr(feature = "specta", specta(type = u32))]
     pub generation: u64,
 }
 
@@ -73,7 +73,7 @@ pub enum Pressure {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct WaitingTask {
-    #[cfg_attr(feature = "specta", specta(type = f64))]
+    #[cfg_attr(feature = "specta", specta(type = u32))]
     pub number: u64,
     pub title: String,
 }
@@ -208,7 +208,6 @@ pub struct RepoHead {
 /// How a repo head's checks stand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
-#[cfg_attr(feature = "specta", specta(rename = "HeadChecks"))]
 #[serde(rename_all = "snake_case")]
 pub enum Checks {
     None,
@@ -248,7 +247,7 @@ pub struct FolderRow {
     pub reasons: Vec<Reason>,
     pub size: Size,
     pub untouched_since: Option<Timestamp>,
-    pub owner: Option<Owner>,
+    pub owner: Option<RowOwner>,
     pub last_commit: Option<Commit>,
     pub request: Option<RequestRef>,
     pub ahead: Option<u32>,
@@ -301,7 +300,7 @@ pub enum Busy {
 pub enum FolderState {
     /// Its first reading has not ended (rule 0, C94).
     NotRead,
-    NeedsYou(Vec<NeedsYou>),
+    NeedsYou(Vec<FolderNeedsYou>),
     Working,
     Unfinished,
     /// How it stands as a finished folder, `Held { by }` among them (C93).
@@ -348,15 +347,14 @@ pub enum WorkingKind {
 /// **What needs the person**, in urgency order (D4.9, D4.12): an input to [`state`] (C35).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
-#[cfg_attr(feature = "specta", specta(rename = "FolderNeedsYou"))]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub enum NeedsYou {
+pub enum FolderNeedsYou {
     Conflict {
-        #[cfg_attr(feature = "specta", specta(type = f64))]
+        #[cfg_attr(feature = "specta", specta(type = u32))]
         request: u64,
     },
     CheckFailed {
-        #[cfg_attr(feature = "specta", specta(type = f64))]
+        #[cfg_attr(feature = "specta", specta(type = u32))]
         request: u64,
         check: String,
         at: Timestamp,
@@ -369,7 +367,7 @@ pub enum NeedsYou {
         layer: String,
     },
     MergeWaiting {
-        #[cfg_attr(feature = "specta", specta(type = f64))]
+        #[cfg_attr(feature = "specta", specta(type = u32))]
         request: u64,
     },
 }
@@ -428,7 +426,7 @@ pub enum Act {
     NewFolder,
     CloneAgain,
     StartAnyway {
-        #[cfg_attr(feature = "specta", specta(type = f64))]
+        #[cfg_attr(feature = "specta", specta(type = u32))]
         task: u64,
     },
     PutBack,
@@ -439,12 +437,11 @@ pub enum Act {
 /// **Who a row is**: its task, its chat or its pull request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
-#[cfg_attr(feature = "specta", specta(rename = "RowOwner"))]
 #[serde(tag = "kind", content = "of", rename_all = "snake_case")]
-pub enum Owner {
+pub enum RowOwner {
     Task(String),
     Chat(String),
-    Request(#[cfg_attr(feature = "specta", specta(type = f64))] u64),
+    Request(#[cfg_attr(feature = "specta", specta(type = u32))] u64),
 }
 
 /// A commit, as a row or a Removed line names it.
@@ -460,7 +457,7 @@ pub struct Commit {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct RequestRef {
-    #[cfg_attr(feature = "specta", specta(type = f64))]
+    #[cfg_attr(feature = "specta", specta(type = u32))]
     pub number: u64,
     pub open: bool,
 }
@@ -504,10 +501,10 @@ pub struct RemovedEntry {
     /// `why` in window words.
     pub why_said: String,
     pub freed: Option<f64>,
-    pub why: Why,
+    pub why: RemovedWhy,
     pub branch: BranchFate,
     pub tip_moved: bool,
-    pub restore: Restore,
+    pub restore: RemovedRestore,
     /// An entry set aside after `removed`.
     pub set_aside: Option<SetAsideNote>,
     pub busy: Option<Busy>,
@@ -516,9 +513,8 @@ pub struct RemovedEntry {
 /// **Whether a Removed line can be restored.**
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
-#[cfg_attr(feature = "specta", specta(rename = "RemovedRestore"))]
 #[serde(tag = "kind", content = "of", rename_all = "snake_case")]
-pub enum Restore {
+pub enum RemovedRestore {
     Can,
     Cannot(Reason),
     /// A clearing has none.
@@ -543,7 +539,7 @@ pub struct Facts {
     /// An open removal of it (rules 1a and 1).
     pub mark: Option<Marked>,
     /// What needs the person (rule 3).
-    pub needs_you: Vec<NeedsYou>,
+    pub needs_you: Vec<FolderNeedsYou>,
 }
 
 /// **What the sweep read of a folder** (design §2.1): its own answer, held apart so every

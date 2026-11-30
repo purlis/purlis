@@ -37,8 +37,8 @@ fn a_mark() -> Marked {
     }
 }
 
-fn a_conflict() -> NeedsYou {
-    NeedsYou::Conflict { request: 8015 }
+fn a_conflict() -> FolderNeedsYou {
+    FolderNeedsYou::Conflict { request: 8015 }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -527,7 +527,7 @@ proptest! {
         needs in any::<bool>(),
     ) {
         let facts = Facts {
-            reading: read_yet.then(|| Reading { finished, kept }),
+            reading: read_yet.then_some(Reading { finished, kept }),
             gone,
             mark: marked.then(a_mark),
             needs_you: if needs { vec![a_conflict()] } else { vec![] },
@@ -741,20 +741,20 @@ fn every_folder_state() -> Vec<FolderState> {
     vec![
         FolderState::NotRead,
         FolderState::NeedsYou(vec![
-            NeedsYou::Conflict { request: 8015 },
-            NeedsYou::CheckFailed {
+            FolderNeedsYou::Conflict { request: 8015 },
+            FolderNeedsYou::CheckFailed {
                 request: 8016,
                 check: "rust".to_owned(),
                 at: at(0),
             },
-            NeedsYou::BehindDirty {
+            FolderNeedsYou::BehindDirty {
                 behind: 3,
                 changed: 2,
             },
-            NeedsYou::Unwired {
+            FolderNeedsYou::Unwired {
                 layer: "skills".to_owned(),
             },
-            NeedsYou::MergeWaiting { request: 8017 },
+            FolderNeedsYou::MergeWaiting { request: 8017 },
         ]),
         FolderState::Working,
         FolderState::Unfinished,
@@ -825,7 +825,7 @@ fn every_folder_state_and_busy_variant_serializes_as_its_snapshot() {
             stale: false,
         },
         untouched_since: Some(at(-86_400)),
-        owner: Some(Owner::Request(8015)),
+        owner: Some(RowOwner::Request(8015)),
         last_commit: Some(Commit {
             sha: "9f31e19d".to_owned(),
             subject: "Retry once".to_owned(),
@@ -914,13 +914,13 @@ fn the_fixture_model() -> ReposModel {
                 name: "Fix the merge queue retry".to_owned(),
                 why_said: "Its pull request #8015 merged.".to_owned(),
                 freed: Some(1.4 * GB),
-                why: Why::PrMerged {
+                why: RemovedWhy::PrMerged {
                     number: 8015,
                     forge: "github".to_owned(),
                 },
                 branch: BranchFate::Deleted,
                 tip_moved: false,
-                restore: Restore::Can,
+                restore: RemovedRestore::Can,
                 set_aside: None,
                 busy: None,
             }],

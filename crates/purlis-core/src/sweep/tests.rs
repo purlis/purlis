@@ -25,7 +25,7 @@ fn a_line(trigger: Trigger) -> RemovedLine {
             at: "2026-11-28T18:00:00Z".to_owned(),
         },
         checkout_bytes: 1_400_000_000,
-        why: Why::PrMerged {
+        why: RemovedWhy::PrMerged {
             number: 8015,
             forge: "github".to_owned(),
         },

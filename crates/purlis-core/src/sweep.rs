@@ -472,7 +472,7 @@ pub struct RemovedLine {
     pub last_commit: LastCommit,
     /// The checkout's size without its build outputs.
     pub checkout_bytes: u64,
-    pub why: Why,
+    pub why: RemovedWhy,
     pub trigger: Trigger,
     pub branch: BranchFate,
     pub bytes_freed: Option<u64>,
@@ -499,16 +499,15 @@ pub enum BranchFate {
 /// Why a folder was removed (design §3.6, §7.1), as a line's `why` writes it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
-#[cfg_attr(feature = "specta", specta(rename = "RemovedWhy"))]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub enum Why {
+pub enum RemovedWhy {
     PrMerged {
-        #[cfg_attr(feature = "specta", specta(type = f64))]
+        #[cfg_attr(feature = "specta", specta(type = u32))]
         number: u64,
         forge: String,
     },
     MergedElsewhere {
-        #[cfg_attr(feature = "specta", specta(type = f64))]
+        #[cfg_attr(feature = "specta", specta(type = u32))]
         number: u64,
         into: String,
     },
@@ -516,7 +515,7 @@ pub enum Why {
     Carried,
     InHistory,
     ClosedPushed {
-        #[cfg_attr(feature = "specta", specta(type = f64))]
+        #[cfg_attr(feature = "specta", specta(type = u32))]
         number: u64,
     },
     NothingLeft,
@@ -544,7 +543,7 @@ struct OnDisk {
     base: String,
     last_commit: LastCommit,
     checkout_bytes: u64,
-    why: Why,
+    why: RemovedWhy,
     trigger: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     trigger_request: Option<u64>,
