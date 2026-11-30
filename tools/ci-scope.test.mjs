@@ -516,6 +516,8 @@ const WALK_ONLY_CODE = {
   "crates/purlis-core/tests/it/a_held_ci_push_is_read_in_a_quarantine_never_from_the_chat_clone.rs":
     "crates/ and app/src-tauri/ Rust sources",
   "crates/purlis-core/src/doctor/shadowed/tests.rs": "a plane's docs/; purlis's own is exempt",
+  "crates/purlis-core/tests/it/each_repos_model_type_is_defined_once_in_core.rs":
+    "crates/purlis-core/src and app/src-tauri/src Rust",
   "crates/purlis-core/tests/it/every_named_limit_on_a_runners_path_is_sorted.rs":
     "crates/ and app/src-tauri/ Rust",
   "crates/purlis-core/tests/it/five_unsafe_blocks.rs": "crates/ and app/src-tauri/ Rust",

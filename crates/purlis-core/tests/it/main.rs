@@ -286,6 +286,7 @@ mod clones_outside_repos_are_listed_and_moved_on_request;
 mod code_crosses_to_a_docker_pools_runner_and_back;
 mod content_is_searched_across_branches;
 mod dispatch_reads_the_attendance_fact;
+mod each_repos_model_type_is_defined_once_in_core;
 mod every_deferral_names_its_ticket;
 mod every_ending_of_a_held_ci_push_reaches_its_chat;
 mod every_first_party_source_file_carries_its_licence_header;

@@ -117,6 +117,18 @@ impl Downloads {
         self.told();
     }
 
+    /// The programs whose starts are on their way: sent to their host and not answered yet.
+    /// What B5 watches to see two starts on their way at once (#8396).
+    #[cfg(test)]
+    pub fn under_way(&self) -> Vec<String> {
+        self.under_way
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .keys()
+            .cloned()
+            .collect()
+    }
+
     /// `program`'s start answered: its download, if it had one, is over.
     pub fn finished(&self, program: &str) {
         let was = self
