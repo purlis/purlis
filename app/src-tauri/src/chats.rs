@@ -4144,23 +4144,6 @@ impl Chats {
         revoked
     }
 
-    /// **Refuses a start of chat `session` on its conversation where a launch put it back ended
-    /// with its runner** (#8471): that conversation went with the runner, so a start on it would
-    /// pick nothing up. Every start again on its conversation asks this: a restart, one without
-    /// the sandbox, and a move's.
-    fn not_ended_with_its_runner(&self, session: u32) -> Result<(), String> {
-        let ended = lock(&self.open)
-            .get(&session)
-            .is_some_and(|running| running.chat.ended_with_its_runner);
-        if ended {
-            return Err(format!(
-                "purlis did not restart chat {session}: its conversation was on its pool's runner, \
-                 which this machine no longer keeps. Start a new chat to go on."
-            ));
-        }
-        Ok(())
-    }
-
     /// **Restarts chat `session` on its conversation**: the one restart (#1342, #1362, #1428).
     /// The same chat, under its id, its conversation resumed, in a new run. What is decided at
     /// a start is decided again: its sandbox is compiled from the project's settings as they
@@ -4176,10 +4159,6 @@ impl Chats {
     /// sandbox restarts in it, and its tab says so ([`SANDBOXED_AGAIN`]).
     pub fn restart(&self, session: u32, size: Size) -> Result<u32, String> {
         self.claim(session)?;
-        if let Err(why) = self.not_ended_with_its_runner(session) {
-            self.unclaim(session);
-            return Err(why);
-        }
         // Taken under the lock, so a grant made while this restart runs queues for the next one
         // and is never erased by this one.
         let Some(told) = lock(&self.owed).remove(&session) else {
@@ -4324,10 +4303,6 @@ impl Chats {
     /// where it has one. It restarts now, mid-turn or not: the person pressed for it.
     pub fn restart_without_sandbox(&self, session: u32, size: Size) -> Result<u32, String> {
         self.claim(session)?;
-        if let Err(why) = self.not_ended_with_its_runner(session) {
-            self.unclaim(session);
-            return Err(why);
-        }
         let opt_out = purlis_core::sandbox::OptOut {
             reason: Some(
                 "started again without the sandbox from a sandbox block's Notice".to_owned(),
@@ -4356,10 +4331,6 @@ impl Chats {
     /// is never carried: it starts sandboxed.
     pub fn start_again_held(&self, session: u32, size: Size) -> Result<u32, String> {
         self.claim(session)?;
-        if let Err(why) = self.not_ended_with_its_runner(session) {
-            self.unclaim(session);
-            return Err(why);
-        }
         let started = self.again_on_its_conversation(session).and_then(|again| {
             if again.resume.is_none() {
                 return Err(no_conversation(session));
@@ -4636,6 +4607,16 @@ impl Chats {
             .get(&session)
             .map(|one| one.chat.clone())
             .ok_or_else(|| format!("purlis did not restart chat {session}: it is not open."))?;
+        // **A chat a launch put back ended with its runner is never started on its conversation
+        // again** (#8471): that conversation went with the runner, so a start would pick nothing
+        // up. Every start again on it comes here: a restart, one without the sandbox or for the
+        // project's settings, a move's, and a wake.
+        if was.ended_with_its_runner {
+            return Err(format!(
+                "purlis did not restart chat {session}: its conversation was on its pool's runner, \
+                 which this machine no longer keeps. Start a new chat to go on."
+            ));
+        }
         Ok(Chat {
             number: Some(session),
             ..was

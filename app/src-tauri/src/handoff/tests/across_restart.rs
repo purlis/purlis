@@ -2520,7 +2520,7 @@ fn a_plain_chat_ended_with_its_runner_stays_ended_at_the_launch_after() {
         Ok(at_quit),
         Choice::ReopenAll,
     );
-    let at_second_quit = quits(&held);
+    quits(&held);
     // What that launch's settle did (`RoutedSessions::settle_what_was_kept`): the new runner runs
     // no such chat, so the record of it on the pool is out.
     purlis_core::machine::update(config.path(), |store| {
@@ -2534,7 +2534,8 @@ fn a_plain_chat_ended_with_its_runner_stays_ended_at_the_launch_after() {
         &plane,
         (first, next, held),
         &after,
-        Ok(at_second_quit),
+        // As the app reads it: what the quit wrote, mark and all.
+        purlis_core::reopen::read_or_refusal(&plane.root),
         Choice::ReopenAll,
     );
 
