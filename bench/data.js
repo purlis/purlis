@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796075407719,
+  "lastUpdate": 1796076343762,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -63420,6 +63420,48 @@ window.BENCHMARK_DATA = {
             "value": 101.89076449999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.235, 101.751, 101.891, 102.042, 102.814 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e113ee3bab341b9994ca56282f00696ec0fd2f21",
+          "message": "The sandbox's state builds no ground it does not judge (#8323) (#8474)\n\nsandbox_state built what the sandbox denies a chat up to three times per\nask (Settings' count of folders, and the project's expects list twice),\nonly to judge grants and sockets that were not there. Both now return\nearly when there is nothing to judge, with the same answer; a chat's\nstart skips the same work where it has no folder to judge.\n\nA denial_builds count holds it: 0 per ask on both fixtures (3 on the old\ncode), with a positive control that still counts 1 for a folder you let\nand 3 once a socket is expected.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MHQK4GG3SRA1JQCKB8C03X\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T20:09:15Z",
+          "tree_id": "7355de718521bc809ee9831dd956db3615172c69",
+          "url": "https://github.com/purlis/purlis/commit/e113ee3bab341b9994ca56282f00696ec0fd2f21"
+        },
+        "date": 1796076335094,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7446090000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.700, 0.732, 0.745, 0.751, 0.772 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.530252,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.353, 16.388, 16.530, 16.694, 16.761 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.8021885,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.930, 101.757, 101.802, 102.048, 102.887 ms"
           }
         ]
       }
