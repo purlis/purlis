@@ -1230,12 +1230,14 @@ jobs:
         run: docker ps --all --no-trunc || true
   # **The parity suite against Docker on another machine, over SSH** (#6266, ADR 0123 Testing):
   # docker:dind as that machine's engine, behind a dockerised sshd that shares its socket, with
-  # simulated latency and loss (QA-15, #598) (`tests/remote-docker/up.sh`). The SSH route's own
-  # tests run against it one at a time, as they change the sshd's key and connections: the machine
-  # met and trusted, a rotated host key refused, also from the person's own known_hosts, a changed
-  # engine refused and a killed connection opened again. Then each behaviour on its remote Docker
-  # pool target (`::in_a_remote_docker_pool`), its runner made there and linked through the pool's
-  # own forward. Scoped by the same gate as `parity`.
+  # simulated latency and loss (QA-15, #598) (`tests/remote-docker/up.sh`); a second such machine,
+  # `dind-two` behind `sshd-two` on 127.0.0.1:2226, for the fault suite's B5 (#8348). The SSH
+  # route's own tests run against the first one at a time, as they change the sshd's key and
+  # connections: the machine met and trusted, a rotated host key refused, also from the person's
+  # own known_hosts, a changed engine refused and a killed connection opened again. Then each
+  # behaviour on its remote Docker pool target (`::in_a_remote_docker_pool`), its runner made there
+  # and linked through the pool's own forward. Scoped by the same gate as `parity`. A failure
+  # prints what each machine ran and said, labelled machine one and machine two.
   remote-parity:
     name: parity against Docker on another machine, over SSH and TLS
     needs: changes
@@ -1452,9 +1454,14 @@ jobs:
       - name: What the other machine ran and said, if a test failed
         if: failure() && steps.scope.outputs.run == 'true'
         run: |
+          echo "== machine one: dind behind sshd, 127.0.0.1:2222"
           docker exec dind docker ps --all --no-trunc || true
           docker logs --tail 200 sshd || true
           docker logs --tail 100 dind || true
+          echo "== machine two: dind-two behind sshd-two, 127.0.0.1:2226"
+          docker exec dind-two docker ps --all --no-trunc || true
+          docker logs --tail 200 sshd-two || true
+          docker logs --tail 100 dind-two || true
           podman ps --all --no-trunc || true
           docker logs --tail 200 sshd-podman || true
           tail -n 200 "$RUNNER_TEMP/podman-service.log" || true
