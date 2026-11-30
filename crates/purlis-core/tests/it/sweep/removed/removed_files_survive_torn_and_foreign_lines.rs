@@ -69,7 +69,7 @@ fn removed_files_survive_torn_and_foreign_lines() {
     let gone = std::thread::scope(|s| {
         let expiring = s.spawn(|| removed::expire(&removed, later, keep_for(), Clocks::Agree));
         removed.append(WS, &four).unwrap();
-        expiring.join().unwrap().unwrap()
+        expiring.join().unwrap().unwrap().gone
     });
     assert_eq!(gone, [month_file(&removed, "2026-10")]);
     let read = removed.read(WS, later, keep_for()).unwrap();

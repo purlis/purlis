@@ -4324,8 +4324,7 @@ fn a_removed_line_that_does_not_parse_is_skipped_and_counted() {
     let (_dir, root) = plane("schema = 1\n");
     assert!(removed::rows(&doctor(&root)).is_empty(), "no app state");
     let state = crate::appstate::made(&root).expect("the app state");
-    let ws = state.join(crate::sweep::removed::DIR).join("alpha");
-    std::fs::create_dir_all(&ws).unwrap();
+    let ws = removed_folder(&state);
     std::fs::write(
         ws.join("2026-11.jsonl"),
         "{\"v\":1,\"freed_for\":\"01JDQ8Z2X5M3N4P6Q7R8S9T0VW\",\"bytes_freed\":1}\n",
@@ -4337,4 +4336,41 @@ fn a_removed_line_that_does_not_parse_is_skipped_and_counted() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].detail, "Removed lines purlis could not read: 1");
     assert_eq!(rows[0].status, Status::Warn);
+}
+
+/// `<state>`'s Removed folder of workspace `alpha`, made as purlis makes it: this user's, `0700`.
+#[cfg(unix)]
+fn removed_folder(state: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let removed = state.join(crate::sweep::removed::DIR);
+    let ws = removed.join("alpha");
+    std::fs::create_dir_all(&ws).unwrap();
+    for folder in [&removed, &ws] {
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    ws
+}
+
+/// D26.11, from the review of #8413: a month file of Removed that cannot be read at all is not
+/// a skipped line; doctor names it, and why, in a row of its own.
+#[cfg(unix)]
+#[test]
+fn a_removed_file_that_cannot_be_read_is_named_in_a_row_of_its_own() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (_dir, root) = plane("schema = 1\n");
+    let state = crate::appstate::made(&root).expect("the app state");
+    let file = removed_folder(&state).join("2026-11.jsonl");
+    std::fs::write(&file, "garbage\n").unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let rows = removed::rows(&doctor(&root));
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].status, Status::Warn);
+    assert!(
+        rows[0].detail.starts_with(&format!(
+            "A file of removed folders purlis could not read: {}",
+            file.display()
+        )),
+        "{}",
+        rows[0].detail
+    );
 }

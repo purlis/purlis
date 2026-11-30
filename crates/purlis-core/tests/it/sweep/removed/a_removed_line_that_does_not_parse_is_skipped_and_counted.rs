@@ -31,7 +31,7 @@ fn a_removed_line_that_does_not_parse_is_skipped_and_counted() {
     );
     assert_eq!(read.unreadable, 1);
     assert_eq!(
-        removed.unreadable().unwrap(),
+        removed.unreadable().unwrap().lines,
         1,
         "doctor's count, over every workspace"
     );

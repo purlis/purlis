@@ -35,8 +35,15 @@ fn reading_removed_writes_nothing_and_one_bad_file_hides_nothing() {
     let read = removed.read(WS, now, keep_for()).unwrap();
     assert_eq!(read.entries.len(), 2);
     assert_eq!(mode(&ws), 0o500, "reading wrote the folder's mode");
-    assert_eq!(removed.unreadable().unwrap(), 0);
+    assert_eq!(
+        removed.unreadable().unwrap(),
+        removed::Unreadable::default()
+    );
     assert_eq!(mode(&ws), 0o500);
+    // A folder others may reach is not read as Removed (D26.11: an error, never an answer).
+    std::fs::set_permissions(&ws, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(removed.read(WS, now, keep_for()).is_err());
+    assert_eq!(mode(&ws), 0o755, "and is not changed by the read");
     let (_none, empty) = store();
     assert_eq!(
         empty.read(WS, now, keep_for()).unwrap(),
@@ -45,7 +52,8 @@ fn reading_removed_writes_nothing_and_one_bad_file_hides_nothing() {
     assert!(!empty.folder().exists(), "reading made the folder");
     std::fs::set_permissions(&ws, std::fs::Permissions::from_mode(0o700)).unwrap();
 
-    // A month file that cannot be opened is counted; the others still read.
+    // A month file that cannot be opened is carried whole, with its error, not counted as a
+    // line (D26.11); the others still read.
     let october = month_file(&removed, "2026-10");
     std::fs::set_permissions(&october, std::fs::Permissions::from_mode(0o000)).unwrap();
     let read = removed.read(WS, now, keep_for()).unwrap();
@@ -53,7 +61,14 @@ fn reading_removed_writes_nothing_and_one_bad_file_hides_nothing() {
         read.entries.iter().map(|e| e.id).collect::<Vec<_>>(),
         [one.id]
     );
-    assert_eq!(read.unreadable, 1);
+    assert_eq!(read.unreadable, 0, "no line was read and skipped");
+    assert_eq!(
+        read.files.iter().map(|f| &f.path).collect::<Vec<_>>(),
+        [&october]
+    );
+    assert!(!read.files[0].why.is_empty());
+    let unreadable = removed.unreadable().unwrap();
+    assert_eq!((unreadable.lines, unreadable.files.len()), (0, 1));
     std::fs::set_permissions(&october, std::fs::Permissions::from_mode(0o600)).unwrap();
 
     // An append makes an existing month file private.
@@ -63,31 +78,47 @@ fn reading_removed_writes_nothing_and_one_bad_file_hides_nothing() {
         .unwrap();
     assert_eq!(mode(&october), 0o600);
 
-    // `"v":"1"` does not parse and is counted; `"v":2` is another version's.
-    let november = month_file(&removed, "2026-11");
+    // The reader and the version check agree: any `"v"` but the integer 1 is another version's
+    // line, never counted (the version check closes automatic removal over it); a line that is
+    // not UTF-8 is counted by the reader and says nothing of its version.
+    let (_other, odd_store) = store();
+    odd_store.append(WS, &one).unwrap();
+    let odd_file = month_file(&odd_store, "2026-11");
     let mut odd = serde_json::to_value(line_at("2026-11-29T10:00:00Z", 4)).unwrap();
     odd["v"] = "1".into();
-    let text = std::fs::read_to_string(&november).unwrap();
-    std::fs::write(
-        &november,
-        format!("{text}{odd}\n{{\"v\":2,\"later\":true}}\n"),
-    )
-    .unwrap();
-    assert_eq!(removed.read(WS, now, keep_for()).unwrap().unreadable, 1);
-
-    // An expiry goes on past a folder that is not a workspace's.
-    std::fs::create_dir(removed.folder().join("a\\b")).unwrap();
-    let gone = removed::expire(
-        &removed,
-        time("2026-12-15T00:00:00Z"),
-        keep_for(),
-        Clocks::Agree,
-    )
-    .unwrap();
-    assert_eq!(gone, [october]);
-    assert_eq!(
-        removed.unreadable().unwrap(),
-        1,
-        "the odd line; a folder that is not a workspace's is passed by"
+    let mut bytes = std::fs::read(&odd_file).unwrap();
+    bytes.extend_from_slice(b"\xff\xfe not text\n");
+    std::fs::write(&odd_file, &bytes).unwrap();
+    assert!(
+        !odd_store.newer_version().unwrap(),
+        "a line not UTF-8 says nothing of its version"
     );
+    assert_eq!(odd_store.read(WS, now, keep_for()).unwrap().unreadable, 1);
+    bytes.extend_from_slice(format!("{odd}\n").as_bytes());
+    std::fs::write(&odd_file, &bytes).unwrap();
+    assert!(
+        odd_store.newer_version().unwrap(),
+        "\"v\":\"1\" is another version's"
+    );
+    assert_eq!(
+        odd_store.read(WS, now, keep_for()).unwrap().unreadable,
+        1,
+        "and is not counted"
+    );
+
+    // An expiry returns what it could not delete, and goes on past a folder that is not a
+    // workspace's.
+    std::fs::create_dir(removed.folder().join("a\\b")).unwrap();
+    let later = time("2026-12-15T00:00:00Z");
+    std::fs::set_permissions(&ws, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let held = removed::expire(&removed, later, keep_for(), Clocks::Agree).unwrap();
+    std::fs::set_permissions(&ws, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(held.gone.is_empty());
+    assert_eq!(
+        held.kept.iter().map(|f| &f.path).collect::<Vec<_>>(),
+        [&october]
+    );
+    let expired = removed::expire(&removed, later, keep_for(), Clocks::Agree).unwrap();
+    assert_eq!(expired.gone, [october]);
+    assert!(expired.kept.is_empty());
 }

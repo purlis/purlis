@@ -36,7 +36,9 @@ fn a_month_file_is_deleted_whole_once_its_month_ended_thirty_days_ago() {
 
     let ms = |at: &str| u64::try_from(time(at).as_millisecond()).unwrap();
     let clock = VirtualClock::new(ms("2026-11-30T12:00:00Z"), 0);
-    let gone = removed::expire(&removed, now_of(&clock), keep_for(), Clocks::Agree).unwrap();
+    let gone = removed::expire(&removed, now_of(&clock), keep_for(), Clocks::Agree)
+        .unwrap()
+        .gone;
     assert!(gone.is_empty(), "{gone:?}");
     assert!(
         october.exists(),
@@ -44,11 +46,15 @@ fn a_month_file_is_deleted_whole_once_its_month_ended_thirty_days_ago() {
     );
 
     clock.advance(ms("2026-12-01T00:00:01Z") - ms("2026-11-30T12:00:00Z"));
-    let gone = removed::expire(&removed, now_of(&clock), keep_for(), Clocks::Disagree).unwrap();
+    let gone = removed::expire(&removed, now_of(&clock), keep_for(), Clocks::Disagree)
+        .unwrap()
+        .gone;
     assert!(gone.is_empty(), "the clocks disagree: {gone:?}");
     assert!(october.exists());
 
-    let gone = removed::expire(&removed, now_of(&clock), keep_for(), Clocks::Agree).unwrap();
+    let gone = removed::expire(&removed, now_of(&clock), keep_for(), Clocks::Agree)
+        .unwrap()
+        .gone;
     assert_eq!(gone, std::slice::from_ref(&october));
     assert!(
         !october.exists(),
