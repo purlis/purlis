@@ -582,15 +582,20 @@ impl TryFrom<OnDisk> for RemovedLine {
 /// **The seam to what a removal records** (design §3.1, §3.4, §3.6): the intent record,
 /// Removed and the hidden refs. A fake whose `step` fails at step *n* is the crash seam
 /// (phase 2's R1), and `lock_mark` the liveness seam (A2).
+///
+/// **What cannot be read is an error, never an answer** (D26.11): an intent record that cannot
+/// be read is not "nothing open", and a lock that cannot be opened is not "another holds it".
+/// Every caller holds on an `Err` and keeps the folder.
 pub trait Records: Sync {
     /// One appended line of the mark's intent record.
     fn step(&self, mark: &Mark, step: Step) -> io::Result<()>;
     /// One Removed line.
     fn removed(&self, line: &RemovedLine) -> io::Result<()>;
-    /// The marks of `ws` still open.
-    fn open_marks(&self, ws: &str) -> Vec<Mark>;
-    /// The mark's lock, where it can be taken.
-    fn lock_mark(&self, mark: &Mark) -> Option<Held>;
+    /// The marks of `ws` still open; `Err` where the intent record cannot be read.
+    fn open_marks(&self, ws: &str) -> io::Result<Vec<Mark>>;
+    /// The mark's lock, where it can be taken; `None` where another holds it, and `Err` where
+    /// it cannot be tried.
+    fn lock_mark(&self, mark: &Mark) -> io::Result<Option<Held>>;
 }
 
 /// How many times each of [`Records`]' calls was made.
@@ -603,47 +608,60 @@ pub struct Calls {
 }
 
 /// **A [`Records`] that counts every call and writes nothing**: no mark is open, and no lock is
-/// had. For a run that must record nothing, and its tests.
+/// had. For a run that must record nothing, and its tests. [`Counting::failing`] answers every
+/// call with an error instead, so a test sees what its caller does with one.
 #[derive(Debug, Default)]
-pub struct Counting(std::sync::Mutex<Calls>);
+pub struct Counting {
+    calls: std::sync::Mutex<Calls>,
+    fails: Option<io::ErrorKind>,
+}
 
 impl Counting {
+    /// A fake whose every call is counted and fails with `kind`.
+    pub fn failing(kind: io::ErrorKind) -> Self {
+        Self {
+            calls: std::sync::Mutex::default(),
+            fails: Some(kind),
+        }
+    }
+
     /// The calls made so far.
     pub fn calls(&self) -> Calls {
         *self
-            .0
+            .calls
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn count(&self, which: impl FnOnce(&mut Calls) -> &mut usize) {
+    /// Counts one call, and answers it: `Err` where the fake fails.
+    fn count(&self, which: impl FnOnce(&mut Calls) -> &mut usize) -> io::Result<()> {
         let mut calls = self
-            .0
+            .calls
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         *which(&mut calls) += 1;
+        match self.fails {
+            Some(kind) => Err(io::Error::new(kind, "the counting fake fails every call")),
+            None => Ok(()),
+        }
     }
 }
 
 impl Records for Counting {
     fn step(&self, _: &Mark, _: Step) -> io::Result<()> {
-        self.count(|c| &mut c.step);
-        Ok(())
+        self.count(|c| &mut c.step)
     }
 
     fn removed(&self, _: &RemovedLine) -> io::Result<()> {
-        self.count(|c| &mut c.removed);
-        Ok(())
+        self.count(|c| &mut c.removed)
     }
 
-    fn open_marks(&self, _: &str) -> Vec<Mark> {
-        self.count(|c| &mut c.open_marks);
-        Vec::new()
+    fn open_marks(&self, _: &str) -> io::Result<Vec<Mark>> {
+        self.count(|c| &mut c.open_marks).map(|()| Vec::new())
     }
 
-    fn lock_mark(&self, _: &Mark) -> Option<Held> {
-        self.count(|c| &mut c.lock_mark);
-        None
+    fn lock_mark(&self, _: &Mark) -> io::Result<Option<Held>> {
+        self.count(|c| &mut c.lock_mark).map(|()| None)
     }
 }
 
