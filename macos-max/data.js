@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796055031413,
+  "lastUpdate": 1796056403047,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -1342,6 +1342,78 @@ window.BENCHMARK_DATA = {
             "value": 40,
             "unit": "ms",
             "extra": "median of 10 switches: 39, 37, 39, 43, 39, 44, 40, 43, 40, 44 ms; worst 44 ms; commit 561f51fe814c782d8b6f0acd8f4d5fd6abd68719, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "6d406e962ee32ddc8b5c161011668df8c5dcf71a",
+          "message": "Runners: a runner chat's permission ask goes once the link to its runner goes down (#3800) (#8445)\n\n* Runners: a runner chat's permission ask goes once the link to its runner goes down (#3800)\n\nWhen the link to a pool's runner went down, the runner let go of every line it handed on, and\nthe window ended its secret execs (#3408), but kept each permission ask it held for a runner\nchat until its deadline, though nothing waited for its answer. Heeding::lost_its_host now lets\ngo of every permission ask held over that link through the same hand-back a host's word that\nits hook left uses (Heard::Left), as a new Left::Lost. The window withdraws it with its own\nreason, Refused::LinkDown, so an answer afterwards reaches nothing and says the link to the\nchat's runner went down. Held asks are keyed by link and number, since a host numbers its\nlines on each link. ADR 0078 amended; changelog fragment added.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P838SF2SE5M5FNE93R63NA\nPurlis-Persona: steward\n\n* Runners: a permission ask is known from its admission, so a link lost before it is held lets it go (#3800)\n\nA permission line is heard on a thread of its own, and its hold was registered there, so a\nlink_down handled between the line's admission and its hold missed it: the ask lived until its\ndeadline and lapsed, still answerable. Heeding::admit now takes it in line order as Taken, as a\nsecret exec is (#2571); lost_its_host marks a taken ask Lost, and hold() lets it go at once, never\nraised, or withdrawn as Lost if the window raised it meanwhile. One whose thread could not be had\nis let go of through not_begun. Tests: an ask lost before its hold is never held; one taken after\nthe loss is; a hook that left over another link leaves the same number alone; a host lost\nfurther on reaches the window as closed (D-3800-3).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P838SF2SE5M5FNE93R63NA\nPurlis-Persona: steward\n\n* Runners: a hook that left before its ask is held keeps the ask from being raised (#3800)\n\nA Heard::Left heard while its permission ask was only taken removed the mark, so the ask's thread\nraised it anyway and a later link_down could not let it go. The mark now stays as Gone, with how\nit was let go of (Hold::Gone(Left), which a lost host is too), and hold() never raises it, or lets\nit go as it was told if the window raised it meanwhile. Tests: an ask whose host is lost while the\nwindow raises it goes as it is held, refused as LinkDown; not_begun keeps no mark; a hook that left\nbefore its ask is held is never raised. Each seen to fail under its mutation or before the fix.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P838SF2SE5M5FNE93R63NA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T14:56:37Z",
+          "tree_id": "be3cb565b36ee01a8bfb24f3ae3024d57f11007a",
+          "url": "https://github.com/purlis/purlis/commit/6d406e962ee32ddc8b5c161011668df8c5dcf71a"
+        },
+        "date": 1796056396404,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 45, 43, 41, 45, 44, 38, 41, 41, 39 ms; worst 48 ms; commit 6d406e962ee32ddc8b5c161011668df8c5dcf71a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 44, 42, 45, 44, 44, 45, 43, 42, 43 ms; worst 58 ms; commit 6d406e962ee32ddc8b5c161011668df8c5dcf71a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 49, 51, 49, 52, 59, 50, 51, 52, 47 ms; worst 59 ms; commit 6d406e962ee32ddc8b5c161011668df8c5dcf71a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 48, 50, 45, 52, 66, 49, 45, 50, 49 ms; worst 66 ms; commit 6d406e962ee32ddc8b5c161011668df8c5dcf71a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 42, 39, 39, 55, 40, 41, 43, 40, 42 ms; worst 55 ms; commit 6d406e962ee32ddc8b5c161011668df8c5dcf71a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 41, 40, 36, 39, 38, 39, 38, 39, 39 ms; worst 41 ms; commit 6d406e962ee32ddc8b5c161011668df8c5dcf71a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 38, 39, 42, 37, 42, 43, 43, 45, 41 ms; worst 45 ms; commit 6d406e962ee32ddc8b5c161011668df8c5dcf71a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 40, 41, 38, 44, 42, 40, 46, 44, 39 ms; worst 46 ms; commit 6d406e962ee32ddc8b5c161011668df8c5dcf71a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
