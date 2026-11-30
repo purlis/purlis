@@ -2498,3 +2498,56 @@ fn a_plain_chat_whose_runner_is_still_kept_is_started_again_at_a_launch() {
     assert_eq!(relaunched.asked().len(), 1, "it is started again");
     assert!(held.lost_with_the_host().of(steward).is_none());
 }
+
+/// **A plain chat put back ended with its runner stays ended at the launch after** (#8471): that
+/// launch's settle takes the record of it on its pool out, as its pool's new runner says it runs
+/// nothing of the kind, and the mark its record holds is what still says it ended.
+#[test]
+fn a_plain_chat_ended_with_its_runner_stays_ended_at_the_launch_after() {
+    let config = tempfile::tempdir().unwrap();
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, steward) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    let at_quit = quits(&held);
+    chat_recorded_on_a_runner(config.path(), &plane.root, steward, &["first-new"]);
+    let first = Pretend::default();
+    let next = planes_on(&first).keeping_pools_in(Some(config.path().to_path_buf()));
+    let (_again, held, _opened) = reopens(
+        &plane,
+        (host, planes, held),
+        &next,
+        Ok(at_quit),
+        Choice::ReopenAll,
+    );
+    let at_second_quit = quits(&held);
+    // What that launch's settle did (`RoutedSessions::settle_what_was_kept`): the new runner runs
+    // no such chat, so the record of it on the pool is out.
+    purlis_core::machine::update(config.path(), |store| {
+        store.leave_chat_on_pool(&plane.root, steward);
+    })
+    .unwrap();
+
+    let second = Pretend::default();
+    let after = planes_on(&second).keeping_pools_in(Some(config.path().to_path_buf()));
+    let (_again, held, opened) = reopens(
+        &plane,
+        (first, next, held),
+        &after,
+        Ok(at_second_quit),
+        Choice::ReopenAll,
+    );
+
+    assert!(second.asked().is_empty(), "nothing is started for it");
+    assert_eq!(
+        opened.iter().map(|open| open.session).collect::<Vec<_>>(),
+        [steward],
+        "it comes back"
+    );
+    let lost = held
+        .lost_with_the_host()
+        .of(steward)
+        .expect("it is said to have ended");
+    assert!(lost.with_the_runner, "ended with its runner");
+    assert!(!lost.resumable, "with no Resume");
+}
