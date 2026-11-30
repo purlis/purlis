@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796026788067,
+  "lastUpdate": 1796026943992,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -62454,6 +62454,48 @@ window.BENCHMARK_DATA = {
             "value": 102.09198749999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.326, 101.364, 102.092, 102.188, 102.591 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b146d48988e91614cff69e292175430f13e6ec29",
+          "message": "Revert \"Release macOS build: compile everything but the app lib first, then tauri build (#7851) (#8270)\" (#8387)\n\nThis reverts commit dbff16b0ff972432f881501f46e3780b9acb7156.\n\nOn main's dev build run 46275248517 the two-pass split took 255 s + 423 s\n= 678 s for the macOS (.app) compile, against 607-638 s (median about\n614 s) for the single tauri build before it. Slower, so back to one run.\n\ntools/release-features.mjs keeps tree()'s features argument, which the\nNEVER_SHIPPED canary from #8240 uses; only the build's own features are\nno longer read.\n\nRefs #7851.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MHYJGS3XTWZJRHWMGA8HRN\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T07:22:29Z",
+          "tree_id": "77a0eb4d6a3e6fe8e56b75e5d5b27fa76de241b1",
+          "url": "https://github.com/purlis/purlis/commit/b146d48988e91614cff69e292175430f13e6ec29"
+        },
+        "date": 1796026932468,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5654865,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.553, 0.560, 0.565, 0.566, 0.596 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.295513,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.163, 16.223, 16.296, 16.312, 16.336 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.650834,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.597, 101.576, 101.651, 101.767, 101.928 ms"
           }
         ]
       }
