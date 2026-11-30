@@ -7,9 +7,10 @@
 //! This module holds the effort's types, so that every later part speaks the same names: what
 //! a run is asked ([`Asked`]), what it answers ([`Swept`]), why a folder stays ([`Kept`]), the
 //! seam to the records a removal writes ([`Records`]), and every number the design fixes
-//! ([`Limits`]). It reads nothing and removes nothing yet: the reading moves in with V1.2, and
-//! the removal with phase 2's A1. Until then `purlis worktree prune` and the ended-task tidy run
-//! as they do ([`crate::prune`], [`crate::dispatchplace`]).
+//! ([`Limits`]). It reads ([`run`]) and removes nothing yet: the removal comes with phase 2's
+//! A1. Until then `purlis worktree prune` and the ended-task tidy run as they do
+//! ([`crate::prune`], [`crate::dispatchplace`]). When a run is due is [`Schedule`]'s, a pure
+//! machine on the time seam (V2.1).
 //!
 //! No file here sleeps or reads the real clock: a time is read through the injected
 //! [`Time`], as a mark's id is ([`mark_id`]), and the no-sleep lint reads this module by its
@@ -842,7 +843,10 @@ impl Default for Limits {
 }
 
 mod reading;
+mod schedule;
 pub mod sweeper;
+
+pub use schedule::{Freshness, Pending, Schedule, Timestamp};
 
 #[cfg(test)]
 mod tests;
