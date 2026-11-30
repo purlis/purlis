@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex};
+use std::sync::Mutex;
 
 use super::*;
 use crate::dispatchplace::OpenChats;
 use crate::finished::Forges;
+use crate::finished::NotFinished;
 use crate::forklock::counting;
 use crate::pieces::Who;
 use crate::sweep::{Asked, Asker, BranchPolicy, Counting, Limits, Mode, Scope, Trigger};
@@ -30,7 +31,7 @@ fn reading_runs_at_most_eight_judges_at_once_with_the_tip_before_the_judge() {
     let expected = std::thread::available_parallelism()
         .map_or(1, std::num::NonZeroUsize::get)
         .min(width);
-    let judges = (Mutex::new(Judges::default()), Condvar::new());
+    let judges = Mutex::new(Judges::default());
     let order = Mutex::new(Vec::new());
     let note = |what: String| order.lock().unwrap().push(what);
 
@@ -46,18 +47,25 @@ fn reading_runs_at_most_eight_judges_at_once_with_the_tip_before_the_judge() {
             assert_eq!(tip.as_deref(), Some(format!("tip-{n}").as_str()));
             // Each judge waits until as many as may run at once are in, or every folder has
             // begun: so the most at once is the limiter's width, and never more.
-            let (lock, moved) = &judges;
-            let mut at = lock.lock().unwrap();
+            // A bounded wait, read by turns and no clock: a regression fails, never hangs.
+            let mut at = judges.lock().unwrap();
             at.running += 1;
             at.began += 1;
             at.most = at.most.max(at.running);
             let batch = at.let_go;
             if at.running == expected || at.began == folders.len() {
                 at.let_go += 1;
-                moved.notify_all();
             } else {
+                let mut turns = 0usize;
                 while at.let_go == batch {
-                    at = moved.wait(at).unwrap();
+                    drop(at);
+                    std::thread::yield_now();
+                    turns += 1;
+                    assert!(
+                        turns < 50_000_000,
+                        "the judges never came together: fewer run at once than {expected}"
+                    );
+                    at = judges.lock().unwrap();
                 }
             }
             at.running -= 1;
@@ -69,7 +77,7 @@ fn reading_runs_at_most_eight_judges_at_once_with_the_tip_before_the_judge() {
         read, folders,
         "each folder's judgement, in the folders' order"
     );
-    let most = judges.0.lock().unwrap().most;
+    let most = judges.lock().unwrap().most;
     assert_eq!(
         most, expected,
         "the most judges at once is min({width}, the available parallelism)"
@@ -229,5 +237,113 @@ fn every_git_call_of_a_run_passes_through_the_checked_folder() {
         listing.started + inside,
         "no git call of the run bypasses the checked folder but each repo's listing:\n{:#?}",
         tally.programs
+    );
+}
+
+/// A broker that refuses one folder and runs every other as the real one does.
+struct Refusing {
+    refused: Folder,
+}
+
+impl Broker for Refusing {
+    fn in_folder(
+        &self,
+        plane: &Path,
+        folder: &Folder,
+        isolation: &Isolated,
+        read: &mut dyn FnMut(),
+    ) -> Result<(), String> {
+        if *folder == self.refused {
+            return Err("its git record names another folder".to_owned());
+        }
+        Checked.in_folder(plane, folder, isolation, read)
+    }
+}
+
+#[test]
+fn a_folder_the_broker_refuses_keeps_its_workspace_s_folders() {
+    let (_dir, plane) = a_plane_of_two_repos(2);
+    // A folder gone by hand, git's record left, its branch on its base: nothing links into it.
+    let code = crate::piececmd::add(
+        &plane,
+        "alpha",
+        "api",
+        "left",
+        None,
+        Some(crate::piececmd::HEAD),
+        None,
+        None,
+        &Who::here(None, None, None),
+        jiff::Timestamp::from_second(1_764_000_000).unwrap(),
+        &mut |_| {},
+    );
+    assert_eq!(code, 0);
+    std::fs::remove_dir_all(plane.join("workspaces/alpha/.worktrees/api/left")).unwrap();
+    let folder = |repo: &str, piece: &str| Folder {
+        ws: "alpha".to_owned(),
+        repo: repo.to_owned(),
+        piece: piece.to_owned(),
+    };
+    let who = Who::here(None, None, None);
+    let isolation = Isolated::default();
+    let limits = Limits::default();
+    let records = Counting::default();
+    let asked = Asked {
+        scope: Scope::Every {
+            ws: vec!["alpha".to_owned()],
+        },
+        mode: Mode::Prune {
+            dry_run: true,
+            keep_branches: false,
+            repo: None,
+        },
+        branches: BranchPolicy::DeleteReached,
+        open: &OpenChats::nobody,
+        asker: Asker {
+            who: &who,
+            live: Some(&[]),
+            brokered: false,
+            stands_in: None,
+        },
+        who: &who,
+        isolation: &isolation,
+        forge: Forges::none(),
+        records: &records,
+        limits: &limits,
+        trigger: Trigger::Prune,
+    };
+    let broker = Refusing {
+        refused: folder("site", "lane-0"),
+    };
+
+    let swept = run_through(&plane, &asked, &mut |_| {}, &broker);
+
+    assert_eq!(
+        swept
+            .proposed
+            .iter()
+            .map(|(f, _)| f.clone())
+            .collect::<Vec<_>>(),
+        [folder("api", "left")],
+        "a gone folder links into nothing, so it may still go: {:?}",
+        swept.kept
+    );
+    let mut kept = swept.kept.clone();
+    kept.sort_by(|a, b| a.0.cmp(&b.0));
+    let unread = |why: &str| crate::sweep::Kept::Not(NotFinished::Unread(why.to_owned()));
+    let links = crate::finished::unread_links(&["site · lane-0".to_owned()]);
+    assert_eq!(
+        kept,
+        [
+            (folder("api", "lane-0"), unread(&links)),
+            (folder("api", "lane-1"), unread(&links)),
+            (
+                folder("site", "lane-0"),
+                unread("its git record names another folder")
+            ),
+            (folder("site", "lane-1"), unread(&links)),
+        ],
+        "the refused folder says why, and every other finished folder still there is kept: \
+         the refused one may link into it"
     );
 }

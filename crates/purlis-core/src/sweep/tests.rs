@@ -611,6 +611,7 @@ fn a_mark_id_carries_the_injected_clock_s_time() {
     assert!(second > first, "a later mark sorts after an earlier one");
 }
 
+#[cfg(unix)]
 #[test]
 fn the_version_check_reads_any_other_v_as_newer_and_follows_no_link() {
     let at = |lines: &str| {

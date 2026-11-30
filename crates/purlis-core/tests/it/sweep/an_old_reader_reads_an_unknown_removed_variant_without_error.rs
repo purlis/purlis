@@ -57,29 +57,95 @@ fn an_old_reader_reads_an_unknown_removed_variant_without_error() {
             continue;
         }
         let source = std::fs::read_to_string(&file).unwrap();
+        // The code alone, lines kept: what follows `//` on a line is dropped.
+        let code: String = source
+            .lines()
+            .map(|line| line.split("//").next().unwrap_or(""))
+            .collect::<Vec<_>>()
+            .join("\n");
         for written in [
             "Removed::PutAway",
             "Removed::ClosedBranchKept",
             "Removed::MergedElsewhere",
         ] {
-            for (n, line) in source.lines().enumerate() {
-                let code = line.split("//").next().unwrap_or("");
-                // A value is what writes one: after `=`, after a match arm's `=>`, or as the
-                // `removed` field. A pattern that reads it is none of those.
-                let read_only = code.find(written).is_none_or(|at| {
-                    let before = &code[..at];
-                    !(before.contains("=>")
-                        || before.contains("removed:")
-                        || before.contains("= ")
-                        || before.contains("return"))
-                });
+            for (at, _) in code.match_indices(written) {
                 assert!(
-                    read_only,
-                    "{at}:{}: {written} is written before its writer (B3): {line}",
-                    n + 1
+                    is_a_pattern(&code, at, written.len()),
+                    "{}:{}: {written} is written before its writer (B3)",
+                    file.display(),
+                    code[..at].matches('\n').count() + 1
                 );
             }
         }
+    }
+}
+
+/// Whether the variant written at `at` in `code` is read by a pattern, not written as a value:
+/// a pattern reaches its arm's `=>` before any `;`, and is not itself what an `=`, an arm's
+/// `=>`, a `return` or the `removed:` field produces. A value passed as an argument, assigned,
+/// returned, or answered by an arm is written.
+fn is_a_pattern(code: &str, at: usize, len: usize) -> bool {
+    // Forward, by parentheses: a pattern reaches its arm's `=>` while still inside, or just
+    // out of, the parentheses around it. A `;`, or a `,` or `}` once outside them, ends a value.
+    let after = &code.as_bytes()[at + len..];
+    let mut depth = 0i32;
+    let mut reaches_an_arm = false;
+    for (i, &c) in after.iter().enumerate() {
+        match c {
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            b'=' if after.get(i + 1) == Some(&b'>') => {
+                reaches_an_arm = true;
+                break;
+            }
+            b';' => break,
+            b',' | b'}' if depth < 0 => break,
+            b'}' => break,
+            _ => {}
+        }
+    }
+    let mut before = code[..at].trim_end();
+    loop {
+        let less = before
+            .trim_end_matches(['(', '|'])
+            .trim_end()
+            .trim_end_matches("Some")
+            .trim_end();
+        if less.len() == before.len() {
+            break;
+        }
+        before = less;
+    }
+    let produced = before.ends_with("=>")
+        || before.ends_with('=')
+        || before.ends_with("return")
+        || before.ends_with("removed:");
+    reaches_an_arm && !produced
+}
+
+#[test]
+fn the_writer_grep_tells_a_pattern_from_a_value() {
+    purlis_core::unsteered!();
+    let pattern = |code: &str| is_a_pattern(code, code.find("Removed::PutAway").unwrap(), 16);
+    for read in [
+        "match r { Some(Removed::PutAway) => 1, _ => 2 }",
+        "match r {\n    Some(\n        Removed::Merged\n        | Removed::PutAway,\n    ) => 1,\n}",
+    ] {
+        assert!(pattern(read), "{read}");
+    }
+    for write in [
+        "record.removed = Some(Removed::PutAway);",
+        "let r = Removed::PutAway;",
+        "mark(Removed::PutAway);",
+        "mark(&tree, Removed::PutAway);",
+        "match t { A => Removed::PutAway, B => Removed::Merged }",
+        "match t {\n    A =>\n        Removed::PutAway,\n    B => x,\n}",
+        "match t { A => identity(Removed::PutAway), B => x }",
+        "match t {\n    A => keep(&tree, Removed::PutAway),\n    B => x,\n}",
+        "Worktree { removed: Some(Removed::PutAway), ..w };",
+        "return Removed::PutAway;",
+    ] {
+        assert!(!pattern(write), "{write}");
     }
 }
 

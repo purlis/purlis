@@ -93,9 +93,9 @@ struct Read {
     /// How its commits stand where it may go but for links, else why it stays; `None` for a
     /// folder outside the scope.
     judged: Option<Result<Commits, PruneKept>>,
-    /// Its real path, and where its links point (`None` where git could not say); `None` for
-    /// a folder already gone or one whose path could not be read.
-    links: Option<(PathBuf, Option<Vec<PathBuf>>)>,
+    /// Where its links point, read at its real path; `None` where they could not be read or
+    /// it has no path to read ([`finished::linkable`] names those).
+    links: Option<Vec<PathBuf>>,
 }
 
 /// A folder that may go, and how its commits stand.
@@ -212,6 +212,16 @@ fn read_workspace(
             }
         }
     }
+    // Links are read across the whole workspace: a folder of another repo may link in too.
+    // `unread` starts with every repo git would not list and every folder with no real path.
+    let (mut unread, paths) = finished::linkable(plane, ws, &listed);
+    let path_of = |folder: &Folder| {
+        let at = plain(folder);
+        paths
+            .iter()
+            .find(|(there, _)| *there == at)
+            .map(|(_, path)| path.as_path())
+    };
     let ask = |repo: &str, branch: &str| asked.forge.ask(ws, repo, branch);
     let forge = finished::Forge::asking(&ask);
     let reads = each_folder(
@@ -236,7 +246,15 @@ fn read_workspace(
                 links: None,
             };
             let ran = broker.in_folder(plane, &item.folder, asked.isolation, &mut || {
-                read = read_one(plane, &listed, item, asked, prune.is_some(), forge);
+                read = read_one(
+                    plane,
+                    &listed,
+                    item,
+                    path_of(&item.folder),
+                    asked,
+                    prune.is_some(),
+                    forge,
+                );
             });
             // A folder the broker refuses is not read at all, its links neither: it may link
             // into any other, so the workspace's folders that are there are kept (fail closed).
@@ -245,29 +263,18 @@ fn read_workspace(
                     judged: item
                         .judged
                         .then(|| Err(PruneKept::NotFinished(NotFinished::Unread(why.clone())))),
-                    links: (!item.gone)
-                        .then(|| real_path(plane, &item.folder).map(|at| (at, None)))
-                        .flatten(),
+                    links: None,
                 };
             }
             read
         },
     );
 
-    // Links are read across the whole workspace: a folder of another repo may link in too.
-    let mut unread: Vec<String> = listed
-        .unread
-        .iter()
-        .map(|(repo, why)| format!("{repo} ({why})"))
-        .collect();
     let mut there: Vec<(finished::Folder, PathBuf, Option<Vec<PathBuf>>)> = Vec::new();
     let mut candidates: Vec<Candidate> = Vec::new();
     for (item, read) in items.iter().zip(reads) {
-        if !item.gone {
-            match read.links {
-                Some((at, targets)) => there.push((plain(&item.folder), at, targets)),
-                None => unread.push(plain(&item.folder).named()),
-            }
+        if let Some(at) = path_of(&item.folder) {
+            there.push((plain(&item.folder), at.to_owned(), read.links));
         }
         match read.judged {
             Some(Ok(commits)) => candidates.push(Candidate {
@@ -366,6 +373,7 @@ fn read_one(
     plane: &Path,
     listed: &finished::Listed,
     item: &Item,
+    path: Option<&Path>,
     asked: &Asked<'_>,
     prune: bool,
     forge: finished::Forge<'_>,
@@ -377,14 +385,7 @@ fn read_one(
             why_kept(plane, listed, &item.folder, asked, forge)
         }
     });
-    let links = if item.gone {
-        None
-    } else {
-        real_path(plane, &item.folder).map(|at| {
-            let targets = finished::link_targets(&at);
-            (at, targets)
-        })
-    };
+    let links = path.and_then(finished::link_targets);
     Read { judged, links }
 }
 

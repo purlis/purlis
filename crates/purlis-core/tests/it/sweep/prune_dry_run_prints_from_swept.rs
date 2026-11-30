@@ -3,7 +3,9 @@
 
 //! **`purlis worktree prune --dry-run` prints from `Swept`** (R-565): what it says over a
 //! workspace holding every kind of folder prune reads, byte for byte as it said it before it
-//! read through `sweep::run` (recorded at e064040b5f's prune).
+//! read through `sweep::run` (recorded at e064040b5f's prune). Unix only: its links are
+//! symbolic links.
+#![cfg(unix)]
 
 use purlis_core::pieces::Who;
 use purlis_core::prune::{self, Asked, Asker};
