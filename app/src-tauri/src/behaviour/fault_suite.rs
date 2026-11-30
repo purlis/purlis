@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **The fault suite's cases that need the app** (#7816, of #7188's fifteen): Pool forgotten
-//! (case 7) and the runner browsers' B1 to B4, on the remote parity job's pool, through what the
+//! (case 7) and the runner browsers' B1 to B5, on the remote parity job's pool, through what the
 //! window runs: Forget ([`crate::dockerpools::forget_on`], the command's own body) and the
 //! window's browsers ([`crate::browsers::WindowBrowsers`]). Each asserts what the window is told.
 //! The rest of the suite is purlis-core's
@@ -15,8 +15,8 @@
 //! browser outlives an app quit, as its chats do. #2022 ("Quit ends every browser") holds for
 //! this machine alone.
 //!
-//! **B5** (two runners starting browsers at once, each on a machine of its own) is not here: the
-//! rig has one other machine (#7836).
+//! **B5 runs on two machines** (#7836): the pool's, and a second pool on the rig's second other
+//! machine (`tests/remote-docker/up.sh`), each runner on a machine of its own as #7188 rules.
 //!
 //! The drop is the one [`super::ssh_reconnect`] puts: this pool's SSH forward killed outright, so
 //! only this pool's link goes and the job's other tests run beside it. Run by the remote parity
@@ -97,16 +97,21 @@ fn the_windows_browsers(target: &Target) -> (WindowBrowsers, Arc<Mutex<Vec<Said>
 
 /// A browser of the project, started on the pool's runner as a chat's is.
 fn a_browser_on_the_runner(target: &Target, browsers: &WindowBrowsers) -> String {
-    use crate::chatbrowsers::Driver as _;
     let pool = &target.runner.as_ref().expect("a pool's runner").pool;
+    a_browser_on(browsers, &target.root, pool)
+}
+
+/// A browser of the project at `root`, started on `pool`'s runner as a chat's is.
+fn a_browser_on(browsers: &WindowBrowsers, root: &std::path::Path, pool: &str) -> String {
+    use crate::chatbrowsers::Driver as _;
     browsers
         .start(
-            &target.root,
+            root,
             Some(pool),
             purlis_session_protocol::browsing::BrowserReach::default(),
             None,
         )
-        .unwrap_or_else(|why| panic!("a browser starts on the runner: {why:?}"))
+        .unwrap_or_else(|why| panic!("a browser starts on {pool}'s runner: {why:?}"))
 }
 
 /// How many of the engine's processes run on `runner`: what a browser ended there leaves none of.
@@ -393,5 +398,69 @@ mod b4_an_app_quit_with_a_runner_browser_open_leaves_it_running_on_its_runner {
                 )),
             "the runner's browser is not said closed by the quit"
         );
+    }
+}
+
+/// **B5: two runners that start browsers at once run them in parallel** (#7188, #7187 item 8):
+/// one window, two pools, each runner on a machine of its own. A browser is started on each at
+/// the same moment, and neither waits for the other: the slower start takes about as long as the
+/// faster, where a start queued behind the other would take both. Each start is measured against
+/// the other, run in the same conditions, because the rig's machines share one runner's processors:
+/// two engines starting beside each other on it are each slower than one alone, queued or not.
+/// Both views open and draw, each browser kept with its own pool.
+mod b5_two_runners_that_start_browsers_at_once_run_them_in_parallel {
+    use super::*;
+
+    #[test]
+    fn in_a_remote_docker_pool() {
+        let Some((target, machine, one, _again)) = super::super::a_remote_docker_pool() else {
+            return;
+        };
+        let Some((two, _removes_two)) = super::super::a_pool_on_the_second_machine(&machine) else {
+            return;
+        };
+        let (browsers, _said) = the_windows_browsers(&target);
+
+        let at_once = std::sync::Barrier::new(2);
+        let started: Vec<(String, Duration)> = std::thread::scope(|scope| {
+            let starts: Vec<_> = [one.as_str(), two.as_str()]
+                .into_iter()
+                .map(|pool| {
+                    let (browsers, root, at_once) = (&browsers, &target.root, &at_once);
+                    scope.spawn(move || {
+                        at_once.wait();
+                        let began = Instant::now();
+                        let program = a_browser_on(browsers, root, pool);
+                        (program, began.elapsed())
+                    })
+                })
+                .collect();
+            starts
+                .into_iter()
+                .map(|start| start.join().expect("a start answers"))
+                .collect()
+        });
+
+        let took: Vec<Duration> = started.iter().map(|(_, took)| *took).collect();
+        let (faster, slower) = (took[0].min(took[1]), took[0].max(took[1]));
+        assert!(
+            slower < faster * 3 / 2,
+            "the two starts took {took:?}: one waited for the other, where at once they take about \
+             as long as one"
+        );
+        for ((program, _), pool) in started.iter().zip([&one, &two]) {
+            assert_eq!(
+                browsers.pool_of(program).as_deref(),
+                Some(pool.as_str()),
+                "each browser is kept with the pool it started on"
+            );
+            let view = a_view_of(&browsers, program);
+            until_within(START_LIMIT, "each browser's view draws its page", || {
+                view.drew_a_frame()
+            });
+        }
+        for (program, _) in &started {
+            browsers.close(program).expect("the browser ends");
+        }
     }
 }
