@@ -1173,6 +1173,10 @@ mod held_open;
 mod lane_writes;
 
 #[cfg(test)]
+#[path = "off_the_main_thread/tests/repos_model_times.rs"]
+mod repos_model_times;
+
+#[cfg(test)]
 #[path = "off_the_main_thread/tests/startup.rs"]
 mod startup;
 

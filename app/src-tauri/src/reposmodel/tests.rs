@@ -53,42 +53,50 @@ impl Project {
 }
 
 pub(crate) fn a_project() -> Project {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join("plane");
-    std::fs::create_dir_all(root.join("workspaces/alpha")).unwrap();
-    std::fs::write(root.join(purlis_core::plane::MANIFEST), "").unwrap();
-    std::fs::write(root.join("workspaces/alpha/workspace.md"), "# alpha\n").unwrap();
-    for (repo, piece) in [("api", "on-base"), ("web", "dirty")] {
-        let clone = root.join("workspaces/alpha").join(repo);
-        std::fs::create_dir_all(&clone).unwrap();
-        git(&clone, &["init", "-q", "-b", "main", "."]);
-        std::fs::write(clone.join("README.md"), "one\n").unwrap();
-        git(&clone, &["add", "README.md"]);
-        git(&clone, &["commit", "-q", "-m", "one"]);
-        let code = purlis_core::piececmd::add(
-            &root,
-            "alpha",
-            repo,
-            piece,
-            None,
-            Some(purlis_core::piececmd::HEAD),
-            None,
-            None,
-            &purlis_core::pieces::Who::here(None, None, None),
-            jiff::Timestamp::from_second(1_764_000_000).unwrap(),
-            &mut |_| {},
-        );
-        assert_eq!(code, 0, "{repo}'s folder was cut");
-    }
-    let state = dir.path().join("state");
-    std::fs::create_dir_all(&state).unwrap();
-    let project = Project { dir, root, state };
+    let project = a_project_of(&[("api", &["on-base"]), ("web", &["dirty"])]);
     std::fs::write(
         project.folder("web", "dirty").join("notes.txt"),
         "not committed\n",
     )
     .unwrap();
     project
+}
+
+/// A project with workspace `alpha` and a clone of each of `repos`, with each named folder
+/// cut on its base.
+pub(crate) fn a_project_of(repos: &[(&str, &[&str])]) -> Project {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("plane");
+    std::fs::create_dir_all(root.join("workspaces/alpha")).unwrap();
+    std::fs::write(root.join(purlis_core::plane::MANIFEST), "").unwrap();
+    std::fs::write(root.join("workspaces/alpha/workspace.md"), "# alpha\n").unwrap();
+    for (repo, pieces) in repos {
+        let clone = root.join("workspaces/alpha").join(repo);
+        std::fs::create_dir_all(&clone).unwrap();
+        git(&clone, &["init", "-q", "-b", "main", "."]);
+        std::fs::write(clone.join("README.md"), "one\n").unwrap();
+        git(&clone, &["add", "README.md"]);
+        git(&clone, &["commit", "-q", "-m", "one"]);
+        for piece in *pieces {
+            let code = purlis_core::piececmd::add(
+                &root,
+                "alpha",
+                repo,
+                piece,
+                None,
+                Some(purlis_core::piececmd::HEAD),
+                None,
+                None,
+                &purlis_core::pieces::Who::here(None, None, None),
+                jiff::Timestamp::from_second(1_764_000_000).unwrap(),
+                &mut |_| {},
+            );
+            assert_eq!(code, 0, "{repo}'s folder {piece} was cut");
+        }
+    }
+    let state = dir.path().join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    Project { dir, root, state }
 }
 
 /// Nobody is open: every folder is judged.
