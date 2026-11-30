@@ -456,3 +456,74 @@ describe("every string in app/src", () => {
       expect(OUTSIDE_THE_FIRST_HOUR).toContain(term);
   });
 });
+
+/**
+ * **Phase 0's window strings** (K0, #8126; R-004, R-633): the Window copy table's rows, word for
+ * word as phase 0's spec gives them, and every string in the files that draw them or show them in
+ * stories: the confirm list's words (L4), the word cut's (L2), the pending family's (L1), the
+ * merge's notice (P2) and K0's composed play. None of them carries a debt.
+ */
+const PHASE_0_COPY_TABLE: readonly string[] = [
+  "Goes",
+  "Stays",
+  "branch deleted",
+  "branch kept",
+  "Not finished",
+  "Already finished",
+  "35 more: scroll the list",
+  "1 more: scroll the list",
+  "4 folders go, 28 GB back · 1 stays",
+  "1 folder goes",
+  "2 stay",
+  "at least 3 GB back · 2 not measured",
+  "1 not measured",
+  "4 folders go · 4 not measured",
+  "1 folder goes · 1 not measured",
+  "1 stays",
+  "Changed",
+  "This changed since the list opened.",
+  "Nothing in this list can go.",
+  "Waiting for the answer.",
+  "Not measured yet",
+  "Size unknown",
+  "Measured 2 hours ago",
+  "Measured just now",
+  "“purlis-k0” is merged. purlis removes its folder if nothing is left in it.",
+];
+
+/** The files that draw phase 0's window strings, or show them in a story. */
+const PHASE_0_FILES: readonly string[] = [
+  "src/taskBranchActs.tsx",
+  "src/ui/dialog/ConfirmList.tsx",
+  "src/ui/dialog/ConfirmList.stories.tsx",
+  "src/ui/dialog/confirmWords.ts",
+  "src/ui/list/CutWords.tsx",
+  "src/ui/list/CutWords.stories.tsx",
+  "src/ui/list/ChosenToConfirm.stories.tsx",
+  "src/ui/list/wordCut.ts",
+  "src/ui/pending/Pending.tsx",
+  "src/ui/pending/Pending.stories.tsx",
+];
+
+describe("phase 0's window strings (K0, #8126)", () => {
+  it("phase_0_s_window_strings_pass_the_copy_lint", () => {
+    // Every file is read, and holds strings: a file moved away would make this pass on nothing.
+    for (const path of PHASE_0_FILES) expect(SOURCES, path).toContain(path);
+    const rules = [copyFaults, refusedWord, retiredTerms];
+    const tableFaults = PHASE_0_COPY_TABLE.flatMap((text) =>
+      rules
+        .flatMap((rule) => rule(text, "shown"))
+        .map((fault) => `${JSON.stringify(text)}: ${fault}`),
+    );
+    const fileFaults = PHASE_0_FILES.flatMap((path) => {
+      const strings = uiStrings(readFileSync(join(process.cwd(), path), "utf8"));
+      expect(strings.length, `${path} shows no string`).toBeGreaterThan(0);
+      return strings.flatMap(({ text, seen, line }) =>
+        rules
+          .flatMap((rule) => rule(text, seen))
+          .map((fault) => `${path}:${line} ${JSON.stringify(text)}: ${fault}`),
+      );
+    });
+    expect([...tableFaults, ...fileFaults]).toEqual([]);
+  });
+});
