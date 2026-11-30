@@ -501,6 +501,31 @@ impl RoutedSessions {
         }
     }
 
+    /// **Every runner of each pool in `routed` is asked what it left, the draining ones too**
+    /// (#8485): one no chat came back on holds the project all the same, so what it still runs of
+    /// this window's, a browser pinned past its chat among them, is taken back or ended with the
+    /// rest. Each pool is asked at once, so one not reached adds its own wait, never the sum of
+    /// all of theirs; one that cannot be reached is not asked.
+    fn ask_every_runner_of(&self, routed: &BTreeSet<String>) {
+        std::thread::scope(|scope| {
+            for pool in routed {
+                scope.spawn(move || {
+                    match self.pool(pool) {
+                        Ok(host) => host.hold_here(),
+                        Err(why) => tracing::warn!(
+                            "purlis: pool {pool}'s runner was not asked what it left: {why}"
+                        ),
+                    }
+                    for runner in (self.draining_of)(pool).into_iter().flatten() {
+                        if let Some((_, host)) = self.asking(pool, &runner) {
+                            host.hold_here();
+                        }
+                    }
+                });
+            }
+        });
+    }
+
     /// **Chat `number` is held on the host `made`, of the draining `runner`** (#4271), as a chat
     /// that stayed is.
     fn stays_where_it_was_found(
@@ -1727,6 +1752,7 @@ impl SessionHost for RoutedSessions {
         self.chats_kept.mark_all_recorded();
         self.settle_what_was_kept();
         let routed = self.routed_pools();
+        self.ask_every_runner_of(&routed);
         for (pool, host) in self.named_pools() {
             if routed.contains(&pool) {
                 host.close_what_was_not_reattached();

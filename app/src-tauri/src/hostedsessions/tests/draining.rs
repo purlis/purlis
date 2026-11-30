@@ -601,6 +601,45 @@ fn a_browser_left_on_a_draining_runner_is_taken_back_and_driven_there() {
     assert_eq!(pool.old_browsers.started()[0].shown().acts.len(), 1);
 }
 
+/// **A pool no chat comes back on is still asked for its browsers** (#8485): a restarted window
+/// hands the put back the browser left on the pool's runner, so it is taken back or ended there.
+#[test]
+fn a_browser_left_on_a_pool_no_chat_comes_back_on_reaches_the_put_back() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let program = a_runner_browser(&pool.connection, &root);
+
+    let window = pool.window_restarts(&runtime);
+    let sessions = restarted(&window, &root);
+    sessions.close_what_was_not_reattached();
+
+    assert_eq!(
+        placed(&sessions.browsers_left()),
+        [(Some("builds"), None, program.as_str())]
+    );
+}
+
+/// **A draining runner no chat comes back on is still asked for its browsers** (#8485, #8484):
+/// the browser left there reaches the put back named by that runner.
+#[test]
+fn a_browser_left_on_a_draining_runner_no_chat_comes_back_on_reaches_the_put_back() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let program = a_runner_browser(&pool.connection, &root);
+    pool.follows();
+
+    let window = pool.window_restarts(&runtime);
+    let sessions = restarted(&window, &root);
+    sessions.close_what_was_not_reattached();
+
+    assert_eq!(
+        placed(&sessions.browsers_left()),
+        [(Some("builds"), Some("builds/builds"), program.as_str())]
+    );
+}
+
 /// **A draining runner's log is read beside the pool's runner's** (#4271), said once for the pool.
 #[test]
 fn a_pools_log_is_read_from_each_link_still_open() {
