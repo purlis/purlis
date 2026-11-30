@@ -187,14 +187,26 @@ fn a_squash_landed_branch_that_moved_since_it_was_judged_is_kept() {
     let moved = sha(&f.clone, "refs/heads/lane");
     gone_by_hand(&f, &lane);
 
-    assert!(!purlis_core::worktree::standing::drop_carried(
-        &f.plane, &f.ws, &f.repo, "lane", &judged
-    ));
+    let drop = |tip: &str| {
+        purlis_core::worktree::standing::drop_carried(
+            &f.plane,
+            &f.ws,
+            &f.repo,
+            "lane",
+            tip,
+            purlis_core::worktree::standing::removal_id().unwrap(),
+        )
+    };
+    assert_ne!(
+        drop(&judged),
+        purlis_core::worktree::standing::Dropped::Deleted
+    );
     assert_eq!(sha(&f.clone, "refs/heads/lane"), moved);
     // At the tip it was judged at, it goes.
-    assert!(purlis_core::worktree::standing::drop_carried(
-        &f.plane, &f.ws, &f.repo, "lane", &moved
-    ));
+    assert_eq!(
+        drop(&moved),
+        purlis_core::worktree::standing::Dropped::Deleted
+    );
     assert!(!has_branch(&f.clone, "lane"));
 }
 

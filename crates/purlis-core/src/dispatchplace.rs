@@ -1857,13 +1857,16 @@ pub fn discard_as_shown(
                     standing::drop_if_merged(root, &tree.workspace, &tree.repo, branch)
                         || (carried
                             && tip.as_deref().is_some_and(|tip| {
-                                standing::drop_carried(
-                                    root,
-                                    &tree.workspace,
-                                    &tree.repo,
-                                    branch,
-                                    tip,
-                                )
+                                standing::removal_id().is_some_and(|id| {
+                                    standing::drop_carried(
+                                        root,
+                                        &tree.workspace,
+                                        &tree.repo,
+                                        branch,
+                                        tip,
+                                        id,
+                                    ) == standing::Dropped::Deleted
+                                })
                             }))
                 });
                 if gone {
@@ -2128,20 +2131,23 @@ pub fn delete_left_branch(
         }
         worktree::clear_gone(root, ws, repo, piece)
             .map_err(|refusal| NotDeleted::Tidy(refusal.in_window()))?;
-        let deleted = git::run(&clone, &["branch", "-d", "--", branch], git::READ)
-            .map_err(|_| NotDeleted::Git("git did not answer".to_owned()))?;
-        if deleted.ok() {
-            Ok(())
-        } else {
-            let said = deleted.err.lines().next().unwrap_or_default();
-            // git's words stay in the log, where the person who reads them has the terminal.
-            tracing::warn!(
-                "purlis: git would not delete the branch {} in {repo}: {said}",
-                crate::shown::short(branch)
-            );
-            Err(NotDeleted::Git(
-                said.trim_start_matches("error: ").to_owned(),
-            ))
+        // By the one delete function (design §3.1), at the tip the person was shown.
+        let id = standing::removal_id()
+            .ok_or_else(|| NotDeleted::Git("no id could be made for its hidden ref".to_owned()))?;
+        match standing::drop_in_clone(&clone, branch, seen, id, &mut standing::patiently()) {
+            standing::Dropped::Deleted => Ok(()),
+            standing::Dropped::Gone => Err(NotDeleted::Gone),
+            standing::Dropped::Pending => Err(NotDeleted::Git(
+                "git's lock on the branch is held, so it was not deleted yet".to_owned(),
+            )),
+            standing::Dropped::Kept(said) => {
+                // The words stay in the log, where the person who reads them has the terminal.
+                tracing::warn!(
+                    "purlis: the branch {} in {repo} was not deleted: {said}",
+                    crate::shown::short(branch)
+                );
+                Err(NotDeleted::Git(said))
+            }
         }
     })
     .map_err(|why| NotDeleted::Route(NotDone::Repo(why)))?

@@ -658,7 +658,10 @@ fn remove_as(
                 )
                 && removed.branch.as_deref().is_some_and(|branch| {
                     tip.as_deref().is_some_and(|tip| {
-                        worktree::standing::drop_carried(plane, ws, repo, branch, tip)
+                        worktree::standing::removal_id().is_some_and(|id| {
+                            worktree::standing::drop_carried(plane, ws, repo, branch, tip, id)
+                                == worktree::standing::Dropped::Deleted
+                        })
                     })
                 });
             if delete_branch && dropped {
@@ -770,10 +773,12 @@ fn branch_of_a_gone_folder(
                 .into(),
         ));
     }
-    if tip
-        .as_deref()
-        .is_some_and(|tip| worktree::standing::drop_carried(plane, ws, repo, &branch, tip))
-    {
+    if tip.as_deref().is_some_and(|tip| {
+        worktree::standing::removal_id().is_some_and(|id| {
+            worktree::standing::drop_carried(plane, ws, repo, &branch, tip, id)
+                == worktree::standing::Dropped::Deleted
+        })
+    }) {
         say(Say::Done(
             format!("Deleted branch {branch}, whose folder was already gone ({why})").into(),
         ));

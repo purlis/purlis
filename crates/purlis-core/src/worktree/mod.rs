@@ -1357,6 +1357,24 @@ fn remove_present(
         }
     }
 
+    // Read before the folder goes, so a commit made after it keeps the branch (#8048).
+    let tip = branch.as_deref().filter(|_| delete_branch).and_then(|b| {
+        git::run(
+            clone,
+            &[
+                "rev-parse",
+                "--verify",
+                "-q",
+                &format!("{}^{{commit}}", name::as_ref(b)),
+            ],
+            git::READ,
+        )
+        .ok()
+        .filter(git::Run::ok)
+        .map(|run| run.out.trim().to_owned())
+        .filter(|sha| !sha.is_empty())
+    });
+
     let mut argv = vec!["worktree", "remove"];
     if force {
         argv.push("--force");
@@ -1373,11 +1391,15 @@ fn remove_present(
         });
     }
 
+    // By the one delete function (design §3.1): forced, at the tip it was at; else only where
+    // that tip reached its recorded base, its upstream or the clone's HEAD, as `-d` asked.
     let mut branch_deleted = false;
-    if let (true, Some(b)) = (delete_branch, &branch) {
-        let flag = if force { "-D" } else { "-d" };
-        branch_deleted =
-            git::run(clone, &["branch", flag, "--", b], git::READ).is_ok_and(|seen| seen.ok());
+    if let (Some(b), Some(tip)) = (&branch, &tip)
+        && (force || standing::reached(clone, b, tip))
+        && let Some(id) = standing::removal_id()
+    {
+        branch_deleted = standing::drop_in_clone(clone, b, tip, id, &mut standing::patiently())
+            == standing::Dropped::Deleted;
     }
     Ok(Removed {
         branch,

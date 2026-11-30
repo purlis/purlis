@@ -371,8 +371,12 @@ fn branches(
                 continue;
             }
             let drop = || {
-                tip.as_deref()
-                    .is_some_and(|tip| standing::drop_carried(plane, ws, repo, branch, tip))
+                tip.as_deref().is_some_and(|tip| {
+                    standing::removal_id().is_some_and(|id| {
+                        standing::drop_carried(plane, ws, repo, branch, tip, id)
+                            == standing::Dropped::Deleted
+                    })
+                })
             };
             let dropped = if asker.brokered {
                 let held = worktree::git::isolation().unwrap_or_default();
@@ -538,10 +542,12 @@ fn remove_one(
                                 | Commits::InMergedRequest(_)
                                 | Commits::InClosedRequestOnOrigin(_)
                         ))
-                    && one
-                        .tip
-                        .as_deref()
-                        .is_some_and(|tip| standing::drop_carried(plane, ws, repo, branch, tip)));
+                    && one.tip.as_deref().is_some_and(|tip| {
+                        standing::removal_id().is_some_and(|id| {
+                            standing::drop_carried(plane, ws, repo, branch, tip, id)
+                                == standing::Dropped::Deleted
+                        })
+                    }));
             if gone {
                 lines.push(Say::Done(format!("Deleted branch {branch}").into()));
             } else if delete {
