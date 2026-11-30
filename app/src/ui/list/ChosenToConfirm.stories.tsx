@@ -36,6 +36,13 @@ const PINNED_SIZE = "calc(var(--size-control) * 2)";
 const REPOS = ["purlis", "site"] as const;
 const inRepo = (repo: CutRow["repo"]) => ROWS.filter((row) => row.repo === repo);
 
+/** purlis's folders, the list's first. */
+const PURLIS = inRepo("purlis");
+/** The range the stories choose: four of purlis's folders, ending at the very long branch. */
+const LAST = PURLIS.findIndex((row) => row.name.length > 100);
+const FIRST = LAST - 3;
+if (FIRST < 0) throw new Error("the rows hold no very long branch past purlis's third");
+
 /** When every size was measured: none is stale. */
 const MEASURED_AT = Date.parse("2026-11-29T12:00:00Z") / 1000;
 
@@ -71,10 +78,10 @@ function FolderRow({ row }: { row: CutRow }) {
 /**
  * **168 folders in two repos under a pinned block**, in a side panel, chosen by toggle: a
  * ⌘-click or ⇧-click chooses, Enter on a row opens the confirm list of what is chosen. Closed,
- * it says how, under the list.
+ * it says how, under the list. `chosen` is what is chosen when it opens.
  */
-function ChosenToConfirm() {
-  const [chosen, setChosen] = useState<Selection>(new Set());
+function ChosenToConfirm({ chosen: first = [] }: { chosen?: readonly string[] }) {
+  const [chosen, setChosen] = useState<Selection>(() => new Set(first));
   const [asking, setAsking] = useState<readonly Going[] | null>(null);
   const [said, setSaid] = useState("Nothing asked");
   const scroller = useRef<HTMLDivElement>(null);
@@ -189,6 +196,43 @@ const drawn = () => new Promise<void>((resolve) => requestAnimationFrame(() => r
 /** ⌘ on a Mac, Ctrl elsewhere: the key that toggles a row. */
 const COMMAND = () => (onAMac() ? "Meta" : "Control");
 
+/** The list's parts every story reads. */
+function partsOf(canvas: Canvas) {
+  const list = canvas.getByRole("grid", { name: "Folders" });
+  // A title is carried by several folders, so a folder is found by its place: purlis's
+  // folders are the list's first rows that are not a fold's line. Rows are read by their
+  // role attribute, not Testing Library's role query, which weighs every one of the 170
+  // rows' visibility on each call: in WebKit this play ran up against its 15 s (#8435).
+  const row = (at: number) => {
+    const found = list.querySelectorAll<HTMLElement>('[role="row"]:not([data-fold])')[at];
+    if (found === undefined) throw new Error(`no folder is drawn at ${at + 1}`);
+    return found;
+  };
+  // purlis's line is the first fold's: its name is computed for it alone, not for every row.
+  const line = list.querySelector<HTMLElement>('[role="row"][data-fold]');
+  if (line === null) throw new Error("the list draws no fold's line");
+  return {
+    scroller: canvas.getByTestId("scroller"),
+    pinned: canvas.getByTestId("pinned"),
+    list,
+    row,
+    line,
+  };
+}
+
+/**
+ * Scrolls so the range's first row is a little under the top, and waits for purlis's line to
+ * stick under the pinned block.
+ */
+async function scrollUntilPurlisSticks({ scroller, pinned, row, line }: Parts): Promise<void> {
+  scroller.scrollTop += boxOf(row(FIRST)).top - boxOf(scroller).top - boxOf(line).height * 3;
+  await drawn();
+  await waitFor(() => expect(boxOf(line).top).toBeCloseTo(boxOf(pinned).bottom, 0));
+}
+
+type Canvas = Parameters<NonNullable<Story["play"]>>[0]["canvas"];
+type Parts = ReturnType<typeof partsOf>;
+
 /**
  * **Every name the confirm list draws ends at a word** (D8.8, C81): a name that does not fit its
  * row is cut by the word cut (`CutWords`), at whole words then "…", and never by the stylesheet's
@@ -207,44 +251,22 @@ function expectTheListsNamesEndAtAWord(dialog: HTMLElement, step: string): void 
 }
 
 /**
- * **A confirm list of chosen cut names opens above the sticky line and gives focus back**
- * (K0, L1-L4 together): scrolled until purlis's line sticks under the pinned block, every name
- * in sight cut at a word; a ⌘-click chooses one folder and a ⇧-click the range to another, the
- * very long branch among them; Enter on the focused row opens the confirm list of the chosen
- * folders, drawn whole over the stuck line, its names ending at words; Esc closes it, and the
- * keyboard is back on the row that opened it, by its name. The picture is the page, the confirm
- * list over the list.
+ * **Scrolled under the top, purlis's line sticks and every name in sight ends at a word** (K0, L2
+ * and L3 together): scrolled until the range's first folder is a little under the top, purlis's
+ * line sticks under the pinned block though it has scrolled away, every name drawn is cut at a
+ * word, and the very long branch is cut. Only the list is pictured, by the story that opens the
+ * confirm list over it.
  */
-export const a_confirm_list_of_chosen_cut_names_opens_above_the_sticky_line_and_gives_focus_back: Story =
+export const scrolled_under_the_top_purlis_s_line_sticks_and_every_name_in_sight_ends_at_a_word: Story =
   {
-    parameters: { screenshot: "page" },
-    play: async ({ canvas, userEvent }) => {
-      const scroller = canvas.getByTestId("scroller");
-      const pinned = canvas.getByTestId("pinned");
-      const list = canvas.getByRole("grid", { name: "Folders" });
-      const purlis = inRepo("purlis");
-      // The very long branch is among purlis's folders; the range ends there.
-      const last = purlis.findIndex((row) => row.name.length > 100);
-      const first = last - 3;
-      if (first < 0) throw new Error("the rows hold no very long branch past purlis's third");
-      // A title is carried by several folders, so a folder is found by its place: purlis's
-      // folders are the list's first rows that are not a fold's line. Rows are read by their
-      // role attribute, not Testing Library's role query, which weighs every one of the 170
-      // rows' visibility on each call: in WebKit this play ran up against its 15 s (#8435).
-      const row = (at: number) => {
-        const found = list.querySelectorAll<HTMLElement>('[role="row"]:not([data-fold])')[at];
-        if (found === undefined) throw new Error(`no folder is drawn at ${at + 1}`);
-        return found;
-      };
-      // purlis's line is the first fold's: its name is computed for it alone, not for every row.
-      const line = list.querySelector<HTMLElement>('[role="row"][data-fold]');
-      if (line === null) throw new Error("the list draws no fold's line");
-      await expect(line).toHaveAccessibleName(`purlis, ${purlis.length}`);
+    parameters: { screenshot: false },
+    play: async ({ canvas }) => {
+      const parts = partsOf(canvas);
+      const { scroller, list, row, line } = parts;
+      await expect(line).toHaveAccessibleName(`purlis, ${PURLIS.length}`);
 
       // L3: scrolled so the range's first row is a little under the top, purlis's line sticks.
-      scroller.scrollTop += boxOf(row(first)).top - boxOf(scroller).top - boxOf(line).height * 3;
-      await drawn();
-      await waitFor(() => expect(boxOf(line).top).toBeCloseTo(boxOf(pinned).bottom, 0));
+      await scrollUntilPurlisSticks(parts);
       await expect(boxOf(line).top, "purlis's line has scrolled away").toBeGreaterThan(
         boxOf(scroller).top,
       );
@@ -252,28 +274,64 @@ export const a_confirm_list_of_chosen_cut_names_opens_above_the_sticky_line_and_
       // L2: every name drawn is cut at a word, and the very long branch is cut.
       await untilFitted(list);
       expectCutAtWords(list, "the list's names");
-      await expect(row(last).querySelector('[data-part="cut-words"]')).toHaveAttribute(
+      await expect(row(LAST).querySelector('[data-part="cut-words"]')).toHaveAttribute(
         "data-cut",
         "true",
       );
+    },
+  };
+
+/**
+ * **A ⌘-click chooses one folder and a ⇧-click exactly the range on to another** (K0, L1): a
+ * ⌘-click chooses one folder and runs nothing; a ⇧-click on the folder three rows on, the very
+ * long branch, chooses the four between them and no other, and runs nothing either.
+ */
+export const a_command_click_chooses_one_folder_and_a_shift_click_exactly_the_range_on_to_another: Story =
+  {
+    parameters: { screenshot: false },
+    play: async ({ canvas, userEvent }) => {
+      const parts = partsOf(canvas);
+      const { list, row } = parts;
+      await scrollUntilPurlisSticks(parts);
 
       // L1: a ⌘-click chooses one folder and runs nothing; a ⇧-click the range on to the branch.
       const command = COMMAND();
       await userEvent.keyboard(`{${command}>}`);
-      await userEvent.click(row(first));
+      await userEvent.click(row(FIRST));
       await userEvent.keyboard(`{/${command}}`);
-      await waitFor(() => expect(row(first)).toHaveAttribute("aria-selected", "true"));
+      await waitFor(() => expect(row(FIRST)).toHaveAttribute("aria-selected", "true"));
       await expect(within(document.body).queryByRole("dialog")).toBeNull();
       await userEvent.keyboard("{Shift>}");
-      await userEvent.click(row(last));
+      await userEvent.click(row(LAST));
       await userEvent.keyboard("{/Shift}");
-      for (let at = first; at <= last; at++)
+      for (let at = FIRST; at <= LAST; at++)
         await expect(row(at)).toHaveAttribute("aria-selected", "true");
       await expect(list.querySelectorAll('[role="row"][aria-selected="true"]')).toHaveLength(4);
       await expect(within(document.body).queryByRole("dialog")).toBeNull();
+    },
+  };
+
+/**
+ * **A confirm list of chosen cut names opens above the sticky line and gives focus back**
+ * (K0, L1-L4 together): with the range of four chosen, the very long branch among them, and
+ * purlis's line stuck under the pinned block, Enter on the focused row opens the confirm list of
+ * the chosen folders, drawn whole over the stuck line, its names ending at words; Esc closes it,
+ * and the keyboard is back on the row that opened it, by its name. The picture is the page, the
+ * confirm list over the list.
+ */
+export const a_confirm_list_of_chosen_cut_names_opens_above_the_sticky_line_and_gives_focus_back: Story =
+  {
+    args: { chosen: PURLIS.slice(FIRST, LAST + 1).map((row) => row.id) },
+    parameters: { screenshot: "page" },
+    play: async ({ canvas, userEvent }) => {
+      const parts = partsOf(canvas);
+      const { pinned, list, row, line } = parts;
+      await scrollUntilPurlisSticks(parts);
+      await expect(list.querySelectorAll('[role="row"][aria-selected="true"]')).toHaveLength(4);
 
       // L4: Enter on the focused row opens the confirm list of the four chosen folders.
-      const opener = row(last);
+      const opener = row(LAST);
+      opener.focus();
       await untilFocused(() => opener, "the keyboard is on the range's last folder");
       await userEvent.keyboard("{Enter}");
       const dialog = await within(document.body).findByRole("dialog", {
@@ -284,8 +342,8 @@ export const a_confirm_list_of_chosen_cut_names_opens_above_the_sticky_line_and_
       await waitFor(() =>
         expect(goes.querySelectorAll('[role="row"][data-confirm-item]')).toHaveLength(4),
       );
-      for (let at = first; at <= last; at++)
-        await expect(within(goes).getByRole("row", { name: purlis[at].name })).toBeVisible();
+      for (let at = FIRST; at <= LAST; at++)
+        await expect(within(goes).getByRole("row", { name: PURLIS[at].name })).toBeVisible();
 
       // L3 with L4: the dialog stands over the stuck line, and is drawn whole above it.
       await expect(
@@ -305,7 +363,7 @@ export const a_confirm_list_of_chosen_cut_names_opens_above_the_sticky_line_and_
       await waitFor(() => expect(within(document.body).queryByRole("dialog")).toBeNull());
       await expect(canvas.getByTestId("said")).toHaveTextContent("Cancelled");
       await untilFocused(() => opener, "Esc: the keyboard is back on the row that opened it");
-      await expect(opener).toHaveAccessibleName(purlis[last].name);
+      await expect(opener).toHaveAccessibleName(PURLIS[LAST].name);
       await focusLandsOnANamedElement("Esc");
     },
   };
