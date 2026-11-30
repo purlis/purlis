@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796014653861,
+  "lastUpdate": 1796015997639,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -62202,6 +62202,48 @@ window.BENCHMARK_DATA = {
             "value": 101.238935,
             "unit": "ms",
             "extra": "median of 5 runs: 99.891, 101.146, 101.239, 101.272, 101.306 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "580bdf9f2023a9f179bb9841f4254239e7bd6ae5",
+          "message": "Benches: felt L14 opens the dialog from New chat; L2 measures the pane switch too (#8340, #8012) (#8352)\n\n* Felt bench: L14 opens the new-chat dialog from an empty pane's New chat (#8340)\n\nSince #4758/#5292 the strip's + (New tab) opens a tab of one empty pane and no\ndialog, so felt.bench.ts's L14 step pressed New tab and waited for a Harness row\nthat never came. The dialog L14 means is the new-chat dialog (spec, L14; #4744),\nwhich the empty pane's own New chat opens now, as e2e/opening.ts's\nopenThePicker does.\n\n- bench.ts: 'dialog open' finds New chat on the empty pane in front (a tab\n  behind may hold one too), starts its clock at the press, and says so when no\n  empty pane is in front. Its press is the literal \"New chat\", so a spec that\n  asks for New tab no longer typechecks.\n- felt.bench.ts: one New tab before the clock starts; each sample opens the\n  dialog from its empty pane and closes it by Escape.\n- spec L14: the press of an empty pane's New chat, not of New tab.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N85MSTNGWPG20MZZSJ6BVF\nPurlis-Persona: steward\n\n* Budget run: L2's pane switch, measured and recorded as its own macos-max cases (#8012)\n\nL2 is \"tab or pane switch\", but only the tab switch was measured.\n\n- bench.ts: a 'pane switch' job presses another pane of the tab in front on\n  its holder, as a click does (SessionPane's take), and times it to the frame\n  after the window has marked that pane focused with the keyboard in its\n  terminal, seen by an observer and focusin rather than at a frame's look. It\n  says so when the pane is not on screen or never takes the keyboard.\n- burst.bench.ts: \"pane switch\" opens its own panes, one with 5000 lines of\n  history in a tab of its own and a light one split beside it, and switches\n  ten times each way, as the tab switch does.\n- budget-series.mjs: the two pane cases are rows of ROWS, so a run that\n  measured the tab switch and not the pane switch fails on the pane rows\n  (#8283).\n- budget-run.yml: the bench step's --grep is \"tab switch|pane switch\"\n  (mocha reads it as a pattern), and the step is named for both.\n- budget-run-workflow.test.mjs: every case ROWS asks for is recorded by a\n  test the step's --grep picks, so ROWS and the grep cannot drift apart.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N85MSTNGWPG20MZZSJ6BVF\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T04:39:10Z",
+          "tree_id": "6992b027fbf658eefc8bcc1da3b7bfd252d411fe",
+          "url": "https://github.com/purlis/purlis/commit/580bdf9f2023a9f179bb9841f4254239e7bd6ae5"
+        },
+        "date": 1796015989543,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.681868,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.656, 0.669, 0.682, 0.691, 0.699 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.546622,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.412, 16.507, 16.547, 16.551, 16.623 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.0658745,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.744, 101.360, 102.066, 102.290, 103.563 ms"
           }
         ]
       }
