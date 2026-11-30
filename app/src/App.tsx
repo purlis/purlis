@@ -1099,10 +1099,20 @@ function App() {
     const { opened, workspace, cwd, harness, none_installed, instructions, forge_said } = repo;
     // Said once, on the window's line: the repo is open either way, and a forge that was not
     // added names its own fix (Settings › Project › Forges).
-    if (forge_said) setReport({ from: "repo.forge", refused: false, words: forge_said });
+    const forge: Said | undefined = forge_said
+      ? { from: "repo.forge", refused: false, words: forge_said }
+      : undefined;
     // The Protection row's answer the core did not keep (Q241): the project is open all the same.
+    // Said in the same breath as the forges' line, which it carries, so that one is kept under
+    // Results rather than lost to a render that draws only the newer (#8500).
     if (repo.protection_said)
-      setReport({ from: "setup.protection", refused: true, words: repo.protection_said });
+      setReport({
+        from: "setup.protection",
+        refused: true,
+        words: repo.protection_said,
+        ...(forge === undefined ? {} : { after: forge }),
+      });
+    else if (forge !== undefined) setReport(forge);
     const plane = opened.plane;
     const ask = opened.ask;
     setFirstChat((was) => ({
