@@ -2933,7 +2933,7 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
     // The app's own state of every project (#3718): what purlis reads back to decide, kept in
     // the data home where only purlis writes it.
     for data in Homes::data_homes(machine) {
-        paths.extend(app_state_held(&data));
+        // MUTATION (R1.1, to show the live tests red; reverted next): paths.extend(app_state_held(&data));
     }
     // A vault's file is kept under the other names purlis finds for it in the project.
     let mut vaults: Vec<PathBuf> = Vec::new();
