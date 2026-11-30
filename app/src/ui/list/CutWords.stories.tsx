@@ -26,7 +26,7 @@ import { Panel } from "../panel/Panel";
 import { CutRoom, CutWords, useCutRoom } from "./CutWords";
 import { List, ListRow } from "./List";
 import { RowLabel, RowTrail } from "./Row";
-import { expectCutAtWords, untilFitted } from "./cutAtWords.testkit";
+import { denseRowInset, expectCutAtWords, untilFitted } from "./cutAtWords.testkit";
 import { ELLIPSIS, giveWay } from "./wordCut";
 
 // The rows below are this file's own data (spec R-569): copied, never imported from a prototype.
@@ -67,28 +67,6 @@ const FOLDERS = Array.from({ length: 168 }, (_, i) => ({
   // 167 rows of 1.5 GB and the last of 2.5 GB: 253 GB.
   size: i === 167 ? "2.5 GB" : "1.5 GB",
 }));
-
-/** **A geometry token in px**, as the theme resolves it now: the computed length of a padding
- *  set to it, on an element no layout is asked of. */
-function tokenPx(token: string): number {
-  const probe = document.createElement("span");
-  probe.style.paddingInlineStart = `var(${token})`;
-  document.body.append(probe);
-  const px = parseFloat(getComputedStyle(probe).paddingInlineStart);
-  probe.remove();
-  return px;
-}
-
-/**
- * **What a dense list's row takes from its list's width around its parts**, in px: the list
- * body's own padding (`--space-2`) and the dense row's (`--space-3`) at each end, and the row's
- * gap between parts (`--space-3`), read from the tokens `list.css` draws them with.
- */
-function denseRowInset(): { inset: number; gap: number } {
-  const body = tokenPx("--space-2");
-  const row = tokenPx("--space-3");
-  return { inset: 2 * body + 2 * row, gap: row };
-}
 
 /** A name in a box `width` px wide, on its own. */
 function NameInABox({ text, width }: { text: string; width: number }) {

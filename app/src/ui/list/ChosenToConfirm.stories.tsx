@@ -20,12 +20,13 @@ import { ConfirmList } from "../dialog/ConfirmList";
 import { focusLandsOnANamedElement } from "../dialog/closed.testkit";
 import type { Going } from "../dialog/confirmWords";
 import { Panel } from "../panel/Panel";
-import { CutRoom, CutWords } from "./CutWords";
-import { expectCutAtWords, untilFitted } from "./cutAtWords.testkit";
+import { CutRoom, CutWords, useCutRoom } from "./CutWords";
+import { denseRowInset, expectCutAtWords, untilFitted } from "./cutAtWords.testkit";
 import { ROWS, type CutRow } from "./cutWords.testkit";
 import { ListFoldSection } from "./Fold";
 import { List, ListRow, listScroller } from "./List";
 import { RowLabel, RowTrail } from "./Row";
+import { giveWay } from "./wordCut";
 
 /** The stand-in pinned block's height, the caller's to give the list (L3's `listScroller`). */
 const PINNED_SIZE = "calc(var(--size-control) * 2)";
@@ -45,6 +46,26 @@ const going = (row: CutRow): Going => ({
   branch: "kept",
   size: { state: "known", total: row.tenths * 1e8, measured_at: MEASURED_AT, stale: false },
 });
+
+/** **One folder's row**: its name cut to what its size leaves it, in C81's giving-way order. */
+function FolderRow({ row }: { row: CutRow }) {
+  const room = useCutRoom();
+  const { inset, gap } = denseRowInset();
+  const given = giveWay(
+    { name: row.name, trail: [], size: `${(row.tenths / 10).toFixed(1)} GB`, gap },
+    Math.max(0, room.width - inset),
+    room.measure,
+    room.font,
+  );
+  return (
+    <ListRow id={row.id} textValue={row.name}>
+      <RowLabel>
+        <CutWords text={row.name} less={room.width - given.nameRoom} />
+      </RowLabel>
+      <RowTrail>{given.size}</RowTrail>
+    </ListRow>
+  );
+}
 
 /**
  * **168 folders in two repos under a pinned block**, in a side panel, chosen by toggle: a
@@ -104,12 +125,7 @@ function ChosenToConfirm() {
             {REPOS.map((repo) => (
               <ListFoldSection key={repo} id={repo} title={repo} count={inRepo(repo).length} named>
                 {inRepo(repo).map((row) => (
-                  <ListRow key={row.id} id={row.id} textValue={row.name}>
-                    <RowLabel>
-                      <CutWords text={row.name} less={56} />
-                    </RowLabel>
-                    <RowTrail>{`${(row.tenths / 10).toFixed(1)} GB`}</RowTrail>
-                  </ListRow>
+                  <FolderRow key={row.id} row={row} />
                 ))}
               </ListFoldSection>
             ))}
