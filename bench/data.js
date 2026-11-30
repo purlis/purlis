@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796026185244,
+  "lastUpdate": 1796026268316,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -62370,6 +62370,48 @@ window.BENCHMARK_DATA = {
             "value": 101.310685,
             "unit": "ms",
             "extra": "median of 5 runs: 99.598, 100.805, 101.311, 101.549, 101.776 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "5c2bf3fb0ebbac4c83aa72f6d3f863beb3529ee8",
+          "message": "sweep::run reads in Mode::Propose; prune --dry-run prints from Swept (V1.2, #8129) (#8355)\n\n* sweep: V1.1's tests, red before the module (#8128)\n\nThe unit tests of sweep's types, Limits, the Records seam and the mark id;\nthe compile test that names every type design §13 lists for V1; and the\nno-sleep lint's planted-sleep case for sweep's files. Red: the module is a stub.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n* sweep: the effort's types, Limits and the Records seam (#8128)\n\ncrates/purlis-core/src/sweep.rs holds what every later ticket of map #7990\nspeaks: Asked, Mode, Scope, Folder, Trigger, BranchPolicy, Swept, Kept and\nPruneKept's mapping onto it, Removal, Because, Failure, FailWhy, Step, Mark\nand its clock-minted id, RemovedLine, the Records trait with a counting fake,\nRecovered, Cleared and Limits. prune's Asker moves here with the derivation\nof who judges (ADR 0110 §5); prune imports it. Nothing reads, removes or\nstarts a timer. Removed's line shape, trigger_request among it (D26.10), is\nrecorded in plane-format.md; nothing writes the store yet.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n* sweep: review fixes (#8128)\n\nA gone folder whose task runs maps onto Kept::Task; a Removed line's id is a\nULID; the limit scan follows escapes, raw strings, char literals and strings\nacross lines (its own test, seen red without escapes); the counting fake's\ntest claims only the counting; mark ids say they sort by millisecond.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n* sweep: red tests, an unreadable record or lock is an error (D26.11)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n* sweep: open_marks and lock_mark answer io::Result (D26.11)\n\nAn intent record that cannot be read is an error, never \"nothing open\", and\na lock that cannot be opened is an error, never \"another holds it\": every\ncaller holds on Err and keeps the folder. The counting fake gains a failure\nmode, through which both are tested.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n* sweep: prune says its kept reasons from PruneKept, one copy of the words (#8128)\n\nprune's why_kept and gone_folder answer a PruneKept, and the Kept lines are\nprinted through Kept::from, so the words live once, in sweep. The kept-reason\ntable pins every reason to today's literal, collecting each mismatch (seen red\nrow by row against mutated words). The Removed line's test pins a trigger with\na stray request and the always-written title and bytes_freed, which\nplane-format.md now says. The compile test opens unsteered, as every it test does.\nGoneNotFinished keeps folding into Unread: carrying its NotFinished would\nchange prune's words.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n* sweep: V1.2's tests, red before the reading (#8129)\n\nThe propose run across two workspaces, prune's dry run byte for byte (its\ngolden recorded from today's prune), one listing per repo, the limiter's width\nwith the tip before the judge, every git call through the checked folder,\nthe v rule, the tolerant Removed reader and the open read's ceiling k.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n* sweep::run reads in Mode::Propose; prune's dry run prints from Swept (#8129)\n\nrun reads every folder of its scope and removes nothing: each repo listed\nonce and handed to finished::own (R-055); each folder's tip, judgement and\nlinks read inside gitbroker::in_a_checked_folder with asked.isolation (R-071);\nat most the limiter's width at once, the tip before the judge (R-056). Any mode\nbut Propose and a dry prune is answered as Propose, with a warning.\npurlis worktree prune --dry-run is a front end over it, its words unchanged.\nThe tolerant readers ship first: dispatchrecord::Removed reads put_away,\nclosed_branch_kept, merged_elsewhere and any later word (R-098), and the\nversion check proposes with Because::NewerVersion on a newer store's v\n(R-105), its sentence on copy.rust.test.ts's PLACES (R-633). k = 34 (R-626).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n* sweep: review fixes (#8129)\n\nA request merged into another base reads as a worktree that is gone, never as\nmerged into its own base. The version check reads any v but this build's as\nnewer and follows no link (its own test, seen red). Listed::of lends the\nrepo's list, so own borrows it. A scope's folder git does not list says its\nrepo's listing error, within prune's repo. prune's real path loses its dead\ndry-run branches. The writer grep reads a value, not a pattern.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n* sweep: the broker's refusal is tested; review nits (#8129)\n\na_folder_the_broker_refuses_keeps_its_workspace_s_folders: a fake broker\nrefuses one folder of a two-repo plane in a dry prune; the refused folder is\nkept saying why, every other finished folder still there is kept because it\nmay be linked into, and a gone one is still proposed (seen red with the\nfallback removed). The judge test's wait is a bounded loop of turns, no\nclock. The link tests are unix only. The reading starts its links from\nfinished::linkable. The writer grep reads by parentheses, so a variant\npassed as an argument is a write, with its own test.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T07:15:19Z",
+          "tree_id": "cb0708ff5b8bf04377a3f8ec69ffe9809271cdae",
+          "url": "https://github.com/purlis/purlis/commit/5c2bf3fb0ebbac4c83aa72f6d3f863beb3529ee8"
+        },
+        "date": 1796026259389,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.494981,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.413, 0.472, 0.495, 0.505, 0.552 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 19.5636215,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.636, 17.500, 19.564, 19.916, 20.232 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 118.3428375,
+            "unit": "ms",
+            "extra": "median of 5 runs: 110.781, 113.153, 118.343, 119.634, 126.076 ms"
           }
         ]
       }
