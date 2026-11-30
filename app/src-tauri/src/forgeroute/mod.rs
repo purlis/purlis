@@ -235,8 +235,10 @@ pub trait Recorded: Send + Sync {
     /// the chat's on: the branch the person pushed for the chat from their own terminal. Yes only
     /// where a clone of `project` serves the repo with forge id `repo_id` on `host`, a branch
     /// folder of it that `chat` holds by its claim has `branch` checked out at exactly `oid`
-    /// ([`purlis_core::piececlaim::holds_branch_at`]), and the app's record names no other chat
-    /// as the branch's owner. Any doubt is no.
+    /// ([`purlis_core::piececlaim::holds_branch_at`]: a name the chat originated, cut by purlis),
+    /// and the app's record, read whole, names no other chat as the branch's owner. Any doubt,
+    /// a record that cannot be read among them, is no. Asked only for the merge form of a head
+    /// write.
     fn holds_head(
         &self,
         _project: &Path,

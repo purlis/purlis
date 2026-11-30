@@ -240,12 +240,17 @@ impl Recorded for ConfirmedRecorded {
         branch: &str,
         oid: &str,
     ) -> bool {
-        // Another chat's branch, by the app's own record, is never this one's to update.
-        if self
-            .branch_owner(host, repo_id, branch)
-            .is_some_and(|owner| owner != chat)
-        {
-            return false;
+        // Another chat's branch, by the app's own record, is never this one's to update; nor is
+        // any branch while that record cannot be read.
+        match purlis_core::forge::createdbranches::owner_read(
+            &self.config_root,
+            host,
+            repo_id,
+            branch,
+        ) {
+            Ok(Some(owner)) if owner != chat => return false,
+            Err(_) => return false,
+            Ok(_) => {}
         }
         self.confirmed_for(project)
             .into_iter()

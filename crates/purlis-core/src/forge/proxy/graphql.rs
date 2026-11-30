@@ -34,7 +34,7 @@ use graphql_parser::query::{
 use serde_json::Value as Json;
 
 use super::commands;
-use super::policy::{Class, ObjectRepo, OwnsHead, PullRef, Refusal};
+use super::policy::{Class, HeadWrite, ObjectRepo, OwnsHead, PullRef, Refusal};
 use super::repo::{AllowedRepo, Kind, normalise_repo_path};
 use super::rest;
 use super::schema::{self, Ty};
@@ -1093,6 +1093,19 @@ impl<'d> Context<'_, 'd> {
         if pulls.is_empty() {
             return Err(Refusal::ProtectedPullHead);
         }
+        // No `updateMethod`, or `MERGE`, merges; anything else is read as a rebase (#8356).
+        let mut merges = true;
+        for (_, value) in arguments {
+            let val = vars
+                .resolve(value)
+                .map_err(|()| Refusal::ProtectedPullHead)?;
+            merges &= merges_only(&val);
+        }
+        let write = if merges {
+            HeadWrite::Merge
+        } else {
+            HeadWrite::Rebase
+        };
         for id in &pulls {
             let ours = self.repos.iter().find(|r| {
                 self.objects
@@ -1105,7 +1118,7 @@ impl<'d> Context<'_, 'd> {
                     .map(|head| (r, head))
             });
             match head {
-                Some((r, head)) if (self.owns)(r, &head) => {}
+                Some((r, head)) if (self.owns)(r, &head, write) => {}
                 _ => return Err(Refusal::ProtectedPullHead),
             }
         }
@@ -1316,6 +1329,21 @@ fn without_update_method(val: &Val) -> Val {
                 .collect(),
         ),
         other => other.clone(),
+    }
+}
+
+/// Whether every `updateMethod` in a value is `MERGE`, or there is none (#8356).
+fn merges_only(val: &Val) -> bool {
+    match val {
+        Val::List(items) => items.iter().all(merges_only),
+        Val::Obj(fields) => fields.iter().all(|(k, v)| {
+            if k == "updateMethod" {
+                matches!(v, Val::Str(s) if s == "MERGE")
+            } else {
+                merges_only(v)
+            }
+        }),
+        _ => true,
     }
 }
 

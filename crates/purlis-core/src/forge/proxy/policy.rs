@@ -135,7 +135,7 @@ impl Refusal {
                 "if the repo is this chat's own, the REST route for the same act is answered: `gh api repos/OWNER/REPO/pulls -X POST -f title=... -f head=BRANCH -f base=main` for gh pr create, `gh api -X PUT repos/OWNER/REPO/pulls/N/update-branch` for gh pr update-branch",
             ),
             Self::ProtectedPullHead => Some(
-                "open the pull request from your feature branch into the default branch, never the other way round, and run update-branch or a rebase only on a pull request whose head is one of this chat's own branches in this repo, at the tip this chat pushed (push it first; an update-branch or rebase moves the head, so push again from the new tip)",
+                "open the pull request from your feature branch into the default branch, never the other way round, and run update-branch or a rebase only on a pull request whose head is one of this chat's own branches in this repo, at the tip this chat pushed (push it first; an update-branch or rebase moves the head, so push again from the new tip). A branch the person pushed for this chat, from a branch folder this chat cut and holds at that very commit, takes only the merge form: `gh api -X PUT repos/OWNER/REPO/pulls/N/update-branch`, never a rebase",
             ),
             _ => None,
         }
@@ -296,9 +296,18 @@ pub enum PullRef<'a> {
     Number { repo: &'a str, number: u64 },
 }
 
-/// Whether the chat may write to a pull request's head: the question update-branch and a rebase
-/// are asked ([`ChatPolicy::owns_head`]).
-pub(super) type OwnsHead<'a> = &'a dyn Fn(&AllowedRepo, &PullHead) -> bool;
+/// How a write to a pull request's head brings its base in (#8356): GitHub's REST update-branch
+/// and GraphQL `updatePullRequestBranch` with no `updateMethod` or `MERGE` merge it, and keep
+/// every commit of the head; GraphQL's `REBASE` and GitLab's rebase rewrite them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum HeadWrite {
+    Merge,
+    Rebase,
+}
+
+/// Whether the chat may write to a pull request's head in the form given: the question
+/// update-branch and a rebase are asked ([`ChatPolicy::owns_head`]).
+pub(super) type OwnsHead<'a> = &'a dyn Fn(&AllowedRepo, &PullHead, HeadWrite) -> bool;
 
 /// The resolver that knows nothing, so every mutation on an object is refused.
 #[derive(Debug, Default, Clone, Copy)]
@@ -1034,7 +1043,7 @@ impl ChatPolicy {
                 &candidates,
                 &document.canonical,
                 objects,
-                &|r, h| self.owns_head(r, h),
+                &|r, h, w| self.owns_head(r, h, w),
                 merging,
             )?;
             // Every id in the document was tied to one of the chat's repos, and the credential is
@@ -1101,7 +1110,7 @@ impl ChatPolicy {
                 parsed.as_ref(),
                 repo,
                 objects,
-                &|r, h| self.owns_head(r, h),
+                &|r, h, w| self.owns_head(r, h, w),
                 merging,
             )?;
             let mut answer = allowed(repo, class, Surface::Api, segments, &target);
@@ -1362,7 +1371,7 @@ impl ChatPolicy {
     /// request's base says, and the head moving since the chat pushed is refused as the push is.
     /// **A head the chat holds by the person's Allow is not written to here**: a rebase replaces
     /// its history, and only a push's own objects show a fast-forward (#7841).
-    fn owns_head(&self, repo: &AllowedRepo, head: &PullHead) -> bool {
+    fn owns_head(&self, repo: &AllowedRepo, head: &PullHead, write: HeadWrite) -> bool {
         if !head.repo.eq_ignore_ascii_case(&repo.path) || repo.protects(&head.branch) {
             return false;
         }
@@ -1384,7 +1393,9 @@ impl ChatPolicy {
             // of 2026-11-30 accepts this rule with exactly its checks: the exact commit, a folder
             // the chat claims, no other chat recorded as the branch's owner, and never a
             // protected, default or forked head. The claim is in the workspace's piece log, which
-            // an unsandboxed chat could write; that residue was ruled acceptable with them.
+            // an unsandboxed chat could write; that residue was ruled acceptable with them. Only
+            // the merge form: a rebase would rewrite the commits the person pushed.
+            None if write != HeadWrite::Merge => false,
             None => match (&self.held, repo.project_id) {
                 (Some(held), Some(repo_id)) => held(&repo.host, repo_id, &head.branch, &head.oid),
                 _ => false,

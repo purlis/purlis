@@ -286,6 +286,23 @@ pub struct Owner {
     pub via: Option<Via>,
 }
 
+/// **The chat [`owner_of`] names, told apart from a record that could not be read** (#8356):
+/// `Ok(None)` where there is no record file or it names no owner, and the read's error where
+/// the file is there and could not be read, so a caller that lets something through only for a
+/// branch no other chat owns refuses rather than read that as no owner.
+pub fn owner_read(
+    config_root: &Path,
+    host: &str,
+    repo_id: u64,
+    branch: &str,
+) -> std::io::Result<Option<String>> {
+    match std::fs::read_to_string(file_in(config_root)) {
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(why) => Err(why),
+        Ok(_) => Ok(owner_of(config_root, host, repo_id, branch).map(|(_, chat, _)| chat)),
+    }
+}
+
 /// [`owner_of`], with the line's [`Via`].
 pub fn owner_line(config_root: &Path, host: &str, repo_id: u64, branch: &str) -> Option<Owner> {
     let text = std::fs::read_to_string(file_in(config_root)).ok()?;

@@ -115,6 +115,9 @@ struct Holder {
     /// The number its claim was logged under, where it reads as one.
     number: Option<u32>,
     persona: Option<String>,
+    /// Whether its claim is a chat's cut the app fetched first, so the chat originated the
+    /// folder's branch name (#8356).
+    originated: bool,
 }
 
 /// Who holds the branch folder `at` by its workspace's piece log, read in order:
@@ -154,6 +157,7 @@ fn holder_in(plane: &Path, at: &Located, events: &[Value]) -> Option<Holder> {
                         id,
                         number: text(e, "session").and_then(|n| n.parse().ok()),
                         persona: text(e, "persona"),
+                        originated: e.get("originated") == Some(&Value::Bool(true)),
                     });
                 }
             }
@@ -526,14 +530,22 @@ pub fn take_telling(
 }
 
 /// **Whether the chat `chat` (its stable id) holds `branch` at the commit `oid` in a branch folder
-/// of its own**, cut from the clone at `clone` (#8356): a folder of that clone, in its workspace,
-/// that git has with `branch` checked out, whose claim names `chat`, and whose own `HEAD` is
-/// `oid` exactly. What the forge route asks before it lets a chat update a pull request whose
-/// head the person pushed for it from their own terminal: the chat holds exactly the commit
-/// the forge has, so an update-branch moves nothing the chat has not got.
+/// of its own, under a name it originated**, cut from the clone at `clone` (#8356): a folder of
+/// that clone, in its workspace, that git has with `branch` checked out, where
+/// - `branch` is one purlis cut (its base is recorded in the clone's config, which no
+///   sandboxed chat writes), so it was not a branch checked out or moved there by hand;
+/// - the folder's claim names `chat` and is the app's cut for it, fetched first
+///   (`originated`), so the name was on no remote then: the chat originated it, and it is no
+///   other pull request's head;
+/// - the folder's own `HEAD` is `oid` exactly.
 ///
-/// No for anything that cannot be read (the clone placed, its folders listed, the claims or
-/// the folder's `HEAD` read), and for a chat with no id: the update is then refused as before.
+/// What the forge route asks before it lets a chat update a pull request whose head the person
+/// pushed for it from their own terminal: the chat holds exactly the commit the forge has, so
+/// an update-branch moves nothing the chat has not got.
+///
+/// No for anything that cannot be read (the clone placed, its folders or cut branches listed,
+/// the claims or the folder's `HEAD` read), and for a chat with no id: the update is then
+/// refused as before.
 pub fn holds_branch_at(plane: &Path, chat: &str, clone: &Path, branch: &str, oid: &str) -> bool {
     if chat.is_empty() || branch.is_empty() || oid.is_empty() {
         return false;
@@ -550,6 +562,12 @@ pub fn holds_branch_at(plane: &Path, chat: &str, clone: &Path, branch: &str, oid
     let Ok(folders) = crate::worktree::list(plane, &ws, &repo) else {
         return false;
     };
+    let Ok(cut) = crate::worktree::cut_branches(plane, &ws, &repo) else {
+        return false;
+    };
+    if !cut.contains(branch) {
+        return false;
+    }
     let (events, unread) = pieces::events_read(plane, &ws);
     if !unread.is_empty() {
         return false;
@@ -563,7 +581,8 @@ pub fn holds_branch_at(plane: &Path, chat: &str, clone: &Path, branch: &str, oid
                 repo: repo.clone(),
                 piece: one.piece.clone(),
             };
-            holder_in(plane, &folder, &events).is_some_and(|holder| holder.id == chat)
+            holder_in(plane, &folder, &events)
+                .is_some_and(|holder| holder.id == chat && holder.originated)
                 && head_of(&one.path).is_some_and(|head| head.eq_ignore_ascii_case(oid))
         })
 }

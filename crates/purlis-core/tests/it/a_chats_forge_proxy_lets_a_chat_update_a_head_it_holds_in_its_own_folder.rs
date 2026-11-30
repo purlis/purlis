@@ -129,3 +129,65 @@ fn a_protected_or_forked_head_is_refused_even_where_the_app_says_the_chat_holds_
         asked.lock().unwrap()
     );
 }
+
+/// #8356: a head the chat holds only by its folder takes the merge form alone. A rebase would
+/// rewrite the commits the person pushed, so `updateMethod: REBASE`, or a REST body naming a
+/// rebase, is refused, and the refusal names the merge form; `MERGE` or no method goes through.
+#[test]
+fn a_held_head_takes_only_the_merge_form() {
+    purlis_core::unsteered!();
+    let (s, _) = scene(&[("develop", AT)]);
+    let with = |method: Option<&str>| {
+        let mut input = serde_json::json!({"pullRequestId": "PR_develop"});
+        if let Some(method) = method {
+            input["updateMethod"] = method.into();
+        }
+        s.send(
+            "POST",
+            "api.github.com",
+            "/graphql",
+            &graphql(UPDATE_BRANCH, serde_json::json!({"input": input})),
+        )
+    };
+
+    let rebase = with(Some("REBASE"));
+    assert!(
+        is_refused(&rebase, Refusal::ProtectedPullHead),
+        "{rebase:?}"
+    );
+    let advice = Refusal::ProtectedPullHead.advice().unwrap_or_default();
+    assert!(advice.contains("only the merge form"), "{advice}");
+    for method in [None, Some("MERGE")] {
+        let out = with(method);
+        assert!(matches!(out, Outcome::Forward(_)), "{method:?}: {out:?}");
+    }
+    let rest_rebase = s.send(
+        "PUT",
+        "api.github.com",
+        "/repos/Acme/App/pulls/13/update-branch",
+        br#"{"update_method":"rebase"}"#,
+    );
+    assert!(
+        is_refused(&rest_rebase, Refusal::ProtectedPullHead),
+        "{rest_rebase:?}"
+    );
+}
+
+/// The merge-form rule is the held arm's alone (#8356): a head the chat pushed itself, by the
+/// record, is rebased as before.
+#[test]
+fn a_head_the_chat_pushed_itself_may_still_be_rebased() {
+    purlis_core::unsteered!();
+    let objects = ObjectsWithHeads::default().pull("acme/app", "PR_fix", 7, "acme/app", "fix");
+    let s = Scene::with_github_ids(objects, &[("fix", AT)], false, &[("github.com", ID)], |p| p);
+    let out = s.send(
+        "POST",
+        "api.github.com",
+        "/graphql",
+        &graphql(
+            UPDATE_BRANCH,
+            serde_json::json!({"input": {"pullRequestId": "PR_fix", "updateMethod": "REBASE"}}),
+        ),
+    );
+    assert!(matches!(out, Outcome::Forward(_)), "{out:?}");
+}
