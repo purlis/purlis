@@ -750,3 +750,13 @@ fn a_step_for_no_start_or_a_debug_call_is_no_starts_step_under_way() {
     docker.done();
     other.done();
 }
+
+#[test]
+fn a_start_named_by_its_asker_is_the_one_its_thread_works_for() {
+    let id = StartId::mint();
+    assert_eq!(named_start(), None);
+    let held = starting(id.clone());
+    assert_eq!(named_start(), Some(id));
+    drop(held);
+    assert_eq!(named_start(), None);
+}

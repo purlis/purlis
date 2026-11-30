@@ -771,3 +771,40 @@ export const StartingOnAPool: Story = {
     await expect(page.getByRole("status")).toHaveTextContent("Cancelled");
   },
 };
+
+/** A step this window has no words for, from a newer purlis: shown as it is, never a guess. */
+export const StartingOnAStepItHasNoWordsFor: Story = {
+  args: {
+    runsOn: { pool: "builds", level: "project", at_root: false, pools: POOLS, ran_on: POOLS },
+    starting: true,
+    readStep: () => Promise.resolve("a_step_from_a_newer_purlis"),
+  },
+  decorators: [pinnedNow("2026-11-29T12:00:00Z")],
+  play: async () => {
+    const page = within(document.body);
+    const line = await page.findByTestId("start-chat-step", {}, { timeout: 3000 });
+    await expect(within(line).getByRole("status")).toHaveTextContent("a_step_from_a_newer_purlis…");
+    await pictureNow();
+  },
+};
+
+/** Between two steps the start says none: the line keeps the last step, and counts on. */
+export const StartingBetweenSteps: Story = {
+  args: {
+    runsOn: { pool: "builds", level: "project", at_root: false, pools: POOLS, ran_on: POOLS },
+    starting: true,
+    readStep: (() => {
+      let asked = 0;
+      return () => Promise.resolve(asked++ === 0 ? "first_link" : null);
+    })(),
+  },
+  decorators: [pinnedNow("2026-11-29T12:00:00Z")],
+  play: async () => {
+    const page = within(document.body);
+    const line = await page.findByTestId("start-chat-step", {}, { timeout: 3000 });
+    advance(3000);
+    await waitFor(() => expect(line).toHaveTextContent("Linking to builds… 3 s"), {
+      timeout: 3000,
+    });
+  },
+};

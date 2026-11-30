@@ -488,11 +488,13 @@ describe("the four regions", () => {
     await waitFor(() => expect(boxes()).toHaveLength(2));
     await openAChat();
 
+    // Each press names a Start of its own (#7865), whose steps its dialog reads.
+    const start = expect.stringMatching(/^[0-9A-Z]{26}$/);
     expect(boxes()).toEqual([
-      { show_footer: false, new_branch: true, without_sandbox: null },
-      { show_footer: false, new_branch: false, without_sandbox: null },
+      { show_footer: false, new_branch: true, without_sandbox: null, start },
+      { show_footer: false, new_branch: false, without_sandbox: null, start },
       // The workspace's own directory is in no repo: nothing to cut, and nothing asked for.
-      { show_footer: false, new_branch: false, without_sandbox: null },
+      { show_footer: false, new_branch: false, without_sandbox: null, start },
     ]);
   });
 

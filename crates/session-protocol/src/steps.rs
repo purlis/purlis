@@ -424,14 +424,10 @@ pub fn under_way_for(id: &StartId) -> Option<&'static str> {
         .map(|one| one.name)
 }
 
-/// **The step under way for the Start that began a step last**, while it runs (#7865): what Start
-/// chat says of the chat it is starting. With two Starts at once, the one heard from last.
-pub fn under_way() -> Option<&'static str> {
-    steps_under_way()
-        .iter()
-        .rev()
-        .find(|one| one.start.running().is_some())
-        .map(|one| one.name)
+/// **The Start this thread works for**, while it runs ([`starting`]): what a start named by its
+/// asker before it began goes on under, rather than minting another.
+pub fn named_start() -> Option<StartId> {
+    start_now().map(|start| start.id)
 }
 
 /// One step a [`Context`] is inside, and whether it still runs.

@@ -5347,9 +5347,15 @@ impl Chats {
         // **The id of this Start** (#7864): every step it makes on this thread, or hands on in
         // a step's context, names it, and so does the runner's `harness_spawn`, told it in the
         // start (session protocol 1.98), so the two diagnostic logs' lines join up.
-        let _start_named = purlis_session_protocol::steps::starting(
-            purlis_session_protocol::steps::StartId::mint(),
-        );
+        // Named already where the window's press named it (`start_chat`'s `Boxes::start`, #7865),
+        // so its dialog reads this Start's steps; else minted here.
+        let _start_named = purlis_session_protocol::steps::named_start()
+            .is_none()
+            .then(|| {
+                purlis_session_protocol::steps::starting(
+                    purlis_session_protocol::steps::StartId::mint(),
+                )
+            });
         // **A chat put back that the session host still runs, or ran, from before this window
         // is reattached, not started again** (#2006): the window that started it went without a
         // quit, and the host kept it. Everything the window keeps of a running chat is made as

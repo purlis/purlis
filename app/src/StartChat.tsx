@@ -5,7 +5,6 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -502,46 +501,56 @@ export function StartChat({
     };
   }, [starting]);
   // **What a start is doing, from its first second** (#7865 part 2): the step it is on, in plain
-  // words, and the seconds since Start, read each second while the window is shown. Never a
-  // budget: a start takes the time it takes.
-  const startedAt = useMemo(() => (starting ? clockNow() : undefined), [starting]);
-  const [step, setStep] = useState<{ at: number; name: string | null } | undefined>();
+  // words, and the seconds since Start, read at once and each second while the window is shown.
+  // The last step said is kept through a read of none, between steps or while a runner works on
+  // its own machine. Never a budget: a start takes the time it takes.
+  const [startedAt, setStartedAt] = useState(() => (starting ? clockNow() : undefined));
+  const [lastStep, setLastStep] = useState<string | undefined>();
+  const [wasStarting, setWasStarting] = useState(starting);
+  if (starting !== wasStarting) {
+    setWasStarting(starting);
+    setStartedAt(starting ? clockNow() : undefined);
+    setLastStep(undefined);
+  }
+  const [, setBeat] = useState(0);
   useEffect(() => {
     if (startedAt === undefined) return;
     let left = false;
     const ask = () => {
-      const at = clockNow();
-      const read = readStep?.() ?? Promise.resolve(null);
-      void read.then(
-        (name) => !left && setStep({ at, name }),
-        () => !left && setStep({ at, name: null }),
+      void (readStep?.() ?? Promise.resolve(null)).then(
+        (name) => {
+          if (!left && name !== null) setLastStep(name);
+        },
+        () => {},
       );
     };
-    const stop = everyWhileShown(1000, ask);
+    ask();
+    const stop = everyWhileShown(1000, () => {
+      setBeat((was) => was + 1);
+      ask();
+    });
     return () => {
       left = true;
       stop();
-      setStep(undefined);
     };
   }, [startedAt, readStep]);
-  const stepPool =
-    runsOn === undefined || runsOn.at_root
-      ? null
-      : runsOnChoice === AS_SET
-        ? runsOn.pool
-        : runsOnChoice === HERE
-          ? null
-          : runsOnChoice;
-  const stepLine =
-    startedAt !== undefined && step !== undefined && step.name !== null
-      ? `${stepSaid(step.name, stepPool ?? "this machine")}… ${Math.max(
-          0,
-          Math.floor((step.at - startedAt) / 1000),
-        )} s`
-      : undefined;
   const [stage, setStage] = useState<RunnerStage | undefined>();
   /** Where the start in flight chose to run, which its stage line is read for. */
   const [startedOn, setStartedOn] = useState<RunsOnPick | undefined>();
+  // The place the start was pressed for, as the stage line reads: its pool, else the levels'.
+  const stepPool =
+    startedOn !== undefined
+      ? startedOn.pool
+      : runsOn === undefined || runsOn.at_root
+        ? null
+        : runsOn.pool;
+  const stepLine =
+    startedAt !== undefined && lastStep !== undefined
+      ? {
+          words: `${stepSaid(lastStep, stepPool ?? "this machine")}…`,
+          seconds: Math.max(0, Math.floor((clockNow() - startedAt) / 1000)),
+        }
+      : undefined;
   useEffect(() => {
     if (!hostSlow || readStage === undefined) return;
     let left = false;
@@ -927,8 +936,9 @@ export function StartChat({
             {stage.cluster_said !== null && ` The cluster says: ${stage.cluster_said}`}
           </span>
         ) : stepLine !== undefined ? (
-          <span className="start-chat-summary" role="status" data-testid="start-chat-step">
-            {stepLine}
+          <span className="start-chat-summary" data-testid="start-chat-step">
+            {/* Heard once a step, not each second: the seconds are beside the live region. */}
+            <span role="status">{stepLine.words}</span> <span>{stepLine.seconds} s</span>
           </span>
         ) : hostSlow ? (
           <span className="start-chat-summary" role="status" data-testid="start-chat-host">

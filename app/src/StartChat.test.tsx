@@ -3,7 +3,7 @@
 
 import { answerRowOf, answersOf } from "./ui/dialog/dialog.testkit";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { userEvent } from "@testing-library/user-event";
 import type { StartOptions, StartRunsOn } from "./bindings";
@@ -440,6 +440,63 @@ describe("a start already running (GL-1)", () => {
       });
       expect(line).toHaveTextContent("… 5 s");
       expect(line.textContent).not.toMatch(/budget|runner_start/i);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads the step at once, and keeps the last step through a read of none, counting on from Start", async () => {
+    vi.useFakeTimers();
+    try {
+      const said: (string | null)[] = ["first_link", null, null, "code_send"];
+      const readStep = vi.fn(async () => (said.length > 1 ? said.shift() : said[0]) ?? null);
+      render(
+        <StartChat
+          options={options()}
+          starting
+          readStep={readStep}
+          onStart={vi.fn()}
+          onApprove={vi.fn()}
+          onCancel={vi.fn()}
+        />,
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      const line = screen.getByTestId("start-chat-step");
+      expect(line).toHaveTextContent("Linking to this machine… 0 s");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(line).toHaveTextContent("Linking to this machine… 2 s");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      expect(line).toHaveTextContent("Sending the code to this machine… 3 s");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("announces the step's words alone, not each second, and a step it has no words for as it is", async () => {
+    vi.useFakeTimers();
+    try {
+      render(
+        <StartChat
+          options={options()}
+          starting
+          readStep={async () => "a_step_from_a_newer_purlis"}
+          onStart={vi.fn()}
+          onApprove={vi.fn()}
+          onCancel={vi.fn()}
+        />,
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      const live = within(screen.getByTestId("start-chat-step")).getByRole("status");
+      expect(live).toHaveTextContent(/^a_step_from_a_newer_purlis…$/);
+      expect(screen.getByTestId("start-chat-step")).toHaveTextContent("… 3 s");
     } finally {
       vi.useRealTimers();
     }
