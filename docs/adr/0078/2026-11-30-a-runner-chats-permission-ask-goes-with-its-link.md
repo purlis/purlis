@@ -14,8 +14,11 @@ was answered or its deadline passed, though nothing on the runner waited for its
    permission ask it holds that came over the link whose runner was lost
    (`Heeding::lost_its_host`), through the same hand-back a host's word that the hook left
    uses (`Heard::Left`). No second path holds or ends an ask. The asks are kept by the link they
-   came over and the number they were handed on as, since a host numbers its lines on each link
-   (D-3800-1).
+   came over and the number they were handed on as, since a host numbers its lines on each link.
+   An ask is known from the moment its line is taken, in the order the lines came, as a `secret
+   exec` is (#2571), and is held on a thread of its own. A link lost in between marks it, and it
+   is let go of as it is held, never raised, or withdrawn at once if the window raised it
+   meanwhile (D-3800-1).
 2. **An answer afterwards reaches nothing and says so.** The ask is withdrawn with its own
    reason, `Refused::LinkDown`: *"the link to this chat's runner went down, so nothing waits for
    this answer; the chat's own prompt decides it in its pane"*. A hook that went away is still

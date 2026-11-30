@@ -1095,9 +1095,9 @@ pub struct Heeding {
     hearing: Arc<Hearing>,
     /// The hook connections whose askers hung up while their asks were answered.
     gone: Mutex<HashSet<u64>>,
-    /// What each permission ask held here is told if the host lets it go first, by the link it
-    /// came over and the number it was handed on as: a host numbers its lines on each link.
-    held: Mutex<HashMap<(u64, u64), LetGo>>,
+    /// Each permission ask taken or held here, by the link it came over and the number it was
+    /// handed on as: a host numbers its lines on each link.
+    held: Mutex<HashMap<(u64, u64), Hold>>,
     /// The input of each `secret exec` handed on, by the number it was handed on as.
     inputs: Mutex<Inputs>,
     /// What tells each `secret exec` run here from one run before it under the same number.
@@ -1335,6 +1335,18 @@ pub const EXECS_A_CHAT_HAS_TRACKED_AT_MOST: usize = 16;
 pub const TOO_MANY_SECRET_EXECS: &str =
     "too many secret commands are running at once; run it again once one has ended";
 
+/// **A permission ask from the time its line is taken** (#3800). It is taken in the order the
+/// lines came ([`Heeding::admit`]) and held on a thread of its own, so its host can be lost in
+/// between: a mark taken then says so, and the ask is let go of as it is held.
+enum Hold {
+    /// Taken, not yet held.
+    Taken,
+    /// Taken, and its host lost before it was held: nothing waits for its answer.
+    Lost,
+    /// Held in the window, and what it is told if it ends unanswered.
+    Holding(LetGo),
+}
+
 /// What a permission ask held in the window is told as it ends unanswered.
 type LetGo = Box<dyn FnOnce(Left) + Send + 'static>;
 
@@ -1403,10 +1415,21 @@ impl Heeding {
     /// Lost over a link the lines no longer come over, no input changes, as [`Self::unlinked`]
     /// does.
     pub fn lost_its_host(&self, link: u64) {
-        let going: Vec<LetGo> = lock(&self.held)
-            .extract_if(|(on, _), _| *on == link)
-            .map(|(_, left)| left)
-            .collect();
+        let going: Vec<LetGo> = {
+            let mut held = lock(&self.held);
+            // One taken and not yet held is let go of as it is held.
+            for (_, hold) in held.iter_mut().filter(|((on, _), _)| *on == link) {
+                if matches!(hold, Hold::Taken) {
+                    *hold = Hold::Lost;
+                }
+            }
+            held.extract_if(|(on, _), hold| *on == link && matches!(hold, Hold::Holding(_)))
+                .filter_map(|(_, hold)| match hold {
+                    Hold::Holding(left) => Some(left),
+                    _ => None,
+                })
+                .collect()
+        };
         // Told out of the hold: the window's hearing takes its own locks.
         for left in going {
             left(Left::Lost);
@@ -1428,6 +1451,11 @@ impl Heeding {
     /// already, or one its chat or the link has no room for, whose asker is told why. Every
     /// other line is taken.
     pub fn admit(&self, link: u64, id: u64, heard: &Heard, reply: &Reply) -> bool {
+        // A permission ask is known from here, so a host lost before it is held lets it go too.
+        if let Heard::Permission(_) = heard {
+            lock(&self.held).insert((link, id), Hold::Taken);
+            return true;
+        }
         let Heard::SecretExec(ask) = heard else {
             return true;
         };
@@ -1460,10 +1488,11 @@ impl Heeding {
         false
     }
 
-    /// The `secret exec` handed on as `id` over link `link` will not run here (the thread it was
-    /// to be heard on could not be had): what still comes for it is dropped, and the host is
-    /// told it ended.
+    /// The `secret exec` or permission ask handed on as `id` over link `link` will not be heard
+    /// here (the thread it was to be heard on could not be had): what still comes for it is
+    /// dropped, and the host is told it ended.
     pub fn not_begun(&self, link: u64, id: u64, reply: &Reply) {
+        lock(&self.held).remove(&(link, id));
         if let Some((_on, mut inputs)) = self.inputs_on(link) {
             inputs.untrack(id);
         }
@@ -1546,7 +1575,7 @@ impl Heeding {
             Heard::Permission(asked) => self.hold((link, id), asked, &reply),
             Heard::Left { of, closed } => {
                 let left = lock(&self.held).remove(&(link, of));
-                if let Some(left) = left {
+                if let Some(Hold::Holding(left)) = left {
                     left(if closed { Left::Closed } else { Left::TimedOut });
                 }
             }
@@ -1573,16 +1602,35 @@ impl Heeding {
     /// Holds a permission ask, handed on as `id` over its link, here until it is answered, the
     /// host lets it go or is lost, or it is past its deadline.
     fn hold(&self, id: (u64, u64), asked: PermissionAsked, reply: &Reply) {
+        // Its host lost since its line was taken: the window never raises it.
+        if matches!(lock(&self.held).get(&id), Some(Hold::Lost)) {
+            lock(&self.held).remove(&id);
+            reply(Replied::Ended);
+            return;
+        }
         let Some(Waiting {
             answered,
             until,
             left,
         }) = (self.hearing.permission)(asked)
         else {
+            lock(&self.held).remove(&id);
             reply(Replied::NotHeld);
             return;
         };
-        lock(&self.held).insert(id, left);
+        // Its host lost while the window raised it: it goes as it came.
+        let lost = {
+            let mut held = lock(&self.held);
+            match held.insert(id, Hold::Holding(left)) {
+                Some(Hold::Lost) => held.remove(&id),
+                _ => None,
+            }
+        };
+        if let Some(Hold::Holding(left)) = lost {
+            left(Left::Lost);
+            reply(Replied::Ended);
+            return;
+        }
         reply(Replied::Held {
             until_ms: u64::try_from(until.as_millis()).unwrap_or(u64::MAX),
         });
@@ -1607,7 +1655,7 @@ impl Heeding {
                     }
                     if began.elapsed() >= until + A_HELD_ASK_OUTLIVES_ITS_DEADLINE_BY {
                         let left = lock(&self.held).remove(&id);
-                        if let Some(left) = left {
+                        if let Some(Hold::Holding(left)) = left {
                             left(Left::TimedOut);
                         }
                         reply(Replied::Ended);

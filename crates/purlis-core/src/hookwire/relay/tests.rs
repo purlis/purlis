@@ -330,6 +330,24 @@ fn a_held_permission_ask_whose_hook_went_away_is_let_go_of_in_the_window() {
     assert_eq!(*holding.left.lock().unwrap(), [Left::Closed]);
 }
 
+/// #3800, D-3800-3: a host lost further on is told to the window as a hook that went away, so
+/// the window withdraws its ask rather than keep it as lapsed and answerable.
+#[test]
+fn a_held_permission_ask_whose_host_was_lost_is_let_go_of_in_the_window_as_closed() {
+    let (window, holding) = a_window();
+    let host = relayed(&window, &holding);
+    let waiting = (host.permission)(asked(3)).expect("held");
+
+    (waiting.left)(Left::Lost);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while holding.left.lock().unwrap().is_empty() {
+        assert!(Instant::now() < deadline, "the window was never told");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(*holding.left.lock().unwrap(), [Left::Closed]);
+}
+
 #[test]
 fn a_secret_exec_runs_in_the_window_on_what_its_asker_types() {
     let (window, holding) = a_window();
@@ -583,33 +601,9 @@ fn a_host_lost_to_its_relay_ends_every_secret_execs_input_and_the_link_goes_on()
 /// that the link to its runner went down. Lost over another link, it stays.
 #[test]
 fn a_host_lost_to_its_relay_lets_go_of_its_permission_asks_and_a_later_answer_says_why() {
-    use crate::harness::asks::{Asks, Refused};
-    use crate::harness::hooked::HookAsks;
-    let (window, holding) = a_window();
-    let hooks = Arc::new(HookAsks::new(Arc::new(Asks::new())));
-    let heeding = Arc::new(Heeding::new(Hearing {
-        permission: crate::hookwire::permission::held_in(Arc::clone(&hooks), Arc::new(|| {})),
-        ..the_windows(&window, &holding)
-    }));
-    heeding.linked(LINK);
-    let (replies, replied) = mpsc::channel();
-    std::thread::spawn({
-        let heeding = Arc::clone(&heeding);
-        move || {
-            let reply: Reply = Arc::new(move |r| {
-                let _ = replies.send(r);
-            });
-            let asked = PermissionAsked {
-                payload: serde_json::json!({
-                    "hook_event_name": "PermissionRequest",
-                    "tool_name": "Bash",
-                    "tool_input": {"command": "npm test"},
-                }),
-                ..asked(3)
-            };
-            heeding.hear(LINK, 7, Heard::Permission(asked), reply);
-        }
-    });
+    let hooks = some_hook_asks();
+    let heeding = a_heeding_holding_in(&hooks);
+    let replied = a_permission_heard(&heeding, LINK, 7);
     assert!(
         matches!(
             replied.recv_timeout(Duration::from_secs(10)),
@@ -633,7 +627,7 @@ fn a_host_lost_to_its_relay_lets_go_of_its_permission_asks_and_a_later_answer_sa
     let refused = hooks
         .answer("3", &id, "allow", the_person(), now)
         .expect_err("an answer reached nothing");
-    assert_eq!(refused, Refused::LinkDown);
+    assert_eq!(refused, crate::harness::asks::Refused::LinkDown);
     assert!(
         refused
             .to_string()
@@ -646,6 +640,125 @@ fn a_host_lost_to_its_relay_lets_go_of_its_permission_asks_and_a_later_answer_sa
 fn the_person() -> crate::harness::asks::Answerer {
     crate::harness::asks::Answerer::admitted(crate::harness::asks::Admitted::LocalUi)
         .expect("the window answers")
+}
+
+/// The window's hook asks, empty.
+fn some_hook_asks() -> Arc<crate::harness::hooked::HookAsks> {
+    Arc::new(crate::harness::hooked::HookAsks::new(Arc::new(
+        crate::harness::asks::Asks::new(),
+    )))
+}
+
+/// A window's heeding, linked over [`LINK`], that holds each permission ask in `hooks` as the
+/// window does.
+fn a_heeding_holding_in(hooks: &Arc<crate::harness::hooked::HookAsks>) -> Arc<Heeding> {
+    let (window, holding) = a_window();
+    let heeding = Arc::new(Heeding::new(Hearing {
+        permission: crate::hookwire::permission::held_in(Arc::clone(hooks), Arc::new(|| {})),
+        ..the_windows(&window, &holding)
+    }));
+    heeding.linked(LINK);
+    heeding
+}
+
+/// A Claude Code permission ask of chat 3, as its hook hands it on.
+fn a_permission() -> Heard {
+    Heard::Permission(PermissionAsked {
+        payload: serde_json::json!({
+            "hook_event_name": "PermissionRequest",
+            "tool_name": "Bash",
+            "tool_input": {"command": "npm test"},
+        }),
+        ..asked(3)
+    })
+}
+
+/// Hears [`a_permission`], handed on as `id` over `link`, on a thread of its own, as the
+/// window's link does: what is replied to its host.
+fn a_permission_heard(heeding: &Arc<Heeding>, link: u64, id: u64) -> mpsc::Receiver<Replied> {
+    let (replies, replied) = mpsc::channel();
+    let heeding = Arc::clone(heeding);
+    std::thread::spawn(move || {
+        let reply: Reply = Arc::new(move |r| {
+            let _ = replies.send(r);
+        });
+        heeding.hear(link, id, a_permission(), reply);
+    });
+    replied
+}
+
+/// #3800: a permission ask taken in line order and lost with its host before the thread that
+/// holds it gets to it is never held: nothing waits for its answer by then.
+#[test]
+fn a_permission_ask_whose_host_is_lost_before_it_is_held_is_never_held() {
+    let hooks = some_hook_asks();
+    let heeding = a_heeding_holding_in(&hooks);
+    assert!(heeding.admit(LINK, 7, &a_permission(), &nothing()));
+
+    heeding.lost_its_host(LINK);
+    let replied = a_permission_heard(&heeding, LINK, 7);
+
+    assert_eq!(
+        replied.recv_timeout(Duration::from_secs(10)),
+        Ok(Replied::Ended),
+        "its host is told it ended"
+    );
+    assert!(
+        hooks.pending(Instant::now()).is_empty(),
+        "the window holds an ask nothing waits for"
+    );
+}
+
+/// The ask a host's link takes after one it lost goes on as before: the mark is that line's.
+#[test]
+fn a_permission_ask_taken_after_its_host_was_lost_is_held() {
+    let hooks = some_hook_asks();
+    let heeding = a_heeding_holding_in(&hooks);
+    heeding.lost_its_host(LINK);
+    assert!(heeding.admit(LINK, 8, &a_permission(), &nothing()));
+
+    let replied = a_permission_heard(&heeding, LINK, 8);
+
+    assert!(matches!(
+        replied.recv_timeout(Duration::from_secs(10)),
+        Ok(Replied::Held { .. })
+    ));
+    assert_eq!(hooks.pending(Instant::now()).len(), 1);
+}
+
+/// A host's word that a hook left names the line by the number it was handed on as over its
+/// own link: the same number over another link is another ask, which stays.
+#[test]
+fn a_hook_that_left_over_another_link_leaves_the_ask_under_its_number_alone() {
+    let hooks = some_hook_asks();
+    let heeding = a_heeding_holding_in(&hooks);
+    let replied = a_permission_heard(&heeding, LINK, 7);
+    assert!(matches!(
+        replied.recv_timeout(Duration::from_secs(10)),
+        Ok(Replied::Held { .. })
+    ));
+
+    heeding.hear(
+        AGAIN,
+        7,
+        Heard::Left {
+            of: 7,
+            closed: true,
+        },
+        nothing(),
+    );
+    assert_eq!(hooks.pending(Instant::now()).len(), 1, "another link's");
+
+    heeding.hear(
+        LINK,
+        9,
+        Heard::Left {
+            of: 7,
+            closed: true,
+        },
+        nothing(),
+    );
+    assert!(hooks.pending(Instant::now()).is_empty(), "its own link's");
 }
 
 /// A host started again numbers its lines from the start: an exec under a number used before
