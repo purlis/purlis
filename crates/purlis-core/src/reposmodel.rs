@@ -25,7 +25,7 @@ use std::collections::BTreeSet;
 use jiff::Timestamp;
 use serde::Serialize;
 
-use crate::sweep::{BranchFate, Folder, Kept, RemovedWhy, Removal, SetAsideWhy};
+use crate::sweep::{BranchFate, Folder, Kept, Removal, RemovedWhy, SetAsideWhy};
 
 /// **The model the Repos view draws** (design §7.1).
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -594,7 +594,9 @@ pub fn state(facts: &Facts) -> FolderState {
     if facts.mark.is_some() || facts.gone {
         return FolderState::Unfinished;
     }
-    // Rule 2: its commits reached its base and nothing but a holder keeps it. A held finished
+    // Rule 2: its commits reached its base and nothing but a holder keeps it. Until F1's held
+    // reading (R-026) names the chat, `by` is the sweep's own words for the hold, as
+    // `Kept::Held` says them ("an open chat stands in it"). A held finished
     // folder is Finished(Held), never due (C93); its needs-you facts are dropped (C46).
     if let Some(removal) = &reading.finished {
         let mut holder = None;
@@ -698,28 +700,33 @@ pub fn tally<'a>(rows: impl IntoIterator<Item = &'a FolderRow>) -> (Counts, Tota
     for row in rows {
         let count = match &row.state {
             FolderState::NotRead => continue,
-            // Drawn in the group it was in, which its state no longer says: in no count, and
-            // F1 places it (design §2.2, rule 1).
-            FolderState::Removing { .. } => {
-                totals.folders += 1;
-                continue;
-            }
-            FolderState::NeedsYou(_) => &mut counts.needs_you,
-            FolderState::Working => &mut counts.working,
-            FolderState::Unfinished => &mut counts.unfinished,
-            FolderState::Dormant { .. } => &mut counts.dormant,
-            FolderState::Gone => &mut counts.gone,
+            FolderState::NeedsYou(_) => Some(&mut counts.needs_you),
+            FolderState::Working => Some(&mut counts.working),
+            FolderState::Unfinished => Some(&mut counts.unfinished),
+            FolderState::Dormant { .. } => Some(&mut counts.dormant),
+            FolderState::Gone => Some(&mut counts.gone),
             FolderState::Finished(removal) => {
                 match removal {
                     Removal::Due | Removal::Proposed(_) => counts.finished_can_go += 1,
                     Removal::Held { .. } => counts.finished_held += 1,
                     Removal::SetAside { .. } => counts.set_aside += 1,
-                    _ => {}
+                    // Left out of what can go now: not worked in, young, on another disk,
+                    // retrying or failed (design §2.2); M1 decides each against `can_go`.
+                    Removal::NotWorkedIn { .. }
+                    | Removal::Young { .. }
+                    | Removal::OtherDisk
+                    | Removal::Retrying(_)
+                    | Removal::Failed(_) => {}
                 }
-                &mut counts.finished
+                Some(&mut counts.finished)
             }
+            // Drawn in the group it was in, which its state no longer says: in no count, and
+            // F1 places it (design §2.2, rule 1).
+            FolderState::Removing { .. } => None,
         };
-        *count += 1;
+        if let Some(count) = count {
+            *count += 1;
+        }
         totals.folders += 1;
         if !matches!(row.size, Size::Known { .. }) {
             totals.unmeasured += 1;

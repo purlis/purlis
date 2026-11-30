@@ -12,8 +12,7 @@
 use std::path::{Path, PathBuf};
 
 /// Every type design §7.1 names, and the module that holds its one definition. The sweep's
-/// `Removal` and `Why`, which the model carries too, are left out: a score of other modules
-/// have a type of each name.
+/// `Removal`, which the model carries too, is left out: other modules have a type of that name.
 const OWNED: &[(&str, &str)] = &[
     ("ReposModel", "src/reposmodel.rs"),
     ("Disk", "src/reposmodel.rs"),
@@ -52,6 +51,7 @@ const OWNED: &[(&str, &str)] = &[
     ("SetAsideWhy", "src/sweep.rs"),
     ("FailWhy", "src/sweep.rs"),
     ("BranchFate", "src/sweep.rs"),
+    ("RemovedWhy", "src/sweep.rs"),
 ];
 
 /// Types of the same name that mean something else, by the file they are in (relative to
