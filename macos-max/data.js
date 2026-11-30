@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796029469630,
+  "lastUpdate": 1796032782463,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -480,6 +480,78 @@ window.BENCHMARK_DATA = {
             "value": 42.5,
             "unit": "ms",
             "extra": "median of 10 switches: 58, 36, 41, 43, 37, 43, 39, 43, 44, 42 ms; worst 58 ms; commit 9366e4243467e8e49de15aa8cb9e84f59350b523, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "98939d1d7885a991782c26e53c943e1733737c13",
+          "message": "K0: phase 0's checkpoint and gate, the composed play over L1-L4 (#8126) (#8345)\n\n* K0 (#8126): the composed play over L1-L4, and phase 0's copy lint test\n\nThe play a_confirm_list_of_chosen_cut_names_opens_above_the_sticky_line_and_gives_focus_back\nin ui/list/ChosenToConfirm.stories.tsx, and phase_0_s_window_strings_pass_the_copy_lint in\ncopy.test.ts. CutWords.stories' word-cut checks move to cutAtWords.testkit.ts so both stories\nhold names to one copy.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N48CCQXTZZF7QCJE7H5BG9\nPurlis-Persona: steward\n\n* K0: the composed play finds a folder by its place, as titles repeat\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N48CCQXTZZF7QCJE7H5BG9\nPurlis-Persona: steward\n\n* K0: the composed play's rows give way as L2's sidebar rows do\n\nA row's name is handed the room giveWay leaves it beside its size, with the dense row's\ninset read from the tokens (denseRowInset, now in cutAtWords.testkit), not a guessed 56 px.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N48CCQXTZZF7QCJE7H5BG9\nPurlis-Persona: steward\n\n* K0: the composed play's picture is the confirm list over the list\n\nTaken with pictureNow while the dialog is up, as ConfirmList's stories do; the line that says\nhow it closed stands under the Panel, never over its rows.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N48CCQXTZZF7QCJE7H5BG9\nPurlis-Persona: steward\n\n* K0: the composed play's baselines, drawn by #8345's own stories run 46365369266\n\n24 pictures, Chromium and WebKit in every cell, pulled with tools/story-baselines-pull.mjs and\nreviewed: the confirm list of four chosen folders over the stuck purlis line, each name cut at a\nword.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N48CCQXTZZF7QCJE7H5BG9\nPurlis-Persona: steward\n\n* MUTATION (reverted next): L1's ⌘/⇧-click capture is gone, to see K0's composed play red\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N48CCQXTZZF7QCJE7H5BG9\nPurlis-Persona: steward\n\n* Revert the L1 mutation (seen red: run 46369987175)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N48CCQXTZZF7QCJE7H5BG9\nPurlis-Persona: steward\n\n* MUTATION (reverted next): L2's word cut cuts by characters, to see K0's composed play red\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N48CCQXTZZF7QCJE7H5BG9\nPurlis-Persona: steward\n\n* Revert the L2 mutation (seen red: run 46372338056)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N48CCQXTZZF7QCJE7H5BG9\nPurlis-Persona: steward\n\n* MUTATION (reverted next): L3's group line does not stick, to see K0's composed play red\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N48CCQXTZZF7QCJE7H5BG9\nPurlis-Persona: steward\n\n* Revert the L3 mutation (seen red: run 46375130660)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N48CCQXTZZF7QCJE7H5BG9\nPurlis-Persona: steward\n\n* MUTATION (reverted next): L4's ConfirmList leaves the first chosen folder out, to see K0's composed play red\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N48CCQXTZZF7QCJE7H5BG9\nPurlis-Persona: steward\n\n* Revert the L4 mutation (seen red: run 46378513486)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N48CCQXTZZF7QCJE7H5BG9\nPurlis-Persona: steward\n\n* K0 review: the copy table is the code's words, and the play reads onAMac\n\nphase_0_s_window_strings_pass_the_copy_lint builds each Window copy row from confirmWords (sizes\nto one decimal, D26.3) and holds it to the table's words, so a reworded string is red; P2's\nnotice is read in taskBranchActs.tsx. Its comment says it refuses debt in phase 0's files. The\ncomposed play takes its toggle key from onAMac, as the list does.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N48CCQXTZZF7QCJE7H5BG9\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T09:14:49Z",
+          "tree_id": "57f5db614b7472d0a0e7b606fd2c050cf886004e",
+          "url": "https://github.com/purlis/purlis/commit/98939d1d7885a991782c26e53c943e1733737c13"
+        },
+        "date": 1796032772907,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 42, 42, 38, 41, 44, 41, 42, 37, 45 ms; worst 58 ms; commit 98939d1d7885a991782c26e53c943e1733737c13, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 46, 44, 58, 46, 44, 43, 42, 43, 42 ms; worst 58 ms; commit 98939d1d7885a991782c26e53c943e1733737c13, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 49, 49, 48, 52, 52, 52, 50, 53, 54 ms; worst 54 ms; commit 98939d1d7885a991782c26e53c943e1733737c13, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 51, 51, 46, 52, 46, 48, 44, 52, 65 ms; worst 65 ms; commit 98939d1d7885a991782c26e53c943e1733737c13, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 42, 39, 39, 38, 40, 40, 40, 40, 39 ms; worst 47 ms; commit 98939d1d7885a991782c26e53c943e1733737c13, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 41, 41, 39, 37, 40, 38, 38, 37, 40 ms; worst 41 ms; commit 98939d1d7885a991782c26e53c943e1733737c13, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 42, 44, 43, 41, 44, 42, 44, 44, 48 ms; worst 48 ms; commit 98939d1d7885a991782c26e53c943e1733737c13, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 36, 41, 41, 38, 43, 43, 43, 43, 46 ms; worst 58 ms; commit 98939d1d7885a991782c26e53c943e1733737c13, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
