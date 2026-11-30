@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796035081097,
+  "lastUpdate": 1796038291956,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -624,6 +624,78 @@ window.BENCHMARK_DATA = {
             "value": 41.5,
             "unit": "ms",
             "extra": "median of 10 switches: 57, 32, 39, 43, 42, 41, 39, 43, 43, 40 ms; worst 57 ms; commit d9cfded8d3276dbfaf8bc50ae716f4a862244dde, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "ed59c7e733b16ab8b88cd9525858b71bb581c2a5",
+          "message": "B5 checks the two starts overlap; the relaunch test says why a launch didn't come up (#8396, #8344) (#8405)\n\n* B5 asserts the two starts were on their way at once, not a ratio of times (#8396)\n\nThe bound (the slower start at once under twice one alone) flaked at 2.06 on the remote\nDocker pool: the rig's machines share one runner's processors, and a 0.5 s start is mostly\nfixed cost, so a busy runner and a queue drew the same times (round 2 of run 46366704259:\n0.517 s and 1.036 s). B5 now watches the window's own marks of each start sent and answered\n(enginedownload) and requires both on their way at the same moment in every round: a window\nthat queues one start behind the other never has them so. A stand-in pair serialised by a\nmutex fails the measure; the times are still printed.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NV1EFKRCQN53NDQQBQMF4V\nPurlis-Persona: steward\n\n* The relaunch test says what else of the app runs when a launch does not come up (#8344)\n\nRun 46332900120's 'restarted-to-update is still there' was not a race: take_restart runs in\nsetup, before the question the launch answers, and launches 4 to 6 never reached setup. Each\nstopped at 'building' for its whole 90 s. Polling the marker would wait out the same failure.\nSo a launch that does not come up now lists the other copies of purlis-app still running\n(the single-instance socket in /tmp is one name for every copy of the build), an app SIGTERM\ndoes not end in 3 s is killed and its steps say so, and the marker check says when its launch\nnever reached setup.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NV1EFKRCQN53NDQQBQMF4V\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T10:24:49Z",
+          "tree_id": "b2267a83e54262fd72fa7d0de7d5be0254ef2a11",
+          "url": "https://github.com/purlis/purlis/commit/ed59c7e733b16ab8b88cd9525858b71bb581c2a5"
+        },
+        "date": 1796038282916,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 40, 40, 42, 42, 40, 40, 42, 40, 39 ms; worst 47 ms; commit ed59c7e733b16ab8b88cd9525858b71bb581c2a5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 46, 44, 46, 45, 42, 43, 44, 43, 45 ms; worst 56 ms; commit ed59c7e733b16ab8b88cd9525858b71bb581c2a5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 51, 46, 53, 66, 52, 45, 52, 53, 50 ms; worst 66 ms; commit ed59c7e733b16ab8b88cd9525858b71bb581c2a5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 49, 51, 48, 50, 58, 47, 51, 51, 46 ms; worst 58 ms; commit ed59c7e733b16ab8b88cd9525858b71bb581c2a5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 41, 42, 38, 59, 40, 38, 38, 41, 50 ms; worst 59 ms; commit ed59c7e733b16ab8b88cd9525858b71bb581c2a5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 42, 39, 38, 39, 39, 41, 39, 39, 38 ms; worst 42 ms; commit ed59c7e733b16ab8b88cd9525858b71bb581c2a5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 41, 43, 42, 41, 43, 42, 45, 42, 41 ms; worst 45 ms; commit ed59c7e733b16ab8b88cd9525858b71bb581c2a5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 59, 45, 40, 39, 36, 43, 43, 44, 43, 41 ms; worst 59 ms; commit ed59c7e733b16ab8b88cd9525858b71bb581c2a5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
