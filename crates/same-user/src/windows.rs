@@ -48,13 +48,12 @@ const BACKUP_SEMANTICS: u32 = 0x0200_0000;
 /// `FILE_SHARE_READ | FILE_SHARE_WRITE`, and never `FILE_SHARE_DELETE`: while the handle is
 /// open, nobody can rename or delete what it holds.
 const SHARE_NO_DELETE: u32 = 0x1 | 0x2;
-/// `READ_CONTROL | WRITE_DAC | WRITE_OWNER | FILE_READ_ATTRIBUTES`: what reading and setting a
-/// directory's owner and DACL, and its attributes, takes.
-const DIRECTORY_ACCESS: u32 = 0x0002_0000 | 0x0004_0000 | 0x0008_0000 | 0x0080;
-/// [`DIRECTORY_ACCESS`] and `FILE_LIST_DIRECTORY`, for the open that shares nothing: Windows
-/// checks what an open shares against the handles already there only when it asks for some
-/// access to the data, so without this one an open sharing nothing is granted beside them.
-const ALONE_ACCESS: u32 = DIRECTORY_ACCESS | 0x0001;
+/// `READ_CONTROL | WRITE_DAC | WRITE_OWNER | FILE_READ_ATTRIBUTES`, what reading and setting a
+/// directory's owner, DACL and attributes takes, and `FILE_LIST_DIRECTORY`. **The last is what
+/// makes what a handle shares count**: Windows checks and records sharing only for a handle
+/// that has some access to the data, so a handle with none would neither keep a rename out
+/// (sharing no delete) nor be kept out by one already there (sharing nothing).
+const DIRECTORY_ACCESS: u32 = 0x0002_0000 | 0x0004_0000 | 0x0008_0000 | 0x0080 | 0x0001;
 /// `FILE_GENERIC_WRITE | READ_CONTROL | WRITE_DAC | WRITE_OWNER`, for a file this crate makes.
 const NEW_FILE_ACCESS: u32 = 0x0012_0116 | 0x0002_0000 | 0x0004_0000 | 0x0008_0000;
 /// `ERROR_SHARING_VIOLATION`: another handle holds what an open asked to share with nobody.
@@ -433,7 +432,7 @@ impl PrivateDirectory {
             // any other handle that reads, writes or deletes it is open, and set private
             // through that; then the checks below are made again on the handle that is held.
             let alone = std::fs::OpenOptions::new()
-                .access_mode(ALONE_ACCESS)
+                .access_mode(DIRECTORY_ACCESS)
                 .share_mode(0)
                 .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT)
                 .open(dir)

@@ -431,7 +431,7 @@ fn a_directory_another_handle_holds_cannot_be_opened_sharing_nothing() {
         .open(&dir)
         .unwrap();
     let alone = std::fs::OpenOptions::new()
-        .access_mode(ALONE_ACCESS)
+        .access_mode(DIRECTORY_ACCESS)
         .share_mode(0)
         .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT)
         .open(&dir);
