@@ -228,6 +228,7 @@ fn run_once_is_counted_in_its_own_scope_and_an_act_only_to_accepted() {
                 records: &records,
                 isolation: &isolation,
                 limits: &Limits::default(),
+                stopped: &|| false,
             },
         )
     });

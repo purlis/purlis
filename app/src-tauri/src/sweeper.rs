@@ -61,12 +61,16 @@ fn starting(
         let state = state.clone();
         let built = Built {
             plane: root.clone(),
-            state: Box::new(move || state.map_or_else(|| purlis_core::appstate::made(&root), Ok)),
+            state: Box::new(move || {
+                state
+                    .clone()
+                    .map_or_else(|| purlis_core::appstate::made(&root), Ok)
+            }),
             time: Arc::clone(&time),
             steps: Box::new(move |state| {
                 Box::new(Real {
-                    plane,
-                    open,
+                    plane: plane.clone(),
+                    open: Arc::clone(&open),
                     isolation: crate::gitbroker::isolation(),
                     state,
                 })
@@ -99,10 +103,7 @@ pub(crate) struct Window(pub(crate) Weak<Held>);
 
 /// Who is open, not known.
 pub(crate) fn not_known() -> OpenChats {
-    OpenChats {
-        unknown: true,
-        ..OpenChats::nobody()
-    }
+    purlis_core::sweep::sweeper::not_known()
 }
 
 impl WhoIsOpen for Window {

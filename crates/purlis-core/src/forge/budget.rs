@@ -80,9 +80,10 @@ pub trait Time: Send + Sync {
     /// that must stop sooner waits through [`Time::wait_until_or`].
     fn wait_until(&self, at: u64);
     /// **[`Time::wait_until`], or until stopped**: blocks until [`Time::monotonic`] has reached
-    /// `at`, or `stopped` answers true. `stopped` is asked when the wait begins and each time
-    /// [`Time::wake`] is called on this clock, and never otherwise, so a wake that finds it false
-    /// waits on. Answers whether the time came: `false` for a stop.
+    /// `at`, or `stopped` answers true. `stopped` is asked when the wait begins and after each
+    /// [`Time::wake`] on this clock, so a wake that finds it false waits on; a clock may ask it
+    /// more often (the system clock asks at each pass of its wait), so it must be cheap and
+    /// change nothing. Answers whether the time came: `false` for a stop.
     fn wait_until_or(&self, at: u64, stopped: &dyn Fn() -> bool) -> bool;
     /// Has every [`Time::wait_until_or`] on this clock ask its `stopped` again: called after
     /// what `stopped` reads has changed, as a stop or a new due.

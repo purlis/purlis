@@ -182,6 +182,18 @@ pub struct Run<'a> {
     pub records: &'a dyn Records,
     pub isolation: &'a git::Isolated,
     pub limits: &'a Limits,
+    /// Whether the sweeper is being stopped: from then on who is open reads as not known, so
+    /// every folder not yet judged is kept without reading it, and the run ends soon.
+    pub stopped: &'a (dyn Fn() -> bool + Sync),
+}
+
+/// **Who is open, not known** (R-069): every folder is kept, and no claim is judged.
+pub fn not_known() -> OpenChats {
+    OpenChats {
+        live: None,
+        unknown: true,
+        ..OpenChats::nobody()
+    }
 }
 
 /// **One step of the sweeper** (R-627): `pending` run as `sweep::run` in `Mode::Propose`, with a
@@ -190,8 +202,14 @@ pub struct Run<'a> {
 pub fn run_once(pending: &Pending, with: &Run<'_>) -> Swept {
     let who = Who::here(None, None, None);
     let cache = crate::finished::RequestCache::empty();
-    let at_start = with.open.open_chats();
-    let open = || with.open.open_chats();
+    let open = || {
+        if (with.stopped)() {
+            not_known()
+        } else {
+            with.open.open_chats()
+        }
+    };
+    let at_start = open();
     let asked = Asked {
         scope: pending.scope.clone(),
         mode: Mode::Propose,
@@ -228,8 +246,13 @@ pub trait Steps: Send + Sync {
     fn recover(&self, limiter: &Limiter) {
         let _ = limiter;
     }
-    /// The sweep: one [`run_once`].
-    fn sweep(&self, pending: &Pending, limiter: &Limiter) -> Swept;
+    /// The sweep: one [`run_once`], cut short once `stopped` answers true.
+    fn sweep(
+        &self,
+        pending: &Pending,
+        limiter: &Limiter,
+        stopped: &(dyn Fn() -> bool + Sync),
+    ) -> Swept;
     /// Phase 2's D2: measures folders through the same limiter. Empty in phase 1.
     fn measure(&self, limiter: &Limiter) {
         let _ = limiter;
@@ -245,7 +268,12 @@ pub struct Real {
 }
 
 impl Steps for Real {
-    fn sweep(&self, pending: &Pending, limiter: &Limiter) -> Swept {
+    fn sweep(
+        &self,
+        pending: &Pending,
+        limiter: &Limiter,
+        stopped: &(dyn Fn() -> bool + Sync),
+    ) -> Swept {
         let limits = Limits {
             readers: limiter.width,
             ..Limits::default()
@@ -260,6 +288,7 @@ impl Steps for Real {
                 },
                 isolation: &self.isolation,
                 limits: &limits,
+                stopped,
             },
         )
     }
@@ -294,9 +323,11 @@ struct Shared {
 pub struct Built {
     pub plane: PathBuf,
     /// The project's app state, made on the sweeper's thread; why not, where it could not be.
-    pub state: Box<dyn FnOnce() -> Result<PathBuf, String> + Send>,
+    /// Asked again at each tick until it is made.
+    pub state: Box<dyn Fn() -> Result<PathBuf, String> + Send>,
     pub time: Arc<dyn Time>,
-    pub steps: Box<dyn FnOnce(PathBuf) -> Box<dyn Steps> + Send>,
+    /// The steps it runs, given the app state, once it holds the lock.
+    pub steps: Box<dyn Fn(PathBuf) -> Box<dyn Steps> + Send>,
     pub limits: Limits,
 }
 
@@ -379,9 +410,13 @@ fn records_stamp(state: &Path) -> Vec<(PathBuf, u64, Option<std::time::SystemTim
             return;
         };
         for entry in entries.flatten() {
-            let Ok(meta) = entry.metadata() else {
+            // A link is not followed: one pointing above would never end.
+            let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
                 continue;
             };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
             if meta.is_dir() {
                 each(&entry.path(), into);
             } else {
@@ -421,14 +456,14 @@ pub fn passes_over(pending: &Pending, standing: &Standing) -> bool {
 /// **The thread**: takes the lock, then waits for each due and runs it, until stopped.
 fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
     let stopped = || shared.stopped.load(Ordering::SeqCst);
-    let state = (built.state)();
+    let mut state = (built.state)();
     let mut held = Lock::try_in(state.as_deref().map_err(String::as_str));
-    let steps = (built.steps)(state.clone().unwrap_or_default());
+    let mut steps = None;
     let limiter = Limiter {
         width: built.limits.readers,
     };
     let time = &*built.time;
-    let every = every_folder(&built.plane);
+    let mut every = every_folder(&built.plane);
     let mut schedule = Schedule::new(
         built.limits.clone(),
         every.workspaces().into_iter().map(str::to_owned).collect(),
@@ -437,11 +472,11 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
     // The project's open: every folder of every workspace, at once (design §3.3).
     schedule.told(Trigger::ProjectOpened, every.clone(), Timestamp::read(time));
     let mut stamp = None;
-    let note = |held: &Lock, stamp: &mut Option<_>| {
+    let note = |held: &Lock, state: &Result<PathBuf, String>, stamp: &mut Option<_>| {
         let mut seen = lock(&shared.seen);
         seen.standing = Some(held.standing());
         // Another window's records, read again when they changed (R-074).
-        if let (Lock::Refused(Standing::AnotherWindow), Ok(state)) = (held, &state) {
+        if let (Lock::Refused(Standing::AnotherWindow), Ok(state)) = (held, state) {
             let now = Some(records_stamp(state));
             if *stamp != now {
                 *stamp = now;
@@ -449,7 +484,7 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
             }
         }
     };
-    note(&held, &mut stamp);
+    note(&held, &state, &mut stamp);
     while !stopped() {
         let now = Timestamp::read(time);
         for (trigger, scope) in std::mem::take(&mut *lock(&shared.handed)) {
@@ -462,9 +497,11 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                 schedule.ran(&Swept::default(), Timestamp::read(time));
                 continue;
             }
+            let steps =
+                steps.get_or_insert_with(|| (built.steps)(state.clone().unwrap_or_default()));
             let swept = counts.enter(|| {
                 steps.recover(&limiter);
-                let swept = steps.sweep(&pending, &limiter);
+                let swept = steps.sweep(&pending, &limiter, &stopped);
                 steps.measure(&limiter);
                 swept
             });
@@ -487,10 +524,16 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
             counts.enter(counting::note_a_wakeup);
             // A tick tries the lock again, and reads another window's records again (R-074).
             if !matches!(held, Lock::Held(_)) {
+                // The app state too, where it could not be made before.
+                if state.is_err() {
+                    state = (built.state)();
+                }
                 held = Lock::try_in(state.as_deref().map_err(String::as_str));
-                note(&held, &mut stamp);
-                // Taken over: this app's own open sweep, as the first app's was.
+                note(&held, &state, &mut stamp);
+                // Taken over: this app's own open sweep, as the first app's was, of the
+                // workspaces there now.
                 if matches!(held, Lock::Held(_)) {
+                    every = every_folder(&built.plane);
                     schedule.told(Trigger::ProjectOpened, every.clone(), Timestamp::read(time));
                 }
             }
