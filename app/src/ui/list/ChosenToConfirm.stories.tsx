@@ -228,15 +228,18 @@ export const a_confirm_list_of_chosen_cut_names_opens_above_the_sticky_line_and_
       const first = last - 3;
       if (first < 0) throw new Error("the rows hold no very long branch past purlis's third");
       // A title is carried by several folders, so a folder is found by its place: purlis's
-      // folders are the list's first rows that are not a fold's line.
+      // folders are the list's first rows that are not a fold's line. Rows are read by their
+      // role attribute, not Testing Library's role query, which weighs every one of the 170
+      // rows' visibility on each call: in WebKit this play ran up against its 15 s (#8435).
       const row = (at: number) => {
-        const found = within(list)
-          .getAllByRole("row")
-          .filter((one) => !one.hasAttribute("data-fold"))[at];
+        const found = list.querySelectorAll<HTMLElement>('[role="row"]:not([data-fold])')[at];
         if (found === undefined) throw new Error(`no folder is drawn at ${at + 1}`);
         return found;
       };
-      const line = within(list).getByRole("row", { name: `purlis, ${purlis.length}` });
+      // purlis's line is the first fold's: its name is computed for it alone, not for every row.
+      const line = list.querySelector<HTMLElement>('[role="row"][data-fold]');
+      if (line === null) throw new Error("the list draws no fold's line");
+      await expect(line).toHaveAccessibleName(`purlis, ${purlis.length}`);
 
       // L3: scrolled so the range's first row is a little under the top, purlis's line sticks.
       scroller.scrollTop += boxOf(row(first)).top - boxOf(scroller).top - boxOf(line).height * 3;
@@ -266,7 +269,7 @@ export const a_confirm_list_of_chosen_cut_names_opens_above_the_sticky_line_and_
       await userEvent.keyboard("{/Shift}");
       for (let at = first; at <= last; at++)
         await expect(row(at)).toHaveAttribute("aria-selected", "true");
-      await expect(within(list).getAllByRole("row", { selected: true })).toHaveLength(4);
+      await expect(list.querySelectorAll('[role="row"][aria-selected="true"]')).toHaveLength(4);
       await expect(within(document.body).queryByRole("dialog")).toBeNull();
 
       // L4: Enter on the focused row opens the confirm list of the four chosen folders.
