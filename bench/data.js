@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796013856556,
+  "lastUpdate": 1796014653861,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -62160,6 +62160,48 @@ window.BENCHMARK_DATA = {
             "value": 101.4689665,
             "unit": "ms",
             "extra": "median of 5 runs: 101.048, 101.182, 101.469, 101.554, 102.037 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "1953f6f192d397232a8752670cb4abcf2f3759a8",
+          "message": "ConfirmList cuts its names at words (#7990) (#8349)\n\n* ConfirmList: a story play that every drawn name is cut at a word (red) (#7990)\n\nNamesCutAtWords opens the review list with a very long name going and\nstaying, and holds every drawn name to expectCutAtWords and every label\nto no stylesheet cut. Red on main's ConfirmList, whose names are a\nRowLabel the list's CSS ellipsis cuts inside a word.\n\ncutAtWords.testkit.ts is K0's copy of CutWords.stories' checks, byte for\nbyte, so K0's own commit adds the same file.\n\nPart of #7990\nRefs #8118\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N606C9D2Q3SY40XQ3AT8VS\nPurlis-Persona: steward\n\n* ConfirmList: each list's name room is watched by one observer (red) (#7990)\n\nW1's count for the CutRoom each list will hold: one ResizeObserver per\nlist, on its room, none on an item. Red on main's ConfirmList, which\nwatches no room.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N606C9D2Q3SY40XQ3AT8VS\nPurlis-Persona: steward\n\n* ConfirmList cuts its names at words (#7990)\n\nEach list's items sit in one CutRoom, and each name is a CutWords whose\nless is what its row's edge, its description (which never gives way),\nits Changed mark and its size take, measured with the room's measure in\nthe parts' own font. RowRoom reads the row's edge, gaps and part font\nonce per list each time the room is told a width or font, never in a\nrow (W1). The box's scrollbar gutter is held from the first, so the\nroom a name is cut to does not move as the scrollbar comes.\n\nThe heard name stays whole: the drawn words are aria-hidden beside it.\n\nPart of #7990\nRefs #8118\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N606C9D2Q3SY40XQ3AT8VS\nPurlis-Persona: steward\n\n* ConfirmList review fixes: an empty trail's gap, counts with a width told (#7990)\n\nA staying row draws its trail empty, and its gap is still taken, so the\nname's less counts it. The open's counts with the room told a width are\nrecorded (ItemRowAt 140 at 35 items, 4 a row; RowRoom 4), the fate and\nreason share one span, and the story holds a short name whole.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N606C9D2Q3SY40XQ3AT8VS\nPurlis-Persona: steward\n\n* ConfirmList's story baselines, from PR #8349's stories run 46346217887 (#7990)\n\nEvery ConfirmList picture: names cut at whole words then \"…\" where\nthey were cut inside a word, and NamesCutAtWords' own. Taken with\ntools/story-baselines-pull.mjs and reviewed.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N606C9D2Q3SY40XQ3AT8VS\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T04:16:32Z",
+          "tree_id": "862868f05e96004c96369b40bee1623ee336ae07",
+          "url": "https://github.com/purlis/purlis/commit/1953f6f192d397232a8752670cb4abcf2f3759a8"
+        },
+        "date": 1796014645873,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.519843,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.512, 0.518, 0.520, 0.534, 0.534 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.396574,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.295, 16.383, 16.397, 16.474, 16.659 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.238935,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.891, 101.146, 101.239, 101.272, 101.306 ms"
           }
         ]
       }
