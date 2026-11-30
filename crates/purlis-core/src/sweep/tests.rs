@@ -12,7 +12,7 @@ const GB: u64 = 1_000_000_000;
 fn a_line(trigger: Trigger) -> RemovedLine {
     RemovedLine {
         v: 1,
-        id: "01JDQ0000000000000000000AB".to_owned(),
+        id: ulid::Ulid::from_parts(1_764_000_000_000, 7),
         ts: "2026-11-29T09:12:03Z".to_owned(),
         repo: "purlis".to_owned(),
         title: Some("Fix the merge queue retry".to_owned()),
@@ -150,7 +150,6 @@ fn a_swept_lists_each_kept_folder_with_its_reason() {
 
 #[test]
 fn the_counting_records_fake_sees_every_call_and_writes_nothing() {
-    let dir = tempfile::tempdir().expect("a temp dir");
     let records = Counting::default();
     let seam: &dyn Records = &records;
     let mark = Mark {
@@ -170,11 +169,6 @@ fn the_counting_records_fake_sees_every_call_and_writes_nothing() {
             open_marks: 1,
             lock_mark: 1
         }
-    );
-    assert_eq!(
-        std::fs::read_dir(dir.path()).expect("the dir").count(),
-        0,
-        "the fake writes nothing"
     );
 }
 
@@ -243,6 +237,7 @@ fn each_of_prunes_kept_reasons_maps_onto_one_kept_variant() {
             "Linked",
         ),
         (PruneKept::GoneRecordAlone(gone.clone()), "Not"),
+        (PruneKept::GoneTaskRunning(gone.clone()), "Task"),
         (PruneKept::GoneNotFinished(gone, NotFinished::Ahead), "Not"),
         (PruneKept::Locked, "Locked"),
     ];
@@ -320,28 +315,91 @@ fn limits_default_holds_every_number_the_design_fixes() {
     );
 }
 
-/// `source` with its comments and its string literals blanked, lines kept.
+/// `source` with its comments, string literals and char literals blanked, lines kept: a
+/// string's escapes, a raw string's hashes and a string across lines are followed.
 fn code_only(source: &str) -> String {
+    let chars: Vec<char> = source.chars().collect();
+    let blank = |c: char| if c == '\n' { '\n' } else { ' ' };
     let mut out = String::with_capacity(source.len());
-    for line in source.lines() {
-        let mut kept = String::new();
-        let mut in_str = false;
-        let mut chars = line.chars().peekable();
-        while let Some(c) = chars.next() {
-            if !in_str && c == '/' && chars.peek() == Some(&'/') {
-                break;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        let ident_before = i > 0 && (chars[i - 1].is_alphanumeric() || chars[i - 1] == '_');
+        if c == '/' && next == Some('/') {
+            while i < chars.len() && chars[i] != '\n' {
+                out.push(' ');
+                i += 1;
             }
-            if c == '"' {
-                in_str = !in_str;
-                kept.push(' ');
-                continue;
+        } else if c == '/' && next == Some('*') {
+            while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
+                out.push(blank(chars[i]));
+                i += 1;
             }
-            kept.push(if in_str { ' ' } else { c });
+            out.push_str("  ");
+            i += 2;
+        } else if c == 'r' && matches!(next, Some('"' | '#')) && !ident_before {
+            let hashes = chars[i + 1..].iter().take_while(|c| **c == '#').count();
+            let close: Vec<char> = std::iter::once('"')
+                .chain(std::iter::repeat_n('#', hashes))
+                .collect();
+            out.push_str(&" ".repeat(2 + hashes));
+            i += 2 + hashes;
+            while i < chars.len() && !chars[i..].starts_with(&close) {
+                out.push(blank(chars[i]));
+                i += 1;
+            }
+            out.push_str(&" ".repeat(close.len()));
+            i += close.len();
+        } else if c == '"' {
+            out.push(' ');
+            i += 1;
+            while i < chars.len() && chars[i] != '"' {
+                if chars[i] == '\\' {
+                    out.push(' ');
+                    i += 1;
+                }
+                if let Some(&c) = chars.get(i) {
+                    out.push(blank(c));
+                }
+                i += 1;
+            }
+            out.push(' ');
+            i += 1;
+        } else if c == '\'' && next == Some('\\') {
+            // An escaped char literal: '\'', '\n', '\u{..}'.
+            let len = chars[i + 3..]
+                .iter()
+                .position(|c| *c == '\'')
+                .map_or(1, |at| at + 4);
+            out.push_str(&" ".repeat(len));
+            i += len;
+        } else if c == '\'' && chars.get(i + 2) == Some(&'\'') {
+            out.push_str("   ");
+            i += 3;
+        } else {
+            out.push(c);
+            i += 1;
         }
-        out.push_str(&kept);
-        out.push('\n');
     }
     out
+}
+
+#[test]
+fn the_limit_scan_reads_past_strings_and_chars() {
+    let code = code_only(concat!(
+        "let a = \"a \\\" 30\";\n",
+        "let b = '\"';\n",
+        "let c = '\\'';\n",
+        "let d = r#\"x \" 40\"#;\n",
+        "let e = \"one\n 50 two\";\n",
+        "/* 80 */ let f = 600; // 70\n",
+    ));
+    assert_eq!(
+        numbers_in(&code),
+        [(7, "600".to_owned())],
+        "only the code's own number:\n{code}"
+    );
 }
 
 /// The numbers written in `code`, by line, that are not 0 or 1.

@@ -313,6 +313,9 @@ pub enum PruneKept {
     NotFinished(NotFinished),
     /// Its folder is gone, and only git's record of it is left.
     GoneRecordAlone(finished::Folder),
+    /// Its folder is gone, and its task has not ended: prune says only that git's record is
+    /// left, and the task is what keeps it.
+    GoneTaskRunning(finished::Folder),
     /// Its folder is gone, and its branch is not finished.
     GoneNotFinished(finished::Folder, NotFinished),
     /// git's registration of it is locked.
@@ -345,6 +348,7 @@ impl From<PruneKept> for Kept {
             PruneKept::StandsIn => Self::Held("this chat stands in it".to_owned()),
             PruneKept::NotFinished(NotFinished::LinkedInto(by)) => Self::Linked(by),
             PruneKept::NotFinished(not) => Self::Not(not),
+            PruneKept::GoneTaskRunning(folder) => Self::Task(clears(&folder)),
             PruneKept::GoneRecordAlone(folder) => Self::Not(NotFinished::Unread(clears(&folder))),
             PruneKept::GoneNotFinished(folder, not) => Self::Not(NotFinished::Unread(format!(
                 "{}, and {}",
@@ -438,7 +442,8 @@ pub struct Mark {
 }
 
 /// **A new mark's id**, at the injected clock's wall time: never the system clock, so a test
-/// on a [`crate::forge::budget::VirtualClock`] reads its marks' ages back.
+/// on a [`crate::forge::budget::VirtualClock`] reads its marks' ages back. Ids sort by their
+/// millisecond; two minted in the same one are in no order.
 pub fn mark_id(time: &dyn Time) -> io::Result<ulid::Ulid> {
     let mut random = [0; size_of::<u128>()];
     getrandom::fill(&mut random).map_err(io::Error::other)?;
@@ -454,7 +459,7 @@ pub fn mark_id(time: &dyn Time) -> io::Result<ulid::Ulid> {
 pub struct RemovedLine {
     pub v: u32,
     /// The mark's id.
-    pub id: String,
+    pub id: ulid::Ulid,
     pub ts: String,
     pub repo: String,
     /// The owning task's or chat's title, where one exists.
@@ -512,7 +517,7 @@ pub enum Why {
 #[derive(Serialize, Deserialize)]
 struct OnDisk {
     v: u32,
-    id: String,
+    id: ulid::Ulid,
     ts: String,
     repo: String,
     title: Option<String>,
