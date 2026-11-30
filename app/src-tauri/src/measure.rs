@@ -36,9 +36,9 @@ impl Measure for Du {
     allow(dead_code, reason = "D3's Pressure is its first caller")
 )]
 #[derive(Debug, Default, Clone, Copy)]
-pub(crate) struct Disk;
+pub(crate) struct FreeSpace;
 
-impl Volume for Disk {
+impl Volume for FreeSpace {
     fn free(&self, at: &Path) -> io::Result<(u64, u64)> {
         purlis_core::measure::volume::free(at)
     }

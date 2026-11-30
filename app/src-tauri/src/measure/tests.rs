@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use purlis_core::measure::{Measure, Volume, WalkingMeasure};
 
-use super::{Disk, Du};
+use super::{Du, FreeSpace};
 
 fn sized(at: &std::path::Path, bytes: usize) {
     std::fs::write(at, vec![3u8; bytes]).unwrap();
@@ -74,7 +74,7 @@ fn the_real_and_fake_measure_agree_on_a_temp_tree() {
 #[test]
 fn the_disk_answers_a_size_with_room_in_it() {
     let dir = tempfile::tempdir().unwrap();
-    let (free, size) = Disk.free(dir.path()).unwrap();
+    let (free, size) = FreeSpace.free(dir.path()).unwrap();
     println!("free {free} of {size} bytes");
     assert!(size > 0 && free <= size, "{free} of {size}");
 }
