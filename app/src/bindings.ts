@@ -2422,8 +2422,9 @@ export const commands = {
 	 */
 	signingRemoveEverywhere: () => typedError<SigningDone[], string>(__TAURI_INVOKE("signing_remove_everywhere")),
 	/**
-	 *  **What the Agent identity tab draws**, read fresh. Each row proves itself against GitHub, so
-	 *  it shows what it acts as now.
+	 *  **What the Agent identity tab draws**, read fresh: the project file's lines and the names of the
+	 *  keys an unfinished App left. Since One login it only inspects and removes (#8244): no App's key
+	 *  is used to get a token, and GitHub is not asked.
 	 */
 	agentIdentities: (plane: PlaneId) => typedError<IdentitiesShown, string>(__TAURI_INVOKE("agent_identities", { plane })),
 	/**
@@ -4795,8 +4796,8 @@ export const commands = {
 	poolSetupTryCancel: (pool: string) => __TAURI_INVOKE<void>("pool_setup_try_cancel", { pool }),
 	/**
 	 *  **How each pool this machine keeps stands in the chat picker of `plane`** (#4484): read from
-	 *  what this machine keeps and the plane's personas, with nothing asked of Docker or a runner.
-	 *  It changes nothing.
+	 *  what this machine keeps and its forge accounts (#8244), with nothing asked of Docker, a runner
+	 *  or the keychain. A plane that isn't open is refused. It changes nothing.
 	 */
 	poolSetupInThePicker: (plane: PlaneId) => typedError<PoolInPicker[], string>(__TAURI_INVOKE("pool_setup_in_the_picker", { plane })),
 	/**
@@ -12233,6 +12234,12 @@ export type Kept =
 "missing";
 
 /**
+ *  Why purlis's last look kept a task's folder ([`purlis_core::dispatchrecord::Kept`],
+ *  mirrored for the bindings). The window says each in its words.
+ */
+export type KeptBecause = "chat_open" | "uncommitted" | "ahead" | "unasked" | "closed_not_on_origin" | "ignored" | "linked_into" | "own_git_state" | "other_branch" | "unread";
+
+/**
  *  One **Keep blocked** a person answered here (#1700): what the Inbox's look back lists beside
  *  what was allowed, since a no leaves no grant behind.
  */
@@ -15623,6 +15630,16 @@ export type PoolSetupFailed = {
 	step: string | null,
 };
 
+/**
+ *  **A forge host to sign in to** (#8244): its kind (`github`, `gitlab`), its host, and whether it
+ *  has a browser sign-in; where it has none, the window signs in with a token.
+ */
+export type PoolSetupForge = {
+	kind: string,
+	host: string,
+	browser: boolean,
+};
+
 /**  A host key, as Connect shows it (#6266). */
 export type PoolSetupKey = {
 	algorithm: string,
@@ -15816,6 +15833,8 @@ export type PoolSetupStep = {
 	undo: PoolSetupSee | null,
 	/**  What Set up Docker on another machine, or Connect again, opens Connect with (#6268). */
 	prefill: PoolSetupPrefill | null,
+	/**  The forge host Forge sign-in signs in to (#8244), where the person is signed out there. */
+	forge: PoolSetupForge | null,
 };
 
 /**  The TLS files named for a `tcp://` machine, as Connect's Options show them (#6267). */
@@ -15836,12 +15855,6 @@ export type PoolSetupTried = {
 	failed: PoolSetupFailed | null,
 	/**  The person cancelled it (#4976): nothing was kept, and its chat is closed. */
 	cancelled: boolean,
-	/**
-	 *  What Try it proved of the agent's identity itself (#4490), for the identity's line: a
-	 *  read-only token GitHub made for the App, read with and revoked. None where the identity
-	 *  step's own line stands: no App of Agent identity's, no repo, or a step not done.
-	 */
-	identity: PoolSetupCheck | null,
 	/**
 	 *  **The link's round trip** (#6272, ADR 0123 §6), measured once a chat started on a pool on
 	 *  another machine: `about` is `link`. None for a pool on this machine.
@@ -17711,6 +17724,11 @@ export type RowWorktree = {
 	 *  still stands in it.
 	 */
 	discard: boolean,
+	/**
+	 *  Why purlis's last look kept its folder, as its record says (#8021, D26.7). Empty once
+	 *  it is taken away, and where no look kept it.
+	 */
+	kept: KeptBecause[],
 };
 
 /**  **A rule an offer made**, as the window tells it once the ask's answer went through. */
@@ -21703,14 +21721,12 @@ export type TaskFile = {
 	also: string[],
 };
 
-/**  What a merge did. */
+/**
+ *  What a merge did: the branch it merged. What becomes of the task's folder is not known yet:
+ *  its tidy runs after the merge has answered (#8021), and its record says.
+ */
 export type TaskMerged = {
 	branch: string,
-	/**
-	 *  Whether the task's folder was taken away now that its branch is merged: it held
-	 *  nothing else. One holding an ignored file of the task's stays, with Discard.
-	 */
-	folder_removed: boolean,
 };
 
 /**  A question a task is paused on, as the window shows it to be answered (#1496). */

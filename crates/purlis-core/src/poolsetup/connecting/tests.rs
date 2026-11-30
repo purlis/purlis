@@ -20,7 +20,7 @@ fn remote_facts(connect: Connecting) -> Facts {
         elsewhere: None,
         connect: Some(connect),
         pool: None,
-        identity: Identity::None,
+        identity: Identity::signed_out_of_github(),
         repos: true,
         cluster: super::super::cluster::ClusterFacts::default(),
     }
@@ -1356,4 +1356,30 @@ mod trust_only_on_full_success {
         );
         assert!(read_choices(config.path()).unwrap().declined.is_none());
     }
+}
+
+#[test]
+fn every_word_a_finding_is_told_by_is_one_of_its_causes_and_each_is_said() {
+    // `cause` matches every finding, so its body's words are every word it says.
+    let source = include_str!("../connecting.rs");
+    let body = source
+        .split_once("pub fn cause(finding: &Finding) -> &'static str {")
+        .and_then(|(_, rest)| rest.split_once("\n}\n"))
+        .map(|(body, _)| body)
+        .expect("cause is in connecting.rs");
+    let mut said: Vec<&str> = body
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .chain(
+            body.contains("CONTEXT_MOVED")
+                .then_some(super::CONTEXT_MOVED),
+        )
+        .collect();
+    said.sort_unstable();
+    said.dedup();
+    let mut causes = super::CAUSES.to_vec();
+    causes.sort_unstable();
+
+    assert_eq!(said, causes);
 }

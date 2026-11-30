@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Branch folders for the tests of finished folders (ADR 0110): one cut for a task with its
-//! dispatch record, what git ignores in every folder of a clone, whether a branch is there,
-//! and a line of what a command said as text.
+//! dispatch record, a request squash-merged past a branch's tip, what git ignores in every
+//! folder of a clone, whether a branch is there, and a line of what a command said as text.
 
 use std::path::Path;
 
@@ -13,7 +13,29 @@ use purlis_core::dispatchrecord;
 use purlis_core::repocmd::Say;
 use purlis_core::worktree::git::Isolated;
 
-use super::Fixture;
+use super::{Fixture, git};
+
+/// **A request whose head is `branch` and one commit more, squash-merged** (#5439): the commit
+/// `extra` is made where `branch`'s folder does not see it, and it changes `changed`, a file the
+/// tip has, so the tip's files are not what landed. The tip is then neither on its base nor
+/// carried. Answers the head's commit, which the clone has; the head's branch and folder are
+/// gone, as a forge's merge leaves them.
+pub fn squash_merged_past(f: &Fixture, branch: &str, changed: &str, extra: &str) -> String {
+    git(&f.clone, &["branch", "-q", "pr-head", branch]);
+    let head_tree = f.workspace().join("pr-head-tree");
+    let at = head_tree.to_str().unwrap();
+    git(&f.clone, &["worktree", "add", "-q", at, "pr-head"]);
+    std::fs::write(head_tree.join(changed), format!("{changed}, reviewed\n")).unwrap();
+    f.commit(&head_tree, extra);
+    let head = String::from_utf8_lossy(&git(&head_tree, &["rev-parse", "HEAD"]).stdout)
+        .trim()
+        .to_owned();
+    git(&f.clone, &["merge", "-q", "--squash", "pr-head"]);
+    git(&f.clone, &["commit", "-q", "-m", "squashed request 7"]);
+    git(&f.clone, &["worktree", "remove", "--force", at]);
+    git(&f.clone, &["branch", "-q", "-D", "pr-head"]);
+    head
+}
 
 /// A folder cut for the task `task` as a dispatch cuts one, its record stored, ended or still
 /// running.
@@ -61,6 +83,7 @@ pub fn task_folder(f: &Fixture, task: &str, ended: bool) -> Cut {
                     piece: cut.piece.clone(),
                     branch: Some(cut.branch.clone()),
                     removed: None,
+                    kept: Vec::new(),
                 }),
             },
             brief: "b".to_owned(),

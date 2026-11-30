@@ -802,6 +802,7 @@ fn a_world_with(config: &Path, project: &Path, task: &Task) -> World {
                 piece: "work".to_owned(),
                 branch: Some(task.cut.to_owned()),
                 removed: None,
+                kept: Vec::new(),
             }),
         },
         brief: "do it".to_owned(),

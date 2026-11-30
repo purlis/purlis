@@ -131,15 +131,20 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
     '.state-bar .none on "none ui-text-secondary"',
     '.palette .none on "none ui-text-secondary"',
     '.view-body .none on "none ui-text-secondary"',
-    '.state-bar .pending on "pending ui-text-secondary"',
-    '[data-scope="dialog"] .pending on "pending ui-text-secondary"',
-    '.view-body .pending on "pending ui-text-secondary"',
     '.state-bar .none on "piece-count none ui-text-meta"',
     '.palette .none on "piece-count none ui-text-meta"',
     '.view-body .none on "piece-count none ui-text-meta"',
     '.state-bar .pending on "piece-count pending ui-text-meta"',
     '[data-scope="dialog"] .pending on "piece-count pending ui-text-meta"',
     '.view-body .pending on "piece-count pending ui-text-meta"',
+  ],
+  // The pending sentence wears `ui-text-secondary` on purpose where its view asks for it
+  // (`secondary`, the Explorer's, #1920); `.state-bar`'s is the Changes view's, which asks for no
+  // role, and no view's or dialog's sentence that wears the role is drawn inside the bar.
+  "ui/pending/Pending.tsx": [
+    `.state-bar .pending on "secondary ? "pending ui-text-secondary" : "pending""`,
+    `[data-scope="dialog"] .pending on "secondary ? "pending ui-text-secondary" : "pending""`,
+    `.view-body .pending on "secondary ? "pending ui-text-secondary" : "pending""`,
   ],
   // An ask's row is never an `.inbox-update`, and an update's words wear no role (#5649).
   "InboxAsks.tsx": [
@@ -178,11 +183,12 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
 
 /** How long each file's list may be: it only gets shorter. */
 const CEILING: Readonly<Record<string, number>> = {
-  "Explorer.tsx": 15,
+  "Explorer.tsx": 12,
   "InboxAsks.tsx": 3,
   "NotCloned.tsx": 3,
   "PanelList.tsx": 4,
   "Panels.tsx": 5,
+  "ui/pending/Pending.tsx": 3,
 };
 
 describe("no App.css colour lands on a word that wears a text role (#3917)", () => {
