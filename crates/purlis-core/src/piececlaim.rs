@@ -321,7 +321,7 @@ impl Drop for Claims {
 
 /// Takes workspace `ws`'s claim lock, or says why not. The file is opened through no link.
 pub(crate) fn locked(plane: &Path, ws: &str) -> Result<Claims, String> {
-    hold(plane, ws, None, A_CLAIM_WAITS_AT_MOST).map_err(not_held)
+    hold(plane, ws, None, A_CLAIM_WAITS_AT_MOST, Timestamp::now()).map_err(not_held)
 }
 
 /// The sentence a lock that could not be held is refused in.
@@ -331,7 +331,13 @@ fn not_held(why: std::io::Error) -> String {
 
 /// Takes workspace `ws`'s claim lock for `by` (where a chat asks), waiting `wait` at most, and
 /// writes in it who holds it (#8024); a wait that ends names who held it, and since when.
-fn hold(plane: &Path, ws: &str, by: Option<&Who>, wait: Duration) -> std::io::Result<Claims> {
+fn hold(
+    plane: &Path,
+    ws: &str,
+    by: Option<&Who>,
+    wait: Duration,
+    now: Timestamp,
+) -> std::io::Result<Claims> {
     use std::io::{Read, Seek, SeekFrom, Write};
     let path = lock_path(plane, ws);
     crate::contain::writable(plane, &path).map_err(std::io::Error::other)?;
@@ -368,7 +374,7 @@ fn hold(plane: &Path, ws: &str, by: Option<&Who>, wait: Duration) -> std::io::Re
         Ok(held) => {
             let mut line = serde_json::json!({
                 "pid": std::process::id(),
-                "since": Timestamp::now().to_string(),
+                "since": now.to_string(),
             });
             if let Some(chat) = by.and_then(|by| by.session.as_deref()?.parse::<u32>().ok()) {
                 line["chat"] = chat.into();
@@ -389,6 +395,8 @@ fn hold(plane: &Path, ws: &str, by: Option<&Who>, wait: Duration) -> std::io::Re
                 .and_then(|_| from.take(512).read_to_end(&mut said));
             let holder = read
                 .ok()
+                // Another process stamped its line by its own clock: how long ago is read
+                // against the clock too, never against this run's time.
                 .and_then(|_| holder_said(&said, Timestamp::now()))
                 .map(|holder| format!("; {holder}"))
                 .unwrap_or_default();
@@ -489,7 +497,7 @@ pub fn take_telling(
             act.word()
         ))
     };
-    let _one_at_a_time = hold(plane, &at.workspace, Some(who), A_CLAIM_WAITS_AT_MOST)
+    let _one_at_a_time = hold(plane, &at.workspace, Some(who), A_CLAIM_WAITS_AT_MOST, now)
         .map_err(|why| refused(not_held(why)))?;
     match writer(plane, at, who.chat.as_deref(), live, act) {
         Writer::Yours => Ok(()),
@@ -572,9 +580,9 @@ fn removing_within(
     };
     // A take that loses the race once tries once more before refusing (#8024).
     let take_the_lock = || {
-        hold(plane, &at.workspace, Some(who), wait)
+        hold(plane, &at.workspace, Some(who), wait, now)
             .or_else(|why| match why.kind() {
-                std::io::ErrorKind::TimedOut => hold(plane, &at.workspace, Some(who), wait),
+                std::io::ErrorKind::TimedOut => hold(plane, &at.workspace, Some(who), wait, now),
                 _ => Err(why),
             })
             .map_err(not_held)

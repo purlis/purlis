@@ -847,11 +847,11 @@ fn a_merged_task_folder_is_kept_while_another_folder_s_links_cannot_be_read() {
 }
 
 #[test]
-fn a_merged_folder_goes_and_its_branch_stays_where_git_will_not_delete_it() {
+fn a_merged_folder_goes_with_its_branch_where_the_clone_stands_on_another_branch() {
     purlis_core::unsteered!();
-    // Fold-in 6. The branch landed in the branch it was cut from, but the clone is on another
-    // branch that does not hold it, so `git branch -d` refuses. The folder is removed and the
-    // look says the branch stayed, which the record then says too.
+    // Fold-in 6, moved by R-066 (A1): the branch landed in the branch it was cut from while the
+    // clone is on another branch that does not hold it. `git branch -d` asked the clone's HEAD
+    // and kept it; the one delete function asks the recorded base, and deletes it.
     let f = support::plane_with_clone("api");
     let first = main_at(&f);
     let id = dispatchrecord::mint();
@@ -877,18 +877,18 @@ fn a_merged_folder_goes_and_its_branch_stays_where_git_will_not_delete_it() {
         Forges::none(),
     );
 
-    assert_eq!(tidied, Tidied::FolderRemoved);
+    assert_eq!(tidied, Tidied::Removed);
     assert!(cut.path.symlink_metadata().is_err(), "its folder is gone");
-    assert!(has_branch(&f, &cut.branch), "git kept the branch");
+    assert!(!has_branch(&f, &cut.branch), "its branch went with it");
     let after = dispatchrecord::read(&f.plane, &record).unwrap();
     assert_eq!(
         after.place.worktree.and_then(|tree| tree.removed),
-        Some(Removed::MergedBranchKept)
+        Some(Removed::Merged)
     );
     assert_eq!(
         dispatchplace::standing(&f.plane, &dispatchrecord::read(&f.plane, &record).unwrap())
             .map(dispatchplace::Standing::word),
-        Some("merged-branch-kept")
+        Some("merged")
     );
 }
 

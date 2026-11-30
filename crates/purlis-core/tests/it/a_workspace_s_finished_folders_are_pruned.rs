@@ -1210,7 +1210,7 @@ fn an_on_base_branch_outside_the_clone_s_head_is_deleted() {
         None,
         None,
         &Who::here(None, None, None),
-        jiff::Timestamp::now(),
+        jiff::Timestamp::from_second(1_780_000_000).unwrap(),
         &mut |_| {},
     );
     assert_eq!(code, 0);

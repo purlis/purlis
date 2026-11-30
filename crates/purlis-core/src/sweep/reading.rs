@@ -93,39 +93,73 @@ struct Read {
     /// How its commits stand where it may go but for links, else why it stays; `None` for a
     /// folder outside the scope.
     judged: Option<Result<Commits, PruneKept>>,
+    /// Its branch's commit, read before the judge.
+    tip: Option<String>,
     /// Where its links point, read at its real path; `None` where they could not be read or
     /// it has no path to read ([`finished::linkable`] names those).
     links: Option<Vec<PathBuf>>,
 }
 
 /// A folder that may go, and how its commits stand.
-struct Candidate {
-    folder: Folder,
-    commits: Commits,
-    gone: bool,
+pub(super) struct Candidate {
+    pub(super) folder: Folder,
+    pub(super) commits: Commits,
+    /// Only git's record of it is left.
+    pub(super) gone: bool,
+    /// The commit its branch was at before it was judged: the only one its branch is deleted
+    /// at (#8048, R-056).
+    pub(super) tip: Option<String>,
+}
+
+/// **A workspace read**: what may go, the links between its folders, the folders that are
+/// there, and what stays and why.
+pub(super) struct Reading {
+    pub(super) candidates: Vec<Candidate>,
+    pub(super) links: Vec<finished::Link>,
+    pub(super) remaining: Vec<finished::Folder>,
+    pub(super) kept: Vec<(Folder, PruneKept)>,
+    /// The repos of the workspace in the run's scope, for prune's branches whose folder is gone.
+    pub(super) repos: Vec<String>,
+}
+
+/// **What a run does once it has read**: lists what may go, or removes it.
+pub(super) enum Act {
+    Propose,
+    Remove,
 }
 
 /// **[`super::run`], through `broker`.**
 pub(crate) fn run_through(
     plane: &Path,
     asked: &Asked<'_>,
+    now: jiff::Timestamp,
     say: &mut dyn FnMut(Say),
     broker: &dyn Broker,
 ) -> Swept {
-    let prune = match &asked.mode {
-        Mode::Propose => None,
+    let (act, prune) = match &asked.mode {
+        Mode::Propose => (Act::Propose, None),
         Mode::Prune {
-            dry_run: true,
+            dry_run,
             keep_branches,
             repo,
-        } => Some((*keep_branches, repo.clone())),
-        other => {
-            // Nothing before phase 2's A1 asks it to remove: fail closed, removing nothing.
+        } => (
+            if *dry_run { Act::Propose } else { Act::Remove },
+            Some((*keep_branches, repo.clone())),
+        ),
+        // Auto removes as the person's act does until its own guards come (D-1).
+        Mode::Auto
+        | Mode::You {
+            judge: super::Judge::Finished,
+        } => (Act::Remove, None),
+        other @ Mode::You {
+            judge: super::Judge::AllButCommits,
+        } => {
+            // Put away's judge comes with its own ticket: fail closed, removing nothing.
             tracing::warn!(
                 mode = ?other,
-                "sweep::run proposes in this mode: it removes nothing before A1"
+                "sweep::run proposes in this mode: put away is not built yet"
             );
-            None
+            (Act::Propose, None)
         }
     };
     let because = match asked.records.newer_version() {
@@ -135,16 +169,46 @@ pub(crate) fn run_through(
     };
     let mut swept = Swept::default();
     for ws in asked.scope.workspaces() {
-        let (proposed, kept) = read_workspace(plane, ws, asked, prune.as_ref(), say, broker);
-        swept.proposed.extend(
-            proposed
-                .into_iter()
-                .map(|folder| (folder, Removal::Proposed(because.clone()))),
-        );
-        swept.kept.extend(
-            kept.into_iter()
-                .map(|(folder, why)| (folder, Kept::from(why))),
-        );
+        let Some(reading) = read_workspace(plane, ws, asked, prune.as_ref(), say, broker) else {
+            continue;
+        };
+        let repos = reading.repos.clone();
+        let mut kept = match act {
+            Act::Propose => {
+                let (proposed, kept) = propose(reading, prune.as_ref(), say);
+                swept.proposed.extend(
+                    proposed
+                        .into_iter()
+                        .map(|folder| (folder, Removal::Proposed(because.clone()))),
+                );
+                kept
+            }
+            Act::Remove => {
+                let settled = super::removing::settle(plane, asked, now, reading, say, broker);
+                swept.removed.extend(settled.removed);
+                swept.failed.extend(settled.failed);
+                settled.kept
+            }
+        };
+        kept.sort_by(|a, b| a.0.cmp(&b.0));
+        let kept: Vec<(Folder, Kept)> = kept
+            .into_iter()
+            .map(|(folder, why)| (folder, Kept::from(why)))
+            .collect();
+        // prune's extras (C3): what each folder kept says, and the branches whose folder is
+        // gone.
+        if let Some((keep_branches, _)) = &prune {
+            for (folder, why) in &kept {
+                say(Say::Info(
+                    format!("Kept {}: {}", plain(folder).named(), why.why()).into(),
+                ));
+            }
+            if !keep_branches {
+                let dry_run = matches!(act, Act::Propose);
+                super::removing::gone_branches(plane, ws, &repos, asked, now, dry_run, say);
+            }
+        }
+        swept.kept.extend(kept);
     }
     swept
 }
@@ -158,7 +222,8 @@ fn in_scope(asked: &Asked<'_>, repo: Option<&String>, folder: &Folder) -> bool {
     named && repo.is_none_or(|repo| *repo == folder.repo)
 }
 
-/// The folders of `ws` the run proposes, in the order they could go, and those it keeps.
+/// **Reads every folder of `ws`**: what may go, with how its commits stand and its tip, and
+/// what stays. `None` where git would not list the workspace's folders, said.
 fn read_workspace(
     plane: &Path,
     ws: &str,
@@ -166,12 +231,12 @@ fn read_workspace(
     prune: Option<&(bool, Option<String>)>,
     say: &mut dyn FnMut(Say),
     broker: &dyn Broker,
-) -> (Vec<Folder>, Vec<(Folder, PruneKept)>) {
+) -> Option<Reading> {
     let listed = match finished::folders(plane, ws) {
         Ok(listed) => listed,
         Err(why) => {
             say(Say::Fail(why.into()));
-            return (Vec::new(), Vec::new());
+            return None;
         }
     };
     for (repo, why) in &listed.unread {
@@ -238,11 +303,11 @@ fn read_workspace(
             });
             tip
         },
-        // The tip is read first for #8048; nothing removes before A1, which deletes a branch
-        // only at it.
-        |item, _tip| {
+        // The tip is read first for #8048: a branch is deleted only at it.
+        |item, tip| {
             let mut read = Read {
                 judged: None,
+                tip: tip.clone(),
                 links: None,
             };
             let ran = broker.in_folder(plane, &item.folder, asked.isolation, &mut || {
@@ -254,6 +319,7 @@ fn read_workspace(
                     asked,
                     prune.is_some(),
                     forge,
+                    tip.clone(),
                 );
             });
             // A folder the broker refuses is not read at all, its links neither: it may link
@@ -263,6 +329,7 @@ fn read_workspace(
                     judged: item
                         .judged
                         .then(|| Err(PruneKept::NotFinished(NotFinished::Unread(why.clone())))),
+                    tip: None,
                     links: None,
                 };
             }
@@ -281,6 +348,7 @@ fn read_workspace(
                 folder: item.folder.clone(),
                 commits,
                 gone: item.gone,
+                tip: read.tip,
             }),
             Some(Err(why)) => kept.push((item.folder.clone(), why)),
             None => {}
@@ -296,13 +364,42 @@ fn read_workspace(
         candidates = gone;
         Vec::new()
     });
-    let mut remaining: Vec<finished::Folder> = listed
+    let remaining: Vec<finished::Folder> = listed
         .folders
         .iter()
         .filter(|(_, gone)| !gone)
         .map(|(folder, _)| folder.clone())
         .collect();
-    // A folder that links into another goes before it, as prune removes them.
+    let repos = listed
+        .repos
+        .iter()
+        .filter(|name| repo.is_none_or(|repo| repo == *name))
+        .cloned()
+        .collect();
+    Some(Reading {
+        candidates,
+        links,
+        remaining,
+        kept,
+        repos,
+    })
+}
+
+/// **The folders a reading proposes**, in the order they could go (a folder that links into
+/// another goes before it, as prune removes them), and those it keeps. In prune's dry run each
+/// is said as it would go.
+fn propose(
+    reading: Reading,
+    prune: Option<&(bool, Option<String>)>,
+    say: &mut dyn FnMut(Say),
+) -> (Vec<Folder>, Vec<(Folder, PruneKept)>) {
+    let Reading {
+        mut candidates,
+        links,
+        mut remaining,
+        mut kept,
+        ..
+    } = reading;
     let mut proposed = Vec::new();
     loop {
         let ready: Vec<usize> = candidates
@@ -342,7 +439,7 @@ fn read_workspace(
 }
 
 /// `folder` as `finished` names one: its repo and piece.
-fn plain(folder: &Folder) -> finished::Folder {
+pub(super) fn plain(folder: &Folder) -> finished::Folder {
     finished::Folder {
         repo: folder.repo.clone(),
         piece: folder.piece.clone(),
@@ -377,6 +474,7 @@ fn read_one(
     asked: &Asked<'_>,
     prune: bool,
     forge: finished::Forge<'_>,
+    tip: Option<String>,
 ) -> Read {
     let judged = item.judged.then(|| {
         if item.gone {
@@ -386,7 +484,7 @@ fn read_one(
         }
     });
     let links = path.and_then(finished::link_targets);
-    Read { judged, links }
+    Read { judged, tip, links }
 }
 
 /// How the branch of `folder`, whose folder is already gone, stands where git's record of it

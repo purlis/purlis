@@ -509,12 +509,21 @@ pub struct Mark {
 /// on a [`crate::forge::budget::VirtualClock`] reads its marks' ages back. Ids sort by their
 /// millisecond; two minted in the same one are in no order.
 pub fn mark_id(time: &dyn Time) -> io::Result<ulid::Ulid> {
+    minted(time.wall())
+}
+
+/// [`mark_id`] at a run's time, `now`. A time before the epoch is an error.
+pub fn mark_id_at(now: jiff::Timestamp) -> io::Result<ulid::Ulid> {
+    let wall = u64::try_from(now.as_millisecond())
+        .map_err(|_| io::Error::other("a time before 1970 cannot name a mark"))?;
+    minted(wall)
+}
+
+/// A ULID at `wall` milliseconds, its random part from the system's randomness.
+fn minted(wall: u64) -> io::Result<ulid::Ulid> {
     let mut random = [0; size_of::<u128>()];
     getrandom::fill(&mut random).map_err(io::Error::other)?;
-    Ok(ulid::Ulid::from_parts(
-        time.wall(),
-        u128::from_le_bytes(random),
-    ))
+    Ok(ulid::Ulid::from_parts(wall, u128::from_le_bytes(random)))
 }
 
 /// **One line of Removed** (design §3.6).
@@ -727,20 +736,24 @@ pub mod said {
                                      Update purlis to remove folders here again.";
 }
 
-/// **A run**: reads every folder of `asked.scope` and answers what it proposes and keeps
-/// (design §3.1). Until phase 2's A1 it answers `Mode::Propose` and `Mode::Prune { dry_run:
-/// true, .. }` only, and any other mode as `Propose`, with a warning: nothing is removed and
-/// nothing is written through `asked.records`. In `Mode::Prune` it says each folder that would
-/// go, and each repo it could not list, through `say`, as prune's dry run says them. `now` is
-/// the time of the run, read from A1 on.
+/// **A run** (design §3.1): reads every folder of `asked.scope`, then proposes what may go
+/// (`Mode::Propose`, prune's dry run) or removes it (`Mode::Prune`, `Mode::You { judge:
+/// Judge::Finished }`, and `Mode::Auto`, which removes as the person's act does until its own
+/// guards come, D-1), one folder at a time in link order; and answers what went, what it
+/// proposes, what it keeps and what failed. `Mode::You { judge: Judge::AllButCommits }`
+/// proposes, with a warning, until Put away is built.
+///
+/// Only `Mode::Prune` keeps prune's extras (C3): a gone folder's record cleared, and the
+/// branches whose folder is gone deleted; and it says, through `say`, each line prune prints
+/// between its header and its summary. `now` is the run's time: every removal's id and line
+/// are read from it, never from the clock.
 pub fn run(
     plane: &std::path::Path,
     asked: &Asked<'_>,
     now: jiff::Timestamp,
     say: &mut dyn FnMut(crate::repocmd::Say),
 ) -> Swept {
-    let _ = now;
-    reading::run_through(plane, asked, say, &reading::Checked)
+    reading::run_through(plane, asked, now, say, &reading::Checked)
 }
 
 /// How many times each of [`Records`]' calls was made.
@@ -904,6 +917,7 @@ impl Default for Limits {
 }
 
 mod reading;
+mod removing;
 
 #[cfg(test)]
 mod tests;

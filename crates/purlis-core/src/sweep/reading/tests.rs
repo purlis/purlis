@@ -14,6 +14,11 @@ use crate::sweep::{Asked, Asker, BranchPolicy, Counting, Limits, Mode, Scope, Tr
 use crate::testgit;
 use crate::worktree::git::Isolated;
 
+/// The run's time: a fixed one, never the clock's.
+fn at() -> jiff::Timestamp {
+    jiff::Timestamp::from_second(1_780_000_000).unwrap()
+}
+
 /// Where the judges are: how many run now, the most at once, how many began, and a count
 /// that moves each time a batch is let go.
 #[derive(Default)]
@@ -197,7 +202,8 @@ fn every_git_call_of_a_run_passes_through_the_checked_folder() {
         calls: Mutex::new(Vec::new()),
     };
 
-    let (swept, tally) = counting::counted(|| run_through(&plane, &asked, &mut |_| {}, &broker));
+    let (swept, tally) =
+        counting::counted(|| run_through(&plane, &asked, at(), &mut |_| {}, &broker));
 
     assert_eq!(swept.proposed.len(), 6, "{:?}", swept.kept);
     let mut calls = broker.calls.into_inner().unwrap();
@@ -316,7 +322,7 @@ fn a_folder_the_broker_refuses_keeps_its_workspace_s_folders() {
         refused: folder("site", "lane-0"),
     };
 
-    let swept = run_through(&plane, &asked, &mut |_| {}, &broker);
+    let swept = run_through(&plane, &asked, at(), &mut |_| {}, &broker);
 
     assert_eq!(
         swept

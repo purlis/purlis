@@ -23,8 +23,13 @@ use purlis_core::sweep::{
 };
 use purlis_core::worktree::git::Isolated;
 
-use support::folders::{has_branch, spoken};
+use support::folders::{excluding, has_branch, spoken};
 use support::git;
+
+/// The time every act of these tests is at: a fixed one, never the clock's (R-606).
+fn at() -> jiff::Timestamp {
+    jiff::Timestamp::from_second(1_780_000_000).unwrap()
+}
 
 /// A plain folder `name`, cut from the clone's HEAD as the terminal cuts one.
 fn plain(f: &support::Fixture, name: &str) -> PathBuf {
@@ -38,7 +43,7 @@ fn plain(f: &support::Fixture, name: &str) -> PathBuf {
         None,
         None,
         &Who::here(None, None, None),
-        jiff::Timestamp::now(),
+        at(),
         &mut |_| {},
     );
     assert_eq!(code, 0, "{name} was not cut");
@@ -126,7 +131,7 @@ fn swept(f: &support::Fixture, mode: Mode, records: &dyn sweep::Records) -> (Swe
             limits: &limits,
             trigger,
         },
-        jiff::Timestamp::now(),
+        at(),
         &mut |line: Say| said.push(spoken(&line)),
     );
     (swept, said)
@@ -180,14 +185,22 @@ fn removals_run_one_at_a_time_in_link_order() {
     purlis_core::unsteered!();
     // R-056: each removal starts after the last one ended, and a folder that links into
     // another goes before it.
+    // A lane links its `app/node_modules` into another's, as a shared install does.
     let f = support::plane_with_clone("api");
+    excluding(&f, "node_modules");
+    std::fs::create_dir_all(f.clone.join("app")).unwrap();
+    std::fs::write(f.clone.join("app/package.json"), "{}\n").unwrap();
+    git(&f.clone, &["add", "app/package.json"]);
+    git(&f.clone, &["commit", "-q", "-m", "app"]);
     let into = plain(&f, "into");
+    std::fs::create_dir_all(into.join("app/node_modules/left-pad")).unwrap();
     let linking = plain(&f, "linking");
+    std::os::unix::fs::symlink(
+        into.join("app/node_modules"),
+        linking.join("app/node_modules"),
+    )
+    .unwrap();
     let alone = plain(&f, "alone");
-    std::fs::create_dir_all(linking.join("scratch")).unwrap();
-    git(&f.clone, &["config", "core.excludesFile", "/dev/null"]);
-    std::fs::write(f.clone.join(".git/info/exclude"), "scratch/\n").unwrap();
-    std::os::unix::fs::symlink(into.join("README.md"), linking.join("scratch/pointer")).unwrap();
     let steps = Steps::default();
 
     let (answered, said) = swept(
@@ -242,10 +255,16 @@ fn a_removal_whose_start_cannot_be_recorded_removes_nothing() {
 /// Two planes alike: a finished folder, one ahead of its base, and a branch whose folder is
 /// gone.
 fn a_plane_to_prune() -> support::Fixture {
-    let f = support::plane_with_clone("api");
-    plain(&f, "done");
+    let f = a_plane_with_nothing_to_ask();
     let ahead = plain(&f, "ahead");
     f.commit(&ahead, "only-here");
+    f
+}
+
+/// A finished folder and a branch whose folder is gone: nothing a forge is asked of.
+fn a_plane_with_nothing_to_ask() -> support::Fixture {
+    let f = support::plane_with_clone("api");
+    plain(&f, "done");
     let left = plain(&f, "left");
     git(
         &f.clone,
@@ -272,7 +291,7 @@ fn pruned(f: &support::Fixture, dry_run: bool) -> (u8, Vec<String>) {
             stands_in: None,
         },
         &f.plane,
-        jiff::Timestamp::now(),
+        at(),
         &mut |line| said.push(spoken(&line)),
     );
     (code, said)
@@ -324,7 +343,8 @@ fn a_chat_s_prune_is_run_by_the_app_s_broker() {
     use purlis_core::gitbroker;
     use purlis_core::hookwire::{Answer, GitAsk, GitWork};
     // R-059: a chat's prune is asked of the app, which runs the sweep with the chat's flags.
-    let f = a_plane_to_prune();
+    // Nothing in it asks a forge: the app asks the plane's, where the test asks none.
+    let f = a_plane_with_nothing_to_ask();
     let asker = gitbroker::Asker {
         chat: 4,
         cwd: Some(f.workspace()),
@@ -352,7 +372,7 @@ fn a_chat_s_prune_is_run_by_the_app_s_broker() {
             },
         },
         &Isolated::identity(Some("Tester"), Some("t@e.invalid")),
-        jiff::Timestamp::now(),
+        at(),
     );
     let Answer::Said { lines, code } = answer else {
         panic!("{answer:?}");
