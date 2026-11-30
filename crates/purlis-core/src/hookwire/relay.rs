@@ -939,7 +939,8 @@ impl Relaying {
                 relaying.done(id);
                 relaying.tell(&Heard::Left {
                     of: id,
-                    closed: left == Left::Closed,
+                    // A host lost further on went as a hook that went away does.
+                    closed: left != Left::TimedOut,
                 });
             }),
         })
@@ -1094,8 +1095,9 @@ pub struct Heeding {
     hearing: Arc<Hearing>,
     /// The hook connections whose askers hung up while their asks were answered.
     gone: Mutex<HashSet<u64>>,
-    /// What each permission ask held here is told if the host lets it go first.
-    held: Mutex<HashMap<u64, LetGo>>,
+    /// What each permission ask held here is told if the host lets it go first, by the link it
+    /// came over and the number it was handed on as: a host numbers its lines on each link.
+    held: Mutex<HashMap<(u64, u64), LetGo>>,
     /// The input of each `secret exec` handed on, by the number it was handed on as.
     inputs: Mutex<Inputs>,
     /// What tells each `secret exec` run here from one run before it under the same number.
@@ -1390,14 +1392,25 @@ impl Heeding {
         }
     }
 
-    /// **The host these lines come from is lost to the host that relays them** (#3408): the
-    /// relay's link to it went down, and that host let go of every line it had handed on, so
-    /// none of its `secret exec`s waits for this window any more. Each one's input ends here, one
-    /// taken but not yet begun too, so whatever waits on its asker hears that it went: a run on a
-    /// pool's runner lets go of the person's Ask and reads no vault. The link the lines come over
-    /// stays, and what comes over it next is taken as before. Lost over a link the lines no
-    /// longer come over, it changes nothing, as [`Self::unlinked`] does.
+    /// **The host these lines come from is lost to the host that relays them** (#3408, #3800):
+    /// the relay's link to it went down, and that host let go of every line it had handed on, so
+    /// nothing of it waits for this window any more. Every permission ask held here that came
+    /// over `link` is let go of as [`Left::Lost`], as one whose host said it left is
+    /// ([`Heard::Left`]), so the window's Ask goes and an answer to it says why. Each `secret
+    /// exec`'s input ends here, one taken but not yet begun too, so whatever waits on its asker
+    /// hears that it went: a run on a pool's runner lets go of the person's Ask and reads no
+    /// vault. The link the lines come over stays, and what comes over it next is taken as before.
+    /// Lost over a link the lines no longer come over, no input changes, as [`Self::unlinked`]
+    /// does.
     pub fn lost_its_host(&self, link: u64) {
+        let going: Vec<LetGo> = lock(&self.held)
+            .extract_if(|(on, _), _| *on == link)
+            .map(|(_, left)| left)
+            .collect();
+        // Told out of the hold: the window's hearing takes its own locks.
+        for left in going {
+            left(Left::Lost);
+        }
         let Some((_on, mut inputs)) = self.inputs_on(link) else {
             return;
         };
@@ -1530,9 +1543,9 @@ impl Heeding {
             Heard::Doing(doing) => (self.hearing.doing)(doing),
             Heard::Output(output) => (self.hearing.output)(output),
             Heard::Reason(said) => (self.hearing.reason)(said),
-            Heard::Permission(asked) => self.hold(id, asked, &reply),
+            Heard::Permission(asked) => self.hold((link, id), asked, &reply),
             Heard::Left { of, closed } => {
-                let left = lock(&self.held).remove(&of);
+                let left = lock(&self.held).remove(&(link, of));
                 if let Some(left) = left {
                     left(if closed { Left::Closed } else { Left::TimedOut });
                 }
@@ -1557,9 +1570,9 @@ impl Heeding {
         }
     }
 
-    /// Holds a permission ask here until it is answered, the host lets it go, or it is past
-    /// its deadline.
-    fn hold(&self, id: u64, asked: PermissionAsked, reply: &Reply) {
+    /// Holds a permission ask, handed on as `id` over its link, here until it is answered, the
+    /// host lets it go or is lost, or it is past its deadline.
+    fn hold(&self, id: (u64, u64), asked: PermissionAsked, reply: &Reply) {
         let Some(Waiting {
             answered,
             until,

@@ -577,6 +577,77 @@ fn a_host_lost_to_its_relay_ends_every_secret_execs_input_and_the_link_goes_on()
     assert_eq!(an_exec_heard(&heeding, 9, ECHOES), ran(&["own"]));
 }
 
+/// #3800: a host lost to its relay let go of every line it handed on, so nothing waits for the
+/// answer to a permission ask the window holds for it: the ask goes from the window, as one
+/// whose host said it left does, and an answer given to it afterwards reaches nothing and says
+/// that the link to its runner went down. Lost over another link, it stays.
+#[test]
+fn a_host_lost_to_its_relay_lets_go_of_its_permission_asks_and_a_later_answer_says_why() {
+    use crate::harness::asks::{Asks, Refused};
+    use crate::harness::hooked::HookAsks;
+    let (window, holding) = a_window();
+    let hooks = Arc::new(HookAsks::new(Arc::new(Asks::new())));
+    let heeding = Arc::new(Heeding::new(Hearing {
+        permission: crate::hookwire::permission::held_in(Arc::clone(&hooks), Arc::new(|| {})),
+        ..the_windows(&window, &holding)
+    }));
+    heeding.linked(LINK);
+    let (replies, replied) = mpsc::channel();
+    std::thread::spawn({
+        let heeding = Arc::clone(&heeding);
+        move || {
+            let reply: Reply = Arc::new(move |r| {
+                let _ = replies.send(r);
+            });
+            let asked = PermissionAsked {
+                payload: serde_json::json!({
+                    "hook_event_name": "PermissionRequest",
+                    "tool_name": "Bash",
+                    "tool_input": {"command": "npm test"},
+                }),
+                ..asked(3)
+            };
+            heeding.hear(LINK, 7, Heard::Permission(asked), reply);
+        }
+    });
+    assert!(
+        matches!(
+            replied.recv_timeout(Duration::from_secs(10)),
+            Ok(Replied::Held { .. })
+        ),
+        "the window holds the ask"
+    );
+    let now = Instant::now();
+    let id = hooks.pending(now)[0].id.clone();
+
+    heeding.lost_its_host(AGAIN);
+    assert_eq!(
+        hooks.pending(now).len(),
+        1,
+        "lost over another link: it stays"
+    );
+
+    heeding.lost_its_host(LINK);
+
+    assert!(hooks.pending(now).is_empty(), "the ask is still held");
+    let refused = hooks
+        .answer("3", &id, "allow", the_person(), now)
+        .expect_err("an answer reached nothing");
+    assert_eq!(refused, Refused::LinkDown);
+    assert!(
+        refused
+            .to_string()
+            .contains("link to this chat's runner went down"),
+        "{refused}"
+    );
+}
+
+/// The window, which a person answers from.
+fn the_person() -> crate::harness::asks::Answerer {
+    crate::harness::asks::Answerer::admitted(crate::harness::asks::Admitted::LocalUi)
+        .expect("the window answers")
+}
+
 /// A host started again numbers its lines from the start: an exec under a number used before
 /// the window linked to it again reads only its own input, never what came before (#2271).
 #[test]
