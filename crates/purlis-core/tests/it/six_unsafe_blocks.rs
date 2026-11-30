@@ -23,9 +23,9 @@
 //!    2026-11-10, #5691: own minidumper-child's glue, at the cost of one commented `unsafe`
 //!    call; ADR 0083 as amended that day).
 //! 6. `purlis_same_user`'s `win_ffi`, the Windows-only module of Win32 security and process
-//!    calls: a token's SID, a file's owner and DACL, a process's parent and creation time, a
-//!    named pipe's client (the operator's ruling D27.4, 2026-11-30, #8278; ADR 0031 as amended
-//!    that day), and the NTFS change time G1's ruling allowed (D27.1, #8346), kept in the same
+//!    calls: a token's SID, a file's owner and DACL, a process's parent and creation time (the
+//!    operator's ruling D27.4, 2026-11-30, #8278; ADR 0031 as amended that day; a named pipe's
+//!    client is T5.2b's, D27.6), and the NTFS change time G1's ruling allowed (D27.1, #8346), kept in the same
 //!    module so it is no seventh place. The module is allowed whole, by its one inner `allow`, because each call sits in
 //!    a small safe function of its own; every block in it carries a `SAFETY` comment just above
 //!    it, and it writes no `unsafe fn`, `impl`, `trait` or `extern`.

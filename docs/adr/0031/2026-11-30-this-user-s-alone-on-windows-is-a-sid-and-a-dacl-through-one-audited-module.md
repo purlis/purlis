@@ -57,6 +57,13 @@ kept in the same module (below).
     drive, stream (`:`), wildcard or control character, no trailing dot or space, and is no
     device name (`CON`, `NUL`, `COM1` and the rest, with any extension), per *Windows resolves
     names purlis believes are ordinary* above.
+  - A name can also reach a file by its 8.3 short name (`CREDEN~1`), which is not checked. The
+    names written are purlis's own, from code, not a peer's, so no other name is taken for one:
+    a low risk.
+  - Between a directory's creation and its first open sharing nothing, anyone the parent's
+    inherited DACL gives `WRITE_DAC` could set its DACL and close again. The DACL is then set
+    whole, so what they wrote does not last, and whoever can write DACLs under the parent
+    already holds what the directory would guard: outside this record's threat model.
   - A process's parent comes from one Toolhelp snapshot, and is its parent only if it was
     created no later than the child. Windows keeps a parent's pid after the parent ends, so the
     number can be a newer process's.
@@ -85,3 +92,8 @@ kept in the same module (below).
   `Get-CimInstance` for a parent. A second account on the runner, which this record asked for,
   is still not used. Granting another SID is what the check reads, and the kernel's enforcement
   of a DACL is Windows', not purlis's.
+  With every guard switched off (#8393), the tests of the guards that switch removed were red.
+  Three tests of a guard passed even so, and a test that passes with its guard taken away
+  proves nothing: each of those three has a patch in
+  `crates/same-user/mutants/` that takes its one guard away (the held handle, the length cap,
+  the change time read), and the same workflow requires the test the patch names to fail.

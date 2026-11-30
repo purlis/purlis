@@ -20,6 +20,8 @@ on:
       - rust-toolchain.toml
       - .github/actions/rust-toolchain/**
       - .github/workflows/same-user-windows.yml
+  # By hand too, on any branch: a Windows runner image moves under the job (a new
+  # `windows-latest`), and this is how its proof is asked again without a change to the crate.
   workflow_dispatch:
 
 # Nothing by default: the job names what it needs.
@@ -56,3 +58,30 @@ jobs:
       - name: The crate's tests, on Windows
         if: ${{ !cancelled() }}
         run: cargo test --locked --no-fail-fast -p purlis-same-user
+      # A test that passes with its guard taken away proves nothing (#8278's review). Each patch
+      # in `crates/same-user/mutants/` takes one guard away and names, on its `Test:` line, the
+      # test that must then fail; that test failing is what this step asks, not the build. A
+      # mutant that does not build, or whose test passes or does not run, fails the step.
+      - name: Each guard's test is red without its guard
+        if: ${{ !cancelled() }}
+        run: |
+          failed=0
+          for patch in crates/same-user/mutants/*.patch; do
+            test=$(sed -n 's/^Test: //p' "$patch")
+            git apply "$patch"
+            if ! cargo test --locked -p purlis-same-user --lib --no-run; then
+              echo "::error file=$patch::the mutant does not build"
+              failed=1
+            else
+              cargo test --locked -p purlis-same-user --lib -- --exact "windows::tests::$test" > "$RUNNER_TEMP/mutant.out" 2>&1 || true
+              cat "$RUNNER_TEMP/mutant.out"
+              if grep -qF "test windows::tests::$test ... FAILED" "$RUNNER_TEMP/mutant.out"; then
+                echo "red without its guard: $test ($patch)"
+              else
+                echo "::error file=$patch::$test did not fail without its guard"
+                failed=1
+              fi
+            fi
+            git apply -R "$patch"
+          done
+          exit "$failed"

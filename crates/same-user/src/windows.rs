@@ -238,9 +238,13 @@ pub(crate) fn time_of_filetime(ticks: u64) -> Option<std::time::SystemTime> {
 }
 
 /// When what `path` names last changed, its data or its metadata (renamed, its access list or
-/// attributes set), as NTFS keeps it: `ChangeTime`, in `FILETIME` ticks, which unlike the write
-/// time no program can set back. Read through one handle, following a link as
-/// `std::fs::metadata` does; a directory too. For G1's manifest identity (D27.1, #8346).
+/// attributes set), as NTFS keeps it: `ChangeTime`, in `FILETIME` ticks. It moves on any change
+/// to the data or the metadata, and ordinary tools and `SetFileTime` leave it alone, so a tool
+/// that sets the write time back does not hide a change from it. It is not proof against this
+/// user: a program holding `FILE_WRITE_ATTRIBUTES` can set it to anything through
+/// `SetFileInformationByHandle`. It finds a change that was not meant, not one made to hide.
+/// Read through one handle, following a link as `std::fs::metadata` does; a directory too. For
+/// G1's manifest identity (D27.1, #8346).
 pub fn change_time(path: &Path) -> io::Result<u64> {
     let opened = std::fs::OpenOptions::new()
         .access_mode(FILE_READ_ATTRIBUTES)
