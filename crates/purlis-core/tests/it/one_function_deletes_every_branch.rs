@@ -366,12 +366,26 @@ fn a_commit_only_a_hidden_ref_holds_counts_as_unreachable() {
     // commit a hidden ref holds is still the folder's alone.
     let f = support::plane_with_clone("api");
     let lane = f.workspace().join("lane-folder");
-    git(&f.clone, &["worktree", "add", "-q", "-b", "lane", lane.to_str().unwrap()]);
+    git(
+        &f.clone,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "lane",
+            lane.to_str().unwrap(),
+        ],
+    );
     f.commit(&lane, "only here");
     let held = sha(&lane, "HEAD");
     git(
         &f.clone,
-        &["update-ref", &format!("refs/purlis/removed/{}", id()), &held],
+        &[
+            "update-ref",
+            &format!("refs/purlis/removed/{}", id()),
+            &held,
+        ],
     );
 
     assert_eq!(
@@ -405,7 +419,11 @@ fn a_commit_only_a_hidden_ref_holds_is_still_listed_as_only_in_the_folder_s_refl
     git(&lane, &["reset", "-q", "--hard", "HEAD~"]);
     git(
         &f.clone,
-        &["update-ref", &format!("refs/purlis/removed/{}", id()), &dropped],
+        &[
+            "update-ref",
+            &format!("refs/purlis/removed/{}", id()),
+            &dropped,
+        ],
     );
 
     let risk = standing::at_risk(&f.plane, &f.ws, &f.repo, "lane")
@@ -414,7 +432,9 @@ fn a_commit_only_a_hidden_ref_holds_is_still_listed_as_only_in_the_folder_s_refl
 
     let own = risk.own.expect("the folder's own git is read");
     assert!(
-        own.reflog_only.iter().any(|line| line.ends_with(" dropped")),
+        own.reflog_only
+            .iter()
+            .any(|line| line.ends_with(" dropped")),
         "{:?}",
         own.reflog_only
     );

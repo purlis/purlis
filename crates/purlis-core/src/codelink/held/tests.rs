@@ -2139,7 +2139,14 @@ fn each_not_all_reading_excludes_the_hidden_refs() {
     init(&repo);
     commit(&repo, "a", "one");
     let held = commit(&repo, "b", "two");
-    git(&repo, &["update-ref", "refs/purlis/removed/01JA0000000000000000000000", &held]);
+    git(
+        &repo,
+        &[
+            "update-ref",
+            "refs/purlis/removed/01JA0000000000000000000000",
+            &held,
+        ],
+    );
     git(&repo, &["reset", "-q", "--hard", "HEAD~"]);
 
     assert!(!reached_here(&repo, &held));

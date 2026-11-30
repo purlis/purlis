@@ -175,10 +175,13 @@ fn own_git(tree: &Path) -> Option<OwnGit> {
         Vec::new()
     } else {
         let named = format!("--max-count={}", super::NAMED + 1);
+        // `--all` is every ref, this HEAD and every other worktree's, less the hidden refs that
+        // keep a removed branch's commits (R-168): those are lost with the folder all the same.
+        // `--exclude` is read only before the `--all` it narrows.
+        let hidden = format!("--exclude={REMOVED}*");
         let mut args = vec!["log", "--format=%h %s", &named];
         args.extend(seen.iter().copied());
-        // `--all` is every ref, this HEAD and every other worktree's.
-        args.extend(["--not", "--all", "--"]);
+        args.extend(["--not", &hidden, "--all", "--"]);
         answered(&args)?.lines().map(str::to_owned).collect()
     };
     own.reflog_only = reflog_only;
