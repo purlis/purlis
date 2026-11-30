@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796020386228,
+  "lastUpdate": 1796024725975,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -62286,6 +62286,48 @@ window.BENCHMARK_DATA = {
             "value": 102.14748,
             "unit": "ms",
             "extra": "median of 5 runs: 101.376, 102.024, 102.147, 102.756, 102.852 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "3426500f7a21c2376c5e9d2bc963626a8188e471",
+          "message": "remote-parity's failure step prints the second machine's logs too (#8351) (#8358)\n\n* B5 on two machines: a second sshd + dind in the remote rig, and B5 in the app's fault suite (#7836)\n\nThe remote parity rig gets a second other machine (dind-two behind sshd-two on\n127.0.0.1:2223, REMOTE_DOCKER_TEST_SECOND_ROUTE and _SECOND_IMAGE), its image\ncopied in beside the first machine's. B5 runs in the app's remote-pool\nbehaviour tests: one window, a pool on each machine, a browser started on each\nat once, neither start waiting for the other, both views drawing. The core's\nignored copy and its todo!() seam reads are deleted.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N56DJHA367NFTDAKW5TTP9\nPurlis-Persona: steward\n\n* B5: warm each runner first, time a start alone, give the second machine its own host key (#7836)\n\nReview: each runner fetches its engine on its first start, so cold starts\nvary with the network; both runners now start and end one first. The two\nstarts at once are held to under twice a start alone and to each other.\nThe second sshd gets a host key of its own, and the meet-and-trust step is\nshared by both pools.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N56DJHA367NFTDAKW5TTP9\nPurlis-Persona: steward\n\n* B5: the second sshd on 2226, B5 run alone, medians of three rounds (#7836)\n\nReview of #8348: 2223 is sshd-podman's (and 2224 the ssh-runner's), so the\nsecond machine's sshd is on 127.0.0.1:2226, which nothing else publishes.\nB5 runs alone in the ci profile (threads-required = num-test-threads), so\nthe other remote-pool cases load neither machine, and prints its times.\nEach start is timed over three rounds, each pool alone and both at once,\nand read by its median: the pairwise 1.5x is the check, under twice the\nslower pool's start alone the bound.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N56DJHA367NFTDAKW5TTP9\nPurlis-Persona: steward\n\n* remote-parity's budget from #8348's passing run (#7836)\n\nRun 46346497143 took 51.5 minutes. The second machine adds about half a\nminute to up.sh, and B5 (run alone) about one and a half to the behaviour\nstep. main's last two runs already took 44 and 47 against the budget of 33.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N56DJHA367NFTDAKW5TTP9\nPurlis-Persona: steward\n\n* remote-parity's failure step prints the second machine's logs too (#8351)\n\ndind-two's containers and sshd-two's and dind-two's logs, each || true,\nunder a machine one / machine two label; the job's header names the\nsecond machine.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NAZPZZ1VMAS6Z3GSWZVT8H\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T06:56:32Z",
+          "tree_id": "21277591561ada5679037bb309073d4afcb157e1",
+          "url": "https://github.com/purlis/purlis/commit/3426500f7a21c2376c5e9d2bc963626a8188e471"
+        },
+        "date": 1796024716871,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.40612400000000004,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.376, 0.390, 0.406, 0.406, 0.421 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6093865,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.557, 16.565, 16.609, 16.624, 16.754 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.2681825,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.658, 100.762, 101.268, 101.734, 102.383 ms"
           }
         ]
       }
