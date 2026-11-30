@@ -6,7 +6,7 @@ import { expect } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import App from "./App";
-import type { Moved, OpenChat } from "./bindings";
+import { PROJECT_READY, type Moved, type OpenChat, type ProjectReady } from "./bindings";
 import { SETTLE_MS as ASKS_SETTLE_MS } from "./asks";
 import { CHAT_EVENTS } from "./chatEvents";
 import { aBatchOf } from "./chatEvents.testkit";
@@ -56,6 +56,15 @@ export type Shape = {
 /** The test's own clock, read for `syncMs`: the real one, taken before a test can hold the
  *  window's still (`projectSwitch.cost.test.tsx`). */
 const clock = performance.now.bind(performance);
+
+/**
+ * **How long a step that builds the shape may wait for the window** (#8106): a split's picker,
+ * and its pane once the chat starts. Nothing measured is read in it, so it holds no budget of a
+ * switch's; it only has to outlast a slow runner. Drawn over twenty to forty panes, the picker
+ * came 0.3 s to 38 s past Testing Library's 5 s with ten copies of this file running at once,
+ * every time with the same asks as on an idle machine: slow, never lost.
+ */
+const BUILDING_MS = 120_000;
 
 export const rootOf = (n: number) => `/home/dev/project-${n}`;
 export const nameOf = (n: number) => `project-${n}`;
@@ -165,6 +174,25 @@ function core(shape: Shape, answers: Answers = {}): Core {
   );
   // Past every session a project was given: a chat a split starts is a new one.
   let started = 1_000;
+  /**
+   * **The core says each project it opens is back** (`project-ready`, #5322), as the real one
+   * does once the project's chats are put back. Unsaid, every project stayed loading for ever,
+   * and 15 s after the mount the window's wall clock had each row say it was still loading and
+   * offer its Retry (`STILL_LOADING_AFTER`, #5323): 42 mounts more in whichever switch that
+   * moment fell in, the third of four on a slow runner (#8106).
+   */
+  const ready = (plane: string) => {
+    const back = chats.get(plane)?.length ?? 0;
+    for (const handler of listening.get(PROJECT_READY) ?? [])
+      window.__TAURI_INTERNALS__.runCallback(handler, {
+        event: PROJECT_READY,
+        id: 1,
+        payload: {
+          plane,
+          outcome: { kind: "ready", back, wanted: back },
+        } satisfies ProjectReady,
+      });
+  };
   mockIPC(async (cmd, args) => {
     const given = (args ?? {}) as Record<string, unknown>;
     const plane = given.plane as string | undefined;
@@ -197,7 +225,11 @@ function core(shape: Shape, answers: Answers = {}): Core {
     if (cmd === "plane_at_launch") return { plane: null, from: null, why: null };
     if (cmd === "planes_to_restore")
       return { windows: [{ planes: roots, active: 0 }], dropped: [], gone: [] };
-    if (cmd === "open_plane") return { plane: given.path, ask: null };
+    if (cmd === "open_plane") {
+      // Back, every chat with it, as the core says once the open has answered (#5322).
+      setTimeout(() => ready(given.path as string));
+      return { plane: given.path, ask: null };
+    }
     if (cmd === "plane_sidebar") {
       const answer = {
         root: plane ?? "",
@@ -473,8 +505,12 @@ export async function switches(shape: Shape, visits: readonly number[]): Promise
     // The tab in front, split until it holds as many panes as the shape says.
     for (let held = screen.getAllByTestId("pane").length; held < (shape.panes ?? 1); held++) {
       fireEvent.click(screen.getAllByRole("button", { name: "Split right" })[0]);
-      fireEvent.click(await screen.findByRole("button", { name: "Start chat" }));
-      await waitFor(() => expect(screen.getAllByTestId("pane")).toHaveLength(held + 1));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Start chat" }, { timeout: BUILDING_MS }),
+      );
+      await waitFor(() => expect(screen.getAllByTestId("pane")).toHaveLength(held + 1), {
+        timeout: BUILDING_MS,
+      });
       await settled(asked);
     }
     // Each split offers its Undo for a few seconds (#4763). The line is put away now, as the
