@@ -31,7 +31,12 @@ export const STILL_LOADING_AFTER = 15_000;
  * for one whose open was refused: its row says the error and offers Retry (#5324).
  */
 export type ProjectLoad =
-  | { kind: "loading"; since: number }
+  | {
+      kind: "loading";
+      since: number;
+      /** How far the restore under way has got, as a Retry that joined it was told (#8409). */
+      restoring?: { back: number; wanted: number };
+    }
   | { kind: "ready"; back: number; wanted: number }
   | { kind: "failed"; error: string };
 
@@ -78,13 +83,16 @@ export function withoutLoad(
  * error, verbatim, once it has failed (#5324).
  *
  * "Still loading…" after {@link STILL_LOADING_AFTER} with no answer: slow is not failed, and is
- * said apart from it (round 2). "N of M chats back" when only some of its chats came back: the
+ * said apart from it (round 2). "Still restoring: N of M chats back" once a Retry has joined the
+ * restore under way, with how far it had got when it did (#8409). "N of M chats back" when only some of its chats came back: the
  * project is ready, and not failed (round 2).
  */
 export function loadSaid(load: ProjectLoad | undefined, now: number): string | undefined {
   if (load === undefined) return undefined;
   switch (load.kind) {
     case "loading":
+      if (load.restoring !== undefined)
+        return `Still restoring: ${load.restoring.back} of ${load.restoring.wanted} chats back`;
       return now - load.since >= STILL_LOADING_AFTER ? "Still loading…" : "Loading…";
     case "ready":
       return load.back < load.wanted ? `${load.back} of ${load.wanted} chats back` : undefined;

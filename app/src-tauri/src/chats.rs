@@ -9557,6 +9557,26 @@ impl Chats {
             .any(|one| !one.starting && Some(one.number) == front)
     }
 
+    /// How many chats a launch has registered and not started yet, those starting among them.
+    pub(crate) fn still_coming(&self) -> usize {
+        lock(&self.coming).len()
+    }
+
+    /// **Starts one chat through the gate a launch's chats start through** (#8409): a Retry's
+    /// start waits its turn among every project's, and holds its place until its line is
+    /// composed (`crate::restoring::hand_back_here`), as a launch's start does.
+    pub(crate) fn through_the_gate<T>(&self, start: impl FnOnce() -> T) -> T {
+        let place = self.gate.enter(&self.project, &|| crate::restoring::Rank {
+            heavy: true,
+            behind: crate::restoring::is_behind(&self.project),
+            hidden: true,
+        });
+        crate::restoring::hold_here(place);
+        let started = start();
+        crate::restoring::done_here();
+        started
+    }
+
     /// In a test: the gate this project's launch starts its chats through.
     #[cfg(test)]
     pub(crate) fn gate(&self) -> &crate::restoring::Gate {

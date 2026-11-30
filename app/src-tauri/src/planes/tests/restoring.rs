@@ -533,3 +533,78 @@ fn a_chat_forgotten_after_it_did_not_start_keeps_its_closed_record() {
     );
     planes.let_go_of_all();
 }
+
+/// **A project's Retry starts its missing chats through the restore gate** (#8409): a launch
+/// still starting another project's chats keeps its place, and the retried chat waits its turn
+/// with theirs, never starting beside every start the gate lets through.
+#[cfg(unix)]
+#[test]
+fn retrying_a_project_starts_its_missing_chats_through_the_restore_gate() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane_with_chats(&dir.path().join("plane"), 3);
+    let host = Pretend::default();
+    host.refuses_number(2, "its program went");
+    let gate = Arc::new(crate::restoring::Gate::letting(1, Duration::from_secs(60)));
+    crate::restoring::one_gate_in_this_test(Arc::clone(&gate));
+    let (planes, told) = telling_ready(planes_on(&[&host], &dir.path().join("config")));
+    let plane = approve_and_open(&planes, &root);
+    until("the project to say it is ready", || {
+        !told.lock().unwrap().is_empty()
+    });
+    let held = planes.held(&plane).expect("it is held");
+    host.stops_refusing(2);
+    // Another project's start holds the gate's one place.
+    let elsewhere = gate.enter(Path::new("/restoring/elsewhere"), &|| {
+        crate::restoring::Rank {
+            heavy: true,
+            behind: false,
+            hidden: false,
+        }
+    });
+
+    std::thread::scope(|scope| {
+        let retry = scope.spawn(|| planes.retry_project(&plane));
+        // Far longer than a start on this host takes.
+        std::thread::sleep(Duration::from_millis(500));
+        let waited = !retry.is_finished() && held.chats().open_now().len() == 2;
+        drop(elsewhere);
+        let retried = retry.join().expect("the retry").expect("it is held");
+        assert!(waited, "the retried chat started past the gate");
+        assert_eq!(retried.started.len(), 1);
+    });
+    assert_eq!(held.chats().open_now().len(), 3);
+    planes.let_go_of_all();
+}
+
+/// **A Retry while its chats are still starting joins that put back and says how far it has
+/// got** (#8409): the row says "Still restoring: 1 of 3 chats back", and nothing starts twice.
+#[cfg(unix)]
+#[test]
+fn retrying_a_project_still_putting_its_chats_back_says_how_many_are_back_so_far() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane_with_chats(&dir.path().join("plane"), 3);
+    let host = Pretend::default();
+    host.hangs_number(2);
+    host.hangs_number(3);
+    let (planes, told) = telling_ready(planes_on(&[&host], &dir.path().join("config")));
+    let plane = approve_and_open(&planes, &root);
+    let held = planes.held(&plane).expect("it is held");
+    until("the first chat to start", || {
+        held.chats().open_now().len() == 1
+    });
+
+    let retried = planes.retry_project(&plane).expect("it is held");
+
+    assert!(retried.started.is_empty());
+    assert_eq!(
+        retried.restoring,
+        Some(super::StillRestoring { back: 1, wanted: 3 })
+    );
+    host.lets_go(2);
+    host.lets_go(3);
+    until("the project to say it is ready", || {
+        !told.lock().unwrap().is_empty()
+    });
+    assert_eq!(told.lock().unwrap().len(), 1, "told once");
+    planes.let_go_of_all();
+}

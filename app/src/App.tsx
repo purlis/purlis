@@ -789,13 +789,20 @@ function App() {
    * the rail and a waiting task's row in its sidebar. Reopens that project alone, its chats with
    * it, and its row is loading afresh until the core says how it came out (`project-ready`).
    *
+   * **A press on a row still loading joins that load** (#8409): its still-loading time is kept,
+   * and where the core says its restore is still going, the row says how far it has got.
+   *
    * One this window does not hold yet opens, through the gate every open goes through, or goes
    * next if it is still waiting its turn. The core does the rest (`retry_project`).
    */
   const retryProject = useCallback(
     async (path: string): Promise<ProjectRetried | undefined> => {
       const before = loadsNow.current[path];
-      setLoads((was) => ({ ...was, [path]: { kind: "loading", since: Date.now() } }));
+      setLoads((was) => {
+        const load = was[path];
+        if (load?.kind === "loading") return was;
+        return { ...was, [path]: { kind: "loading", since: Date.now() } };
+      });
       if (!planesNow.current.includes(path)) {
         if (turn.current?.waits(path)) {
           turn.current.toFront(path);
@@ -814,6 +821,12 @@ function App() {
         setLoads((was) => ({ ...was, [path]: { kind: "failed", error: said.error } }));
         return undefined;
       }
+      const restoring = said.data.restoring;
+      if (restoring !== null)
+        setLoads((was) => {
+          const load = was[path];
+          return load?.kind === "loading" ? { ...was, [path]: { ...load, restoring } } : was;
+        });
       const ask = said.data.ask;
       if (ask !== null) {
         // Its record read again asks more than this machine approved: nothing ran, and the row

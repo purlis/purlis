@@ -12874,6 +12874,8 @@ export type ProjectReady = {
 export type ProjectRetried = {
 	ask: Ask | null,
 	started: StartedAgain[],
+	/**  How far the restore this press joined has got, where one was still going (#8409). */
+	restoring: StillRestoring | null,
 };
 
 /**  Both files. */
@@ -17608,6 +17610,17 @@ export type StatsRow = {
 	 *  0 in every other grouping.
 	 */
 	misses: number,
+};
+
+/**
+ *  **How far a project's put back still going has got** (#8409): what its row says to a Retry
+ *  that joined it, as "Still restoring: 3 of 12 chats back".
+ */
+export type StillRestoring = {
+	/**  How many of its chats are back so far. */
+	back: number,
+	/**  How many its record held. */
+	wanted: number,
 };
 
 /**  Where a chat's stop stands. */
