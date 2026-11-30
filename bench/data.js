@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795997890028,
+  "lastUpdate": 1795998195648,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -61698,6 +61698,48 @@ window.BENCHMARK_DATA = {
             "value": 101.9005995,
             "unit": "ms",
             "extra": "median of 5 runs: 101.525, 101.530, 101.901, 102.070, 103.013 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "745dc75cb797aef9635439de9d0b9f2467ac0ccf",
+          "message": "The window bench measures a window that paints frames, not LaunchServices' front app (#7737) (#8330)\n\nOn the benchmark Mac (run 46311226246) the paint check before every spec\npassed, then each spec's before-all failed because lsappinfo named no app\nin front at all. Who is in front is a proxy for a window that paints, so\nthe bench now asks the window (framesPainted, from drawn.ts) and calls\nbringToFront only as a best-effort step for a window that paints nothing.\nA window that still paints nothing is refused with the paint check's\ncause and what bringing it forward said, the app in front among it.\n\nfront-window gives System Events 10 s, not the two minutes an Apple Event\nwaited on that Mac at every attempt, and says 'LaunchServices named no app\nin front' instead of passing that off as an app.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MNRZ9MEQH8J7QEA3KMZR0C\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T23:13:15Z",
+          "tree_id": "becc4bbfc113947fe206c7413bab793b097afb34",
+          "url": "https://github.com/purlis/purlis/commit/745dc75cb797aef9635439de9d0b9f2467ac0ccf"
+        },
+        "date": 1795998188755,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6779835000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.659, 0.677, 0.678, 0.678, 0.690 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.617365999999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.501, 16.608, 16.617, 16.663, 16.704 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.9027445,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.151, 101.332, 101.903, 102.248, 102.728 ms"
           }
         ]
       }
