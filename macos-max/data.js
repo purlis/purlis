@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796046979352,
+  "lastUpdate": 1796047621131,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -982,6 +982,78 @@ window.BENCHMARK_DATA = {
             "value": 41.5,
             "unit": "ms",
             "extra": "median of 10 switches: 57, 37, 40, 42, 42, 40, 38, 42, 43, 41 ms; worst 57 ms; commit 3ed0b0d1caeadb1ccf10ebb454d51f2ef7c3a271, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "64c33f1dd9da25b76e34a8eebb0b15ed6a5ad212",
+          "message": "A milestone is carried on the chat's repo; a quoted shell-filled field is no merge (#8360, #8361) (#8419)\n\n#8360: gh sends labelIds/assigneeIds/projectIds as null or [] beside a\nmilestone, and the forge proxy refused any labelIds key as LabelById.\nA null or empty list now names no label. A milestoneId is carried only\nwhen the forge places it in the same repo as the call's other ids;\notherwise it is refused as MilestoneNotCarried, whose advice names the\nREST way. The app's object lookup now places Milestone nodes.\n\n#8361: the unquoted -f milestone=$m stays held (the shell can split it\ninto -X DELETE); its refusal now names the quoted form, which passes on\na fixed non-merge path.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NJ7VK5Z4RVFJ5W16Z1BR95\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T12:28:43Z",
+          "tree_id": "a80547df6475b3b312276e65b245b2899b9f878b",
+          "url": "https://github.com/purlis/purlis/commit/64c33f1dd9da25b76e34a8eebb0b15ed6a5ad212"
+        },
+        "date": 1796047614583,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 41, 41, 41, 42, 41, 45, 43, 41, 42 ms; worst 47 ms; commit 64c33f1dd9da25b76e34a8eebb0b15ed6a5ad212, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 43, 42, 43, 46, 42, 43, 43, 44, 42 ms; worst 53 ms; commit 64c33f1dd9da25b76e34a8eebb0b15ed6a5ad212, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 52,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 46, 48, 65, 52, 68, 57, 47, 52, 66 ms; worst 68 ms; commit 64c33f1dd9da25b76e34a8eebb0b15ed6a5ad212, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 49, 51, 49, 53, 50, 56, 52, 52, 49 ms; worst 56 ms; commit 64c33f1dd9da25b76e34a8eebb0b15ed6a5ad212, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 41, 37, 40, 41, 40, 45, 42, 39, 39 ms; worst 45 ms; commit 64c33f1dd9da25b76e34a8eebb0b15ed6a5ad212, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 40, 40, 35, 40, 37, 39, 38, 38, 41 ms; worst 41 ms; commit 64c33f1dd9da25b76e34a8eebb0b15ed6a5ad212, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 33, 40, 44, 42, 44, 43, 43, 42, 43 ms; worst 44 ms; commit 64c33f1dd9da25b76e34a8eebb0b15ed6a5ad212, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 43, 39, 43, 40, 45, 41, 43, 40, 44 ms; worst 45 ms; commit 64c33f1dd9da25b76e34a8eebb0b15ed6a5ad212, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
