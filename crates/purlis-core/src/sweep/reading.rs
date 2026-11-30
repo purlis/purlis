@@ -198,14 +198,16 @@ fn read_workspace(
     let mut kept: Vec<(Folder, PruneKept)> = Vec::new();
     // A folder the scope names that git does not list is kept: nothing can be read of it.
     if let super::Scope::Folders(named) = &asked.scope {
-        for folder in named.iter().filter(|f| f.ws == ws) {
+        let narrowed = |f: &&Folder| f.ws == ws && repo.is_none_or(|repo| *repo == f.repo);
+        for folder in named.iter().filter(narrowed) {
             if !items.iter().any(|item| &item.folder == folder) {
+                let why = match listed.of(&folder.repo) {
+                    Err(why) => why,
+                    Ok(_) => format!("git has no folder '{}' of {}", folder.piece, folder.repo),
+                };
                 kept.push((
                     folder.clone(),
-                    PruneKept::NotFinished(NotFinished::Unread(format!(
-                        "git has no folder '{}' of {}",
-                        folder.piece, folder.repo
-                    ))),
+                    PruneKept::NotFinished(NotFinished::Unread(why)),
                 ));
             }
         }
@@ -226,6 +228,8 @@ fn read_workspace(
             });
             tip
         },
+        // The tip is read first for #8048; nothing removes before A1, which deletes a branch
+        // only at it.
         |item, _tip| {
             let mut read = Read {
                 judged: None,
@@ -234,6 +238,8 @@ fn read_workspace(
             let ran = broker.in_folder(plane, &item.folder, asked.isolation, &mut || {
                 read = read_one(plane, &listed, item, asked, prune.is_some(), forge);
             });
+            // A folder the broker refuses is not read at all, its links neither: it may link
+            // into any other, so the workspace's folders that are there are kept (fail closed).
             if let Err(why) = ran {
                 read = Read {
                     judged: item
@@ -341,9 +347,10 @@ fn branch_of(listed: &finished::Listed, folder: &Folder) -> Option<String> {
     listed
         .of(&folder.repo)
         .ok()?
-        .into_iter()
+        .iter()
         .find(|p| p.piece == folder.piece)?
         .branch
+        .clone()
 }
 
 /// `folder`'s real path, where it can be read.
@@ -461,7 +468,7 @@ fn why_kept(
         &folder.ws,
         &folder.repo,
         &folder.piece,
-        &listed.of(&folder.repo),
+        listed.of(&folder.repo).as_deref().map_err(String::as_str),
         forge,
     )
     .map_err(PruneKept::NotFinished)
@@ -469,7 +476,7 @@ fn why_kept(
 
 /// What prune's dry run says of a folder that would go: "Would remove api · done, and delete
 /// its branch".
-pub(crate) fn would_go(folder: &finished::Folder, commits: Commits, keep_branches: bool) -> String {
+fn would_go(folder: &finished::Folder, commits: Commits, keep_branches: bool) -> String {
     let named = folder.named();
     let branch = match (commits, keep_branches) {
         (_, true) | (Commits::NoBranch, _) => "",

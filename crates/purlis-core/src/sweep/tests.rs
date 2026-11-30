@@ -610,3 +610,27 @@ fn a_mark_id_carries_the_injected_clock_s_time() {
     assert_eq!(second.timestamp_ms(), 1_764_000_000_001);
     assert!(second > first, "a later mark sorts after an earlier one");
 }
+
+#[test]
+fn the_version_check_reads_any_other_v_as_newer_and_follows_no_link() {
+    let at = |lines: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("removing")).unwrap();
+        std::fs::write(dir.path().join("removing/01J.jsonl"), lines).unwrap();
+        // A link back above the store, which a walk that follows it never leaves.
+        std::os::unix::fs::symlink(dir.path(), dir.path().join("removing/loop")).unwrap();
+        let newer = newer_version_in(&[dir.path()]);
+        (dir, newer)
+    };
+    for (lines, newer) in [
+        ("{\"v\":1}\n", false),
+        ("{\"v\":2}\n", true),
+        ("{\"v\":\"2\"}\n", true),
+        ("{\"v\":1.5}\n", true),
+        ("{\"v\":1}\n{\"v\":2}", false),
+        ("not json\n{\"step\":\"marked\"}\n", false),
+    ] {
+        let (_dir, answer) = at(lines);
+        assert_eq!(answer.expect("the stores read"), newer, "{lines:?}");
+    }
+}

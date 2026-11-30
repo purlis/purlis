@@ -599,7 +599,8 @@ pub trait Records: Sync {
 pub const STORE_V: u64 = 1;
 
 /// **Whether any store under `folders` is a newer purlis's**: a whole line of a `.jsonl` file
-/// below one of them whose `"v"` is above [`STORE_V`]. A folder that is not there holds none;
+/// below one of them with a `"v"` that is not [`STORE_V`], whatever it is (a number above it,
+/// a string, a fraction). Links are not followed. A folder that is not there holds none;
 /// a line that does not parse says nothing of its version (each store has its own rule for
 /// it); a file that cannot be read is an error.
 pub fn newer_version_in(folders: &[&std::path::Path]) -> io::Result<bool> {
@@ -610,8 +611,14 @@ pub fn newer_version_in(folders: &[&std::path::Path]) -> io::Result<bool> {
             Err(why) => return Err(why),
         };
         for entry in entries {
-            let path = entry?.path();
-            if path.is_dir() {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            let path = entry.path();
+            // A link is not followed: one pointing above would never end.
+            if kind.is_symlink() {
+                continue;
+            }
+            if kind.is_dir() {
                 if newer_in(&path)? {
                     return Ok(true);
                 }
@@ -626,7 +633,7 @@ pub fn newer_version_in(folders: &[&std::path::Path]) -> io::Result<bool> {
                 .split_inclusive('\n')
                 .filter_map(|line| line.strip_suffix('\n'))
                 .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-                .any(|line| line.get("v").and_then(serde_json::Value::as_u64) > Some(STORE_V));
+                .any(|line| line.get("v").is_some_and(|v| v.as_u64() != Some(STORE_V)));
             if newer {
                 return Ok(true);
             }
@@ -664,8 +671,6 @@ pub fn run(
     let _ = now;
     reading::run_through(plane, asked, say, &reading::Checked)
 }
-
-pub(crate) use reading::would_go;
 
 /// How many times each of [`Records`]' calls was made.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

@@ -154,13 +154,8 @@ pub fn prune(
         }
         for at in ready.into_iter().rev() {
             let one = candidates.remove(at);
-            let went = asked.dry_run || remove_one(plane, ws, &one, asked, asker, now, say);
+            let went = remove_one(plane, ws, &one, asked, asker, now, say);
             alive::beat();
-            if asked.dry_run {
-                say(Say::Info(
-                    crate::sweep::would_go(&one.folder, one.commits, asked.keep_branches).into(),
-                ));
-            }
             if went {
                 // Only a folder that went lets go of what it linked into.
                 remaining.retain(|f| f != &one.folder);
@@ -193,19 +188,11 @@ pub fn prune(
         }
     }
     say(Say::Info(
-        if asked.dry_run {
-            format!(
-                "Would remove {} and keep {}. Nothing was removed.",
-                counted(removed, "finished folder", "finished folders"),
-                kept.len()
-            )
-        } else {
-            format!(
-                "Removed {}, kept {}.",
-                counted(removed, "finished folder", "finished folders"),
-                kept.len()
-            )
-        }
+        format!(
+            "Removed {}, kept {}.",
+            counted(removed, "finished folder", "finished folders"),
+            kept.len()
+        )
         .into(),
     ));
     code
@@ -493,8 +480,15 @@ fn why_kept(
         return Err(PruneKept::HeldOpen(why));
     }
     let listed = worktree::list(plane, ws, &folder.repo).map_err(|why| why.to_string());
-    finished::own(plane, ws, &folder.repo, &folder.piece, &listed, forge)
-        .map_err(PruneKept::NotFinished)
+    finished::own(
+        plane,
+        ws,
+        &folder.repo,
+        &folder.piece,
+        listed.as_deref().map_err(String::as_str),
+        forge,
+    )
+    .map_err(PruneKept::NotFinished)
 }
 
 /// Removes `one`, held to its claim, and deletes its branch where asked; whether it went.

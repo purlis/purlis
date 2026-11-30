@@ -157,13 +157,12 @@ pub fn own(
     ws: &str,
     repo: &str,
     piece: &str,
-    listed: &Result<Vec<worktree::Piece>, String>,
+    listed: Result<&[worktree::Piece], &str>,
     forge: Forge<'_>,
 ) -> Result<Commits, NotFinished> {
     let unread = |why: String| NotFinished::Unread(why);
     let found = listed
-        .as_ref()
-        .map_err(|why| unread(why.clone()))?
+        .map_err(|why| unread(why.to_owned()))?
         .iter()
         .find(|p| p.piece == piece && p.prunable.is_none())
         .ok_or_else(|| unread(format!("git has no folder '{piece}' of {repo}")))?;
@@ -379,9 +378,9 @@ pub struct Listed {
 impl Listed {
     /// git's list of `repo`'s folders, as this listing read it; `Err` with why where it could
     /// not.
-    pub fn of(&self, repo: &str) -> Result<Vec<worktree::Piece>, String> {
+    pub fn of(&self, repo: &str) -> Result<&[worktree::Piece], String> {
         if let Some((_, pieces)) = self.pieces.iter().find(|(name, _)| name == repo) {
-            return Ok(pieces.clone());
+            return Ok(pieces);
         }
         Err(self
             .unread
@@ -584,7 +583,14 @@ pub fn as_it_stands(
     forge: Forge<'_>,
 ) -> Result<Commits, NotFinished> {
     let listed = worktree::list(plane, ws, repo).map_err(|why| why.to_string());
-    let commits = own(plane, ws, repo, piece, &listed, forge)?;
+    let commits = own(
+        plane,
+        ws,
+        repo,
+        piece,
+        listed.as_deref().map_err(String::as_str),
+        forge,
+    )?;
     let links = links(plane, ws).map_err(|unread| NotFinished::Unread(unread_links(&unread)))?;
     let by = linking_into(
         &links,

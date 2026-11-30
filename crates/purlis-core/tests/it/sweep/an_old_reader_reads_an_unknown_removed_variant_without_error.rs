@@ -64,10 +64,15 @@ fn an_old_reader_reads_an_unknown_removed_variant_without_error() {
         ] {
             for (n, line) in source.lines().enumerate() {
                 let code = line.split("//").next().unwrap_or("");
-                // A match arm that reads one names it before its `=>`; a writer, anywhere.
-                let read_only = code
-                    .find(written)
-                    .is_none_or(|at| code.find("=>").is_some_and(|arm| at < arm));
+                // A value is what writes one: after `=`, after a match arm's `=>`, or as the
+                // `removed` field. A pattern that reads it is none of those.
+                let read_only = code.find(written).is_none_or(|at| {
+                    let before = &code[..at];
+                    !(before.contains("=>")
+                        || before.contains("removed:")
+                        || before.contains("= ")
+                        || before.contains("return"))
+                });
                 assert!(
                     read_only,
                     "{at}:{}: {written} is written before its writer (B3): {line}",
