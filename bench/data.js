@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796024725975,
+  "lastUpdate": 1796026185244,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -62328,6 +62328,48 @@ window.BENCHMARK_DATA = {
             "value": 101.2681825,
             "unit": "ms",
             "extra": "median of 5 runs: 100.658, 100.762, 101.268, 101.734, 102.383 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "fffbce5a2266e9d99582ec2c92d0952d7fa9b837",
+          "message": "A refusal said beside a hibernated chat's band goes: useHibernated reads whether one is held (#8317) (#8379)\n\nA Hibernate on a chat that already reads hibernated, failing with an error or a throw, says a\nrefusal that left the chat's answer as it was, so the effect that clears it never ran again.\nThe effect now also depends on whether a refusal is held, read from the refusals' own store.\n\n\nAssisted-by: claude-code\nPurlis-Chat: 01M8NH71EWF4AA0ZTT7FJA98QD\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T07:13:19Z",
+          "tree_id": "4c6e2fa47e69319913325b4c4b3d2815e9c2f1ce",
+          "url": "https://github.com/purlis/purlis/commit/fffbce5a2266e9d99582ec2c92d0952d7fa9b837"
+        },
+        "date": 1796026174181,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.32460200000000006,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.315, 0.320, 0.325, 0.332, 0.342 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.464259,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.069, 16.221, 16.464, 16.616, 16.762 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.310685,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.598, 100.805, 101.311, 101.549, 101.776 ms"
           }
         ]
       }
