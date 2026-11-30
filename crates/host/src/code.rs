@@ -325,9 +325,19 @@ impl Hosting {
                     refs,
                     checkout,
                     moving,
-                    held: _,
+                    held,
                 } => {
                     let read = take_in(&mut stream, &file, most).await?;
+                    // A send given up on resets its stream, which reads as its end: what came
+                    // short of the length its client named is never taken (1.102, #3070).
+                    if let Some(named) = held.and_then(|held| held.bytes)
+                        && read != named
+                    {
+                        return Err(not_started(format!(
+                            "the bundle came short: {read} of its {named} bytes arrived, so \
+                             nothing was taken"
+                        )));
+                    }
                     blocking(move || {
                         let came = (read > 0).then_some(file.as_path());
                         let heads = match (moving, checkout) {

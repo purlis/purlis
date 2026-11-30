@@ -19161,8 +19161,10 @@ export type SentReport = {
 export type SentSoFar = {
 	/**  The MiB gone so far. */
 	mib: number,
-	/**  The MiB the send carries in all. */
+	/**  The MiB the send carries in all, rounded up. */
 	of_mib: number,
+	/**  Whether every byte of it has gone. */
+	all: boolean,
 };
 
 /**  One session record, as the palette and the Sessions panel name it. */

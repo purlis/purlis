@@ -209,6 +209,7 @@ fn a_send_out_of_its_time_says_the_limit_and_double_it() {
         given: Some(session::CodeHeld {
             most_bytes: 1024,
             within_secs: 0,
+            bytes: None,
         }),
         late: Some(CodeSendTime.limit().waited(10, None)),
         ..SendHeld::fixed(1024)
@@ -314,6 +315,7 @@ fn a_send_where_nothing_moves_ends_stalled_long_before_its_time() {
         most: 1 << 20,
         within: Duration::from_secs(600),
         stalls_after: Duration::from_millis(300),
+        opens_within: Some(Duration::from_millis(300)),
         ..SendHeld::fixed(1 << 20)
     };
 
@@ -389,4 +391,83 @@ fn a_starts_send_says_on_its_step_how_much_of_the_bundle_has_gone() {
     let seen = seen.lock().unwrap().take().expect("the start had a step");
     assert_eq!(seen.name, "code_send");
     assert_eq!(seen.moved, Some((bytes, bytes)));
+}
+
+/// What a runner does with a give: holds the stream it opened for a few seconds, reading none of
+/// it, then gives nothing. What a client writes on that stream stops moving once the link's
+/// window for it is spent: a stall mid-send.
+#[derive(Clone)]
+struct HoldsTheStream;
+
+impl purlis_host::Code for HoldsTheStream {
+    fn take(
+        &self,
+        _project: &Path,
+        _repo: &str,
+        _bundle: Option<&Path>,
+        refs: &[CodeRef],
+        _checkout: Option<&str>,
+    ) -> Result<Vec<CodeRef>, Refusal> {
+        Ok(refs.to_vec())
+    }
+
+    fn give(
+        &self,
+        _project: &Path,
+        _repo: &str,
+        _have: &[String],
+        _into: &Path,
+    ) -> Result<(Vec<CodeRef>, bool), Refusal> {
+        std::thread::sleep(Duration::from_secs(3));
+        Ok((Vec::new(), false))
+    }
+}
+
+/// **A start's send that stalls mid-send says so on its step's line** (#3070): its stream opens
+/// and takes the link's window of it, then nothing more moves; the `code_send` line ends
+/// `refused` with the cause `stalled`.
+#[test]
+fn a_send_that_stalls_mid_send_ends_its_step_refused_as_stalled() {
+    use purlis_session_protocol::steps::{self, Name};
+    let logged = Logged::default();
+    let (runtime, _logs_here) = logging_to(&logged);
+    let home = tempfile::tempdir().unwrap();
+    let link = a_link_moving_code_with(&runtime, home.path(), HoldsTheStream);
+    let bundle = home.path().join("a.bundle");
+    std::fs::write(&bundle, vec![b'x'; 2 << 20]).unwrap();
+    let held = SendHeld {
+        most: 4 << 20,
+        within: Duration::from_secs(600),
+        stalls_after: Duration::from_millis(500),
+        opens_within: Some(Duration::from_secs(5)),
+        bytes: 2 << 20,
+        ..SendHeld::fixed(4 << 20)
+    };
+    let moved = held.moved.clone();
+
+    let stalled = link
+        .send_in_its_step(
+            steps::begin(Name::CodeSend),
+            Some(&bundle),
+            held,
+            move |client, transfer| {
+                Box::pin(async move { client.give_code(PROJECT, REPO, transfer, Vec::new()).await })
+            },
+        )
+        .unwrap_err();
+
+    assert!(stalled.stalled, "{stalled:?}");
+    // It got going before it stalled: mid-send, not before the first byte.
+    assert!(
+        moved.bytes() > 0 && moved.bytes() < 2 << 20,
+        "{}",
+        moved.bytes()
+    );
+    let lines = logged.0.lock().unwrap().clone();
+    let line = lines
+        .lines()
+        .find(|line| line.contains("step code_send"))
+        .unwrap_or_else(|| panic!("no code_send line in {lines}"));
+    assert!(line.contains("refused"), "{line}");
+    assert!(line.contains("cause: stalled"), "{line}");
 }

@@ -679,9 +679,14 @@ use crate::view::{Limits, Views};
 /// runner only to a host of 1.102 or later, so a relay before it, which sends one on to be
 /// refused, is sent none; a window before 1.102 sends none, as before. Nothing changes on the
 /// runner.
+///
+/// 1.103 has a client name its bundle's exact length in a send it holds ([`CodeHeld::bytes`],
+/// #3070), and a host take nothing from a code stream that ends short of it: a send the window
+/// gave up on resets its stream, which Yamux reads as its end. A host before 1.103 ignores the
+/// field and relies on git's check of the pack, as before; a window before names none.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 102,
+    minor: 103,
 };
 
 /// The version that first keeps the window's notes of the programs it relays to another host
@@ -1737,6 +1742,12 @@ pub enum SkillAct {
 pub struct CodeHeld {
     pub most_bytes: u64,
     pub within_secs: u64,
+    /// **The bundle's exact length** (1.102, #3070), where the client sends one: a host of 1.102
+    /// or later takes nothing from a stream that ends short of it, which a send given up on
+    /// leaves, its stream reset (Yamux reads a reset as the end). A host before reads no such
+    /// field and still relies on git's own check of the pack.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<u64>,
 }
 
 /// One ref of a repository and the commit it is at (1.34): what `take_code` names and `code`

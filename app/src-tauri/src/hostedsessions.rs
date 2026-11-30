@@ -183,6 +183,9 @@ struct SendHeld {
     late: Option<purlis_core::poollimits::LimitHit>,
     /// How long nothing may move before the send is given up as stalled.
     stalls_after: Duration,
+    /// How long the host may take to open the code stream, where that is bounded: a start's
+    /// send alone (#3070), whose host opens it as it is asked. A move waits its whole time.
+    opens_within: Option<Duration>,
     /// The bytes of the bundle written on the code stream so far.
     moved: purlis_session_protocol::code::Moved,
     /// The bundle's bytes in all, as measured here before it goes.
@@ -198,6 +201,7 @@ impl SendHeld {
             given: None,
             late: None,
             stalls_after: purlis_session_protocol::code::STALLS_AFTER,
+            opens_within: None,
             moved: purlis_session_protocol::code::Moved::default(),
             bytes: 0,
         }
@@ -1222,6 +1226,14 @@ fn code_not_sent(why: session::CallError) -> NotSent {
         why: code_refused(why),
         refused,
         stalled: false,
+    }
+}
+
+/// A send given up because nothing of it moved (#3070), said as `why`.
+fn stalled_said(why: String) -> NotSent {
+    NotSent {
+        stalled: true,
+        ..NotSent::from(why)
     }
 }
 
@@ -2404,20 +2416,35 @@ impl HostLink {
             return Err(moves_no_code().into());
         }
         // Timed as the start's `code_send` (#7864): the bundle's stream and the host's take.
-        let mut step =
+        let step =
             purlis_session_protocol::steps::begin(purlis_session_protocol::steps::Name::CodeSend);
         let (project, repo) = (project.to_owned(), repo.to_owned());
-        let held = self.held_for_a_send(bundle)?;
+        let held = SendHeld {
+            // Its host opens the stream as it is asked (#3070).
+            opens_within: Some(purlis_session_protocol::code::STALLS_AFTER),
+            ..self.held_for_a_send(bundle)?
+        };
         let given = held.given;
-        // How much has gone, on the start's step line as it goes (#3070).
-        step.moving(&held.moved, held.bytes);
-        let sent = self.write_on_a_stream(bundle, held, move |client, transfer| {
+        self.send_in_its_step(step, bundle, held, move |client, transfer| {
             Box::pin(async move {
                 client
                     .take_code_held(&project, &repo, transfer, refs, checkout, given)
                     .await
             })
-        });
+        })
+    }
+
+    /// **One send, timed as `step`** (#3070): how much of it has gone on the start's step line as
+    /// it goes, and its line's cause `stalled` where nothing of it moved for its stall bound.
+    fn send_in_its_step<T: Send + 'static>(
+        &self,
+        mut step: purlis_session_protocol::steps::Step,
+        file: Option<&Path>,
+        held: SendHeld,
+        ask: impl FnOnce(Arc<Client>, u64) -> Transferred<T>,
+    ) -> Result<T, NotSent> {
+        step.moving(&held.moved, held.bytes);
+        let sent = self.write_on_a_stream(file, held, ask);
         if sent.as_ref().is_err_and(|not_sent| not_sent.stalled) {
             step.found(purlis_session_protocol::steps::Cause::Stalled);
         }
@@ -2736,9 +2763,12 @@ impl HostLink {
             given: (!older).then_some(session::CodeHeld {
                 most_bytes: most,
                 within_secs: within.as_secs(),
+                // So a send given up on is never taken short (1.102, #3070).
+                bytes: bundle.is_some().then_some(size),
             }),
             late: Some(limits.waited(CodeSendTime, minutes, time_highest)),
             stalls_after: purlis_session_protocol::code::STALLS_AFTER,
+            opens_within: None,
             moved: purlis_session_protocol::code::Moved::default(),
             bytes: size,
         })
@@ -2760,6 +2790,7 @@ impl HostLink {
             within,
             late,
             stalls_after,
+            opens_within,
             moved,
             ..
         } = held;
@@ -2770,14 +2801,14 @@ impl HostLink {
         let sent = self.transfer::<_, NotSent>(transfer, within + ANSWER_WITHIN, async move {
             let writing = async move {
                 // Nothing moves while the runner has yet to open the stream either (#3070).
-                let mut stream = tokio::time::timeout(stalls_after, stream)
+                let opens_within = opens_within.unwrap_or(within + ANSWER_WITHIN);
+                let mut stream = tokio::time::timeout(opens_within, stream)
                     .await
-                    .map_err(|_| NotSent {
-                        stalled: true,
-                        ..NotSent::from(format!(
+                    .map_err(|_| {
+                        stalled_said(format!(
                             "the code send stalled: the runner did not open its code stream \
-                             within {} seconds, so it was given up",
-                            stalls_after.as_secs()
+                         within {} seconds, so it was given up",
+                            opens_within.as_secs()
                         ))
                     })?
                     .map_err(|_| no_code_stream())?;
@@ -2803,9 +2834,21 @@ impl HostLink {
                         ..NotSent::from(why.to_string())
                     })?;
                 }
-                tokio::io::AsyncWriteExt::shutdown(&mut stream)
-                    .await
-                    .map_err(|why| NotSent::from(format!("the code stream broke: {why}")))
+                // Its last bytes, held by the link until the runner takes them, are held to the
+                // same bound.
+                tokio::time::timeout(
+                    stalls_after,
+                    tokio::io::AsyncWriteExt::shutdown(&mut stream),
+                )
+                .await
+                .map_err(|_| {
+                    stalled_said(format!(
+                        "the code send stalled: its last bytes were not taken within {} \
+                         seconds, so it was given up",
+                        stalls_after.as_secs()
+                    ))
+                })?
+                .map_err(|why| NotSent::from(format!("the code stream broke: {why}")))
             };
             // The host's answer comes as soon as it refuses, stream or none: a refusal is
             // said at once, never after the bound on a transfer.
@@ -2884,16 +2927,12 @@ impl HostLink {
                 let mut file = tokio::fs::File::create(&into)
                     .await
                     .map_err(|why| format!("the bundle could not be kept: {why}"))?;
-                // A fetch where nothing moves ends too, as a send does (#3070).
-                let read = purlis_session_protocol::code::copy_moving(
-                    &mut stream,
-                    &mut file,
-                    most,
-                    purlis_session_protocol::code::STALLS_AFTER,
-                    &purlis_session_protocol::code::Moved::default(),
-                )
-                .await
-                .map_err(|why| why.to_string())?;
+                // No stall bound here (#3070): the host opens this stream and then bundles, so
+                // a large repository's first byte may come long after it opened.
+                let read =
+                    purlis_session_protocol::code::copy_held_to(&mut stream, &mut file, most)
+                        .await
+                        .map_err(|why| why.to_string())?;
                 tokio::io::AsyncWriteExt::flush(&mut file)
                     .await
                     .map_err(|why| format!("the bundle could not be kept: {why}"))?;

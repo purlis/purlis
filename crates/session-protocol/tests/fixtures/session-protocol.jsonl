@@ -289,3 +289,5 @@
 {"reply":{"re":224,"ok":{"code":{"heads":[{"name":"refs/heads/fix-login","oid":"2222222222222222222222222222222222222222"},{"name":"refs/purlis/snapshots/fix-login","oid":"3333333333333333333333333333333333333333"}]}}}}
 {"call":{"id":225,"command":"start_program","project":"01J9PRJCT00000000000000000","kind":"harness","workspace":"app","harness":"claude"}}
 {"reply":{"re":225,"refused":{"code":"not_answered","why":"the host this one relays to did not answer: the link ended before the host answered: the runner's link was cut"}}}
+{"call":{"id":226,"command":"take_code","project":"01J9PRJCT00000000000000000","repo":"workspaces/app/web","transfer":12,"refs":[{"name":"refs/heads/fix-login","oid":"4e90af629364f93a93f7ad38f3c4d02189bc5dcc"}],"held":{"most_bytes":1073741824,"within_secs":600,"bytes":9}}}
+{"reply":{"re":226,"refused":{"code":"not_started","why":"the bundle came short: 4 of its 9 bytes arrived, so nothing was taken"}}}

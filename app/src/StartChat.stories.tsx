@@ -780,7 +780,8 @@ export const StartingWithALargeSend: Story = {
   args: {
     runsOn: { pool: "builds", level: "project", at_root: false, pools: POOLS, ran_on: POOLS },
     starting: true,
-    readStep: () => Promise.resolve({ name: "code_send", sent: { mib: 120, of_mib: 412 } }),
+    readStep: () =>
+      Promise.resolve({ name: "code_send", sent: { mib: 120, of_mib: 412, all: false } }),
   },
   decorators: [pinnedNow("2026-11-29T12:00:00Z")],
   play: async () => {

@@ -1601,15 +1601,10 @@ fn a_large_first_send_is_measured() {
         let watcher = std::thread::spawn(move || {
             let mut longest = std::time::Duration::ZERO;
             let mut last = (0u64, std::time::Instant::now());
-            let mut first_byte = None;
-            let began = std::time::Instant::now();
             while !stop.load(std::sync::atomic::Ordering::Relaxed) {
                 if let Some(now) = steps::now_for(&start)
                     && let Some((moved, of)) = now.moved
                 {
-                    if moved > 0 && first_byte.is_none() {
-                        first_byte = Some(began.elapsed());
-                    }
                     if moved != last.0 {
                         last = (moved, std::time::Instant::now());
                     } else if moved < of {
@@ -1618,7 +1613,7 @@ fn a_large_first_send_is_measured() {
                 }
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
-            (longest, first_byte)
+            longest
         });
         (done, watcher)
     };
@@ -1633,7 +1628,7 @@ fn a_large_first_send_is_measured() {
     }
     let whole = began.elapsed();
     watching.0.store(true, std::sync::atomic::Ordering::Relaxed);
-    let (longest_quiet, _) = watching.1.join().unwrap();
+    let longest_quiet = watching.1.join().unwrap();
     let took = world.taken.took.lock().unwrap().clone();
     let take: std::time::Duration = took.iter().sum();
 

@@ -116,6 +116,12 @@ where
 /// take), and 800 MiB 79 s (18 s, 5 s); sampled every 50 ms, no byte stopped moving mid-send in
 /// either. A send that keeps moving runs to the pool's longest code send, whose 10 minutes hold
 /// 1 GiB at the half a second a MiB measured through `docker exec` on CI (`poollimits`).
+///
+/// **Its floor: a link slower than about 4 KiB a second is cut as stalled.** Yamux gives a stream
+/// more window only once half of its 256 KiB is read, so a sender waits on each 128 KiB of it; at
+/// under 128 KiB in 30 seconds (about 4.3 KiB/s) a live but slow link waits past this bound and
+/// the send ends. No link a runner is reached over runs that slow; a bound on each write is kept
+/// so a dead one ends.
 pub const STALLS_AFTER: Duration = Duration::from_secs(30);
 
 /// [`copy_held_to`], counting each byte into `moved` as it goes, and given up as

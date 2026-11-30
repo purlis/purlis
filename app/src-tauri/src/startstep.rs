@@ -23,8 +23,10 @@ pub struct StartStep {
 pub struct SentSoFar {
     /// The MiB gone so far.
     pub mib: u32,
-    /// The MiB the send carries in all.
+    /// The MiB the send carries in all, rounded up.
     pub of_mib: u32,
+    /// Whether every byte of it has gone.
+    pub all: bool,
 }
 
 /// **The step under way for the Start `start`**, or none: it has not begun one, has ended, or
@@ -34,12 +36,13 @@ pub struct SentSoFar {
 pub fn start_chat_step(start: String) -> Option<StartStep> {
     let start = purlis_session_protocol::steps::StartId::parse(&start)?;
     let now = purlis_session_protocol::steps::now_for(&start)?;
-    let mib = |bytes: u64| u32::try_from(bytes >> 20).unwrap_or(u32::MAX);
+    let mib = |mib: u64| u32::try_from(mib).unwrap_or(u32::MAX);
     Some(StartStep {
         name: now.name.to_owned(),
         sent: now.moved.map(|(moved, of)| SentSoFar {
-            mib: mib(moved),
-            of_mib: mib(of),
+            mib: mib(moved >> 20),
+            of_mib: mib(of.div_ceil(1 << 20)),
+            all: moved >= of,
         }),
     })
 }
@@ -81,7 +84,8 @@ mod tests {
         let _start = steps::starting(id.clone());
         let step = steps::begin(Name::CodeSend);
         let moved = Moved::default();
-        step.moving(&moved, 412 << 20);
+        // Half a MiB past 412: said as 413, and never as all gone at 412.
+        step.moving(&moved, (412 << 20) + (1 << 19));
         moved.add(120 << 20);
 
         let said = super::start_chat_step(id.as_str().to_owned());
@@ -93,7 +97,8 @@ mod tests {
                 name: "code_send".to_owned(),
                 sent: Some(SentSoFar {
                     mib: 120,
-                    of_mib: 412
+                    of_mib: 413,
+                    all: false,
                 }),
             })
         );
