@@ -225,6 +225,25 @@ describe("PoolSetupTab", () => {
     expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
   });
 
+  it("draws one bar from the kept link's standing, where Pool setup says no state", async () => {
+    core(() => MADE, {
+      pool_setup_standing: () => ({
+        state: "unreachable",
+        cause: "unreachable",
+        attempt: 2,
+        next_try_in_ms: 4000,
+        last_link: [],
+        rtt_ms: null,
+        last_found: null,
+      }),
+    });
+    render(<PoolSetupTab plane="p" />);
+
+    expect(await screen.findByText("Unreachable: pool dev-box")).toBeTruthy();
+    expect(screen.getByText("Try 2")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Try now" })).toHaveLength(1);
+  });
+
   it("Try now tries the forward again, not only a read", async () => {
     const down = {
       ...MADE,

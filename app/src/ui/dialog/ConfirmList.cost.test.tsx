@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { countReactsCommits, renderedBy } from "../../reactCommits.testkit";
 import { pinClock } from "../../rowClock";
@@ -124,6 +124,71 @@ describe("the confirm list's cost, at 35 going (W1, W2)", () => {
       expect(draws("ItemRowAt")).toBe(0);
     } finally {
       pinClock(undefined);
+    }
+  });
+
+  it("draws each item's name a fixed number of times as its room is told its width", async () => {
+    // The room's observer says a width as a browser's does, after the list is laid out.
+    class Told {
+      constructor(private readonly told: ResizeObserverCallback) {}
+      observe(target: Element) {
+        const entry = { target, contentRect: { width: 560 } } as unknown as ResizeObserverEntry;
+        queueMicrotask(() => act(() => this.told([entry], this as unknown as ResizeObserver)));
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", Told);
+    try {
+      open();
+      await screen.findByRole("row", { name: /^28 more: scroll the list$/ });
+      await waitFor(() =>
+        expect(document.querySelectorAll('[data-part="cut-words"][data-fitted]')).toHaveLength(35),
+      );
+      expect({
+        ConfirmList: draws("ConfirmList"),
+        Items: draws("Items"),
+        ItemRow: draws("ItemRow"),
+        ItemRowAt: draws("ItemRowAt"),
+        RowRoom: draws("RowRoom"),
+      }).toEqual({ ConfirmList: 1, Items: 1, ItemRow: 35, ItemRowAt: 140, RowRoom: 4 });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("watches each list's room with one observer, never an item's", async () => {
+    // Each list's name room (`CutRoom`) is watched once; nothing in an item is watched.
+    const watched: Element[] = [];
+    class Watch {
+      observe(target: Element) {
+        watched.push(target);
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", Watch);
+    try {
+      render(
+        <ConfirmList
+          title="Remove what can go?"
+          description="Finished folders are removed."
+          act="Remove"
+          goes={GOES}
+          stays={[{ id: "kept-1", name: "A kept folder", repo: "purlis", reason: "Not finished" }]}
+          bytes={0}
+          unmeasured={0}
+          onAct={() => Promise.resolve()}
+          onClose={() => undefined}
+          returnTo={[]}
+        />,
+      );
+      await screen.findByRole("grid", { name: /^Stays\b/ });
+      const rooms = new Set(watched.filter((one) => one.matches('[data-part="cut-room"]')));
+      expect(rooms.size).toBe(2);
+      expect(watched.filter((one) => one.closest("[data-confirm-item]") !== null)).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 

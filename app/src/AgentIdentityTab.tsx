@@ -25,8 +25,8 @@ import { AlertDialog } from "./ui/dialog/Dialog";
  * login (ADR 0128) is inspected and removed. Nothing new is set up here any more (#8244): chats use
  * the person's own sign-in, and the core refuses every setup. So there is no flow, no persona to
  * tick and no Set up button; an App made and never finished is offered for removal alone. What it
- * shows is read fresh as it opens and after each removal: the project file's lines, the vault's
- * key names, and GitHub.
+ * shows is read fresh as it opens and after each removal: the project file's lines and the vault's
+ * key names. GitHub is asked nothing until a removal, which asks it for the App's page (#8313).
  */
 
 /** A page of GitHub's, opened in the person's browser, or `onFail` told it didn't open. */

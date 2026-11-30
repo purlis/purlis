@@ -254,6 +254,11 @@ export const READS = {
     [{ event: HIBERNATION_CHANGED, about: "project" }],
     { followed: true },
   ),
+  /**
+   * Where a pool's link stands (#7865): Pool setup's strip asks it every few seconds while it is
+   * drawn, since a link's tries move with nothing the core says. It reaches no machine.
+   */
+  poolSetupStanding: readOf("poolSetupStanding", "whileInFlight", []),
 } as const;
 
 /** The options of one of {@link READS}, as its factory makes them: its key carries its type. */

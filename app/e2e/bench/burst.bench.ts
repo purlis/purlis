@@ -209,6 +209,44 @@ describe("bursts and switches", () => {
     };
   });
 
+  // L2's other half (#8012): the keyboard moved between two panes of one tab, both on screen,
+  // one light and one with its whole history, as the tab switch above has them. The pane with
+  // the history is opened first, in a tab of its own, and given it; the light one is split
+  // beside it, so each switch is to one from the other.
+  it("pane switch: to a light pane, and to one with its whole history, in one tab", async () => {
+    const history = scrollingLines(6000);
+    nextLoad(
+      ["--corpus", history.path, "--wait-for-input", "--sentinel", "HEAVY-PANE"].concat([
+        "--interactive",
+      ]),
+    );
+    const heavy = await openTab();
+    await frame(heavy.session);
+    await sleep(500);
+    await job({ kind: "painted", sentinel: "HEAVY-PANE", bytes: history.bytes, type: "\r" });
+
+    nextLoad(["--synthetic", "4096", "--sentinel", "LIGHT-PANE", "--interactive"]);
+    const light = await job<{ session: number }>({
+      kind: "split",
+      direction: "Split right",
+      sentinel: "LIGHT-PANE",
+    });
+
+    const toLight: number[] = [];
+    const toHeavy: number[] = [];
+    for (let n = 0; n < 10; n++) {
+      const h = await job<{ ms: number }>({ kind: "pane switch", session: heavy.session });
+      toHeavy.push(h.ms);
+      const l = await job<{ ms: number }>({ kind: "pane switch", session: light.session });
+      toLight.push(l.ms);
+    }
+    results["pane switch to a light pane"] = summary(toLight);
+    results["pane switch to a pane with 5000 lines of history"] = {
+      ...summary(toHeavy),
+      historyLinesWritten: 6000,
+    };
+  });
+
   it("split: pressed until the new pane has painted", async () => {
     nextLoad(["--synthetic", "4096", "--sentinel", "SPLIT-FIRST", "--interactive"]);
     await openTab();

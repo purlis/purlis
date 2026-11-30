@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { AlertDialog } from "../ui/dialog/Dialog";
-import type { PoolState } from "./poolState";
 
 /**
  * **Forget pool…, asked in Pool setup** (#7191): what stays on the machine if the pool is
@@ -14,7 +13,7 @@ import type { PoolState } from "./poolState";
 
 /** Whether the machine answers in this state: it answered a refused add and a gone runner, and
  *  doesn't answer while unreachable or showing another key. */
-export function machineAnswers(state: PoolState): boolean {
+export function machineAnswers(state: string): boolean {
   return state === "refused" || state === "runner-gone";
 }
 
