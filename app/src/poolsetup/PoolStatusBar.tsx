@@ -105,7 +105,8 @@ function headline(
   const cluster = where.kind === "cluster";
   const name = cluster ? `the cluster (context ${where.context})` : where.host;
   if (state === "refused" && link !== undefined) {
-    const why = link.cause && link.cause !== "refused" ? `: ${CAUSE[link.cause] ?? link.cause}` : "";
+    const why =
+      link.cause && link.cause !== "refused" ? `: ${CAUSE[link.cause] ?? link.cause}` : "";
     return `${name} answered and turned the link away${why}. purlis stopped trying.`;
   }
   switch (state) {
