@@ -431,13 +431,25 @@ pub type Links = Result<Vec<Link>, Vec<String>>;
 /// read into, so a link inside it (a `node_modules/.bin`) is not one. `Err` names every folder
 /// and repo that could not be read, and the workspace where it could not be listed at all.
 pub fn links(plane: &Path, ws: &str) -> Links {
-    let listed = folders(plane, ws).map_err(|why| vec![format!("the workspace ({why})")])?;
+    links_read(plane, ws, folders(plane, ws), link_targets)
+}
+
+/// [`links`], from its two reads: `listed`, the workspace's folders ([`folders`]), and
+/// `targets`, where the links in the folder at a path point ([`link_targets`]). Apart, so a
+/// test can make either fail (#8004).
+fn links_read(
+    plane: &Path,
+    ws: &str,
+    listed: Result<Listed, String>,
+    targets: impl Fn(&Path) -> Option<Vec<PathBuf>> + Sync,
+) -> Links {
+    let listed = listed.map_err(|why| vec![format!("the workspace ({why})")])?;
     let (mut unread, there) = linkable(plane, ws, &listed);
     // Each folder's `git status`, read several at once and said alive after each (#5439).
-    let targets = each_at_once(&there, |(_, at)| link_targets(at));
+    let read = each_at_once(&there, |(_, at)| targets(at));
     let read: Vec<(Folder, PathBuf, Option<Vec<PathBuf>>)> = there
         .into_iter()
-        .zip(targets)
+        .zip(read)
         .map(|((folder, at), targets)| (folder, at, targets))
         .collect();
     linked(read, &mut unread)
@@ -681,3 +693,6 @@ pub(crate) fn each_at_most<T: Sync, R: Send>(
         .map(|judged| judged.expect("every item is taken by one thread and read"))
         .collect()
 }
+
+#[cfg(test)]
+mod links_tests;

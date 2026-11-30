@@ -2106,6 +2106,7 @@ export const commands = {
 	poolSetup: __WINDOW_ONLY_RESULT,
 	poolSetupCheckAgain: __WINDOW_ONLY_RESULT,
 	poolSetupTryNow: __WINDOW_ONLY_RESULT,
+	poolSetupStanding: __WINDOW_ONLY_RESULT,
 	poolSetupForgetRefused: __WINDOW_ONLY_RESULT,
 	poolSetupTrustAndCreate: __WINDOW_ONLY_RESULT,
 	poolSetupChooseDocker: __WINDOW_ONLY_RESULT,
@@ -2901,6 +2902,8 @@ export const SKILL_RUNS_PANEL = "runs" as const;
 export const SKILL_STUDIO_IN = "skills.studio:" as const;
 
 export const SPECIMEN_BUSY = "purlis is drawing another theme specimen, and draws one at a time: ask again in a moment" as const;
+
+export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done"] as const;
 
 export const TASK_SCREENS_KEPT_FOR_DAYS = 30 as const;
 
@@ -12277,6 +12280,30 @@ export type PoolSetupSizes = {
 	profiles: PoolSetupProfileSize[],
 };
 
+/**
+ *  **Where a pool's link stands, as the status bar's strip reads it** (#7865): the core's
+ *  [`purlis_core::poolstatus::Standing`], in words of its fixed sets and numbers alone.
+ */
+export type PoolSetupStanding = {
+	/**
+	 *  `linked`, `connecting`, `unreachable`, `refused`, `host-key-changed`, `key-changed`,
+	 *  `runner-gone` or `not-linked`.
+	 */
+	state: string,
+	/**  Why the last try failed, as its step line says it. */
+	cause: string | null,
+	/**  The tries since the link was last up that failed. */
+	attempt: number,
+	/**  How long until the next try, where one is due. */
+	next_try_in_ms: number | null,
+	/**  The last link's steps, `link_dial` last. */
+	last_link: PoolSetupStepTime[],
+	/**  The round trip the link's last answered ping measured. */
+	rtt_ms: number | null,
+	/**  What the window's last check of the pool's machine found: a cause word, or `passed`. */
+	last_found: string | null,
+};
+
 /**  One step as it stands. */
 export type PoolSetupStep = {
 	id: string,
@@ -12311,6 +12338,15 @@ export type PoolSetupStep = {
 	prefill: PoolSetupPrefill | null,
 	/**  The forge host Forge sign-in signs in to (#8244), where the person is signed out there. */
 	forge: PoolSetupForge | null,
+};
+
+/**  One step of a pool's last link, and how long it took. */
+export type PoolSetupStepTime = {
+	/**  The step's name, as the step contract says it (`link_dial`). */
+	step: string,
+	/**  `done`, `refused`, `cancelled` or `gave_up`. */
+	outcome: string,
+	ms: number,
 };
 
 /**  The TLS files named for a `tcp://` machine, as Connect's Options show them (#6267). */
