@@ -1522,3 +1522,61 @@ async fn a_hold_host_b_refuses_through_a_carry_over_is_no_longer_carried_for_the
     assert_eq!(b.holds_tried_on(2), 0);
     window.client.hold_project(PROJECT, &path).await.unwrap();
 }
+
+/// A host B that never answers a start, and says when one reached it.
+#[derive(Clone)]
+struct NeverAnswersAStart(Arc<tokio::sync::Notify>);
+
+impl session::Host for NeverAnswersAStart {
+    async fn call(
+        &self,
+        command: Command,
+        _peer: &session::Peer,
+    ) -> Result<Answer, session::Refusal> {
+        if matches!(command, Command::StartProgram(_)) {
+            self.0.notify_one();
+            std::future::pending::<()>().await;
+        }
+        Ok(Answer::Done)
+    }
+
+    async fn subscribe(
+        &self,
+        _since: session::Since,
+        _peer: &session::Peer,
+    ) -> Result<mpsc::Receiver<Pushed>, session::Refusal> {
+        let (tell, told) = mpsc::channel(16);
+        tokio::spawn(async move { tell.closed().await });
+        Ok(told)
+    }
+}
+
+/// #3833: a start host A sent on to host B, whose link was cut before host B answered, is refused
+/// as not answered: it reached host B, so it may have run there, and the window never reads it as
+/// one that did not begin (`not_started`).
+#[tokio::test]
+async fn a_start_whose_link_was_cut_before_host_b_answered_is_refused_as_not_answered() {
+    let reached = Arc::new(tokio::sync::Notify::new());
+    let window = a_window_on(
+        NeverAnswersAStart(Arc::clone(&reached)),
+        StandIns::default(),
+        never_renewed(),
+    )
+    .await;
+
+    let start = window
+        .client
+        .call(Command::StartProgram(Box::new(running_in("cut"))));
+    let cut = async {
+        reached.notified().await;
+        window.cable.reach(Reach::Nothing);
+        window.cable.cut();
+    };
+    let (said, ()) = tokio::join!(timeout(PATIENCE, start), cut);
+
+    let refused = said
+        .expect("host A answers once the link is cut")
+        .expect_err("a start nobody answered is refused");
+    let refusal = refused.refusal().expect("host A's own refusal");
+    assert_eq!(refusal.code, session::NOT_ANSWERED, "{refusal:?}");
+}
