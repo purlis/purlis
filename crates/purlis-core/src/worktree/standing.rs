@@ -939,7 +939,10 @@ mod tests {
             &mut || false,
         );
 
-        assert!(matches!(answer, super::Dropped::Kept(_)), "{answer:?}");
+        let super::Dropped::Kept(why) = &answer else {
+            panic!("{answer:?}");
+        };
+        assert!(why.contains("would not list the folders"), "{why}");
         assert!(clone.join(".git/refs/heads/lane").is_file());
     }
 

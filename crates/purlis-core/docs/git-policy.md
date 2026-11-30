@@ -434,15 +434,15 @@ removal's ULID, so a removed folder can come back without the forge: by hand now
   hidden ref and deletes the branch, both at the commit the branch was judged at, or neither.
   A branch open in any folder, the clone's own checkout included, is never deleted. The
   branch's `branch.<name>` section of the clone's config goes with it.
-- **A chat's own git line that writes or deletes under `refs/purlis/` is refused** by the Bash
-  guard's arm A9c: `update-ref` or `update-ref -d` naming one, every `update-ref --stdin` (any
-  prefix git reads as it), `branch`, `tag`, `symbolic-ref` or `notes --ref` naming one, a fetch
-  refspec or `--refmap` whose destination is there or a pattern that may name it, any push of
-  one, and an alias, a remote's refspec or a refmap given on git's own line (`-c`,
-  `--config-env`) that may write there. **It is a mistake guard, not a boundary**: a sandboxed
-  chat may write its clone's `.git/refs/` as ordinary git work does, so a git the guard cannot
-  read (a script, an alias in a config file the chat could write, a program other than git)
-  still could. Nothing else stands in the way today.
+- **A chat's own git that names `refs/purlis/` is refused** by the Bash guard's arm A9c, broad
+  and simple: any git whose words (refs, refspecs, option values, `-c` values) name the
+  namespace in any letter case, a read among them; any refspec whose destination is a pattern
+  that may name it (`refs/*`); any alias given on git's own line (`-c alias.*`, `--config-env
+  alias.*`); a remote's refspec or refmap given through `--config-env`; `git fast-import`; and
+  `update-ref` with `--stdin` or any prefix of it. **It is a mistake guard, not a boundary**: a
+  sandboxed chat may write its clone's `.git/refs/` as ordinary git work does, so a git the guard
+  cannot read (a script, an alias in a config file, another program) still could. The boundary
+  is #8423's.
 - **Never pushed.** A default push and `push --all` do not send `refs/purlis/`; nothing purlis
   runs uses `push --mirror`.
 - **No loss reading counts it.** A commit only a hidden ref holds is lost with its folder:

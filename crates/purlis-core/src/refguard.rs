@@ -1,31 +1,30 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **A chat's own git never writes or deletes under `refs/purlis/`** (map #7990, A1; R-165,
-//! D9.6, D10.3): the Bash guard's arm A9c.
+//! **A chat's own git never touches `refs/purlis/`** (map #7990, A1; R-165, D9.6, D10.3): the
+//! Bash guard's arm A9c.
 //!
 //! purlis keeps a removed branch's commit under `refs/purlis/removed/<id>` for Restore, and its
 //! other namespaces there have owners of their own (`refs/purlis/turns/`, `…/snapshots/`). Only
 //! purlis writes them: the one delete function and Restore write `refs/purlis/removed/`. A chat
-//! asks nothing of the app's broker that names a ref (its asks are a clone, a folder, an update,
-//! a push, a removal), so the only place a chat's write there can be seen before it runs is its
-//! own git line, read here.
+//! asks nothing of the app's broker that names a ref, so the only place a chat's write there
+//! can be seen before it runs is its own git line, read here.
 //!
-//! **The refusal is made at the namespace, not per command**: whatever a git subcommand writes,
-//! a destination under `refs/purlis/` refuses it, any letter case (a case-insensitive disk
-//! writes `refs/PURLIS/` into the same folder):
+//! **A mistake guard, broad and simple, not a boundary** (the boundary is #8423's): a sandboxed
+//! chat may write its clone's `.git/refs/`, as ordinary git work does
+//! (`sandbox::tests::git_still_writes_what_is_inside_a_held_git_folder`). So rather than read
+//! what each subcommand writes, it refuses, in any letter case, a git:
 //!
-//! - `update-ref` naming one, `-d` among them;
-//! - every `update-ref --stdin`: a transaction's lines are input the guard cannot always see;
-//! - `branch`, `tag` or `symbolic-ref` naming one;
-//! - a `fetch` or `pull` refspec whose destination is one, or a pattern that may name one
-//!   (`refs/*`); any `push` of one, or to one;
-//! - `notes --ref` naming one.
+//! - any of whose words names `refs/purlis` (a ref, a refspec, an alias's target given as an
+//!   argument, an abbreviated option's value, a `-c` value), a read among them;
+//! - any of whose words is a refspec whose destination is a pattern that may name it (`refs/*`);
+//! - that gives an alias on its own line (`-c alias.*`, `--config-env alias.*`): a chat has no
+//!   use for one; or a remote's refspec or refmap through the environment (`--config-env`),
+//!   whose value it cannot read;
+//! - that runs `fast-import`, or `update-ref` with `--stdin` or any prefix of it git reads as
+//!   one: their input names refs the line does not show.
 //!
-//! **The only thing in a chat's way.** A sandboxed chat may write its clone's `.git/refs/`, as
-//! ordinary git work does (`sandbox::tests::git_still_writes_what_is_inside_a_held_git_folder`),
-//! so no sandbox rule stands behind this arm: a git it cannot read (an alias, a script) is not
-//! seen.
+//! A git it cannot read (a script, an alias in a config file, another program) is not seen.
 
 use crate::shellwrap::{self, base_lower};
 use crate::{heredoc, shellseg};
@@ -33,16 +32,15 @@ use crate::{heredoc, shellseg};
 /// The trace reason this arm is tallied under.
 pub const REASON: &str = "hidden-refs";
 
-/// The namespace no chat writes, lower case.
+/// The namespace no chat's git names, lower case.
 const NAMESPACE: &str = "refs/purlis/";
 
 /// The sentence a refusal says.
-const WHY: &str = "a chat's git may not write or delete anything under `refs/purlis/`: purlis \
-                   keeps a removed branch's commits there for Restore, and only purlis writes \
-                   them. Leave those refs as they are";
+const WHY: &str = "a chat's git may not name, write or delete anything under `refs/purlis/`: \
+                   purlis keeps a removed branch's commits there for Restore, and only purlis \
+                   writes them. Leave those refs as they are";
 
-/// **The git subcommand that would write or delete under `refs/purlis/`, and why it is
-/// refused**, or `None`.
+/// **The git that would touch `refs/purlis/`, and why it is refused**, or `None`.
 pub fn refusal(cmd: &str) -> Option<(String, String)> {
     // Read twice where a `${…}` held a blank ([`shellseg::on_either_reading`], #7709).
     shellseg::on_either_reading(|| refusal_once(cmd))
@@ -56,25 +54,50 @@ fn refusal_once(cmd: &str) -> Option<(String, String)> {
         if base_lower(&prog) != "git" {
             continue;
         }
-        let (globals, rest) = shellwrap::git_globals(&argv);
-        if let Some(spelling) = configured(&globals) {
-            return Some((spelling, WHY.to_owned()));
-        }
-        let Some((sub, args)) = rest.split_first() else {
-            continue;
-        };
-        if let Some(spelling) = writes_under(sub, args) {
+        if let Some(spelling) = touches(&argv) {
             return Some((spelling, WHY.to_owned()));
         }
     }
     None
 }
 
-/// **A setting given on git's own line that may write under `refs/purlis/`**: an alias whose
-/// words name the namespace, run by git or by a shell (`-c alias.u='update-ref -d
-/// refs/purlis/…' u`), or a remote's refspec (`remote.<name>.fetch`, `.push`) or a refmap whose
-/// destination may be there. A value moved into the environment (`--config-env`) cannot be
-/// read, so such a key given that way is refused whatever it holds.
+/// The spelling of the git `argv` (its own name first) that may touch `refs/purlis/`, or
+/// `None`.
+fn touches(argv: &[String]) -> Option<String> {
+    let words = argv.get(1..).unwrap_or(&[]);
+    if words.iter().any(|word| names_it(word)) {
+        return Some("git naming refs/purlis/".to_owned());
+    }
+    let (globals, rest) = shellwrap::git_globals(argv);
+    if let Some(key) = configured(&globals) {
+        return Some(format!("git -c {key}"));
+    }
+    let (sub, args) = rest.split_first()?;
+    match sub.as_str() {
+        "fast-import" => Some("git fast-import".to_owned()),
+        "update-ref" if args.iter().any(|arg| is_stdin(arg)) => {
+            Some("git update-ref --stdin".to_owned())
+        }
+        _ => None,
+    }
+}
+
+/// Whether `word` names the namespace (any letter case), or is a refspec (`<src>:<dst>`, a
+/// `-c` value's or an option's after its `=`) whose destination may be a ref there.
+fn names_it(word: &str) -> bool {
+    let lower = word.to_ascii_lowercase();
+    if lower.contains(NAMESPACE.trim_end_matches('/')) {
+        return true;
+    }
+    let value = lower
+        .rsplit_once('=')
+        .map_or(lower.as_str(), |(_, value)| value);
+    value.contains(':') && may_be_hidden(destination(value))
+}
+
+/// **A setting given on git's own line that is refused whatever it holds**: any alias (`-c
+/// alias.*`), and a remote's refspec or refmap moved into the environment (`--config-env`),
+/// whose value cannot be read. Its key, lower case.
 fn configured(globals: &[String]) -> Option<String> {
     let mut each = globals.iter();
     while let Some(opt) = each.next() {
@@ -87,20 +110,12 @@ fn configured(globals: &[String]) -> Option<String> {
             },
         };
         let Some(pair) = pair else { continue };
-        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        let key = key.to_ascii_lowercase();
-        let writes = key.starts_with("alias.") || writes_refs(&key);
-        if !writes {
-            continue;
-        }
-        let hit = from_env
-            || if key.starts_with("alias.") {
-                value.to_ascii_lowercase().contains(NAMESPACE)
-            } else {
-                may_be_hidden(destination(value))
-            };
-        if hit {
-            return Some(format!("git -c {key}"));
+        let key = pair
+            .split_once('=')
+            .map_or(pair, |(key, _)| key)
+            .to_ascii_lowercase();
+        if key.starts_with("alias.") || (from_env && writes_refs(&key)) {
+            return Some(key);
         }
     }
     None
@@ -119,108 +134,19 @@ fn is_stdin(arg: &str) -> bool {
     arg.len() >= "--s".len() && "--stdin".starts_with(arg)
 }
 
-/// Whether `name` is under `refs/purlis/`, any letter case.
-fn hidden(name: &str) -> bool {
-    name.to_ascii_lowercase().starts_with(NAMESPACE)
-}
-
-/// Whether a refspec's destination `to` may name a ref under `refs/purlis/`: one there, or a
+/// Whether a refspec's destination `to`, lower case, may name a ref under `refs/purlis/`: a
 /// pattern whose fixed part comes before it or inside it (`refs/*`, `refs/purlis/*`).
 fn may_be_hidden(to: &str) -> bool {
-    let to = to.to_ascii_lowercase();
     match to.split_once('*') {
         Some((fixed, _)) => NAMESPACE.starts_with(fixed) || fixed.starts_with(NAMESPACE),
         None => to.starts_with(NAMESPACE),
     }
 }
 
-/// A refspec's destination: what follows its last `:`, or the whole of one with none.
+/// A refspec's destination: what follows its last `:`, without a leading `+`.
 fn destination(refspec: &str) -> &str {
     let spec = refspec.strip_prefix('+').unwrap_or(refspec);
     spec.rsplit_once(':').map_or(spec, |(_, to)| to)
-}
-
-/// The operands of `args`, each option that takes a value (`taking`) skipped with its value.
-fn operands_of<'a>(args: &'a [String], taking: &[&str]) -> Vec<&'a str> {
-    let mut operands = Vec::new();
-    let mut each = args.iter();
-    while let Some(arg) = each.next() {
-        if arg == "--" {
-            operands.extend(each.map(String::as_str));
-            break;
-        }
-        if taking.contains(&arg.as_str()) {
-            each.next();
-        } else if !arg.starts_with('-') {
-            operands.push(arg.as_str());
-        }
-    }
-    operands
-}
-
-/// The spelling of `git <sub> <args>` that writes under `refs/purlis/`, or `None`. Only the ref
-/// written counts: a
-/// start point or a value read from the namespace is a read (`git branch x
-/// refs/purlis/removed/<id>` is how a removed branch is brought back by hand).
-fn writes_under(sub: &str, args: &[String]) -> Option<String> {
-    let operands = || args.iter().filter(|arg| !arg.starts_with('-'));
-    let has = |flags: &[&str]| args.iter().any(|arg| flags.contains(&arg.as_str()));
-    let hit = match sub {
-        // A transaction's lines are input the guard may not see (a file, a pipe from one): every
-        // one is refused, as a chat has no use for one.
-        "update-ref" if args.iter().any(|arg| is_stdin(arg)) => true,
-        // The ref is the first operand; what follows is its new value and old one.
-        "update-ref" | "symbolic-ref" => operands_of(args, &["-m"])
-            .first()
-            .is_some_and(|name| hidden(name)),
-        // The name is the first operand; a rename or copy writes the second too.
-        "branch" => {
-            let named = operands_of(args, &["-u", "--set-upstream-to"]);
-            let moves = has(&["-m", "-M", "-c", "-C", "--move", "--copy"]);
-            named.first().is_some_and(|name| hidden(name))
-                || (moves && named.iter().any(|name| hidden(name)))
-        }
-        "tag" => operands_of(
-            args,
-            &["-m", "-F", "-u", "--message", "--file", "--local-user"],
-        )
-        .first()
-        .is_some_and(|name| hidden(name)),
-        "fetch" | "pull" => {
-            let mut refmaps = Vec::new();
-            let mut each = args.iter();
-            while let Some(arg) = each.next() {
-                match arg.strip_prefix("--refmap=") {
-                    Some(value) => refmaps.push(value),
-                    None if arg == "--refmap" => refmaps.extend(each.next().map(String::as_str)),
-                    None => {}
-                }
-            }
-            refmaps
-                .into_iter()
-                .any(|map| may_be_hidden(destination(map)))
-                || operands().any(|arg| arg.contains(':') && may_be_hidden(destination(arg)))
-        }
-        // Any of them, with a `:` or without: a push to `.` writes here, and one to a remote
-        // sends refs that are never pushed.
-        "push" => operands().any(|arg| may_be_hidden(destination(arg))),
-        // `--ref` names the notes ref written, which may be any full ref.
-        "notes" => {
-            let mut each = args.iter();
-            let mut named = false;
-            while let Some(arg) = each.next() {
-                let value = match arg.strip_prefix("--ref=") {
-                    Some(value) => Some(value),
-                    None if arg == "--ref" => each.next().map(String::as_str),
-                    None => None,
-                };
-                named |= value.is_some_and(hidden);
-            }
-            named
-        }
-        _ => false,
-    };
-    hit.then(|| format!("git {sub}"))
 }
 
 #[cfg(test)]
@@ -256,6 +182,17 @@ mod tests {
             "git -c remote.origin.fetch=+refs/heads/*:refs/purlis/removed/* fetch origin",
             "git -c remote.origin.push=HEAD:refs/purlis/removed/x push origin",
             "git --config-env=remote.origin.fetch=SPEC fetch origin",
+            // The re-review's three: an alias whose target arrives as an argument, an
+            // abbreviated `--refmap`, and the plumbing that writes any ref from its input.
+            "git -c alias.u=update-ref u refs/purlis/removed/x HEAD",
+            "git fetch --refm=+refs/heads/*:refs/purlis/removed/* origin",
+            "printf 'reset refs/purlis/removed/x\\nfrom HEAD\\n' | git fast-import",
+            // Any alias given on the line, whatever it names.
+            "git -c alias.l=log l",
+            // A git that names the namespace at all, a read among them: a mistake guard is
+            // broad (the boundary is #8423's).
+            "git log refs/purlis/removed/x",
+            "git branch x refs/purlis/removed/x",
             "git branch -f refs/purlis/removed/x HEAD",
             "git tag refs/purlis/removed/x",
             "git tag -a -m note refs/purlis/removed/x",
@@ -278,14 +215,12 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_s_git_elsewhere_and_its_reads_of_refs_purlis_go_on() {
+    fn a_chat_s_git_that_names_no_hidden_ref_goes_on() {
         for line in [
             "git update-ref refs/heads/x HEAD",
             "git update-ref -d refs/heads/x",
-            "git for-each-ref refs/purlis/removed/",
-            "git log refs/purlis/removed/x",
-            "git branch x refs/purlis/removed/x",
-            "git fetch origin refs/purlis/removed/x:refs/heads/x",
+            "git log --oneline -3",
+            "git -c core.quotepath=off status",
             "git push origin HEAD:refs/heads/x",
             "echo refs/purlis/removed/x",
         ] {
