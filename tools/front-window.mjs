@@ -11,6 +11,12 @@
 // front works for every user in a GUI session: the hosted macOS runner, the benchmark Mac and a
 // developer's Mac alike.
 //
+// **Who is in front is a proxy, and the window bench asks it last** (#7737): what a measurement
+// needs is a window that paints frames, and on the benchmark Mac LaunchServices named no app in
+// front at all while the window painted every frame (run 46311226246). So the bench asks the
+// window first (`app/e2e/bench/painting.ts`) and calls `bringToFront` only for a window that
+// paints nothing, as a best-effort step whose failure says what was in front.
+//
 // Used by `app/e2e/bench/window.ts` (the window bench) and `tools/bench.mjs` (cold start).
 
 import { spawnSync } from "node:child_process";
@@ -27,6 +33,9 @@ export function nameOf(text) {
   const found = /"LSDisplayName"\s*=\s*"([^"]*)"/.exec(String(text));
   return found ? found[1] : undefined;
 }
+
+/** What `frontApp` says when LaunchServices names no app in front. */
+const NO_APP = "LaunchServices named no app";
 
 /** LaunchServices' name for the app in front (its ASN), or undefined. */
 function frontAsn(run) {
@@ -47,10 +56,15 @@ export function frontPid(run = spawnSync) {
   return info.status === 0 ? pidOf(info.stdout) : undefined;
 }
 
-/** The app in front, as a log line says it: `pid 845 (Finder)`, or `no app`. */
+/**
+ * The app in front, as a log line says it: `pid 845 (Finder)`, or `LaunchServices named no app`
+ * when it names none, as it told the benchmark Mac's runner before activation and after while its
+ * window painted every frame (run 46311226246): who is in front is a proxy for a window that
+ * paints, and the bench asks the window itself first (`app/e2e/bench/painting.ts`).
+ */
 export function frontApp(run = spawnSync) {
   const pid = frontPid(run);
-  if (pid === undefined) return "no app";
+  if (pid === undefined) return NO_APP;
   const front = frontAsn(run);
   const info = front ? run("lsappinfo", ["info", "-only", "name", front], { encoding: "utf8" }) : undefined;
   const name = info?.status === 0 ? nameOf(info.stdout) : undefined;
@@ -80,7 +94,7 @@ export async function bringToFront(pid, { focusItself, run = spawnSync, settle =
     try {
       await focusItself();
       if (await cameForward(pid, run, settle)) return "activated itself";
-      tried.push(`it asked to be activated, and ${who(run)} stayed in front`);
+      tried.push(`it asked to be activated, and ${stayed(run)}`);
     } catch (error) {
       tried.push(`it could not be asked to activate itself (${firstLine(error)})`);
     }
@@ -88,16 +102,20 @@ export async function bringToFront(pid, { focusItself, run = spawnSync, settle =
   const told = run(
     "osascript",
     ["-e", `tell application "System Events" to set frontmost of (first process whose unix id is ${pid}) to true`],
-    { encoding: "utf8" },
+    // An Apple Event to a session it cannot reach waits two minutes for an answer (-1712), and
+    // the benchmark Mac's runner waited that out at every attempt (run 46311226246).
+    { encoding: "utf8", timeout: SYSTEM_EVENTS_MS },
   );
   if (told.status === 0 && (await cameForward(pid, run, settle))) return "brought forward by System Events";
   tried.push(
     told.status === 0
-      ? `System Events was told, and ${who(run)} stayed in front`
-      : `System Events refused (${firstLine(told.stderr || told.error)}), which needs this user's Automation grant`,
+      ? `System Events was told, and ${stayed(run)}`
+      : told.error?.code === "ETIMEDOUT"
+        ? `System Events did not answer in ${SYSTEM_EVENTS_MS / 1000} s`
+        : `System Events refused (${firstLine(told.stderr || told.error)}), which needs this user's Automation grant`,
   );
   throw new Error(
-    `the app (pid ${pid}) is not in front, so its window draws nothing (${before} was in front): ${tried.join("; ")}`,
+    `the app (pid ${pid}) is not in front, so its window draws nothing (${before === NO_APP ? `${NO_APP} in front` : `${before} was in front`}): ${tried.join("; ")}`,
   );
 }
 
@@ -109,7 +127,14 @@ async function cameForward(pid, run, settle) {
   return false;
 }
 
-const who = frontApp;
+/** Who kept the front after an attempt, as the failure says it. */
+function stayed(run) {
+  const front = frontApp(run);
+  return front === NO_APP ? "LaunchServices still named no app in front" : `${front} stayed in front`;
+}
+
+/** How long System Events is given to answer: it answers a reachable session at once. */
+const SYSTEM_EVENTS_MS = 10_000;
 
 const firstLine = (what) => String(what?.message ?? what ?? "").trim().split("\n")[0] || "no reason given";
 

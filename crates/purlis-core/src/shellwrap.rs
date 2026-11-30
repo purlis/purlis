@@ -1398,6 +1398,28 @@ pub fn shell_scripts_of(prog: &str, argv: &[String]) -> Vec<String> {
         return vec![argv.iter().skip(1).cloned().collect::<Vec<_>>().join(" ")];
     }
     let base = base_lower(prog);
+    // `trap 'cmd' EXIT` runs its first operand as a script at the signal, or before each command
+    // (`DEBUG`), in the shell itself (#7982, round 2). `-p` and `-l` print; `-` resets.
+    if base == "trap" {
+        let mut rest = argv.iter().skip(1).skip_while(|w| *w == "--");
+        return match rest.next() {
+            Some(action) if !matches!(action.as_str(), "-" | "-p" | "-l" | "-P") => {
+                vec![action.clone()]
+            }
+            _ => Vec::new(),
+        };
+    }
+    // zsh's `emulate sh -c 'cmd'` runs the string after `-c` in the shell itself.
+    if base == "emulate" {
+        return argv
+            .iter()
+            .skip(1)
+            .position(|w| w.starts_with('-') && !w.starts_with("--") && w.contains('c'))
+            .and_then(|at| argv.get(at + 2))
+            .cloned()
+            .into_iter()
+            .collect();
+    }
     if STRING_RUNNERS.contains(&base.as_str()) {
         return match string_run(&base, argv) {
             Runs::AString(script) => vec![script],

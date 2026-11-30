@@ -295,6 +295,31 @@ describe("why a chat was not hibernated (#7677)", () => {
     expect(screen.queryByRole("status", { name: "Not hibernated" })).toBeNull();
   });
 
+  // #8317: a Hibernate that fails says its refusal by `hibernateRefused`, as `PlaneView`'s
+  // `hibernateChat` does, with the core's error, or with what was thrown. The chat's answer is
+  // the one already held, so only reading whether a refusal is held puts it away.
+  it.each([
+    ["fails with an error", "The core could not reach the chat's host."],
+    ["throws", "purlis could not hibernate the chat: Error: the window went away"],
+  ])(
+    "is never left beside the band when a Hibernate on a chat already hibernated %s",
+    async (_path, why) => {
+      core(BY_YOU);
+      render(
+        <>
+          <HibernatedNotice plane={PLANE} session={7} onResume={() => {}} />
+          <HibernateRefusedNotice plane={PLANE} session={7} />
+        </>,
+      );
+      expect(await screen.findByRole("status", { name: "Hibernated" })).toBeVisible();
+      act(() => hibernateRefused(PLANE, 7, why));
+      await waitFor(() =>
+        expect(screen.queryByRole("status", { name: "Not hibernated" })).toBeNull(),
+      );
+      expect(screen.getByRole("status", { name: "Hibernated" })).toBeVisible();
+    },
+  );
+
   it("says any other reason in its words", async () => {
     core(null);
     render(<HibernateRefusedNotice plane={PLANE} session={9} />);

@@ -8,7 +8,7 @@
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, within } from "storybook/test";
-import { expectFocusInSight } from "../stories.testkit";
+import { expectFocusInSight, pinnedNow } from "../stories.testkit";
 import { PoolStatusBar } from "./PoolStatusBar";
 
 const meta = {
@@ -109,5 +109,75 @@ export const PoolForgotten: Story = {
   parameters: { screenshot: false },
   play: async ({ canvasElement }) => {
     await expect(canvasElement.querySelector("section")).toBeNull();
+  },
+};
+
+/** A link that keeps failing (#7865): one bar, its try and the next, the last try's cause and the
+ *  last check, the last link folded. Tab reaches Last link, which ⏎ opens, then Try now. */
+export const LinkRetrying: Story = {
+  args: {
+    pool: "lab",
+    where: { kind: "machine", host: "lab.local" },
+    status: undefined,
+    standing: {
+      state: "unreachable",
+      cause: "unreachable",
+      attempt: 4,
+      next_try_in_ms: 8000,
+      last_link: [
+        { step: "link_check", outcome: "done", ms: 40 },
+        { step: "link_dial", outcome: "refused", ms: 3 },
+      ],
+      rtt_ms: null,
+      last_found: "passed",
+    },
+  },
+  decorators: [pinnedNow("2026-11-29T12:00:00Z")],
+  play: async ({ canvasElement, args, userEvent }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText("Unreachable: pool lab")).toBeVisible();
+    await expect(canvas.getByText("Next try in 8 s")).toBeVisible();
+    await expect(canvas.getByText("Last try: couldn't reach it")).toBeVisible();
+    await userEvent.tab();
+    await expect(canvas.getByRole("button", { name: "Last link" })).toHaveFocus();
+    await expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    await expect(canvas.getByText("Reaching lab: failed after 3 ms")).toBeVisible();
+    await userEvent.tab();
+    await expect(canvas.getByRole("button", { name: "Try now" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect(args.onTryNow).toHaveBeenCalled();
+  },
+};
+
+/** A link that is up: its round trip and last check, and no Try now. */
+export const Linked: Story = {
+  args: {
+    pool: "lab",
+    where: { kind: "machine", host: "lab.local" },
+    status: undefined,
+    standing: {
+      state: "linked",
+      cause: null,
+      attempt: 0,
+      next_try_in_ms: null,
+      last_link: [
+        { step: "link_check", outcome: "done", ms: 38 },
+        { step: "link_handshake", outcome: "done", ms: 41 },
+        { step: "link_dial", outcome: "done", ms: 182 },
+      ],
+      rtt_ms: 38,
+      last_found: "passed",
+    },
+  },
+  decorators: [pinnedNow("2026-11-29T12:00:00Z")],
+  play: async ({ canvasElement, userEvent }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText("Linked: pool lab")).toBeVisible();
+    await expect(canvas.getByText("Round trip 38 ms")).toBeVisible();
+    await expect(canvas.queryByRole("button", { name: "Try now" })).toBeNull();
+    await userEvent.tab();
+    await expect(canvas.getByRole("button", { name: "Last link" })).toHaveFocus();
+    await expectFocusInSight();
   },
 };

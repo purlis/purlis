@@ -106,14 +106,22 @@ function shown(typed: string): string {
  * given the chat and each time the core says one of its project's chats' hibernation moved: one
  * ask for the band and the screen under it. What cannot be read shows nothing. **A chat read
  * hibernated has no refusal left to say** (#7677): one said for an earlier Hibernate goes, however
- * it was then hibernated, by the person or by purlis. A Hibernate refused because the chat is
- * already hibernated says no refusal at all: it reads the chat again ({@link hibernateRefusedFor}).
+ * it was then hibernated, by the person or by purlis, and so does one said once it already was. A
+ * Hibernate refused because the chat is already hibernated says no refusal at all: it reads the
+ * chat again ({@link hibernateRefusedFor}).
  */
 export function useHibernated(plane: PlaneId, session: number): ChatHibernation | null {
   const hibernated = useRead(READS.chatHibernated(plane, session)) ?? null;
+  // A refusal said once the chat already reads hibernated, as a Hibernate that failed says one,
+  // leaves the answer as it was: whether one is held is read too, so it goes all the same (#8317).
+  const refused = useSyncExternalStore(
+    subscribe,
+    () => refusals.has(keyOf(plane, session)),
+    () => false,
+  );
   useEffect(() => {
-    if (hibernated !== null) refusalGone(plane, session);
-  }, [hibernated, plane, session]);
+    if (hibernated !== null && refused) refusalGone(plane, session);
+  }, [hibernated, refused, plane, session]);
   return hibernated;
 }
 

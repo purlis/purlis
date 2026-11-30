@@ -42,19 +42,25 @@ export type ForgeWord = (typeof FORGES)[number]["value"];
  */
 export function ForgeTokenSignIn({
   forge: initial = "github",
+  host: initialHost,
   onSignedIn,
   onCancel,
 }: {
   /** The forge chosen when it opens. */
   forge?: ForgeWord;
+  /** The host filled in when it opens, where the caller knows it (Pool setup's step, #8244);
+   *  else the forge's own. */
+  host?: string;
   /** The account the token signed in to, as Settings lists it. */
   onSignedIn: (account: ForgeAccountRow) => void;
   onCancel: () => void;
 }) {
   const [forge, setForge] = useState<ForgeWord>(initial);
-  const [host, setHost] = useState<string>(FORGES.find((f) => f.value === initial)?.host ?? "");
+  const [host, setHost] = useState<string>(
+    initialHost ?? FORGES.find((f) => f.value === initial)?.host ?? "",
+  );
   /** Whether the host is still the forge's default, so choosing the other forge moves it. */
-  const [hostTyped, setHostTyped] = useState(false);
+  const [hostTyped, setHostTyped] = useState(initialHost !== undefined);
   const [help, setHelp] = useState<ForgeTokenHelp | undefined>();
   const [hostTrouble, setHostTrouble] = useState<string | undefined>();
   const [trouble, setTrouble] = useState<string | undefined>();

@@ -10,7 +10,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { expect, screen, waitFor, within } from "storybook/test";
-import { expectFocusInSight, untilFocused } from "../../stories.testkit";
+import { expectDrawnWhole, expectFocusInSight, untilFocused } from "../../stories.testkit";
 import { Badge } from "../badge/Badge";
 import { Button } from "../button/Button";
 import { Menu, MenuItem, MenuWords } from "../menu/Menu";
@@ -170,6 +170,7 @@ export const SkillsViewCards: Story = {
       summary.clientHeight,
     );
     await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent(LONG));
+    expectDrawnWhole(screen.getByRole("tooltip"), "Cards: the cut description's tooltip");
     // Its menu, from the keys, and back.
     await userEvent.keyboard("{Shift>}{F10}{/Shift}");
     const menu = await screen.findByRole("menu", { name: "deploy" });
@@ -177,6 +178,7 @@ export const SkillsViewCards: Story = {
       () => within(menu).getByRole("menuitem", { name: /Open in Skill studio/ }),
       "Cards: Shift+F10 opens the card's menu on its first row",
     );
+    expectDrawnWhole(menu, "Cards: the card's menu");
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull(), { timeout: 3_000 });
     await untilFocused(() => deploy, "Cards: Escape gives the keyboard back to the card");
@@ -191,6 +193,7 @@ export const SkillsViewCards: Story = {
     await waitFor(() =>
       expect(screen.getByRole("tooltip")).toHaveTextContent("No chat is in front to use it in."),
     );
+    expectDrawnWhole(screen.getByRole("tooltip"), "Cards: the tooltip of the Use that is off");
     await userEvent.keyboard("{Enter}");
     await expect(canvas.getByRole("status")).toHaveTextContent("Reviewing the change");
     await userEvent.keyboard("{ArrowLeft}{ArrowUp}{ArrowUp}");
@@ -223,6 +226,7 @@ export const MenuByThePointer: Story = {
     const menu = await screen.findByRole("menu", { name: "grilling" });
     await waitFor(() => expect(more).toHaveAttribute("aria-expanded", "true"));
     await untilFocused(() => menu, "⋯: the menu itself has the keyboard");
+    expectDrawnWhole(menu, "⋯: the ⋯'s menu");
     for (const item of within(menu).getAllByRole("menuitem"))
       await expect(item, "⋯: no item is chosen").not.toHaveAttribute("data-focused");
     const at = more.getBoundingClientRect();

@@ -251,3 +251,76 @@ fn the_window_line_says_a_pools_standing_or_refuses_in_words() {
         "{refused:?}"
     );
 }
+
+/// A config home with pool `builds` on a machine reached at `route`.
+fn a_pool_on_another_machine(host: &str) -> (tempfile::TempDir, String) {
+    let config = tempfile::tempdir().unwrap();
+    let route =
+        purlis_core::sshroute::Route::parse(&format!("ssh://me@{host}/var/run/docker.sock"))
+            .unwrap();
+    let remote = purlis_core::runners::Remote {
+        route: route.clone(),
+        pin: purlis_core::sshroute::Pin {
+            host_key: purlis_core::sshroute::HostKey::parse(
+                "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINiGzfjDDJsgYLYCmdkf8Fel9sE6Ma14Y2+c33Y/qZ2n",
+            )
+            .unwrap(),
+            engine: purlis_core::sshroute::EnginePin::Docker("ABCD:EFGH:IJKL".to_owned()),
+        },
+    };
+    let image = purlis_core::dockerpool::Image::pinned(
+        "ghcr.io/purlis/purlis-runner@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    )
+    .unwrap();
+    let pool =
+        purlis_core::runners::Pool::new("builds", image, purlis_core::runners::Set::default())
+            .unwrap()
+            .on(Some(remote));
+    purlis_core::runners::record_pool(config.path(), &pool).unwrap();
+    (config, route.spelled())
+}
+
+#[test]
+fn a_pool_says_in_a_word_what_the_windows_last_check_of_its_machine_found() {
+    let (config, route) = a_pool_on_another_machine("status-word-box");
+    purlis_core::poolsetup::doctoring::note(
+        &route,
+        &Err(purlis_core::sshroute::connect::Finding::NoAnswer {
+            host: "status-word-box".into(),
+            port: 22,
+        }),
+    );
+
+    let standing = answer(config.path(), &Kept::default(), "builds");
+    purlis_core::poolsetup::doctoring::forget(&route);
+
+    assert_eq!(
+        standing.map(|s| s.last_found),
+        Ok(Some("no-answer".to_owned()))
+    );
+}
+
+#[test]
+fn every_pool_this_machine_has_says_where_it_stands() {
+    let config = a_pool();
+    let image = purlis_core::dockerpool::Image::pinned(
+        "ghcr.io/purlis/purlis-runner@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    )
+    .unwrap();
+    let lab = purlis_core::runners::Pool::new("lab", image, purlis_core::runners::Set::default())
+        .unwrap();
+    purlis_core::runners::record_pool(config.path(), &lab).unwrap();
+    let kept = Kept::default();
+    let (_refused, read) = a_status(stopped_refused());
+    kept.keeping_status("lab", read);
+
+    let every = super::standings(config.path(), &kept).expect("this machine's pools");
+
+    assert_eq!(
+        every
+            .iter()
+            .map(|s| (s.pool.as_str(), s.state))
+            .collect::<Vec<_>>(),
+        [("builds", State::NotLinked), ("lab", State::Refused)]
+    );
+}

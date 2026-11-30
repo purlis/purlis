@@ -78,10 +78,20 @@ export function noFramesSaid(painting: Painting): string | undefined {
  * every spec after would fail for it, each as its own.
  */
 export async function theWindowPaintsFrames(): Promise<void> {
+  const said = noFramesSaid(await framesPainted());
+  if (said !== undefined) throw new Error(said);
+}
+
+/**
+ * **What the window paints in the next moment**: the page counts its animation frames until it
+ * has `FRAMES_NEEDED` or `FRAMES_WAIT_MS` have passed, so a painting window answers in a few tens
+ * of milliseconds. The window bench asks it before every measurement (`bench/painting.ts`).
+ */
+export async function framesPainted(): Promise<Painting> {
   // No function is named inside the page's script: the spec's bundler wraps a named one in a
   // `__name` call the page does not have (`acting.ts`). So frames are counted by anonymous
   // `requestAnimationFrame` callbacks a timer asks for, and the timer ends the wait.
-  const painting = await browser.executeAsync(
+  return browser.executeAsync(
     (
       needed: number,
       waitMs: number,
@@ -103,6 +113,4 @@ export async function theWindowPaintsFrames(): Promise<void> {
     FRAMES_NEEDED,
     FRAMES_WAIT_MS,
   );
-  const said = noFramesSaid(painting);
-  if (said !== undefined) throw new Error(said);
 }

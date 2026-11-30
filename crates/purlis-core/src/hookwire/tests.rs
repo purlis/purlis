@@ -2892,7 +2892,8 @@ fn an_app_at(path: &std::path::Path, within: &std::path::Path) -> (Reading, Chat
                 | Ask::PolicyLog(_)
                 | Ask::RemoteRefs(_)
                 | Ask::Prerequisites(_)
-                | Ask::PoolStatus(_) => Answer::No {
+                | Ask::PoolStatus(_)
+                | Ask::PoolStandings(_) => Answer::No {
                     why: "not here".to_owned(),
                 },
             }

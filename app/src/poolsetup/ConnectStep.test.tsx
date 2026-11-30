@@ -72,6 +72,7 @@ const step = (more: Partial<PoolSetupStep>): PoolSetupStep => ({
   undo: null,
   admin: null,
   prefill: null,
+  forge: null,
   ...more,
 });
 

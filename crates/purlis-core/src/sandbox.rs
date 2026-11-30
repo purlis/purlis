@@ -2786,6 +2786,12 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
                 home.join(crate::machine::RUNNERS_FILE),
                 Access::ReadWrite,
             );
+            // Which of those pools warm as a project opens (#7866): denied as they are.
+            deny(
+                Class::HumanPowers,
+                home.join(crate::runners::NOT_WARMED_FILE),
+                Access::ReadWrite,
+            );
             // The runners a removal left on another engine (#2587): denied as they are.
             deny(
                 Class::HumanPowers,

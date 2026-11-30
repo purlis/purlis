@@ -902,6 +902,9 @@ fn a_profiles_settings_reach_the_runner_that_keeps_it_and_no_credential_file_doe
     assert_eq!(
         files,
         vec![
+            // purlis's own lock, taken as the keep asks Claude Code whether it is signed in
+            // (#8057): empty, and never sent.
+            PathBuf::from(".claude.json.purlis-lock"),
             PathBuf::from("CLAUDE.md"),
             PathBuf::from("agents/review.md"),
             PathBuf::from("settings.json"),
@@ -1050,6 +1053,16 @@ fn a_profile_with_several_mib_of_skills_is_sent_to_its_runner() {
 
 /// [`in_batches`]'s `sent`, staged as a link stages them and kept as a runner keeps them.
 fn kept_staged(runner: &Homes, dir: &Path, sent: ToKeep) -> Result<MachineProfile, String> {
+    kept_staged_asking(runner, dir, sent, &Answers(Some(0)))
+}
+
+/// [`kept_staged`], whose standing after the keep is asked through `look`.
+fn kept_staged_asking(
+    runner: &Homes,
+    dir: &Path,
+    sent: ToKeep,
+    look: &dyn Look,
+) -> Result<MachineProfile, String> {
     use purlis_session_protocol::session::StagedSettings;
     let mut staged = StagedSettings::default();
     for batch in sent.batches {
@@ -1058,14 +1071,7 @@ fn kept_staged(runner: &Homes, dir: &Path, sent: ToKeep) -> Result<MachineProfil
     let mut profile = sent.profile;
     let files = profile.settings_staged.take().expect("it names its files");
     profile.settings = Some(staged.finished(&profile.name, files)?);
-    kept_for_the_desktop(
-        runner,
-        &runner_home(dir),
-        DESKTOP,
-        profile.clone(),
-        &Answers(Some(0)),
-        7,
-    )?;
+    kept_for_the_desktop(runner, &runner_home(dir), DESKTOP, profile.clone(), look, 7)?;
     Ok(list(runner.config_root())
         .unwrap()
         .into_iter()
@@ -3445,4 +3451,48 @@ fn a_computer_use_choice_a_chat_left_on_a_runner_is_never_held_as_kept() {
 
     with_choices(serde_json::json!({"org-1:account-1": "on"}));
     assert_eq!(held(), None, "a choice made on the runner");
+}
+
+/// **A keep's own sign-in check leaves no lock on the state file** (#8057): the runner asks
+/// Claude Code's `auth status` after each keep, which saves its first-run marks into a file a keep
+/// wrote and, on its own, exits with its lock still there. The keep made next takes the lock at
+/// once.
+#[cfg(unix)]
+#[test]
+fn a_keeps_own_sign_in_check_leaves_no_lock_on_the_state_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let desktop = a_desktop_profile_with_settings(dir.path());
+    fs::write(
+        desktop.folders.config.join(".claude.json"),
+        r#"{"mcpServers":{"docs":{"command":"npx"}}}"#,
+    )
+    .unwrap();
+    let runner = homes(dir.path(), "runner");
+    let sent = in_batches(&Kept::of(&desktop).unwrap().with_settings_of(&desktop)).unwrap();
+
+    let record = kept_staged_asking(
+        &runner,
+        dir.path(),
+        sent,
+        &crate::sandbox::claude_wrap::tests::stand_in::ClaudeCodesAuthStatus(0),
+    )
+    .expect("kept");
+
+    let state = crate::profilestore::sent::claude_state_file(&record);
+    let doc: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&state).unwrap()).unwrap();
+    assert_eq!(
+        doc["migrationVersion"], 15,
+        "the check ran and saved: {doc}"
+    );
+    assert!(
+        !crate::sandbox::claude_wrap::state_lock_of(&state).exists(),
+        "no lock stays after the keep"
+    );
+    crate::sandbox::claude_wrap::keep_mcp_servers_within(
+        &state,
+        None,
+        std::time::Duration::from_millis(200),
+    )
+    .expect("the next keep takes the lock at once");
 }

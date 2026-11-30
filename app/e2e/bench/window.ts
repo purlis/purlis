@@ -2,16 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import process from "node:process";
 import { browser } from "@wdio/globals";
 import type { Bench, Plan } from "../../src/bench.ts";
 import type { Renderer } from "../../src/renderer.ts";
+import { recordCases } from "../../../tools/bench-record.mjs";
 import { bringToFront } from "../../../tools/front-window.mjs";
+import { framesPainted } from "../drawn.js";
 import { built } from "../harness.js";
 import { endEveryChat } from "../opening.js";
 import { PS_MAX_BUFFER, running } from "../processes.js";
+import { paintingWindow } from "./painting.js";
 
 /** What the benchmark measures in, and the pieces every spec shares. */
 
@@ -30,8 +32,14 @@ export async function job<T = Record<string, unknown>>(
   patienceMs = 600_000,
 ): Promise<T> {
   // A person may have clicked another window since the last job.
-  await inFront();
-  await browser.execute((plan) => (window.charterBench as Bench).begin(plan), plan);
+  await paints();
+  // The window ends the job by the time this waits for it, so a job that never finishes gives
+  // the window back for the next test and the spec file's retry (run 46358494406).
+  await browser.execute(
+    (plan, withinMs) => (window.charterBench as Bench).begin(plan, withinMs),
+    plan,
+    patienceMs,
+  );
   let state: { running: boolean; result?: unknown; trouble?: string } = { running: true };
   await browser.waitUntil(
     async () => {
@@ -45,23 +53,29 @@ export async function job<T = Record<string, unknown>>(
 }
 
 /**
- * Brings the app's window in front of every other.
+ * **Waits until the app's window paints frames**, bringing it forward only when it paints none.
  *
  * WebKit draws nothing for a window that is covered — no animation frame, no terminal
  * render — so a job waiting for a paint in a covered window waits forever, and a frame count
- * reads zero. Every measurement that needs a paint is taken with the window in front.
+ * reads zero. Every measurement that needs a paint is taken in a window that paints.
  *
- * **Without Apple Events where it can** (run 46263494936): telling System Events needs the
- * Automation grant, which the benchmark Mac's CI user does not have and no script can give, so
- * every spec failed there in its before-all hook. `tools/front-window.mjs` reads who is in front
- * from LaunchServices, leaves an app already there alone, else has the window activate itself
- * (`setFocus`, granted to the e2e build alone), and tells System Events only as a last resort.
+ * **Asked of the window, not of LaunchServices** (#7737, `painting.ts`): on the benchmark Mac
+ * `lsappinfo` named no app in front at all while the window painted every frame (run
+ * 46311226246). `tools/front-window.mjs` is the best-effort step for a window that paints
+ * nothing: it has the window activate itself (`setFocus`, granted to the e2e build alone), and
+ * tells System Events only as a last resort, which needs an Automation grant the benchmark Mac's
+ * CI user does not have (run 46263494936).
  */
-export async function inFront(): Promise<void> {
-  if (process.platform !== "darwin") return;
-  const { pid } = appProcess();
-  await bringToFront(pid, {
-    focusItself: () => browser.execute(() => window.__TAURI__.window.getCurrentWindow().setFocus()),
+export async function paints(): Promise<void> {
+  await paintingWindow({
+    painted: framesPainted,
+    bringForward: async () => {
+      if (process.platform !== "darwin") throw new Error("only macOS brings a window forward here");
+      return bringToFront(appProcess().pid, {
+        focusItself: () =>
+          browser.execute(() => window.__TAURI__.window.getCurrentWindow().setFocus()),
+      });
+    },
   });
 }
 
@@ -82,7 +96,7 @@ export async function ready(): Promise<void> {
     timeout: 30_000,
     timeoutMsg: "the window has no benchmark seam: was the frontend built with --mode e2e?",
   });
-  await inFront();
+  await paints();
   await browser.execute((kind) => (window.charterBench as Bench).drawWith(kind), arm);
 
   await watchFrames();
@@ -229,8 +243,7 @@ export function sleep(ms: number): Promise<void> {
 /** Where a spec's numbers go: one JSON file per spec and arm, merged by `tools/bench.mjs`. */
 export function record(spec: string, results: Record<string, unknown>): void {
   const out = process.env.CHARTER_BENCH_OUT ?? join(process.cwd(), "..", "target", "bench");
-  const file = join(out, `${arm}-${spec}.json`);
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, `${JSON.stringify({ arm, spec, results }, null, 2)}\n`);
-  console.log(`charter-bench ${arm} ${spec}\n${JSON.stringify(results, null, 2)}`);
+  // Beside what an earlier attempt of this spec file recorded: a retry keeps its cases.
+  const all = recordCases(join(out, `${arm}-${spec}.json`), { arm, spec }, results);
+  console.log(`charter-bench ${arm} ${spec}\n${JSON.stringify(all, null, 2)}`);
 }

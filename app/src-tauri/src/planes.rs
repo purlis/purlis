@@ -377,6 +377,10 @@ pub struct Held {
     stops: crate::stopping::Teller,
     /// The window, for a change in how a chat stands that no file and no hook says (#1484).
     changes: crate::planewatch::Changed,
+    /// How a merge's tidy sets up the forges it asks ([`Planes::setting_up_forges_with`]).
+    forges: crate::dispatches::SetsUpForges,
+    /// How a merge's tidy is given its thread ([`Planes::starting_tidies_with`]).
+    tidies: crate::dispatches::StartsTidies,
     /// The window, for each line of a dispatch as it is recorded (#1495).
     activity: crate::activity::Teller,
     /// Told each task's quiet Notice as it comes or goes (#1981).
@@ -815,6 +819,16 @@ impl Held {
     /// The chats waiting on the person, as the dispatch records count them (#1452).
     pub(crate) fn dispatches(&self) -> &crate::dispatches::Waiting {
         &self.dispatches
+    }
+
+    /// The forges a tidy of this project asks, set up afresh ([`crate::dispatches::forges_of`]).
+    pub(crate) fn forges(&self) -> crate::dispatches::ForgeAsk {
+        (self.forges)(&self.root)
+    }
+
+    /// Runs `tidy` on a thread of its own ([`crate::dispatches::StartsTidies`]).
+    pub(crate) fn start_tidy(&self, tidy: Box<dyn FnOnce() + Send>) -> std::io::Result<()> {
+        (self.tidies)(tidy)
     }
 
     /// The files each task's file tools named while this app has run (#1511).
@@ -3440,6 +3454,12 @@ pub struct Planes {
     arrivals: crate::handoff::Arrivals,
     /// Told when any plane changes on disk (charter-app#264).
     changes: crate::planewatch::Changed,
+    /// How a merge's tidy sets up the forges it asks: [`crate::dispatches::forges_of`], or a
+    /// test's own.
+    forges: crate::dispatches::SetsUpForges,
+    /// How a merge's tidy is given its thread: [`crate::dispatches::a_thread_for_the_tidy`],
+    /// or a test's own.
+    tidies: crate::dispatches::StartsTidies,
     /// Told when auto-save saved a plane (charter-app#343).
     saves: crate::autosave::Saved,
     /// Ends the session host, for a quit it did not answer in time (#2002).
@@ -3782,6 +3802,8 @@ impl Planes {
             // it simply has no strip to put it on until one asks what is open.
             arrivals: Arc::new(|_| {}),
             changes: Arc::new(|_, _| {}),
+            forges: Arc::new(crate::dispatches::forges_of),
+            tidies: Arc::new(crate::dispatches::a_thread_for_the_tidy),
             saves: Arc::new(|_, _| {}),
             end_the_host: Arc::new(|| {}),
             released: Arc::new(|_| {}),
@@ -3960,6 +3982,22 @@ impl Planes {
     /// it again (`crate::planewatch`).
     pub fn telling_changes(mut self, changes: crate::planewatch::Changed) -> Self {
         self.changes = changes;
+        self
+    }
+
+    /// Sets up the forges a merge's tidy asks with `forges`, in place of each clone's own
+    /// ([`crate::dispatches::forges_of`]): for a test, whose forge is its own.
+    #[cfg(test)]
+    pub fn setting_up_forges_with(mut self, forges: crate::dispatches::SetsUpForges) -> Self {
+        self.forges = forges;
+        self
+    }
+
+    /// Gives a merge's tidy its thread with `tidies`, in place of
+    /// [`crate::dispatches::a_thread_for_the_tidy`]: for a test whose thread is refused.
+    #[cfg(test)]
+    pub fn starting_tidies_with(mut self, tidies: crate::dispatches::StartsTidies) -> Self {
+        self.tidies = tidies;
         self
     }
 
@@ -6554,6 +6592,8 @@ impl Planes {
             stopping: crate::stopping::Stopping::default(),
             stops: Arc::clone(&self.stops),
             changes: Arc::clone(&self.changes),
+            forges: Arc::clone(&self.forges),
+            tidies: Arc::clone(&self.tidies),
             activity: Arc::clone(&self.activity),
             quiet: Arc::clone(&self.quiet),
             question_updates: Arc::clone(&self.question_updates),
