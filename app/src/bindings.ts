@@ -2428,40 +2428,12 @@ export const commands = {
 	 */
 	agentIdentities: (plane: PlaneId) => typedError<IdentitiesShown, string>(__TAURI_INVOKE("agent_identities", { plane })),
 	/**
-	 *  **Makes the App on GitHub**: the page opened in the person's browser, its one redirect taken,
-	 *  the key stored, and the page for choosing its repos opened. `owner` is the account's name, an
-	 *  organisation's, or with `personal` the person's own. Answers the client id.
-	 */
-	agentIdentityCreate: (plane: PlaneId, attempt: string, owner: string, personal: boolean, workflows: boolean) => typedError<string, string>(__TAURI_INVOKE("agent_identity_create", { plane, attempt, owner, personal, workflows })),
-	/**  Stop making the App: the listener closes at once, and nothing is kept. */
-	agentIdentityCreateCancel: (attempt: string) => __TAURI_INVOKE<void>("agent_identity_create_cancel", { attempt }),
-	/**
-	 *  **Opens GitHub's page again** for the try under way. The page's address never reaches the
-	 *  window.
-	 */
-	agentIdentityReopen: () => typedError<null, string>(__TAURI_INVOKE("agent_identity_reopen")),
-	/**
-	 *  **Finishes making the App from the address the browser ended on**: for when GitHub
-	 *  made the App and its redirect never reached the listener, or reached it unmatched. The person
-	 *  pasted the address themselves, so its code is taken without the `state`, and is still held to
-	 *  what was asked: the owner named, the permissions, no events. A try still waiting on GitHub is
-	 *  stopped once the address reads, and not before. Then as [`agent_identity_create`].
-	 */
-	agentIdentityCreateFromAddress: (plane: PlaneId, address: string, owner: string, personal: boolean, workflows: boolean) => typedError<string, string>(__TAURI_INVOKE("agent_identity_create_from_address", { plane, address, owner, personal, workflows })),
-	/**  **How an App stands on GitHub**, asked as the tab waits for it to be installed. Changes nothing. */
-	agentIdentityStand: (plane: PlaneId, app: string) => typedError<IdentityStand, string>(__TAURI_INVOKE("agent_identity_stand", { plane, app })),
-	/**  **The exact lines Finish adds** (Q11), from the one source Finish writes from. */
-	agentIdentityLines: (app: string, personas: string[]) => typedError<string, string>(__TAURI_INVOKE("agent_identity_lines", { app, personas })),
-	/**
-	 *  **Finish** (Q11, Q17): proves a real token first, so a failed proof writes nothing, then adds
-	 *  the lines, then allows them on this machine. A persona with anything else waiting for an Allow
-	 *  isn't allowed here, nor is the default persona, whose Allow reaches every chat that names no
-	 *  persona: only these lines were shown, so those stay the person's own Allow.
-	 */
-	agentIdentityFinish: (plane: PlaneId, app: string, personas: string[], shown: string) => typedError<IdentityFinished, string>(__TAURI_INVOKE("agent_identity_finish", { plane, app, personas, shown })),
-	/**
 	 *  **Removes an identity at once** (Q13): key, tool lines and live tokens, of what this flow
 	 *  made. What remains on GitHub's side is the App itself, and the answer names its page.
+	 * 
+	 *  That page is the one thing it asks GitHub (ADR 0128, amended 2026-11-30): [`core::stand`] signs
+	 *  the App's JWT with its kept key and reads who the App is and where it is installed. It mints
+	 *  no installation token, so nothing here can act on a repo.
 	 */
 	agentIdentityRemove: (plane: PlaneId, app: string) => typedError<IdentityRemoved, string>(__TAURI_INVOKE("agent_identity_remove", { plane, app })),
 	/**
@@ -11973,17 +11945,6 @@ export type HowFailed =
 export type IdentitiesShown = {
 	rows: IdentityRow[],
 	pending: IdentityPending[],
-	owners: IdentityOwner[],
-	personas: string[],
-};
-
-/**  What Finish did. */
-export type IdentityFinished = {
-	row: IdentityRow,
-	/**  What it read as proof. */
-	read: string | null,
-	/**  Personas with an Allow of their own still to give: Finish allows only what it showed. */
-	to_allow: string[],
 };
 
 /**  Where one of a vault's identity variables is read from now (#237). */
@@ -11995,18 +11956,9 @@ export type IdentityHeld =
 /**  Nowhere: the vault cannot be read. */
 "unset";
 
-/**  An owner the App can be made under. */
-export type IdentityOwner = {
-	name: string,
-	/**  The person's own account, as their forge sign-in says. */
-	personal: boolean,
-};
-
-/**  An App whose key is kept and whose lines Finish hasn't written. */
+/**  An App whose key is kept and whose lines were never written: made, and its setup never finished. */
 export type IdentityPending = {
 	app: string,
-	stand: IdentityStand | null,
-	trouble: string | null,
 };
 
 /**  What a removal left, for the row to say. */
@@ -12016,34 +11968,16 @@ export type IdentityRemoved = {
 };
 
 /**
- *  One App's row (Q6, Q17): what it acts as, on how many repos, and for whom. A forge host has
- *  one, or one per owner where a project's repos are under several.
+ *  One App's row (Q6): which App, and for whom. A forge host has one, or one per owner where a
+ *  project's repos are under several.
  */
 export type IdentityRow = {
 	host: string,
 	/**  The App's public client id. */
 	app: string,
 	personas: string[],
-	/**  What it acts as, where GitHub could say. */
-	acts_as: string | null,
-	repos: number | null,
-	/**  The App's page on GitHub, where it is deleted. */
-	settings_page: string | null,
-	/**  Why GitHub couldn't say. The row stays, and can still be removed. */
-	trouble: string | null,
 	/**  A line this flow didn't write: shown, never read with, and removed in the project file. */
 	by_hand: boolean,
-};
-
-/**  An App as GitHub says it is, before Finish. */
-export type IdentityStand = {
-	acts_as: string,
-	owner: string,
-	installed: boolean,
-	/**  Whether it may change CI workflows too. */
-	workflows: boolean,
-	install_page: string,
-	settings_page: string,
 };
 
 /**  One save setting as the project has it: its value, and the file that decided it. */
