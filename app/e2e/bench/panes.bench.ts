@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { browser } from "@wdio/globals";
-import type { Bench } from "../../src/bench.ts";
 import { nextLoad } from "../load.js";
 import { arm, job, openTab, panes, ready, record, sleep } from "./window.js";
 
@@ -10,8 +9,12 @@ import { arm, job, openTab, panes, ready, record, sleep } from "./window.js";
  * Many panes on screen at once, which is where the WebGL arm can run out: WebKit gives a page
  * a limited number of WebGL contexts (research §5.1). Every pane still has to draw.
  *
- * It splits the biggest pane each time, so the panes stay big enough to draw a terminal, and
- * records how many it reached: a pane that never paints ends the count instead of the run.
+ * Each new shell opens in a tab of its own and is moved beside the biggest pane of the first
+ * tab (placement mode, #4764), so the panes stay big enough to draw a terminal, and it records
+ * how many it reached: a pane that never paints, or a drop the window refuses, ends the count
+ * instead of the run. Not split: this plane declares no harness, so Split right asks for one
+ * and opens no pane (#8367). What is measured is the panes on screen, not how they got there,
+ * so no time per pane is recorded.
  */
 const VISIBLE = 20;
 
@@ -21,30 +24,31 @@ describe(`${VISIBLE} panes on screen at once`, () => {
   before(ready);
   after(() => record("panes", results));
 
-  it("splits until there are that many, and says what each is drawing with", async () => {
+  it("places panes until there are that many, and says what each is drawing with", async () => {
     await browser.setWindowSize(1600, 1000);
     nextLoad(["--synthetic", "4096", "--sentinel", "PANE-0", "--interactive"]);
-    await openTab();
+    const { tab } = await openTab();
 
-    const splits: number[] = [];
+    let placed = 0;
     let trouble: string | undefined;
     for (let n = 1; n < VISIBLE && !trouble; n++) {
+      // Read before the new tab comes forward: every pane drawn now is the first tab's.
       const biggest = (await panes()).reduce((one, other) =>
         other.columns * other.rows > one.columns * one.rows ? other : one,
       );
-      await browser.execute(
-        (session) => (window.charterBench as Bench).focus(session),
-        biggest.session,
-      );
       nextLoad(["--synthetic", "4096", "--sentinel", `PANE-${n}`, "--interactive"]);
       try {
-        const split = await job<{ ms: number }>({
-          kind: "split",
+        const { session } = await openTab();
+        await job({
+          kind: "move beside",
+          session,
+          // Named for its first pane at top left (#5342), which no drop right or below moves.
+          tab,
+          beside: biggest.session,
           // A cell is about twice as tall as it is wide.
-          direction: biggest.columns > biggest.rows * 2 ? "Split right" : "Split down",
-          sentinel: `PANE-${n}`,
+          place: biggest.columns > biggest.rows * 2 ? "right" : "bottom",
         });
-        splits.push(split.ms);
+        placed += 1;
       } catch (err) {
         trouble = String(err);
       }
@@ -55,7 +59,7 @@ describe(`${VISIBLE} panes on screen at once`, () => {
     results["panes on screen at once"] = {
       arm,
       asked: VISIBLE,
-      panesThatDrew: splits.length + 1,
+      panesThatDrew: placed + 1,
       stoppedBecause: trouble,
       drawingWithTheArm: all.filter((one) => one.active).length,
       fellBack: all.filter((one) => !one.active).map((one) => one.trouble),
@@ -63,12 +67,6 @@ describe(`${VISIBLE} panes on screen at once`, () => {
       smallest: all.reduce((one, other) =>
         other.columns * other.rows < one.columns * one.rows ? other : one,
       ),
-      // Each split re-lays out every pane, so a later one costs more than the first.
-      splitMs: {
-        p50: [...splits].sort((a, b) => a - b)[Math.floor(splits.length / 2)],
-        worst: Math.max(...splits),
-        samples_ms: splits,
-      },
     };
   });
 });

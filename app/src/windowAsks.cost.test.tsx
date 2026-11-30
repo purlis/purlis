@@ -168,8 +168,8 @@ type Measured = {
  *   13: the hibernated band and the hibernated screen under it each read `chat_hibernated`, now
  *   one key they share. Before W1, 33: each notice's ten listens and ten unlistens too, which the
  *   window's one listener per event keeps through the notices' remount.
- * - **A chat started** from a split: 37 asks, the picker's reads, the start, and two panes'
- *   notices, the new chat's and the first chat's, which the split mounts again beside it. Before
+ * - **A chat started** from a split: 38 asks, the picker's reads, the start, the step it is on
+ *   (`start_chat_step`, asked at once as Start is pressed, #7865), and two panes' notices, the new chat's and the first chat's, which the split mounts again beside it. Before
  *   W4b, 39: `chat_hibernated` twice for each pane. Before W1, 70: the 30 more were the notices'
  *   20 listens and 10 unlistens. The two panes' `signing_waiting`, shared since H6, is one ask:
  *   counted twice until W0 measured the window with its reads shared.
@@ -408,6 +408,7 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     rules_made: 1,
     signing_waiting: 1,
     start_chat: 1,
+    start_chat_step: 1,
     start_details: 1,
     start_options_first: 1,
     start_runs_on: 1,
