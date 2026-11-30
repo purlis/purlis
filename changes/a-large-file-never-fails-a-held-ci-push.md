@@ -5,6 +5,8 @@
   show", worded as the forge's refusal. Files that are not CI files never decide anything about
   the push, and a push now sends up to 32 MB of files. A CI file too large to show in the Ask is
   still held, and the Ask says beside the list of CI files which ones are not shown, with the
-  lines each adds and removes. The smallest CI files are shown first, so a large one never hides
-  a small change. A push that is too large to send, or whose branch moved, says that purlis did
+  lines each adds and removes. A CI file is left unshown only when its own change is too large
+  to show. CI files that are only too large together refuse the push, as before. A branch with
+  many files changed against the default branch can still push a small workflow change: only
+  what the push sends is counted. A push that is too large to send, or whose branch moved, says that purlis did
   not send it, and the Ask ends.

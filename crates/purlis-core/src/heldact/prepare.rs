@@ -472,9 +472,10 @@ fn ci_push(
         Err(why) => return Err(Refused::CiDiff(why)),
     }
     // A path is shown as it is, so one that holds a line break or a character that draws nothing
-    // could read as other paths or other words: such a push is not offered. Every path of the push
-    // is checked, not only the CI files', since its summary draws them all (#8274). (The CI files'
-    // row is held to its length before any patch is read, by `check_push_since`.)
+    // could read as other paths or other words: such a push is not offered. Every path the push
+    // sends (`base..tip`, R2-2) is checked, not only the CI files', since its summary draws them
+    // all (#8274); one the branch had on the forge already is not sent, and not checked. (The CI
+    // files' row is held to its length before any patch is read, by `check_push_since`.)
     if let Some(bad) = diff
         .files
         .iter()
@@ -487,7 +488,9 @@ fn ci_push(
         )));
     }
     // More files than purlis sends is refused now, before the person approves a push the press
-    // could never make (#8275). Its bytes are counted as the press reads them.
+    // could never make (#8275). They are counted on what the press sends, `base..tip`, so a
+    // branch far from the default branch can still push a small change (R2-2). Its bytes are
+    // counted as the press reads them.
     if diff.changes.len() > super::MOST_FILES {
         return Err(Refused::CiDiff(super::tip::too_much()));
     }

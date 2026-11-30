@@ -21,10 +21,13 @@
 //! - **what the ask can show never decides** (#8275): which files are CI files is read from the
 //!   tree entries, whatever their size, and only the CI files' patches are read for the ask. Where
 //!   they do not all fit what the ask shows ([`MOST_DIFF`] in all), they are shown **smallest
-//!   file first**, so a large file a chat adds never takes the room a small change is shown in: a
-//!   CI file goes unshown only when it is larger than every one shown. It is still held, and the
-//!   ask says plainly that its lines are not shown ([`too_large_to_show`]); a file that is not a
-//!   CI file is never read for the ask at all, so its size never refuses a push.
+//!   file first**, so a large file a chat adds never takes the room a small change is shown in.
+//!   **A CI file goes unshown only when its own patch is more than the ask shows**, and at most
+//!   [`MOST_UNSHOWN`] of them: it is still held, and the ask says plainly that its lines are not
+//!   shown ([`too_large_to_show`]). Where one that is not shown would fit alone, the files only do
+//!   not fit together, and the push is refused, never held with a small change said to be too
+//!   large. A file that is not a CI file is never read for the ask at all, so its size never
+//!   refuses a push.
 //!   A commit it is compared with (the forge's tip of the default branch, or of the branch) that
 //!   the clone has not fetched yet is fetched first, with the route's own credential, and only a
 //!   fetch that fails refuses, as a push purlis could not check ([`PushCheck::CannotCheck`],
@@ -50,9 +53,13 @@ use crate::forge::Kind;
 use crate::mergehold::HeadSha;
 
 /// The most of a diff the ask shows, of all its CI files together, the smallest files first. A CI
-/// file whose patch does not fit is held all the same, and shown by its line counts alone
-/// ([`too_large_to_show`]).
+/// file whose own patch is more than this is held all the same, and shown by its line counts
+/// alone ([`too_large_to_show`]); files that only do not fit together refuse the push.
 pub const MOST_DIFF: usize = 256 * 1024;
+
+/// The most CI files one ask leaves unshown, each because its own patch is more than
+/// [`MOST_DIFF`]. More refuses the push, so the reads of one check stay bounded.
+pub const MOST_UNSHOWN: usize = 8;
 
 /// The pipeline file GitLab reads where the project names none.
 pub const GITLAB_DEFAULT: &str = ".gitlab-ci.yml";
@@ -67,10 +74,12 @@ pub struct CiDiff {
     /// The changed lines of those files, as git writes a patch. Only CI files are in it, and only
     /// those that fit what the ask shows ([`ChangedFile::shown`]).
     pub diff: String,
-    /// How many other files the same push changes, which are not CI files and are not shown.
+    /// How many other files the push sends, which are not CI files and are not shown.
     pub others: usize,
-    /// **Every file the push changes, with its line counts** (#8275), sorted by path: what a
-    /// summary of the push draws (#8274), whatever the size of each.
+    /// **Every file the push sends, with its line counts** (#8275), sorted by path: the tip
+    /// against the base the push is made on (the branch's tip on the forge, or the default
+    /// branch's for a new branch), never the default branch the CI files are judged against.
+    /// What a summary of the push draws (#8274), whatever the size of each.
     pub changes: Vec<ChangedFile>,
     /// The message of the commit the push makes, as it will be sent.
     pub message: String,
@@ -94,8 +103,8 @@ pub struct ChangedFile {
     pub gone: bool,
 }
 
-/// **The line the ask draws for a CI file whose lines are not shown**, because they are more than
-/// the ask shows beside the smaller ones (#8275): the lines it adds and removes, apart, and a file
+/// **The line the ask draws for a CI file whose lines are not shown**, because its own patch is
+/// more than the ask shows (#8275): the lines it adds and removes, apart, and a file
 /// the push removes said to be removed, never pointed at in the new tip that lacks it. Approving
 /// pushes it unseen, which the line says plainly.
 pub fn too_large_to_show(file: &ChangedFile) -> String {
@@ -193,7 +202,6 @@ pub fn check_push_since(
         Kind::GitHub => Matcher::github(),
         Kind::GitLab => Matcher::gitlab(ci_config),
     };
-    let total = changed.len();
     let mut files: Vec<String> = changed
         .into_iter()
         .filter(|path| matcher.matches(path))
@@ -243,8 +251,8 @@ pub fn check_push_since(
     // files are taken smallest first, by the size of the file at both sides, and the longest run
     // of them that fits is found by halving: a large file never takes the room of a smaller one,
     // whatever its path sorts as (#8275), and git is asked at most once more than the halvings of
-    // the list, never once a file. A file not shown is held and named as too large to show, never
-    // refused for its size and never passed.
+    // the list, never once a file. A file left out is then read alone (below), and stays unshown
+    // only where it is too large by itself.
     let unread = |why: String| {
         PushCheck::Refuse(format!(
             "purlis could not read what the push changes in {}: {why}",
@@ -287,6 +295,31 @@ pub fn check_push_since(
         }
         Err(why) => return unread(why),
     }
+    // A file stays unshown only where its own patch is more than the ask shows (Q340.6): one
+    // that fits alone is not too large to show, and only did not fit beside the others, so the
+    // push is refused, as it was before #8298. Each is read alone once, and there are at most
+    // [`MOST_UNSHOWN`] of them, so git is asked at most that many times more (#8275, R2-1).
+    if unshown.len() > MOST_UNSHOWN {
+        return PushCheck::Refuse(format!(
+            "the CI files' changes are more than purlis shows ({} KiB at most), and more than \
+             {MOST_UNSHOWN} CI files would not be shown, so the push is not held and not allowed",
+            MOST_DIFF / 1024
+        ));
+    }
+    for path in &unshown {
+        match trees.patch_within(against, tip, std::slice::from_ref(path), MOST_DIFF) {
+            Ok(None) => {}
+            Ok(Some(_)) => {
+                return PushCheck::Refuse(format!(
+                    "the CI files' changes together are more than purlis shows ({} KiB at most), \
+                     so the push is not held and not allowed: {}",
+                    MOST_DIFF / 1024,
+                    files.join(", ")
+                ));
+            }
+            Err(why) => return unread(why),
+        }
+    }
     for path in &unshown {
         match lines_of(path) {
             Some(Some(_)) => {}
@@ -324,15 +357,35 @@ pub fn check_push_since(
             files.join(", ")
         ));
     }
+    // What the push sends is `base..tip` (#8275, R2-2): for a branch the forge has, `base` is its
+    // tip there, not the default branch the CI files are judged against. So the summary, and
+    // the count and paths prepare checks, are of that diff.
+    let sent_from_branch;
+    let sent: &[Counted] = match already {
+        Some(already) => {
+            sent_from_branch = match trees.counted(already, tip) {
+                Ok(sent) => sent,
+                Err(why) => {
+                    return PushCheck::Refuse(format!(
+                        "purlis could not count the lines the push sends: {why}"
+                    ));
+                }
+            };
+            &sent_from_branch
+        }
+        None => &counted,
+    };
+    let sent_paths: std::collections::HashSet<&str> =
+        sent.iter().map(|file| file.path.as_str()).collect();
     let held: std::collections::HashSet<&str> = files.iter().map(String::as_str).collect();
     let unshown: std::collections::HashSet<&str> = unshown.iter().map(String::as_str).collect();
-    let mut changes: Vec<ChangedFile> = counted
+    let mut changes: Vec<ChangedFile> = sent
         .iter()
         .cloned()
         .chain(
             files
                 .iter()
-                .filter(|path| lines_of(path).is_none())
+                .filter(|path| !sent_paths.contains(path.as_str()))
                 .map(|path| Counted {
                     path: path.clone(),
                     lines: None,
@@ -353,7 +406,7 @@ pub fn check_push_since(
         .collect();
     changes.sort_by(|a, b| a.path.cmp(&b.path));
     changes.dedup_by(|a, b| a.path == b.path);
-    let others = total.saturating_sub(files.len());
+    let others = changes.iter().filter(|file| !file.ci).count();
     let message = match trees.message(tip) {
         Ok(message) => message,
         Err(why) => {
@@ -896,6 +949,8 @@ mod tests {
     struct Many {
         files: Vec<String>,
         each: usize,
+        /// Files whose patch is this many bytes instead of `each`, by path.
+        large: std::collections::HashMap<String, usize>,
         reads: AtomicUsize,
     }
 
@@ -904,8 +959,23 @@ mod tests {
             Many {
                 files: (0..files).map(|n| format!("ci/{n:03}.yml")).collect(),
                 each,
+                large: std::collections::HashMap::new(),
                 reads: AtomicUsize::new(0),
             }
+        }
+
+        /// `count` more files, each of whose patch is `bytes`.
+        fn with_large(mut self, count: usize, bytes: usize) -> Many {
+            for n in 0..count {
+                let path = format!("ci/large-{n:03}.yml");
+                self.large.insert(path.clone(), bytes);
+                self.files.push(path);
+            }
+            self
+        }
+
+        fn each_of(&self, path: &str) -> usize {
+            self.large.get(path).copied().unwrap_or(self.each)
         }
     }
 
@@ -928,7 +998,7 @@ mod tests {
                 .iter()
                 .map(|path| {
                     let head = format!("diff --git a/{path} b/{path}\n+");
-                    let pad = self.each.saturating_sub(head.len() + 1);
+                    let pad = self.each_of(path).saturating_sub(head.len() + 1);
                     format!("{head}{}\n", "x".repeat(pad))
                 })
                 .collect();
@@ -951,30 +1021,97 @@ mod tests {
             _: &HeadSha,
             paths: &[String],
         ) -> Result<Vec<(String, u64)>, String> {
-            Ok(paths.iter().map(|path| (path.clone(), 100)).collect())
+            Ok(paths
+                .iter()
+                .map(|path| (path.clone(), self.each_of(path) as u64))
+                .collect())
         }
         fn message(&self, _: &HeadSha) -> Result<String, String> {
             Ok("many".to_owned())
         }
     }
 
-    #[test]
-    fn many_ci_files_that_do_not_fit_together_ask_git_for_a_bounded_number_of_patches() {
-        // 150 files of 4 KiB each, about 600 KiB in all: more than the ask shows.
-        let many = Many::new(150, 4 * 1024);
-        let (against, tip) = (
+    fn ends() -> (HeadSha, HeadSha) {
+        (
             HeadSha::try_from("a".repeat(40)).unwrap(),
             HeadSha::try_from("b".repeat(40)).unwrap(),
-        );
+        )
+    }
+
+    #[test]
+    fn many_small_ci_files_that_do_not_fit_together_are_refused_in_a_bounded_number_of_reads() {
+        // 150 files of 4 KiB each, about 600 KiB in all: more than the ask shows, and each one fits
+        // it alone, so none is "too large to show" (Q340.6). The push is refused, as before #8298.
+        let many = Many::new(150, 4 * 1024);
+        let (against, tip) = ends();
+        let PushCheck::Refuse(why) = check_push(Kind::GitLab, None, &many, &against, &tip) else {
+            panic!("refused")
+        };
+        assert!(why.contains("more than purlis shows"), "{why}");
+        let reads = many.reads.load(Ordering::SeqCst);
+        // One read of them all, then a halving search: never one per file.
+        assert!(reads <= 1 + 8, "{reads} reads of git for 150 files");
+    }
+
+    #[test]
+    fn small_filler_ci_files_never_push_a_small_real_change_out_as_too_large() {
+        // 160 fillers of 1.7 KB fill what the ask shows, and the real change sorts after them.
+        // Their paths are within the "CI files" row, so it is this rule that refuses, not that.
+        let many = Many::new(160, 1700).with_large(1, 2048);
+        let (against, tip) = ends();
+        let PushCheck::Refuse(why) = check_push(Kind::GitLab, None, &many, &against, &tip) else {
+            panic!("refused, never held with a small file said to be too large")
+        };
+        assert!(why.contains("than purlis shows"), "{why}");
+    }
+
+    #[test]
+    fn a_few_unshown_small_files_are_each_read_alone_and_refuse_the_push() {
+        // 64 of 4 KiB fill it exactly; the two more fit alone, so they are not too large to show.
+        let many = Many::new(66, 4 * 1024);
+        let (against, tip) = ends();
+        let PushCheck::Refuse(why) = check_push(Kind::GitLab, None, &many, &against, &tip) else {
+            panic!("refused")
+        };
+        assert!(why.contains("together are more than purlis shows"), "{why}");
+        let reads = many.reads.load(Ordering::SeqCst);
+        assert!(reads <= 1 + 7 + 2, "{reads} reads of git for 66 files");
+    }
+
+    #[test]
+    fn files_too_large_alone_stay_unshown_up_to_eight_in_bounded_reads() {
+        let many = Many::new(20, 1024).with_large(8, MOST_DIFF + 1);
+        let (against, tip) = ends();
         let PushCheck::Hold(diff) = check_push(Kind::GitLab, None, &many, &against, &tip) else {
             panic!("held")
         };
+        let unshown: Vec<&str> = diff
+            .changes
+            .iter()
+            .filter(|file| file.ci && !file.shown)
+            .map(|file| file.path.as_str())
+            .collect();
+        assert_eq!(unshown.len(), 8, "{unshown:?}");
+        assert!(unshown.iter().all(|path| path.starts_with("ci/large-")));
+        assert_eq!(diff.changes.iter().filter(|file| file.shown).count(), 20);
         let reads = many.reads.load(Ordering::SeqCst);
-        // One read of them all, then a halving search over the smallest first: never one per file.
-        assert!(reads <= 1 + 8, "{reads} reads of git for 150 files");
-        assert!(diff.diff.len() <= MOST_DIFF);
-        let shown = diff.changes.iter().filter(|file| file.shown).count();
-        assert_eq!(shown, MOST_DIFF / (4 * 1024), "as many as fit are shown");
+        // One whole read, at most log2(28) halvings, one read alone of each unshown file.
+        assert!(reads <= 1 + 5 + 8, "{reads} reads of git for 28 files");
+    }
+
+    #[test]
+    fn more_than_eight_files_too_large_to_show_refuse_the_push() {
+        let many = Many::new(4, 1024).with_large(9, MOST_DIFF + 1);
+        let (against, tip) = ends();
+        let PushCheck::Refuse(why) = check_push(Kind::GitLab, None, &many, &against, &tip) else {
+            panic!("refused")
+        };
+        assert!(why.contains("more than 8 CI files"), "{why}");
+        let reads = many.reads.load(Ordering::SeqCst);
+        assert!(
+            reads <= 1 + 4,
+            "{reads} reads: none alone once there are too many"
+        );
     }
 
     #[test]
