@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796067371864,
+  "lastUpdate": 1796069025053,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -1486,6 +1486,78 @@ window.BENCHMARK_DATA = {
             "value": 40.5,
             "unit": "ms",
             "extra": "median of 10 switches: 36, 39, 40, 43, 39, 44, 41, 44, 40, 43 ms; worst 44 ms; commit bda88f96995ef75ea880cc59964d6f560ea3187e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "0e1b6dc4eb4bc66624533fa78ba2aeefe13e7972",
+          "message": "A chat finishes, gives up and updates its own branch folder (#8357, #8356, #8369) (#8452)\n\n* A chat finishes, gives up and updates its own branch folder (#8357, #8356, #8369)\n\n#8357: purlis worktree done and abandon are run by the app for a chat\n(GitWork::WorktreeDone/WorktreeAbandon), as commit and push are, held to\nthe folder's claim (piececlaim::declaring): another live chat's folder is\nrefused, naming the holder, and the holder's declaration releases it.\n\n#8356: the forge route asks the app (HeldHeads) before refusing an\nupdate-branch or rebase of a head with no recorded tip of the chat's: yes\nonly where a folder the chat claims has that branch at the forge's exact\ncommit and the app's record names no other owner\n(piececlaim::holds_branch_at). Never a protected, default or forked head.\nAccepted by the operator's ruling of 2026-11-30. The worktree_update tool\ntakes repo and piece, since it runs where the chat started; a refused\nfetch or merge in a branch folder names purlis worktree update --merge.\n\n#8369: the app's plain update for a chat merges the base in rather than\nrebasing a branch whose pushed copy has commits the base lacks, so its\npull request never needs a force-push. The person's terminal still\nrebases and leases (#3895).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NJ8XXE801J61QJREK2ZCRG\nPurlis-Persona: steward\n\n* A held head is one the chat originated, and takes only the merge form (#8356)\n\nThe review of e153ace: holds_branch_at proved a claimed folder at the\nforge's commit, not that the branch was the chat's.\n\n- Every cut the app makes for a chat fetches its remote first, --base HEAD\n  too, so a cut refuses a name the forge has; its claim line carries\n  originated: true (docs/plane-format.md first).\n- holds_branch_at answers yes only for a holder whose claim is such a cut,\n  on a branch purlis cut (its base in the clone's config), at the forge's\n  very commit.\n- The app's held-head answer is no while its branch-owner record cannot be\n  read (createdbranches::owner_read).\n- OwnsHead carries the head write's form: the held arm allows only the merge\n  (REST update-branch, GraphQL with no updateMethod or MERGE); a rebase is\n  refused, and the refusal's advice names the merge form.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NJ8XXE801J61QJREK2ZCRG\nPurlis-Persona: steward\n\n* A cut is originated only after every remote was fetched; a chat's update never takes its branch's own remote copy (#8356)\n\n- Every remote of the clone is fetched before a chat's cut. The claim says the chat originated\n  the name only where every fetch ran and succeeded; a failed fetch still cuts a folder that\n  needed no network (from HEAD, or unsandboxed), unstamped. A sandboxed chat's cut from a remote\n  base still refuses without that base's remote.\n- A chat's worktree update refuses a base that carries commits of its branch's own remote copy\n  the folder does not have, by any base (an intermediate branch cut from origin/<name> too), so\n  a name cut before someone else pushed it never lands on their commits.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P9DB5Y954G6N57RAHJJ18R\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T18:22:17Z",
+          "tree_id": "93c89d0ef29c8409df85b6263a706c2a6824f7ef",
+          "url": "https://github.com/purlis/purlis/commit/0e1b6dc4eb4bc66624533fa78ba2aeefe13e7972"
+        },
+        "date": 1796069017024,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 43, 42, 42, 39, 41, 39, 43, 39, 43 ms; worst 47 ms; commit 0e1b6dc4eb4bc66624533fa78ba2aeefe13e7972, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 46, 43, 46, 44, 41, 43, 43, 44, 44 ms; worst 55 ms; commit 0e1b6dc4eb4bc66624533fa78ba2aeefe13e7972, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 51, 51, 49, 52, 60, 51, 51, 52, 48 ms; worst 60 ms; commit 0e1b6dc4eb4bc66624533fa78ba2aeefe13e7972, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 50, 50, 44, 51, 66, 51, 45, 50, 51 ms; worst 66 ms; commit 0e1b6dc4eb4bc66624533fa78ba2aeefe13e7972, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 42, 40, 39, 38, 40, 39, 41, 39, 38 ms; worst 47 ms; commit 0e1b6dc4eb4bc66624533fa78ba2aeefe13e7972, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 42, 42, 40, 40, 39, 40, 39, 37, 39 ms; worst 42 ms; commit 0e1b6dc4eb4bc66624533fa78ba2aeefe13e7972, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 43, 42, 43, 42, 43, 42, 44, 44, 44 ms; worst 47 ms; commit 0e1b6dc4eb4bc66624533fa78ba2aeefe13e7972, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 59, 36, 38, 44, 38, 44, 39, 44, 40, 41 ms; worst 59 ms; commit 0e1b6dc4eb4bc66624533fa78ba2aeefe13e7972, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
