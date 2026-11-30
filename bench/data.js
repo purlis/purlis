@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796052283509,
+  "lastUpdate": 1796053365138,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -63000,6 +63000,48 @@ window.BENCHMARK_DATA = {
             "value": 101.05541149999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.519, 100.828, 101.055, 101.234, 101.897 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c76dd0a21b57cb283a07873deaec4bd7248b0e16",
+          "message": "Chat starts read their repos before the app-wide lock, so a restore no longer queues (#8406) (#8424)\n\n* Chat starts read their repos before the start lock, side by side (#8406)\n\nA start read every repo from the forge under the app-wide `starting`\nlock, so chats put back after a relaunch queued one behind another.\nThe pin and the repo read now run before the lock; the owner check,\nthe stop of the old route and the insert stay one step under it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NZVNM57VWG73C7X91MHCWF\nPurlis-Persona: steward\n\n* forgeroute: the side-by-side test's bound is 3x one read; the lock comment says what it holds (#8406)\n\nFrom review of #8424: three serial reads can never pass under 3x one read, and the margin\ncovers the work each start still does under the lock on a loaded runner. The comment now says\nthe lock holds one check-to-insert at a time, and that two starts of one run each read first.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M6C6C5TP048KRJ0GFF03FF20\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T13:49:08Z",
+          "tree_id": "c0c06ee1d471fcd47604894faf81bd0eca4cfe94",
+          "url": "https://github.com/purlis/purlis/commit/c76dd0a21b57cb283a07873deaec4bd7248b0e16"
+        },
+        "date": 1796053356428,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.349313,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.329, 0.346, 0.349, 0.353, 0.361 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.581878000000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.095, 16.232, 16.582, 16.793, 16.830 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.2628325,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.038, 101.111, 101.263, 101.486, 101.506 ms"
           }
         ]
       }
