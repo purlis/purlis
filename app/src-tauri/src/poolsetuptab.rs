@@ -495,6 +495,85 @@ pub async fn pool_setup_try_now(
     pool_setup(planes, plane).await
 }
 
+/// **Where pool `pool`'s link stands now** (#7865 part 1), for the status bar's strip: what
+/// `purlis pool status` says, read from the links this window keeps. It reaches no machine, so the
+/// tab may ask it each second.
+#[tauri::command]
+#[specta::specta]
+pub async fn pool_setup_standing(pool: String) -> Result<PoolSetupStanding, String> {
+    #[cfg(unix)]
+    {
+        crate::answer(
+            "pool_setup_standing",
+            "reading where a pool's link stands",
+            move || {
+                crate::poolstatus::answer(&config_root()?, crate::poolstatus::kept(), &pool)
+                    .map(|standing| PoolSetupStanding::of(&standing))
+            },
+        )
+        .await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pool;
+        Err("Pool setup is not on this system yet.".to_owned())
+    }
+}
+
+/// **Where a pool's link stands, as the status bar's strip reads it** (#7865): the core's
+/// [`purlis_core::poolstatus::Standing`], in words of its fixed sets and numbers alone.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PoolSetupStanding {
+    /// `linked`, `connecting`, `unreachable`, `refused`, `host-key-changed`, `key-changed`,
+    /// `runner-gone` or `not-linked`.
+    pub state: String,
+    /// Why the last try failed, as its step line says it.
+    pub cause: Option<String>,
+    /// The tries since the link was last up that failed.
+    pub attempt: u32,
+    /// How long until the next try, where one is due.
+    pub next_try_in_ms: Option<u32>,
+    /// The last link's steps, `link_dial` last.
+    pub last_link: Vec<PoolSetupStepTime>,
+    /// The round trip the link's last answered ping measured.
+    pub rtt_ms: Option<u32>,
+    /// What the window's last check of the pool's machine found: a cause word, or `passed`.
+    pub last_found: Option<String>,
+}
+
+/// One step of a pool's last link, and how long it took.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PoolSetupStepTime {
+    /// The step's name, as the step contract says it (`link_dial`).
+    pub step: String,
+    /// `done`, `refused`, `cancelled` or `gave_up`.
+    pub outcome: String,
+    pub ms: u32,
+}
+
+impl PoolSetupStanding {
+    #[cfg(unix)]
+    fn of(standing: &purlis_core::poolstatus::Standing) -> PoolSetupStanding {
+        PoolSetupStanding {
+            state: word(&standing.state),
+            cause: standing.cause.clone(),
+            attempt: standing.attempt,
+            next_try_in_ms: standing.next_try_in_ms.map(small),
+            last_link: standing
+                .last_link
+                .iter()
+                .map(|took| PoolSetupStepTime {
+                    step: took.step.clone(),
+                    outcome: took.outcome.clone(),
+                    ms: small(took.ms),
+                })
+                .collect(),
+            rtt_ms: standing.rtt_ms.map(small),
+            last_found: standing.last_found.clone(),
+        }
+    }
+}
+
 /// **Check again** (#6266, #6272): [`pool_setup`], with every pool on another machine whose
 /// forward has been failing tried again and looked at again now, not after its wait, and, for a
 /// pool on another machine, every check of doctor's run on it (ADR 0123 §7), as `purlis pool

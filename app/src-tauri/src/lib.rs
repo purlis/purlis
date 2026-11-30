@@ -3762,6 +3762,9 @@ fn commands() -> Builder<tauri::Wry> {
         .typ::<notheld::ProjectNotHeld>()
         // What `chat-stop` carries (#1448).
         .typ::<stopping::ChatStop>()
+        // The Repos view's read model (#8131): core's own types, exported from their one
+        // definition (D28.1) before `repos_model` answers it (V2.4).
+        .typ::<purlis_core::reposmodel::ReposModel>()
         // What `activity-line` carries (#1495).
         .typ::<activity::ActivityHeard>()
         // The event a launch without the session bus is told the bus answers on (`portal.rs`),
@@ -3783,6 +3786,13 @@ fn commands() -> Builder<tauri::Wry> {
         .constant("POOL_PIN_CHANGED", dockerpools::POOL_PIN_CHANGED)
         // The event the engine's downloads changed on (#2207).
         .constant("ENGINE_DOWNLOAD", enginedownload::ENGINE_DOWNLOAD)
+        // Every step of the step contract, by its name in the log (#7865): what the window's
+        // plain words for a step (`stepWords.ts`) are held to.
+        .constant(
+            "STEP_NAMES",
+            purlis_session_protocol::steps::Name::ALL
+                .map(purlis_session_protocol::steps::Name::as_str),
+        )
         // What `theme_specimen` answers while the painter draws another specimen (#2331): the
         // window asks again later, matching it whole.
         .constant("SPECIMEN_BUSY", specimen::BUSY)

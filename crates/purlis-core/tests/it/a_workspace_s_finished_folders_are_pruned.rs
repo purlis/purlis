@@ -478,7 +478,7 @@ fn merged_at(head: &str) -> impl Fn(&str, &str) -> Request + Sync + '_ {
                 head_ref: "refs/pull/7/head".to_owned(),
             }
         } else {
-            Request::NotMerged
+            Request::None
         }
     }
 }
@@ -634,7 +634,7 @@ fn a_task_folder_inside_a_merged_head_is_finished_for_its_removal() {
                 head_ref: "refs/pull/7/head".to_owned(),
             }
         } else {
-            Request::NotMerged
+            Request::None
         }
     };
     let kept = |forge: Forge<'_>| {
@@ -706,7 +706,7 @@ fn the_explorer_s_remove_takes_a_task_folder_inside_a_merged_requests_head() {
                 head_ref: "refs/pull/7/head".to_owned(),
             }
         } else {
-            Request::NotMerged
+            Request::None
         }
     };
 

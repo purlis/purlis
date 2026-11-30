@@ -25,9 +25,6 @@ use workflow::{Job, downloads_by_name, job, release_jobs, run_lines, step_uses, 
 /// The wrapper Tauri's `--runner` calls in place of `cargo`.
 const RUNNER: &str = "tools/auditable-cargo";
 
-/// The macOS leg's first cargo pass, before Tauri's (#7851).
-const FIRST_PASS: &str = "Compile everything but the app's lib first, on macOS";
-
 #[test]
 fn every_rust_binary_the_release_ships_is_built_with_its_dependency_list() {
     let jobs = release_jobs();
@@ -55,30 +52,17 @@ fn every_rust_binary_the_release_ships_is_built_with_its_dependency_list() {
         .collect();
     assert!(installs.is_empty(), "build compiles a tool: {installs:#?}");
 
-    // Tauri's cargo run, through the wrapper so every binary it links carries its dependency
-    // list. The app, the command line and the extensions are one feature set (R1, #7380);
-    // `-- --profile` is the profile every later step reads (ADR 0092). Its log is kept for the
-    // step that says whether it compiled purlis-core again (#7851).
+    // ONE cargo run, Tauri's own, through the wrapper so every binary it links carries its
+    // dependency list. The app, the command line and the extensions are one feature set and
+    // one compile (R1, #7380); `-- --profile` is the profile every later step reads (ADR 0092).
     assert_eq!(
         run_lines(&step(
             build,
             "Compile the app, the purlis binary and the built-in extensions"
         )),
-        [
-            "set -euo pipefail".to_string(),
-            r#"exec > >(tee "$RUNNER_TEMP/tauri-build.log") 2>&1"#.to_string(),
-            format!(
-                r#"npx tauri build --no-bundle --config src-tauri/tauri.compile.conf.json --runner "$GITHUB_WORKSPACE/{RUNNER}" -- --profile "$PROFILE" --locked -p purlis-app -p purlis-cli -p persona-statistics"#
-            )
-        ]
-    );
-    // On macOS a first pass before it (#7851): `cargo auditable` too, with the same packages,
-    // profile and feature, every binary but the app's, so Tauri's run finds the rest built.
-    assert_eq!(
-        run_lines(&step(build, FIRST_PASS)),
-        [
-            r#"cargo auditable build --profile "$PROFILE" --locked -p purlis-app -p purlis-cli -p persona-statistics --features tauri/custom-protocol --bin purlis --bin charter --bin persona-statistics"#
-        ]
+        [format!(
+            r#"npx tauri build --no-bundle --config src-tauri/tauri.compile.conf.json --runner "$GITHUB_WORKSPACE/{RUNNER}" -- --profile "$PROFILE" --locked -p purlis-app -p purlis-cli -p persona-statistics"#
+        )]
     );
 
     // The bundles are made by `tauri bundle`, which runs no cargo.
@@ -95,16 +79,13 @@ fn every_rust_binary_the_release_ships_is_built_with_its_dependency_list() {
         ]
     );
 
-    // Nothing else in the job compiles: one `tauri build`, macOS's first pass, and no `cargo`,
-    // `--runner` or `tauri build` in any other step's commands.
-    let first_pass = format!("- name: {FIRST_PASS}");
+    // Nothing else in the job compiles: one `tauri build`, and no `cargo`, `--runner` or
+    // `tauri build` in any other step's commands.
     let others: Vec<String> = build
         .steps()
         .iter()
         .filter(|s| {
-            let name = s[0].trim();
-            name != "- name: Compile the app, the purlis binary and the built-in extensions"
-                && name != first_pass
+            s[0].trim() != "- name: Compile the app, the purlis binary and the built-in extensions"
         })
         .flat_map(|s| run_lines(s))
         .filter(|l| l.contains("cargo") || l.contains("--runner") || l.contains("tauri build"))

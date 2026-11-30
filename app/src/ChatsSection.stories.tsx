@@ -16,7 +16,13 @@ import { CARD_LEAVE_MS, ChatsSection, ON_MEMORY_SAID } from "./ChatsSection";
 import { ChatsHere, fixedChats, moved, nothingKnown } from "./chatState";
 import { chatsTree, type ListedChat } from "./chatsTree";
 import type { ChatBrowser, ChatCard, ClosedChat, FinishedTask, PlaneId } from "./bindings";
-import { expectFocusInSight, tabInto, untilFocused, untilFocusWithin } from "./stories.testkit";
+import {
+  expectDrawnWhole,
+  expectFocusInSight,
+  tabInto,
+  untilFocused,
+  untilFocusWithin,
+} from "./stories.testkit";
 import { panelRoot } from "./ui/panel/Panel";
 
 /** A chat as the core lists it, open in a tab. */
@@ -520,6 +526,7 @@ export const SaidInItsCard: Story = {
     await expect(card).toHaveTextContent("1 dispatch waits on memory");
     await expect(card).toHaveTextContent(ON_MEMORY_SAID);
     await expect(row).toHaveAttribute("aria-describedby", card.id);
+    expectDrawnWhole(card, "The chat's card");
   },
 };
 
