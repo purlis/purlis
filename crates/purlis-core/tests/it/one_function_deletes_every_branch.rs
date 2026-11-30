@@ -247,32 +247,34 @@ fn crate_path(path: &str) -> std::path::PathBuf {
 
 #[test]
 fn no_branch_delete_is_left_in_a_removal_path() {
-    // R-062: every removal path deletes a branch through the one delete function, never by
-    // `git branch -d` or `-D` (at 7b8920d0ae: worktree/mod.rs:1269, worktree/standing.rs:268,
-    // dispatchplace.rs:2052).
-    let mut paths: Vec<std::path::PathBuf> = [
-        "src/sweep.rs",
-        "src/prune.rs",
-        "src/worktree/mod.rs",
-        "src/worktree/standing.rs",
-        "src/dispatchplace.rs",
-    ]
-    .iter()
-    .map(|p| crate_path(p))
-    .collect();
-    paths.extend(
-        std::fs::read_dir(crate_path("src/sweep"))
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .filter(|path| path.extension().is_some_and(|e| e == "rs")),
-    );
-    for path in paths {
-        let code = code_of(&path);
-        for flag in ["\"-d\"", "\"-D\"", "\"--delete\"", "branch -d", "branch -D"] {
+    // R-062: every branch purlis deletes goes through the one delete function, never by `git
+    // branch -d` or `-D` (at 7b8920d0ae: worktree/mod.rs:1269, worktree/standing.rs:268,
+    // dispatchplace.rs:2052). Read across the whole core and the app host: an argv that names
+    // `branch` and then a delete flag, or a flag chosen into it.
+    let mut files = Vec::new();
+    rust_files(&crate_path("src"), &mut files);
+    rust_files(&crate_path("../../app/src-tauri/src"), &mut files);
+    let shapes = [
+        "\"branch\", \"-d\"",
+        "\"branch\", \"-D\"",
+        "\"branch\", \"--delete\"",
+        "\"branch\", flag",
+        "branch -d --",
+        "branch -D --",
+    ];
+    for path in files {
+        let name = path.to_string_lossy();
+        if name.ends_with("tests.rs") || name.contains("/tests/") || name.ends_with("_tests.rs") {
+            continue;
+        }
+        let code: String = code_of(&path)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        for shape in shapes {
             assert!(
-                !code.contains(flag),
-                "{} still deletes a branch by git's own `branch`: {flag}",
-                path.display()
+                !code.contains(shape),
+                "{name} deletes a branch by git's own `branch`: {shape}"
             );
         }
     }
@@ -535,5 +537,72 @@ fn a_judged_tip_or_a_name_that_could_carry_another_line_writes_nothing() {
         );
     }
     assert!(has_branch(&f.clone, "lane") && has_branch(&f.clone, "main"));
+    assert_eq!(hidden(&f.clone), "");
+}
+
+/// A plain folder `name`, cut from the clone's HEAD as the terminal cuts one, with one commit of
+/// its own; its path.
+fn a_lane(f: &support::Fixture, name: &str) -> std::path::PathBuf {
+    let code = purlis_core::piececmd::add(
+        &f.plane,
+        &f.ws,
+        &f.repo,
+        name,
+        None,
+        Some(purlis_core::piececmd::HEAD),
+        None,
+        None,
+        &purlis_core::pieces::Who::here(None, None, None),
+        jiff::Timestamp::from_second(1_780_000_000).unwrap(),
+        &mut |_| {},
+    );
+    assert_eq!(code, 0);
+    let lane = f.workspace().join(".worktrees").join(&f.repo).join(name);
+    f.commit(&lane, &format!("only on {name}"));
+    lane
+}
+
+#[test]
+fn a_recorded_base_that_cannot_be_read_keeps_the_branch() {
+    purlis_core::unsteered!();
+    // D9.1, failing closed: two bases recorded, or a detached one, say nothing the branch
+    // reached, so the clone's HEAD holding it is never asked in their place.
+    for (name, record) in [
+        (
+            "doubled",
+            &["config", "--add", "branch.doubled.charterBase", "release"][..],
+        ),
+        (
+            "detached",
+            &["config", "branch.detached.charterBase", "detached:0123abc"][..],
+        ),
+    ] {
+        let f = support::plane_with_clone("api");
+        a_lane(&f, name);
+        git(&f.clone, record);
+        git(&f.clone, &["merge", "-q", "--ff-only", name]);
+
+        let removed =
+            purlis_core::worktree::remove(&f.plane, &f.ws, &f.repo, name, false, true).unwrap();
+
+        assert!(!removed.branch_deleted, "{name}");
+        assert!(has_branch(&f.clone, name), "{name}");
+    }
+}
+
+#[test]
+fn refs_that_cannot_be_read_keep_the_branch() {
+    purlis_core::unsteered!();
+    // drop_in_clone's second read: `git for-each-ref` failing is not "both gone".
+    let f = support::plane_with_clone("api");
+    let tip = cut(&f, "lane");
+    let packed = f.clone.join(".git/packed-refs");
+    std::fs::write(&packed, "garbage line\n").unwrap();
+
+    let answer = dropped(&f, "lane", &tip);
+
+    std::fs::remove_file(&packed).unwrap();
+    assert!(matches!(answer, Dropped::Kept(_)), "{answer:?}");
+    assert!(has_branch(&f.clone, "lane"));
     assert_eq!(hidden(&f.clone), "");
 }

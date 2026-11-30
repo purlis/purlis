@@ -353,3 +353,83 @@ fn a_folder_the_broker_refuses_keeps_its_workspace_s_folders() {
          the refused one may link into it"
     );
 }
+
+/// A broker that refuses only the first call for one folder (the read of its tip) and runs
+/// every other call as the real one does.
+struct TipUnread {
+    folder: Folder,
+    asked: Mutex<usize>,
+}
+
+impl Broker for TipUnread {
+    fn in_folder(
+        &self,
+        plane: &Path,
+        folder: &Folder,
+        isolation: &Isolated,
+        read: &mut dyn FnMut(),
+    ) -> Result<(), String> {
+        if *folder == self.folder {
+            let mut asked = self.asked.lock().unwrap();
+            *asked += 1;
+            if *asked == 1 {
+                return Err("its tip could not be read".to_owned());
+            }
+        }
+        Checked.in_folder(plane, folder, isolation, read)
+    }
+}
+
+#[test]
+fn a_folder_whose_tip_could_not_be_read_is_kept_whole() {
+    // A branch is deleted only at the tip read before its judge: with none, neither the folder
+    // nor its branch goes, so nothing leaves the folder behind without the branch it holds.
+    let (_dir, plane) = a_plane_of_two_repos(1);
+    let folder = |repo: &str, piece: &str| Folder {
+        ws: "alpha".to_owned(),
+        repo: repo.to_owned(),
+        piece: piece.to_owned(),
+    };
+    let who = Who::here(None, None, None);
+    let isolation = Isolated::default();
+    let limits = Limits::default();
+    let records = Counting::default();
+    let asked = Asked {
+        scope: Scope::Every {
+            ws: vec!["alpha".to_owned()],
+        },
+        mode: Mode::Propose,
+        branches: BranchPolicy::DeleteReached,
+        open: &OpenChats::nobody,
+        asker: Asker {
+            who: &who,
+            live: Some(&[]),
+            brokered: false,
+            stands_in: None,
+        },
+        who: &who,
+        isolation: &isolation,
+        forge: Forges::none(),
+        records: &records,
+        limits: &limits,
+        trigger: Trigger::You,
+    };
+    let broker = TipUnread {
+        folder: folder("api", "lane-0"),
+        asked: Mutex::new(0),
+    };
+
+    let swept = run_through(&plane, &asked, at(), &mut |_| {}, &broker);
+
+    let proposed: Vec<Folder> = swept.proposed.iter().map(|(f, _)| f.clone()).collect();
+    assert_eq!(proposed, [folder("site", "lane-0")], "{:?}", swept.kept);
+    assert_eq!(
+        swept.kept,
+        [(
+            folder("api", "lane-0"),
+            crate::sweep::Kept::Not(NotFinished::Unread(
+                "the commit its branch is at could not be read".to_owned()
+            ))
+        )]
+    );
+}
