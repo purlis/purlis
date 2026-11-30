@@ -355,7 +355,11 @@ impl Drop for Sweeper {
         self.shared.stopped.store(true, Ordering::SeqCst);
         self.time.wake();
         if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+            // Dropped on its own thread (the last hold of what owns it let go there): it ends
+            // when this returns, and cannot wait for itself.
+            if thread.thread().id() != std::thread::current().id() {
+                let _ = thread.join();
+            }
         }
     }
 }

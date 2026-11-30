@@ -192,6 +192,8 @@ struct Readings {
     waits_begun: usize,
     /// How many times [`Time::wake`] was called.
     wakes: usize,
+    /// The time each wait under way waits for.
+    waiting: Vec<u64>,
 }
 
 #[cfg(any(test, feature = "e2e-clock"))]
@@ -205,6 +207,7 @@ impl VirtualClock {
                 monotonic,
                 waits_begun: 0,
                 wakes: 0,
+                waiting: Vec::new(),
             }),
             moved: std::sync::Condvar::new(),
         }
@@ -246,6 +249,12 @@ impl VirtualClock {
         self.readings().waits_begun
     }
 
+    /// The time each wait under way on this clock waits for, in the order they began: for a
+    /// test that a thread waits for its next due and no earlier.
+    pub fn waiting_for(&self) -> Vec<u64> {
+        self.readings().waiting.clone()
+    }
+
     /// Blocks until `n` waits have begun on this clock.
     pub fn until_waiting(&self, n: usize) {
         let mut readings = self.readings();
@@ -281,14 +290,17 @@ impl Time for VirtualClock {
             return false;
         }
         readings.waits_begun += 1;
+        readings.waiting.push(at);
         let mut asked = readings.wakes;
         self.moved.notify_all();
+        let mut came = true;
         while readings.monotonic < at {
             // Asked again only for a wake, never for a move of the clock alone.
             if readings.wakes != asked {
                 asked = readings.wakes;
                 if stopped() {
-                    return false;
+                    came = false;
+                    break;
                 }
             }
             readings = self
@@ -296,7 +308,10 @@ impl Time for VirtualClock {
                 .wait(readings)
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
-        true
+        if let Some(this) = readings.waiting.iter().position(|&waits| waits == at) {
+            readings.waiting.remove(this);
+        }
+        came
     }
 
     fn wake(&self) {
@@ -862,6 +877,7 @@ mod tests {
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (waiter, heard) = waiting_until_or(&clock, 60_000, &stop);
         clock.until_waiting(1);
+        assert_eq!(clock.waiting_for(), [60_000]);
         clock.wake();
         clock.advance(59_999);
         clock.wake();
@@ -871,6 +887,7 @@ mod tests {
         assert_eq!(heard.recv(), Ok((true, 60_000)));
         waiter.join().expect("the waiter");
         assert_eq!(clock.waits_begun(), 1, "one wait, however often woken");
+        assert!(clock.waiting_for().is_empty(), "the wait is over");
     }
 
     #[test]
