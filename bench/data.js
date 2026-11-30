@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796044105233,
+  "lastUpdate": 1796046344811,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -62790,6 +62790,48 @@ window.BENCHMARK_DATA = {
             "value": 101.85116450000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.564, 101.645, 101.851, 101.861, 102.292 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "3ed0b0d1caeadb1ccf10ebb454d51f2ef7c3a271",
+          "message": "An approved CI-file push the forge rewrites becomes the chat's tip (#8417)\n\n* A chat's branch follows the CI-file push the person approved (#8273)\n\nThe approved push is published through the forge's API as one commit on the\nbase with the tip's tree, which the chat's clone never had, so its next push,\nits update and its steward's update-branch were all refused.\n\nAfter the press, the app now checks in the push's quarantine that the\npublished commit holds exactly the approved tip's tree, on the tip's history,\nrecords it as the chat's own tip as the route records a confirmed push, and\nmoves the chat's branch to it from the approved tip only, keeping its working\ntree. A tree that differs is never adopted or recorded.\n\nCloses #8273. Covers #8305, #8306 and #8309.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8MEQK20SQB548XYP1BY9K4K\nPurlis-Persona: steward\n\n* Add the follow module, its tests and the changelog fragment (#8273)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8MEQK20SQB548XYP1BY9K4K\nPurlis-Persona: steward\n\n* The held push tests' stand-in forges make commits with real ids (#8273)\n\npush_tip now returns the commit the forge made, as a HeadSha, so a stand-in\nanswering \"c1\" or \"new\" no longer passes for a made commit.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MEQK20SQB548XYP1BY9K4K\nPurlis-Persona: steward\n\n* The stand-in forge's commit has a message of its own, so it is never the tip itself on CI (#8273)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T11:58:10Z",
+          "tree_id": "2c1c75f5a711b866c0a9cc185316965e9dc8281c",
+          "url": "https://github.com/purlis/purlis/commit/3ed0b0d1caeadb1ccf10ebb454d51f2ef7c3a271"
+        },
+        "date": 1796046336713,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.40474699999999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.389, 0.392, 0.405, 0.418, 0.451 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4777225,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.400, 16.447, 16.478, 16.600, 16.644 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.091366,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.402, 101.770, 102.091, 102.672, 102.731 ms"
           }
         ]
       }
