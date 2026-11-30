@@ -33,10 +33,15 @@ connect`). An earlier merge-queue run, for #8420, timed out in the same step (#8
 3. **The published image installs its certificates on the day it is built.** `operator-image.yml`'s
    publishing run, called by `operator.yml` on a push to `main`, builds with
    `CERTIFICATES=archive`. This follows D-8248-4: a published image carries the bundle current
-   when it was built, and its SBOM lists `ca-certificates`. The image a pull request checks with
-   `tools/operator-image-check.mjs` differs from the published one only in how its CA bundle
-   arrived. That check reads the image's config and starts its binary, and neither depends on
-   which stage supplied the bundle.
+   when it was built, and its SBOM lists `ca-certificates`, which the `sbom` job of the publish
+   asks of it. The image a pull request checks differs from the published one only in how its CA
+   bundle arrived, and one of its checks depends on that:
+   - `tools/operator-image-check.mjs` reads the image's config and starts its binary, the same
+     on either stage.
+   - The SBOM check asks for `pkg:deb/ubuntu/ca-certificates@` only of an image built from the
+     archive. A pinned image copies the bundle and no dpkg entry, so syft lists no such package
+     in it. The check reads which stage was built from the output of the step that chose it,
+     not from the image.
 
 **Rejected:**
 - Building the operator image `FROM` the pinned runner base. Its C library is the same, but the

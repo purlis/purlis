@@ -8,7 +8,7 @@
 // amended 2026-11-29, D-8248-4). Run with `node --test tools/`.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -180,7 +180,8 @@ function certificatesStep(publish) {
   });
   const said = readFileSync(output, "utf8");
   const args = /^args<<(\S+)\n([\s\S]*?)\n\1$/m.exec(said)?.[2].split("\n");
-  return { args, calls: readFileSync(calls, "utf8").trim().split("\n").filter(Boolean) };
+  const outputs = Object.fromEntries([...said.replace(/^\w+<<(\S+)\n[\s\S]*?\n\1$/gm, "").matchAll(/^(\w+)=(.*)$/gm)].map((m) => [m[1], m[2]]));
+  return { args, outputs, calls: readFileSync(calls, "utf8").trim().split("\n").filter(Boolean) };
 }
 
 test("the published operator image installs its certificates fresh, and never takes the pin", () => {
@@ -207,4 +208,68 @@ test("operator-image.yml builds on the certificates its step names, once they ar
   // A pull request that moves the pin builds the operator's image on it.
   assert.match(read(".github/workflows/operator-image.yml"), /^ {6}- runner-image\/base\.json$/m);
   assert.match(read(".github/workflows/operator-image.yml"), /^ {6}- tools\/fixture-images\*$/m);
+});
+
+/**
+ * The `env:` of the step named `name` in `job`'s lines, each `${{ steps.<id>.outputs.<key> }}`
+ * read from `outputs[id][key]` and any other expression left empty, as the runner would see it.
+ */
+function stepEnv(body, name, outputs = {}) {
+  const at = body.findIndex((l) => l.trim() === `- name: ${name}`);
+  assert.ok(at >= 0, `no step named ${name}`);
+  const stepIndent = body[at].search(/\S/);
+  const env = {};
+  let inEnv = -1;
+  for (const line of body.slice(at + 1)) {
+    if (line.trim() === "") continue;
+    const indent = line.search(/\S/);
+    if (indent <= stepIndent) break;
+    if (line.trim() === "env:") { inEnv = indent; continue; }
+    if (inEnv >= 0 && indent > inEnv) {
+      const m = /^\s*(\w+): (.*)$/.exec(line);
+      if (m) env[m[1]] = m[2].replace(/\$\{\{\s*steps\.(\w+)\.outputs\.(\w+)\s*\}\}|\$\{\{[^}]*\}\}/g, (_, id, key) => (id ? outputs[id]?.[key] ?? "" : ""));
+    } else inEnv = -1;
+  }
+  return env;
+}
+
+const SBOM_STEP = "This architecture's SBOM names the operator's binary and its packages";
+
+/**
+ * Runs operator-image.yml's SBOM step on an image whose SBOM lists `purls`, with the outputs the
+ * certificates step gave: `{ status, out }`. syft and its download are stand-ins.
+ */
+function sbomStep(purls, outputs) {
+  const body = jobLines(read(".github/workflows/operator-image.yml")).get("image");
+  const dir = mkdtempSync(join(tmpdir(), "operator-image-sbom-"));
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  const sbom = JSON.stringify({ components: purls.map((purl) => ({ purl })) });
+  writeFileSync(join(dir, "syft"), `#!/bin/sh\necho '${sbom}'\n`);
+  writeFileSync(join(bin, "curl"), "#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = -o ] && : > \"$2\"; shift; done\n");
+  for (const program of ["sha256sum", "tar"]) writeFileSync(join(bin, program), "#!/bin/sh\n");
+  for (const p of [join(dir, "syft"), join(bin, "curl"), join(bin, "sha256sum"), join(bin, "tar")]) chmodSync(p, 0o755);
+  const run = spawnSync("bash", ["-c", stepScript(body, SBOM_STEP)], {
+    env: { ...stepEnv(body, SBOM_STEP, { certificates: outputs }), PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, ARCH: "amd64" },
+    encoding: "utf8",
+  });
+  return { status: run.status, out: run.stdout + run.stderr };
+}
+
+// What syft lists of an image whose CA bundle was copied in: Ubuntu's own packages, and no
+// `ca-certificates`, since dpkg never installed it there.
+const PINNED_SBOM = ["pkg:cargo/purlis-cluster-operator@0.1.0", "pkg:deb/ubuntu/libc6@2.42-0ubuntu1?arch=amd64"];
+
+test("a pull request's pinned build is not asked for the ca-certificates package it copied no entry of", () => {
+  const { outputs } = certificatesStep("false");
+  const { status, out } = sbomStep(PINNED_SBOM, outputs);
+  assert.equal(status, 0, out);
+});
+
+test("a build from the archive still has to list the ca-certificates package in its SBOM", () => {
+  const { status, out } = sbomStep(PINNED_SBOM, { certificates: "archive" });
+  assert.notEqual(status, 0, out);
+  assert.match(out, /^::error::the SBOM has no pkg:deb\/ubuntu\/ca-certificates@ component$/m);
+  const listed = sbomStep([...PINNED_SBOM, "pkg:deb/ubuntu/ca-certificates@20250419?arch=all"], { certificates: "archive" });
+  assert.equal(listed.status, 0, listed.out);
 });

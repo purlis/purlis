@@ -194,6 +194,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          certificates=archive
           args=CERTIFICATES=archive
           if [ "$PUBLISH" = true ]; then
             echo "The published image installs ca-certificates here, with the archive's packages of today."
@@ -205,10 +206,12 @@ jobs:
               gh attestation verify "oci://$base" --repo "$GITHUB_REPOSITORY" \
                 --cert-identity "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/runner-image-base.yml@refs/heads/main" \
                 --deny-self-hosted-runners
+              certificates=pinned
               args=$(printf 'CERTIFICATES=pinned\nRUNNER_BASE=%s' "$base")
             fi
           fi
           printf 'args<<ARGS\n%s\nARGS\n' "$args" >> "$GITHUB_OUTPUT"
+          echo "certificates=$certificates" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       # Built once, into a file, on every run alike (#4512): the image the checks below run on is
       # loaded from this file, and a publishing run pushes this same file after they pass.
@@ -250,15 +253,19 @@ jobs:
         run: node tools/operator-image-check.mjs purlis-cluster-operator:candidate "$ARCH"
       # What `sbom` asks of the pushed images, asked of a run that pushes nothing, so a change
       # that loses them is seen on its pull request (#4513). syft is the version `sbom` pins, for
-      # this architecture.
+      # this architecture. An image whose CA bundle was copied out of the pinned runner base has
+      # no `ca-certificates` package for dpkg to list, so only one from the archive is asked for
+      # it (ADR 0078 as amended 2026-11-30).
       - name: This architecture's SBOM names the operator's binary and its packages
         if: env.PUBLISH != 'true'
         env:
           SYFT_VERSION: 1.52.0
           SYFT_SHA256: ${{ matrix.syft_sha256 }}
-          REQUIRED_PURLS: pkg:cargo/purlis-cluster-operator@ pkg:deb/ pkg:deb/ubuntu/ca-certificates@
+          CERTIFICATES: ${{ steps.certificates.outputs.certificates }}
+          REQUIRED_PURLS: pkg:cargo/purlis-cluster-operator@ pkg:deb/
         run: |
           set -euo pipefail
+          if [ "$CERTIFICATES" != pinned ]; then REQUIRED_PURLS+=" pkg:deb/ubuntu/ca-certificates@"; fi
           curl -fsSL --proto '=https' -o "$RUNNER_TEMP/syft.tar.gz" "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_${ARCH}.tar.gz"
           echo "$SYFT_SHA256  $RUNNER_TEMP/syft.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/syft.tar.gz" -C "$RUNNER_TEMP" syft
