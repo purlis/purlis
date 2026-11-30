@@ -790,10 +790,28 @@ pub(super) fn after_read(history: &History<'_>) {
 
 /// `then`, with `hook` run on this thread between each arrival's read and its second stamp.
 fn with_after_read<T>(hook: impl Fn(&History<'_>) + 'static, then: impl FnOnce() -> T) -> T {
+    /// Takes the hook away when dropped, so a panic in `then` leaves none behind.
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            AFTER_READ.set(None);
+        }
+    }
     AFTER_READ.set(Some(Box::new(hook)));
-    let out = then();
-    AFTER_READ.set(None);
-    out
+    let _reset = Reset;
+    then()
+}
+
+/// #8100: **a panic under the after-read hook takes the hook away**, so the next test on the
+/// thread reads with none.
+#[test]
+fn a_panic_under_the_after_read_hook_takes_it_away() {
+    let panicked = std::panic::catch_unwind(|| with_after_read(|_| {}, || panic!("on the way")));
+    assert!(panicked.is_err());
+    assert!(
+        AFTER_READ.with_borrow(Option::is_none),
+        "the hook is still set"
+    );
 }
 
 /// #7901 (review, B1): **a `shallow` file that changes under an unchanged `HEAD` reads the
@@ -876,14 +894,36 @@ fn a_change_made_while_the_arrival_is_read_keeps_nothing() {
 fn the_read_asks_for_the_commit_stamped() {
     let root = project(OFF, "Ada Lovelace");
     let sha = head(root.path());
+    fetched(root.path(), &sha);
     let stamp = kept::stamp(root.path()).unwrap();
     commit(root.path(), "[sandbox]\nmode = \"on\"\n", "Bob");
     commit(root.path(), OFF, "Carol");
+    // A fetch since then moves the upstream too (#8100), to Bob's commit, where the sandbox is
+    // on: read from it, the off would be local.
+    let bob = crate::testgit::run(root.path(), &["rev-parse", "HEAD~1"])
+        .out
+        .trim()
+        .to_owned();
+    fetched(root.path(), &bob);
     let history = History::read_from(root.path(), Some(&stamp));
+    assert_eq!(
+        history.upstream.as_deref(),
+        Some(sha.as_str()),
+        "the upstream stamped"
+    );
     let arrived = arrived(&history).expect("off at the commit stamped");
     assert_eq!(
         (arrived.commit.as_str(), arrived.author.as_str()),
         (sha.as_str(), "Ada Lovelace")
+    );
+    let named = match arrival_read(&history) {
+        Some(Arrival::Upstream(arrived)) => Some((arrived.commit, arrived.author)),
+        _ => None,
+    };
+    assert_eq!(
+        named,
+        Some((sha.clone(), "Ada Lovelace".to_owned())),
+        "named from the upstream stamped"
     );
     assert!(history.answered());
 }
@@ -913,4 +953,131 @@ fn a_refused_show_or_log_is_unanswered() {
     assert_eq!(history.manifest_at_head, Some(true));
     assert_eq!(arrived(&history), None);
     assert!(!history.answered(), "the log was refused");
+}
+
+/// #8100: **an object missing on the way is unanswered**: `cat-file --batch` names it missing
+/// and exits 0, and in a partial clone it can arrive later with no stamp moving, so what was
+/// read without it is not kept.
+#[test]
+fn a_missing_tree_or_blob_on_the_way_is_unanswered() {
+    let root = project(OFF, "Ada Lovelace");
+    let sha = head(root.path());
+    let tree = tree_of(root.path(), &sha);
+    let path = ["charter.toml".to_owned()];
+    let history = History::of(root.path());
+    assert_eq!(written_off(&history, tree, &path), Some(true));
+    assert!(history.answered());
+    std::fs::remove_file(loose(
+        root.path(),
+        &id_of(root.path(), &format!("{sha}:charter.toml")),
+    ))
+    .unwrap();
+    let history = History::of(root.path());
+    assert_eq!(written_off(&history, tree, &path), None);
+    assert!(!history.answered(), "the blob is missing");
+    std::fs::remove_file(loose(root.path(), &tree.to_string())).unwrap();
+    let history = History::of(root.path());
+    assert_eq!(written_off(&history, tree, &path), None);
+    assert!(!history.answered(), "the tree is missing");
+}
+
+/// #8100: **a read whose stamp moved while it read never lets go of another read's answer**:
+/// one that read from the stamp as it now stands, and kept what it read, while this one read.
+#[test]
+fn a_read_whose_stamp_moved_keeps_what_another_read_kept_meanwhile() {
+    let root = project(OFF, "Ada Lovelace");
+    let sha = head(root.path());
+    fetched(root.path(), &sha);
+    let at = root.path().to_path_buf();
+    let off = with_after_read(
+        move |_| {
+            std::fs::write(at.join(".git/shallow"), format!("{sha}\n")).unwrap();
+            // Another thread, with no hook, reads and keeps the stamp as it now stands.
+            let other = at.clone();
+            let kept = std::thread::spawn(move || team_off(&other)).join().unwrap();
+            assert!(upstream(&kept).is_some(), "{kept:?}");
+        },
+        || team_off(root.path()),
+    );
+    assert!(upstream(&off).is_some(), "{off:?}");
+    assert_eq!(
+        team_off_counted(root.path()).1,
+        0,
+        "the other read's answer is kept"
+    );
+}
+
+/// #8100 (review): **a depth-1 clone with the off at `HEAD` is kept**: the arrival's first parent
+/// is below where its history stops, and `cat-file --batch` names it missing. That is the clone's
+/// shape, not an unanswered ask, so the read again starts no program (#7901).
+#[test]
+fn a_shallow_clone_with_the_off_at_head_is_kept() {
+    let source = project("[sandbox]\nmode = \"on\"\n", "Bob");
+    commit(source.path(), OFF, "Ada Lovelace");
+    let top = tempfile::tempdir().unwrap();
+    let from = format!("file://{}", source.path().display());
+    let cloned = crate::testgit::run(top.path(), &["clone", "-q", "--depth", "1", &from, "copy"]);
+    assert!(cloned.ok(), "{cloned:?}");
+    let root = top.path().join("copy");
+    assert!(root.join(".git/shallow").exists(), "the clone is shallow");
+    let sha = head(&root);
+    fetched(&root, &sha);
+    let (first, started) = team_off_counted(&root);
+    assert!(matches!(first, TeamOff::Asks(Arrival::Local)), "{first:?}");
+    assert!(started > 0, "the first read reads the history");
+    let (again, started) = team_off_counted(&root);
+    assert_eq!(again, first);
+    assert_eq!(started, 0, "read again unchanged");
+}
+
+/// #8100 (review): **outside a shallow repository, the arrival's first parent missing is
+/// unanswered**: only a shallow clone's history stops above it, so here it is an object that may
+/// arrive later with no stamp moving, and what was read without it is not kept.
+#[test]
+fn a_missing_first_parent_of_the_arrival_is_unanswered_where_the_clone_is_not_shallow() {
+    let root = project("[sandbox]\nmode = \"on\"\n", "Bob");
+    commit(root.path(), OFF, "Ada Lovelace");
+    let sha = head(root.path());
+    fetched(root.path(), &sha);
+    let history = History::of(root.path());
+    assert_eq!(
+        written_arrival(&history, &sha).as_deref(),
+        Some("Ada Lovelace")
+    );
+    assert!(history.answered());
+    std::fs::remove_file(loose(root.path(), &id_of(root.path(), "HEAD~1"))).unwrap();
+    assert!(!root.path().join(".git/shallow").exists(), "not shallow");
+    let history = History::of(root.path());
+    assert!(!history.shallow);
+    assert_eq!(written_arrival(&history, &sha), None);
+    assert!(!history.answered(), "the first parent is missing");
+}
+
+/// #8100 (review): **in a shallow repository, the arrival's first parent present but its tree
+/// missing is still unanswered**: only the parent itself below where the history stops is the
+/// clone's shape.
+#[test]
+fn a_shallow_clone_s_first_parent_present_with_its_tree_missing_is_unanswered() {
+    let root = project("[sandbox]\nmode = \"on\"\n", "Bob");
+    commit(root.path(), OFF, "Ada Lovelace");
+    let sha = head(root.path());
+    let parent = id_of(root.path(), "HEAD~1");
+    fetched(root.path(), &sha);
+    std::fs::write(root.path().join(".git/shallow"), format!("{parent}\n")).unwrap();
+    let history = History::of(root.path());
+    assert!(history.shallow, "the stamp says shallow");
+    assert_eq!(
+        written_arrival(&history, &sha).as_deref(),
+        Some("Ada Lovelace")
+    );
+    assert!(history.answered());
+    std::fs::remove_file(loose(
+        root.path(),
+        &tree_of(root.path(), &parent).to_string(),
+    ))
+    .unwrap();
+    let history = History::of(root.path());
+    assert!(history.shallow);
+    assert_eq!(written_arrival(&history, &sha), None);
+    assert!(!history.answered(), "the parent's tree is missing");
 }

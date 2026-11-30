@@ -151,6 +151,13 @@ pub enum NotDone {
          done, press it again"
     )]
     Forge(String),
+    /// purlis did not send it, in its words: the push was more than purlis sends through the
+    /// forge's API, the branch had moved from the base the ask showed, or its name is not one git
+    /// allows (#8275). The forge was asked nothing. Every such cause is permanent for this tip, so
+    /// **the ask ends** ([`Answer::Failed`]) and its chat is told: pressing again could never send
+    /// it.
+    #[error("purlis did not send the push: {0}. The ask has ended, and the chat was told")]
+    NotSent(String),
     /// The forge answered 401 to the second sign-in: it is dead and sending the push again can
     /// never work, so the ask ends. Carries the host and the forge's words.
     #[error(
@@ -390,7 +397,8 @@ impl HeldActs {
     ///   nothing.
     ///
     /// A performed act that fails for good ends the ask and tells its chat ([`NotDone::PushFailed`],
-    /// [`NotDone::SecondSignInRefused`], [`NotDone::PushUnknown`]); one that may work if pressed
+    /// [`NotDone::SecondSignInRefused`], [`NotDone::PushUnknown`], [`NotDone::NotSent`]); one that
+    /// may work if pressed
     /// again (a timeout, a server error, a rate limit, a missing CI-file sign-in) waits again.
     ///
     /// `by` is the human who pressed, made only from the window's own connection.
@@ -515,6 +523,16 @@ impl HeldActs {
             Err(NotDone::PushFailed(why)) => {
                 self.end(&taken, Answer::Failed { why: why.clone() });
                 Err(NotDone::PushFailed(why))
+            }
+            // purlis could never send this push (#8275): the ask ends, in purlis's words.
+            Err(NotDone::NotSent(said)) => {
+                self.end(
+                    &taken,
+                    Answer::Failed {
+                        why: format!("purlis did not send the push: {said}"),
+                    },
+                );
+                Err(NotDone::NotSent(said))
             }
             // The branch may have moved: pressing again is no answer, the chat fetches and checks.
             Err(NotDone::PushUnknown(why)) => {
@@ -765,6 +783,7 @@ fn perform(world: &World<'_>, act: &Act) -> Result<Made, NotDone> {
                         }
                     }
                     super::PushError::Failed(said) => NotDone::PushFailed(said),
+                    super::PushError::NotSent(said) => NotDone::NotSent(said),
                     super::PushError::Again(said) => NotDone::Forge(said),
                     super::PushError::Unknown(said) => NotDone::PushUnknown(said),
                 })?;

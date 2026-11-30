@@ -1,0 +1,17 @@
+Test: a_file_s_change_time_moves_when_its_metadata_changes_though_its_data_does_not
+
+The write time is read in place of NTFS's change time: an access list set on a file moves the change time and not the write time.
+
+diff --git a/crates/same-user/src/win_ffi.rs b/crates/same-user/src/win_ffi.rs
+index 24d0e172eb..847ddf39c0 100644
+--- a/crates/same-user/src/win_ffi.rs
++++ b/crates/same-user/src/win_ffi.rs
+@@ -182,7 +182,7 @@ pub(crate) fn change_time(file: BorrowedHandle<'_>) -> io::Result<u64> {
+     if read == 0 {
+         return Err(io::Error::last_os_error());
+     }
+-    u64::try_from(info.ChangeTime)
++    u64::try_from(info.LastWriteTime)
+         .ok()
+         .filter(|ticks| *ticks > 0)
+         .ok_or_else(|| io::Error::other("this file system keeps no change time"))

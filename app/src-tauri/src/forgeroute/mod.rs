@@ -230,6 +230,26 @@ pub trait Recorded: Send + Sync {
     fn branch_owner(&self, _host: &str, _repo_id: u64, _branch: &str) -> Option<String> {
         None
     }
+    /// **Whether `chat` holds the pull request head `branch` at `oid` in a branch folder of its
+    /// own** (#8356), asked at each update-branch or rebase of a head the record names no tip of
+    /// the chat's on: the branch the person pushed for the chat from their own terminal. Yes only
+    /// where a clone of `project` serves the repo with forge id `repo_id` on `host`, a branch
+    /// folder of it that `chat` holds by its claim has `branch` checked out at exactly `oid`
+    /// ([`purlis_core::piececlaim::holds_branch_at`]: a name the chat originated, cut by purlis),
+    /// and the app's record, read whole, names no other chat as the branch's owner. Any doubt,
+    /// a record that cannot be read among them, is no. Asked only for the merge form of a head
+    /// write.
+    fn holds_head(
+        &self,
+        _project: &Path,
+        _chat: &str,
+        _host: &str,
+        _repo_id: u64,
+        _branch: &str,
+        _oid: &str,
+    ) -> bool {
+        false
+    }
 }
 
 /// The stub until G lands: nothing is recorded, so no chat has a route.
@@ -866,7 +886,9 @@ impl ForgeRoutes {
             let forgets = recorded.clone();
             let tips = recorded.clone();
             let listed = recorded.clone();
+            let holds = recorded.clone();
             let (tip_chat, tip_project) = (chat.clone(), project.clone());
+            let (held_chat, held_project) = (chat.clone(), project.clone());
             let (list_chat, list_project) = (chat.clone(), project.clone());
             // A branch is this chat's to move only from the tip it last put there, read from the
             // app's record at each update: a push of another chat through the route moves it, so
@@ -877,6 +899,11 @@ impl ForgeRoutes {
                 }))
                 .with_recorded(Arc::new(move |host, repo_id| {
                     listed.own_branches(&list_project, &list_chat, host, repo_id)
+                }))
+                // A head the person pushed for this chat, held in a branch folder of the chat's
+                // own at the forge's very tip, is the chat's to update-branch (#8356).
+                .with_held_heads(Arc::new(move |host, repo_id, branch, oid| {
+                    holds.holds_head(&held_project, &held_chat, host, repo_id, branch, oid)
                 }))
                 .with_created(Box::new(move |created| {
                     recorded.record_created(&project, &chat, created);

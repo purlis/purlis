@@ -81,8 +81,8 @@ mod tip;
 
 pub use adopt::{Adopted, NotAdopted, follow_published, published_as_approved};
 pub use ci::{
-    CiDiff, FetchingTrees, GITLAB_DEFAULT, GitTrees, MOST_DIFF, NoClone, PushCheck,
-    cannot_check_said, check_push, check_push_since,
+    ChangedFile, CiDiff, FetchingTrees, GITLAB_DEFAULT, GitTrees, MOST_DIFF, NoClone, PushCheck,
+    cannot_check_said, check_push, check_push_since, too_large_to_show,
 };
 pub use handoff::{AsksWindow, Handoff, HeldContext, OwnedWorld};
 pub use holds::{
@@ -232,6 +232,17 @@ impl Prepared {
     }
 }
 
+/// **One changed file's lines**, as git counts them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Counted {
+    /// The path, as the tip has it (or the base, for a file the push removes).
+    pub path: String,
+    /// The lines it adds and removes, or `None` where git counts none (a binary file).
+    pub lines: Option<(u64, u64)>,
+    /// Whether the new tip has no such file: the push removes it.
+    pub gone: bool,
+}
+
 /// **The trees of a clone**: the pushed commit's tree against the base's, as [`ci`] reads them.
 pub trait Trees: Send + Sync {
     /// **Makes sure commit `compared` is here to compare with**: a commit the forge reported (the
@@ -248,6 +259,37 @@ pub trait Trees: Send + Sync {
     fn changed(&self, against: &HeadSha, tip: &HeadSha) -> Result<Vec<String>, String>;
     /// The patch of `paths` between the trees.
     fn patch(&self, against: &HeadSha, tip: &HeadSha, paths: &[String]) -> Result<String, String>;
+    /// **The patch of `paths`, or `None` where it is more than `most` bytes**: what the ask can
+    /// show of them, told apart from a patch that could not be read (#8275). A store that cannot
+    /// cap the read reads it whole and measures it.
+    fn patch_within(
+        &self,
+        against: &HeadSha,
+        tip: &HeadSha,
+        paths: &[String],
+        most: usize,
+    ) -> Result<Option<String>, String> {
+        let patch = self.patch(against, tip, paths)?;
+        Ok((patch.len() <= most).then_some(patch))
+    }
+    /// **How many lines each changed file adds and removes**, read from the trees alone and never
+    /// cut by what the ask can show (#8275): `None` for a file git counts no lines of (binary).
+    /// A store that cannot say counts nothing, and a CI file too large to show is then refused.
+    fn counted(&self, _against: &HeadSha, _tip: &HeadSha) -> Result<Vec<Counted>, String> {
+        Ok(Vec::new())
+    }
+    /// **How large each of `paths` is, the file at `against` and the file at `tip` together**, in
+    /// bytes: a file one side lacks counts nothing there. The ask shows CI files smallest first by
+    /// it, so a large file never takes the room a small one is shown in (#8275). A store that
+    /// cannot say has no order to show them in, and the push is refused.
+    fn sizes(
+        &self,
+        _against: &HeadSha,
+        _tip: &HeadSha,
+        _paths: &[String],
+    ) -> Result<Vec<(String, u64)>, String> {
+        Err("no clone".to_owned())
+    }
     /// The message of the commit `tip`, as a push of it sends it. A store that cannot say has no
     /// push to show.
     fn message(&self, _tip: &HeadSha) -> Result<String, String> {
@@ -345,6 +387,11 @@ pub enum PushError {
     /// (too large, a push rule, a protected branch, a lease the branch no longer holds) that
     /// sending the same push again cannot change.
     Failed(String),
+    /// **purlis refused to send it**, in its words: the tip's files could not be read within
+    /// what purlis sends through the forge's API, the branch is no longer where the ask showed
+    /// it, or its name is not one git allows. The forge was asked nothing (#8275), and the ask
+    /// ends ([`NotDone::NotSent`]).
+    NotSent(String),
     /// **Nothing was pushed, and sending it again may work** (#7691): the forge answered a call
     /// before the branch moved with a server error or a rate limit, or did not answer it in time.
     /// Told by the status alone, never by the forge's words.
@@ -365,6 +412,7 @@ impl std::fmt::Display for PushError {
         match self {
             PushError::SecondSignInRefused(said)
             | PushError::Failed(said)
+            | PushError::NotSent(said)
             | PushError::Again(said)
             | PushError::Unknown(said) => f.write_str(said),
         }

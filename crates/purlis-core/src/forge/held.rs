@@ -245,8 +245,8 @@ impl GitHubHeld {
         tip: &HeadSha,
         base: &HeadSha,
         new_branch: bool,
-    ) -> Result<HeadSha, String> {
-        ref_name(branch.as_str())?;
+    ) -> Result<HeadSha, PushError> {
+        ref_name(branch.as_str()).map_err(PushError::NotSent)?;
         let path = Self::repo_path(repo);
         // The lease, read before anything is sent: the branch must be where the ask showed it (or
         // not be there at all). A forge's non-forced update accepts any fast-forward of the
@@ -256,22 +256,31 @@ impl GitHubHeld {
         match (new_branch, &now) {
             (false, Some(at)) if at == base => {}
             (false, _) => {
-                return Err(format!(
+                return Err(PushError::NotSent(format!(
                     "the branch is no longer at {}, so nothing was pushed",
                     &base.as_str()[..12]
-                ));
+                )));
             }
             (true, Some(_)) => {
-                return Err("the branch exists now, so nothing was pushed".to_owned());
+                return Err(PushError::NotSent(
+                    "the branch exists now, so nothing was pushed".to_owned(),
+                ));
             }
             (true, None) => {}
         }
         let parent = base.clone();
-        let changes = self.0.files.changes(&parent, tip)?;
+        // purlis's own reads: a refusal here is purlis's, and the forge was asked nothing (#8275).
+        let changes = self
+            .0
+            .files
+            .changes(&parent, tip)
+            .map_err(PushError::NotSent)?;
         if changes.is_empty() {
-            return Err("the tip changes nothing against the base".to_owned());
+            return Err(PushError::NotSent(
+                "the tip changes nothing against the base".to_owned(),
+            ));
         }
-        let message = self.0.files.message(tip)?;
+        let message = self.0.files.message(tip).map_err(PushError::NotSent)?;
         let base_commit = self.0.get(
             over,
             &format!("{path}/git/commits/{}", parent.as_str()),
@@ -334,6 +343,7 @@ impl GitHubHeld {
             ),
         }
         .map(|_| published)
+        .map_err(PushError::from)
     }
 
     fn tree_entry(
@@ -552,8 +562,12 @@ impl HeldForge for GitHubHeld {
             Ok(published) => Ok(published),
             // A 401 on the second token is the forge ending it: it says so with the status, not
             // with words, and the status is what decides (nothing here reads a message).
-            Err(said) if over.refused() => Err(PushError::SecondSignInRefused(said)),
-            Err(said) => Err(over.failed(said)),
+            Err(PushError::Failed(said)) if over.refused() => {
+                Err(PushError::SecondSignInRefused(said))
+            }
+            // What purlis refused to send keeps its own words: the forge was asked nothing.
+            Err(PushError::Failed(said)) => Err(over.failed(said)),
+            Err(why) => Err(why),
         }
     }
 }
@@ -865,7 +879,11 @@ impl HeldForge for GitLabHeld {
     ) -> Result<HeadSha, PushError> {
         let over = Watching::over(self.0.person.clone());
         self.push_commit(&over, repo, branch, base, tip, new_branch)
-            .map_err(|said| over.failed(said))
+            .map_err(|why| match why {
+                // What purlis refused to send keeps its own words: the forge was asked nothing.
+                PushError::Failed(said) => over.failed(said),
+                why => why,
+            })
     }
 }
 
@@ -878,32 +896,42 @@ impl GitLabHeld {
         base: &HeadSha,
         tip: &HeadSha,
         new_branch: bool,
-    ) -> Result<HeadSha, String> {
-        ref_name(branch.as_str())?;
+    ) -> Result<HeadSha, PushError> {
+        ref_name(branch.as_str()).map_err(PushError::NotSent)?;
         // The lease: the branch is read right before, and must be where the ask said.
         let now = self.branch_tip_over(over, repo, branch)?;
         match (new_branch, &now) {
             (false, Some(at)) if at == base => {}
             (false, _) => {
-                return Err(format!(
+                return Err(PushError::NotSent(format!(
                     "the branch is no longer at {}, so nothing was pushed",
                     &base.as_str()[..12]
-                ));
+                )));
             }
             (true, Some(_)) => {
-                return Err("the branch exists now, so nothing was pushed".to_owned());
+                return Err(PushError::NotSent(
+                    "the branch exists now, so nothing was pushed".to_owned(),
+                ));
             }
             (true, None) => {}
         }
         // The commit's parent is the base the ask showed, never the default branch read again.
         let parent = base.clone();
-        let changes = self.0.files.changes(&parent, tip)?;
+        // purlis's own reads: a refusal here is purlis's, and the forge was asked nothing (#8275).
+        let changes = self
+            .0
+            .files
+            .changes(&parent, tip)
+            .map_err(PushError::NotSent)?;
         if changes.is_empty() {
-            return Err("the tip changes nothing against the base".to_owned());
+            return Err(PushError::NotSent(
+                "the tip changes nothing against the base".to_owned(),
+            ));
         }
+        let message = self.0.files.message(tip).map_err(PushError::NotSent)?;
         let mut fields = vec![
             Field::text("branch", branch.as_str()),
-            Field::text("commit_message", &self.0.files.message(tip)?),
+            Field::text("commit_message", &message),
         ];
         if new_branch {
             fields.push(Field::text("start_sha", parent.as_str()));
@@ -940,13 +968,15 @@ impl GitLabHeld {
             .as_array()
             .is_some_and(|parents| parents.iter().any(|p| p.as_str() == Some(parent.as_str())));
         if on {
-            Self::commit_id(&made, "the commit it made")
+            // The commit is made: an id that does not parse is the forge's answer, never NotSent.
+            Self::commit_id(&made, "the commit it made").map_err(PushError::Failed)
         } else {
             Err(format!(
                 "the branch moved while the push was made, so the commit is on its new tip and \
                  not on {}. Look at the branch before anything else",
                 &parent.as_str()[..12]
-            ))
+            )
+            .into())
         }
     }
 }

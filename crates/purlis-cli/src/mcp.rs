@@ -230,7 +230,8 @@ impl ServerHandler for Server {
             return Ok(done(
                 blocking(move || {
                     let step = chattools::worktree_update_args(&args)?;
-                    crate::piece::update_by_the_app(&crate::Here::read()?, &step)
+                    let folder = chattools::worktree_update_folder(&args)?;
+                    crate::piece::update_by_the_app(&crate::Here::read()?, folder, &step)
                 })
                 .await,
             ));
