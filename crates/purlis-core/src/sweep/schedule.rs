@@ -76,9 +76,28 @@ pub struct Pending {
     /// The first trigger that caused it, where several merged.
     pub trigger: Trigger,
     pub forge: Freshness,
+    /// Every trigger merged into it, each once, in the order merged.
+    causes: Vec<Trigger>,
 }
 
 impl Pending {
+    /// A run of `scope` that `trigger` alone caused.
+    pub fn new(scope: Scope, trigger: Trigger, forge: Freshness) -> Self {
+        Self {
+            scope,
+            trigger,
+            forge,
+            causes: vec![trigger],
+        }
+    }
+
+    /// **Whether the timer alone caused it** (R-624, D25.2): until phase 3's B5 the sweeper
+    /// starts no run the timer alone caused, and still starts one another trigger is merged
+    /// into, though the timer was due first.
+    pub fn timer_only(&self) -> bool {
+        self.causes.iter().all(|cause| *cause == Trigger::Timer)
+    }
+
     /// The forges this run reads with: `asking` where it is [`Freshness::Fresh`], and only
     /// `cache` where it is [`Freshness::CacheOnly`] ([`Forges::cache_only`]).
     pub fn forges<'a>(&self, asking: Forges<'a>, cache: &'a RequestCache) -> Forges<'a> {
@@ -148,14 +167,7 @@ impl Schedule {
     /// **A trigger**, for `scope`, at `now`: due at once, merged into whatever is already told.
     pub fn told(&mut self, trigger: Trigger, scope: Scope, now: Timestamp) {
         let forge = self.freshness(trigger);
-        self.queue(
-            Pending {
-                scope,
-                trigger,
-                forge,
-            },
-            now,
-        );
+        self.queue(Pending::new(scope, trigger, forge), now);
     }
 
     /// **The run due at `now`**, taken: `None` while a run is out, or where nothing is due.
@@ -167,11 +179,8 @@ impl Schedule {
         if let Some(at) = self.timer.filter(|at| *at <= now) {
             // Not due again until a run of every folder ends ([`Schedule::ran`]).
             self.timer = None;
-            let pending = Pending {
-                scope: self.every(),
-                trigger: Trigger::Timer,
-                forge: self.freshness(Trigger::Timer),
-            };
+            let pending =
+                Pending::new(self.every(), Trigger::Timer, self.freshness(Trigger::Timer));
             self.queue(pending, at);
         }
         if self.queued.as_ref().is_none_or(|queued| queued.at > now) {
@@ -234,7 +243,8 @@ impl Schedule {
     }
 
     /// `pending`, due `at`, merged into what is already told: the scopes joined, due at the
-    /// earlier, and the trigger of the one due first (the one told first, where both are).
+    /// earlier, the trigger of the one due first (the one told first, where both are), and
+    /// every cause of both kept.
     ///
     /// **Cache only wins.** A merged run asks the forge only where every part of it would: the
     /// joined scope may be wider than any fresh part (a whole workspace), so one fresh trigger
@@ -245,6 +255,15 @@ impl Schedule {
             None => Queued { pending, at },
             Some(queued) => Queued {
                 pending: Pending {
+                    causes: {
+                        let mut causes = queued.pending.causes;
+                        for cause in pending.causes {
+                            if !causes.contains(&cause) {
+                                causes.push(cause);
+                            }
+                        }
+                        causes
+                    },
                     trigger: if at < queued.at {
                         pending.trigger
                     } else {

@@ -53,6 +53,10 @@ fn five_triggers_during_a_run_yield_one_follow_up_with_the_joined_scope_and_the_
         Trigger::Timer,
         "the first trigger that caused it"
     );
+    assert!(
+        !follow_up.timer_only(),
+        "the four told after it are its causes too"
+    );
     assert_eq!(
         follow_up.scope,
         every(&["alpha", "beta"]),

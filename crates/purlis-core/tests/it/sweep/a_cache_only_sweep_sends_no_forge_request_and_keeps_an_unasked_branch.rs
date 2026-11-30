@@ -37,11 +37,11 @@ fn a_cache_only_sweep_sends_no_forge_request_and_keeps_an_unasked_branch() {
     );
 
     let cache = RequestCache::empty();
-    let pending = Pending {
-        scope: every(&["alpha"]),
-        trigger: Trigger::ProjectOpened,
-        forge: Freshness::CacheOnly,
-    };
+    let pending = Pending::new(
+        every(&["alpha"]),
+        Trigger::ProjectOpened,
+        Freshness::CacheOnly,
+    );
     let swept = swept_by(
         &f.plane,
         pending.scope.clone(),
