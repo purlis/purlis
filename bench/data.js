@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796071767171,
+  "lastUpdate": 1796074902121,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -63336,6 +63336,48 @@ window.BENCHMARK_DATA = {
             "value": 101.647436,
             "unit": "ms",
             "extra": "median of 5 runs: 100.772, 101.508, 101.647, 102.392, 102.410 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d813ec8a4b6c3ea14265dce4a3401ef616c1e63d",
+          "message": "A start waited out at the pool's answer wait stays marked asked to run (#8446) (#8466)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PVKVSN1WJ590X909E49P4W\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T19:47:46Z",
+          "tree_id": "46c3f746c6364ef5d5ad8b15f425c8282c95771a",
+          "url": "https://github.com/purlis/purlis/commit/d813ec8a4b6c3ea14265dce4a3401ef616c1e63d"
+        },
+        "date": 1796074894876,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.433155,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.426, 0.433, 0.433, 0.445, 0.445 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.654632,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.558, 16.562, 16.655, 16.672, 16.743 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.50560150000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.185, 101.683, 102.506, 102.559, 102.857 ms"
           }
         ]
       }
