@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796004624273,
+  "lastUpdate": 1796005083337,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -61866,6 +61866,48 @@ window.BENCHMARK_DATA = {
             "value": 101.43088399999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.414, 101.430, 101.431, 102.368, 102.564 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "7c77dd663b10efcc5d4c36122fe5e7c57b8c5d29",
+          "message": "The window bench's next pane presses New shell in the empty pane New tab opens (#7737) (#8341)\n\nSince #4758 the strip's + opens a tab of one empty pane and starts nothing, so the bench's\nnext pane, which pressed New tab and waited for a terminal, timed out with 'no pane opened'\nin budget run 46326204284, in both arms. It now presses the empty pane's New shell, which\nruns $SHELL, the bench's load. A workflow-shape test holds the budget run's --grep to tests\nthat stand alone in their spec file.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MYN29QX4T9RNJSAN7G3ZGA\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T01:39:00Z",
+          "tree_id": "75091876100a2c90ef99cb336548141aaf458f41",
+          "url": "https://github.com/purlis/purlis/commit/7c77dd663b10efcc5d4c36122fe5e7c57b8c5d29"
+        },
+        "date": 1796005075712,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5621285,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.548, 0.549, 0.562, 0.566, 0.572 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.274083,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.218, 16.255, 16.274, 16.279, 16.389 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.00062,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.807, 100.950, 102.001, 102.040, 102.225 ms"
           }
         ]
       }
