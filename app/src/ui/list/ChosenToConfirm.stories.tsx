@@ -15,7 +15,7 @@ import { useRef, useState, type CSSProperties } from "react";
 import type { Selection } from "react-aria-components";
 import { expect, waitFor, within } from "storybook/test";
 import { drawnCut } from "../drawnCut";
-import { expectDrawnWhole, untilFocused, untilSettled } from "../../stories.testkit";
+import { expectDrawnWhole, pictureNow, untilFocused, untilSettled } from "../../stories.testkit";
 import { ConfirmList } from "../dialog/ConfirmList";
 import { focusLandsOnANamedElement } from "../dialog/closed.testkit";
 import type { Going } from "../dialog/confirmWords";
@@ -86,76 +86,84 @@ function ChosenToConfirm() {
     0,
   );
   return (
-    <Panel variant="side">
-      <div
-        {...listScroller()}
-        ref={scroller}
-        data-testid="scroller"
-        style={
-          {
-            inlineSize: "30rem",
-            blockSize: "26rem",
-            "--list-pinned-size": PINNED_SIZE,
-            "--list-bar-size": "0px",
-          } as CSSProperties
-        }
-      >
+    <div style={{ display: "grid", gap: "var(--space-3)", justifyItems: "start" }}>
+      <Panel variant="side">
         <div
-          data-testid="pinned"
-          style={{
-            position: "sticky",
-            insetBlockStart: 0,
-            zIndex: 2,
-            blockSize: PINNED_SIZE,
-            backgroundColor: "var(--surface-base)",
-          }}
+          {...listScroller()}
+          ref={scroller}
+          data-testid="scroller"
+          style={
+            {
+              inlineSize: "30rem",
+              blockSize: "26rem",
+              "--list-pinned-size": PINNED_SIZE,
+              "--list-bar-size": "0px",
+            } as CSSProperties
+          }
         >
-          <p style={{ margin: 0 }}>253 GB in 168 folders</p>
-        </div>
-        <CutRoom>
-          <List
-            aria-label="Folders"
-            size="sm"
-            selectionMode="multiple"
-            selectionBehavior="toggle"
-            selectedKeys={chosen}
-            onSelectionChange={setChosen}
-            onAction={open}
+          <div
+            data-testid="pinned"
+            style={{
+              position: "sticky",
+              insetBlockStart: 0,
+              zIndex: 2,
+              blockSize: PINNED_SIZE,
+              backgroundColor: "var(--surface-base)",
+            }}
           >
-            {REPOS.map((repo) => (
-              <ListFoldSection key={repo} id={repo} title={repo} count={inRepo(repo).length} named>
-                {inRepo(repo).map((row) => (
-                  <FolderRow key={row.id} row={row} />
-                ))}
-              </ListFoldSection>
-            ))}
-          </List>
-        </CutRoom>
-      </div>
+            <p style={{ margin: 0 }}>253 GB in 168 folders</p>
+          </div>
+          <CutRoom>
+            <List
+              aria-label="Folders"
+              size="sm"
+              selectionMode="multiple"
+              selectionBehavior="toggle"
+              selectedKeys={chosen}
+              onSelectionChange={setChosen}
+              onAction={open}
+            >
+              {REPOS.map((repo) => (
+                <ListFoldSection
+                  key={repo}
+                  id={repo}
+                  title={repo}
+                  count={inRepo(repo).length}
+                  named
+                >
+                  {inRepo(repo).map((row) => (
+                    <FolderRow key={row.id} row={row} />
+                  ))}
+                </ListFoldSection>
+              ))}
+            </List>
+          </CutRoom>
+        </div>
+        {asking !== null && (
+          <ConfirmList
+            title="Put folders away?"
+            description="Their branches are kept."
+            act="Put away"
+            goes={asking}
+            stays={[]}
+            bytes={bytes}
+            unmeasured={0}
+            onAct={async () => {
+              setSaid("Put away");
+              setAsking(null);
+            }}
+            onClose={() => {
+              setSaid("Cancelled");
+              setAsking(null);
+            }}
+            returnTo={[() => scroller.current?.querySelector('[role="grid"]') ?? null]}
+          />
+        )}
+      </Panel>
       <p data-testid="said" style={{ margin: 0 }}>
         {said}
       </p>
-      {asking !== null && (
-        <ConfirmList
-          title="Put folders away?"
-          description="Their branches are kept."
-          act="Put away"
-          goes={asking}
-          stays={[]}
-          bytes={bytes}
-          unmeasured={0}
-          onAct={async () => {
-            setSaid("Put away");
-            setAsking(null);
-          }}
-          onClose={() => {
-            setSaid("Cancelled");
-            setAsking(null);
-          }}
-          returnTo={[() => scroller.current?.querySelector('[role="grid"]') ?? null]}
-        />
-      )}
-    </Panel>
+    </div>
   );
 }
 
@@ -285,6 +293,8 @@ export const a_confirm_list_of_chosen_cut_names_opens_above_the_sticky_line_and_
 
       // L2 with L4: every name the confirm list draws ends at a word.
       expectTheListsNamesEndAtAWord(dialog, "the confirm list's names");
+      // Pictured with the confirm list over the list, before Esc takes it away.
+      await pictureNow();
 
       // L4 with L1: Esc closes it, and the keyboard is back on the row that opened it.
       await userEvent.keyboard("{Escape}");
