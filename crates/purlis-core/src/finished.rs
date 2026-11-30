@@ -149,17 +149,22 @@ pub fn by_its_request(found: Result<Found, String>) -> Result<Commits, NotFinish
 /// its commits stand where nothing in it would be lost with it, else every reason it is not
 /// finished (#4500): one, or [`NotFinished::Several`]. A branch neither on its base nor carried is asked of `forge`: its tip may be
 /// inside a merged request's head. Links into it, its task and its chat are read apart.
+///
+/// `listed` is git's list of the repo's folders ([`worktree::list`]), read by the caller, so a
+/// reading of many folders lists each repo once (R-055); `Err` where git would not list them.
 pub fn own(
     plane: &Path,
     ws: &str,
     repo: &str,
     piece: &str,
+    listed: &Result<Vec<worktree::Piece>, String>,
     forge: Forge<'_>,
 ) -> Result<Commits, NotFinished> {
     let unread = |why: String| NotFinished::Unread(why);
-    let found = worktree::list(plane, ws, repo)
-        .map_err(|why| unread(why.to_string()))?
-        .into_iter()
+    let found = listed
+        .as_ref()
+        .map_err(|why| unread(why.clone()))?
+        .iter()
         .find(|p| p.piece == piece && p.prunable.is_none())
         .ok_or_else(|| unread(format!("git has no folder '{piece}' of {repo}")))?;
     let risk = standing::at_risk(plane, ws, repo, piece)
@@ -366,6 +371,27 @@ pub struct Listed {
     pub folders: Vec<(Folder, bool)>,
     /// The repos whose folders git would not list, and why.
     pub unread: Vec<(String, String)>,
+    /// Each repo git listed, with its list as git gave it: what a reading of its folders is
+    /// handed, so it lists the repo no more ([`own`]).
+    pub pieces: Vec<(String, Vec<worktree::Piece>)>,
+}
+
+impl Listed {
+    /// git's list of `repo`'s folders, as this listing read it; `Err` with why where it could
+    /// not.
+    pub fn of(&self, repo: &str) -> Result<Vec<worktree::Piece>, String> {
+        if let Some((_, pieces)) = self.pieces.iter().find(|(name, _)| name == repo) {
+            return Ok(pieces.clone());
+        }
+        Err(self
+            .unread
+            .iter()
+            .find(|(name, _)| name == repo)
+            .map_or_else(
+                || format!("'{repo}' was not listed"),
+                |(_, why)| why.clone(),
+            ))
+    }
 }
 
 /// **Every branch folder of `ws`**, of every repo, sorted; `Err` where the workspace cannot be
@@ -375,15 +401,18 @@ pub fn folders(plane: &Path, ws: &str) -> Result<Listed, String> {
     let mut listed = Listed::default();
     for repo in clones.repos {
         match worktree::list(plane, ws, &repo.name) {
-            Ok(found) => listed.folders.extend(found.into_iter().map(|p| {
-                (
-                    Folder {
-                        repo: repo.name.clone(),
-                        piece: p.piece,
-                    },
-                    p.prunable.is_some(),
-                )
-            })),
+            Ok(found) => {
+                listed.folders.extend(found.iter().map(|p| {
+                    (
+                        Folder {
+                            repo: repo.name.clone(),
+                            piece: p.piece.clone(),
+                        },
+                        p.prunable.is_some(),
+                    )
+                }));
+                listed.pieces.push((repo.name.clone(), found));
+            }
             Err(why) => listed.unread.push((repo.name.clone(), why.to_string())),
         }
         listed.repos.push(repo.name);
@@ -404,37 +433,65 @@ pub type Links = Result<Vec<Link>, Vec<String>>;
 /// and repo that could not be read, and the workspace where it could not be listed at all.
 pub fn links(plane: &Path, ws: &str) -> Links {
     let listed = folders(plane, ws).map_err(|why| vec![format!("the workspace ({why})")])?;
+    let (mut unread, there) = linkable(plane, ws, &listed);
+    // Each folder's `git status`, read several at once and said alive after each (#5439).
+    let targets = each_at_once(&there, |(_, at)| link_targets(at));
+    let read: Vec<(Folder, PathBuf, Option<Vec<PathBuf>>)> = there
+        .into_iter()
+        .zip(targets)
+        .map(|((folder, at), targets)| (folder, at, targets))
+        .collect();
+    linked(read, &mut unread)
+}
+
+/// The folders of `listed` a link may be read from or point into, each with its real path
+/// (not one already gone), and those that are not there to read, named, with every repo git
+/// would not list: [`links`]' first half, for a reading that reads each folder's links itself.
+pub(crate) fn linkable(
+    plane: &Path,
+    ws: &str,
+    listed: &Listed,
+) -> (Vec<String>, Vec<(Folder, PathBuf)>) {
     let mut unread: Vec<String> = listed
         .unread
         .iter()
         .map(|(repo, why)| format!("{repo} ({why})"))
         .collect();
     let mut folders: Vec<(Folder, PathBuf)> = Vec::new();
-    for (folder, gone) in listed.folders {
-        if gone {
+    for (folder, gone) in &listed.folders {
+        if *gone {
             continue;
         }
         match worktree::path_for(plane, ws, &folder.repo, &folder.piece)
             .ok()
             .and_then(|path| std::fs::canonicalize(path).ok())
         {
-            Some(real) => folders.push((folder, real)),
+            Some(real) => folders.push((folder.clone(), real)),
             None => unread.push(folder.named()),
         }
     }
+    (unread, folders)
+}
+
+/// **The links between folders**, from each folder's real path and where its links point
+/// ([`link_targets`], `None` where it could not be read): [`links`]' second half. `unread`
+/// holds what could not be read already, and the answer is `Err` with it where anything
+/// could not.
+pub(crate) fn linked(
+    read: Vec<(Folder, PathBuf, Option<Vec<PathBuf>>)>,
+    unread: &mut Vec<String>,
+) -> Links {
     let mut found = Vec::new();
-    // Each folder's `git status`, read several at once and said alive after each (#5439).
-    let targets = each_at_once(&folders, |(_, at)| link_targets(at));
-    for ((from, _), targets) in folders.iter().zip(targets) {
+    for (from, _, targets) in &read {
         let Some(targets) = targets else {
             unread.push(from.named());
             continue;
         };
         for target in targets {
-            if let Some((into, _)) = folders
+            if let Some((into, _, _)) = read
                 .iter()
-                .filter(|(other, _)| other != from)
-                .find(|(_, real)| target.starts_with(real))
+                .filter(|(other, _, _)| other != from)
+                .find(|(_, real, _)| target.starts_with(real))
             {
                 found.push(Link {
                     from: from.clone(),
@@ -445,7 +502,7 @@ pub fn links(plane: &Path, ws: &str) -> Links {
     }
     if !unread.is_empty() {
         unread.sort();
-        return Err(unread);
+        return Err(std::mem::take(unread));
     }
     found.sort_by(|a, b| (&a.from, &a.into).cmp(&(&b.from, &b.into)));
     found.dedup();
@@ -454,7 +511,7 @@ pub fn links(plane: &Path, ws: &str) -> Links {
 
 /// Where each link `git status` names as untracked or ignored in the folder at `at` points,
 /// resolved; a link that points nowhere is left out. `None` where git could not say.
-fn link_targets(at: &Path) -> Option<Vec<PathBuf>> {
+pub(crate) fn link_targets(at: &Path) -> Option<Vec<PathBuf>> {
     let seen = git::run(
         at,
         &[
@@ -526,7 +583,8 @@ pub fn as_it_stands(
     piece: &str,
     forge: Forge<'_>,
 ) -> Result<Commits, NotFinished> {
-    let commits = own(plane, ws, repo, piece, forge)?;
+    let listed = worktree::list(plane, ws, repo).map_err(|why| why.to_string());
+    let commits = own(plane, ws, repo, piece, &listed, forge)?;
     let links = links(plane, ws).map_err(|unread| NotFinished::Unread(unread_links(&unread)))?;
     let by = linking_into(
         &links,
@@ -559,13 +617,23 @@ pub(crate) fn each_at_once<T: Sync, R: Send>(
     items: &[T],
     judge: impl Fn(&T) -> R + Sync,
 ) -> Vec<R> {
+    each_at_most(items, AT_ONCE, judge)
+}
+
+/// [`each_at_once`], on at most `at_most` threads: min(`at_most`, the machine's cores, the
+/// items), at least one.
+pub(crate) fn each_at_most<T: Sync, R: Send>(
+    items: &[T],
+    at_most: usize,
+    judge: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let isolation = git::isolation();
     let pulse = alive::held();
     let counting = crate::forklock::counting::carried();
     let threads = std::thread::available_parallelism()
         .map_or(1, std::num::NonZeroUsize::get)
-        .clamp(1, AT_ONCE)
+        .clamp(1, at_most.max(1))
         .min(items.len());
     let next = AtomicUsize::new(0);
     let read: Vec<(usize, R)> = std::thread::scope(|scope| {

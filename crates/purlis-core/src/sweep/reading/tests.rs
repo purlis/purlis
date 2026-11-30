@@ -158,7 +158,11 @@ fn every_git_call_of_a_run_passes_through_the_checked_folder() {
     let (_dir, plane) = a_plane_of_two_repos(3);
     let who = Who::here(None, None, None);
     let isolation = Isolated::default();
-    let limits = Limits::default();
+    // One folder at a time: each broker call's count is then its own, not its neighbours'.
+    let limits = Limits {
+        readers: 1,
+        ..Limits::default()
+    };
     let records = Counting::default();
     let asked = Asked {
         scope: Scope::Every {
@@ -185,15 +189,7 @@ fn every_git_call_of_a_run_passes_through_the_checked_folder() {
         calls: Mutex::new(Vec::new()),
     };
 
-    let (swept, tally) = counting::counted(|| {
-        run_through(
-            &plane,
-            &asked,
-            jiff::Timestamp::from_second(1_764_000_000).unwrap(),
-            &mut |_| {},
-            &broker,
-        )
-    });
+    let (swept, tally) = counting::counted(|| run_through(&plane, &asked, &mut |_| {}, &broker));
 
     assert_eq!(swept.proposed.len(), 6, "{:?}", swept.kept);
     let mut calls = broker.calls.into_inner().unwrap();
@@ -225,9 +221,12 @@ fn every_git_call_of_a_run_passes_through_the_checked_folder() {
         inside > 0,
         "the positive control: the folders' git runs inside"
     );
+    // What listing the repos costs on its own: `worktree list` and the clone's checks.
+    let (_, listing) = counting::counted(|| crate::finished::folders(&plane, "alpha"));
+    assert!(listing.started >= lists);
     assert_eq!(
         tally.started,
-        lists + inside,
+        listing.started + inside,
         "no git call of the run bypasses the checked folder but each repo's listing:\n{:#?}",
         tally.programs
     );

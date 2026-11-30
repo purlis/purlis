@@ -14,7 +14,7 @@ use super::{another_clone, cut, proposed};
 
 /// **`k`**: the processes the open read starts per folder, measured on this fixture by the
 /// run of 2026-11-30 (V1.2, #8129).
-const K: usize = 0;
+const K: usize = 34;
 
 /// The fixture's folders: 168, as the smart-ide case holds, in two repos.
 const FOLDERS: usize = 168;
@@ -43,8 +43,10 @@ fn the_open_read_starts_at_most_k_processes_per_folder() {
         .filter(|program| program.contains("worktree list"))
         .count();
     assert_eq!(lists, 2, "the positive control: each repo is listed, once");
-    assert!(tally.started >= lists);
-    let per_folder = tally.started - lists;
+    // The listing's own starts aside: each repo's `worktree list` and the clone checks it runs.
+    let (_, listing) = counting::counted(|| purlis_core::finished::folders(&f.plane, "alpha"));
+    assert!(listing.started >= lists && tally.started >= listing.started);
+    let per_folder = tally.started - listing.started;
     assert_eq!(
         per_folder,
         K * FOLDERS,
