@@ -791,6 +791,77 @@ impl Quarantine {
         }
     }
 
+    /// **The tree of commit `commit`**, as the objects here have it (#8273): what a published
+    /// commit is compared by with the tip the person approved. Replace refs are not followed.
+    pub(super) fn tree_of(&self, commit: &HeadSha) -> Result<String, String> {
+        let asked = git::run(
+            &self.path,
+            &[
+                "--no-replace-objects",
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("{}^{{tree}}", commit.as_str()),
+            ],
+            git::READ,
+        )
+        .map_err(|why| why.to_string())?;
+        let tree = asked.out.trim();
+        if asked.ok() && matches!(tree.len(), 40 | 64) {
+            Ok(tree.to_ascii_lowercase())
+        } else {
+            Err(format!("the quarantine has no tree for {}", short(commit)))
+        }
+    }
+
+    /// **The parents of commit `commit`**, as the objects here have it.
+    pub(super) fn parents_of(&self, commit: &HeadSha) -> Result<Vec<HeadSha>, String> {
+        let asked = git::run(
+            &self.path,
+            &[
+                "--no-replace-objects",
+                "show",
+                "--no-patch",
+                "--format=%P",
+                commit.as_str(),
+            ],
+            git::READ,
+        )
+        .map_err(|why| why.to_string())?;
+        if !asked.ok() {
+            return Err(format!("the quarantine has no commit {}", short(commit)));
+        }
+        asked
+            .out
+            .split_whitespace()
+            .map(|parent| {
+                HeadSha::try_from(parent)
+                    .map_err(|_| format!("git named a parent of {} oddly", short(commit)))
+            })
+            .collect()
+    }
+
+    /// **Commit `commit`'s object, byte for byte**, as the objects here hold it: what a chat's
+    /// clone is given of a commit it lacks, and that it hashes again itself.
+    pub(super) fn commit_object(&self, commit: &HeadSha) -> Result<Vec<u8>, String> {
+        let read = git::run_raw(
+            &self.path,
+            &[
+                "--no-replace-objects",
+                "cat-file",
+                "commit",
+                commit.as_str(),
+            ],
+            git::READ,
+        )
+        .map_err(|why| why.to_string())?;
+        if read.code == Some(0) && !read.out.is_empty() {
+            Ok(read.out)
+        } else {
+            Err(format!("the quarantine has no commit {}", short(commit)))
+        }
+    }
+
     /// **The trees of the quarantine**, and no other repository's.
     pub fn trees(&self) -> GitTrees {
         GitTrees::of_trusted_store(&self.path)

@@ -1911,6 +1911,16 @@ describe("the window's copy written in Rust", { timeout: 30_000 }, () => {
     });
   }
 
+  it("reads the sweep's sentences, the second window's and the unwritable state's among them", () => {
+    const sweep = PLACES.find(({ file }) => file === "crates/purlis-core/src/sweep.rs");
+    if (sweep === undefined) throw new Error("the sweep's sentences left PLACES");
+    const texts = shown(sweep).map(({ text }) => text);
+    expect(texts).toContain("Another purlis window removes finished folders for this project.");
+    expect(texts.some((text) => text.startsWith("purlis could not write its own records: "))).toBe(
+      true,
+    );
+  });
+
   it("follows the copy guide's rules: every command's error, in every file of the app", () => {
     // Most commands pass an error on as it was said, so a file may read nothing; the whole
     // reading may not. A floor, not a sentence: rewording one command's error is no reason for
