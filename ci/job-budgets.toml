@@ -75,7 +75,7 @@ p50 = 26
 
 [[job]]
 id = "remote-parity"
-p50 = 33
+p50 = 52  # raised from 33 by #8348 (#7836), from its passing run 46346497143 (51.5 min): the second machine adds ~0.5 min to `up.sh` and B5, run alone, ~1.5 to the behaviour step; main's runs 46342719156 and 46341762566 already took 44 and 47, the rest is the build step's spread
 
 [[job]]
 id = "remote-faults-notice"

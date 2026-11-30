@@ -123,8 +123,9 @@ const SWITCH_ASKS: Readonly<Record<string, number>> = {
   workspace_tree: 1,
 };
 /** What a switch reads again for each pane of the tab in front, behind the paint: its gauge, and
- *  the grants its persona holds, read on a return since FS-G1b. No notice of the pane's: on the
- *  store each was asked as `enabled` turned (`staleTime: 0`), six asks a pane more (FS-W4b). */
+ *  the grants its persona holds, read on a return since FS-G1b. No notice of the pane's: each is
+ *  a `followed` read (`reads.ts`), held until a reason to ask it again. On the store's default,
+ *  stale at once, each was asked again as `enabled` turned, six asks a pane more (FS-W4b). */
 const PANE_ASKS: Readonly<Record<string, number>> = {
   chat_usage: 1,
   persona_grants_held: 1,

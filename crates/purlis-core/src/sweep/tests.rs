@@ -25,7 +25,7 @@ fn a_line(trigger: Trigger) -> RemovedLine {
             at: "2026-11-28T18:00:00Z".to_owned(),
         },
         checkout_bytes: 1_400_000_000,
-        why: Why::PrMerged {
+        why: RemovedWhy::PrMerged {
             number: 8015,
             forge: "github".to_owned(),
         },
@@ -600,6 +600,27 @@ fn no_limit_literal_outside_limits() {
     }
 }
 
+/// The files whose strings state no number of their own: each number a sentence there says is
+/// one of [`Limits`]' (C69, R-280).
+const LIMIT_FREE: [&str; 1] = ["src/reposmodel.rs"];
+
+#[test]
+fn no_reposmodel_string_holds_a_limit_literal() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for file in LIMIT_FREE {
+        let source = std::fs::read_to_string(root.join(file)).expect("a limit-free file");
+        let found: Vec<String> = numbers_in(&code_only(&source))
+            .into_iter()
+            .map(|(line, n)| format!("{file}:{line}: {n}"))
+            .collect();
+        assert!(
+            found.is_empty(),
+            "a number in the Repos view's model; take it from sweep::Limits (C69):\n{}",
+            found.join("\n")
+        );
+    }
+}
+
 #[test]
 fn a_mark_id_carries_the_injected_clock_s_time() {
     let clock = VirtualClock::new(1_764_000_000_000, 0);
@@ -609,4 +630,29 @@ fn a_mark_id_carries_the_injected_clock_s_time() {
     let second = mark_id(&clock).expect("a mark id");
     assert_eq!(second.timestamp_ms(), 1_764_000_000_001);
     assert!(second > first, "a later mark sorts after an earlier one");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_version_check_reads_any_other_v_as_newer_and_follows_no_link() {
+    let at = |lines: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("removing")).unwrap();
+        std::fs::write(dir.path().join("removing/01J.jsonl"), lines).unwrap();
+        // A link back above the store, which a walk that follows it never leaves.
+        std::os::unix::fs::symlink(dir.path(), dir.path().join("removing/loop")).unwrap();
+        let newer = newer_version_in(&[dir.path()]);
+        (dir, newer)
+    };
+    for (lines, newer) in [
+        ("{\"v\":1}\n", false),
+        ("{\"v\":2}\n", true),
+        ("{\"v\":\"2\"}\n", true),
+        ("{\"v\":1.5}\n", true),
+        ("{\"v\":1}\n{\"v\":2}", false),
+        ("not json\n{\"step\":\"marked\"}\n", false),
+    ] {
+        let (_dir, answer) = at(lines);
+        assert_eq!(answer.expect("the stores read"), newer, "{lines:?}");
+    }
 }
