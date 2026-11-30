@@ -358,3 +358,64 @@ fn only_the_one_delete_function_and_restore_write_refs_purlis_removed() {
         }
     }
 }
+
+#[test]
+fn a_commit_only_a_hidden_ref_holds_counts_as_unreachable() {
+    purlis_core::unsteered!();
+    // R-168: `unique_commits` reads `--branches --remotes`, never `refs/purlis/`: a folder's
+    // commit a hidden ref holds is still the folder's alone.
+    let f = support::plane_with_clone("api");
+    let lane = f.workspace().join("lane-folder");
+    git(&f.clone, &["worktree", "add", "-q", "-b", "lane", lane.to_str().unwrap()]);
+    f.commit(&lane, "only here");
+    let held = sha(&lane, "HEAD");
+    git(
+        &f.clone,
+        &["update-ref", &format!("refs/purlis/removed/{}", id()), &held],
+    );
+
+    assert_eq!(
+        purlis_core::worktree::unique_commits_of(&lane, Some("lane")),
+        Some(1)
+    );
+}
+
+#[test]
+fn a_commit_only_a_hidden_ref_holds_is_still_listed_as_only_in_the_folder_s_reflog() {
+    purlis_core::unsteered!();
+    // R-168: the reflog-only list reads `--not --exclude=refs/purlis/removed/* --all`.
+    let f = support::plane_with_clone("api");
+    let code = purlis_core::piececmd::add(
+        &f.plane,
+        &f.ws,
+        &f.repo,
+        "lane",
+        None,
+        Some(purlis_core::piececmd::HEAD),
+        None,
+        None,
+        &purlis_core::pieces::Who::here(None, None, None),
+        jiff::Timestamp::from_second(1_780_000_000).unwrap(),
+        &mut |_| {},
+    );
+    assert_eq!(code, 0);
+    let lane = f.workspace().join(".worktrees").join(&f.repo).join("lane");
+    f.commit(&lane, "dropped");
+    let dropped = sha(&lane, "HEAD");
+    git(&lane, &["reset", "-q", "--hard", "HEAD~"]);
+    git(
+        &f.clone,
+        &["update-ref", &format!("refs/purlis/removed/{}", id()), &dropped],
+    );
+
+    let risk = standing::at_risk(&f.plane, &f.ws, &f.repo, "lane")
+        .unwrap()
+        .unwrap();
+
+    let own = risk.own.expect("the folder's own git is read");
+    assert!(
+        own.reflog_only.iter().any(|line| line.ends_with(" dropped")),
+        "{:?}",
+        own.reflog_only
+    );
+}
