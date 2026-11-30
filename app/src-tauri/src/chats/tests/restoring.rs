@@ -540,9 +540,10 @@ fn a_chat_ended_with_its_runner_is_put_back_open_and_never_started() {
     let host = Pretend::default();
     let (chats, _project) = chats_on(&host, 2);
 
-    let ended = chats.begin_put_back(&a_record_of(3, 1), &|_| None, &|chat| {
-        chat.number == Some(2)
-    });
+    let mut record = a_record_of(3, 1);
+    // It has a conversation, which went with its runner.
+    record.chats[1].resume = Some(purlis_core::harness::SessionId::new("conv-2").unwrap());
+    let ended = chats.begin_put_back(&record, &|_| None, &|chat| chat.number == Some(2));
     let opened = chats.finish_put_back(SIZE);
 
     assert_eq!(names(&ended), ["chat 2"], "answered, to be said ended");
@@ -564,6 +565,12 @@ fn a_chat_ended_with_its_runner_is_put_back_open_and_never_started() {
             .any(|chat| chat.number == Some(2)),
         "the record a quit writes keeps it"
     );
+    chats
+        .ask_restart(2)
+        .expect("the person asks for its restart");
+    let refused = chats.restart(2, SIZE).expect_err("nothing resumes it");
+    assert!(refused.contains("no longer keeps"), "{refused}");
+    assert_eq!(host.asked().len(), 2, "still nothing started for it");
     assert_eq!(chats.close(2), Ok(()), "its close asks nothing of the host");
     assert!(!chats.open_now().iter().any(|one| one.session == 2));
 }

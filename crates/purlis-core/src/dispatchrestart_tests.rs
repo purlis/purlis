@@ -1801,6 +1801,19 @@ fn a_launch_that_finds_a_plain_chats_runner_gone_brings_it_back_ended_with_its_r
         launch.ended_with_its_runner(&the_steward()),
         "it comes back ended with its runner"
     );
+    // One recorded with no id, as an older record holds it, is judged by its number all the same.
+    let no_id = Chat {
+        identity: Identity::default(),
+        ..the_steward()
+    };
+    let launch = at_launch_where(
+        &root,
+        &recorded(vec![no_id.clone()]),
+        &[],
+        &|_| false,
+        &|chat| chat.number == Some(STEWARD),
+    );
+    assert!(launch.ended_with_its_runner(&no_id), "judged by its number");
 }
 
 /// **A plain chat whose runner is still kept, or that the session host still runs, comes back as

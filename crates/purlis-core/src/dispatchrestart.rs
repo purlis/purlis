@@ -87,8 +87,9 @@ pub struct AtLaunch {
     /// Those of them whose runner went while nothing was listening (#4528), by chat id.
     with_its_runner: Vec<String>,
     /// The chats of [`Self::back`] that are no task owing a report and whose runner went while
-    /// nothing was listening (#8471), by chat id: each comes back ended with it, unstarted.
-    back_without_its_runner: Vec<String>,
+    /// nothing was listening (#8471), by the number they were recorded under, which is what their
+    /// runner is recorded by: each comes back ended with it, unstarted.
+    back_without_its_runner: Vec<u32>,
     /// The tasks that are told to carry on as they start, by chat id.
     carry_on: Vec<String>,
     /// The tasks listed under an asking chat the record brings back, by chat id: the ones
@@ -160,10 +161,8 @@ impl AtLaunch {
     /// and that the session host no longer runs. Its conversation went with that runner, so it is
     /// put back unstarted, with nothing to resume.
     pub fn ended_with_its_runner(&self, chat: &Chat) -> bool {
-        chat.identity
-            .id
-            .as_ref()
-            .is_some_and(|id| self.back_without_its_runner.contains(id))
+        chat.number
+            .is_some_and(|number| self.back_without_its_runner.contains(&number))
     }
 }
 
@@ -320,8 +319,11 @@ pub fn at_launch_where(
             Vouched::No | Vouched::Persons => {
                 // A chat no task of which is owed (#8471): its conversation went with its runner
                 // too, unless the session host still runs it.
-                if !left_running(chat) && runner_gone(chat) {
-                    back_without_its_runner.push(id);
+                if let Some(number) = chat
+                    .number
+                    .filter(|_| !left_running(chat) && runner_gone(chat))
+                {
+                    back_without_its_runner.push(number);
                 }
                 None
             }

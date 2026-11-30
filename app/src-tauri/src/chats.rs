@@ -833,6 +833,8 @@ struct Coming {
     why: Why,
     /// What the launch tells it as it starts (#1513).
     told: Option<String>,
+    /// Whether it comes back ended with its runner, and is never started (#8471).
+    runner_gone: bool,
     /// Whether its start is under way, so no second one takes it.
     starting: bool,
     /// The workspace its folder is in, read once as it is registered: where the window files
@@ -4161,6 +4163,15 @@ impl Chats {
     /// sandbox restarts in it, and its tab says so ([`SANDBOXED_AGAIN`]).
     pub fn restart(&self, session: u32, size: Size) -> Result<u32, String> {
         self.claim(session)?;
+        // **A chat a launch put back ended with its runner is never resumed** (#8471): its
+        // conversation went with that runner, so a start on it would pick nothing up.
+        if lock(&self.without_their_runner).contains(&session) {
+            self.unclaim(session);
+            return Err(format!(
+                "purlis did not restart chat {session}: its conversation was on its pool's runner, \
+                 which this machine no longer keeps. Start a new chat to go on."
+            ));
+        }
         // Taken under the lock, so a grant made while this restart runs queues for the next one
         // and is never erased by this one.
         let Some(told) = lock(&self.owed).remove(&session) else {
@@ -8332,8 +8343,8 @@ impl Chats {
     /// **The sessions held open**: every one the session host runs, and every chat open here
     /// that its mark holds hibernated (SC-4e, #7634), whose program the host let go of as it
     /// hibernated, or never started at a launch, or that a launch put back ended with its runner
-    /// (#8471). Without the second a hibernated chat would leave the strip at the window's next
-    /// read, and the record at its next write. Asked before `open` is held by the caller.
+    /// (#8471). Without the second and the third such a chat would leave the strip at the window's
+    /// next read, and the record at its next write. Asked before `open` is held by the caller.
     fn held_open(&self) -> Vec<u32> {
         let mut held = self.sessions.running();
         let without_their_runner = lock(&self.without_their_runner).clone();
@@ -9130,7 +9141,7 @@ impl Chats {
     /// as it was recorded, so a quit before its start loses nothing.
     /// [`Self::finish_put_back`] starts them.
     ///
-    /// **A chat that comes back ended with its runner** (#8471): `ended` says it of a chat whose
+    /// **A chat that comes back ended with its runner** (#8471): `runner_gone` says it of a chat whose
     /// pool's runner went while nothing was listening, and whose conversation went with it
     /// (`AtLaunch::ended_with_its_runner`). Each is put back open with no program, as a
     /// hibernated chat is, and never started: there is nothing to resume. Answers them, each
@@ -9139,7 +9150,7 @@ impl Chats {
         &self,
         record: &Record,
         told: &dyn Fn(&Chat) -> Option<String>,
-        ended: &dyn Fn(&Chat) -> bool,
+        runner_gone: &dyn Fn(&Chat) -> bool,
     ) -> Vec<Chat> {
         // Before a single chat starts, so that a number the record spent on a chat it no
         // longer holds — one the operator closed before quitting — is not dealt again to a
@@ -9172,14 +9183,19 @@ impl Chats {
         // one per id, the newest open (`record`), which is right only for a retry or a fresh
         // start under way, and two running under one id would lose one at the next write.
         let mut seen = std::collections::HashSet::new();
-        let chats: Vec<(Chat, Why)> = record
+        //
+        // Whether each comes back ended with its runner is asked of it as it was recorded, before
+        // it is given an id or a number of its own here (#8471).
+        let chats: Vec<(Chat, Why, bool)> = record
             .chats
             .iter()
             // A grade's chat is never started again: its grade ended with the run it was in
             // (SK-16). Its throwaway piece goes once no chat stands in it.
             .filter(|chat| !chat.graded)
             .map(|chat| match &chat.identity.id {
-                Some(id) if seen.insert(id.clone()) => (chat.clone(), Why::Relaunch),
+                Some(id) if seen.insert(id.clone()) => {
+                    (chat.clone(), Why::Relaunch, runner_gone(chat))
+                }
                 _ => (
                     Chat {
                         identity: purlis_core::reopen::Identity {
@@ -9190,12 +9206,13 @@ impl Chats {
                         ..chat.clone()
                     },
                     Why::Upgrade,
+                    runner_gone(chat),
                 ),
             })
             .collect();
         let most = self.most_at_once;
         let (starting, too_many) = chats.split_at(chats.len().min(most));
-        for (chat, _) in too_many {
+        for (chat, _, _) in too_many {
             lock(&self.would_not_start).push(Waiting {
                 chat: chat.clone(),
                 why: format!("more than {most} chats were recorded"),
@@ -9211,7 +9228,7 @@ impl Chats {
             self.sessions.running().into_iter().collect();
         let coming: Vec<Coming> = starting
             .iter()
-            .map(|(chat, why)| {
+            .map(|(chat, why, runner_gone)| {
                 let number = match chat.number {
                     Some(number) if taken.insert(number) => number,
                     _ => {
@@ -9228,6 +9245,7 @@ impl Chats {
                     },
                     number,
                     why: *why,
+                    runner_gone: *runner_gone,
                     starting: false,
                     workspace: workspace_at_start(Some(&self.project), chat.cwd.as_deref()),
                 }
@@ -9287,7 +9305,7 @@ impl Chats {
         // open under its number with no program, which its session host is told, so its End or
         // close asks nothing there.
         let (without_its_runner, coming): (Vec<Coming>, Vec<Coming>) =
-            coming.into_iter().partition(|one| ended(&one.chat));
+            coming.into_iter().partition(|one| one.runner_gone);
         let put_back = without_its_runner
             .iter()
             .map(|one| one.chat.clone())
