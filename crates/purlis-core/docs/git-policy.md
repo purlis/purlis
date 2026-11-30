@@ -422,6 +422,27 @@ A chat's brokered clone keeps `run_network` and its deadline for now.
   neither CLI: an auth failure says which host to sign in to, and the card goes to Settings › You
   › Accounts.
 
+## A removed branch's commit is kept under `refs/purlis/removed/<id>`
+
+Every branch purlis deletes goes through one function (`worktree::standing::drop_carried`, map
+#7990's A1), which keeps the branch's commit under `refs/purlis/removed/<id>`, `<id>` the
+removal's ULID, so a removed folder can come back for 30 days without the forge.
+
+- **Written by** the sweep's removal, the dormant delete, Discard and Restore only, all through
+  that function or Restore's own: one `git update-ref --stdin` transaction that creates the
+  hidden ref and deletes the branch, both at the commit the branch was judged at, or neither.
+  A branch open in any folder, the clone's own checkout included, is never deleted. The
+  branch's `branch.<name>` section of the clone's config goes with it.
+- **Never a chat's.** A chat's own git that writes or deletes anything under `refs/purlis/`
+  (`update-ref`, `update-ref -d`, `update-ref --stdin`, `branch`, `tag`, a fetch or push refspec
+  whose destination is there) is refused.
+- **Never pushed.** A default push and `push --all` do not send `refs/purlis/`; nothing purlis
+  runs uses `push --mirror`.
+- **No loss reading counts it.** A commit only a hidden ref holds is lost with its folder:
+  `unique_commits` reads `--branches --remotes`, and every `--not --all` reading names
+  `--exclude=refs/purlis/removed/*` before its `--all` (after it, git excludes nothing).
+- **Expired by its own age** at 30 days, read from its ULID, never from a log.
+
 ## The person's own clone
 
 **Get a project from your forge** (#1815) clones a URL the person pasted into a folder they

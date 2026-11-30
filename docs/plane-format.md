@@ -253,6 +253,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`workspaces/<ws>/repos/<repo>/` — a cloned repo (guest checkout)](#workspaceswsreposrepo--a-cloned-repo-guest-checkout)
   - [`refs/purlis/turns/<chat>/<n>/start` and `…/end` — each turn of a chat, in a clone's git](#refspurlisturnschatnstart-and-end--each-turn-of-a-chat-in-a-clones-git)
   - [`refs/purlis/runners/<pool>/turns/…` — a runner's turns, on the desktop](#refspurlisrunnerspoolturns--a-runners-turns-on-the-desktop)
+  - [`refs/purlis/removed/<id>` — a removed branch's commit, in a clone's git](#refspurlisremovedid--a-removed-branchs-commit-in-a-clones-git)
   - [`workspaces/<ws>/themes/` — the workspace's theme folders](#workspaceswsthemes--the-workspaces-theme-folders)
   - [`<clone>/.git/info/exclude` — purlis's managed block](#clonegitinfoexclude--purliss-managed-block)
   - [`workspaces/<ws>/.worktrees/<repo>/<piece>/` — pieces](#workspaceswsworktreesrepopiece--pieces)
@@ -3209,6 +3210,25 @@ them (#5427, ADR 0078 §7, session protocol 1.78), which the file diff reads as 
 - **Read by** the file diff: a turn here is compared as it ended on the runner, never with this
   machine's folder, which never had its files. Undo is the runner's to carry out.
 - **Removed** when the chat is removed, with its own refs: `turns::forget`.
+
+### `refs/purlis/removed/<id>` — a removed branch's commit, in a clone's git
+
+The commit a branch purlis deleted was at, kept so a removed folder can come back without the
+forge (map #7990, design §3.4 step 13, D9.6, D10.4).
+
+- **Tier:** Clone state — in the clone's own git, never pushed by anything purlis runs, and not
+  rebuildable: once a squash-merged branch is deleted, nothing else on the machine holds its
+  commits.
+- **Its name:** `<id>` is the removal's ULID. Until a removal's mark (A2.1) gives it, it is a
+  fresh ULID at the removal's time.
+- **Written by** the one delete function only (`worktree::standing::drop_carried`), in one
+  `git update-ref --stdin` transaction with the branch's own delete, both at the commit the branch
+  was judged at, so the two refs move together or neither does. Restore (R1.1) will also write
+  it. A chat's own git writing or deleting anything under `refs/purlis/` is refused.
+- **Read by** no loss reading: `unique_commits` reads `--branches --remotes`, and every
+  `--not --all` reading leaves the namespace out with `--exclude=refs/purlis/removed/*` before its
+  `--all`, so a commit only this ref holds still counts as lost with its folder.
+- **Removed** by its own age at 30 days (R1.2), read from the ULID.
 
 ### `workspaces/<ws>/themes/` — the workspace's theme folders
 
