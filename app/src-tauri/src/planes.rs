@@ -3022,6 +3022,23 @@ impl Held {
         matches!(*lock_put_back(self), PutBack::Done { .. })
     }
 
+    /// **Its chats are back, so who is open is known** (D28.9): its sweeper reads every folder
+    /// again, cache only, since its open sweep ran while who was open was not known. Phase 3's
+    /// B2 (R-077) replaces this full re-read with a re-judge of the readings held.
+    fn who_is_open_is_known(&self) {
+        if let Some(sweeper) = self
+            .sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            sweeper.hand(
+                purlis_core::sweep::Trigger::ProjectOpened,
+                purlis_core::sweep::sweeper::every_folder(&self.root),
+            );
+        }
+    }
+
     /// What its sweeper has seen so far; `None` where it has none.
     // V2.4 reads it in the window; until then its tests do.
     #[cfg(test)]
@@ -5293,6 +5310,9 @@ impl Planes {
                 }
                 crate::projectready::ProjectOutcome::Failed { .. } => PutBack::Unread,
             };
+            if held.chats_are_back() {
+                held.who_is_open_is_known();
+            }
             ready(crate::projectready::ProjectReady {
                 plane: held.id.clone(),
                 outcome,
@@ -5392,6 +5412,7 @@ impl Planes {
         // A task drawn under the chat that asked reads from the same list (#1497).
         held.rows_changed();
         *lock_put_back(held) = PutBack::Done { wanted };
+        held.who_is_open_is_known();
         self.tell_back(held, wanted);
         RetriedProject { ask: None, started }
     }
