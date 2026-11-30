@@ -497,6 +497,40 @@ struct LostChat {
 /// The chats of one project whose program ended with their host, by number.
 type LostChats = Arc<Mutex<HashMap<u32, LostChat>>>;
 
+/// **Marks each chat of `lost` that `went` says was on a gone runner, and tells it through
+/// `ended`** (#4421): once, off the caller's thread. Nothing resumes it now.
+fn tell_lost_on_a_gone_runner(
+    lost: &LostChats,
+    ended: &Mutex<Option<Ends>>,
+    went: &dyn Fn(Option<&str>) -> bool,
+) {
+    let marked: Vec<u32> = lock(lost)
+        .iter_mut()
+        .filter(|(_, chat)| !chat.with_the_runner && went(chat.on.as_deref()))
+        .map(|(id, chat)| {
+            chat.with_the_runner = true;
+            *id
+        })
+        .collect();
+    let tell = lock(ended).clone();
+    if let Some(tell) = tell.filter(|_| !marked.is_empty()) {
+        // Off the caller's thread: each tell writes files and types into the asking chat.
+        let told = std::thread::Builder::new()
+            .name("purlis-runner-went".into())
+            .spawn(move || {
+                for id in marked {
+                    tell(
+                        id,
+                        purlis_core::session::Exit::Signal(ITS_RUNNER_WENT.to_owned()),
+                    );
+                }
+            });
+        if let Err(why) = told {
+            tracing::warn!("purlis: chats on a gone runner were not told: {why}");
+        }
+    }
+}
+
 /// What a connection tells a project's chats through when a runner goes (#4421). Weak: a project
 /// let go of hears no more, and its next launch reads its tasks from their records.
 struct HearsOfGoneRunners {
@@ -599,31 +633,7 @@ impl Connection {
             .filter_map(|one| Some((one.lost.upgrade()?, one.ended.upgrade()?)))
             .collect();
         for (lost, ended) in hearing {
-            let marked: Vec<u32> = lock(&lost)
-                .iter_mut()
-                .filter(|(_, chat)| !chat.with_the_runner && went(chat.on.as_deref()))
-                .map(|(id, chat)| {
-                    chat.with_the_runner = true;
-                    *id
-                })
-                .collect();
-            let tell = lock(&ended).clone();
-            if let Some(tell) = tell.filter(|_| !marked.is_empty()) {
-                // Off the caller's thread: each tell writes files and types into the asking chat.
-                let told = std::thread::Builder::new()
-                    .name("purlis-runner-went".into())
-                    .spawn(move || {
-                        for id in marked {
-                            tell(
-                                id,
-                                purlis_core::session::Exit::Signal(ITS_RUNNER_WENT.to_owned()),
-                            );
-                        }
-                    });
-                if let Err(why) = told {
-                    tracing::warn!("purlis: chats on a gone runner were not told: {why}");
-                }
-            }
+            tell_lost_on_a_gone_runner(&lost, &ended, went);
         }
     }
 
@@ -5974,9 +5984,14 @@ impl SessionHost for HostedSessions {
                 && matches!(purlis_core::runners::named(&config, &runner), Ok(None))
                 && purlis_core::runners::read(&config).is_ok_and(|kept| !kept.is_empty())
         });
+        // **Whoever asked lets go of this host now** (a branch fetch, #4528), before the window
+        // ends the links to gone runners: what was lost on that runner is told here, or never.
+        if gone {
+            tell_lost_on_a_gone_runner(&self.lost, &self.ended, &|on| on == Some(runner.as_str()));
+        }
         if let (true, Some(link)) = (gone, link) {
             self.connection.lets_go_of_left(&self.root, link.id());
-            link.end();
+            link.end_with_its_runner();
         }
         gone
     }

@@ -75,10 +75,24 @@ pub(crate) struct Begun {
 pub(crate) fn begin(held: &Held, record: &Record) -> Begun {
     let records = dispatchrecord::list(held.root());
     // A task the session host still runs from before this window is reattached, at work, and
-    // never ended for what it could be resumed by (#2006).
-    let launch = dispatchrestart::at_launch_beside(held.root(), record, &records, &|chat| {
-        held.chats().left_running(chat)
-    });
+    // never ended for what it could be resumed by (#2006). One whose pool's runner went while
+    // its project was not held ends with that runner (#4528): its conversation went with it.
+    let pools_in = held.chats().pools_in();
+    let runner_gone = |chat: &Chat| {
+        pools_in
+            .as_deref()
+            .zip(chat.number)
+            .is_some_and(|(config, number)| {
+                purlis_core::pools::chat_s_runner_gone(config, held.root(), number)
+            })
+    };
+    let launch = dispatchrestart::at_launch_where(
+        held.root(),
+        record,
+        &records,
+        &|chat| held.chats().left_running(chat),
+        &runner_gone,
+    );
     for chat in &launch.not_resumed {
         tracing::info!(
             "purlis: task chat '{}' could not be told to carry on; it has ended, and the chat \
@@ -314,12 +328,7 @@ fn after_put_back(held: &Held, launch: &AtLaunch, coming: AskerComing, settles: 
     let deciding = held.chats().deciding();
     let mut told = Vec::new();
     for chat in &launch.not_resumed {
-        let why = if chat.resume.is_none() {
-            NotBack::NoConversation
-        } else {
-            NotBack::NoProfile
-        };
-        told.extend(end_it(held, chat, why, now));
+        told.extend(end_it(held, chat, launch.why_not_back(chat), now));
     }
     if settles {
         let waiting: Vec<String> = held
