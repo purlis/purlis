@@ -585,7 +585,10 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
             }
             let steps =
                 steps.get_or_insert_with(|| (built.steps)(state.clone().unwrap_or_default()));
-            let heard = |one: Heard| lock(&shared.seen).heard(one, wall(time));
+            let heard = |one: Heard| {
+                let at = wall(time);
+                lock(&shared.seen).heard(one, at);
+            };
             let swept = counts.enter(|| {
                 steps.recover(&limiter);
                 let swept = steps.sweep(&pending, &limiter, &stopped, &heard);

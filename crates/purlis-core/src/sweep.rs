@@ -736,7 +736,10 @@ pub fn view_is_mounted() -> bool {
 }
 
 /// **[`view_is_mounted`] answers `mounted` until the guard is dropped**, then false again. One
-/// test at a time holds it: a second waits for the first's guard.
+/// test at a time holds it: a second waits for the first's guard. A test that reads the value
+/// holds a guard too, `false` where it wants the unset one, so it never sees another test's
+/// `true`. The read itself takes no lock: the holder reads it, on its own thread or on the
+/// door's while it waits for an answer, and a lock there would never be let go.
 #[cfg(any(test, feature = "test-support"))]
 pub fn view_mounted_for_a_test(mounted: bool) -> mounted::Guard {
     let held = mounted::ONE
