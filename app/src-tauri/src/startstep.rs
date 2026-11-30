@@ -89,7 +89,30 @@ mod tests {
         moved.add(120 << 20);
 
         let said = super::start_chat_step(id.as_str().to_owned());
+        // 412 MiB of 412.5: whole MiB alike, and still not all of it.
+        moved.add(292 << 20);
+        let nearly = super::start_chat_step(id.as_str().to_owned());
+        moved.add(1 << 19);
+        let all = super::start_chat_step(id.as_str().to_owned());
         step.done();
+
+        let sent = |said: Option<StartStep>| said.and_then(|step| step.sent);
+        assert_eq!(
+            sent(nearly),
+            Some(SentSoFar {
+                mib: 412,
+                of_mib: 413,
+                all: false,
+            })
+        );
+        assert_eq!(
+            sent(all),
+            Some(SentSoFar {
+                mib: 412,
+                of_mib: 413,
+                all: true,
+            })
+        );
 
         assert_eq!(
             said,

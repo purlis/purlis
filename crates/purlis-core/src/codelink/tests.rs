@@ -215,9 +215,11 @@ fn the_same_uncommitted_work_sent_again_sends_nothing() {
     );
 }
 
-/// **A bundle cut short is refused, and the runner's refs stay where they were** (#3070): what a
-/// send given up on leaves where its host could not tell (one before 1.103, which reads no length),
-/// git's own check of the pack refuses.
+/// **A bundle cut short is refused, and the runner's refs stay where they were** (#3070). This
+/// is the guard only before 1.103: from 1.103 a host takes nothing from a stream shorter than the
+/// length its client named, and git never sees it. Where no length reaches the host (one before
+/// 1.103, or a relay before it on the way, which drops the field), git's own check of the pack
+/// refuses what a send given up on leaves.
 #[test]
 fn a_bundle_cut_short_is_refused_and_the_runners_refs_stay_where_they_were() {
     let world = World::new();

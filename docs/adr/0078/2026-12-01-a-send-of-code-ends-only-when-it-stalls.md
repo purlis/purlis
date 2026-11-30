@@ -15,5 +15,7 @@ Amends §7's bound on a transfer of code, after the amendment of 2026-11-01. Iss
    repository's first byte may come long after; it stays under its own bound, as before.
 4. **A send given up on is never taken short.** The window names its bundle's length in the send
    (`held.bytes`, session protocol 1.103), and a host takes nothing from a stream that ends short
-   of it: a send given up on resets its stream, and Yamux reads a reset as an end. A host before
-   1.103 ignores the field, and git's own check of the pack refuses a bundle cut short.
+   of it: a send given up on resets its stream, and Yamux reads a reset as an end. Where no length
+   reaches the host, git's own check of the pack is the guard and refuses a bundle cut short: a
+   host before 1.103 ignores the field, and a relay before 1.103 on the way drops it as it reads
+   the send and sends it on.

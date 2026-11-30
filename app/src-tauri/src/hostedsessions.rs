@@ -2419,11 +2419,7 @@ impl HostLink {
         let step =
             purlis_session_protocol::steps::begin(purlis_session_protocol::steps::Name::CodeSend);
         let (project, repo) = (project.to_owned(), repo.to_owned());
-        let held = SendHeld {
-            // Its host opens the stream as it is asked (#3070).
-            opens_within: Some(purlis_session_protocol::code::STALLS_AFTER),
-            ..self.held_for_a_send(bundle)?
-        };
+        let held = self.held_for_a_start(bundle)?;
         let given = held.given;
         self.send_in_its_step(step, bundle, held, move |client, transfer| {
             Box::pin(async move {
@@ -2771,6 +2767,16 @@ impl HostLink {
             opens_within: None,
             moved: purlis_session_protocol::code::Moved::default(),
             bytes: size,
+        })
+    }
+
+    /// [`Self::held_for_a_send`], for a start's own send (#3070): its host opens the code stream
+    /// as it is asked, so a stream not open within the stall bound is a stall. A move waits its
+    /// whole time for it.
+    fn held_for_a_start(&self, bundle: Option<&Path>) -> Result<SendHeld, String> {
+        Ok(SendHeld {
+            opens_within: Some(purlis_session_protocol::code::STALLS_AFTER),
+            ..self.held_for_a_send(bundle)?
         })
     }
 

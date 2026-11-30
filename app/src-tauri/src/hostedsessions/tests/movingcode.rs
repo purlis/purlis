@@ -471,3 +471,28 @@ fn a_send_that_stalls_mid_send_ends_its_step_refused_as_stalled() {
     assert!(line.contains("refused"), "{line}");
     assert!(line.contains("cause: stalled"), "{line}");
 }
+
+/// **Only a start's send bounds the wait for its stream** (#3070): a move, and a moving chat's
+/// conversation, wait their whole time for the host to open it.
+#[test]
+fn only_a_starts_send_bounds_the_wait_for_its_stream_to_open() {
+    let runtime = runtime();
+    let home = tempfile::tempdir().unwrap();
+    let link = a_link_moving_code(&runtime, home.path());
+
+    let start = link.held_for_a_start(None).unwrap();
+    let send = link.held_for_a_send(None).unwrap();
+    let fixed = SendHeld::fixed(1024);
+
+    assert_eq!(
+        start.opens_within,
+        Some(purlis_session_protocol::code::STALLS_AFTER)
+    );
+    assert_eq!(send.opens_within, None);
+    assert_eq!(fixed.opens_within, None);
+    // Every send is held to the stall bound while its bytes move.
+    assert_eq!(
+        [start.stalls_after, send.stalls_after, fixed.stalls_after],
+        [purlis_session_protocol::code::STALLS_AFTER; 3]
+    );
+}
