@@ -2315,3 +2315,30 @@ fn a_left_branch_the_clone_s_head_holds_but_its_recorded_base_lacks_is_not_delet
     assert!(deleted.is_err(), "{deleted:?}");
     assert!(has_branch(&f, &lane.branch));
 }
+
+#[test]
+fn a_discard_whose_branch_has_two_recorded_bases_keeps_the_branch() {
+    purlis_core::unsteered!();
+    // D9.1, failing closed: a base that cannot be read (two recorded) says nothing the branch
+    // reached, so Discard keeps it, though the clone's HEAD holds it.
+    let f = support::plane_with_clone("api");
+    let iso = Isolated::default();
+    let lane = cut(&f, "two bases");
+    f.commit(&lane.path, "work");
+    support::git(&f.clone, &["merge", "-q", "--ff-only", &lane.branch]);
+    support::git(
+        &f.clone,
+        &[
+            "config",
+            "--add",
+            &format!("branch.{}.charterBase", lane.branch),
+            "release",
+        ],
+    );
+
+    assert_eq!(
+        dispatchplace::discard(&f.plane, &tree(&lane), &iso),
+        Ok(Discarded::BranchKept)
+    );
+    assert!(has_branch(&f, &lane.branch));
+}
