@@ -715,12 +715,10 @@ fn no_reason_is_named_not_read_yet() {
 // ---------------------------------------------------------------------------------------------
 // R-283, R-284: serde snapshots.
 
-/// Compares `value`, serialized, with the snapshot `name`; `REPOSMODEL_SNAPSHOT_BLESS=1`
-/// writes it again, and its diff is read before it is committed.
-fn assert_snapshot(name: &str, value: &impl Serialize) {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("src/reposmodel/snapshots")
-        .join(name);
+/// Compares `value`, serialized, with the snapshot at `at` (from this crate's folder);
+/// `REPOSMODEL_SNAPSHOT_BLESS=1` writes it again, and its diff is read before it is committed.
+fn assert_snapshot(at: &str, value: &impl Serialize) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(at);
     let mut now = serde_json::to_string_pretty(value).expect("the model serializes");
     now.push('\n');
     if std::env::var_os("REPOSMODEL_SNAPSHOT_BLESS").is_some() {
@@ -852,7 +850,9 @@ fn every_folder_state_and_busy_variant_serializes_as_its_snapshot() {
         ..a_row("web", 99, FolderState::Unfinished)
     };
     rows.push(full);
-    assert_snapshot("every_state_and_busy.json", &rows);
+    // The window's typed fixture is held to this file (`reposModel.bindings.test.ts`), so it
+    // lives beside it.
+    assert_snapshot("../../app/src/reposModel.rows.json", &rows);
 }
 
 /// The fixture model of R-569: 168 folders, 253 GB, in two repos.
@@ -966,5 +966,5 @@ fn the_repos_model_serializes_as_its_snapshot() {
     // and three of the 48, left out of the totals.
     assert_eq!(every_folder_state().len(), 17);
     assert_eq!(ws.totals.folders, 157);
-    assert_snapshot("model.json", &model);
+    assert_snapshot("src/reposmodel/snapshots/model.json", &model);
 }

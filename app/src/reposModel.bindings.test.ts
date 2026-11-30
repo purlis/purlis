@@ -3,7 +3,7 @@
 
 // The Repos view's read model in the window's types (#8131, R-283, R-284). `bindings.ts` carries
 // core's own `reposmodel` types (D28.1); this fixture is written against them, so `tsc` refuses
-// it when the bindings change shape, and it equals the snapshot core's serde writes, so the
+// it when the bindings change shape, and it equals `reposModel.rows.json`, the snapshot core's serde writes, so the
 // bindings cannot drift from the JSON the window is sent.
 
 import { readFileSync } from "node:fs";
@@ -12,16 +12,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Busy, FolderRow, FolderState } from "./bindings";
 
-const SNAPSHOT = join(
-  process.cwd(),
-  "..",
-  "crates",
-  "purlis-core",
-  "src",
-  "reposmodel",
-  "snapshots",
-  "every_state_and_busy.json",
-);
+const SNAPSHOT = join(process.cwd(), "src", "reposModel.rows.json");
 
 const at = (seconds: number): string =>
   new Date((1_764_000_000 + seconds) * 1000).toISOString().replace(".000Z", "Z");
