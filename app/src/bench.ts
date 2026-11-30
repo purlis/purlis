@@ -6,6 +6,7 @@ import type { Terminal } from "@xterm/xterm";
 import type { PlaneId } from "./bindings";
 import { drawWith, type Drawing, type Renderer } from "./renderer";
 import { onAMac } from "./tabKeys";
+import { keystroke, shortcut } from "./keys/registry";
 
 /**
  * The seam the benchmark measures the app through.
@@ -238,6 +239,10 @@ async function inTheEmptyPane(name: string, patienceMs: number): Promise<HTMLEle
  *  `[role="tab"]` off the document measured whichever came first in the DOM, which since
  *  project tabs landed is a project. */
 const TABS = '[data-strip="Tabs"]';
+/** What marks a tab, on the strip and on its panes (`paneHeld.ts`'s `TAB`). */
+const DROP_TAB = "data-drop-tab";
+/** A placement mode target (`paneDrag.tsx`): its pane's key, then its place. */
+const PLACE_TARGET = "data-place-target";
 
 /** The project tabs, in the title bar (ADR 0054). */
 const PROJECTS = '[data-strip="Projects"]';
@@ -442,14 +447,19 @@ function sleep(ms: number): Promise<void> {
   return new Promise((done) => setTimeout(done, ms));
 }
 
-/** Resolves with what `find` finds, checked every frame, or fails after ten seconds. */
-function until<T>(find: () => T | null | undefined): Promise<T> {
+/** Resolves with what `find` finds, checked every frame, or fails after `patienceMs`, saying
+ *  what never came where `missing` says it. */
+function until<T>(
+  find: () => T | null | undefined,
+  patienceMs = 10_000,
+  missing: () => string = () => "never appeared",
+): Promise<T> {
   return new Promise((found, failed) => {
-    const gaveUp = performance.now() + 10_000;
+    const gaveUp = performance.now() + patienceMs;
     const look = () => {
       const it = find();
       if (it) found(it);
-      else if (performance.now() > gaveUp) failed(new Error("never appeared"));
+      else if (performance.now() > gaveUp) failed(new Error(missing()));
       else requestAnimationFrame(look);
     };
     look();
@@ -492,8 +502,23 @@ export type Plan =
    * said, is how long it waits for the keyboard to arrive.
    */
   | { kind: "pane switch"; session: number; patienceMs?: number }
-  /** Split the pane in front, and measure until the new pane has painted. */
-  | { kind: "split"; direction: "Split right" | "Split down"; sentinel: string }
+  /**
+   * **Moves the pane of `session`, in the tab in front, to the right of tab `tab`'s pane**, as a
+   * person does with placement mode (#4764): ⌘⇧M, a press on that tab, and its pane's right-hand
+   * target. For getting two shells into one tab, not timing it: `split` asks for a harness,
+   * which the benchmark's plane declares none of, and so opens no pane (run 46358494406).
+   * `patienceMs`, 10 s unless said, is how long each step waits for the window to answer.
+   */
+  | { kind: "move beside"; session: number; tab: string; patienceMs?: number }
+  /** Split the pane in front, and measure until the new pane has painted. Only in a plane with a
+   *  harness: in the benchmark's, Split right asks for one and opens nothing. */
+  | {
+      kind: "split";
+      direction: "Split right" | "Split down";
+      sentinel: string;
+      /** How long it waits for the new pane to open, 30 s unless said. */
+      patienceMs?: number;
+    }
   /**
    * Switch to the project at `plane` through the project switcher (FR-27), and measure from
    * the press of its row until that project is in front (`shownMs`) and until the pane of the
@@ -730,7 +755,19 @@ async function work(plan: Plan): Promise<unknown> {
       } else {
         button(plan.direction).click();
       }
-      const session = await opened;
+      const session = await Promise.race([
+        opened,
+        sleep((plan.kind === "split" ? plan.patienceMs : undefined) ?? 30_000).then(() => {
+          awaited = undefined;
+          return undefined;
+        }),
+      ]);
+      if (session === undefined)
+        throw new Error(
+          plan.kind === "split"
+            ? `${plan.direction} opened no pane: in a plane with no harness it asks for one`
+            : `tab ${plan.tab} showed no pane`,
+        );
       const tab = selectedTab();
       const back = pane(session);
       if (back.shownAgain) {
@@ -748,6 +785,62 @@ async function work(plan: Plan): Promise<unknown> {
       ]);
       if (at === undefined) throw new Error(`the pane never painted ${plan.sentinel}`);
       return { session, tab, ms: at - from };
+    }
+
+    case "move beside": {
+      const patience = plan.patienceMs ?? 10_000;
+      const moved = pane(plan.session);
+      const there = tabButton(plan.tab).closest(`[${DROP_TAB}]`);
+      const id = there?.getAttribute(DROP_TAB);
+      if (there == null || id == null)
+        throw new Error(`tab ${plan.tab} is no tab a pane can go to`);
+      // ⌘⇧M on the pane's own terminal, which picks the focused pane up.
+      moved.terminal.focus();
+      const chord = shortcut("pane.move").chords[onAMac() ? "mac" : "other"][0];
+      (document.activeElement ?? document.body).dispatchEvent(keystroke(chord));
+      // Held once placement mode draws its targets (the strip's New tab, at least): only then
+      // does it hear the press on a tab.
+      await until(
+        () => document.querySelector(`[${PLACE_TARGET}]`),
+        patience,
+        () => `the pane of session ${plan.session} was not picked up`,
+      );
+      await new Promise((drawn) => requestAnimationFrame(drawn));
+      // A press on the tab brings it forward while the pane is held, and draws its targets.
+      const pointer = typeof PointerEvent === "function" ? PointerEvent : MouseEvent;
+      const pressTheTab = () =>
+        there.dispatchEvent(
+          new pointer("pointerdown", { bubbles: true, cancelable: true, button: 0 }),
+        );
+      pressTheTab();
+      // Pressed again while it has not come forward: placement mode listens for the press from
+      // an effect, which a window under load may not have run by the first one.
+      let pressedAt = performance.now();
+      const right = await until(
+        () => {
+          const found = [
+            ...document.querySelectorAll<HTMLButtonElement>(`[${PLACE_TARGET}$=":right"]`),
+          ].find((one) => !one.disabled && one.getAttribute("aria-disabled") !== "true");
+          if (found === undefined && performance.now() - pressedAt > 250) {
+            pressTheTab();
+            pressedAt = performance.now();
+          }
+          return found;
+        },
+        patience,
+        () => `tab ${plan.tab}'s pane offered no place to its right for session ${plan.session}`,
+      );
+      right.click();
+      await until(
+        () => {
+          const one = onScreen().get(plan.session);
+          return one?.terminal.element?.closest(`[${DROP_TAB}]`)?.getAttribute(DROP_TAB) === id;
+        },
+        patience,
+        () => `session ${plan.session} never landed in tab ${plan.tab}`,
+      );
+      subject = plan.session;
+      return { session: plan.session, tab: id };
     }
 
     case "pane switch": {

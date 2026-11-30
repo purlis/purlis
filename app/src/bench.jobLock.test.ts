@@ -76,3 +76,13 @@ it("gives the window back when a job fails", async () => {
 
   expect(() => seam.begin({ kind: "draw rate", ms: 10 }, 1_000)).not.toThrow();
 });
+
+it("says a split opened no pane, rather than waiting out the job's time for one", async () => {
+  aSplitThatOpensNothing();
+  const seam = window.charterBench as Bench.Bench;
+
+  seam.begin({ kind: "split", direction: "Split right", sentinel: "NEVER", patienceMs: 100 });
+  const state = await settled(seam);
+
+  expect(state.trouble).toMatch(/Split right opened no pane/);
+});
