@@ -726,6 +726,8 @@ export function List<T extends object>({
    * choice, ⌘-click toggles a row and ⇧-click chooses a range from the anchor, as React Aria does.
    */
   const onPointerDownCapture = (event: ReactPointerEvent<HTMLElement>) => {
+    // MUTATION (K0, reverted next): ⌘-click and ⇧-click with nothing chosen are not caught.
+    if (event.button === 0) return;
     if (event.button !== 0 || !(event.shiftKey || toggles(event))) return;
     const state = held.current;
     if (state === null) return;
