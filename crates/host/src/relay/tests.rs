@@ -200,3 +200,39 @@ async fn a_try_now_on_ended_links_is_let_go_of_before_new_links_are_taken() {
     waits_for_links_anew(&mut ended, &again, &try_now).await;
     assert_eq!(forgot.load(Ordering::SeqCst), 1);
 }
+
+/// #3833: a command the relay sent on and had no answer to, because the link to the other host
+/// ended first, is refused in words of its own, never as the host's own failure to begin it: what
+/// was sent may have run there.
+#[test]
+fn a_command_whose_link_ended_before_its_answer_is_refused_as_not_answered() {
+    let lost = refused(&CallError::Closed("the runner's link was cut".into()));
+    assert_eq!(lost.code, session::NOT_ANSWERED, "{lost:?}");
+}
+
+/// #3833: a command the other host answered with something that is no answer to it was not
+/// refused there either: it may have run, so it is refused as not answered.
+#[test]
+fn a_command_answered_with_no_answer_to_it_is_refused_as_not_answered() {
+    let odd = refused(&CallError::Unexpected("a stray frame".into()));
+    assert_eq!(odd.code, session::NOT_ANSWERED, "{odd:?}");
+}
+
+/// #3833: the other host's own refusal reaches the window as that host said it, `not_started`
+/// included: only the relay's own loss of the answer is `not_answered`.
+#[test]
+fn the_other_hosts_own_refusal_is_passed_on_as_it_was_said() {
+    let theirs = Refusal {
+        code: session::NOT_STARTED.into(),
+        why: "the harness was not found".into(),
+    };
+    assert_eq!(refused(&CallError::Refused(theirs.clone())), theirs);
+}
+
+/// #3833: a command on a client link that has ended is refused before the relay sends it on, so
+/// nothing of it ran on the other host: it keeps `not_started`, whose one meaning that is.
+#[test]
+fn a_command_on_a_link_that_has_ended_is_sent_nowhere_and_refused_as_not_started() {
+    let gone = ended();
+    assert_eq!(gone.code, session::NOT_STARTED, "{gone:?}");
+}

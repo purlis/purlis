@@ -712,6 +712,18 @@ fn brought_up(
         .instead
         .clone()
         .unwrap_or_else(|| name::as_ref(&named.branch));
+    // **A chat's update never takes its branch's own remote copy** (#8356), by any base: a name
+    // a chat cut before someone else pushed it would otherwise land the folder on their very
+    // commits, and the folder would pass for that pull request's holder.
+    if reach.for_a_chat
+        && let Some(copy) = own_copy_carried(here, &onto)?
+    {
+        return Err(format!(
+            "{base} carries {copy}, commits of this folder's own branch name that the folder \
+             does not have, so purlis will not move it onto them for a chat. Nothing was moved. \
+             To work on {copy}, cut a folder of a new branch from it"
+        ));
+    }
     let recorded = worktree::recorded_base(&here.clone, &here.branch);
     // A base named in place of the recorded one is recorded once the piece is on it.
     let new_base =
@@ -734,6 +746,26 @@ fn start(
 ) -> Result<u8, String> {
     unstopped_and_clean(here)?;
     let brought = brought_up(piece, here, base, reach, say)?;
+    // A chat's branch already on its remote is never rebased (#8369): a rebase would rewrite
+    // commits a pull request holds, and no chat may force over them. The base is merged in
+    // instead, so a plain push follows. The person's own terminal rebases, and its push goes
+    // over the copy the update saw (#3895).
+    let published = if reach.for_a_chat {
+        published_past(here, &brought.onto)?
+    } else {
+        None
+    };
+    if let Some(published) = published {
+        say(Say::Info(
+            format!(
+                "{} has {} on {published}, so {} is merged in rather than rebased onto: no \
+                 commit that is already pushed is rewritten, and a plain push follows",
+                here.label, here.branch, brought.base
+            )
+            .into(),
+        ));
+        return merge::merged(piece, here, &brought, false, reach, say);
+    }
     let own = Own {
         recorded: brought.recorded.as_deref(),
         new_base: brought.new_base.clone(),
@@ -764,6 +796,61 @@ fn start(
         }
     }
     Ok(0)
+}
+
+/// **The remote copy of `here`'s branch (`<remote>/<branch>`) that `onto` carries and the
+/// folder does not have** (#8356): its tip is in `onto` and not in the folder's `HEAD`. `None`
+/// where no remote has the branch, or the folder has every copy it has. Why not, where the
+/// remotes or the two commits cannot be read: the update is then refused.
+fn own_copy_carried(here: &Here, onto: &str) -> Result<Option<String>, String> {
+    let unread = |what: &str| {
+        format!(
+            "purlis could not read {what}, so it cannot tell whether the base carries commits \
+             of {}'s own remote copy. Nothing was moved",
+            here.branch
+        )
+    };
+    let listed = git::run(&here.clone, &["remote"], git::READ).map_err(|e| e.to_string())?;
+    if !listed.ok() {
+        return Err(unread("the clone's remotes"));
+    }
+    let head = commit_of(&here.folder, "HEAD").ok_or_else(|| unread("the folder's HEAD"))?;
+    let onto = commit_of(&here.folder, onto).ok_or_else(|| unread("the base's commit"))?;
+    for remote in listed.out.lines().map(str::trim).filter(|r| !r.is_empty()) {
+        let tracking = format!("refs/remotes/{remote}/{}", here.branch);
+        let Some(copy) = commit_of(&here.folder, &tracking) else {
+            continue;
+        };
+        if !is_ancestor(&here.folder, &copy, &head)? && is_ancestor(&here.folder, &copy, &onto)? {
+            // The remote's name is the clone's config's, which a chat may write.
+            return Ok(Some(crate::shown::short(&format!(
+                "{remote}/{}",
+                here.branch
+            ))));
+        }
+    }
+    Ok(None)
+}
+
+/// **Where `here`'s branch is on its remote with a commit `onto` does not have** (#8369): the
+/// remote-tracking branch, as `<remote>/<branch>`, whose commits a rebase onto `onto` would
+/// rewrite. `None` where the branch has no remote copy, or every commit of it is in `onto`
+/// already, so a rebase rewrites nothing that was pushed.
+fn published_past(here: &Here, onto: &str) -> Result<Option<String>, String> {
+    let Some(remote) = remote_of(&here.clone, &here.branch) else {
+        return Ok(None);
+    };
+    let tracking = format!("refs/remotes/{remote}/{}", here.branch);
+    let (Some(published), Some(onto)) = (
+        commit_of(&here.folder, &tracking),
+        commit_of(&here.folder, onto),
+    ) else {
+        return Ok(None);
+    };
+    if is_ancestor(&here.folder, &published, &onto)? {
+        return Ok(None);
+    }
+    Ok(Some(format!("{remote}/{}", here.branch)))
 }
 
 /// `purlis worktree update` standing in a workspace's clone (#3831): fetch the remote its

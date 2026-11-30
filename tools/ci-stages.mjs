@@ -59,6 +59,8 @@ export const PR_ONLY = {
     "a dry run of the runner image base's publish, whose real run is main's; its paths are the base's own files, and the queue's ci run builds the base in its jobs wherever a change moved it past its pin",
   "runner-image.yml":
     "a dry run of the runner image's publish, whose real run is the release's call; nothing is published from a pull request, and the queue's ci run builds what the image holds",
+  "same-user-windows.yml":
+    "purlis-same-user's Windows proof (#8278), kept to pull requests by the operator's ruling: it gates nothing until Windows is a gate (T5.2e), so a queue run would hold a Windows runner on every merge for no check, and the crate's Linux and macOS halves run in the queue's ci run",
   "skill-grades.yml":
     "it grades the skills with a paid model's answers, from an environment's keys that carry a spend limit; it runs nightly, and a queue run would spend them on every merge",
   "stories-baselines.yml":
