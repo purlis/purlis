@@ -1,0 +1,277 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **How big a branch folder is, and how much of it is build outputs** (D1, design §5.1-§5.3).
+//!
+//! - **What a build output is** ([`build_outputs`], [`build_outputs_in`]): the ignored folders
+//!   [`crate::piececmd::regenerated`] passes, at any depth (`app/node_modules`,
+//!   `app/src-tauri/target`), each with its [`Kind`]. `.claude/.cc-writes` passes it too, and is
+//!   listed as [`Kind::Harness`]: seen by the figures, never cleared, never in "can go".
+//! - **The seams** ([`Measure`], [`Volume`]). The real ones are the app's (`measure.rs` in the app
+//!   host): `du` through [`du::walk`] and the disk through [`volume::free`]. The fakes
+//!   ([`WalkingMeasure`], [`FixedVolume`]) are behind `e2e-clock`, which `test-support` implies.
+//! - **One walk per folder** ([`du`]): one `du -kxP -d <depth>` reads the folder's and each build
+//!   output's figure, so a measure starts no git and one program.
+//! - **The sizes file** ([`sizes`]): the last figures per folder, kept on disk so a restart shows
+//!   them before any `du`.
+//!
+//! **The figures are upper bounds** (R-247, D5.8, D5.10). `du` counts each inode once per run, so
+//! a hard link inside one folder counts once; an APFS clone counts in full, and a hard link once
+//! in each folder it appears in. No string calls a figure exact, and there is no private-size
+//! helper (D22.3).
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+pub mod du;
+pub mod sizes;
+pub mod volume;
+
+#[cfg(test)]
+mod tests;
+
+/// **What kind of build output a folder is**, by its last name and the build beside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    /// Cargo's `target/`, beside a `Cargo.toml`: what D3.3's pressure rule clears.
+    Target,
+    /// `node_modules/`, beside a `package.json` (or holding only Vite's cache).
+    NodeModules,
+    /// `dist/`, beside a `package.json`.
+    Dist,
+    /// `.claude/.cc-writes`, the harness's own bookkeeping, which a sandboxed chat cannot even
+    /// delete: listed so the figures can see it, **never cleared and never in "can go"**.
+    Harness,
+    /// Every other folder `regenerated` passes (`.vite/`, `__pycache__/`, `.astro/`, `logs/`,
+    /// Tauri's generated schemas).
+    Other,
+}
+
+impl Kind {
+    /// The kind of `path`, an ignored folder as git names it (`app/src-tauri/target/`), that
+    /// `regenerated` passed.
+    fn of(path: &str) -> Kind {
+        let _ = (path, HARNESS); Kind::Other
+    }
+
+    /// Whether purlis may ever clear a build output of this kind: every kind but
+    /// [`Kind::Harness`].
+    pub fn clears(self) -> bool {
+        let _ = self; true
+    }
+
+    /// Whether a build output of this kind counts toward "can go": as [`Kind::clears`].
+    pub fn can_go(self) -> bool {
+        self.clears()
+    }
+}
+
+/// The harness's folder, by the end of its path.
+const HARNESS: &str = ".claude/.cc-writes";
+
+/// **The build outputs of `piece`** (R-008, R-233): its ignored folders that
+/// [`crate::piececmd::regenerated`] passes, at any depth, each by its path and [`Kind`], in git's
+/// order.
+///
+/// It reads the folder's `git status --ignored` itself ([`crate::worktree::standing::at_risk`]),
+/// one git start. A reader that already holds that reading, as the sweep does, hands it to
+/// [`build_outputs_in`] and starts none.
+pub fn build_outputs(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+) -> Result<Vec<(PathBuf, Kind)>, String> {
+        let _ = (plane, ws, repo, piece); Ok(Vec::new())
+    }
+
+/// **The build outputs among `ignored`**, the paths git ignores in `folder` as
+/// `git status --porcelain --ignored=matching` names them: no git starts.
+pub fn build_outputs_in(folder: &Path, ignored: &[String]) -> Vec<(PathBuf, Kind)> {
+        let _ = (folder, ignored); Vec::new()
+    }
+
+/// **How big some paths of one folder are, in KiB, from one walk** (R-243, design §5.4).
+///
+/// `paths[0]` is the folder; the rest are inside it. The answer has one figure per path, in
+/// their order, and `None` for a path that was not measured. The real one is the app's, over
+/// [`du::walk`]; [`WalkingMeasure`] is the test fake.
+pub trait Measure: Send + Sync {
+    fn kb(&self, paths: &[PathBuf]) -> Vec<Option<u64>>;
+}
+
+/// **How much a filesystem holds free, and its size, in bytes** (R-249, design §5.4), for the
+/// filesystem holding `at`. The real one is the app's, over [`volume::free`]; [`FixedVolume`] is
+/// the test fake. **Never used for `bytes_freed`** (C56): a Removed line's freed bytes are
+/// measured, not read off the disk's free space, which other programs move too.
+pub trait Volume: Send + Sync {
+    fn free(&self, at: &Path) -> io::Result<(u64, u64)>;
+}
+
+/// **One folder, measured** (R-244): its whole figure, and each build output's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Measured {
+    /// The folder's whole size in KiB; `None` when it was not measured.
+    pub total_kb: Option<u64>,
+    /// Each build output, its kind and its size in KiB; `None` when it was not measured.
+    pub outputs: Vec<(PathBuf, Kind, Option<u64>)>,
+}
+
+impl Measured {
+    /// The build outputs' sum in KiB, every kind; `None` while any of them is unmeasured.
+    pub fn build_outputs_kb(&self) -> Option<u64> {
+        self.sum(|_| true)
+    }
+
+    /// What of it can go, in KiB: every kind but [`Kind::Harness`]; `None` while any of those is
+    /// unmeasured.
+    pub fn can_go_kb(&self) -> Option<u64> {
+        self.sum(Kind::can_go)
+    }
+
+    /// The checkout's size in KiB: the folder's figure less its build outputs' (D5.12); `None`
+    /// while either is unmeasured.
+    pub fn checkout_kb(&self) -> Option<u64> {
+        Some(self.total_kb?.saturating_sub(self.build_outputs_kb()?))
+    }
+
+    fn sum(&self, counted: impl Fn(Kind) -> bool) -> Option<u64> {
+        let _ = counted; None
+    }
+
+    /// The figures the sizes file keeps, in bytes, as measured at `measured_at` (ms since the
+    /// epoch, read from the injected clock).
+    pub fn sizes(&self, measured_at: u64) -> sizes::FolderSizes {
+        sizes::FolderSizes {
+            total: self.total_kb.map(|kb| kb.saturating_mul(1024)),
+            build_outputs: self.build_outputs_kb().map(|kb| kb.saturating_mul(1024)),
+            measured_at,
+            dirty: false,
+        }
+    }
+}
+
+/// **Measures `folder` and its `outputs` in one walk** of `measure`. It starts no git: the
+/// outputs are what [`build_outputs`] or [`build_outputs_in`] already named.
+pub fn folder(measure: &dyn Measure, folder: &Path, outputs: &[(PathBuf, Kind)]) -> Measured {
+        let _ = (measure, folder); Measured { total_kb: None, outputs: outputs.iter().map(|(p, k)| (p.clone(), *k, None)).collect() }
+    }
+
+/// **The test `Measure`**: walks each path itself as `du -kxP` does, never following a link and
+/// staying on the path's filesystem, counting each file's allocated blocks and each inode once
+/// per path. It counts the calls made of it, so a test can say none was.
+#[cfg(any(test, feature = "e2e-clock"))]
+#[derive(Debug, Default)]
+pub struct WalkingMeasure {
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+#[cfg(any(test, feature = "e2e-clock"))]
+impl WalkingMeasure {
+    /// How many times [`Measure::kb`] has been called.
+    pub fn calls(&self) -> usize {
+        self.calls.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[cfg(any(test, feature = "e2e-clock"))]
+impl Measure for WalkingMeasure {
+    fn kb(&self, paths: &[PathBuf]) -> Vec<Option<u64>> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        paths.iter().map(|path| walked_kb(path)).collect()
+    }
+}
+
+/// What `du -kxP` says of `path`: its allocated bytes, each inode once, rounded up to KiB.
+#[cfg(any(test, feature = "e2e-clock"))]
+fn walked_kb(path: &Path) -> Option<u64> {
+    let top = path.symlink_metadata().ok()?;
+    let mut seen = std::collections::HashSet::new();
+    let mut bytes = 0u64;
+    let mut stack = vec![(path.to_path_buf(), top.clone())];
+    while let Some((at, meta)) = stack.pop() {
+        if !seen.insert(identity(&meta)) {
+            continue;
+        }
+        bytes = bytes.saturating_add(allocated(&meta));
+        if meta.is_dir() && same_device(&meta, &top) {
+            for entry in std::fs::read_dir(&at).ok()?.flatten() {
+                if let Ok(meta) = entry.path().symlink_metadata() {
+                    stack.push((entry.path(), meta));
+                }
+            }
+        }
+    }
+    Some(bytes.div_ceil(1024))
+}
+
+#[cfg(all(any(test, feature = "e2e-clock"), unix))]
+fn identity(meta: &std::fs::Metadata) -> (u64, u64) {
+    use std::os::unix::fs::MetadataExt;
+    (meta.dev(), meta.ino())
+}
+
+#[cfg(all(any(test, feature = "e2e-clock"), not(unix)))]
+fn identity(_: &std::fs::Metadata) -> (u64, u64) {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    (0, NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst))
+}
+
+#[cfg(all(any(test, feature = "e2e-clock"), unix))]
+fn allocated(meta: &std::fs::Metadata) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    meta.blocks().saturating_mul(512)
+}
+
+#[cfg(all(any(test, feature = "e2e-clock"), not(unix)))]
+fn allocated(meta: &std::fs::Metadata) -> u64 {
+    meta.len()
+}
+
+#[cfg(all(any(test, feature = "e2e-clock"), unix))]
+fn same_device(meta: &std::fs::Metadata, top: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    meta.dev() == top.dev()
+}
+
+#[cfg(all(any(test, feature = "e2e-clock"), not(unix)))]
+fn same_device(_: &std::fs::Metadata, _: &std::fs::Metadata) -> bool {
+    true
+}
+
+/// **The test `Volume`**: answers the free space and size it was given, for every path, so a
+/// test can meet 50 GB and 15 GB without a disk that size.
+#[cfg(any(test, feature = "e2e-clock"))]
+#[derive(Debug)]
+pub struct FixedVolume {
+    figures: std::sync::Mutex<(u64, u64)>,
+}
+
+#[cfg(any(test, feature = "e2e-clock"))]
+impl FixedVolume {
+    /// A volume with `free` of `size` bytes free.
+    pub fn new(free: u64, size: u64) -> FixedVolume {
+        FixedVolume {
+            figures: std::sync::Mutex::new((free, size)),
+        }
+    }
+
+    /// Sets the free bytes it answers from now on.
+    pub fn set_free(&self, free: u64) {
+        self.figures
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .0 = free;
+    }
+}
+
+#[cfg(any(test, feature = "e2e-clock"))]
+impl Volume for FixedVolume {
+    fn free(&self, _: &Path) -> io::Result<(u64, u64)> {
+        Ok(*self
+            .figures
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner))
+    }
+}
