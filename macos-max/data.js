@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796052557960,
+  "lastUpdate": 1796055031413,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -1270,6 +1270,78 @@ window.BENCHMARK_DATA = {
             "value": 40.5,
             "unit": "ms",
             "extra": "median of 10 switches: 36, 39, 39, 44, 40, 42, 41, 44, 40, 43 ms; worst 44 ms; commit 46ec5cbead482793b90136b63b5b86b2b1489aa0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "561f51fe814c782d8b6f0acd8f4d5fd6abd68719",
+          "message": "Relay's unanswered start gets its own refusal code, not_answered (protocol 1.101) (#3833) (#8443)\n\n* A relay's unanswered command is refused not_answered, protocol 1.101 (#3833)\n\nThe relay refused a command it sent on and had no answer to (its link to\nthe runner ended first, or what came was no answer) as not_started, the\ncode of a start its host could not begin. It now says not_answered, and\nthe window counts such a start as one that may have run: kept out of the\ncodes that say nothing started, and its start step ends gave_up. A\ncommand on a client link that has already ended is sent nowhere and keeps\nnot_started.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P840A4C0WSDV1SEMD2VVC6\nPurlis-Persona: steward\n\n* A start given up on after it reached the runner is not_answered too (#3833)\n\nThe host's three-minute start limit refused a start the relay had already\nsent on as not_started, though the runner may have begun it (its closer\nexists for that case). It now says not_answered when the start reached a\nlink that was up, and keeps not_started while the relay was still linking,\nwhen nothing was sent. Docs say any relayed command may be refused so, and\nthat a window counts such a start as may-have-run from 1.49 (#3702).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P840A4C0WSDV1SEMD2VVC6\nPurlis-Persona: steward\n\n* The start limit reads whether the start was handed on, not the link's standing (#3833)\n\nReview of #8443: the limit picked its code from how the relay's link\nstood when it fired, so a start sent on a link that then went Down, or\nwhose relay then stood Linking, was refused not_started though it may\nhave run. Routing now scopes a task-local mark around the relay call,\nset as Upstream::call hands the command to the link, and the limit\nreads that. Two routing tests drive the standing by hand\n(Links::told_by) and were seen red first. Docs say the command may\nhave reached the runner, since a closed link may have written none.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P840A4C0WSDV1SEMD2VVC6\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T14:55:46Z",
+          "tree_id": "32fb7ec1f15c2c92c13fbbf1841daf8315261cad",
+          "url": "https://github.com/purlis/purlis/commit/561f51fe814c782d8b6f0acd8f4d5fd6abd68719"
+        },
+        "date": 1796055024643,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 51, 43, 41, 39, 54, 41, 37, 38, 41, 39 ms; worst 54 ms; commit 561f51fe814c782d8b6f0acd8f4d5fd6abd68719, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 44, 46, 45, 45, 41, 45, 44, 44, 46 ms; worst 54 ms; commit 561f51fe814c782d8b6f0acd8f4d5fd6abd68719, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 76, 50, 49, 52, 67, 53, 46, 52, 51, 50 ms; worst 76 ms; commit 561f51fe814c782d8b6f0acd8f4d5fd6abd68719, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 53, 48, 52, 49, 58, 47, 50, 50, 45 ms; worst 58 ms; commit 561f51fe814c782d8b6f0acd8f4d5fd6abd68719, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 43, 43, 42, 44, 41, 39, 43, 43 ms; worst 46 ms; commit 561f51fe814c782d8b6f0acd8f4d5fd6abd68719, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 40, 39, 38, 41, 38, 39, 39, 37, 40 ms; worst 41 ms; commit 561f51fe814c782d8b6f0acd8f4d5fd6abd68719, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 43, 42, 43, 41, 44, 43, 44, 43, 44 ms; worst 45 ms; commit 561f51fe814c782d8b6f0acd8f4d5fd6abd68719, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 37, 39, 43, 39, 44, 40, 43, 40, 44 ms; worst 44 ms; commit 561f51fe814c782d8b6f0acd8f4d5fd6abd68719, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
