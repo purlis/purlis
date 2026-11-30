@@ -15,18 +15,12 @@ import { AgentIdentityTab } from "./AgentIdentityTab";
 const NONE: IdentitiesShown = {
   rows: [],
   pending: [],
-  owners: [{ name: "acme", personal: false }],
-  personas: ["steward", "reviewer", "writer"],
 };
 
 const ROW: IdentityRow = {
   host: "github.com",
   app: "Iv23liExample",
   personas: ["steward", "reviewer"],
-  acts_as: null,
-  repos: null,
-  settings_page: null,
-  trouble: null,
   by_hand: false,
 };
 
@@ -49,7 +43,7 @@ const meta: Meta<typeof AgentIdentityTab> = {
 export default meta;
 type Story = StoryObj<typeof AgentIdentityTab>;
 
-const PENDING = { app: "Iv23liExample", stand: null, trouble: null };
+const PENDING = { app: "Iv23liExample" };
 
 export const Reading: Story = {
   beforeEach: () => mockIPC(() => new Promise(() => {})),
@@ -69,7 +63,7 @@ export const WrittenByHand: Story = {
   beforeEach: () =>
     answers({
       ...NONE,
-      rows: [{ ...ROW, by_hand: true, acts_as: null, repos: null, settings_page: null }],
+      rows: [{ ...ROW, by_hand: true }],
     }),
 };
 

@@ -189,6 +189,45 @@ function button(name: string): HTMLElement {
   return found;
 }
 
+/** The strip's `+` (`tab.new`). */
+const NEW_TAB = "New tab";
+/** The empty pane's own shell (`shell.new`). */
+const NEW_SHELL = "New shell";
+
+/**
+ * **Presses `name` on the empty pane in front: the one a `New tab` just drew** (#7737).
+ *
+ * Since #4758 the strip's `+` opens a tab of one empty pane and starts nothing, so a `next
+ * pane` that only pressed it waited out its 30 seconds for a pane that never opened. What a
+ * person does for a chat in a tab of its own is `+`, then the empty pane's own button
+ * (`e2e/opening.ts` does the same for the scenario tests). The benchmark presses New shell, not
+ * New chat: its plane declares no harness, a shell runs `$SHELL` with no picker to answer, and
+ * `$SHELL` is the benchmark's load (`wdio.bench.conf.ts`), which is what `+` opened before.
+ * Only a pane that is laid out counts: a tab behind the one in front may hold an empty pane too.
+ */
+async function pressInTheEmptyPane(name: string, patienceMs = 10_000): Promise<void> {
+  const until = performance.now() + patienceMs;
+  for (;;) {
+    const shown = [...document.querySelectorAll<HTMLElement>('[data-testid="empty-pane"]')].find(
+      (pane) => pane.getBoundingClientRect().width > 0,
+    );
+    const found = [...(shown?.querySelectorAll("button") ?? [])].find(
+      (one) => one.getAttribute("aria-label") === name || one.textContent?.trim() === name,
+    );
+    if (found) {
+      found.click();
+      return;
+    }
+    if (performance.now() > until)
+      throw new Error(
+        shown
+          ? `the empty pane in front has no button called ${JSON.stringify(name)}`
+          : `${NEW_TAB} drew no empty pane in front to press ${JSON.stringify(name)} in`,
+      );
+    await sleep(20);
+  }
+}
+
 /** The CHAT tabs, and only those.
  *
  *  Scoped, because there are three strips in this window now: the projects above the bar
@@ -428,7 +467,8 @@ function harnessRow(): Element | null {
 
 /** The jobs the benchmark can ask for. Each answers with numbers, never with an element. */
 export type Plan =
-  /** The next pane to open is what the jobs below measure. Then press `press`, if given. */
+  /** The next pane to open is what the jobs below measure. Then press `press`, if given: for
+   *  `New tab`, which opens an empty pane (#4758), that pane's New shell too. */
   | { kind: "next pane"; press?: string }
   /** Types `type`, if given — what releases a `--wait-for-input` load — then measures from
    *  the first text the pane is sent after that until `sentinel` is painted. `bytes` is how
@@ -476,6 +516,7 @@ async function work(plan: Plan): Promise<unknown> {
         };
       });
       if (plan.press) button(plan.press).click();
+      if (plan.press === NEW_TAB) await pressInTheEmptyPane(NEW_SHELL);
       const session = await Promise.race([opened, sleep(30_000).then(() => undefined)]);
       if (session === undefined) throw new Error("no pane opened");
       return { session, tab: selectedTab() };
