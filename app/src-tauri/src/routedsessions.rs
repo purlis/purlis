@@ -390,9 +390,11 @@ impl RoutedSessions {
         let shared = &self.shared;
         let made = lock(&shared.current).get(pool).copied().unwrap_or_default();
         {
+            // Not a chat whose host a fetch let go of (#8472): it is read there until it closes.
             let mut stayed = lock(&shared.stayed);
+            let let_go = lock(&shared.let_go);
             for (chat, on) in lock(&shared.chats).iter() {
-                if on == pool {
+                if on == pool && !let_go.contains_key(chat) {
                     stayed.entry(*chat).or_insert(made);
                 }
             }
@@ -521,6 +523,7 @@ impl RoutedSessions {
             }
         }
         lock(&self.shared.stayed).insert(number, made);
+        lock(&self.shared.let_go).remove(&number);
         lock(&self.shared.chats).insert(number, pool);
     }
 
@@ -1142,9 +1145,13 @@ impl SessionHost for RoutedSessions {
                 };
                 // Its link went, not surely its program, by the window's own reckoning: the next
                 // window asks, and that pool's answer settles its record.
-                let not_known =
-                    host_of(&shared, id).is_some_and(|host| host.lost_with_its_host(id));
-                if its_runner_went || !not_known {
+                let host = host_of(&shared, id);
+                let not_known = host
+                    .as_ref()
+                    .is_some_and(|host| host.lost_with_its_host(id));
+                // No runner is left to ask for one lost with its runner (#8472).
+                let with_its_runner = host.is_some_and(|host| host.lost_with_its_runner(id));
+                if its_runner_went || with_its_runner || !not_known {
                     chats_kept.leave(id);
                 }
                 if its_runner_went {

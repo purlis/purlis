@@ -1296,9 +1296,11 @@ fn a_live_chat_on_a_link_a_fetch_ends_with_its_runner_is_told_runner_gone_once()
     until("its end is told", || {
         lock(&read).iter().any(|(id, ..)| *id == stayed)
     });
+    // A link tells each program's end once, and a gone runner tells only the chats lost on it
+    // that are not yet marked lost with it: marked, this one is told nothing more.
+    assert!(sessions.lost_with_its_runner(stayed));
     pool.connection
         .links_to_gone_runners_end(pool.config.path());
-    std::thread::sleep(std::time::Duration::from_millis(50));
 
     let read = lock(&read).clone();
     assert_eq!(
@@ -1338,12 +1340,12 @@ fn a_chat_on_a_link_a_fetch_ends_whose_program_ended_on_its_own_is_an_ordinary_e
 
     the_runner_leaves_the_list(&pool, OLD);
     let _ = sessions.fetches_back_from("builds", "app");
-    pool.connection
-        .links_to_gone_runners_end(pool.config.path());
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    assert_eq!(*lock(&read), [(ended, false, false)], "told nothing more");
+    // Not lost with its host, so a gone runner has nothing to tell it.
     assert!(!sessions.lost_with_its_host(ended));
     assert!(!sessions.lost_with_its_runner(ended));
+    pool.connection
+        .links_to_gone_runners_end(pool.config.path());
+    assert_eq!(*lock(&read), [(ended, false, false)], "told nothing more");
 }
 
 /// **A host cannot say a runner went** (#4421): that word is the window's, and a host's signal is

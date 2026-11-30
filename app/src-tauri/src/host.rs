@@ -1289,6 +1289,10 @@ pub(crate) mod pretend {
         still_runs: Mutex<Option<String>>,
         /// The draining runner its link reaches, where a test said ([`Pretend::reaches`]).
         reaches: Mutex<Option<String>>,
+        /// Whether its chats stay on a runner that drains ([`Pretend::drains`], #4248).
+        drains: AtomicBool,
+        /// Whether that runner is kept no more ([`Pretend::its_runner_is_gone`], #8472).
+        runner_gone: AtomicBool,
         /// Whether it can't say what it has left ([`Pretend::cannot_say_what_it_left`]).
         says_nothing_left: std::sync::atomic::AtomicBool,
         /// How many times the way to this runner was let go of.
@@ -1407,6 +1411,16 @@ pub(crate) mod pretend {
         /// Its link reaches the runner `runner` from now on.
         pub fn reaches(&self, runner: &str) {
             *lock(&self.seen.reaches) = Some(runner.to_owned());
+        }
+
+        /// Its runner drains from now on: its chats stay there, and new ones go elsewhere.
+        pub fn drains(&self) {
+            self.seen.drains.store(true, Ordering::SeqCst);
+        }
+
+        /// The runner it drains on is kept no more, as a drain that is over (#8472).
+        pub fn its_runner_is_gone(&self) {
+            self.seen.runner_gone.store(true, Ordering::SeqCst);
         }
 
         /// How many times the way to this runner was let go of.
@@ -1909,6 +1923,12 @@ pub(crate) mod pretend {
         }
         fn reaches_runner(&self, runner: &str) -> bool {
             lock(&self.seen.reaches).as_deref() == Some(runner)
+        }
+        fn stays_on_a_draining_runner(&self) -> bool {
+            self.seen.drains.load(Ordering::SeqCst)
+        }
+        fn runner_is_gone(&self) -> bool {
+            self.seen.runner_gone.load(Ordering::SeqCst)
         }
         fn let_go_of_runner(&self) {
             *lock(&self.seen.let_go) += 1;

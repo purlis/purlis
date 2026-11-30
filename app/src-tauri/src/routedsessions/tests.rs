@@ -1585,3 +1585,132 @@ fn a_finished_task_left_on_this_machine_is_read_and_closed_here() {
     assert_eq!(world.here.closed_left(), [7]);
     assert!(world.builds.terminal().is_empty());
 }
+
+/// A window with `app`'s chats on `builds`, each host of `builds` a new one, kept in the order it
+/// was made: what drains one runner after another.
+fn a_window_making_a_host_each_time(
+    machine: &AMachine,
+) -> (RoutedSessions, Arc<Mutex<Vec<Pretend>>>) {
+    let made: Arc<Mutex<Vec<Pretend>>> = Arc::default();
+    let to_a_pool: ToAPool = {
+        let made = Arc::clone(&made);
+        Arc::new(move |pool| match pool {
+            "builds" => {
+                let host = Pretend::default();
+                host.on_a_runner();
+                made.lock().unwrap().push(host.clone());
+                Ok(Box::new(host) as Box<dyn SessionHost>)
+            }
+            other => Err(format!("pool {other} is not kept")),
+        })
+    };
+    let setting = Arc::clone(&machine.setting);
+    let runs_on: RunsOn = Arc::new(move |workspace, _start| {
+        Ok(workspace.and_then(|workspace| setting.lock().unwrap().get(workspace).cloned()))
+    });
+    let store: Arc<dyn KeptPlaces> = machine.store.clone();
+    let window = RoutedSessions::new(
+        Path::new("/planes/a"),
+        Box::new(machine.here.clone()),
+        runs_on,
+        on_pools(),
+        to_a_pool,
+    )
+    .keeping_chats(ChatsKept::in_places(store));
+    window.when_one_ends(Arc::new(|_, _| {}));
+    (window, made)
+}
+
+fn a_chat_of_app(window: &RoutedSessions) -> u32 {
+    window
+        .open_named(None, &named_in("app"), Default::default(), &|_| {})
+        .expect("it starts on the pool")
+        .number
+}
+
+/// The host `made[index]`, as the window made it.
+fn made_host(made: &Arc<Mutex<Vec<Pretend>>>, index: usize) -> Pretend {
+    made.lock().unwrap()[index].clone()
+}
+
+/// The first host's runner drains while `stayed` run there, a chat starts on the pool's runner
+/// now, then the drain is over and a fetch lets go of the first host (#8472).
+fn a_fetch_lets_go_of_the_first_host(
+    window: &RoutedSessions,
+    made: &Arc<Mutex<Vec<Pretend>>>,
+) -> u32 {
+    made_host(made, 0).drains();
+    let moved_on = a_chat_of_app(window);
+    assert_eq!(
+        made.lock().unwrap().len(),
+        2,
+        "a host for the pool's runner now"
+    );
+    made_host(made, 0).its_runner_is_gone();
+    let _ = fetch_back_pool(
+        &window.shared,
+        &window.to_a_pool,
+        &window.draining_of,
+        "builds",
+        "app",
+        false,
+    );
+    moved_on
+}
+
+/// **A chat whose host a fetch let go of is still read through that host after the pool's next
+/// runner drains too** (#8472): the next drain's start does not put it on the host it never ran
+/// on, so it still says it ended with its runner, and its close reaches the host that has it.
+#[test]
+fn a_chat_on_a_host_a_fetch_let_go_of_is_read_there_through_a_second_drain() {
+    let machine = AMachine::new();
+    let (window, made) = a_window_making_a_host_each_time(&machine);
+    let stayed = a_chat_of_app(&window);
+    a_fetch_lets_go_of_the_first_host(&window, &made);
+    made_host(&made, 0).program_ends_with_its_runner(stayed);
+    assert!(window.lost_with_its_runner(stayed));
+
+    made_host(&made, 1).drains();
+    a_chat_of_app(&window);
+    assert_eq!(made.lock().unwrap().len(), 3, "a host for the runner after");
+
+    assert!(
+        window.lost_with_its_host(stayed) && window.lost_with_its_runner(stayed),
+        "read through the host it ran on"
+    );
+    assert_eq!(window.close(stayed), Ok(()), "closed where it ran");
+    assert!(lock(&window.shared.chats).get(&stayed).is_none());
+    assert!(lock(&window.shared.stayed).get(&stayed).is_none());
+}
+
+/// **A host a fetch let go of is kept only while a chat of it is** (#8472): a close lets go of it
+/// for one, and a number that lands on this machine for the last.
+#[test]
+fn a_host_a_fetch_let_go_of_goes_with_the_last_of_its_chats() {
+    let machine = AMachine::new();
+    let (window, made) = a_window_making_a_host_each_time(&machine);
+    let (closed, landed) = (a_chat_of_app(&window), a_chat_of_app(&window));
+    a_fetch_lets_go_of_the_first_host(&window, &made);
+    made_host(&made, 0).program_ends_with_its_runner(closed);
+    made_host(&made, 0).program_ends_with_its_runner(landed);
+    let kept = Arc::downgrade(&host_of(&window.shared, closed).expect("it is kept"));
+
+    assert_eq!(window.close(closed), Ok(()));
+    assert!(kept.upgrade().is_some(), "a chat of it is still open");
+    window.landed_here(landed);
+    assert!(kept.upgrade().is_none(), "let go of with its last chat");
+    assert!(!window.lost_with_its_runner(landed));
+}
+
+/// **A chat lost with its runner leaves its record at once** (#8472): no runner is left to ask
+/// for it, as for one whose runner went after it ended.
+#[test]
+fn a_chat_lost_with_its_runner_leaves_its_record_at_once() {
+    let machine = AMachine::new();
+    let window = machine.window();
+    window.when_one_ends(Arc::new(|_, _| {}));
+    let number = a_chat_of_app(&window);
+    machine.builds.program_ends_with_its_runner(number);
+    window.chats_kept.settled();
+    assert!(machine.kept().is_empty());
+}
