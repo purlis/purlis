@@ -14,9 +14,12 @@ use purlis_core::sweep::sweeper::{Built, Limiter, Lock, Steps, Sweeper};
 use purlis_core::sweep::{Limits, Pending, Swept};
 
 mod a_folder_purlis_may_not_touch_says_so;
+mod a_link_in_another_window_s_records_is_not_followed;
 mod a_lock_failure_that_is_not_would_block_reads_state_unwritable;
 mod a_second_sweeper_cannot_take_the_lock_and_does_not_run;
 mod a_second_window_neither_sweeps_nor_removes;
+mod a_state_that_could_not_be_made_is_made_at_a_later_tick;
+mod a_stopped_run_judges_no_more_folders;
 mod only_a_due_the_timer_alone_caused_is_passed_over;
 mod the_sweepers_thread_runs_recover_then_the_sweep_then_the_measure_pass_on_one_limiter;
 
@@ -130,7 +133,7 @@ impl Steps for Recording {
             .push(format!("recover {}", limiter.width));
     }
 
-    fn sweep(&self, pending: &Pending, limiter: &Limiter) -> Swept {
+    fn sweep(&self, pending: &Pending, limiter: &Limiter, _: &(dyn Fn() -> bool + Sync)) -> Swept {
         self.0
             .lock()
             .unwrap()
@@ -152,9 +155,9 @@ pub fn recording(plane: &Path, state: &Path, clock: &Arc<VirtualClock>, asked: &
     let (state, asked) = (state.to_owned(), Arc::clone(asked));
     Built {
         plane: plane.to_owned(),
-        state: Box::new(move || Ok(state)),
+        state: Box::new(move || Ok(state.clone())),
         time: Arc::clone(clock) as _,
-        steps: Box::new(move |_| Box::new(Recording(asked))),
+        steps: Box::new(move |_| Box::new(Recording(Arc::clone(&asked)))),
         limits: Limits::default(),
     }
 }
