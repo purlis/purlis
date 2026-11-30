@@ -7763,7 +7763,12 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
     discarded its folder from the window, which deletes the branch only where git finds it
     merged, so a branch that holds a commit found nowhere else is still in the repo. Absent
     while the worktree is kept, and for one removed by other means, which the folder's absence
-    says. Written once, and never for a dispatch still running.
+    says. Written once, and never for a dispatch still running. Three more are read and not yet
+    written (their writer is map #7990's phase 3, D9.1): `"put_away"` (the person put the folder
+    away, its branch kept), `"closed_branch_kept"` (its request closed and is on origin: the
+    folder went, the branch stays) and `"merged_elsewhere"` (its request merged into another
+    base: the folder went, the branch stays). **A word a reader does not know reads without
+    error**, as a worktree that is gone, and is written back as it was (R-098).
   - `kept` — why purlis's last look kept the worktree (#8021, D26.7), each reason once:
     `"chat_open"` (a chat stands in its folder or holds it), `"uncommitted"`, `"ahead"` (its
     branch holds commits its base does not have), `"unasked"` (and whether a merged pull
