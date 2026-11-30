@@ -316,14 +316,6 @@ impl Relay {
         }
     }
 
-    /// **Whether a command of `peer`'s the relay holds may have gone on to the other host** (#3833):
-    /// only over a link that is up. While it links, or no link is up, a command waits for one and
-    /// nothing of it has been sent.
-    pub(crate) fn may_have_sent_on(&self, peer: &Peer) -> bool {
-        self.relayed(peer)
-            .is_ok_and(|relayed| matches!(&*relayed.standing.borrow(), Standing::Up(_)))
-    }
-
     /// **Closes `program` on the other host, if a start that was given up on began it after all**
     /// (#7187): the start ran out of time and its client was told it failed, but the runner may
     /// have begun the program meanwhile, and a chat nobody knows of would run there for ever.
@@ -1150,6 +1142,7 @@ impl Upstream {
             });
         }
         let _in_flight = Counted::start(&self.calls);
+        let _ = HANDED_ON.try_with(|handed_on| handed_on.store(true, Ordering::SeqCst));
         self.client.call(command).await.map_err(|why| refused(&why))
     }
 
@@ -1627,9 +1620,26 @@ fn heard_by_the_window_alone(pushed: &Pushed) -> bool {
     pushed.heard_with().is_some_and(the_windows_power)
 }
 
+tokio::task_local! {
+    /// Set as the command the task relays is handed to a link to the other host (#3833): from
+    /// then on it may reach that host and run there, whatever the link does after.
+    static HANDED_ON: Arc<std::sync::atomic::AtomicBool>;
+}
+
+/// **Runs `relayed`, a relay's call, telling `handed_on` whether its command was handed to a
+/// link to the other host** (#3833): what a start given up on is refused with turns on that, not
+/// on how the link stands when it is given up on.
+pub(crate) async fn noting_whether_handed_on<T>(
+    handed_on: Arc<std::sync::atomic::AtomicBool>,
+    relayed: impl std::future::Future<Output = T>,
+) -> T {
+    HANDED_ON.scope(handed_on, relayed).await
+}
+
 /// **What the relay says of a command it sent on**: the other host's own refusal as it said it;
-/// else [`session::NOT_ANSWERED`] (#3833), since the command went on and may have run there, so a
-/// start refused so is never read as one that did not begin.
+/// else [`session::NOT_ANSWERED`] (#3833), since the command was handed to the link and may have
+/// reached the other host and run there, so a start refused so is never read as one that did not
+/// begin.
 fn refused(why: &CallError) -> Refusal {
     why.refusal().cloned().unwrap_or_else(|| Refusal {
         code: session::NOT_ANSWERED.into(),

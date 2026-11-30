@@ -3,15 +3,18 @@
 This adds to the 2026-10-20 amendment for #2679, which has a host relay a window's link to a
 runner.
 
-1. **`not_answered` (session protocol 1.101).** A command a relaying host sent on to the other
-   host, and had no answer to, is refused `not_answered`: the link to that host ended before the
-   answer came, or what came was no answer to it. The command reached the other host, so it may
-   have been carried out there. So is a start that ran past its limit (three minutes, #7187)
-   once it was handed to a link that was up; one that ran out while the relay was still linking
-   was sent nowhere and stays `not_started`. Before 1.101 the relay said `not_started` for all of
-   these, which a window reads as a start that did not begin. Any relayed command may be refused
-   `not_answered`, not only a start; nothing reads `not_started` of the others. The other host's
-   own refusal is still passed on as it said it. *D-3833-1, decided in implementation.*
+1. **`not_answered` (session protocol 1.101).** A command a relaying host handed to its link to
+   the other host, and had no answer to, is refused `not_answered`: the link ended before the
+   answer came, or what came was no answer to it. The command may have reached the other host
+   and been carried out there (a link that ends may also have written none of it, which the
+   relay cannot tell apart). So is a start that ran past its limit (three minutes, #7187) once it
+   was handed to a link, however the link stands when the limit ends: the relay marks the start
+   as it hands it on, and reads the mark, not the link's standing. One that ran out before it was
+   handed to any link was sent nowhere and stays `not_started`. Before 1.101 the relay said
+   `not_started` for all of these, which a window reads as a start that did not begin. Any
+   relayed command may be refused `not_answered`, not only a start; nothing reads `not_started`
+   of the others. The other host's own refusal is still passed on as it said it. *D-3833-1,
+   decided in implementation.*
 2. **A command on a client link that has already ended keeps `not_started`.** The relay refuses
    it before sending it anywhere, so nothing of it ran on the other host: that is what
    `not_started` means. *D-3833-2, decided in implementation.*

@@ -303,16 +303,17 @@ impl Routed {
         if let Some(program) = &program {
             crate::relay::stops_closing_a_late_start(program).await;
         }
-        // Whether the command reached the relay, which sends it on once its link is up.
-        let mut handed_on = false;
+        // Whether the command was handed to a link to the runner (#3833).
+        let handed_on = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let answered = async {
             let waited = self.before_sending(relay, &command, peer, Some(by)).await?;
-            handed_on = true;
             if waited.is_some_and(|waited| waited.waking) {
                 by = tokio::time::Instant::now() + within;
                 *lock(&self.start_by) = Some(by);
             }
-            tokio::time::timeout_at(by, session::Host::call(relay, command, peer))
+            let relayed = session::Host::call(relay, command, peer);
+            let relayed = crate::relay::noting_whether_handed_on(Arc::clone(&handed_on), relayed);
+            tokio::time::timeout_at(by, relayed)
                 .await
                 .map_err(|_| ())
                 .map_or_else(|()| Err(None), |answered| answered.map_err(Some))
@@ -337,9 +338,9 @@ impl Routed {
                         )
                         .await;
                 }
-                // One that may have reached the runner may have run there (#3833); one still
-                // waiting to be sent did not start.
-                let code = if handed_on && relay.may_have_sent_on(peer) {
+                // One handed to a link may have reached the runner and run there, however the
+                // link stands now (#3833); one never handed to a link did not start.
+                let code = if handed_on.load(std::sync::atomic::Ordering::SeqCst) {
                     session::NOT_ANSWERED
                 } else {
                     session::NOT_STARTED
