@@ -1205,6 +1205,41 @@ fn a_start_nobody_can_cancel_ends_at_its_pools_answer_wait_when_the_runner_never
     );
 }
 
+/// **A start the window gave up on at its pool's answer wait stays one that may have run**
+/// (#8446): the runner was asked and may start it yet, so, as with a Cancel, its mark (#4781)
+/// stays and a fresh runner it made goes only on proof. Waits that long, for real.
+#[test]
+fn a_start_given_up_on_at_the_answer_wait_stays_asked_to_run() {
+    let runtime = a_runtime();
+    let pool = Pool::whose_old_runner_starts_after(Duration::from_secs(3600), &runtime);
+    answers_awaited_for(pool.config.path(), LEAST_ANSWER_WAIT);
+    let (_dir, root) = a_project();
+    let sessions = Arc::new(routed(&pool, &root));
+    let named = by_its_names();
+    let asked_to_run = named.asked_to_run.clone();
+
+    let said = std::thread::spawn({
+        let sessions = Arc::clone(&sessions);
+        move || {
+            sessions
+                .open_named(None, &named, Default::default(), &|_| {})
+                .map(|composed| composed.number)
+        }
+    })
+    .join()
+    .unwrap()
+    .expect_err("a start the runner never answers fails");
+
+    assert!(
+        said.starts_with("the runner did not answer in time"),
+        "{said}"
+    );
+    assert!(
+        asked_to_run.was(),
+        "given up on, not refused: it may have run"
+    );
+}
+
 /// **A Retry once the pool's follow-up moved it runs on the new runner** (#4988), while the old
 /// one still holds the start that failed.
 #[test]

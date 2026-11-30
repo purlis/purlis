@@ -5181,8 +5181,9 @@ impl HostedSessions {
                     || refused.code == WAITED_OUT
                     || says_nothing_started(&refused.code) =>
             {
-                // A cancel is this window giving up on the answer: the host may start it yet.
-                if refused.code != CANCELLED {
+                // A cancel, or the pool's answer wait run out, is this window giving up on the
+                // answer, not a refusal: the host may start it yet (#8446).
+                if refused.code != CANCELLED && refused.code != WAITED_OUT {
                     asked_to_run.unmark();
                 }
                 return Err(refused.why.into());
