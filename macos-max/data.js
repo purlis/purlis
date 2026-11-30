@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796045456579,
+  "lastUpdate": 1796046979352,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -912,6 +912,76 @@ window.BENCHMARK_DATA = {
             "value": 41.5,
             "unit": "ms",
             "extra": "median of 10 switches: 41, 39, 39, 41, 43, 42, 41, 43, 45, 42 ms; worst 45 ms; commit 3ed0b0d1caeadb1ccf10ebb454d51f2ef7c3a271, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide",
+            "email": "aaron.yor@gmail.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "3ed0b0d1caeadb1ccf10ebb454d51f2ef7c3a271",
+          "message": "An approved CI-file push the forge rewrites becomes the chat's tip (#8417)\n\n* A chat's branch follows the CI-file push the person approved (#8273)\n\nThe approved push is published through the forge's API as one commit on the\nbase with the tip's tree, which the chat's clone never had, so its next push,\nits update and its steward's update-branch were all refused.\n\nAfter the press, the app now checks in the push's quarantine that the\npublished commit holds exactly the approved tip's tree, on the tip's history,\nrecords it as the chat's own tip as the route records a confirmed push, and\nmoves the chat's branch to it from the approved tip only, keeping its working\ntree. A tree that differs is never adopted or recorded.\n\nCloses #8273. Covers #8305, #8306 and #8309.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8MEQK20SQB548XYP1BY9K4K\nPurlis-Persona: steward\n\n* Add the follow module, its tests and the changelog fragment (#8273)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8MEQK20SQB548XYP1BY9K4K\nPurlis-Persona: steward\n\n* The held push tests' stand-in forges make commits with real ids (#8273)\n\npush_tip now returns the commit the forge made, as a HeadSha, so a stand-in\nanswering \"c1\" or \"new\" no longer passes for a made commit.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MEQK20SQB548XYP1BY9K4K\nPurlis-Persona: steward\n\n* The stand-in forge's commit has a message of its own, so it is never the tip itself on CI (#8273)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T11:58:10Z",
+          "url": "https://github.com/purlis/purlis/commit/3ed0b0d1caeadb1ccf10ebb454d51f2ef7c3a271"
+        },
+        "date": 1796046970965,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 40, 40, 40, 40, 45, 39, 41, 46 ms; worst 46 ms; commit 3ed0b0d1caeadb1ccf10ebb454d51f2ef7c3a271, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 44, 43, 43, 45, 41, 41, 42, 43, 45 ms; worst 56 ms; commit 3ed0b0d1caeadb1ccf10ebb454d51f2ef7c3a271, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 47, 50, 50, 51, 51, 51, 51, 51, 53 ms; worst 54 ms; commit 3ed0b0d1caeadb1ccf10ebb454d51f2ef7c3a271, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 56, 51, 49, 47, 51, 47, 52, 47, 49 ms; worst 56 ms; commit 3ed0b0d1caeadb1ccf10ebb454d51f2ef7c3a271, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 58, 41, 44, 43, 42, 40, 38, 39, 39 ms; worst 58 ms; commit 3ed0b0d1caeadb1ccf10ebb454d51f2ef7c3a271, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 40, 40, 39, 39, 39, 40, 39, 39, 40 ms; worst 40 ms; commit 3ed0b0d1caeadb1ccf10ebb454d51f2ef7c3a271, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 40, 42, 43, 43, 42, 44, 41, 43 ms; worst 46 ms; commit 3ed0b0d1caeadb1ccf10ebb454d51f2ef7c3a271, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 37, 40, 42, 42, 40, 38, 42, 43, 41 ms; worst 57 ms; commit 3ed0b0d1caeadb1ccf10ebb454d51f2ef7c3a271, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
