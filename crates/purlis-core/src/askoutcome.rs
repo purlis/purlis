@@ -26,6 +26,12 @@ use serde::{Deserialize, Serialize};
 /// The most characters of a reason a chat is told; a longer one ends in `…`.
 pub const MOST_REASON: usize = 200;
 
+/// The most characters of the reason a held act was withdrawn for ([`Answer::Withdrawn`]). It is
+/// purlis's own sentence with its remedy last, around a forge's or the keychain's words, so it
+/// has room for the longest of them with a third of that to spare (#8265). Words a person typed
+/// are held to [`MOST_REASON`].
+pub const MOST_WITHDRAWN: usize = 600;
+
 /// The most characters of a name (a host, a folder, a vault) a line spells out.
 const MOST_NAMED: usize = 240;
 
@@ -413,7 +419,7 @@ impl Outcome {
             Answer::Withdrawn { why } => format!(
                 "Withdrawn, so nothing was done; the reason, quoted as data: {} — ask again once \
                  it no longer holds.",
-                quoted(why)
+                quoted_within(why, MOST_WITHDRAWN)
             ),
             Answer::NotAnswered => "Nobody answered in time, so nothing was allowed and the ask \
                                     went — tell the person what needs it, or ask again when \
@@ -437,7 +443,13 @@ pub fn reason(typed: Option<&str>) -> Option<String> {
 
 /// `why` quoted as a JSON string: nothing in it ends the quote.
 fn quoted(why: &str) -> String {
-    let kept = reason(Some(why)).unwrap_or_default();
+    quoted_within(why, MOST_REASON)
+}
+
+/// [`quoted`], one line cut at `most` characters.
+fn quoted_within(why: &str, most: usize) -> String {
+    let words: Vec<&str> = why.split_whitespace().collect();
+    let kept = crate::shown::one_line(&words.join(" "), most);
     serde_json::to_string(&kept).unwrap_or_else(|_| "\"\"".to_owned())
 }
 

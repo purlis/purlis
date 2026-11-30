@@ -166,25 +166,12 @@ struct WorkflowOver {
 
 impl WorkflowCredential for WorkflowOver {
     fn available(&self, _: &str) -> Result<(), Unavailable> {
-        use accounts::workflow::{Availability, availability};
-        let keyring = accounts::keyring_at(&self.config_root);
-        match availability(keyring.as_ref(), &self.account) {
-            Availability::Ready => Ok(()),
-            Availability::NeedsPress => Err(Unavailable(NEEDS_SECOND_SIGN_IN.to_owned())),
-            Availability::NotOffered => Err(Unavailable(NOT_OFFERED.to_owned())),
-            // Never said as a sign-in not made (#8265): the person made it, and the keychain
-            // did not answer this time.
-            Availability::Unreadable(why) => Err(Unavailable(format!(
-                "{why}; unlock the keychain if it is locked, then press again. If it still \
-                 cannot be read, allow CI files again in Settings › You › Accounts"
-            ))),
-        }
+        Self::said(self.availability())
     }
 
     fn offered(&self, _: &str) -> Result<(), Unavailable> {
-        use accounts::workflow::{Availability, availability};
-        let keyring = accounts::keyring_at(&self.config_root);
-        match availability(keyring.as_ref(), &self.account) {
+        use accounts::workflow::Availability;
+        match self.availability() {
             Availability::NotOffered => Err(Unavailable(NOT_OFFERED.to_owned())),
             _ => Ok(()),
         }
@@ -211,6 +198,40 @@ impl WorkflowCredential for WorkflowOver {
 }
 
 impl WorkflowOver {
+    /// **What a held CI-file push waits on**, in the words its ask says: the second
+    /// sign-in, or a keychain that did not answer. `None` where nothing is waited on: the sign-in
+    /// is there, or a push is not offered for this account at all (#8265), whose ask keeps its
+    /// Push enabled so the press withdraws it and says why.
+    fn waits_on(&self) -> Option<String> {
+        // One read of the keychain, which may be the item's value itself.
+        match self.availability() {
+            accounts::workflow::Availability::NotOffered => None,
+            other => Self::said(other).err().map(|Unavailable(said)| said),
+        }
+    }
+
+    /// Whether a CI-file push can be made for this account, read now.
+    fn availability(&self) -> accounts::workflow::Availability {
+        let keyring = accounts::keyring_at(&self.config_root);
+        accounts::workflow::availability(keyring.as_ref(), &self.account)
+    }
+
+    /// [`WorkflowCredential::available`]'s answer for `availability`.
+    fn said(availability: accounts::workflow::Availability) -> Result<(), Unavailable> {
+        use accounts::workflow::Availability;
+        match availability {
+            Availability::Ready => Ok(()),
+            Availability::NeedsPress => Err(Unavailable(NEEDS_SECOND_SIGN_IN.to_owned())),
+            Availability::NotOffered => Err(Unavailable(NOT_OFFERED.to_owned())),
+            // Never said as a sign-in not made (#8265): the person made it, and the keychain
+            // did not answer this time.
+            Availability::Unreadable(why) => Err(Unavailable(format!(
+                "{why}; unlock the keychain if it is locked, then press again. If it still \
+                 cannot be read, allow CI files again in Settings › You › Accounts"
+            ))),
+        }
+    }
+
     /// [`WorkflowCredential::refused`] once the host's scope is in hand: the dead second token is
     /// deleted, and the window told. Best effort: the ask has ended whatever the keychain says,
     /// and the next push reads the item again. The keychain's words name the item, never the
@@ -858,7 +879,7 @@ impl ProjectContext {
             config_root: self.config_root.clone(),
             account: served.account.clone(),
         };
-        let Unavailable(said) = over.available(&served.account.host).err()?;
+        let said = over.waits_on()?;
         Some(crate::heldacts::HeldCiSignIn {
             account_id: served.account.id,
             login: served.account.login,

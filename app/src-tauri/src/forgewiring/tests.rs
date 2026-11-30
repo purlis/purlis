@@ -808,3 +808,83 @@ fn a_ci_file_push_is_offered_without_the_second_sign_in_and_waits_on_it_by_name(
         "no credential without the second sign-in"
     );
 }
+
+#[test]
+fn a_held_ci_file_push_of_a_not_offered_account_waits_on_no_sign_in_so_its_press_can_withdraw_it() {
+    use purlis_core::forge::accounts::{Method, State};
+    let home = tempfile::tempdir().unwrap();
+    // GitHub folded `workflow` into the everyday sign-in after the ask was raised.
+    let account = ForgeAccount {
+        id: "01J9WORKFLOWFOLD".into(),
+        kind: Kind::GitHub,
+        host: "github.com".into(),
+        login: "octocat".into(),
+        method: Method::Device,
+        state: State::SignedIn,
+        scopes: Some(vec!["repo".into(), "workflow".into()]),
+        client_id: None,
+    };
+    let over = WorkflowOver {
+        config_root: home.path().to_path_buf(),
+        account,
+    };
+    assert!(over.offered("github.com").is_err(), "not offered");
+
+    assert_eq!(
+        over.waits_on(),
+        None,
+        "a row that waits on a sign-in disables its Push, and only the press withdraws it"
+    );
+}
+
+#[test]
+fn a_held_ci_file_push_without_the_second_sign_in_waits_on_it() {
+    use purlis_core::forge::accounts::{Method, State};
+    let home = tempfile::tempdir().unwrap();
+    let account = ForgeAccount {
+        id: "01J9WORKFLOWWAIT".into(),
+        kind: Kind::GitHub,
+        host: "github.com".into(),
+        login: "octocat".into(),
+        method: Method::Device,
+        state: State::SignedIn,
+        scopes: Some(vec!["repo".into()]),
+        client_id: None,
+    };
+    let over = WorkflowOver {
+        config_root: home.path().to_path_buf(),
+        account,
+    };
+
+    let said = over.waits_on().expect("waits on the second sign-in");
+
+    assert!(said.contains("Allow CI files"), "{said}");
+}
+
+#[test]
+fn every_reason_a_ci_file_push_is_not_had_reaches_its_chat_whole_when_withdrawn() {
+    use purlis_core::askoutcome::{About, Answer, Outcome};
+    use purlis_core::heldact::Refused;
+    for why in [
+        NOT_OFFERED.to_owned(),
+        NEEDS_SECOND_SIGN_IN.to_owned(),
+        format!("the keychain could not be read: {}", "w".repeat(120)),
+    ] {
+        let said = purlis_core::heldact::said::refused(&Refused::NoWorkflowCredential(why));
+        let told = Outcome {
+            about: About::HeldAct {
+                ask: 1,
+                act: "CI-file push".to_owned(),
+                repo: "o/r".to_owned(),
+                named: "fix-ci".to_owned(),
+            },
+            answer: Answer::Withdrawn { why: said.clone() },
+        }
+        .line();
+
+        assert!(
+            told.contains(&serde_json::to_string(&said).unwrap()),
+            "the remedy is cut: {told}"
+        );
+    }
+}

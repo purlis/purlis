@@ -69,6 +69,37 @@ describe("a CI-file push that waits on the second sign-in (#8265)", () => {
     expect(screen.queryByRole("button", { name: "Allow CI files" })).toBeNull();
     expect(screen.getByRole("button", { name: "Push the branch" })).toBeEnabled();
   });
+
+  it("a push no sign-in can make keeps its press, and the press withdraws it with the reason", async () => {
+    const user = userEvent.setup();
+    // The core waits on no sign-in for an account whose everyday sign-in holds the workflow
+    // permission: the row has no ci_sign_in, and only its press can withdraw it.
+    const notOffered: HeldActShown = { ...CI_PUSH, ci_sign_in: null };
+    const withdrawn =
+      "A push that changes CI files is not offered: this account's everyday sign-in already holds the workflow permission, so purlis does not push CI files for it: push this one from your own terminal.";
+    let presses = 0;
+    mockIPC((cmd) => {
+      if (cmd === "held_acts_waiting") return presses > 1 ? [] : [notOffered];
+      if (cmd === "press_held_act") {
+        presses += 1;
+        if (presses === 1) return { step: "asks-once-more", shown: notOffered, nonce: "n" };
+        throw withdrawn;
+      }
+      return undefined;
+    });
+    render(<HeldActAsks plane={PLANE} />);
+    const push = await screen.findByRole("button", { name: "Push the branch" });
+    expect(push).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Allow CI files" })).toBeNull();
+    expect(screen.queryByText(/waits on the sign-in/)).toBeNull();
+    await user.click(push);
+    await screen.findByText(onceMoreSaid(notOffered));
+    await user.click(screen.getByRole("button", { name: "Yes, push the branch" }));
+    expect(await screen.findByText(withdrawn)).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /push the branch/i })).toBeNull(),
+    );
+  });
 });
 
 describe("what an ask shows", () => {

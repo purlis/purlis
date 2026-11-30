@@ -379,3 +379,80 @@ fn a_chat_whose_browser_needed_the_person_is_told_only_that_they_finished() {
          it back — take a fresh snapshot before you act: references from before are void."
     );
 }
+
+/// One of each reason a held act can be refused with, its words (a forge's, the keychain's)
+/// as long as any purlis has written. The match has no catch-all, so a new reason is added
+/// here before it builds.
+fn every_refusal() -> Vec<crate::heldact::Refused> {
+    use crate::heldact::{Refused, TagName};
+    use crate::mergehold::{HeadSha, Repo};
+    let words = "w".repeat(280);
+    let repo =
+        Repo::try_from("an-organisation-with-a-long-name/a-repository-with-a-long-name").unwrap();
+    let all = vec![
+        Refused::NotRecorded(repo.clone()),
+        Refused::TagExists {
+            name: TagName::try_from("v2026.11.30-release-candidate-1".to_owned()).unwrap(),
+            at: HeadSha::try_from("0c43c90655dbf51080d840c698c90a22f67c2dd8").unwrap(),
+        },
+        Refused::NoSuchCommit {
+            rev: "0c43c90655dbf51080d840c698c90a22f67c2dd8".to_owned(),
+            why: words.clone(),
+        },
+        Refused::NoCiFiles,
+        Refused::NoWorkflowCredential(words.clone()),
+        Refused::Text("w"),
+        Refused::CiDiff(words.clone()),
+        Refused::CannotCheck(words.clone()),
+        Refused::Behind(words.clone()),
+        Refused::ForkNotAllowed(repo),
+        Refused::Forge(words.clone()),
+        Refused::Unattended { queued: true },
+        Refused::NotShown(words),
+    ];
+    for one in &all {
+        match one {
+            Refused::NotRecorded(_)
+            | Refused::TagExists { .. }
+            | Refused::NoSuchCommit { .. }
+            | Refused::NoCiFiles
+            | Refused::NoWorkflowCredential(_)
+            | Refused::Text(_)
+            | Refused::CiDiff(_)
+            | Refused::CannotCheck(_)
+            | Refused::Behind(_)
+            | Refused::ForkNotAllowed(_)
+            | Refused::Forge(_)
+            | Refused::Unattended { .. }
+            | Refused::NotShown(_) => {}
+        }
+    }
+    all
+}
+
+#[test]
+fn every_reason_a_held_act_is_withdrawn_for_reaches_its_chat_whole_with_room_to_spare() {
+    for why in every_refusal() {
+        let said = crate::heldact::said::refused(&why);
+        let told = Outcome {
+            about: About::HeldAct {
+                ask: 1,
+                act: "CI-file push".to_owned(),
+                repo: "o/r".to_owned(),
+                named: "main".to_owned(),
+            },
+            answer: Answer::Withdrawn { why: said.clone() },
+        }
+        .line();
+
+        assert!(
+            told.contains(&serde_json::to_string(&said).unwrap()),
+            "cut: {told}"
+        );
+        assert!(
+            said.chars().count() * 4 <= MOST_WITHDRAWN * 3,
+            "{} characters leave too little room under {MOST_WITHDRAWN}: {said}",
+            said.chars().count()
+        );
+    }
+}
