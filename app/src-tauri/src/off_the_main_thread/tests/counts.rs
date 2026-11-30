@@ -9,7 +9,8 @@
 //!   its answer on this thread, so the counting scope it opens ([`counting::counted`]) is the
 //!   one the door carries to the blocking thread ([`crate::answer`]). Tauri's invoke
 //!   would run the body on a runtime thread the scope never reaches.
-//! - **Starts and warm**: cold is the first ask of a project the app has just opened; warm is the
+//! - **Starts and warm**: cold is the first ask of a project the app has just opened, once what
+//!   the open reads on threads of its own has been read ([`app_holding`]); warm is the
 //!   same ask again at once, with whatever the first kept. **The warm column runs with git's
 //!   config-listing cache off** (`purlis_core::worktree::git`'s `listing`): a scope that counts
 //!   neither keeps a listing nor is handed one, since whether one is kept turns on the clock, so
@@ -89,10 +90,21 @@ fn team_off_committed() -> tempfile::TempDir {
     dir
 }
 
-/// The app on Tauri's mock runtime, holding the project at `root`.
+/// The app on Tauri's mock runtime, holding the project at `root`, **with what its open reads
+/// on a thread of its own already read**: the prerequisites' first evaluation (ADR 0130 §2),
+/// which reads a committed off's history and keeps it by the folder (#7901). Left to run
+/// beside the count, whichever of it and the first ask reads first starts git, so a cold count
+/// was 3 or 0 by which won (#8087's e2e job, 2026-11-29). Waited for here, the first ask is
+/// always the one after it, as in the window, which asks once the project has opened.
 fn app_holding(root: &Path) -> (tauri::App<MockRuntime>, PlaneId) {
     let planes = Planes::telling(std::sync::Arc::new(|_| {}), crate::Shipped::default(), None);
     let plane = planes.open(root);
+    // Evaluated here where the open's has not finished: an evaluation under way is waited for,
+    // and one that comes after this reads what this one kept.
+    // Of the root the plane holds, as its open and its asks read it, not `root` as given
+    // (on macOS, `/private/tmp` for `/tmp`).
+    let held = planes.held(&plane).expect("held");
+    held.prerequisites().current(held.root());
     let app = mock_builder()
         .manage(planes)
         .build(tauri_context!(test = true))
@@ -243,10 +255,12 @@ const CEILINGS: &[(&str, [Starts; 2])] = &[
     // kept one makes a later ask 1 start); a committed off reads the manifest's history once
     // (#7901, FS-C1b: `git show`, `log` and `show` of the commit it arrived in), kept by the
     // content ids it was read from, so the team's off and the level it bounds read it no more,
-    // and nor does the next ask while they are unchanged.
+    // and nor does the next ask while they are unchanged. The project's open reads it first,
+    // in its prerequisites' evaluation ([`app_holding`]), so no ask here starts it: its three
+    // starts are [`ALLOWED_LEVELS`]' cold, where no app opened the project.
     (
         "sandbox_state",
-        [Starts { cold: 2, warm: 2 }, Starts { cold: 3, warm: 0 }],
+        [Starts { cold: 2, warm: 2 }, Starts { cold: 0, warm: 0 }],
     ),
     (
         "sandbox_network",
