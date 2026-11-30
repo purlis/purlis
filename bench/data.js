@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795996812651,
+  "lastUpdate": 1795997143400,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -61614,6 +61614,48 @@ window.BENCHMARK_DATA = {
             "value": 102.31527249999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.730, 101.734, 102.315, 103.019, 103.535 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "f403e9c50a9cad329c87bf533e42d0d2603d4664",
+          "message": "Warm on open follow-up: a warm writes no failing forward, and its file is denied to chats (#7866) (#8316)\n\n* A reconnect keeps what the runner holds (#7866)\n\nOn a hold again, the window no longer sends each repository whole: for any\nrepository whose holding it does not know, it asks the runner which branches\nand snapshots it holds there (session protocol 1.100, heads_held) and leaves\nthose commits out of the send. A wrong claim fails safe: a bundle names its\nprerequisites by hash, and a send that left anything out and failed is made\nagain whole, in the send before a start, the send ahead of a move and the move.\nA snapshot of uncommitted work is dated as its parent, so the same work is the\nsame commit and is not sent again. ADR 0078 amended 2026-11-29.\n\nPart of #7866\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8J0YTNHJN4PPNW4NR0Y4S92\nPurlis-Persona: steward\n\n* A reconnect keeps what the runner holds: review fixes (#7866)\n\n- The work move's whole retry is tested: a runner that claims a commit it\n  does not hold is moved the work again whole (seen red with the retry\n  taken out).\n- The window that holds the project anew is shown to send its start's code\n  and to ask the runner what it holds, not only to send nothing.\n- The send ahead's wrong-claim test counts its two bundles.\n- send() makes its whole retry through whole_if_refused.\n- A send is made again whole only where the host or runner refused it\n  (NotSent), never for a failure here or a send out of its time; where the\n  whole send is refused too, both refusals are said.\n- The ADR amendment names the snapshot commit's 60 s deadline.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8J0YTNHJN4PPNW4NR0Y4S92\nPurlis-Persona: steward\n\n* Warm on workspace open: a pool over SSH connects as a project that uses it opens (#7866)\n\nA per-pool setting, on by default (warmOnOpen in runners.json, written only\nas false): when a project opens, each pool over SSH that a workspace of it\nruns on opens its forward and checks its engine's pin, so the first start\nafter skips ssh_forward_open and engine_pin_check. Off, nothing reaches the\nmachine until a chat needs it. A failed warm keeps no failing forward.\n\nA pin check over SSH now holds for the life of the forward it ran over\n(cleared on drop, reconnect, pin change, pool gone, a failed check and Check\nagain), not 30 s; TLS keeps its 30 s.\n\nSettings > This machine > Pools shows the switch on a pool over SSH, with a\nstory. Also the #8096 re-review's nit: a start's test helper goes through\nopen_named's own send gate.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8J0YTNHJN4PPNW4NR0Y4S92\nPurlis-Persona: steward\n\n* Warm on open: the setting's command goes through answer(), as main's commands now do\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8J0YTNHJN4PPNW4NR0Y4S92\nPurlis-Persona: steward\n\n* Warm on open: review fixes (#7866)\n\n- runners.json is never changed by the setting: the pools turned off are\n  named in pools-not-warmed.json beside it (Machine, device-bound), since an\n  older purlis refuses the whole of runners.json on a key it does not know.\n  An unreadable list warms no pool; a removed pool's name goes with it.\n- A failed warm leaves an earlier start's back-off as it found it.\n- set_pool_warms_on_open is the window's alone (WINDOW_ONLY); uiRpc.ts\n  regenerated.\n- The rig's timing test adds a start 31 s after the check, which the old\n  30 s cache would have checked again.\n- ADR: the downgrade, the back-off, and the risk left by a check that\n  holds for the life of its forward. forward.rs's docs say what a dropped\n  forward answers.\n- rustfmt on dockerpools.rs.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8J0YTNHJN4PPNW4NR0Y4S92\nPurlis-Persona: steward\n\n* Warm on open: the story's baselines, as #8284's stories run drew them (#7866)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8J0YTNHJN4PPNW4NR0Y4S92\nPurlis-Persona: steward\n\n* Warm on open follow-up: a warm writes no failing forward; its file denied to chats (#7866)\n\n- A warm reaches its machine keeping no failing forward at all (Keeps::Nothing),\n  so a start that fails while it runs keeps its back-off: the restore of what\n  the warm found before (as_it_found_it), which could write over it, is gone.\n- pools-not-warmed.json is denied to chats, reading and writing, as\n  runners.json beside it is; plane-format says so, and that it is 0600.\n- Pool::warming_on_open stays: the parity rig's timing test builds its pools\n  with it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8J0YTNHJN4PPNW4NR0Y4S92\nPurlis-Persona: steward\n\n* Warm on open follow-up: pin what a warm leaves after a waited-out back-off (#7866)\n\n- A warm that opens the forward and is refused forwarding clears a start's\n  back-off whose wait is over, and keeps none of its own.\n- A warm that tries after the wait and fails again leaves the start's\n  back-off as it was.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8J0YTNHJN4PPNW4NR0Y4S92\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T22:13:12Z",
+          "tree_id": "60648f7af18a4e4ba18f480874110c0317e10066",
+          "url": "https://github.com/purlis/purlis/commit/f403e9c50a9cad329c87bf533e42d0d2603d4664"
+        },
+        "date": 1795997135139,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6837755000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.673, 0.679, 0.684, 0.701, 0.708 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.684085,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.537, 16.564, 16.684, 16.689, 16.879 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.42379550000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.968, 101.173, 101.424, 101.628, 101.918 ms"
           }
         ]
       }
