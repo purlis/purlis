@@ -107,6 +107,10 @@ pub enum Left {
     Closed,
     /// The deadline passed. The hook is told no option, and the harness's prompt decides.
     TimedOut,
+    /// The host the hook's line came from was lost to the host that relays it (#3800): the link
+    /// to a pool's runner went down, and the runner let go of the hook, so nothing waits for an
+    /// answer.
+    Lost,
 }
 
 /// An ask the host holds: where its answer arrives (the option chosen), how long it may wait,
@@ -232,6 +236,9 @@ pub fn held_told_or_given_up(
                 match left {
                     Left::Closed => {
                         hooks.withdraw(&id);
+                    }
+                    Left::Lost => {
+                        hooks.withdraw_as(&id, crate::harness::asks::Refused::LinkDown);
                     }
                     // Expired as every ask past its deadline is, one this clock does not yet
                     // see as late all the same, since its hook was told no option: each stays
