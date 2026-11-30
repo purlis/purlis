@@ -12,17 +12,25 @@
 //!   its line where the file does not end in one, so a line never welds onto a torn tail. A
 //!   whole line that does not parse, and a torn tail, are skipped and counted
 //!   ([`Read::unreadable`]), and `purlis doctor` says how many ([`said::could_not_read`]).
+//! - **The `v` rule.** A line of a `"v"` this build does not know is another version's: it is
+//!   read where it reads as this version's line, skipped otherwise, and never counted as
+//!   unreadable; [`Removed::newer_version`] is what closes automatic removal over it (R-105).
 //! - **Private, and no link followed.** Every folder is this user's alone and `0700`, every file
-//!   `0600`, and each is opened through the folder's held descriptor without following a link
-//!   ([`purlis_same_user::PrivateDirectory`]). A chat's sandbox reads app state and never writes
-//!   it (`sandbox::kept_by_purlis`).
+//!   `0600`, and each file is opened through its folder's held descriptor without following a
+//!   link ([`purlis_same_user::PrivateDirectory`]); a month file or a workspace folder that is a
+//!   link is never read, written or expired through. A chat's sandbox reads app state and never
+//!   writes it (`sandbox::kept_by_purlis`).
 //! - **Nothing writes it yet** in a shipped path (D27.3): the removal path that calls
 //!   [`Removed::append`] is phase 2's A2, after these readers have shipped.
 
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::{BranchFate, LastCommit, RemovedLine, Why};
+use purlis_same_user::PrivateDirectory;
+use serde::{Deserialize, Serialize};
+
+use super::{BranchFate, LastCommit, RemovedLine, STORE_V, Why};
 
 /// The folder of `<state>` Removed is kept in, one folder per workspace below it.
 pub const DIR: &str = "removed-folders";
@@ -31,15 +39,13 @@ pub const DIR: &str = "removed-folders";
 /// clone's own app state ([`crate::appstate::dir`]); `None` where there is none yet, or no data
 /// home.
 pub fn state(root: &Path) -> Option<PathBuf> {
-    let _ = root;
-    todo!()
+    crate::appstate::dir(root)
 }
 
 /// **The hidden ref of a removal** (R-158): `refs/purlis/removed/<id>`, derived from the mark's
 /// id alone. Nothing reads a ref's name from a line.
 pub fn hidden_ref(id: ulid::Ulid) -> String {
-    let _ = id;
-    todo!()
+    format!("refs/purlis/removed/{id}")
 }
 
 /// Whether the clocks agree (design §3.6, *The clock that expires things*): R1.2 builds the
@@ -77,6 +83,24 @@ impl RemovedEntry {
     pub fn hidden_ref(&self) -> String {
         hidden_ref(self.id)
     }
+
+    fn of(line: RemovedLine) -> Self {
+        Self {
+            id: line.id,
+            ts: line.ts,
+            repo: line.repo,
+            title: line.title,
+            branch_name: line.branch_name,
+            piece: line.piece,
+            base: line.base,
+            last_commit: line.last_commit,
+            checkout_bytes: line.checkout_bytes,
+            why: line.why,
+            branch: line.branch,
+            bytes_freed: line.bytes_freed,
+            restored: None,
+        }
+    }
 }
 
 /// What a workspace's Removed reads as.
@@ -87,6 +111,40 @@ pub struct Read {
     pub entries: Vec<RemovedEntry>,
     /// The lines that could not be read: whole lines that do not parse, and torn tails.
     pub unreadable: usize,
+}
+
+/// `{"v":1,"freed_for":<id>,"bytes_freed":…}`: the bytes a removal's deletion freed.
+#[derive(Serialize, Deserialize)]
+struct FreedFor {
+    v: u64,
+    freed_for: ulid::Ulid,
+    bytes_freed: u64,
+}
+
+/// `{"v":1,"branch_for":<id>,"branch":…}`: a removal's branch, corrected.
+#[derive(Serialize, Deserialize)]
+struct BranchFor {
+    v: u64,
+    branch_for: ulid::Ulid,
+    branch: BranchFate,
+}
+
+/// `{"v":1,"restored":<id>,"ts":…}`: a removal restored, for the view.
+#[derive(Serialize, Deserialize)]
+struct Restored {
+    v: u64,
+    restored: ulid::Ulid,
+    ts: String,
+}
+
+/// Any line of Removed.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Written {
+    Freed(FreedFor),
+    Branch(BranchFor),
+    Restored(Restored),
+    Removal(Box<RemovedLine>),
 }
 
 /// **Removed in one `<state>`**: its folder, `<state>/removed-folders`.
@@ -111,15 +169,15 @@ impl Removed {
     /// The month file of `ws` a line of time `ts` lands in: `<ws>/<yyyy-mm>.jsonl`, by `ts` in
     /// UTC.
     pub fn file_of(&self, ws: &str, ts: &str) -> io::Result<PathBuf> {
-        let _ = (ws, ts);
-        todo!()
+        plain(ws)?;
+        Ok(self.folder.join(ws).join(month_file(ts)?))
     }
 
     /// **Appends `line`** to `ws`'s file of the month of its `ts` (R-153), under the newline
     /// rule.
     pub fn append(&self, ws: &str, line: &RemovedLine) -> io::Result<()> {
-        let _ = (ws, line);
-        todo!()
+        let name = month_file(&line.ts)?;
+        self.append_to(ws, &name, line)
     }
 
     /// Appends `{"v":1,"freed_for":<id>,"bytes_freed":<deleted>}` to the current month's file:
@@ -131,8 +189,12 @@ impl Removed {
         deleted: u64,
         now: jiff::Timestamp,
     ) -> io::Result<()> {
-        let _ = (ws, id, deleted, now);
-        todo!()
+        let line = FreedFor {
+            v: STORE_V,
+            freed_for: id,
+            bytes_freed: deleted,
+        };
+        self.append_to(ws, &month_file_of(now), &line)
     }
 
     /// Appends `{"v":1,"branch_for":<id>,"branch":<fate>}` to the current month's file.
@@ -143,56 +205,303 @@ impl Removed {
         fate: BranchFate,
         now: jiff::Timestamp,
     ) -> io::Result<()> {
-        let _ = (ws, id, fate, now);
-        todo!()
+        let line = BranchFor {
+            v: STORE_V,
+            branch_for: id,
+            branch: fate,
+        };
+        self.append_to(ws, &month_file_of(now), &line)
     }
 
     /// Appends `{"v":1,"restored":<id>,"ts":<now>}` to the current month's file.
     pub fn restored(&self, ws: &str, id: ulid::Ulid, now: jiff::Timestamp) -> io::Result<()> {
-        let _ = (ws, id, now);
-        todo!()
+        let line = Restored {
+            v: STORE_V,
+            restored: id,
+            ts: now.to_string(),
+        };
+        self.append_to(ws, &month_file_of(now), &line)
     }
 
-    /// **Reads `ws`'s Removed** (R-160): one entry per mark within `keep_for` of `now`.
+    /// **Reads `ws`'s Removed** (R-160): one entry per mark within `keep_for` of `now`, a
+    /// second line of a mark dropped, and its `freed_for`, `branch_for` and `restored` lines
+    /// joined to it, from whichever month they are in; a join whose mark is not held is skipped.
     pub fn read(
         &self,
         ws: &str,
         now: jiff::Timestamp,
         keep_for: std::time::Duration,
     ) -> io::Result<Read> {
-        let _ = (ws, now, keep_for);
-        todo!()
+        let Some(dir) = self.ws_dir(ws, false)? else {
+            return Ok(Read::default());
+        };
+        let mut read = read_dir(&dir)?;
+        let now_ms = u64::try_from(now.as_millisecond()).unwrap_or(0);
+        let keep_ms = u64::try_from(keep_for.as_millis()).unwrap_or(u64::MAX);
+        read.entries
+            .retain(|entry| now_ms.saturating_sub(entry.id.timestamp_ms()) <= keep_ms);
+        read.entries
+            .sort_by_key(|entry| std::cmp::Reverse(entry.id));
+        Ok(read)
     }
 
     /// The lines of every workspace's Removed that could not be read, for `purlis doctor`.
     pub fn unreadable(&self) -> io::Result<usize> {
-        todo!()
+        let mut unreadable = 0;
+        for ws in self.workspaces()? {
+            if let Some(dir) = self.ws_dir(&ws, false)? {
+                unreadable += read_dir(&dir)?.unreadable;
+            }
+        }
+        Ok(unreadable)
     }
 
     /// Whether a line of Removed has a `"v"` this build does not know ([`super::newer_version_in`]).
     pub fn newer_version(&self) -> io::Result<bool> {
         super::newer_version_in(&[&self.folder])
     }
+
+    /// `line`, as one line appended to `ws`'s month file `name` under the newline rule.
+    fn append_to(&self, ws: &str, name: &str, line: &impl Serialize) -> io::Result<()> {
+        use std::io::Write as _;
+        use std::os::unix::fs::FileExt as _;
+
+        let text = serde_json::to_vec(line).map_err(io::Error::other)?;
+        let dir = self
+            .ws_dir(ws, true)?
+            .ok_or_else(|| io::Error::other("the workspace's folder was not made"))?;
+        let mut file = dir.append_file(name)?;
+        let len = file.metadata()?.len();
+        let mut bytes = Vec::with_capacity(text.len() + 2);
+        if len > 0 {
+            let mut last = [0u8];
+            file.read_exact_at(&mut last, len - 1)?;
+            if last != *b"\n" {
+                bytes.push(b'\n');
+            }
+        }
+        bytes.extend_from_slice(&text);
+        bytes.push(b'\n');
+        // One write of the whole line, on a file opened to append.
+        file.write_all(&bytes)?;
+        file.sync_data()
+    }
+
+    /// `ws`'s folder, held: made where `make`, and `None` where it is not there and not made.
+    /// A folder, or `removed-folders` itself, that is a link or not this user's is refused.
+    fn ws_dir(&self, ws: &str, make: bool) -> io::Result<Option<PrivateDirectory>> {
+        plain(ws)?;
+        let at = self.folder.join(ws);
+        if !make {
+            match std::fs::symlink_metadata(&at) {
+                Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(None),
+                Err(why) => return Err(why),
+                Ok(_) => {}
+            }
+        }
+        PrivateDirectory::open(&self.folder)?;
+        PrivateDirectory::open(&at).map(Some)
+    }
+
+    /// The workspaces Removed has a folder for: links and files are not one.
+    fn workspaces(&self) -> io::Result<Vec<String>> {
+        let entries = match std::fs::read_dir(&self.folder) {
+            Ok(entries) => entries,
+            Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(why) => return Err(why),
+        };
+        let mut found = Vec::new();
+        for entry in entries {
+            let entry = entry?;
+            if entry.file_type()?.is_dir()
+                && let Ok(name) = entry.file_name().into_string()
+            {
+                found.push(name);
+            }
+        }
+        Ok(found)
+    }
 }
 
 /// **Expires whole month files** (R-154): each workspace's file of a month that ended more than
-/// `keep_for` before `now` is deleted, and only where `clocks` agree. No file is rewritten. The
-/// files deleted.
+/// `keep_for` before `now` is deleted, and only where `clocks` agree. No file is rewritten, and
+/// a link is never followed. The files deleted.
 pub fn expire(
     removed: &Removed,
     now: jiff::Timestamp,
     keep_for: std::time::Duration,
     clocks: Clocks,
 ) -> io::Result<Vec<PathBuf>> {
-    let _ = (removed, now, keep_for, clocks);
-    todo!()
+    let mut gone = Vec::new();
+    if clocks != Clocks::Agree {
+        return Ok(gone);
+    }
+    let keep_for = jiff::SignedDuration::try_from(keep_for).map_err(io::Error::other)?;
+    for ws in removed.workspaces()? {
+        let Some(dir) = removed.ws_dir(&ws, false)? else {
+            continue;
+        };
+        for (name, month) in month_files(&dir)? {
+            let ended = month_end(month)?;
+            if ended
+                .checked_add(keep_for)
+                .is_ok_and(|expires| expires < now)
+            {
+                dir.remove_file(&name)?;
+                gone.push(dir.path().join(&name));
+            }
+        }
+    }
+    gone.sort();
+    Ok(gone)
 }
 
 /// What Removed says.
 pub mod said {
     /// `purlis doctor`'s row (R-161, design §10).
     pub fn could_not_read(lines: usize) -> String {
-        let _ = lines;
-        todo!()
+        format!("Removed lines purlis could not read: {lines}")
     }
+}
+
+/// Refuses `ws` unless it is one plain name.
+fn plain(ws: &str) -> io::Result<()> {
+    if ws.is_empty() || ws == "." || ws == ".." || ws.contains(['/', '\\', '\0']) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{ws:?} is not a workspace's name"),
+        ));
+    }
+    Ok(())
+}
+
+/// A month, as its year and month.
+type Month = (i16, i8);
+
+/// The month file a line of time `ts` lands in, by `ts` in UTC.
+fn month_file(ts: &str) -> io::Result<String> {
+    let at: jiff::Timestamp = ts.parse().map_err(|why| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{ts:?} is not a time: {why}"),
+        )
+    })?;
+    Ok(month_file_of(at))
+}
+
+fn month_file_of(at: jiff::Timestamp) -> String {
+    let date = at.to_zoned(jiff::tz::TimeZone::UTC).date();
+    named((date.year(), date.month()))
+}
+
+fn named((year, month): Month) -> String {
+    format!("{year:04}-{month:02}.jsonl")
+}
+
+/// The month a file's name names, where it is a month file's name as [`named`] writes it.
+fn month_named(name: &str) -> Option<Month> {
+    let (year, month) = name.strip_suffix(".jsonl")?.split_once('-')?;
+    let found = (year.parse().ok()?, month.parse().ok()?);
+    ((1..=12).contains(&found.1) && named(found) == name).then_some(found)
+}
+
+/// The first instant after `month`, in UTC.
+fn month_end((year, month): Month) -> io::Result<jiff::Timestamp> {
+    jiff::civil::Date::new(year, month, 1)
+        .and_then(|first| first.checked_add(jiff::Span::new().months(1)))
+        .and_then(|next| next.to_zoned(jiff::tz::TimeZone::UTC))
+        .map(|next| next.timestamp())
+        .map_err(io::Error::other)
+}
+
+/// The month files in `dir`, oldest first: regular files named as a month, never a link.
+fn month_files(dir: &PrivateDirectory) -> io::Result<Vec<(String, Month)>> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir.path())? {
+        let entry = entry?;
+        if !entry.file_type()?.is_file() {
+            continue;
+        }
+        if let Some((name, month)) = entry
+            .file_name()
+            .into_string()
+            .ok()
+            .and_then(|name| month_named(&name).map(|month| (name, month)))
+        {
+            found.push((name, month));
+        }
+    }
+    found.sort_by_key(|(_, month)| *month);
+    Ok(found)
+}
+
+/// Every month file of one workspace's folder, joined: one entry per mark, in no order, and the
+/// lines that could not be read.
+fn read_dir(dir: &PrivateDirectory) -> io::Result<Read> {
+    use std::io::Read as _;
+
+    let mut entries: Vec<RemovedEntry> = Vec::new();
+    let mut seen: HashSet<ulid::Ulid> = HashSet::new();
+    let mut freed: HashMap<ulid::Ulid, u64> = HashMap::new();
+    let mut branch: HashMap<ulid::Ulid, BranchFate> = HashMap::new();
+    let mut restored: HashMap<ulid::Ulid, String> = HashMap::new();
+    let mut unreadable = 0;
+    for (name, _) in month_files(dir)? {
+        let mut bytes = Vec::new();
+        dir.open_file(&name)?.read_to_end(&mut bytes)?;
+        let mut lines: Vec<&[u8]> = bytes.split(|b| *b == b'\n').collect();
+        // What follows the last newline is a torn tail, unless it is nothing.
+        if lines.pop().is_some_and(|tail| !tail.is_empty()) {
+            unreadable += 1;
+        }
+        for line in lines {
+            let Ok(text) = std::str::from_utf8(line) else {
+                unreadable += 1;
+                continue;
+            };
+            if text.trim().is_empty() {
+                continue;
+            }
+            match serde_json::from_str::<Written>(text) {
+                Ok(Written::Removal(line)) => {
+                    if seen.insert(line.id) {
+                        entries.push(RemovedEntry::of(*line));
+                    }
+                }
+                Ok(Written::Freed(line)) => {
+                    freed.insert(line.freed_for, line.bytes_freed);
+                }
+                Ok(Written::Branch(line)) => {
+                    branch.insert(line.branch_for, line.branch);
+                }
+                Ok(Written::Restored(line)) => {
+                    restored.insert(line.restored, line.ts);
+                }
+                Err(_) if another_version(text) => {}
+                Err(_) => unreadable += 1,
+            }
+        }
+    }
+    for entry in &mut entries {
+        if let Some(bytes) = freed.remove(&entry.id) {
+            entry.bytes_freed = Some(bytes);
+        }
+        if let Some(fate) = branch.remove(&entry.id) {
+            entry.branch = fate;
+        }
+        entry.restored = restored.remove(&entry.id);
+    }
+    Ok(Read {
+        entries,
+        unreadable,
+    })
+}
+
+/// Whether `text` is a JSON object of a `"v"` this build does not know: another version's line,
+/// which says nothing to this one and is not unreadable.
+fn another_version(text: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(text)
+        .ok()
+        .and_then(|line| line.get("v").cloned())
+        .is_some_and(|v| v.as_u64() != Some(STORE_V))
 }

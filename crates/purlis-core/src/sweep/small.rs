@@ -33,12 +33,34 @@ impl Small {
 
 /// What `which` in `state` holds; `T::default()` where it is not there or cannot be read.
 pub fn read<T: serde::de::DeserializeOwned + Default>(state: &Path, which: Small) -> T {
-    let _ = (state, which);
-    todo!()
+    use std::io::Read as _;
+
+    let path = state.join(which.name());
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    let read = crate::contain::nofollow(&mut options)
+        .open(&path)
+        .and_then(|mut file| {
+            if !file.metadata()?.is_file() {
+                return Err(io::Error::other("not a regular file"));
+            }
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes)?;
+            serde_json::from_slice(&bytes).map_err(io::Error::other)
+        });
+    match read {
+        Ok(value) => value,
+        Err(why) => {
+            if why.kind() != io::ErrorKind::NotFound {
+                tracing::warn!("purlis: {} reads as empty: {why}", path.display());
+            }
+            T::default()
+        }
+    }
 }
 
 /// Writes `value` as `which` in `state`, by a temp file renamed over it.
 pub fn write<T: serde::Serialize>(state: &Path, which: Small, value: &T) -> io::Result<()> {
-    let _ = (state, which, value);
-    todo!()
+    let bytes = serde_json::to_vec(value).map_err(io::Error::other)?;
+    purlis_same_user::PrivateDirectory::open(state)?.replace_file(which.name(), &bytes)
 }

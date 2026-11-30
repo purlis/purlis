@@ -22,8 +22,8 @@ fn a_removed_line_lands_in_the_month_file_of_its_time() {
             .map(|line| serde_json::from_str(line).expect("a whole line"))
             .collect()
     };
-    assert_eq!(in_file("2026-10"), [october.clone()]);
-    assert_eq!(in_file("2026-11"), [november.clone()]);
+    assert_eq!(in_file("2026-10"), std::slice::from_ref(&october));
+    assert_eq!(in_file("2026-11"), std::slice::from_ref(&november));
     assert_eq!(
         removed.file_of(WS, "2026-10-31T23:59:59Z").unwrap(),
         month_file(&removed, "2026-10")

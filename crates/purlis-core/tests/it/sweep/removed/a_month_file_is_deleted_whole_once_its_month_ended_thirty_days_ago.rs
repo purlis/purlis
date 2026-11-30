@@ -49,7 +49,7 @@ fn a_month_file_is_deleted_whole_once_its_month_ended_thirty_days_ago() {
     assert!(october.exists());
 
     let gone = removed::expire(&removed, now_of(&clock), keep_for(), Clocks::Agree).unwrap();
-    assert_eq!(gone, [october.clone()]);
+    assert_eq!(gone, std::slice::from_ref(&october));
     assert!(
         !october.exists(),
         "deleted at the first agreeing run after 1 December 00:00"

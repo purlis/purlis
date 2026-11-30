@@ -25,7 +25,8 @@ fn removed_is_private_and_follows_no_link() {
 
     // A month file that is a link, to a file outside.
     let outside = dir.path().join("outside.jsonl");
-    let line = serde_json::to_string(&line_at("2026-10-15T09:00:00Z", 2)).unwrap();
+    let behind_the_link = line_at("2026-10-15T09:00:00Z", 2);
+    let line = serde_json::to_string(&behind_the_link).unwrap();
     std::fs::write(&outside, format!("{line}\n")).unwrap();
     std::os::unix::fs::symlink(&outside, month_file(&removed, "2026-10")).unwrap();
     assert!(
@@ -42,10 +43,11 @@ fn removed_is_private_and_follows_no_link() {
         .read(WS, time("2026-10-20T00:00:00Z"), keep_for())
         .unwrap();
     assert!(
-        read.entries.is_empty(),
+        read.entries.iter().all(|e| e.id != behind_the_link.id),
         "not read through: {:?}",
         read.entries
     );
+    assert_eq!(read.unreadable, 0);
     assert!(!removed.newer_version().unwrap());
     removed::expire(
         &removed,

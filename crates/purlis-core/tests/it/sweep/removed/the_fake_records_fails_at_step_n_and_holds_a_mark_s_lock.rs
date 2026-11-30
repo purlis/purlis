@@ -62,7 +62,7 @@ fn the_fake_records_fails_at_step_n_and_holds_a_mark_s_lock() {
     fake.step(&open, Step::Marked).unwrap();
     assert_eq!(
         fake.open_marks(WS).unwrap(),
-        [open.clone()],
+        std::slice::from_ref(&open),
         "a released mark is not open"
     );
     assert!(fake.open_marks("elsewhere").unwrap().is_empty());

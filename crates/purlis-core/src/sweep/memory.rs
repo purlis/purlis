@@ -40,46 +40,92 @@ pub struct Memory {
 impl Memory {
     /// A fake that writes every call.
     pub fn new() -> io::Result<Self> {
-        let _ = Kept::default();
-        todo!()
+        Self::failing_from(None)
     }
 
     /// A fake whose `n`th `step` fails, and every one after it; `n` counts from 1.
     pub fn failing_step_at(n: usize) -> io::Result<Self> {
-        let _ = n;
-        todo!()
+        Self::failing_from(Some(n))
+    }
+
+    fn failing_from(fail_from: Option<usize>) -> io::Result<Self> {
+        Ok(Self {
+            held: Mutex::default(),
+            fail_from,
+            locks: tempfile::tempdir()?,
+        })
     }
 
     /// Every step held, in the order written.
     pub fn steps(&self) -> Vec<(Mark, Step)> {
-        todo!()
+        self.kept().steps.clone()
     }
 
     /// Every Removed line held, in the order written.
     pub fn lines(&self) -> Vec<RemovedLine> {
-        todo!()
+        self.kept().lines.clone()
+    }
+
+    fn kept(&self) -> std::sync::MutexGuard<'_, Kept> {
+        self.held
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
 impl Records for Memory {
     fn step(&self, mark: &Mark, step: Step) -> io::Result<()> {
-        let _ = (mark, step, &self.held, self.fail_from, &self.locks);
-        todo!()
+        let mut kept = self.kept();
+        kept.step_calls += 1;
+        if self.fail_from.is_some_and(|n| kept.step_calls >= n) {
+            return Err(io::Error::other(format!(
+                "the fake fails from step {}",
+                kept.step_calls
+            )));
+        }
+        kept.steps.push((mark.clone(), step));
+        Ok(())
     }
 
     fn removed(&self, line: &RemovedLine) -> io::Result<()> {
-        let _ = line;
-        todo!()
+        self.kept().lines.push(line.clone());
+        Ok(())
     }
 
+    /// The marks of `ws` with a step held whose last step is not `Released`, in the order first
+    /// marked.
     fn open_marks(&self, ws: &str) -> io::Result<Vec<Mark>> {
-        let _ = ws;
-        todo!()
+        let kept = self.kept();
+        let mut open: Vec<Mark> = Vec::new();
+        for (mark, _) in kept.steps.iter().filter(|(m, _)| m.folder.ws == ws) {
+            if open.contains(mark) {
+                continue;
+            }
+            let last = kept
+                .steps
+                .iter()
+                .rev()
+                .find(|(m, _)| m == mark)
+                .map(|(_, step)| *step);
+            if last != Some(Step::Released) {
+                open.push(mark.clone());
+            }
+        }
+        Ok(open)
     }
 
     fn lock_mark(&self, mark: &Mark) -> io::Result<Option<Held>> {
-        let _ = mark;
-        todo!()
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.locks.path().join(format!("{}.lock", mark.id)))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(Held::locked(file))),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+            Err(std::fs::TryLockError::Error(why)) => Err(why),
+        }
     }
 
     fn newer_version(&self) -> io::Result<bool> {
