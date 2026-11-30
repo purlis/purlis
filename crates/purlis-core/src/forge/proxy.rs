@@ -85,8 +85,8 @@ pub use graphql::mutation_repo;
 pub use held::{BranchAsk, Held, HeldSink};
 pub use policy::{
     Allowed, BodyNeed, ChatPolicy, Class, ConnectVerdict, Decision, GITLAB_COM, GithubAlias,
-    NoObjects, NotYours, ObjectRepo, PullHead, PullRef, RecordedBranches, Refusal, TipSource,
-    TouchedRepo, is_ci_storage_host, is_download_host, is_gitlab_ci_storage,
+    HeldHeads, NoObjects, NotYours, ObjectRepo, PullHead, PullRef, RecordedBranches, Refusal,
+    TipSource, TouchedRepo, is_ci_storage_host, is_download_host, is_gitlab_ci_storage,
 };
 pub use repo::{AddressError, AllowedRepo, ForgeRepoId, Kind};
 pub use request::RequestHead;
@@ -425,6 +425,9 @@ pub struct ForgeProxy {
     /// Where each chat's policy lists the branches the record holds for it, when an advertisement
     /// is noted.
     recorded: Option<RecordedBranches>,
+    /// Where each chat's policy asks whether the chat holds a pull request's head in a branch
+    /// folder of its own (#8356).
+    held_heads: Option<HeldHeads>,
     /// Told each refusal of a chat that proved itself, of the two kinds a forge refusal is
     /// ([`Refused`]): what Settings › Project › Policy counts under "Would have blocked".
     refusals: Option<RefusalSink>,
@@ -466,6 +469,7 @@ impl ForgeProxy {
             gone: None,
             tips: None,
             recorded: None,
+            held_heads: None,
             refusals: None,
             counted: Mutex::new(HashMap::new()),
             renewing: Mutex::new(HashMap::new()),
@@ -623,6 +627,15 @@ impl ForgeProxy {
         self
     }
 
+    /// Where each chat's policy asks whether the chat holds a pull request's head in a branch
+    /// folder of its own, at the forge's very tip, before an update-branch or a rebase of a head
+    /// the record names no tip of its on ([`HeldHeads`], #8356).
+    #[must_use]
+    pub fn with_held_heads(mut self, held: HeldHeads) -> Self {
+        self.held_heads = Some(held);
+        self
+    }
+
     /// Where a recorded branch the forge no longer lists is told, so its record ends.
     #[must_use]
     pub fn with_gone(mut self, sink: GoneSink) -> Self {
@@ -706,6 +719,9 @@ impl ForgeProxy {
         }
         if let Some(recorded) = &self.recorded {
             policy = policy.with_recorded(recorded.clone());
+        }
+        if let Some(held) = &self.held_heads {
+            policy = policy.with_held_heads(held.clone());
         }
         self.policies
             .lock()

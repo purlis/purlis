@@ -80,6 +80,8 @@ pub enum Act {
     Remove,
     /// Any of the three: what a dispatch into a held folder is warned of.
     Write,
+    /// The folder declared done or abandoned for a chat by the app (#8357).
+    Declare,
 }
 
 impl Act {
@@ -90,6 +92,7 @@ impl Act {
             Self::Push => "push",
             Self::Remove => "remove",
             Self::Write => "commit, update or push",
+            Self::Declare => "declare done or abandoned",
         }
     }
 }
@@ -520,6 +523,93 @@ pub fn take_telling(
         .map(|_| ())
         .ok_or_else(|| refused("purlis could not record that this chat works there".to_owned())),
     }
+}
+
+/// **Whether the chat `chat` (its stable id) holds `branch` at the commit `oid` in a branch folder
+/// of its own**, cut from the clone at `clone` (#8356): a folder of that clone, in its workspace,
+/// that git has with `branch` checked out, whose claim names `chat`, and whose own `HEAD` is
+/// `oid` exactly. What the forge route asks before it lets a chat update a pull request whose
+/// head the person pushed for it from their own terminal: the chat holds exactly the commit
+/// the forge has, so an update-branch moves nothing the chat has not got.
+///
+/// No for anything that cannot be read (the clone placed, its folders listed, the claims or
+/// the folder's `HEAD` read), and for a chat with no id: the update is then refused as before.
+pub fn holds_branch_at(plane: &Path, chat: &str, clone: &Path, branch: &str, oid: &str) -> bool {
+    if chat.is_empty() || branch.is_empty() || oid.is_empty() {
+        return false;
+    }
+    let Some(at) = crate::repofolder::locate(plane, clone) else {
+        return false;
+    };
+    // The clone itself, never a folder deep in it.
+    let real = |path: &Path| std::fs::canonicalize(path).ok();
+    if real(&at.repo.path).is_none() || real(&at.repo.path) != real(clone) {
+        return false;
+    }
+    let (ws, repo) = (at.ws, at.repo.name);
+    let Ok(folders) = crate::worktree::list(plane, &ws, &repo) else {
+        return false;
+    };
+    let (events, unread) = pieces::events_read(plane, &ws);
+    if !unread.is_empty() {
+        return false;
+    }
+    folders
+        .iter()
+        .filter(|one| one.prunable.is_none() && one.branch.as_deref() == Some(branch))
+        .any(|one| {
+            let folder = Located {
+                workspace: ws.clone(),
+                repo: repo.clone(),
+                piece: one.piece.clone(),
+            };
+            holder_in(plane, &folder, &events).is_some_and(|holder| holder.id == chat)
+                && head_of(&one.path).is_some_and(|head| head.eq_ignore_ascii_case(oid))
+        })
+}
+
+/// The commit the branch folder at `folder` has checked out, as git there says it.
+fn head_of(folder: &Path) -> Option<String> {
+    let ran = crate::worktree::git::run(
+        folder,
+        &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+        crate::worktree::git::READ,
+    )
+    .ok()?;
+    let head = ran.out.trim();
+    (ran.ok() && !head.is_empty()).then(|| head.to_owned())
+}
+
+/// **A declaration the app makes for a chat, held to the folder's claim** (#8357): `declare`
+/// is run only where `who` holds the branch folder `at`, or no live chat among `live` does,
+/// judged under the workspace's claim lock; the declaration itself runs outside it, as a
+/// removal does (#8024). Else the refusal, naming the holder, and nothing is declared. A
+/// folder that is free takes no claim: a `done` line by a chat that holds nothing lets nothing
+/// go ([`holder_in`]), so declaring it claims nothing either.
+pub fn declaring(
+    plane: &Path,
+    at: &Located,
+    who: &Who,
+    live: Option<&[Live]>,
+    declare: impl FnOnce() -> u8,
+) -> Result<u8, String> {
+    {
+        let _one_at_a_time =
+            hold(plane, &at.workspace, Some(who), A_CLAIM_WAITS_AT_MOST).map_err(|why| {
+                format!(
+                    "{}, so whether another chat holds {}'s branch folder '{}' could not be \
+                     told, and purlis will not declare it done or abandoned. Nothing was \
+                     declared",
+                    not_held(why),
+                    at.repo,
+                    at.piece
+                )
+            })?;
+        if let Writer::Refused(why) = writer(plane, at, who.chat.as_deref(), live, Act::Declare) {
+            return Err(why);
+        }
+    }
+    Ok(declare())
 }
 
 /// Whose word a removal is held to (#3879).

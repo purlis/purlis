@@ -734,6 +734,26 @@ fn start(
 ) -> Result<u8, String> {
     unstopped_and_clean(here)?;
     let brought = brought_up(piece, here, base, reach, say)?;
+    // A chat's branch already on its remote is never rebased (#8369): a rebase would rewrite
+    // commits a pull request holds, and no chat may force over them. The base is merged in
+    // instead, so a plain push follows. The person's own terminal rebases, and its push goes
+    // over the copy the update saw (#3895).
+    let published = if reach.for_a_chat {
+        published_past(here, &brought.onto)?
+    } else {
+        None
+    };
+    if let Some(published) = published {
+        say(Say::Info(
+            format!(
+                "{} has {} on {published}, so {} is merged in rather than rebased onto: no \
+                 commit that is already pushed is rewritten, and a plain push follows",
+                here.label, here.branch, brought.base
+            )
+            .into(),
+        ));
+        return merge::merged(piece, here, &brought, false, reach, say);
+    }
     let own = Own {
         recorded: brought.recorded.as_deref(),
         new_base: brought.new_base.clone(),
@@ -764,6 +784,27 @@ fn start(
         }
     }
     Ok(0)
+}
+
+/// **Where `here`'s branch is on its remote with a commit `onto` does not have** (#8369): the
+/// remote-tracking branch, as `<remote>/<branch>`, whose commits a rebase onto `onto` would
+/// rewrite. `None` where the branch has no remote copy, or every commit of it is in `onto`
+/// already, so a rebase rewrites nothing that was pushed.
+fn published_past(here: &Here, onto: &str) -> Result<Option<String>, String> {
+    let Some(remote) = remote_of(&here.clone, &here.branch) else {
+        return Ok(None);
+    };
+    let tracking = format!("refs/remotes/{remote}/{}", here.branch);
+    let (Some(published), Some(onto)) = (
+        commit_of(&here.folder, &tracking),
+        commit_of(&here.folder, onto),
+    ) else {
+        return Ok(None);
+    };
+    if is_ancestor(&here.folder, &published, &onto)? {
+        return Ok(None);
+    }
+    Ok(Some(format!("{remote}/{}", here.branch)))
 }
 
 /// `purlis worktree update` standing in a workspace's clone (#3831): fetch the remote its

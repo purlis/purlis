@@ -246,6 +246,19 @@ pub fn declare(
         ));
         return 1;
     };
+    declare_at(plane, &here, what, who, now, say)
+}
+
+/// [`declare`], for the branch folder `here` names: what the app runs for a chat that may not
+/// write the piece log itself (#8357), once the folder's claim lets it.
+pub fn declare_at(
+    plane: &Path,
+    here: &worktree::Located,
+    what: Declaration<'_>,
+    who: &Who,
+    now: Timestamp,
+    say: &mut dyn FnMut(Say),
+) -> u8 {
     let (ws, repo, piece) = (&here.workspace, &here.repo, &here.piece);
     match pieces::declare(plane, ws, repo, piece, what, who, now) {
         Ok(declared) => {

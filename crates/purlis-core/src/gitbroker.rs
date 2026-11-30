@@ -175,7 +175,10 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
     let placed = match &ask.work {
         GitWork::Create { .. } => in_the_project(root, asker.cwd.as_deref()),
         // A branch folder's own git: the chat stands in it, or above it in its workspace.
-        GitWork::WorktreeUpdate { repo, piece, .. } | GitWork::WorktreePush { repo, piece, .. } => {
+        GitWork::WorktreeUpdate { repo, piece, .. }
+        | GitWork::WorktreePush { repo, piece, .. }
+        | GitWork::WorktreeDone { repo, piece }
+        | GitWork::WorktreeAbandon { repo, piece, .. } => {
             bound(root, asker.cwd.as_deref(), &ask.workspace)
                 .and_then(|()| at_or_above(root, asker.cwd.as_deref(), repo, piece))
         }
@@ -425,6 +428,37 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
                 now,
                 &mut say,
             )
+        }
+        // The piece log a sandboxed chat may not write (#8357), written for it only where the
+        // folder's claim lets it: a folder another live chat holds is refused, naming it. The
+        // folder is read in its checked clone, as the chat's other branch folder asks are.
+        GitWork::WorktreeDone { repo, piece } | GitWork::WorktreeAbandon { repo, piece, .. } => {
+            let what = match &ask.work {
+                GitWork::WorktreeAbandon { reason, .. } => {
+                    crate::pieces::Declaration::Abandoned { reason }
+                }
+                _ => crate::pieces::Declaration::Done,
+            };
+            let folder = crate::worktree::Located {
+                workspace: ask.workspace.clone(),
+                repo: repo.clone(),
+                piece: piece.clone(),
+            };
+            let held = git::isolation().unwrap_or_default();
+            let ran = in_a_checked_folder(root, &ask.workspace, repo, piece, &held, || {
+                crate::piececlaim::declaring(
+                    root,
+                    &folder,
+                    &who(asker),
+                    asker.live.as_deref(),
+                    || crate::piececmd::declare_at(root, &folder, what, &who(asker), now, &mut say),
+                )
+            });
+            match ran {
+                Ok(Ok(code)) => code,
+                Ok(Err(why)) | Err(NotRun::Repo(why)) => return no(why),
+                Err(NotRun::Folder(why)) => return no(why.to_string()),
+            }
         }
         // Answered before anything above was asked ([`claim`]), and never reaches here.
         GitWork::WorktreeClaim { .. } => unreachable!("a claim is answered before any check"),
@@ -1045,6 +1079,8 @@ fn touched(root: &Path, ws: &str, work: &GitWork) -> Vec<PathBuf> {
         | GitWork::WorktreeUpdate { repo, .. }
         | GitWork::WorktreePush { repo, .. }
         | GitWork::WorktreeRemove { repo, .. }
+        | GitWork::WorktreeDone { repo, .. }
+        | GitWork::WorktreeAbandon { repo, .. }
         | GitWork::CloneUpdate { repo, .. } => {
             if crate::contain::workspace_name_ok(ws) {
                 // `piececmd::add` refuses a name `folder` refuses before git runs.

@@ -231,6 +231,30 @@ impl Recorded for ConfirmedRecorded {
             .map(|(_, chat, _)| chat)
     }
 
+    fn holds_head(
+        &self,
+        project: &Path,
+        chat: &str,
+        host: &str,
+        repo_id: u64,
+        branch: &str,
+        oid: &str,
+    ) -> bool {
+        // Another chat's branch, by the app's own record, is never this one's to update.
+        if self
+            .branch_owner(host, repo_id, branch)
+            .is_some_and(|owner| owner != chat)
+        {
+            return false;
+        }
+        self.confirmed_for(project)
+            .into_iter()
+            .filter(|(repo, _)| repo.host == host && repo.repo_id == repo_id)
+            .any(|(_, clone)| {
+                purlis_core::piececlaim::holds_branch_at(project, chat, &clone, branch, oid)
+            })
+    }
+
     fn own_branches(&self, project: &Path, chat: &str, host: &str, repo_id: u64) -> Vec<String> {
         let Ok(project_id) = purlis_core::scaffold::planefile::id_to_hold_by(project) else {
             return Vec::new();

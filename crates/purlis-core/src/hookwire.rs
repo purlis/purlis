@@ -2361,6 +2361,19 @@ pub enum GitWork {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         keep_branches: bool,
     },
+    /// `purlis worktree done` (#8357): the branch folder `<repo>/<piece>` of the ask's
+    /// workspace, which the chat stands in or above, declared finished in the workspace's piece
+    /// log, which a sandboxed chat may not write. Held to the folder's claim: a folder another
+    /// live chat holds is refused, and only the holder's declaration lets its claim go. A kind
+    /// of its own, so an app that does not know it answers nothing and declares nothing.
+    WorktreeDone { repo: String, piece: String },
+    /// `purlis worktree abandon "<reason>"` (#8357): [`GitWork::WorktreeDone`]'s twin, the
+    /// folder declared given up, with why.
+    WorktreeAbandon {
+        repo: String,
+        piece: String,
+        reason: String,
+    },
     /// **The guard's question before plain git writes a branch folder** (#3931): may this chat
     /// `act` in the folder `<repo>/<piece>` of the ask's workspace? The app runs no git: it
     /// judges the folder's claim against the chats it has, and takes the folder for the chat
@@ -2418,7 +2431,9 @@ impl ClaimAct {
             crate::piececlaim::Act::Commit => Some(Self::Commit),
             crate::piececlaim::Act::Update => Some(Self::Update),
             crate::piececlaim::Act::Push => Some(Self::Push),
-            crate::piececlaim::Act::Remove | crate::piececlaim::Act::Write => None,
+            crate::piececlaim::Act::Remove
+            | crate::piececlaim::Act::Write
+            | crate::piececlaim::Act::Declare => None,
         }
     }
 }

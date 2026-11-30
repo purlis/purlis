@@ -445,6 +445,9 @@ pub struct ChatPolicy {
     /// The branches each repo's last advertisement for a push named, as the listener told the
     /// proxy, keyed by `(host, repo path)`.
     advertised: Mutex<HashMap<(String, String), HashSet<String>>>,
+    /// Where a pull request's head is asked whether this chat holds it in a branch folder of its
+    /// own (#8356), when the record names no tip of the chat's on it.
+    held: Option<HeldHeads>,
 }
 
 /// The tip the chat last put on a branch, `(host, forge repo id, branch)`: asked at **every update**
@@ -456,6 +459,15 @@ pub type TipSource = Arc<dyn Fn(&str, u64, &str) -> Option<OwnedTip> + Send + Sy
 /// The branches of a repo the chat's record holds, `(host, forge repo id)`: asked each time an
 /// advertisement is noted, never kept.
 pub type RecordedBranches = Arc<dyn Fn(&str, u64) -> Vec<String> + Send + Sync>;
+
+/// **Whether this chat holds a pull request's head in a branch folder of its own** (#8356),
+/// `(host, forge repo id, branch, the head's tip as the forge says it)`: asked at **every**
+/// update-branch or rebase whose head the record names no tip of the chat's on, and never kept.
+/// The app answers yes only where the branch is checked out in a branch folder this chat holds
+/// by its claim, the folder's own `HEAD` is that very tip, and the app's record names no other
+/// chat as the branch's owner: a branch the person pushed from their own terminal for the chat.
+/// `None`, or no, refuses as before.
+pub type HeldHeads = Arc<dyn Fn(&str, u64, &str, &str) -> bool + Send + Sync>;
 
 /// The kind, path segments, query and host of a request, for the hand-off of a held act.
 pub(super) type HeldRoute = (Kind, Vec<String>, Vec<(String, String)>, String);
@@ -499,7 +511,16 @@ impl ChatPolicy {
             tips: None,
             recorded: None,
             advertised: Mutex::new(HashMap::new()),
+            held: None,
         }
+    }
+
+    /// Ask `held` whether this chat holds a pull request's head in a branch folder of its own,
+    /// where the record names no tip of its on it ([`HeldHeads`], #8356).
+    #[must_use]
+    pub fn with_held_heads(mut self, held: HeldHeads) -> Self {
+        self.held = Some(held);
+        self
     }
 
     /// Read the tip of a branch from `tips` at each update, in place of what this policy kept.
@@ -1345,15 +1366,30 @@ impl ChatPolicy {
         if !head.repo.eq_ignore_ascii_case(&repo.path) || repo.protects(&head.branch) {
             return false;
         }
-        let own = self
-            .own_branches
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        self.tip_in(&own, repo, &head.branch).is_some_and(|tip| {
-            !tip.fast_forward_only
-                && !head.oid.is_empty()
-                && tip.tip.eq_ignore_ascii_case(&head.oid)
-        })
+        if head.oid.is_empty() {
+            return false;
+        }
+        let recorded = {
+            let own = self
+                .own_branches
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            self.tip_in(&own, repo, &head.branch)
+        };
+        match recorded {
+            Some(tip) => !tip.fast_forward_only && tip.tip.eq_ignore_ascii_case(&head.oid),
+            // No tip of the chat's on it: a branch the person pushed for the chat, held in a
+            // branch folder of the chat's own at the forge's very tip (#8356). Never a head the
+            // chat holds by the person's Allow, which the arm above keeps. The operator's ruling
+            // of 2026-11-30 accepts this rule with exactly its checks: the exact commit, a folder
+            // the chat claims, no other chat recorded as the branch's owner, and never a
+            // protected, default or forked head. The claim is in the workspace's piece log, which
+            // an unsandboxed chat could write; that residue was ruled acceptable with them.
+            None => match (&self.held, repo.project_id) {
+                (Some(held), Some(repo_id)) => held(&repo.host, repo_id, &head.branch, &head.oid),
+                _ => false,
+            },
+        }
     }
 }
 

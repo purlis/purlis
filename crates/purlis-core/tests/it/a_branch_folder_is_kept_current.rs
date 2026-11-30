@@ -1791,3 +1791,64 @@ fn a_piece_with_no_commits_moved_onto_a_branch_ahead_of_main_lands_exactly_on_it
         "{said}"
     );
 }
+
+/// What the app's update is reached with for a chat that runs unsandboxed.
+fn for_a_chat() -> Reach<'static> {
+    Reach {
+        for_a_chat: true,
+        ..Reach::default()
+    }
+}
+
+/// #8369: a chat's plain update of a branch already on the forge never rewrites what was pushed:
+/// the base is merged in instead of the branch rebased onto it, said so, and the push that
+/// follows is a fast-forward of what the forge had, which no chat needs a force-push for.
+#[test]
+fn a_pushed_branch_a_chat_updates_plainly_is_merged_and_pushes_as_a_fast_forward() {
+    purlis_core::unsteered!();
+    let w = world();
+    let piece = pushed_piece(&w, "p1");
+    let published = forge_has(&w, "p1");
+    w.they_commit("new.txt", "new\n");
+
+    let (code, said) = update(&w, "p1", &start(None), &for_a_chat());
+
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("merged in rather than rebased"), "{said}");
+    let ancestor = |old: &str, new: &str| {
+        support::git_tried(&piece, &["merge-base", "--is-ancestor", old, new])
+            .status
+            .success()
+    };
+    assert!(
+        ancestor(&published, "HEAD"),
+        "the pushed commit is kept: {said}"
+    );
+    assert!(piece.join("new.txt").is_file(), "the base came in: {said}");
+    let (code, said) = push(&w, "p1");
+    assert_eq!(code, 0, "{said}");
+    let now = forge_has(&w, "p1");
+    assert_eq!(now, out(&piece, &["rev-parse", "HEAD"]));
+    assert!(
+        ancestor(&published, &now),
+        "a fast-forward of what the forge had"
+    );
+}
+
+/// #8369: a branch that was never pushed has nothing a rebase could rewrite for anyone else, so
+/// a chat's plain update still rebases it.
+#[test]
+fn a_branch_never_pushed_is_still_rebased_by_a_chat_s_plain_update() {
+    purlis_core::unsteered!();
+    let w = world();
+    let (code, cut) = add(&w, "p1", None);
+    assert_eq!(code, 0, "{cut}");
+    commit_in(&w.piece("p1"), "mine.txt", "mine\n");
+    w.they_commit("new.txt", "new\n");
+
+    let (code, said) = update(&w, "p1", &start(None), &for_a_chat());
+
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("is rebased onto"), "{said}");
+    assert!(!said.contains("merged in"), "{said}");
+}
