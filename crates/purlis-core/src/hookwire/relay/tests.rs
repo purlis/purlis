@@ -709,6 +709,107 @@ fn a_permission_ask_whose_host_is_lost_before_it_is_held_is_never_held() {
     );
 }
 
+/// #3800: a host lost while the window raises its ask, before the ask is held, lets it go as it
+/// is held: its host is told it ended, the window holds nothing, and an answer says why.
+#[test]
+fn a_permission_ask_whose_host_is_lost_while_the_window_raises_it_goes_as_it_is_held() {
+    use std::sync::{OnceLock, Weak};
+    let hooks = some_hook_asks();
+    let raised = Arc::new(Mutex::new(None));
+    let me: Arc<OnceLock<Weak<Heeding>>> = Arc::new(OnceLock::new());
+    let (window, holding) = a_window();
+    let heeding = Arc::new(Heeding::new(Hearing {
+        permission: {
+            let raise = crate::hookwire::permission::held_told_or_given_up(
+                Arc::clone(&hooks),
+                Arc::new(|| {}),
+                {
+                    let raised = Arc::clone(&raised);
+                    Arc::new(move |r: &crate::harness::asks::Raised| {
+                        *raised.lock().unwrap() = Some(r.id.clone());
+                    })
+                },
+                Arc::new(|_| {}),
+            );
+            let me = Arc::clone(&me);
+            Box::new(move |asked| {
+                let waiting = raise(asked);
+                // The link goes down as the window raises it.
+                if let Some(heeding) = me.get().and_then(Weak::upgrade) {
+                    heeding.lost_its_host(LINK);
+                }
+                waiting
+            })
+        },
+        ..the_windows(&window, &holding)
+    }));
+    me.set(Arc::downgrade(&heeding)).ok();
+    heeding.linked(LINK);
+    assert!(heeding.admit(LINK, 7, &a_permission(), &nothing()));
+
+    let replied = a_permission_heard(&heeding, LINK, 7);
+
+    assert_eq!(
+        replied.recv_timeout(Duration::from_secs(10)),
+        Ok(Replied::Ended)
+    );
+    let now = Instant::now();
+    assert!(hooks.pending(now).is_empty(), "the window still holds it");
+    let id = raised
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("the window raised it");
+    assert_eq!(
+        hooks.answer("3", &id, "allow", the_person(), now),
+        Err(crate::harness::asks::Refused::LinkDown)
+    );
+    assert!(heeding.held.lock().unwrap().is_empty());
+}
+
+/// A permission ask that will not be heard here keeps no mark, and its host is told it ended.
+#[test]
+fn a_permission_ask_not_begun_keeps_no_mark_and_its_host_is_told_it_ended() {
+    let heeding = a_heeding();
+    assert!(heeding.admit(LINK, 7, &a_permission(), &nothing()));
+    let (replies, replied) = mpsc::channel();
+    let reply: Reply = Arc::new(move |r| {
+        let _ = replies.send(r);
+    });
+
+    heeding.not_begun(LINK, 7, &reply);
+
+    assert_eq!(replied.try_recv(), Ok(Replied::Ended));
+    assert!(heeding.held.lock().unwrap().is_empty(), "a mark is kept");
+}
+
+/// A host's word that a hook left, heard before its ask is held, is kept: the ask is never
+/// raised, and a link lost later has nothing of it to let go of.
+#[test]
+fn a_hook_that_left_before_its_ask_is_held_is_never_raised() {
+    let hooks = some_hook_asks();
+    let heeding = a_heeding_holding_in(&hooks);
+    assert!(heeding.admit(LINK, 7, &a_permission(), &nothing()));
+
+    heeding.hear(
+        LINK,
+        9,
+        Heard::Left {
+            of: 7,
+            closed: true,
+        },
+        nothing(),
+    );
+    let replied = a_permission_heard(&heeding, LINK, 7);
+
+    assert_eq!(
+        replied.recv_timeout(Duration::from_secs(10)),
+        Ok(Replied::Ended)
+    );
+    assert!(hooks.pending(Instant::now()).is_empty(), "it was raised");
+    assert!(heeding.held.lock().unwrap().is_empty());
+}
+
 /// The ask a host's link takes after one it lost goes on as before: the mark is that line's.
 #[test]
 fn a_permission_ask_taken_after_its_host_was_lost_is_held() {

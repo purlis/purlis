@@ -1337,12 +1337,14 @@ pub const TOO_MANY_SECRET_EXECS: &str =
 
 /// **A permission ask from the time its line is taken** (#3800). It is taken in the order the
 /// lines came ([`Heeding::admit`]) and held on a thread of its own, so its host can be lost in
-/// between: a mark taken then says so, and the ask is let go of as it is held.
+/// between, or its hook leave: a mark taken then says so, and the ask is let go of as it is
+/// held.
 enum Hold {
     /// Taken, not yet held.
     Taken,
-    /// Taken, and its host lost before it was held: nothing waits for its answer.
-    Lost,
+    /// Taken, and gone before it was held, as it is told when let go of: its host lost, or its
+    /// hook left. Nothing waits for its answer.
+    Gone(Left),
     /// Held in the window, and what it is told if it ends unanswered.
     Holding(LetGo),
 }
@@ -1420,7 +1422,7 @@ impl Heeding {
             // One taken and not yet held is let go of as it is held.
             for (_, hold) in held.iter_mut().filter(|((on, _), _)| *on == link) {
                 if matches!(hold, Hold::Taken) {
-                    *hold = Hold::Lost;
+                    *hold = Hold::Gone(Left::Lost);
                 }
             }
             held.extract_if(|(on, _), hold| *on == link && matches!(hold, Hold::Holding(_)))
@@ -1574,9 +1576,21 @@ impl Heeding {
             Heard::Reason(said) => (self.hearing.reason)(said),
             Heard::Permission(asked) => self.hold((link, id), asked, &reply),
             Heard::Left { of, closed } => {
-                let left = lock(&self.held).remove(&(link, of));
+                let why = if closed { Left::Closed } else { Left::TimedOut };
+                let left = {
+                    let mut held = lock(&self.held);
+                    match held.get_mut(&(link, of)) {
+                        Some(hold @ Hold::Taken) => {
+                            // Not yet held: it is never raised.
+                            *hold = Hold::Gone(why);
+                            None
+                        }
+                        Some(Hold::Holding(_)) => held.remove(&(link, of)),
+                        _ => None,
+                    }
+                };
                 if let Some(Hold::Holding(left)) = left {
-                    left(if closed { Left::Closed } else { Left::TimedOut });
+                    left(why);
                 }
             }
             Heard::AskerGone { connection } => {
@@ -1602,8 +1616,8 @@ impl Heeding {
     /// Holds a permission ask, handed on as `id` over its link, here until it is answered, the
     /// host lets it go or is lost, or it is past its deadline.
     fn hold(&self, id: (u64, u64), asked: PermissionAsked, reply: &Reply) {
-        // Its host lost since its line was taken: the window never raises it.
-        if matches!(lock(&self.held).get(&id), Some(Hold::Lost)) {
+        // Its host lost, or its hook gone, since its line was taken: the window never raises it.
+        if matches!(lock(&self.held).get(&id), Some(Hold::Gone(_))) {
             lock(&self.held).remove(&id);
             reply(Replied::Ended);
             return;
@@ -1618,16 +1632,16 @@ impl Heeding {
             reply(Replied::NotHeld);
             return;
         };
-        // Its host lost while the window raised it: it goes as it came.
-        let lost = {
+        // Gone while the window raised it: it goes as it came.
+        let gone = {
             let mut held = lock(&self.held);
             match held.insert(id, Hold::Holding(left)) {
-                Some(Hold::Lost) => held.remove(&id),
+                Some(Hold::Gone(why)) => held.remove(&id).map(|hold| (why, hold)),
                 _ => None,
             }
         };
-        if let Some(Hold::Holding(left)) = lost {
-            left(Left::Lost);
+        if let Some((why, Hold::Holding(left))) = gone {
+            left(why);
             reply(Replied::Ended);
             return;
         }
