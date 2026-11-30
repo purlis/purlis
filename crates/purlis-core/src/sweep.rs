@@ -248,7 +248,9 @@ pub struct Failure {
 }
 
 /// Why a removal failed (design §3.9). The words are phase 2's and 3's.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "kind", content = "of", rename_all = "snake_case")]
 pub enum FailWhy {
     InUse,
     NoPermission(String),
@@ -353,8 +355,11 @@ impl From<PruneKept> for Kept {
     }
 }
 
-/// **How a finished folder stands** (design §2.2's sub-status).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// **How a finished folder stands** (design §2.2's sub-status), as the Repos view reads it
+/// too ([`crate::reposmodel::FolderState::Finished`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "kind", content = "of", rename_all = "snake_case")]
 pub enum Removal {
     Due,
     Proposed(Because),
@@ -380,7 +385,9 @@ pub enum Removal {
 }
 
 /// **Why a finished folder is proposed and not removed** (design §3.8).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "kind", content = "of", rename_all = "snake_case")]
 pub enum Because {
     NotChosenYet,
     Listed,
@@ -395,7 +402,9 @@ pub enum Because {
 }
 
 /// Why an entry purlis stopped working on was set aside (design §3.4).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "kind", content = "of", rename_all = "snake_case")]
 pub enum SetAsideWhy {
     ChangedAfterRemoval,
     CouldNotPutBack(FailWhy),
@@ -479,6 +488,7 @@ pub struct LastCommit {
 
 /// What became of a removed folder's branch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum BranchFate {
     Kept,
@@ -488,20 +498,35 @@ pub enum BranchFate {
 
 /// Why a folder was removed (design §3.6, §7.1), as a line's `why` writes it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[cfg_attr(feature = "specta", specta(rename = "RemovedWhy"))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Why {
-    PrMerged { number: u64, forge: String },
-    MergedElsewhere { number: u64, into: String },
+    PrMerged {
+        #[cfg_attr(feature = "specta", specta(type = f64))]
+        number: u64,
+        forge: String,
+    },
+    MergedElsewhere {
+        #[cfg_attr(feature = "specta", specta(type = f64))]
+        number: u64,
+        into: String,
+    },
     OnBase,
     Carried,
     InHistory,
-    ClosedPushed { number: u64 },
+    ClosedPushed {
+        #[cfg_attr(feature = "specta", specta(type = f64))]
+        number: u64,
+    },
     NothingLeft,
     NoBranch,
     YouRemoved,
     YouDeletedBranch,
     YouDiscarded,
-    ByChat { chat: u32 },
+    ByChat {
+        chat: u32,
+    },
     FromTerminal,
 }
 
