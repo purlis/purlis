@@ -23,7 +23,7 @@ import { focusLandsOnANamedElement } from "../dialog/closed.testkit";
 import type { Going } from "../dialog/confirmWords";
 import { Panel } from "../panel/Panel";
 import { CutRoom, CutWords, useCutRoom } from "./CutWords";
-import { denseRowInset, expectCutAtWords, untilFitted } from "./cutAtWords.testkit";
+import { denseRowInset, expectCutAtWords, untilFitted, type RowInset } from "./cutAtWords.testkit";
 import { ROWS, type CutRow } from "./cutWords.testkit";
 import { ListFoldSection } from "./Fold";
 import { List, ListRow, listScroller } from "./List";
@@ -56,10 +56,10 @@ const going = (row: CutRow): Going => ({
   size: { state: "known", total: row.tenths * 1e8, measured_at: MEASURED_AT, stale: false },
 });
 
-/** **One folder's row**: its name cut to what its size leaves it, in C81's giving-way order. */
-function FolderRow({ row }: { row: CutRow }) {
+/** **One folder's row**: its name cut to what its size leaves it, in C81's giving-way order.
+ *  `around` is the row's room around its parts, read once by the list's owner (#8435). */
+function FolderRow({ row, around: { inset, gap } }: { row: CutRow; around: RowInset }) {
   const room = useCutRoom();
-  const { inset, gap } = denseRowInset();
   const given = giveWay(
     { name: row.name, trail: [], size: `${(row.tenths / 10).toFixed(1)} GB`, gap },
     Math.max(0, room.width - inset),
@@ -85,6 +85,7 @@ function ChosenToConfirm({ chosen: first = [] }: { chosen?: readonly string[] })
   const [chosen, setChosen] = useState<Selection>(() => new Set(first));
   const [asking, setAsking] = useState<readonly Going[] | null>(null);
   const [said, setSaid] = useState("Nothing asked");
+  const [around] = useState(denseRowInset);
   const scroller = useRef<HTMLDivElement>(null);
   const open = () => {
     const ids = chosen === "all" ? new Set(ROWS.map((row) => row.id)) : chosen;
@@ -141,7 +142,7 @@ function ChosenToConfirm({ chosen: first = [] }: { chosen?: readonly string[] })
                   named
                 >
                   {inRepo(repo).map((row) => (
-                    <FolderRow key={row.id} row={row} />
+                    <FolderRow key={row.id} row={row} around={around} />
                   ))}
                 </ListFoldSection>
               ))}

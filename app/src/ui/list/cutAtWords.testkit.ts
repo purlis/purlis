@@ -76,24 +76,34 @@ export async function untilFitted(inside: HTMLElement): Promise<void> {
   );
 }
 
-/** **A geometry token in px**, as the theme resolves it now: the computed length of a padding
- *  set to it, on an element no layout is asked of. */
-function tokenPx(token: string): number {
-  const probe = document.createElement("span");
-  probe.style.paddingInlineStart = `var(${token})`;
-  document.body.append(probe);
-  const px = parseFloat(getComputedStyle(probe).paddingInlineStart);
-  probe.remove();
-  return px;
+/** A dense row's room around its parts, in px (`denseRowInset`). */
+export interface RowInset {
+  /** What the list body's padding and the row's take from the list's width, both ends. */
+  inset: number;
+  /** The row's gap between its parts. */
+  gap: number;
 }
 
 /**
  * **What a dense list's row takes from its list's width around its parts**, in px: the list
  * body's own padding (`--space-2`) and the dense row's (`--space-3`) at each end, and the row's
- * gap between parts (`--space-3`), read from the tokens `list.css` draws them with.
+ * gap between parts (`--space-3`), read from the tokens `list.css` draws them with, as the theme
+ * resolves them now: the computed paddings of one probe set to them, on an element no layout is
+ * asked of.
+ *
+ * **Read once for a list, by its owner, and handed to its rows, never read in each row** (#8435):
+ * each read puts the probe in the page and asks its style, which makes the engine resolve the
+ * page's style again, and a row is drawn again whenever its room is told its width or its font.
+ * Read in each of 170 rows, the reads alone held WebKit for seconds before a play's first step.
  */
-export function denseRowInset(): { inset: number; gap: number } {
-  const body = tokenPx("--space-2");
-  const row = tokenPx("--space-3");
+export function denseRowInset(): RowInset {
+  const probe = document.createElement("span");
+  probe.style.paddingInlineStart = "var(--space-2)";
+  probe.style.paddingInlineEnd = "var(--space-3)";
+  document.body.append(probe);
+  const style = getComputedStyle(probe);
+  const body = parseFloat(style.paddingInlineStart);
+  const row = parseFloat(style.paddingInlineEnd);
+  probe.remove();
   return { inset: 2 * body + 2 * row, gap: row };
 }

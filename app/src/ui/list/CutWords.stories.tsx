@@ -11,6 +11,7 @@
  * baseline in Chromium and WebKit (`docs/component-stories.md`).
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { useState } from "react";
 import { expect, within } from "storybook/test";
 import { agoSaid } from "../../ages";
 import { useNow } from "../../rowClock";
@@ -26,7 +27,7 @@ import { Panel } from "../panel/Panel";
 import { CutRoom, CutWords, useCutRoom } from "./CutWords";
 import { List, ListRow } from "./List";
 import { RowLabel, RowTrail } from "./Row";
-import { denseRowInset, expectCutAtWords, untilFitted } from "./cutAtWords.testkit";
+import { denseRowInset, expectCutAtWords, untilFitted, type RowInset } from "./cutAtWords.testkit";
 import { ELLIPSIS, giveWay } from "./wordCut";
 
 // The rows below are this file's own data (spec R-569): copied, never imported from a prototype.
@@ -230,13 +231,15 @@ export const GivingWayAtThreeWidths: Story = {
 /** **A sidebar's Repos list**: 168 folders in two repos, each name cut to what the row's repo
  *  tag and size leave it. */
 function SidebarFolders() {
+  // Read once for the list and handed to its rows (#8435).
+  const [around] = useState(denseRowInset);
   return (
     <Panel variant="side">
       <div style={{ inlineSize: "300px", blockSize: "480px", overflow: "auto" }}>
         <CutRoom>
           <List aria-label="Folders" size="sm">
             {FOLDERS.map((folder) => (
-              <SidebarRow key={folder.id} {...folder} />
+              <SidebarRow key={folder.id} {...folder} around={around} />
             ))}
           </List>
         </CutRoom>
@@ -251,14 +254,16 @@ function SidebarRow({
   repo,
   name,
   size,
+  around: { inset, gap },
 }: {
   id: string;
   repo: string;
   name: string;
   size: string;
+  /** The row's room around its parts, read once by the list (`SidebarFolders`). */
+  around: RowInset;
 }) {
   const room = useCutRoom();
-  const { inset, gap } = denseRowInset();
   const tag = repo === "purlis" ? undefined : repo;
   const given = giveWay(
     { name, trail: [], tag, size, gap },
