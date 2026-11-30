@@ -709,9 +709,9 @@ point asks it.
 | 3 | Fail closed: an unknown `pretooluse*`/`posttooluse*` hook word answers block (exit 2), and a crash in a PreToolUse hook refuses the call | `crates/purlis-cli/src/main.rs:2266` (`is_a_tool_hook`), `:2290` (`BLOCK = 2`); `crates/purlis-cli/src/guard.rs:454` (`refuse_on_a_crash`) | `guards.shape` |
 | 4 | No override exists: no config key, environment variable or switch lifts a denial; the only way past is the person running the command themselves | `crates/purlis-core/src/toolgate.rs:75` (`OVERRIDE_NOTE`) | `guards.shape` |
 | 5 | Retry-shaped arms (rider, forge/charter substitution, dispatch text, hook skip, handoff brief, branch git) name the shape to retry and drop the override note | `crates/purlis-core/src/toolgate.rs:92` (`RETRY_SHAPED`) | `guards.shape` |
-| 6 | The arm order is fixed (first refusal wins): caps, A, A2, A3, A3b, A3c, A3d, A4, A5, A6, A7, A7d, A7e, A7b, A7c, A8, A9, A9b, A10 | `crates/purlis-core/src/toolgate.rs:236` (`arms!`), `:424` (`fn arms`) | `guards.shape` |
+| 6 | The arm order is fixed (first refusal wins): caps, A, A2, A3, A3b, A3c, A3d, A4, A5, A6, A7, A7d, A7e, A7b, A7c, A8, A9, A9b, A9c, A10 | `crates/purlis-core/src/toolgate.rs:236` (`arms!`), `:424` (`fn arms`) | `guards.shape` |
 | 7 | Caps come before every arm: a command over 128 KiB, nested deeper than 8, run through more than 64 wrapper layers, or nested more than 16 commands deep is refused as `too-big-to-check` | `crates/purlis-core/src/toolgate.rs:396` (`verdict`); `crates/purlis-core/src/guardcaps.rs:47`, `:54`, `:59`, `:63` | `guards.shape` |
-| 8 | Plane gate: A2, A3, A3b, A3c, A3d, A4, A7, A7b, A7c, A7d, A7e, A9, A9b and A10 run only inside a plane; A, A5, A6 and A8 run in any directory | `crates/purlis-core/src/toolgate.rs:424` (`plane: Option<&Plane>`) | `guards.shape` |
+| 8 | Plane gate: A2, A3, A3b, A3c, A3d, A4, A7, A7b, A7c, A7d, A7e, A9, A9b and A10 run only inside a plane; A, A5, A6, A8 and A9c run in any directory | `crates/purlis-core/src/toolgate.rs:424` (`plane: Option<&Plane>`) | `guards.shape` |
 | 9 | A (leak guard) comes first and is never switchable | `crates/purlis-core/src/toolgate.rs:429` | `secrets` |
 | 10 | A2: one credential per forge (no SSH, no signing) | `crates/purlis-core/src/toolgate.rs:443` (calls `credguard`) | `guards.credential` |
 | 11 | A3: no branch move (`checkout`/`switch`, branch-creating and detach options) in the plane root's shared working tree | `crates/purlis-core/src/planeroot.rs:3189`; lists `:102` (`BRANCH_MOVERS`), `:107`, `:118`; alias hops `:244` (`MAX_ALIAS_HOPS = 4`), checkout operands `:154` (32) | `guards.plane` |
@@ -728,6 +728,7 @@ point asks it.
 | 22 | A8: a commit that skips hooks | `crates/purlis-core/src/toolgate.rs:627` (calls `commitguard`) | `guards.save` |
 | 23 | A9: in a sandboxed chat outside the root, refuse git that takes one of git's lock files on the project (18 subcommands) | `crates/purlis-core/src/projectgit.rs:103`; `:43` (`LOCKING`) | `sandbox` |
 | 24 | A9b: `git add`/`git commit` in a branch folder from a sandboxed chat; the retry is `purlis worktree commit` | `crates/purlis-core/src/toolgate.rs:657` (calls `branchgit`) | `sandbox` |
+| 24b | A9c: a chat's git that writes or deletes under `refs/purlis/` (`update-ref`, `update-ref -d`, `update-ref --stdin` whose line names one, `branch`/`tag`/`symbolic-ref` naming one, a fetch, pull or push refspec whose destination is one), any letter case; a start point read from there is not refused (R-165) | `crates/purlis-core/src/refguard.rs` (`refusal`); arm in `crates/purlis-core/src/toolgate.rs` | `guards.git` |
 | 25 | A10: a dispatch, handoff or `worktree commit/update/remove/prune` sharing its call with another command (a "rider") is refused; applies only where Claude Code holds the pre-allow | `crates/purlis-core/src/dispatchguard.rs:819` (`rider_refusal`); `:450` (`CLAUDE_CODE`) | `guards.shape` |
 
 ### prose guard

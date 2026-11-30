@@ -192,6 +192,7 @@ fn case(arm: Arm) -> Case {
             Case::plane("purlis dispatch report --outcome done \"$(cat notes.md)\"")
         }
         Arm::HookSkip => Case::plane("git commit --no-verify -m x"),
+        Arm::HiddenRefs => Case::plane("git update-ref -d refs/purlis/removed/x"),
         Arm::ProjectGit => {
             let case = Case::plane("git fetch").in_folder("workspaces/ide");
             std::fs::create_dir_all(case.root.join(".git")).unwrap();
