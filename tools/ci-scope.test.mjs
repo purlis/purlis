@@ -35,6 +35,7 @@ import {
   storiesBrowsers,
   webParts,
 } from "./ci-scope.mjs";
+import { sourceOf } from "./fixture-images.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const CI_TOOLS = new Set(["coldstart-linux.sh", "ci-scope.mjs", "no-orphans.sh"]);
@@ -1127,6 +1128,98 @@ test("Pool setup's walks on Docker and on a kind cluster run on a pull request t
     ci.slice(ci.indexOf("\n  changes:\n"), ci.indexOf("\n  rust:\n")),
     /\bpool-setup: \$\{\{ steps\.scope\.outputs\.pool-setup \}\}/,
   );
+});
+
+// **What Pool setup's run reads, found from the run itself** (#8457): the steps of the scenario
+// legs that only Pool setup's leg runs (`if: ... matrix.pool`), each repository path they name,
+// and what those name in turn: a script or composite action they run, the `npm run` script they
+// start, a tool's relative imports, and, for an image manifest (`fixture-images.mjs`'s), every
+// file a fixture's image is built from, as the tool itself reads it (`sourceOf`). Only tracked
+// files count, so a path the run writes (`operator/target/...`) is never one; a folder named
+// counts as every file in it. Comment lines are not read: a path a comment mentions is not run.
+function poolSetupReads() {
+  const tracked = git("ls-files");
+  const trackedSet = new Set(tracked);
+  const uncommented = (text) =>
+    text
+      .split("\n")
+      .filter((line) => !/^\s*(#|\/\/)/.test(line))
+      .join("\n");
+  const named = (text, base = "") =>
+    [...uncommented(text).matchAll(/(?:\.\/)?([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.@-]+)+)/g)].map((m) =>
+      posix.normalize(posix.join(base, m[1])),
+    );
+  const filesOf = (path) =>
+    trackedSet.has(path) ? [path] : tracked.filter((file) => file.startsWith(`${path}/`));
+
+  const ci = read(".github/workflows/ci.yml");
+  const from = ci.indexOf("    steps: &scenario-steps\n");
+  const rest = ci.slice(from);
+  const block = rest.slice(0, rest.search(/\n  [a-z][a-z0-9-]*:\n/));
+  const steps = block.split(/\n      - /).filter((step) => /^\s*if: .*(?<!!)\bmatrix\.pool\b/m.test(step));
+  assert.ok(steps.length > 0, "the scenario legs have steps only Pool setup's leg runs");
+
+  const found = new Set();
+  const queue = [];
+  const add = (paths) => {
+    for (const path of paths)
+      for (const file of filesOf(path))
+        if (!found.has(file)) {
+          found.add(file);
+          queue.push(file);
+        }
+  };
+  const scripts = JSON.parse(read("app/package.json")).scripts;
+  for (const step of steps) {
+    add(named(step));
+    const dir = /^\s*working-directory: (\S+)$/m.exec(step)?.[1] ?? "";
+    for (const [, script] of uncommented(step).matchAll(/\bnpm run (\S+)/g))
+      if (dir === "app" && scripts[script]) add(named(scripts[script], "app"));
+  }
+  while (queue.length > 0) {
+    const file = queue.shift();
+    const text = read(file);
+    if (/\.(sh|mjs)$/.test(file) || /^\.github\/actions\/[^/]+\/action\.ya?ml$/.test(file)) add(named(text));
+    if (file.endsWith(".mjs"))
+      for (const [, spec] of text.matchAll(/\bfrom\s+"(\.{1,2}\/[^"]+)"/g))
+        add([posix.normalize(posix.join(posix.dirname(file), spec))]);
+    if (file.endsWith(".json")) {
+      let fixtures;
+      try {
+        fixtures = JSON.parse(text).fixtures;
+      } catch {
+        fixtures = undefined;
+      }
+      if (fixtures && typeof fixtures === "object")
+        for (const fixture of Object.values(fixtures)) {
+          const reads = [];
+          sourceOf(fixture, (path) => (reads.push(path), read(path)));
+          add(reads);
+        }
+    }
+  }
+  return [...found].sort();
+}
+
+test("a pull request that changes anything Pool setup's run reads runs Pool setup", () => {
+  const reads = poolSetupReads();
+  // The walk is held to finding what it is for, so a change to how the run is written cannot
+  // leave it finding nothing and passing.
+  for (const path of [
+    "tests/kind-cluster/up.sh",
+    "operator/build-here.sh",
+    "runner-image/build-here.sh",
+    "runner-image/base.json",
+    "runner-image/Dockerfile",
+    "tools/fixture-images.mjs",
+    "tests/parity/fixture-images.json",
+    "tests/remote-docker/sshd.Dockerfile",
+    "app/e2e/wdio.pool.conf.ts",
+    ".github/actions/kind/action.yml",
+  ])
+    assert.ok(reads.includes(path), `the walk finds ${path}`);
+  const missed = reads.filter((path) => !gatesOf({ event: "pull_request", paths: [path] })["pool-setup"]);
+  assert.deepEqual(missed, [], "every file Pool setup's run reads is in its gate (GATES[\"pool-setup\"])");
 });
 
 test("a draft pull request runs no macOS job but app builds, and marking it ready starts the run that does", () => {
