@@ -3725,7 +3725,8 @@ fn a_chat_whose_project_settings_stop_passing_is_started_again_by_the_core_with_
 
     let started = held
         .contain_project_settings(chat)
-        .expect("started again on its conversation");
+        .expect("started again on its conversation")
+        .expect("a chat not hibernated is restarted");
     assert!(!held.asks_open_for(chat), "the old run's ask is refused");
     let open: Vec<u32> = held
         .chats()
@@ -7808,9 +7809,10 @@ fn a_close_while_a_hibernation_is_in_flight_ends_its_run_superseded_in_the_host_
         "its answer is to come"
     );
 
-    let closed = held.close_chat(session);
+    // The client still lists it until the hibernation's answer comes, so it answers the
+    // close `Ok`, as the real one does: what is asserted is the log the host keeps.
+    held.close_chat(session).expect("the client lets go of it");
 
-    assert!(closed.is_err(), "the host no longer holds it: {closed:?}");
     assert_eq!(
         own_run_lines(&logs),
         [
@@ -7829,6 +7831,63 @@ fn a_close_while_a_hibernation_is_in_flight_ends_its_run_superseded_in_the_host_
     );
     assert_eq!(held.hibernated().of(session), None);
     assert!(!held.hibernated().settle(session), "nothing left to settle");
+}
+
+#[test]
+fn a_close_that_finds_the_program_gone_as_its_hibernation_before_its_end_is_heard_ends_it_superseded()
+ {
+    // #8235, 4: here the host ended its program as the hibernation, and wrote so, but its
+    // end has not reached the app. The close ends nothing on the host, and the run is ended
+    // here (#8256's review: the close's answer says nothing of the program).
+    let dir = tempfile::tempdir().expect("a directory");
+    let logs = dir.path().join("events");
+    let in_the_host = an_event_log(&logs);
+    let events = {
+        let log = in_the_host.clone();
+        hooks::Events::in_the_host(move |entry| log.record(entry).map_err(|why| why.to_string()))
+    };
+    let host = Pretend::default();
+    let (planes, _told) = planes_on(&host);
+    let planes = planes.recording_events(Some(events));
+    let plane = planes.open(&a_plane(&dir.path().join("plane")));
+    let held = planes.held(&plane).expect("it is held");
+    let session = held
+        .chats()
+        .start(&one_chat_on("/nowhere/a-harness").chats[0], STARTING)
+        .expect("the host starts it");
+    let (run, _) = a_chat_with_sub_agents(&in_the_host, plane.root(), session, &[]);
+    assert!(
+        held.hibernated()
+            .latch_and_intend(session, crate::hibernation::By::Operator)
+    );
+    host.program_gone_untold(session);
+    its_run_hibernates(
+        in_the_host.held().expect("the host's own"),
+        plane.root(),
+        session,
+        purlis_core::state::run::Cause::Operator,
+    );
+
+    // The client still lists it until the hibernation's answer comes, so it answers the
+    // close `Ok`, as the real one does: what is asserted is the log the host keeps.
+    held.close_chat(session).expect("the client lets go of it");
+
+    assert_eq!(
+        own_run_lines(&logs),
+        [
+            ("run.started".to_owned(), run.clone(), "start".to_owned()),
+            (
+                "run.moved".to_owned(),
+                run.clone(),
+                "hibernated | operator".to_owned()
+            ),
+            (
+                "run.ended".to_owned(),
+                run,
+                "completed | superseded".to_owned()
+            ),
+        ]
+    );
 }
 
 #[test]
@@ -7873,6 +7932,119 @@ fn a_key_purlis_typed_holds_no_hibernation_back() {
         .expect("the host has it");
 
     held.hibernate_chat(session).expect("it hibernates");
+}
+
+#[test]
+fn a_line_the_host_refused_still_holds_hibernate_back() {
+    // #8235, 3: a send the host refused may have reached the program in part, so its mark
+    // stays to its bound.
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, _logs, held) = hibernating_on(&host, dir.path());
+    let session = a_chat_at_rest_heard(&held, dir.path());
+    host.refuses_input(Some("the link broke"));
+
+    held.type_in_turn(
+        session,
+        crate::vaultroute::sent_as("purlis allowed the vault you asked for").as_bytes(),
+    )
+    .expect_err("the host refused it");
+
+    host.refuses_input(None);
+    assert!(crate::hibernation::facts_of(&held, session, false).line_coming);
+    assert_eq!(
+        held.hibernate_chat(session),
+        Err(crate::hibernation::Refused::Not(
+            purlis_core::rested::NotRested::LineComing
+        ))
+    );
+    assert_eq!(host.hibernated(), Vec::<u32>::new(), "nothing ended");
+}
+
+#[test]
+fn a_line_no_turn_began_on_holds_its_chat_back_for_its_bound_on_the_gate_s_clock() {
+    // #8235, 3: the 60 s lapse, as the facts a hibernation reads see it, on the clock the gate
+    // tells the time by, so a paused clock pauses it too.
+    let bound = purlis_core::dispatched::A_LINE_IS_TAKEN_WITHIN;
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let clock = crate::autohibernate::HeldClock::new();
+    let (_planes, _logs, held) = gated_on(&host, dir.path(), &clock, 99);
+    let session = a_chat_at_rest_heard(&held, dir.path());
+
+    held.type_in_turn(
+        session,
+        crate::vaultroute::sent_as("purlis allowed the vault you asked for").as_bytes(),
+    )
+    .expect("the host has it");
+
+    let facts = || crate::hibernation::facts_of(&held, session, false);
+    assert!(facts().line_coming);
+    clock.advance(bound - std::time::Duration::from_millis(1));
+    assert!(facts().line_coming, "still within its bound");
+    clock.advance(std::time::Duration::from_millis(1));
+    assert!(!facts().line_coming, "its bound passed");
+    assert_eq!(purlis_core::rested::by_hand(&facts()), Ok(()));
+}
+
+#[test]
+fn a_close_that_reaches_the_host_before_the_hibernation_ends_the_run_once() {
+    // #8235, 3 and 4: the intent is recorded, but the close reaches the host while the program
+    // still runs (the act aborted, or had not asked the host): the close ends it, and its
+    // run ends once. Which cause is kept is whichever end was written first (#8256's review):
+    // the app writes `superseded` as the close answers, and the host's `stopped | closed`
+    // after it adds nothing.
+    let dir = tempfile::tempdir().expect("a directory");
+    let logs = dir.path().join("events");
+    let in_the_host = an_event_log(&logs);
+    let events = {
+        let log = in_the_host.clone();
+        hooks::Events::in_the_host(move |entry| log.record(entry).map_err(|why| why.to_string()))
+    };
+    let host = Pretend::default();
+    let (planes, _told) = planes_on(&host);
+    let planes = planes.recording_events(Some(events));
+    let plane = planes.open(&a_plane(&dir.path().join("plane")));
+    let held = planes.held(&plane).expect("it is held");
+    let session = held
+        .chats()
+        .start(&one_chat_on("/nowhere/a-harness").chats[0], STARTING)
+        .expect("the host starts it");
+    let (run, _) = a_chat_with_sub_agents(&in_the_host, plane.root(), session, &[]);
+    assert!(
+        held.hibernated()
+            .latch_and_intend(session, crate::hibernation::By::Operator)
+    );
+
+    held.close_chat(session)
+        .expect("the host closes its program");
+    // The host ends the program as the close, and writes so.
+    host.program_exits(
+        session,
+        purlis_core::session::Exit::Signal("Terminated".to_owned()),
+    );
+    its_run_ends(
+        in_the_host.held().expect("the host's own"),
+        plane.root(),
+        session,
+        purlis_core::state::run::RunState::Stopped,
+        purlis_core::state::run::Cause::Stop(purlis_core::state::run::StopBy::Closed),
+    );
+
+    let lines = own_run_lines(&logs);
+    assert_eq!(
+        lines
+            .iter()
+            .map(|(kind, of, _)| (kind.as_str(), of.as_str()))
+            .collect::<Vec<_>>(),
+        [("run.started", run.as_str()), ("run.ended", run.as_str())],
+        "one end of the run: {lines:?}"
+    );
+    assert_eq!(held.hibernated().of(session), None);
+    assert!(
+        !held.hibernated().settle(session),
+        "the act finds nothing to settle"
+    );
 }
 
 #[test]
@@ -7931,64 +8103,152 @@ fn runs_begun(dir: &Path) -> Vec<String> {
         .collect()
 }
 
-#[test]
-fn a_hibernated_chat_whose_project_settings_changed_is_woken_as_a_wake_run() {
-    // #7677, 3: the containment restart of a hibernated chat wakes it, never an ordinary
-    // restart, and its hibernated run ends `superseded` once.
-    let dir = tempfile::tempdir().expect("a directory");
-    let host = Pretend::default();
-    let (_planes, logs, held) = hibernating_on(&host, dir.path());
-    let session = a_chat_at_rest_heard(&held, dir.path());
-    held.hibernate_chat(session).expect("it hibernates");
+/// [`hibernating_on`], every [`crate::projectsettings::Rescreened`] its planes tell the window
+/// kept, by the chat it was about.
+fn hibernating_on_telling_rescreened(
+    host: &Pretend,
+    dir: &Path,
+) -> (Planes, PathBuf, Arc<Held>, Arc<Mutex<Vec<u32>>>) {
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let (planes, logs, held) = hibernating_on_with(host, dir, |planes| {
+        let told = Arc::clone(&told);
+        planes.telling_project_settings(Arc::new(move |one: crate::projectsettings::Rescreened| {
+            told.lock().expect("told").push(one.session);
+        }))
+    });
+    (planes, logs, held, told)
+}
 
-    let woken = held.contain_project_settings(session).expect("it is woken");
+/// Chat `session`, working in `cwd`, in its project's settings watch, as a sandboxed Claude
+/// Code chat's start leaves it: the pretend host's Codex chat is not one.
+fn in_the_settings_watch(held: &Held, session: u32, cwd: &Path) {
+    let watch = held.chats().project_settings_watch();
+    watch.watching_in_a_test(session, cwd);
+    assert!(watch.watched().contains(&session));
+}
 
-    assert_eq!(runs_begun(&logs), ["start", "wake"]);
-    assert_eq!(own_runs_ended(&logs).len(), 1, "{:?}", own_run_lines(&logs));
-    assert!(is_open(&held, woken) && !is_open(&held, session));
-    assert_eq!(held.hibernated().of(session), None);
+/// Chat `session`'s project settings changed so that a sandboxed chat does not load them, as a
+/// screen of its watch finds.
+fn settings_stop_passing(held: &Held, session: u32) {
+    held.chats()
+        .project_settings_watch()
+        .no_longer_passes_in_a_test(session);
 }
 
 #[test]
-fn a_project_settings_change_heard_while_a_hibernation_is_in_flight_waits_for_it_then_wakes() {
-    // #7677, 3: the core's own restart takes its turn behind the hibernation, so no second
-    // program starts beside the one ending, and then wakes the chat it finds hibernated.
+fn a_chat_hibernated_here_leaves_the_settings_watch_and_a_settings_change_leaves_it_asleep() {
+    // #8235, 1 (ADR 0076 as amended 2026-11-25): only Resume, a typed message and a parent's
+    // `dispatch_tell` wake a chat. No program of it runs on the old settings, and its wake
+    // starts on the new ones.
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, logs, held, rescreened) = hibernating_on_telling_rescreened(&host, dir.path());
+    let session = a_chat_at_rest_heard(&held, dir.path());
+    let cwd = held
+        .chats()
+        .recorded_chat(session)
+        .and_then(|chat| chat.cwd)
+        .expect("it works in a folder");
+    in_the_settings_watch(&held, session, &cwd);
+    held.hibernate_chat(session).expect("it hibernates");
+    let asked = host.asked().len();
+
+    assert!(
+        !held
+            .chats()
+            .project_settings_watch()
+            .watched()
+            .contains(&session),
+        "a hibernated chat is watched no more"
+    );
+    settings_stop_passing(&held, session);
+
+    assert_eq!(*rescreened.lock().expect("told"), Vec::<u32>::new());
+    assert_eq!(host.asked().len(), asked, "nothing started");
+    assert_eq!(runs_begun(&logs), ["start"]);
+    assert_eq!(
+        held.hibernated().of(session),
+        Some(crate::hibernation::By::Operator)
+    );
+}
+
+#[test]
+fn a_chat_restored_hibernated_is_left_asleep_by_a_settings_change_and_the_window_told_nothing() {
+    // #8235, 1: a chat that comes back hibernated after a restart, even one a screen still
+    // finds in the watch (one told as it hibernated), is answered "nothing restarted", and the
+    // window is told nothing to redraw.
+    use purlis_core::reopen::HibernatedBy;
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, logs, held, rescreened) = hibernating_on_telling_rescreened(&host, dir.path());
+    let recorded = a_codex_chat_recorded(dir.path(), 1, Some(HibernatedBy::Operator));
+    let cwd = recorded.cwd.clone().expect("it works in a folder");
+    let record = reopen::Record {
+        chats: vec![recorded],
+        dealt: 1,
+        ..Default::default()
+    };
+    reopen::write(held.root(), &record).expect("the record is written");
+    held.reopen(STARTING, Ok(record), Choice::ReopenAll);
+    assert_eq!(
+        held.hibernated().of(1),
+        Some(crate::hibernation::By::Operator)
+    );
+    assert!(
+        !held.chats().project_settings_watch().watched().contains(&1),
+        "a chat put back hibernated is not watched"
+    );
+    in_the_settings_watch(&held, 1, &cwd);
+
+    settings_stop_passing(&held, 1);
+
+    assert_eq!(*rescreened.lock().expect("told"), Vec::<u32>::new());
+    assert_eq!(held.contain_project_settings(1), Ok(None));
+    assert_eq!(host.asked(), [], "nothing started");
+    assert_eq!(runs_begun(&logs), Vec::<String>::new());
+    assert_eq!(
+        held.hibernated().of(1),
+        Some(crate::hibernation::By::Operator)
+    );
+    assert!(is_open(&held, 1));
+}
+
+#[test]
+fn a_project_settings_change_heard_while_a_hibernation_is_in_flight_waits_for_it_then_leaves_it_asleep()
+ {
+    // #7677, 3, and #8235, 1: the core's own restart takes its turn behind the hibernation, so
+    // no second program starts beside the one ending, and then finds the chat hibernated and
+    // restarts nothing.
     let dir = tempfile::tempdir().expect("a directory");
     let host = Pretend::default();
     let (_planes, logs, held) = hibernating_on(&host, dir.path());
     let session = a_chat_at_rest_heard(&held, dir.path());
     let asked = host.asked().len();
-    let (contained, at_the_host) = (
-        Arc::new(Mutex::new(None)),
-        Arc::new(Mutex::new(None::<usize>)),
-    );
+    let contained = Arc::new(Mutex::new(None));
     host.as_it_hibernates({
-        let (held, host) = (Arc::clone(&held), host.clone());
-        let (contained, at_the_host) = (Arc::clone(&contained), Arc::clone(&at_the_host));
+        let held = Arc::clone(&held);
+        let contained = Arc::clone(&contained);
         move || {
             let containing = std::thread::spawn(move || held.contain_project_settings(session));
-            // Time enough for a containment that did not wait to start its program.
-            std::thread::sleep(std::time::Duration::from_millis(300));
-            *at_the_host.lock().expect("the count") = Some(host.asked().len());
             *contained.lock().expect("its answer") = Some(containing);
         }
     });
 
     held.hibernate_chat(session).expect("it hibernates");
 
-    assert_eq!(
-        *at_the_host.lock().expect("the count"),
-        Some(asked),
-        "nothing started while it was in flight"
-    );
     let containing = contained
         .lock()
         .expect("its answer")
         .take()
         .expect("it was asked");
-    let woken = containing.join().expect("it answers").expect("it is woken");
-    assert_eq!(runs_begun(&logs), ["start", "wake"]);
-    assert!(is_open(&held, woken) && !is_open(&held, session));
+    assert_eq!(containing.join().expect("it answers"), Ok(None));
+    assert_eq!(host.asked().len(), asked, "nothing started");
+    assert_eq!(runs_begun(&logs), ["start"]);
+    assert!(is_open(&held, session));
+    assert_eq!(
+        held.hibernated().of(session),
+        Some(crate::hibernation::By::Operator)
+    );
 }
 
 #[test]
@@ -10554,6 +10814,41 @@ fn over_the_target_the_longest_rested_chat_goes_first_for_idle_one_at_a_time_to_
 }
 
 #[test]
+fn over_the_target_a_line_never_taken_arms_the_gate_for_its_bound() {
+    // #8235, 2: a chat whose typed line no turn began on is held back for the line's bound,
+    // and nothing is heard when that passes: the gate arms for it, so a quiet app still
+    // hibernates the chat once it is up.
+    use crate::autohibernate::{AFTER, Clock, Read};
+    let bound = purlis_core::dispatched::A_LINE_IS_TAKEN_WITHIN;
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let clock = crate::autohibernate::HeldClock::new();
+    let (planes, _logs, held) = gated_on(&host, dir.path(), &clock, 1);
+    let one = a_claude_chat_resting(&held, dir.path(), "one");
+    let two = a_claude_chat_resting(&held, dir.path(), "two");
+    nothing_on_screen(&held);
+    assert!(matches!(planes.gate().read(), Read::Armed(_)));
+    clock.advance(AFTER);
+    for chat in [one, two] {
+        held.type_in_turn(
+            chat,
+            crate::vaultroute::sent_as("purlis allowed the vault you asked for").as_bytes(),
+        )
+        .expect("the host has it");
+    }
+    let typed = clock.now();
+
+    assert_eq!(planes.gate().read(), Read::Armed(typed + bound));
+    assert_eq!(host.hibernated(), Vec::<u32>::new(), "both are held back");
+    clock.advance(bound);
+    assert!(
+        matches!(planes.gate().read(), Read::Hibernated(_)),
+        "one goes once the bound is up"
+    );
+    assert_eq!(host.hibernated().len(), 1);
+}
+
+#[test]
 fn a_chat_on_screen_is_never_hibernated_by_the_gate() {
     use crate::autohibernate::Read;
     let dir = tempfile::tempdir().expect("a directory");
@@ -11312,6 +11607,60 @@ fn a_runner_s_and_a_pool_s_chat_are_open_and_not_hot() {
 
     assert_eq!(crate::diagnostics::counted_in(&held), (3, 1));
     assert_eq!(crate::diagnostics::hot_in(&held), 1);
+}
+
+/// **A project warms its pools as it opens** (#7866, #7186 Q5): the warm is asked once, with the
+/// config root its pools are kept in, and an open of a project already open asks nothing again.
+#[test]
+fn a_project_warms_its_pools_once_as_it_opens() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let root = a_plane(&dir.path().join("plane"))
+        .canonicalize()
+        .expect("resolved");
+    let config = dir.path().join("config");
+    let (warmed, warms) = std::sync::mpsc::channel::<(PathBuf, PathBuf)>();
+    let warmed = Mutex::new(warmed);
+    let planes = planes()
+        .keeping_pools_in(Some(config.clone()))
+        .warming_pools_with(Arc::new(move |config, plane| {
+            let _ = warmed
+                .lock()
+                .expect("the channel")
+                .send((config.to_path_buf(), plane.to_path_buf()));
+        }));
+
+    planes.open(&root);
+    planes.open(&root);
+
+    assert_eq!(
+        warms.recv_timeout(std::time::Duration::from_secs(30)),
+        Ok((config, root))
+    );
+    assert!(
+        warms
+            .recv_timeout(std::time::Duration::from_millis(300))
+            .is_err(),
+        "a project already open is not warmed again"
+    );
+}
+
+/// **A registry that keeps no pools warms none** (#7866): nothing reaches any machine.
+#[test]
+fn a_project_opened_where_no_pools_are_kept_warms_nothing() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let root = a_plane(&dir.path().join("plane"));
+    let warms = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let planes = planes().warming_pools_with(Arc::new({
+        let warms = Arc::clone(&warms);
+        move |_, _| {
+            warms.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }));
+
+    planes.open(&root);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+
+    assert_eq!(warms.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
 
 // ---- SC-4j (#7639): typing, or a parent's tell, wakes a hibernated chat ----------------------

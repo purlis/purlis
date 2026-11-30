@@ -1194,6 +1194,10 @@ pub(crate) mod pretend {
         running_when_opened: Mutex<Vec<Vec<u32>>>,
         socket: Mutex<Option<std::path::PathBuf>>,
         running: Mutex<Vec<u32>>,
+        /// The chats the client lists as running, as the real client's map of them: one
+        /// whose program has ended stays here until it is closed, hibernated or ended with
+        /// every other, and a close of it answers `Ok` (#8256).
+        listed: Mutex<Vec<u32>>,
         typed: Mutex<Vec<(u32, Vec<u8>)>>,
         dealt: AtomicU32,
         ends: Mutex<Option<Ends>>,
@@ -1679,6 +1683,12 @@ pub(crate) mod pretend {
             self.program_ends(id, exit);
         }
 
+        /// Session `id`'s program is gone from the host, and nobody has been told: an end still
+        /// on its way.
+        pub fn program_gone_untold(&self, id: u32) {
+            lock(&self.seen.running).retain(|running| *running != id);
+        }
+
         /// Session `id`'s program ends with `exit`, and whoever asked is told.
         pub fn program_ends(&self, id: u32, exit: Exit) {
             let tell = lock(&self.seen.ends).clone();
@@ -1822,6 +1832,7 @@ pub(crate) mod pretend {
             let running_now = lock(&self.seen.running).clone();
             lock(&self.seen.running_when_opened).push(running_now);
             lock(&self.seen.running).push(id);
+            lock(&self.seen.listed).push(id);
             drop(asked);
             Ok(id)
         }
@@ -1843,6 +1854,7 @@ pub(crate) mod pretend {
             announce(id);
             lock(&self.seen.named).push((id, named.clone(), hearing.asks.is_some()));
             lock(&self.seen.running).push(id);
+            lock(&self.seen.listed).push(id);
             // Taken once: a second lock in the same expression would wait on the first.
             let (skills_not_there, runner) = lock(&self.seen.composed_lacking).clone();
             Ok(super::Composed {
@@ -2002,7 +2014,14 @@ pub(crate) mod pretend {
                 return Ok(());
             }
             drop(hibernated);
-            self.here(id)?;
+            // As the real client: it answers once it has let go of a chat it lists, whether
+            // or not its program is still there, and the host's refusal is only logged.
+            let mut listed = lock(&self.seen.listed);
+            if !listed.contains(&id) {
+                return Err(format!("session {id} is not running"));
+            }
+            listed.retain(|one| *one != id);
+            drop(listed);
             lock(&self.seen.running).retain(|one| *one != id);
             Ok(())
         }
@@ -2019,6 +2038,7 @@ pub(crate) mod pretend {
             }
             drop(held);
             lock(&self.seen.running).clear();
+            lock(&self.seen.listed).clear();
             self.seen.ending.fetch_sub(1, Ordering::SeqCst);
         }
         fn stop_every_program(&self) -> usize {
@@ -2055,10 +2075,12 @@ pub(crate) mod pretend {
             if let Some(tell) = tell {
                 tell(id, Exit::Signal("Terminated".to_owned()));
             }
-            match fails {
-                Some((why, _)) => Err(why),
-                None => Ok(()),
+            if let Some((why, _)) = fails {
+                return Err(why);
             }
+            // As the real client, which lets go of it only once the host has answered.
+            lock(&self.seen.listed).retain(|listed| *listed != id);
+            Ok(())
         }
         fn asleep(&self, id: u32) {
             lock(&self.seen.hibernated).push(id);
@@ -2159,6 +2181,7 @@ pub(crate) mod pretend {
             announce(number);
             lock(&self.seen.reattached).push(number);
             lock(&self.seen.running).push(number);
+            lock(&self.seen.listed).push(number);
             Ok(number)
         }
         fn close_what_was_not_reattached(&self) {

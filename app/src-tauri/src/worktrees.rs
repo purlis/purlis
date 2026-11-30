@@ -1091,6 +1091,7 @@ mod tests {
                     piece: piece.to_owned(),
                     branch: Some(piece.to_owned()),
                     removed: None,
+                    kept: Vec::new(),
                 }),
             },
             brief: "b".to_owned(),

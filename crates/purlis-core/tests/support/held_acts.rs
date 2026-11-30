@@ -88,8 +88,9 @@ pub struct State {
     pub refuses: Option<String>,
     /// Answers a push with the forge's 401 to the second sign-in, in these words.
     pub second_refused: Option<String>,
-    /// purlis refuses to send a push (its files are more than it sends), in these words.
-    pub not_sent: Option<String>,
+    /// Answers a push with this failure (#7691): one to try again, or one whose outcome is not
+    /// known, or purlis's own refusal to send it (#8275).
+    pub push_fails: Option<PushError>,
     /// Refuses only the making of a release, in these words.
     pub fail_release: Option<String>,
     /// Every act performed, as one line each, in order.
@@ -282,8 +283,8 @@ impl HeldForge for Fake {
             if let Some(why) = &s.second_refused {
                 return Err(PushError::SecondSignInRefused(why.clone()));
             }
-            if let Some(why) = &s.not_sent {
-                return Err(PushError::NotSent(why.clone()));
+            if let Some(why) = &s.push_fails {
+                return Err(why.clone());
             }
             s.log.push(format!(
                 "push_tip {} {} {} base={} new_branch={} second_credential={}",

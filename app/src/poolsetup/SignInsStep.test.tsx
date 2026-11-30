@@ -22,6 +22,7 @@ const STEP: PoolSetupStep = {
   admin: null,
   undo: null,
   prefill: null,
+  forge: null,
   see: null,
   other: null,
   machine: null,

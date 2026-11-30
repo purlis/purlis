@@ -158,7 +158,6 @@ fn in_a_docker_pool() {
         crate::poolsetuptab::PoolSetupTried {
             failed: None,
             cancelled: false,
-            identity: None,
             // A pool on this machine has no link to another to measure (#6272).
             link: None,
             workspace: Some(WORKSPACE.to_owned()),

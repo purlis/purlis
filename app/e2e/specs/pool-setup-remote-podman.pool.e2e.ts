@@ -76,7 +76,7 @@ describe("Pool setup on rootless Podman on another machine", () => {
     await on("Sign-ins", MAKING);
     await pressTheOneOf(["Sign in 1 profile", "Save and continue", "Continue"], MAKING);
 
-    await on("Agent identity", MAKING);
+    await on("Forge sign-in", MAKING);
     await press("Skip for now");
 
     await on("Try it");

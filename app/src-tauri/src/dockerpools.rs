@@ -61,6 +61,11 @@ pub struct PoolRow {
     /// which is refused where the machine was trusted again since.
     #[specta(optional)]
     pub pin: Option<String>,
+    /// **Whether it warms as a project that uses it opens** (#7866, #7186 Q5): its forward opened
+    /// and its engine's pin checked, so the first start skips both. Only a pool reached over SSH
+    /// has it; left out for the rest, which have no forward to open.
+    #[specta(optional)]
+    pub warms_on_open: Option<bool>,
 }
 
 /// What the Pools group draws: the pools, and the limits a new pool gets by default.
@@ -429,6 +434,7 @@ fn row(pool: &Pool) -> PoolRow {
         pin: pool
             .remote_engine()
             .map(|remote| remote.pin_json().to_string()),
+        warms_on_open: pool.over_ssh().then(|| pool.warms_on_open()),
     }
 }
 
@@ -462,6 +468,31 @@ pub async fn set_remote_pool_owned(
     #[cfg(not(unix))]
     {
         let _ = (planes, name, owned, pin);
+        Err(NOT_HERE.to_owned())
+    }
+}
+
+/// **The person turns pool `name`'s warming on open on or off** (#7866, #7186 Q5): on, a project
+/// that uses it opening opens its forward and checks its engine's pin; off, nothing reaches its
+/// machine until a chat needs it. The window's alone: no chat reaches it.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_pool_warms_on_open(name: String, on: bool) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        crate::answer(
+            "set_pool_warms_on_open",
+            "keeping your setting",
+            move || {
+                purlis_core::runners::set_pool_warms_on_open(&config_root()?, &name, on)
+                    .map_err(|why| why.to_string())
+            },
+        )
+        .await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (name, on);
         Err(NOT_HERE.to_owned())
     }
 }

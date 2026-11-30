@@ -404,6 +404,7 @@ mod tests {
                         piece: "work".into(),
                         branch: Some("task/work".into()),
                         removed: None,
+                        kept: Vec::new(),
                     }),
                 },
                 brief: "do it".into(),

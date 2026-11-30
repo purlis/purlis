@@ -44,7 +44,15 @@ pub struct TipChange {
 /// **What the person and the chat are told where a tip does not contain `base`**, the commit the
 /// push would be made on, named as they know it.
 pub fn behind(base: &str) -> String {
-    format!("the branch is behind {base}: run `purlis worktree update --merge` and push again")
+    format!(
+        "{}: run `purlis worktree update --merge` and push again",
+        behind_why(base)
+    )
+}
+
+/// **Why a tip that lacks `base` is not pushed**, without the remedy: [`behind`]'s first half.
+pub fn behind_why(base: &str) -> String {
+    format!("the branch is behind {base}")
 }
 
 /// **The files a tip changes against its base**, as a push of them is made through a forge's API.

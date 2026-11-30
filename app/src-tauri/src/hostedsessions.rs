@@ -3976,7 +3976,25 @@ impl HostedSessions {
     #[cfg(test)]
     pub(crate) fn sends_of_a_start_in_a_test(&self, workspace: &str) -> Result<(), String> {
         let (link, project) = self.link_of_a_start()?;
-        crate::runnercode::send_workspace(&link, &project, &self.root, workspace, &self.sent)
+        self.sends_the_workspace(&link, &project, false, Some(workspace))
+    }
+
+    /// **The workspace's clones as they are here, uncommitted work and all, before the chat starts
+    /// on them there** (#2046): sent where the runner keeps the project and the chat's code is
+    /// not there already.
+    fn sends_the_workspace(
+        &self,
+        link: &Arc<HostLink>,
+        project: &str,
+        its_code_is_there: bool,
+        workspace: Option<&str>,
+    ) -> Result<(), String> {
+        match (self.kept_on_the_runner, its_code_is_there, workspace) {
+            (true, false, Some(workspace)) => {
+                crate::runnercode::send_workspace(link, project, &self.root, workspace, &self.sent)
+            }
+            _ => Ok(()),
+        }
     }
 
     /// [`Self::moving_link`], for the tests of what moves over it.
@@ -5477,15 +5495,12 @@ impl SessionHost for HostedSessions {
             return Err(SANDBOXED_ON_A_RUNNER.to_owned());
         }
         let (link, project) = self.link_of_a_start()?;
-        // The workspace's clones as they are here, uncommitted work and all, before the chat
-        // starts on them there (#2046).
-        if let (true, false, Some(workspace)) = (
-            self.kept_on_the_runner,
+        self.sends_the_workspace(
+            &link,
+            &project,
             named.its_code_is_there,
-            &named.workspace,
-        ) {
-            crate::runnercode::send_workspace(&link, &project, &self.root, workspace, &self.sent)?;
-        }
+            named.workspace.as_deref(),
+        )?;
         let id = self.number_for(wanted)?;
         // The confinement the host composes for it, named to this window where its proxy is to
         // ask here (#2407), and heard before the start, so nothing its proxy does is missed.

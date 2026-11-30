@@ -30,7 +30,7 @@ fn a_new_pool_lists_the_five_docker_steps_in_order() {
         "Where chats run",
         "Pool",
         "Sign-ins",
-        "Agent identity",
+        "Forge sign-in",
         "Try it",
     ]
     .iter()

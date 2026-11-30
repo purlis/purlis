@@ -754,6 +754,37 @@ fn the_project_s_forge_hosts_are_read_from_its_clones_with_a_host_it_knows_no_fo
     );
 }
 
+/// **The project's servers keep an HTTPS remote's port** (#8244, #1850): Forge sign-in matches an
+/// account on its host and port, so a remote on another port is another server.
+#[test]
+fn the_project_s_servers_keep_an_https_remote_s_port_and_its_hosts_do_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    std::fs::write(root.join("charter.toml"), "schema = 1\n").unwrap();
+    for folder in ["personas", "inventory", "workspaces"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    clone_with_remotes(
+        &root,
+        "svc",
+        &[
+            "https://ghe.acme.internal:8443/acme/svc.git",
+            "git@bitbucket.org:acme/svc.git",
+        ],
+    );
+    let hosts =
+        |found: Vec<HostFound>| -> Vec<String> { found.into_iter().map(|one| one.host).collect() };
+    assert_eq!(
+        hosts(servers_of_the_project(&root)),
+        ["bitbucket.org", "ghe.acme.internal:8443"]
+    );
+    assert_eq!(
+        hosts(hosts_of_the_project(&root)),
+        ["bitbucket.org", "ghe.acme.internal"],
+        "the hosts, as the other readers take them, are unchanged"
+    );
+}
+
 #[cfg(not(feature = "forge-wiring"))]
 /// **A browser through the whole flow, with no socket** (the report of 2026-11-17): it loads the start
 /// page, reads the `state` its form posts to GitHub, and comes back as `back` says, given that
