@@ -247,6 +247,7 @@ fn crate_path(path: &str) -> std::path::PathBuf {
 
 #[test]
 fn no_branch_delete_is_left_in_a_removal_path() {
+    purlis_core::unsteered!();
     // R-062: every branch purlis deletes goes through the one delete function, never by `git
     // branch -d` or `-D` (at 7b8920d0ae: worktree/mod.rs:1269, worktree/standing.rs:268,
     // dispatchplace.rs:2052). Read across the whole core and the app host: an argv that names
@@ -282,6 +283,7 @@ fn no_branch_delete_is_left_in_a_removal_path() {
 
 #[test]
 fn drop_carried_is_the_one_delete_function() {
+    purlis_core::unsteered!();
     // R-494: the delete is `standing::drop_carried`, changed in place: its one body is the only
     // ref write in standing.rs, and finished.rs says so where `OnBase` is.
     let standing = code_of(&crate_path("src/worktree/standing.rs"));
@@ -326,6 +328,7 @@ fn rust_files(dir: &Path, into: &mut Vec<std::path::PathBuf>) {
 
 #[test]
 fn only_the_one_delete_function_and_restore_write_refs_purlis_removed() {
+    purlis_core::unsteered!();
     // R-165: the namespace's name is written once, in standing.rs, and any other file names it
     // only to leave it out of a reading (`--exclude=`), never to write it.
     let mut files = Vec::new();
@@ -444,6 +447,7 @@ fn a_commit_only_a_hidden_ref_holds_is_still_listed_as_only_in_the_folder_s_refl
 
 #[test]
 fn the_broker_takes_no_ask_that_names_a_ref() {
+    purlis_core::unsteered!();
     // R-165: a chat's git reaches `refs/purlis/` only through its own git line, which the Bash
     // guard reads (A9c): no ask of the app's broker names a ref. `branch` is a new branch's
     // name, written under `refs/heads/`, and `base` a start point it is read from. A field

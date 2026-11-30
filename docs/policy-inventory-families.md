@@ -1,6 +1,6 @@
 # The #6970 inventory, row by row, by family
 
-Every decision purlis makes about a chat, as the #6970 inventory lists it (1,199 rows, read
+Every decision purlis makes about a chat, as the #6970 inventory lists it (1,200 rows, read
 from `main` at `eb9c63fe8`), with the one family of `[policy]` that switches it (rulings Q308,
 Q308a and Q308b; [`docs/policy.md`](policy.md); [ADR
 0125](adr/0125-blocks-are-off-by-default-and-opt-in-per-family.md)). Ruling Q308b: "every
@@ -64,7 +64,7 @@ point asks it.
 | `network` | 58 |
 | `ports` | 32 |
 | `processes` | 47 |
-| `guards.git` | 55 |
+| `guards.git` | 56 |
 | `guards.merge` | 32 |
 | `guards.release` | 34 |
 | `guards.save` | 58 |
@@ -85,7 +85,7 @@ point asks it.
 | `consents` | 25 |
 | `limits` | 115 |
 | `fixed` | 50 |
-| **Total** | **1,199** |
+| **Total** | **1,200** |
 
 <!-- rows -->
 ## Sandbox files and paths

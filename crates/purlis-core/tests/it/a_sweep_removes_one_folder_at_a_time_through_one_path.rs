@@ -428,6 +428,7 @@ fn source(path: &str) -> String {
 
 #[test]
 fn no_removal_loop_remains_in_prune_or_tidy_linked() {
+    purlis_core::unsteered!();
     // R-049: prune removes nothing itself; the sweep does. tidy_linked takes one folder.
     let prune = source("src/prune.rs");
     for removal in [

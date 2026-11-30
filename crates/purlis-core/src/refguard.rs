@@ -20,9 +20,9 @@
 //!   own, which may be an alias) and any of whose words, a message aside, names `refs/purlis`
 //!   or is a refspec whose destination is a pattern that may name it (`refs/*`); or any of
 //!   whose `-c` values does. A read, a grep or a commit's message that names it goes on;
-//! - that gives an alias on its own line (`-c alias.*`, `--config-env alias.*`): a chat has no
-//!   use for one; or a remote's refspec or refmap through the environment (`--config-env`),
-//!   whose value it cannot read;
+//! - that gives an alias on its own line which runs a shell, names the namespace, or comes
+//!   through the environment (`--config-env`); or a remote's refspec or refmap that way, whose
+//!   value it cannot read;
 //! - that runs `fast-import`, or `update-ref` with `--stdin` or any prefix of it git reads as
 //!   one: their input names refs the line does not show.
 //!
@@ -158,7 +158,15 @@ fn configured(globals: &[String]) -> Option<String> {
             .split_once('=')
             .map_or(pair, |(key, _)| key)
             .to_ascii_lowercase();
-        if key.starts_with("alias.") || (from_env && writes_refs(&key)) {
+        let value = pair.split_once('=').map_or("", |(_, value)| value);
+        // An alias given on the line that runs a shell, which cannot be read, or whose words
+        // name the namespace; one that runs git with the namespace in its arguments is read
+        // as a subcommand that is not git's own (`touches`).
+        let alias = key.starts_with("alias.")
+            && (from_env
+                || value.trim_start().starts_with('!')
+                || value.to_ascii_lowercase().contains("refs/purlis"));
+        if alias || (from_env && writes_refs(&key)) {
             return Some(key);
         }
     }
@@ -231,8 +239,8 @@ mod tests {
             "git -c alias.u=update-ref u refs/purlis/removed/x HEAD",
             "git fetch --refm=+refs/heads/*:refs/purlis/removed/* origin",
             "printf 'reset refs/purlis/removed/x\\nfrom HEAD\\n' | git fast-import",
-            // Any alias given on the line, whatever it names.
-            "git -c alias.l=log l",
+            // An alias given on the line that runs a shell, or whose words name the namespace.
+            "git -c alias.s='!git update-ref -d x' s",
             // A git that names the namespace at all, a read among them: a mistake guard is
             // broad (the boundary is #8423's).
             "git branch x refs/purlis/removed/x",
@@ -270,6 +278,12 @@ mod tests {
             "git update-ref -d refs/heads/x",
             "git log --oneline -3",
             "git -c core.quotepath=off status",
+            // An alias given on the line that names no hidden ref, as attended work uses one.
+            "git -c alias.t=tag t v1.0.0",
+            "git -c alias.p='push -o merge_request.auto_merge' p origin feat",
+            "git config alias.p 'push -o merge_request.auto_merge'",
+            "git config alias.x '!git push --tags'",
+            "git -c alias.l=log l",
             "git push origin HEAD:refs/heads/x",
             // Reads and messages that name the namespace: everyday work in a repo whose docs
             // name it.

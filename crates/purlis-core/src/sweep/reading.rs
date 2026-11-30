@@ -123,7 +123,7 @@ pub(super) struct Reading {
 }
 
 /// **What a run does once it has read**: lists what may go, or removes it.
-pub(super) enum Act {
+pub(super) enum AfterReading {
     Propose,
     Remove,
 }
@@ -137,29 +137,33 @@ pub(crate) fn run_through(
     broker: &dyn Broker,
 ) -> Swept {
     let (act, prune) = match &asked.mode {
-        Mode::Propose => (Act::Propose, None),
+        Mode::Propose => (AfterReading::Propose, None),
         Mode::Prune {
             dry_run,
             keep_branches,
             repo,
         } => (
-            if *dry_run { Act::Propose } else { Act::Remove },
+            if *dry_run {
+                AfterReading::Propose
+            } else {
+                AfterReading::Remove
+            },
             Some((*keep_branches, repo.clone())),
         ),
         // Auto removes as the person's act does until its own guards come (D-1).
         Mode::Auto
         | Mode::You {
             judge: super::Judge::Finished,
-        } => (Act::Remove, None),
+        } => (AfterReading::Remove, None),
         other @ Mode::You {
             judge: super::Judge::AllButCommits,
         } => {
             // Put away's judge comes with its own ticket: fail closed, removing nothing.
             tracing::warn!(
                 mode = ?other,
-                "sweep::run proposes in this mode: put away is not built yet"
+                "sweep::run proposes in this mode and removes nothing: it judges all but commits nowhere"
             );
-            (Act::Propose, None)
+            (AfterReading::Propose, None)
         }
     };
     let because = match asked.records.newer_version() {
@@ -174,7 +178,7 @@ pub(crate) fn run_through(
         };
         let repos = reading.repos.clone();
         let mut kept = match act {
-            Act::Propose => {
+            AfterReading::Propose => {
                 let (proposed, kept) = propose(reading, prune.as_ref(), say);
                 swept.proposed.extend(
                     proposed
@@ -183,7 +187,7 @@ pub(crate) fn run_through(
                 );
                 kept
             }
-            Act::Remove => {
+            AfterReading::Remove => {
                 let settled = super::removing::settle(plane, asked, now, reading, say, broker);
                 swept.removed.extend(settled.removed);
                 swept.failed.extend(settled.failed);
@@ -204,7 +208,7 @@ pub(crate) fn run_through(
                 ));
             }
             if !keep_branches {
-                let dry_run = matches!(act, Act::Propose);
+                let dry_run = matches!(act, AfterReading::Propose);
                 super::removing::gone_branches(plane, ws, &repos, asked, now, dry_run, say);
             }
         }
