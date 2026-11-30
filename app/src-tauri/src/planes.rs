@@ -2921,13 +2921,14 @@ impl Held {
     fn let_go(&self, to_update: bool, screens: TaskScreens) {
         // Nobody is told of its standing any more (H6c).
         purlis_core::planegit::tell_when_standing_moves(&self.root, None);
-        // Its sweeper stops, and is waited for: no run reads the plane past here.
-        drop(
-            self.sweeper
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take(),
-        );
+        // Its sweeper stops, and is waited for: no run reads the plane past here. Taken out
+        // first, so the join holds no lock of the plane's.
+        let sweeper = self
+            .sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        drop(sweeper);
         // Auto-save first: ending the chats below tells the worker each one ended, and a plane
         // being let go of is saved once, at quit, not by a worker racing that save.
         drop(
@@ -3020,6 +3021,18 @@ impl Held {
     /// then who is open is not known (R-069).
     pub(crate) fn chats_are_back(&self) -> bool {
         matches!(*lock_put_back(self), PutBack::Done { .. })
+    }
+
+    /// Tells its sweeper to stop, without waiting for it ([`Self::let_go`] waits).
+    fn stop_sweeper(&self) {
+        if let Some(sweeper) = self
+            .sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            sweeper.stop();
+        }
     }
 
     /// **Its chats are back, so who is open is known** (D28.9): its sweeper reads every folder
@@ -6920,6 +6933,11 @@ impl Planes {
         // Every plane's saving stops at once, against one short deadline, so a save at quit
         // never overlaps the session host's; a host that does not answer is ended first
         // (#2002).
+        // Every plane's sweeper is told to stop at once, so each one's run ends beside the
+        // others' and no plane's let-go below waits out another's.
+        for held in &all {
+            held.stop_sweeper();
+        }
         let roots: Vec<_> = all.iter().map(|held| held.root.clone()).collect();
         crate::autosave::stop_every_saver_by(
             all.iter().filter_map(|held| held.take_saver()).collect(),

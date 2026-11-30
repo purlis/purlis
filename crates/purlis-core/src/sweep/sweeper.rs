@@ -379,6 +379,13 @@ impl Sweeper {
         Accepted
     }
 
+    /// **Tells the thread to stop**, and does not wait for it: dropping the sweeper waits. A
+    /// quit stops every project's sweeper at once, then lets go of each.
+    pub fn stop(&self) {
+        self.shared.stopped.store(true, Ordering::SeqCst);
+        self.time.wake();
+    }
+
     /// What it has seen so far.
     pub fn seen(&self) -> Seen {
         lock(&self.shared.seen).clone()
@@ -520,7 +527,8 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
             // Nothing is due until it is told: only a stop or a trigger wakes it.
             None => time.wait_until_or(u64::MAX, &woken),
         };
-        if came {
+        // A stop that comes as the time does is a stop: it notes no wakeup and tries nothing.
+        if came && !stopped() {
             counts.enter(counting::note_a_wakeup);
             // A tick tries the lock again, and reads another window's records again (R-074).
             if !matches!(held, Lock::Held(_)) {

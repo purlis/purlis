@@ -24,7 +24,8 @@ use crate::planes::Held;
 /// How a held project is given its sweeper: `None` where its thread could not start.
 pub(crate) type Starts = Arc<dyn Fn(&Arc<Held>) -> Option<Sweeper> + Send + Sync>;
 
-/// **The app's**: each on the system clock, reading who is open from the window.
+/// **The app's**: every project's sweeper on the one system clock this makes, reading who is
+/// open from the window.
 pub(crate) fn every_held_project() -> Starts {
     starting(
         Arc::new(purlis_core::forge::budget::SystemClock::new()),
