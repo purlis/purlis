@@ -552,6 +552,12 @@ fn why_kept(
     }
     // Read again for each folder: a chat opened during the run keeps its folder.
     let open = (asked.open)();
+    // Before anything else of the chats: nothing they say can be judged until they are known.
+    if open.unknown {
+        return Err(PruneKept::HeldOpen(
+            "purlis does not know yet which chats are open".to_owned(),
+        ));
+    }
     if open.unnamed {
         return Err(PruneKept::HeldOpen(
             "a chat with no id is open, so which folders it holds cannot be told".to_owned(),

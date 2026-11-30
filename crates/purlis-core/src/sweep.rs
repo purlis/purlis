@@ -320,7 +320,9 @@ pub struct Failure {
 }
 
 /// Why a removal failed (design §3.9). The words are phase 2's and 3's.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "kind", content = "of", rename_all = "snake_case")]
 pub enum FailWhy {
     InUse,
     NoPermission(String),
@@ -425,8 +427,11 @@ impl From<PruneKept> for Kept {
     }
 }
 
-/// **How a finished folder stands** (design §2.2's sub-status).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// **How a finished folder stands** (design §2.2's sub-status), as the Repos view reads it
+/// too ([`crate::reposmodel::FolderState::Finished`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "kind", content = "of", rename_all = "snake_case")]
 pub enum Removal {
     Due,
     Proposed(Because),
@@ -452,7 +457,9 @@ pub enum Removal {
 }
 
 /// **Why a finished folder is proposed and not removed** (design §3.8).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "kind", content = "of", rename_all = "snake_case")]
 pub enum Because {
     NotChosenYet,
     Listed,
@@ -467,7 +474,9 @@ pub enum Because {
 }
 
 /// Why an entry purlis stopped working on was set aside (design §3.4).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "kind", content = "of", rename_all = "snake_case")]
 pub enum SetAsideWhy {
     ChangedAfterRemoval,
     CouldNotPutBack(FailWhy),
@@ -544,7 +553,7 @@ pub struct RemovedLine {
     pub last_commit: LastCommit,
     /// The checkout's size without its build outputs.
     pub checkout_bytes: u64,
-    pub why: Why,
+    pub why: RemovedWhy,
     pub trigger: Trigger,
     pub branch: BranchFate,
     pub bytes_freed: Option<u64>,
@@ -560,6 +569,7 @@ pub struct LastCommit {
 
 /// What became of a removed folder's branch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum BranchFate {
     Kept,
@@ -569,20 +579,34 @@ pub enum BranchFate {
 
 /// Why a folder was removed (design §3.6, §7.1), as a line's `why` writes it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub enum Why {
-    PrMerged { number: u64, forge: String },
-    MergedElsewhere { number: u64, into: String },
+pub enum RemovedWhy {
+    PrMerged {
+        #[cfg_attr(feature = "specta", specta(type = u32))]
+        number: u64,
+        forge: String,
+    },
+    MergedElsewhere {
+        #[cfg_attr(feature = "specta", specta(type = u32))]
+        number: u64,
+        into: String,
+    },
     OnBase,
     Carried,
     InHistory,
-    ClosedPushed { number: u64 },
+    ClosedPushed {
+        #[cfg_attr(feature = "specta", specta(type = u32))]
+        number: u64,
+    },
     NothingLeft,
     NoBranch,
     YouRemoved,
     YouDeletedBranch,
     YouDiscarded,
-    ByChat { chat: u32 },
+    ByChat {
+        chat: u32,
+    },
     FromTerminal,
 }
 
@@ -600,7 +624,7 @@ struct OnDisk {
     base: String,
     last_commit: LastCommit,
     checkout_bytes: u64,
-    why: Why,
+    why: RemovedWhy,
     trigger: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     trigger_request: Option<u64>,
@@ -735,6 +759,15 @@ pub mod said {
     /// [`super::Because::NewerVersion`] in the window (UI.8; drawn from phase 2's F2).
     pub const NEWER_VERSION: &str = "A newer purlis is managing this project's folders. \
                                      Update purlis to remove folders here again.";
+
+    /// [`super::Because::AnotherWindowSweeps`] (design §7.1's *Proposed, other window* row).
+    pub const ANOTHER_WINDOW_SWEEPS: &str =
+        "Another purlis window removes finished folders for this project.";
+
+    /// [`super::Because::StateUnwritable`] (design §3.8), with why.
+    pub fn state_unwritable(why: &str) -> String {
+        format!("purlis could not write its own records: {why}.")
+    }
 }
 
 /// **A run** (design §3.1): reads every folder of `asked.scope`, then proposes what may go
@@ -920,6 +953,7 @@ impl Default for Limits {
 mod reading;
 mod removing;
 mod schedule;
+pub mod sweeper;
 
 pub use schedule::{Freshness, Pending, Schedule, Timestamp};
 

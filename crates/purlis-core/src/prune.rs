@@ -81,6 +81,7 @@ pub fn prune(
         live: live.clone(),
         stand_at: Vec::new(),
         unnamed: false,
+        unknown: false,
     };
     let ask = |_: &str, repo: &str, branch: &str| asked.forge.ask(repo, branch);
     let isolation = worktree::git::isolation().unwrap_or_default();

@@ -281,6 +281,7 @@ mod stopping;
 #[cfg(test)]
 mod storythemes;
 mod stuck;
+mod sweeper;
 mod syscontrast;
 mod tabwindows;
 mod taskblocks;
@@ -3762,6 +3763,9 @@ fn commands() -> Builder<tauri::Wry> {
         .typ::<notheld::ProjectNotHeld>()
         // What `chat-stop` carries (#1448).
         .typ::<stopping::ChatStop>()
+        // The Repos view's read model (#8131): core's own types, exported from their one
+        // definition (D28.1) before `repos_model` answers it (V2.4).
+        .typ::<purlis_core::reposmodel::ReposModel>()
         // What `activity-line` carries (#1495).
         .typ::<activity::ActivityHeard>()
         // The event a launch without the session bus is told the bus answers on (`portal.rs`),
@@ -5340,6 +5344,8 @@ pub fn run() {
                         );
                     })
                 })
+                // Each project held reads its folders on a sweeper of its own (V2.3).
+                .telling_sweeper(sweeper::every_held_project())
                 .telling_activity({
                     let window = app.handle().clone();
                     std::sync::Arc::new(move |heard: activity::ActivityHeard| {
