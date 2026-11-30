@@ -221,8 +221,7 @@
    drawn over a dialog. It is exactly as tall as the scroller keeps clear for it, its words on
    one line in the middle of it, whatever the density. */
 [data-scope="list"][data-part="scroller"] [data-scope="list"][data-part="header"][data-sticky] {
-  /* MUTATION (K0, reverted next): the group line does not stick. */
-  position: relative;
+  position: sticky;
   inset-block-start: var(--list-pinned-size, 0px);
   z-index: 1;
   block-size: var(--list-group-line-size);
