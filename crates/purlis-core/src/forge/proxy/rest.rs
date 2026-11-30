@@ -12,7 +12,7 @@
 //! the refusal says why; they are never what lets a request through.
 
 use super::commands::{self, Body};
-use super::policy::{Class, ObjectRepo, OwnsHead, PullRef, Refusal};
+use super::policy::{Class, HeadWrite, ObjectRepo, OwnsHead, PullRef, Refusal};
 use super::repo::{AllowedRepo, Kind};
 use super::request::{Target, is_read};
 
@@ -675,6 +675,7 @@ fn head_is_owned(
     kind: Kind,
     repo: &AllowedRepo,
     number: &str,
+    write: HeadWrite,
     objects: &dyn ObjectRepo,
     owns: OwnsHead<'_>,
 ) -> bool {
@@ -691,7 +692,7 @@ fn head_is_owned(
                 number,
             },
         )
-        .is_some_and(|head| owns(repo, &head))
+        .is_some_and(|head| owns(repo, &head, write))
 }
 
 /// A compare head or base written `owner:branch` or `owner/repo:branch` reaches that fork's
@@ -1116,7 +1117,21 @@ pub(crate) fn decide(
             Kind::GitHub => matches(rel, &["pulls", "#", "update-branch"]),
             Kind::GitLab => matches(rel, &["merge_requests", "#", "rebase"]),
         };
-    if writes_head && !head_is_owned(kind, repo, &rel[1], objects, owns) {
+    // GitLab's rebase rewrites the head; GitHub's REST update-branch merges, unless a body
+    // names another method, which is read as a rebase (#8356).
+    let write = match kind {
+        Kind::GitLab => HeadWrite::Rebase,
+        Kind::GitHub
+            if body.is_some_and(|b| {
+                body_keys(b).any(|k| k.eq_ignore_ascii_case("update_method"))
+                    && !body_values(b, "update_method").iter().all(|v| v == "merge")
+            }) =>
+        {
+            HeadWrite::Rebase
+        }
+        Kind::GitHub => HeadWrite::Merge,
+    };
+    if writes_head && !head_is_owned(kind, repo, &rel[1], write, objects, owns) {
         return Err(Refusal::ProtectedPullHead);
     }
     if class == Class::CiWrite && body.is_some_and(|b| !is_empty_object(b)) {

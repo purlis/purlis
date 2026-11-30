@@ -2914,6 +2914,7 @@ file `memstore.write` could have written in its new store.
 | `persona` | string or null | required key | `persona.resolve_active()` | stable | `charter/pieces.py:111` |
 | `reason` | string | present only when given | a `done`/`abandoned` reason | stable | `charter/pieces.py:113` |
 | `chat` | string | present only where a chat speaks | the chat's stable id (ADR 0066), naming a branch folder's one live writer (#3901); see below | stable | `pieces::record`, `piececlaim` |
+| `originated` | bool | present, `true`, only on a `claimed` line the app wrote for a chat's cut | every remote of the clone was fetched first, each fetch succeeded, and the branch name was on none of them, so the chat originated the name (#8356); see below | stable | `pieces::record_originated`, `piececmd::add_for_a_chat` |
 
 **Who holds a branch folder** (#3901, `piececlaim::holder`), read from the lines about it in
 `ts` order:
@@ -2932,6 +2933,19 @@ file `memstore.write` could have written in its new store.
   nothing of whether the piece is done;
 - the holder is also released when the app has its chat neither open with its program running
   nor still coming back after a restart; that is the app's, not a line's.
+
+**Whether a chat originated its folder's branch** (#8356, `piececlaim::holds_branch_at`): the
+holder's `claimed` line carries `originated: true` only where the app cut the folder for that
+chat after fetching every remote of its clone, each fetch succeeded, and the name was on none of
+them. A cut whose fetch of some remote failed is still made where it needs no network (from
+`HEAD`, or for a chat that runs unsandboxed), but its line carries no `originated`. A chat's
+`purlis worktree update` never moves the folder onto commits of its branch's own remote copy
+that the folder does not have, whichever base carries them, so a name cut before someone else
+pushed it does not become theirs. The forge route lets that
+chat update a pull request whose head the person pushed for it only where its folder is held by
+such a line, the folder's branch is one purlis cut (its base recorded in the clone's config),
+and the folder is at the forge's very commit. A claim taken any other way (a free folder taken,
+a task's folder) carries no `originated`, and the route refuses as before.
 
 A process killed between a removal's claim and its `removed` or `released` line leaves the
 folder claimed by its chat: it clears when that chat ends, or by `purlis worktree done` in the
