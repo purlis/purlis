@@ -219,6 +219,7 @@ fn a_slow_opening_is_one_json_line_naming_each_phase_it_passed_through() {
                 ms: 3_400,
             },
         ],
+        start: Start::New,
     };
 
     record_in(&file, &opening).unwrap();
@@ -226,7 +227,8 @@ fn a_slow_opening_is_one_json_line_naming_each_phase_it_passed_through() {
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
         "{\"kind\":\"opening\",\"ms\":4300,\"at\":1793000000000,\"hot\":12,\
-         \"phases\":[{\"name\":\"branch_cut\",\"ms\":900},{\"name\":\"ready\",\"ms\":3400}]}\n"
+         \"phases\":[{\"name\":\"branch_cut\",\"ms\":900},{\"name\":\"ready\",\"ms\":3400}],\
+         \"start\":\"new\"}\n"
     );
     assert_eq!(recent_in(&file), vec![opening]);
 }
@@ -237,6 +239,7 @@ fn opening(n: u32) -> Slow {
         at: u64::from(n),
         hot: 1,
         phases: Vec::new(),
+        start: Start::New,
     }
 }
 
@@ -342,6 +345,7 @@ fn a_moment_under_its_kinds_threshold_is_not_written_and_one_at_it_is() {
         at: 1,
         hot: 0,
         phases: vec![],
+        start: Start::New,
     };
     // A span's time is its time in line and its work together.
     let span = |work_ms| Slow::AnswerSpan {
@@ -656,4 +660,22 @@ fn each_kinds_name_is_the_tag_its_line_is_written_with() {
     }
     // Each of the eight kinds, once.
     assert_eq!(seen.len(), one_of_each.len());
+}
+
+#[test]
+fn an_opening_written_before_its_start_was_kept_reads_as_a_new_chats() {
+    let line = "{\"kind\":\"opening\",\"ms\":4300,\"at\":1,\"hot\":2,\"phases\":[]}";
+
+    let read: Slow = serde_json::from_str(line).unwrap();
+
+    assert_eq!(
+        read,
+        Slow::Opening {
+            ms: 4_300,
+            at: 1,
+            hot: 2,
+            phases: Vec::new(),
+            start: Start::New,
+        }
+    );
 }

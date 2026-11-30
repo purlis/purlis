@@ -10486,6 +10486,9 @@ export type OpenedRepo = {
 	protection_said: string | null,
 };
 
+/**  Which start an opening was (#8408): a new chat's, a put-back's at a launch, or a Retry's. */
+export type OpeningStart = "new" | "put_back" | "retry";
+
 /**  **Where a link that opens without asking opens.** */
 export type OpensIn = 
 /**  The person's browser. */
@@ -17208,11 +17211,11 @@ export type SlowMoment =
  */
 { kind: "core_command"; command: string; ms: number; at: number | null } | 
 /**
- *  A new chat's opening that took `ms`, begun at `at`, while `hot` chats were open, and the
- *  phases it passed through in the order it ran them (H12). The core writes it; the window
- *  only reads it back.
+ *  A chat's opening that took `ms`, begun at `at`, while `hot` chats were open, the phases
+ *  it passed through in the order it ran them (H12), and which start it was (#8408). The
+ *  core writes it; the window only reads it back.
  */
-{ kind: "opening"; ms: number; at: number | null; hot: number; phases: StallTook[] } | 
+{ kind: "opening"; ms: number; at: number | null; hot: number; phases: StallTook[]; start?: OpeningStart } | 
 /**
  *  The window labelled `window` was visible (`visible`) or not at `at`: once as it starts
  *  watching, then at each `visibilitychange` (#7891). On macOS WebKit fires one for a window

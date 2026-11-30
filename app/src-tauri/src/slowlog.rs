@@ -5,7 +5,7 @@
 //! `purlis_core::slowlog`): what `app/src/slowLog.ts` sends, and reads back for a person's
 //! diagnostics (#4774).
 
-use purlis_core::slowlog::{Counted, Rendered, Slow, Spread, Took};
+use purlis_core::slowlog::{Counted, Rendered, Slow, Spread, Start, Took};
 use serde::{Deserialize, Serialize};
 
 /// One slow moment the window felt, as it sends it. `at` is milliseconds since 1970 by the
@@ -59,14 +59,16 @@ pub enum SlowMoment {
     /// The command `command`, received on the core's main thread at `at`, held it for `ms`
     /// (`crate::mainwatch`). The core writes it; the window only reads it back.
     CoreCommand { command: String, ms: u32, at: f64 },
-    /// A new chat's opening that took `ms`, begun at `at`, while `hot` chats were open, and the
-    /// phases it passed through in the order it ran them (H12). The core writes it; the window
-    /// only reads it back.
+    /// A chat's opening that took `ms`, begun at `at`, while `hot` chats were open, the phases
+    /// it passed through in the order it ran them (H12), and which start it was (#8408). The
+    /// core writes it; the window only reads it back.
     Opening {
         ms: u32,
         at: f64,
         hot: u32,
         phases: Vec<StallTook>,
+        #[serde(default)]
+        start: OpeningStart,
     },
     /// The window labelled `window` was visible (`visible`) or not at `at`: once as it starts
     /// watching, then at each `visibilitychange` (#7891). On macOS WebKit fires one for a window
@@ -115,6 +117,36 @@ pub struct AnswerSpread {
     pub n: u32,
     pub p50_ms: u32,
     pub p99_ms: u32,
+}
+
+/// Which start an opening was (#8408): a new chat's, a put-back's at a launch, or a Retry's.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum OpeningStart {
+    #[default]
+    New,
+    PutBack,
+    Retry,
+}
+
+impl From<OpeningStart> for Start {
+    fn from(start: OpeningStart) -> Start {
+        match start {
+            OpeningStart::New => Start::New,
+            OpeningStart::PutBack => Start::PutBack,
+            OpeningStart::Retry => Start::Retry,
+        }
+    }
+}
+
+impl From<Start> for OpeningStart {
+    fn from(start: Start) -> OpeningStart {
+        match start {
+            Start::New => OpeningStart::New,
+            Start::PutBack => OpeningStart::PutBack,
+            Start::Retry => OpeningStart::Retry,
+        }
+    }
 }
 
 /// A phase of an opening, by name, and how long it took.
@@ -315,11 +347,13 @@ impl From<SlowMoment> for Slow {
                 at: when,
                 hot,
                 phases,
+                start,
             } => Slow::Opening {
                 ms,
                 at: at(when),
                 hot,
                 phases: each(phases),
+                start: start.into(),
             },
             SlowMoment::Visibility {
                 at: when,
@@ -419,11 +453,13 @@ impl From<Slow> for SlowMoment {
                 at,
                 hot,
                 phases,
+                start,
             } => SlowMoment::Opening {
                 ms,
                 at: ms_of(at),
                 hot,
                 phases: each(phases),
+                start: start.into(),
             },
             Slow::Visibility {
                 at,
@@ -560,6 +596,7 @@ mod tests {
                     name: "branch_cut".into(),
                     ms: 900,
                 }],
+                start: OpeningStart::PutBack,
             },
             SlowMoment::Visibility {
                 at: 1_793_000_001_111.0,

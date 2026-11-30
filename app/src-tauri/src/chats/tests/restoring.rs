@@ -531,3 +531,91 @@ fn a_launch_takes_its_shells_before_its_harnesses() {
 
     assert_eq!(*super::lock(&chats.taken), [3, 4, 1, 2]);
 }
+
+/// Longer than an opening the slow log keeps ([`purlis_core::opening::SLOW_MS`]).
+const A_SLOW_START: Duration = Duration::from_millis(1_100);
+
+/// Chats on `host` whose openings go to the slow log at `log`.
+fn chats_logging_to(host: &Pretend, log: &std::path::Path) -> (Chats, tempfile::TempDir) {
+    let (chats, project) = chats_on(host, 4);
+    let chats = Chats {
+        slow_log: Some(log.to_path_buf()),
+        ..chats
+    };
+    (chats, project)
+}
+
+/// The openings the slow log at `log` holds, oldest first.
+fn openings_in(log: &std::path::Path) -> Vec<purlis_core::slowlog::Slow> {
+    std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("a line of the slow log"))
+        .collect()
+}
+
+/// **A slow put-back leaves a trace** (#8408): a relaunch that took minutes wrote nothing to
+/// the slow log, and its app log filed the forge route's time under the sandbox's proxy.
+#[cfg(feature = "forge-wiring")]
+#[test]
+fn a_slow_put_back_writes_an_opening_with_its_route_apart_from_its_proxy() {
+    let host = Pretend::default();
+    host.takes(A_SLOW_START);
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join(purlis_core::slowlog::FILE);
+    let (chats, _project) = chats_logging_to(&host, &log);
+
+    chats.begin_put_back(&a_record_of(1, 1), &|_| None);
+    // One chat is started on this thread, so its start line is this thread's.
+    assert_eq!(chats.finish_put_back(SIZE).len(), 1, "it started");
+
+    let openings = openings_in(&log);
+    let [
+        purlis_core::slowlog::Slow::Opening {
+            ms, phases, start, ..
+        },
+    ] = openings.as_slice()
+    else {
+        panic!("one opening, and nothing else: {openings:?}");
+    };
+    assert_eq!(*start, purlis_core::slowlog::Start::PutBack);
+    assert!(*ms >= purlis_core::opening::SLOW_MS, "{ms} ms");
+    assert!(
+        phases.iter().any(|phase| phase.name == "route"),
+        "{phases:?}"
+    );
+    let line = crate::starttiming::said().expect("a start line");
+    assert!(line.starts_with("purlis: start of chat 1:"), "{line}");
+    let route = line.find("route +").unwrap_or_else(|| panic!("{line}"));
+    let proxy = line.find("proxy +").unwrap_or_else(|| panic!("{line}"));
+    assert!(
+        route < proxy,
+        "the route is started before the proxy: {line}"
+    );
+}
+
+/// **Retry now's start leaves the same trace** (#8408), named as Retry's.
+#[test]
+fn a_slow_retry_writes_an_opening_named_as_a_retry() {
+    let host = Pretend::default();
+    host.refuses_number(1, "no pseudo-terminal");
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join(purlis_core::slowlog::FILE);
+    let (chats, _project) = chats_logging_to(&host, &log);
+    chats.begin_put_back(&a_record_of(1, 1), &|_| None);
+    assert!(chats.finish_put_back(SIZE).is_empty(), "it did not start");
+    let waiting = chats.would_not_start();
+
+    host.stops_refusing(1);
+    host.takes(A_SLOW_START);
+    chats.retry(&waiting[0].id, SIZE).expect("it starts now");
+
+    let starts: Vec<_> = openings_in(&log)
+        .into_iter()
+        .map(|opening| match opening {
+            purlis_core::slowlog::Slow::Opening { start, .. } => start,
+            other => panic!("not an opening: {other:?}"),
+        })
+        .collect();
+    assert_eq!(starts, [purlis_core::slowlog::Start::Retry]);
+}

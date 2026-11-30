@@ -24,7 +24,11 @@ use std::time::{Duration, Instant};
 pub(crate) enum Phase {
     /// The core read what it starts as: its profile, persona and plan (`purlis_core::start`).
     Ready,
-    /// What its sandbox needs beside it, the egress proxy among them, is running.
+    /// Its run's forge route (ADR 0128 J) is started (#8408): a slow forge read is this phase's,
+    /// never [`Self::Proxy`]'s.
+    Route,
+    /// What its sandbox needs beside it, the egress proxy among them, is running: its
+    /// confinement alone.
     Proxy,
     /// Its sandboxed line is composed, the project's package caches made with it.
     Line,
@@ -36,6 +40,7 @@ impl Phase {
     fn word(self) -> &'static str {
         match self {
             Self::Ready => "ready",
+            Self::Route => "route",
             Self::Proxy => "proxy",
             Self::Line => "line",
             Self::Host => "host",
@@ -104,6 +109,17 @@ thread_local! {
     static CLOCK: RefCell<Option<Clock>> = const { RefCell::new(None) };
 }
 
+#[cfg(test)]
+thread_local! {
+    static SAID: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// In a test: the line the last timed start on this thread logged, taken.
+#[cfg(test)]
+pub(crate) fn said() -> Option<String> {
+    SAID.take()
+}
+
 /// Runs `start` with a clock on this thread, asked for at `asked` and let through the gate at
 /// `placed`, and logs its line once it answers. A chat that started is remembered until its
 /// harness first reports ([`heard`]).
@@ -117,7 +133,10 @@ pub(crate) fn timed(
     let started = start();
     let ended = Instant::now();
     if let Some(clock) = CLOCK.take() {
-        tracing::info!("{}", clock.line(name, &started, ended));
+        let line = clock.line(name, &started, ended);
+        #[cfg(test)]
+        SAID.set(Some(line.clone()));
+        tracing::info!("{line}");
         if let Ok(session) = started {
             waiting().asked(session, clock.asked);
         }

@@ -14,9 +14,10 @@
 //! **Never a chat's content**: a phase is a name from this file's callers, and its milliseconds.
 
 use std::cell::RefCell;
+use std::path::Path;
 use std::time::Instant;
 
-use crate::slowlog::{Kind, Slow, Took};
+use crate::slowlog::{Kind, Slow, Start, Took};
 
 /// An opening shorter than this is not written to the slow log: its kind's threshold there.
 pub const SLOW_MS: u32 = Kind::Opening.keeping().from_ms;
@@ -68,19 +69,31 @@ pub fn timed<T>(work: impl FnOnce() -> T) -> Timed<T> {
 }
 
 /// [`timed`], and a line in the slow log when the opening took [`SLOW_MS`] or longer, with
-/// `hot` chats open beside it. A log that cannot be written costs the line and nothing else.
-pub fn recording<T>(hot: u32, work: impl FnOnce() -> T) -> T {
+/// `hot` chats open beside it, naming which `start` it was. A log that cannot be written costs
+/// the line and nothing else.
+pub fn recording<T>(hot: u32, start: Start, work: impl FnOnce() -> T) -> T {
+    recording_in(crate::slowlog::path().as_deref(), hot, start, work)
+}
+
+/// [`recording`] into the slow log at `log`, or into none where there is no log to write.
+pub fn recording_in<T>(log: Option<&Path>, hot: u32, start: Start, work: impl FnOnce() -> T) -> T {
     let Timed { out, ms, phases } = timed(work);
-    if ms >= SLOW_MS {
+    if ms >= SLOW_MS
+        && let Some(log) = log
+    {
         let at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as u64);
-        let _ = crate::slowlog::record(&Slow::Opening {
-            ms,
-            at,
-            hot,
-            phases,
-        });
+        let _ = crate::slowlog::record_in(
+            log,
+            &Slow::Opening {
+                ms,
+                at,
+                hot,
+                phases,
+                start,
+            },
+        );
     }
     out
 }
