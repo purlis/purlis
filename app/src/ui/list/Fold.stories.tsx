@@ -1168,7 +1168,7 @@ export const only_a_group_s_own_line_sticks_at_twice_the_text: Story = {
  * their own scroller. Scrolled in a real browser into the third group, Finished, the list has
  * told its caller of each group once as its top reached it, Finished once; scrolled on inside
  * Finished, it tells nothing more; and no group's line sticks, which is the caller's to pin. The
- * picture is the list scrolled into Finished.
+ * picture is the list at its end.
  */
 export const above_250_rows_the_list_tells_which_group_is_open: Story = {
   render: () => <FoldersDrawnInPart count={300} />,
@@ -1194,6 +1194,10 @@ export const above_250_rows_the_list_tells_which_group_is_open: Story = {
     await expect(status).toHaveTextContent(/^Told: needs, working, finished$/);
     for (const line of list.querySelectorAll('[data-part="header"][data-fold]'))
       await expect(getComputedStyle(line).position).not.toBe("sticky");
+    // Pictured at the list's end, a place no frame's timing moves.
+    scroller.scrollTop = scroller.scrollHeight;
+    await drawn();
+    await drawn();
   },
 };
 
