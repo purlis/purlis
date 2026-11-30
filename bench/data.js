@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796015997639,
+  "lastUpdate": 1796020386228,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -62244,6 +62244,48 @@ window.BENCHMARK_DATA = {
             "value": 102.0658745,
             "unit": "ms",
             "extra": "median of 5 runs: 100.744, 101.360, 102.066, 102.290, 103.563 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "76bda53ddd3dcacc80c4ae6e2955ba47a25a04ee",
+          "message": "Fault suite B5: a second runner machine in the remote rig, and B5 in the app's suite (#7836) (#8348)\n\n* B5 on two machines: a second sshd + dind in the remote rig, and B5 in the app's fault suite (#7836)\n\nThe remote parity rig gets a second other machine (dind-two behind sshd-two on\n127.0.0.1:2223, REMOTE_DOCKER_TEST_SECOND_ROUTE and _SECOND_IMAGE), its image\ncopied in beside the first machine's. B5 runs in the app's remote-pool\nbehaviour tests: one window, a pool on each machine, a browser started on each\nat once, neither start waiting for the other, both views drawing. The core's\nignored copy and its todo!() seam reads are deleted.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N56DJHA367NFTDAKW5TTP9\nPurlis-Persona: steward\n\n* B5: warm each runner first, time a start alone, give the second machine its own host key (#7836)\n\nReview: each runner fetches its engine on its first start, so cold starts\nvary with the network; both runners now start and end one first. The two\nstarts at once are held to under twice a start alone and to each other.\nThe second sshd gets a host key of its own, and the meet-and-trust step is\nshared by both pools.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N56DJHA367NFTDAKW5TTP9\nPurlis-Persona: steward\n\n* B5: the second sshd on 2226, B5 run alone, medians of three rounds (#7836)\n\nReview of #8348: 2223 is sshd-podman's (and 2224 the ssh-runner's), so the\nsecond machine's sshd is on 127.0.0.1:2226, which nothing else publishes.\nB5 runs alone in the ci profile (threads-required = num-test-threads), so\nthe other remote-pool cases load neither machine, and prints its times.\nEach start is timed over three rounds, each pool alone and both at once,\nand read by its median: the pairwise 1.5x is the check, under twice the\nslower pool's start alone the bound.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N56DJHA367NFTDAKW5TTP9\nPurlis-Persona: steward\n\n* remote-parity's budget from #8348's passing run (#7836)\n\nRun 46346497143 took 51.5 minutes. The second machine adds about half a\nminute to up.sh, and B5 (run alone) about one and a half to the behaviour\nstep. main's last two runs already took 44 and 47 against the budget of 33.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N56DJHA367NFTDAKW5TTP9\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T05:57:56Z",
+          "tree_id": "fbf338b70841a4592009f30bb4af455f8c2d7c5e",
+          "url": "https://github.com/purlis/purlis/commit/76bda53ddd3dcacc80c4ae6e2955ba47a25a04ee"
+        },
+        "date": 1796020379786,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7463820000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.704, 0.743, 0.746, 0.747, 0.762 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.543907500000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.457, 16.543, 16.544, 16.646, 16.773 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.14748,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.376, 102.024, 102.147, 102.756, 102.852 ms"
           }
         ]
       }
