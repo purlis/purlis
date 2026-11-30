@@ -48,6 +48,9 @@ export const PINNED_SCREEN = "1920x1080 HiDPI @ 60 Hz";
 export const ROWS = [
   { row: "L2", spec: "burst", case: "tab switch to a light tab" },
   { row: "L2", spec: "burst", case: "tab switch to a tab with 5000 lines of history" },
+  // L2's other half (#8012): the keyboard moved between two panes of one tab.
+  { row: "L2", spec: "burst", case: "pane switch to a light pane" },
+  { row: "L2", spec: "burst", case: "pane switch to a pane with 5000 lines of history" },
 ];
 
 const round = (ms) => Math.round(ms * 10) / 10;

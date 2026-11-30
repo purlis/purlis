@@ -292,11 +292,15 @@ div[data-scope="reserved"][data-part="root"] {
   margin: 0;
 }
 
+/* Its names are cut at words to their room (`CutRoom`), which its box's scrollbar never narrows
+   as it comes: its gutter is held from the first. */
 [data-scope="confirm-list"][data-part="list"]
+  > [data-scope="list"][data-part="cut-room"]
   > [data-scope="list"][data-part="keys"]
   > [data-scope="list"][data-part="body"] {
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 
 /* Its summary is the figure the person decides on, so it wraps where the family's would be cut
