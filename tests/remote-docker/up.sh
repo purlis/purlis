@@ -16,8 +16,9 @@
 # **A second machine** (#7836, as #7188 rules B5: two runners, each on a machine of its own): a
 # second dind behind a second sshd on 127.0.0.1:2223, the same image in a registry inside it,
 # named by its digest there in `REMOTE_DOCKER_TEST_SECOND_IMAGE` and reached by
-# `REMOTE_DOCKER_TEST_SECOND_ROUTE`, with the same latency and loss. It has no TLS port and none of
-# the faults' images: only B5 uses it. Its copy runs beside the first machine's.
+# `REMOTE_DOCKER_TEST_SECOND_ROUTE`, with the same latency and loss and a host key of its own. It
+# has no TLS port and none of the faults' images: only B5 uses it. Its copy runs beside the first
+# machine's.
 set -euo pipefail
 source_image=${1:?the image to copy into the other machine}
 image_variable=${2:?the variable to name its digest there in}
@@ -53,6 +54,19 @@ for _ in $(seq 60); do
 done
 docker exec dind docker info --format '{{.ID}} {{.ServerVersion}}'
 docker exec dind-two docker info --format '{{.ID}} {{.ServerVersion}}'
+# A host key of the second machine's own: the image's is made when it is built, so both sshds
+# would otherwise answer with one key, and the machines would differ by their engines alone.
+docker exec sshd-two sh -c "rm -f /etc/ssh/ssh_host_ed25519_key /etc/ssh/ssh_host_ed25519_key.pub \
+  && ssh-keygen -q -t ed25519 -N '' -f /etc/ssh/ssh_host_ed25519_key && kill -HUP 1"
+for _ in $(seq 30); do
+  if [ "$(ssh-keyscan -t ed25519 -p 2223 127.0.0.1 2>/dev/null | cut -d' ' -f3)" \
+    = "$(docker exec sshd-two cut -d' ' -f2 /etc/ssh/ssh_host_ed25519_key.pub)" ]; then
+    second_key=new
+    break
+  fi
+  sleep 1
+done
+[ "${second_key:-}" = new ] || { echo "::error::the second sshd did not answer with its new host key" >&2; exit 1; }
 # The TLS route's files: dind's client CA, certificate and key, and a second CA that signed
 # nothing of dind's.
 tls_dir="$RUNNER_TEMP/remote-tls"

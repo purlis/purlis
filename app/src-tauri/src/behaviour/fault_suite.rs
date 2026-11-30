@@ -402,14 +402,23 @@ mod b4_an_app_quit_with_a_runner_browser_open_leaves_it_running_on_its_runner {
 }
 
 /// **B5: two runners that start browsers at once run them in parallel** (#7188, #7187 item 8):
-/// one window, two pools, each runner on a machine of its own. A browser is started on each at
-/// the same moment, and neither waits for the other: the slower start takes about as long as the
-/// faster, where a start queued behind the other would take both. Each start is measured against
-/// the other, run in the same conditions, because the rig's machines share one runner's processors:
-/// two engines starting beside each other on it are each slower than one alone, queued or not.
-/// Both views open and draw, each browser kept with its own pool.
+/// one window, two pools, each runner on a machine of its own. Each runner first starts and ends
+/// a browser alone, which fetches its engine (the runner image has none), so what is timed after
+/// is a start and nothing else. Then a browser is started on one runner alone, and one on each at
+/// the same moment: the two take about as long as one, not as long as two, and neither waits for
+/// the other, the slower well short of the twice the faster that a start queued behind it would
+/// take. The rig's machines share one CI runner's processors, so two engines starting side by side
+/// are each somewhat slower than one alone, queued or not. Both views open and draw, each browser
+/// kept with its own pool.
 mod b5_two_runners_that_start_browsers_at_once_run_them_in_parallel {
     use super::*;
+
+    /// A browser started on `pool`'s runner, and how long its start took.
+    fn timed(browsers: &WindowBrowsers, root: &std::path::Path, pool: &str) -> (String, Duration) {
+        let began = Instant::now();
+        let program = a_browser_on(browsers, root, pool);
+        (program, began.elapsed())
+    }
 
     #[test]
     fn in_a_remote_docker_pool() {
@@ -420,18 +429,23 @@ mod b5_two_runners_that_start_browsers_at_once_run_them_in_parallel {
             return;
         };
         let (browsers, _said) = the_windows_browsers(&target);
+        let pools = [one.as_str(), two.as_str()];
+        for pool in pools {
+            let (program, _) = timed(&browsers, &target.root, pool);
+            browsers.close(&program).expect("the first browser ends");
+        }
+        let (program, alone) = timed(&browsers, &target.root, &one);
+        browsers.close(&program).expect("the browser alone ends");
 
         let at_once = std::sync::Barrier::new(2);
         let started: Vec<(String, Duration)> = std::thread::scope(|scope| {
-            let starts: Vec<_> = [one.as_str(), two.as_str()]
+            let starts: Vec<_> = pools
                 .into_iter()
                 .map(|pool| {
                     let (browsers, root, at_once) = (&browsers, &target.root, &at_once);
                     scope.spawn(move || {
                         at_once.wait();
-                        let began = Instant::now();
-                        let program = a_browser_on(browsers, root, pool);
-                        (program, began.elapsed())
+                        timed(browsers, root, pool)
                     })
                 })
                 .collect();
@@ -444,14 +458,17 @@ mod b5_two_runners_that_start_browsers_at_once_run_them_in_parallel {
         let took: Vec<Duration> = started.iter().map(|(_, took)| *took).collect();
         let (faster, slower) = (took[0].min(took[1]), took[0].max(took[1]));
         assert!(
-            slower < faster * 3 / 2,
-            "the two starts took {took:?}: one waited for the other, where at once they take about \
-             as long as one"
+            slower < alone * 2,
+            "the two starts at once took {took:?} where one alone took {alone:?}: as long as two"
         );
-        for ((program, _), pool) in started.iter().zip([&one, &two]) {
+        assert!(
+            slower < faster * 3 / 2,
+            "the two starts at once took {took:?}: one waited for the other"
+        );
+        for ((program, _), pool) in started.iter().zip(pools) {
             assert_eq!(
                 browsers.pool_of(program).as_deref(),
-                Some(pool.as_str()),
+                Some(pool),
                 "each browser is kept with the pool it started on"
             );
             let view = a_view_of(&browsers, program);

@@ -537,12 +537,21 @@ pub(crate) fn a_remote_docker_pool()
     // Its forwards and settings beside this target's own config home, inside the test fence.
     let folder = tempfile::tempdir().expect("a folder for the machine's settings");
     let docker = docker.with_settings_in(folder.path().join("docker-settings"));
-    let route = purlis_core::sshroute::Route::parse(&route).expect("the fixture's route");
-    let met =
-        purlis_core::poolsetup::connecting::meet(&docker, &route).expect("the machine is met");
-    let remote = purlis_core::poolsetup::connecting::trust(&docker, &route, &met.key.fingerprint())
-        .expect("the machine is trusted");
+    let remote = met_and_trusted(&docker, &route);
     Some(a_window_again_on_a_pool_on(&image, docker, Some(remote)))
+}
+
+/// The other machine at the fixture's `route`, met and trusted through `docker` as Connect does
+/// it: what a pool there is added on.
+fn met_and_trusted(
+    docker: &purlis_core::dockerpool::Docker,
+    route: &str,
+) -> purlis_core::runners::Remote {
+    let route = purlis_core::sshroute::Route::parse(route).expect("the fixture's route");
+    let met = purlis_core::poolsetup::connecting::meet(docker, &route)
+        .unwrap_or_else(|why| panic!("the machine at {route:?} is met: {why:?}"));
+    purlis_core::poolsetup::connecting::trust(docker, &route, &met.key.fingerprint())
+        .unwrap_or_else(|why| panic!("the machine at {route:?} is trusted: {why:?}"))
 }
 
 /// The variables naming the second other machine the remote parity job serves (#7836): its route,
@@ -568,12 +577,7 @@ fn a_pool_on_the_second_machine(
         );
         return None;
     };
-    let route = purlis_core::sshroute::Route::parse(&route).expect("the fixture's second route");
-    let met = purlis_core::poolsetup::connecting::meet(&machine.docker, &route)
-        .expect("the second machine is met");
-    let remote =
-        purlis_core::poolsetup::connecting::trust(&machine.docker, &route, &met.key.fingerprint())
-            .expect("the second machine is trusted");
+    let remote = met_and_trusted(&machine.docker, &route);
     Some(a_pool_of(machine, &image, Some(remote)))
 }
 
