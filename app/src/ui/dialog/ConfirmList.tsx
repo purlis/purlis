@@ -20,6 +20,7 @@
  * Nothing opens it yet: phase 2's U5 and phase 4's U10 will.
  */
 import {
+  createContext,
   memo,
   useContext,
   useId,
@@ -30,10 +31,12 @@ import {
   type FocusEvent,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { computeAccessibleName } from "dom-accessibility-api";
 import { useNowDate } from "../../rowClock";
 import { Tooltip } from "../tooltip/Tooltip";
+import { CutRoom, CutWords, fontOf, useCutRoom } from "../list/CutWords";
 import { List, ListRow, ListRowSection } from "../list/List";
 import { RowDescription, RowHeard, RowLabel, RowTrail } from "../list/Row";
 import { Dialog } from "./Dialog";
@@ -332,24 +335,28 @@ function Items({ head, items }: { head: string; items: readonly Item[] }) {
           {items.length}
         </span>
       </h3>
-      <List ref={list} aria-labelledby={headId}>
-        {groups.map(([group, members]) =>
-          group === undefined ? (
-            members.map((one) => <ItemRow key={one.id} item={one} />)
-          ) : (
-            <ListRowSection key={group} id={`group:${group}`} title={group} named>
-              {members.map((one) => (
-                <ItemRow key={one.id} item={one} />
-              ))}
-            </ListRowSection>
-          ),
-        )}
-        {below > 0 && (
-          <ListRow id={moreKey} textValue={moreSaid(below)} data-confirm-more="">
-            <RowLabel>{moreSaid(below)}</RowLabel>
-          </ListRow>
-        )}
-      </List>
+      <CutRoom>
+        <RowRoom list={list}>
+          <List ref={list} aria-labelledby={headId}>
+            {groups.map(([group, members]) =>
+              group === undefined ? (
+                members.map((one) => <ItemRow key={one.id} item={one} />)
+              ) : (
+                <ListRowSection key={group} id={`group:${group}`} title={group} named>
+                  {members.map((one) => (
+                    <ItemRow key={one.id} item={one} />
+                  ))}
+                </ListRowSection>
+              ),
+            )}
+            {below > 0 && (
+              <ListRow id={moreKey} textValue={moreSaid(below)} data-confirm-more="">
+                <RowLabel>{moreSaid(below)}</RowLabel>
+              </ListRow>
+            )}
+          </List>
+        </RowRoom>
+      </CutRoom>
     </div>
   );
 }
@@ -363,6 +370,88 @@ function groupsOf<T extends { group?: string }>(items: readonly T[]): [string | 
     groups.set(one.group, members);
   }
   return [...groups];
+}
+
+/** **What a list's rows take from its room around their parts**, read off its first item. */
+interface RowRoomOf {
+  /** The room's width less a row's content box: the list's padding, a scrollbar's gutter and the
+   *  row's padding. */
+  edge: number;
+  /** The row's gap between its name, its description and its trail, and the trail's own. */
+  gap: number;
+  trailGap: number;
+  /** The font a row's description and trail are drawn in, which is not its name's. */
+  partFont: string;
+}
+
+const RowRoomOf = createContext<RowRoomOf | null>(null);
+
+const sameRoom = (one: RowRoomOf | null, other: RowRoomOf) =>
+  one !== null &&
+  one.edge === other.edge &&
+  one.gap === other.gap &&
+  one.trailGap === other.trailGap &&
+  one.partFont === other.partFont;
+
+/**
+ * **What a list's rows leave their names**: read once from its first item each time its room is
+ * told a width or a font, never by a row (W1), and handed to every item, which takes its own
+ * description and trail from it as its room's measure says them (D8.8, C81).
+ */
+function RowRoom({
+  list,
+  children,
+}: {
+  list: RefObject<HTMLDivElement | null>;
+  children: ReactNode;
+}) {
+  const room = useCutRoom();
+  const [read, setRead] = useState<RowRoomOf | null>(null);
+  useLayoutEffect(() => {
+    const element = list.current;
+    if (element === null || room.width <= 0) return;
+    const row = element.querySelector<HTMLElement>('[role="row"][data-confirm-item]');
+    const part = row?.querySelector<HTMLElement>('[data-part="description"]');
+    if (!row || !part) return;
+    const style = getComputedStyle(row);
+    const content =
+      row.clientWidth -
+      (parseFloat(style.paddingInlineStart) || 0) -
+      (parseFloat(style.paddingInlineEnd) || 0);
+    const trail = element.querySelector<HTMLElement>('[data-part="trail"]');
+    const next: RowRoomOf = {
+      edge: room.width - content,
+      gap: parseFloat(style.columnGap) || 0,
+      trailGap: trail === null ? 0 : parseFloat(getComputedStyle(trail).columnGap) || 0,
+      partFont: fontOf(part),
+    };
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- what it reads is its rows' layout, read before the paint
+    setRead((was) => (sameRoom(was, next) ? was : next));
+  }, [room, list]);
+  return <RowRoomOf.Provider value={read}>{children}</RowRoomOf.Provider>;
+}
+
+/**
+ * **What an item's other parts take from its list's room**, for its name's `CutWords`: the row's
+ * edge, its description, which never gives way (`dialog.css`), and its trail, each with its gap,
+ * measured in the parts' font. Rounded up, so a name never runs past its box by a part's
+ * fraction of a pixel. 0 until its list's rows are read, when its name is drawn whole.
+ */
+function lessOf(
+  row: RowRoomOf | null,
+  measure: (text: string, font: string) => number,
+  description: string,
+  trail: readonly string[],
+): number {
+  if (row === null) return 0;
+  const width = (text: string) => Math.ceil(measure(text, row.partFont));
+  const trailWidth =
+    trail.length === 0
+      ? 0
+      : row.gap +
+        trail.reduce((sum, one) => sum + width(one), 0) +
+        row.trailGap * (trail.length - 1);
+  return row.edge + row.gap + width(description) + trailWidth;
 }
 
 /** **Words the item's row is described by**, drawn nowhere: the row hears them (`RowHeard`). */
@@ -401,19 +490,32 @@ const NO_AGE = new Date(0);
 
 function ItemRowAt({ item, now }: { item: Item; now: Date | undefined }) {
   const size = item.going ? sizeWords(item.size, now ?? NO_AGE) : undefined;
+  const room = useCutRoom();
+  const row = useContext(RowRoomOf);
+  const fate = item.going
+    ? item.branch === "deleted"
+      ? BRANCH_DELETED
+      : BRANCH_KEPT
+    : item.reason;
+  const trail = [item.changed ? CHANGED : undefined, size?.shown].filter(
+    (one): one is string => one !== undefined,
+  );
   // The row's tooltip is its size's alone; the Changed mark has its own, so each sentence is
   // said whole, never run into the other.
   return (
     <ListRow id={item.id} textValue={item.name} tip={size?.tip} data-confirm-item="">
-      <RowLabel>{item.name}</RowLabel>
+      <RowLabel>
+        <CutWords
+          text={item.name}
+          less={lessOf(row, room.measure, `${item.repo} · ${fate}`, trail)}
+        />
+      </RowLabel>
       <RowDescription>
         {item.repo} ·{" "}
         {item.going ? (
-          <span data-confirm-fate="">
-            {item.branch === "deleted" ? BRANCH_DELETED : BRANCH_KEPT}
-          </span>
+          <span data-confirm-fate="">{fate}</span>
         ) : (
-          <span data-confirm-reason="">{item.reason}</span>
+          <span data-confirm-reason="">{fate}</span>
         )}
       </RowDescription>
       <RowTrail>
