@@ -93,9 +93,10 @@ enum Asks<'a> {
 }
 
 /// **The forge answers a sweep keeps** (design §4.3, C22): `by_head` answers, read from it by a
-/// cache-only sweep ([`Forges::cache_only`]). Phase 1's is always empty; phase 2's C2 fills it
-/// from the merge watch and the startup resolution, and keys it by forge, repo path and head
-/// ref.
+/// cache-only sweep ([`Forges::cache_only`]). It is keyed as [`Forges::ask`] is asked, by
+/// workspace, repo and branch. Phase 1's is always empty; phase 2's C2 fills it from the merge
+/// watch and the startup resolution, and rekeys it where design §4.3's key (forge, repo path,
+/// head ref) needs.
 #[derive(Debug, Default)]
 pub struct RequestCache {
     answers: std::collections::BTreeMap<(String, String, String), Request>,

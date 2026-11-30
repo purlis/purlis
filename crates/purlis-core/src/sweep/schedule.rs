@@ -42,7 +42,10 @@ impl Timestamp {
         time.wait_until(self.0);
     }
 
-    /// **The one conversion to [`crate::forge::poll::Poller::due`]'s `u64`**: whole seconds.
+    /// **The one conversion to [`crate::forge::poll::Poller::due`]'s `u64`**: whole seconds on
+    /// the same monotonic clock. It is for `Poller::due` and `Poller::next_due` alone, which
+    /// compare it only with itself; never for [`crate::forge::poll::interval`] or a budget's
+    /// `Usage`, which read epoch seconds off the wall.
     pub fn as_poll_secs(self) -> u64 {
         self.0 / 1_000
     }
@@ -93,7 +96,9 @@ struct Queued {
     at: Timestamp,
 }
 
-/// **The schedule of one project's sweeper** (design §3.3).
+/// **The schedule of one project's sweeper** (design §3.3). Every [`Timestamp`] it is given is
+/// read off the one [`Time`] the sweeper holds: two clocks' monotonic readings start from
+/// different zeros, and cannot be compared.
 #[derive(Debug)]
 pub struct Schedule {
     limits: Limits,
@@ -193,11 +198,16 @@ impl Schedule {
     }
 
     /// **The run that was out has ended**, at `now`, with `outcome`. After a run of every folder
-    /// the timer is next due [`Limits::timer`] on; a targeted run leaves it where it was.
+    /// of every workspace the timer is next due [`Limits::timer`] on; any narrower run leaves it
+    /// where it was.
     pub fn ran(&mut self, outcome: &Swept, now: Timestamp) {
         // The outcome's failures are phase 3's B4's to count.
         let _ = outcome;
-        if let Some(Scope::Every { .. }) = self.out.take() {
+        let read_every = match self.out.take() {
+            Some(Scope::Every { ws }) => self.workspaces.iter().all(|each| ws.contains(each)),
+            _ => false,
+        };
+        if read_every {
             self.timer = Some(now.after(self.limits.timer));
         }
     }
@@ -223,17 +233,26 @@ impl Schedule {
         }
     }
 
-    /// `pending`, due `at`, merged into what is already told: the scopes joined, the first
-    /// trigger kept, fresh where either is, and due at the earlier.
+    /// `pending`, due `at`, merged into what is already told: the scopes joined, due at the
+    /// earlier, and the trigger of the one due first (the one told first, where both are).
+    ///
+    /// **Cache only wins.** A merged run asks the forge only where every part of it would: the
+    /// joined scope may be wider than any fresh part (a whole workspace), so one fresh trigger
+    /// for a folder must not make the open sweep ask of every ahead branch (D6.10, C51). Phase
+    /// 3's B3 gives the person's acts their own fresh reading.
     fn queue(&mut self, pending: Pending, at: Timestamp) {
         self.queued = Some(match self.queued.take() {
             None => Queued { pending, at },
             Some(queued) => Queued {
                 pending: Pending {
+                    trigger: if at < queued.at {
+                        pending.trigger
+                    } else {
+                        queued.pending.trigger
+                    },
                     scope: joined(queued.pending.scope, pending.scope),
-                    trigger: queued.pending.trigger,
                     forge: if queued.pending.forge == Freshness::Fresh
-                        || pending.forge == Freshness::Fresh
+                        && pending.forge == Freshness::Fresh
                     {
                         Freshness::Fresh
                     } else {

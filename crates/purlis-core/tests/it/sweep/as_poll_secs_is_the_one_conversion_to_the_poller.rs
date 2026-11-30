@@ -39,14 +39,17 @@ fn as_poll_secs_is_the_one_conversion_to_the_poller() {
     for file in files {
         let text = std::fs::read_to_string(&file).unwrap();
         for (n, line) in text.lines().enumerate() {
-            for written in ["From<Timestamp> for u64", "Into<u64> for Timestamp"] {
-                assert!(
-                    !line.contains(written),
-                    "{}:{}: a second conversion of a Timestamp: {line}",
-                    file.display(),
-                    n + 1
-                );
-            }
+            // Any impl naming a Timestamp and a number, however the path is written.
+            let numbers = ["u64", "u128", "i64", "i128", "usize"];
+            let converts = line.trim_start().starts_with("impl")
+                && line.contains("Timestamp")
+                && numbers.iter().any(|number| line.contains(number));
+            assert!(
+                !converts,
+                "{}:{}: a second conversion of a Timestamp: {line}",
+                file.display(),
+                n + 1
+            );
         }
     }
 }
