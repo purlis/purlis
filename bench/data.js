@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796070349292,
+  "lastUpdate": 1796071767171,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -63294,6 +63294,48 @@ window.BENCHMARK_DATA = {
             "value": 101.9229395,
             "unit": "ms",
             "extra": "median of 5 runs: 100.381, 101.077, 101.923, 101.927, 102.267 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "f297e4cf93ecd74df9a86b670554d9c0800f2fd5",
+          "message": "Operator image: CI builds take the CA bundle from the pinned runner base, no apt (#8248 for the operator) (#8453)\n\n* Operator image: CI's builds take their CA bundle from the pinned runner base, never the archive\n\nEvery CI build of operator/Dockerfile ran apt-get against Ubuntu's archive for\nca-certificates, so an archive outage failed main's Pool setup run (46421240189)\nand timed out a merge-queue run (#8026), as #8248 had for the runner image.\n\noperator/Dockerfile now takes CERTIFICATES: 'archive' (the default, the published\nimage, D-8248-4) installs the package; 'pinned' copies only\n/etc/ssl/certs/ca-certificates.crt out of RUNNER_BASE, the runner base\nrunner-image/base.json pins by digest. operator.yml's kind run and Pool setup's\nrun build through operator/build-here.sh, which hands in the pin; a pull\nrequest's operator-image.yml run takes it once its provenance verifies. Recorded\nas ADR 0078's amendment of 2026-11-30.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PDZHAC0DS4G2ENTYP4J9B2\nPurlis-Persona: steward\n\n* Operator image: a pinned pull request build is not asked for a ca-certificates package it has no dpkg entry of\n\nThe pinned stage copies only /etc/ssl/certs/ca-certificates.crt out of the\nrunner base, so syft lists no pkg:deb/ubuntu/ca-certificates@ in it, and the\nSBOM step of every pinned pull request run would have failed on both\narchitectures. The certificates step now outputs which stage it chose\n(certificates=pinned|archive), and the SBOM step asks for that package only\nof an archive build. The publish's own sbom job, always on an archive build,\nstill asks for it.\n\nADR 0078's amendment of 2026-11-30, item 3, said no pull request check\ndepended on where the bundle came from; it now says which one does, and how.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PFDGF6C35HZYSE2V7Y94TG\nPurlis-Persona: steward\n\n* Operator image: the review's other findings on #8453\n\n- tools/operator-image-base.test.mjs: a CI build through build-push-action\n  (`file: operator/Dockerfile`) is caught as well, as\n  runner-image-base.test.mjs does. The hand-rolled stage walker is gone: the\n  tests now assert the pinned stage holds only the bundle's COPY on the os stage,\n  which runs nothing, and the last stage is FROM ${CERTIFICATES}, default\n  archive. The stage reader accepts FROM --platform= and a lowercase AS, and\n  build-here.sh and the pull request step are already held to passing\n  CERTIFICATES=pinned.\n- operator/build-here.sh: a run off a runner, with no RUNNER_TEMP, builds;\n  the log goes to RUNNER_TEMP, else TMPDIR, else /tmp.\n- tools/fixture-images.mjs: a stale or missing pin no longer warns that the\n  runner image's base was built here, which was wrong for the operator\n  image, which builds no stage of it. It now says the pin is not used and that\n  the job asks the archive instead.\n- operator-image.yml: the job's token reaches gh's attestation check only,\n  not node's reading of the pin.\n- docs/development.md: how the operator image's certificates come two ways,\n  and that build-here.sh runs on a laptop.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PFDGF6C35HZYSE2V7Y94TG\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T19:18:51Z",
+          "tree_id": "916a1f1d587bc95ccfbc8c09b76655b24b90676c",
+          "url": "https://github.com/purlis/purlis/commit/f297e4cf93ecd74df9a86b670554d9c0800f2fd5"
+        },
+        "date": 1796071758041,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6823905,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.672, 0.679, 0.682, 0.682, 0.684 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.635318499999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.433, 16.610, 16.635, 16.696, 16.739 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.647436,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.772, 101.508, 101.647, 102.392, 102.410 ms"
           }
         ]
       }
