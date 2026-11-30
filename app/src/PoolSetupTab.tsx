@@ -566,7 +566,7 @@ function PoolSetupGuide({
   return (
     <>
       {/* **One bar** (#7191, #7865): the kept link's state where it says one, else Pool setup's. */}
-      <WithStanding pool={madePool}>
+      <WithStanding pool={shownPool}>
         {(standing) => {
           const state = barStateOf(standing, status);
           if (state === undefined || !shownPool) return null;

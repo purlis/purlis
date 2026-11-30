@@ -187,10 +187,16 @@ describe("PoolStatusBar, where a kept link says where it stands (#7865)", () => 
     expect(screen.queryByText(/^Try \d/)).toBeNull();
   });
 
-  it("says a refused link in the bar's one word for it", () => {
-    linked({ ...RETRYING, state: "refused", cause: "refused", next_try_in_ms: null });
+  it("says a made pool's refused link was refused, in the link's own cause, never not added", () => {
+    linked({ ...RETRYING, state: "refused", cause: "handshake", next_try_in_ms: null });
 
-    expect(screen.getByText("Not added: pool lab")).toBeInTheDocument();
+    expect(screen.getByText("Turned away: pool lab")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "lab.local answered and turned the link away: the link's greeting failed. purlis stopped trying.",
+      ),
+    ).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/not added|no reason was given/i);
   });
 
   it("counts down to the next try from the first second, and says it is due at none left", () => {

@@ -92,9 +92,22 @@ export function barStateOf(
 /** Where the pool is: a machine with Docker, or a cluster's kubeconfig context. */
 export type Where = { kind: "machine"; host: string } | { kind: "cluster"; context: string };
 
-function headline(state: BarState, reason: string | undefined, where: Where): string {
+/**
+ * The bar's headline. `link` is the kept link's last cause where the state is the link's: a made
+ * pool the link was refused to was added, so it is never said to be not added.
+ */
+function headline(
+  state: BarState,
+  reason: string | undefined,
+  where: Where,
+  link: { cause: string | null } | undefined,
+): string {
   const cluster = where.kind === "cluster";
   const name = cluster ? `the cluster (context ${where.context})` : where.host;
+  if (state === "refused" && link !== undefined) {
+    const why = link.cause && link.cause !== "refused" ? `: ${CAUSE[link.cause] ?? link.cause}` : "";
+    return `${name} answered and turned the link away${why}. purlis stopped trying.`;
+  }
   switch (state) {
     case "linked":
       return `purlis is linked to the runner on ${name}.`;
@@ -182,7 +195,7 @@ export function PoolStatusBar({
     <section aria-label={`Pool ${pool}`} className="pool-setup-statusbar">
       <Say
         tone={TONE[state]}
-        title={`${TITLE[state]}: pool ${pool}`}
+        title={`${linked && state === "refused" ? "Turned away" : TITLE[state]}: pool ${pool}`}
         actions={
           <>
             {state === "unreachable" && (
@@ -211,7 +224,7 @@ export function PoolStatusBar({
           </>
         }
       >
-        <p>{headline(state, status?.reason, where)}</p>
+        <p>{headline(state, status?.reason, where, linked ? standing : undefined)}</p>
         {linked && standing && (
           <div className="pool-setup-link">
             <div className="pool-setup-link-row">
