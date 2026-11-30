@@ -431,7 +431,7 @@ fn a_directory_another_handle_holds_cannot_be_opened_sharing_nothing() {
         .open(&dir)
         .unwrap();
     let alone = std::fs::OpenOptions::new()
-        .access_mode(DIRECTORY_ACCESS)
+        .access_mode(ALONE_ACCESS)
         .share_mode(0)
         .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT)
         .open(&dir);
@@ -482,7 +482,8 @@ fn a_file_others_may_open_is_refused() {
 fn a_rule_that_denies_others_takes_nothing_from_a_private_file() {
     let home = tempfile::tempdir().unwrap();
     let path = private_file(home.path(), "abc");
-    deny(&path, EVERYONE, "W");
+    // Guests, which this user is not one of: a rule denying Everyone would deny this user too.
+    deny(&path, "S-1-5-32-546", "W");
     assert_eq!(read_private_file(&path).unwrap(), "abc");
 }
 

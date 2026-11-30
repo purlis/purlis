@@ -51,6 +51,10 @@ const SHARE_NO_DELETE: u32 = 0x1 | 0x2;
 /// `READ_CONTROL | WRITE_DAC | WRITE_OWNER | FILE_READ_ATTRIBUTES`: what reading and setting a
 /// directory's owner and DACL, and its attributes, takes.
 const DIRECTORY_ACCESS: u32 = 0x0002_0000 | 0x0004_0000 | 0x0008_0000 | 0x0080;
+/// [`DIRECTORY_ACCESS`] and `FILE_LIST_DIRECTORY`, for the open that shares nothing: Windows
+/// checks what an open shares against the handles already there only when it asks for some
+/// access to the data, so without this one an open sharing nothing is granted beside them.
+const ALONE_ACCESS: u32 = DIRECTORY_ACCESS | 0x0001;
 /// `FILE_GENERIC_WRITE | READ_CONTROL | WRITE_DAC | WRITE_OWNER`, for a file this crate makes.
 const NEW_FILE_ACCESS: u32 = 0x0012_0116 | 0x0002_0000 | 0x0004_0000 | 0x0008_0000;
 /// `ERROR_SHARING_VIOLATION`: another handle holds what an open asked to share with nobody.
@@ -67,10 +71,6 @@ const INHERITED_BY_ALL_BELOW: u8 = 0x1 | 0x2;
 const INHERIT_ONLY: u8 = 0x8;
 /// `ACL_REVISION`.
 const ACL_REVISION: u8 = 2;
-
-/// **Red-first only, never merged as `false`**: the Windows half with every guard taken out, so
-/// each guarantee's test is seen to fail for want of it before the guard is put in (#8278).
-const GUARDED: bool = false;
 
 /// A user: the SID a process's token runs as, or a file's owner. `Copy`, as the unix uid is: the
 /// bytes are held inline, and every byte past the SID's own length is zero, so two equal SIDs are
@@ -166,8 +166,8 @@ impl Uid {
     pub fn is_unmapped(self) -> bool {
         let (authority, mut subs) = self.parts();
         match authority {
-            0 | 1 | 3 => GUARDED,
-            5 => GUARDED && subs.next() == Some(7) && subs.next().is_none(),
+            0 | 1 | 3 => true,
+            5 => subs.next() == Some(7) && subs.next().is_none(),
             _ => false,
         }
     }
@@ -222,7 +222,7 @@ pub(crate) fn parent_of(pid: u32) -> Option<u32> {
 /// Whether a process created at `parent` (in `FILETIME` ticks) can be the parent of one created
 /// at `child`: it was created no later.
 pub(crate) fn still_its_parent(child: u64, parent: u64) -> bool {
-    !GUARDED || parent <= child
+    parent <= child
 }
 
 /// When `pid` was created, in `FILETIME` ticks (100 ns since 1601).
@@ -284,9 +284,6 @@ pub(crate) fn private_acl(owner: Uid, inherited: bool) -> Vec<u32> {
 /// entry for anyone else is refused, and so is every other kind of entry, which this check does
 /// not read: what it cannot read, it does not vouch for.
 pub(crate) fn grants_only(dacl: Option<&[u8]>, owner: Uid) -> Result<(), String> {
-    if !GUARDED {
-        return Ok(());
-    }
     let Some(dacl) = dacl else {
         return Err("has no access list, so everyone may read and write it".to_owned());
     };
@@ -330,9 +327,6 @@ pub(crate) fn grants_only(dacl: Option<&[u8]>, owner: Uid) -> Result<(), String>
 
 /// `Ok` when what `security` describes is owned by `owner`, and never when either is unmapped.
 fn owned_by(path: &Path, by: Option<Uid>, owner: Uid) -> io::Result<()> {
-    if !GUARDED {
-        return Ok(());
-    }
     let Some(by) = by else {
         return Err(not_private(path, "is owned by no one SID"));
     };
@@ -350,9 +344,6 @@ fn owned_by(path: &Path, by: Option<Uid>, owner: Uid) -> io::Result<()> {
 
 /// `Err` when `found` is a reparse point: a link, a junction, a placeholder.
 fn not_a_link(path: &Path, found: &std::fs::Metadata, what: &str) -> io::Result<()> {
-    if !GUARDED {
-        return Ok(());
-    }
     if found.file_attributes() & REPARSE_POINT != 0 {
         return Err(not_private(path, &format!("is a link, not {what}")));
     }
@@ -370,9 +361,6 @@ pub(crate) fn plain_name(name: &str) -> io::Result<&str> {
             format!("{name:?} is not one plain file name"),
         )
     };
-    if !GUARDED {
-        return Ok(name);
-    }
     if name.is_empty() || name == "." || name == ".." || name.ends_with(['.', ' ']) {
         return Err(refused());
     }
@@ -445,8 +433,8 @@ impl PrivateDirectory {
             // any other handle that reads, writes or deletes it is open, and set private
             // through that; then the checks below are made again on the handle that is held.
             let alone = std::fs::OpenOptions::new()
-                .access_mode(DIRECTORY_ACCESS)
-                .share_mode(if GUARDED { 0 } else { 0x7 })
+                .access_mode(ALONE_ACCESS)
+                .share_mode(0)
                 .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT)
                 .open(dir)
                 .map_err(|err| {
@@ -460,7 +448,7 @@ impl PrivateDirectory {
         }
         let opened = std::fs::OpenOptions::new()
             .access_mode(DIRECTORY_ACCESS)
-            .share_mode(if GUARDED { SHARE_NO_DELETE } else { 0x7 })
+            .share_mode(SHARE_NO_DELETE)
             .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT)
             .open(dir)?;
         // Made or not, what is held is checked as a directory found there: by now one this call
@@ -479,7 +467,7 @@ impl PrivateDirectory {
     fn check_and_close(dir: &Path, opened: &File, owner: Uid, made: bool) -> io::Result<()> {
         let found = opened.metadata()?;
         not_a_link(dir, &found, "a directory")?;
-        if GUARDED && !found.is_dir() {
+        if !found.is_dir() {
             return Err(not_private(dir, "is not a directory"));
         }
         let security = win_ffi::security_of(opened.as_handle())?;
@@ -490,14 +478,11 @@ impl PrivateDirectory {
         if !may_take(made, owner, Uid::effective(), by, default_owner) {
             owned_by(dir, by, owner)?;
         }
-        if GUARDED {
-            win_ffi::set_private(
-                opened.as_handle(),
-                owner.as_sid(),
-                &private_acl(owner, true),
-            )?;
-        }
-        Ok(())
+        win_ffi::set_private(
+            opened.as_handle(),
+            owner.as_sid(),
+            &private_acl(owner, true),
+        )
     }
 
     /// Puts `bytes` in this directory as the file `name`, replacing whole any file of that name
@@ -545,13 +530,11 @@ impl PrivateDirectory {
             .create_new(true)
             .custom_flags(OPEN_REPARSE_POINT)
             .open(path)?;
-        if GUARDED
-            && let Err(err) = win_ffi::set_private(
-                file.as_handle(),
-                self.owner.as_sid(),
-                &private_acl(self.owner, false),
-            )
-        {
+        if let Err(err) = win_ffi::set_private(
+            file.as_handle(),
+            self.owner.as_sid(),
+            &private_acl(self.owner, false),
+        ) {
             drop(file);
             let _ = std::fs::remove_file(path);
             return Err(err);
@@ -576,7 +559,7 @@ pub(crate) fn may_take(
     by: Option<Uid>,
     default_owner: Option<Uid>,
 ) -> bool {
-    !GUARDED || (made && owner == effective && by.is_some() && by == default_owner)
+    made && owner == effective && by.is_some() && by == default_owner
 }
 
 /// The whole of `path`, read only when it is a regular file, not a link, owned by `owner`, whose
@@ -588,7 +571,7 @@ pub(crate) fn read_private_file_of(path: &Path, owner: Uid) -> io::Result<String
         .open(path)?;
     let found = opened.metadata()?;
     not_a_link(path, &found, "a file")?;
-    if GUARDED && !found.is_file() {
+    if !found.is_file() {
         return Err(not_private(path, "is not a regular file"));
     }
     let security = win_ffi::security_of(opened.as_handle())?;
