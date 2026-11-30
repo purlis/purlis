@@ -36,7 +36,7 @@ import { ask } from "../switching.js";
  * by its harness's start hook there. Nothing is typed into a terminal, and no tab is opened but
  * Pool setup, Settings and Try it's own chat: a step that needed a shell would fail here.
  *
- * Agent identity is skipped, as on Docker (`pool-setup-docker.pool.e2e.ts`): its main button
+ * Forge sign-in is skipped, as on Docker (`pool-setup-docker.pool.e2e.ts`): its main button
  * signs in to GitHub, which no run reaches.
  *
  * **In Pool setup's own run** (`wdio.pool.conf.ts`), on Linux's scenario job, which makes the
@@ -264,14 +264,14 @@ describe("Pool setup on a kind cluster", () => {
     await bringForward("Pool setup");
     // Then the project's profile, kept on the runner, which says it is signed in.
     // The guide goes on from Sign-ins by itself once the profile is kept there and signed in.
-    await goOnFrom("Sign-ins", "Agent identity", MAKING, [
+    await goOnFrom("Sign-ins", "Forge sign-in", MAKING, [
       "Sign in 1 profile",
       "Save and continue",
       "Continue",
     ]);
 
-    // Agent identity: skipped (above).
-    await on("Agent identity", MAKING);
+    // Forge sign-in: skipped (above).
+    await on("Forge sign-in", MAKING);
     await press("Skip for now");
 
     // Try it: a real chat on the runner's pod, seen to start by its harness's start hook there.

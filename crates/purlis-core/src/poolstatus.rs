@@ -92,6 +92,11 @@ pub struct Standing {
     pub last_link: Vec<StepTime>,
     /// The round trip the link's last answered ping measured.
     pub rtt_ms: Option<u64>,
+    /// What the window's last check of the pool's machine found: a finding's cause word
+    /// ([`crate::poolsetup::connecting::CAUSES`]) or `passed`, where one ran since the window
+    /// started. A window before it says none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_found: Option<String>,
 }
 
 /// **The refusal of a status ask of a name no pool could have**, the same from the window and the
@@ -117,6 +122,7 @@ impl Standing {
                 next_try_in_ms: None,
                 last_link: Vec::new(),
                 rtt_ms: None,
+                last_found: None,
             });
         };
         let state = if status.up {
@@ -149,6 +155,7 @@ impl Standing {
                 })
                 .collect(),
             rtt_ms: status.rtt.map(ms),
+            last_found: None,
         })
     }
 
@@ -169,9 +176,13 @@ impl Standing {
                     && OUTCOMES.contains(&took.outcome.as_str())
             })
             .collect();
+        let last_found = self
+            .last_found
+            .filter(|word| crate::poolsetup::doctoring::found_word(word).is_some());
         Some(Standing {
             cause,
             last_link,
+            last_found,
             ..self
         })
     }
@@ -205,6 +216,13 @@ impl Standing {
         }
         if let Some(rtt) = self.rtt_ms {
             lines.push(format!("Round trip: {rtt} ms"));
+        }
+        match self.last_found.as_deref() {
+            Some(crate::poolsetup::doctoring::PASSED) => {
+                lines.push("Last check: passed".to_owned())
+            }
+            Some(found) => lines.push(format!("Last check found: {found}")),
+            None => {}
         }
         lines
     }

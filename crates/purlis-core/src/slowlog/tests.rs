@@ -44,6 +44,7 @@ fn a_stall_is_written_with_the_hot_chats_the_tab_in_front_whether_a_view_was_ope
         opening: true,
         dark: false,
         render_ms: 230,
+        terminal_ms: 90,
         react: vec![
             Rendered {
                 name: "PlaneView".into(),
@@ -70,7 +71,7 @@ fn a_stall_is_written_with_the_hot_chats_the_tab_in_front_whether_a_view_was_ope
         std::fs::read_to_string(&file).unwrap(),
         "{\"kind\":\"stall\",\"ms\":340,\"at\":1793000000000,\"window\":\"plane-2\",\
          \"hot\":12,\"front\":\"steward 3\",\"opening\":true,\"dark\":false,\"render_ms\":230,\
-         \"react\":[{\"name\":\"PlaneView\",\"ms\":230,\"self_ms\":20,\"commits\":3},\
+         \"terminal_ms\":90,\"react\":[{\"name\":\"PlaneView\",\"ms\":230,\"self_ms\":20,\"commits\":3},\
          {\"name\":\"changes\",\"ms\":210,\"self_ms\":210,\"commits\":2}],\
          \"events\":[{\"name\":\"plane-changed\",\"n\":1}],\
          \"listeners\":[{\"name\":\"plane-changed\",\"n\":40}],\
@@ -101,6 +102,7 @@ fn a_stall_written_before_its_culprits_were_kept_reads_back_naming_none() {
             opening: false,
             dark: false,
             render_ms: 0,
+            terminal_ms: 0,
             react: vec![],
             events: vec![],
             listeners: vec![],
@@ -248,6 +250,7 @@ fn stall_at(at: u64) -> Slow {
         opening: false,
         dark: false,
         render_ms: 0,
+        terminal_ms: 0,
         react: vec![],
         events: vec![],
         listeners: vec![],
@@ -299,6 +302,7 @@ fn a_moment_under_its_kinds_threshold_is_not_written_and_one_at_it_is() {
             opening,
             dark,
             render_ms,
+            terminal_ms,
             react,
             events,
             listeners,
@@ -314,6 +318,7 @@ fn a_moment_under_its_kinds_threshold_is_not_written_and_one_at_it_is() {
             opening,
             dark,
             render_ms,
+            terminal_ms,
             react,
             events,
             listeners,
@@ -507,6 +512,7 @@ fn a_stall_written_with_the_scripts_webkit_never_named_reads_back_without_them()
             opening: false,
             dark: false,
             render_ms: 0,
+            terminal_ms: 0,
             react: vec![Rendered {
                 name: "PlaneView".into(),
                 ms: 210,

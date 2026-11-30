@@ -124,13 +124,15 @@ pub enum Slow {
     ///
     /// And what the window's thread did in that frame (felt speed round 4, H9; #7891), so a
     /// stall's causes can be told apart: `render_ms`, the milliseconds React spent rendering the
-    /// window's measured regions, against the gap's `ms` (the rest is commit, layout, paint, the
-    /// terminals and the collector, which nothing names); and, the largest few of each,
+    /// window's measured regions, against the gap's `ms`; `terminal_ms`, the milliseconds the
+    /// terminals spent parsing what they were written (FS-W9, #7899), xterm's own time apart from
+    /// React's (the rest is commit, layout, paint, the terminals' drawing and the collector,
+    /// which only a timeline of the webview names); and, the largest few of each,
     /// `react`, the regions whose renders took longest by their own time; `events`, the core's
     /// events it handled, each counted once; `listeners`, the calls of its listeners those
     /// events made; `answers`, the commands whose answers it handled; and `marks`, what
     /// happened in it that costs a frame (a chat's pane mounted, a tab switched). Empty, and
-    /// `render_ms` 0, in a line written before they were kept.
+    /// `render_ms` and `terminal_ms` 0, in a line written before they were kept.
     ///
     /// `dark`: the window's thread answered all through the gap, so its frames were withheld (a
     /// locked screen, a display asleep, or a window covered whole that WebKit did not report as
@@ -151,6 +153,8 @@ pub enum Slow {
         dark: bool,
         #[serde(default)]
         render_ms: u32,
+        #[serde(default)]
+        terminal_ms: u32,
         #[serde(default)]
         react: Vec<Rendered>,
         #[serde(default)]

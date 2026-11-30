@@ -682,6 +682,10 @@ pub fn listen_for_the_command_line() {
             if let purlis_core::windowline::Asked::PoolStatus { pool } = &asked {
                 return crate::poolstatus::said(&config, crate::poolstatus::kept(), pool);
             }
+            // `purlis report diagnostics` in the person's own terminal (#7865).
+            if matches!(asked, purlis_core::windowline::Asked::PoolStandings) {
+                return crate::poolstatus::said_of_every(&config, crate::poolstatus::kept());
+            }
             // The project the command runs in, whose Asks lists its confirmation (#6000).
             let project = asked.project().map(std::path::Path::to_path_buf);
             purlis_core::windowline::answer(

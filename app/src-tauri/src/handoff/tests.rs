@@ -3314,6 +3314,7 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             Ask::RemoteRefs(_) => 28,
             Ask::Prerequisites(_) => 29,
             Ask::PoolStatus(_) => 30,
+            Ask::PoolStandings(_) => 31,
         }
     }
     let asks = vec![
@@ -3504,10 +3505,11 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             chat,
             pool: "builds".to_owned(),
         }),
+        Ask::PoolStandings(purlis_core::hookwire::PoolStandingsAsk { chat }),
     ];
     let mut kinds: Vec<usize> = asks.iter().map(kind).collect();
     kinds.dedup();
-    assert_eq!(kinds, (0..=30).collect::<Vec<_>>(), "one of every kind");
+    assert_eq!(kinds, (0..=31).collect::<Vec<_>>(), "one of every kind");
     asks
 }
 
@@ -12613,6 +12615,9 @@ mod blocks_are_never_asks;
 /// A held CI-file push from a dispatched task reaches the person's Asks, and only their press
 /// pushes it (#7685).
 mod held_ci_pushes;
+
+/// A task's Merge answers first, and its folder's tidy runs after, off the press (#8021).
+mod merge_tidies_after;
 
 /// **A task another chat dispatches starts where its asking chat runs** (#2003, D-2003-7): the
 /// window's answer to the dispatch (`task_dispatched`) starts it through the seam every chat
