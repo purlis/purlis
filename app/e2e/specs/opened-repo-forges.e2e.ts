@@ -24,6 +24,15 @@ import { ask } from "../switching.js";
  * Neither remote is reached: each repo is cloned from its folder, and `origin` is only what the
  * forge is read from.
  *
+ * **It holds when it is tried again** (#8500): the local project outlives a try, so a try that
+ * added the GitLab block left it tracking GitLab, and the next try's GitLab repo had nothing to
+ * say. Each try takes any GitLab block out first, by the same command Settings › Project ›
+ * Forges' Remove sends, so the project it opens into tracks only GitHub.
+ *
+ * **The sentence is read where it stays** (#8500): the line said aloud carries only the newest
+ * result, so a newer one said before the spec looks takes its place there. Every result is also
+ * kept on the status bar's card (#6004), and that is read too.
+ *
  * **It leaves the window as it found it**: the local project is closed by its own `×`, and the
  * machine store forgets it, as `first-task.e2e.ts` does.
  */
@@ -32,6 +41,8 @@ const PROJECTS = '[data-strip="Projects"]';
 const NEW_PROJECT = '[role="dialog"][aria-labelledby="new-project"]';
 const PICKER = '[role="dialog"][aria-labelledby="start-chat"]';
 const ADDED = "GitLab was added to this project's forges.";
+/** The status bar's card, where every result is kept once said (#6004). */
+const STATUS_CARD = '[data-chip="status/bar/notices"]';
 /** How long a window with no trust gate and no picker up is waited on for one to come. */
 const QUIET = 5_000;
 
@@ -64,6 +75,61 @@ async function windowLines(): Promise<string[]> {
       .map((one) => (one.textContent ?? "").trim())
       .filter((said) => said !== ""),
   );
+}
+
+/**
+ * Every result the status bar's card lists, as text, its dot pressed as a person presses it
+ * when the card is not up. Nothing while the dot is not drawn yet.
+ */
+async function statusCard(): Promise<string[]> {
+  return browser.execute((card: string) => {
+    if (document.querySelector(card) === null) {
+      document.querySelector<HTMLElement>('[data-scope="status-item"][data-part^="dot"]')?.click();
+      return [];
+    }
+    return [...document.querySelectorAll(`${card} .action-result`)]
+      .map((one) => (one.textContent ?? "").trim())
+      .filter((said) => said !== "");
+  }, STATUS_CARD);
+}
+
+/** The `[[forge]]` entries of `plane`'s shared settings file, as Settings › Project › Forges
+ *  lists them, with the text they were read from. */
+async function forgesOf(
+  plane: string,
+): Promise<{ base: string | null; forges: { id: string; kind: string }[] }> {
+  type Entry = { collection: string; id: string; values: { field: string; value: string }[] };
+  const { shared } = await ask<{
+    shared: { exists: boolean; text: string; entries?: Entry[] | null };
+  }>("project_settings", { plane });
+  return {
+    base: shared.exists ? shared.text : null,
+    forges: (shared.entries ?? [])
+      .filter((one) => one.collection === "forges")
+      .map((one) => ({
+        id: one.id,
+        kind: one.values.find((value) => value.field === "kind")?.value ?? "",
+      })),
+  };
+}
+
+/** Takes every GitLab block out of `plane`'s file, as Remove in Settings › Project › Forges does,
+ *  so the project tracks only GitHub again: what an earlier try of this spec left (#8500). */
+async function trackOnlyGitHub(plane: string): Promise<void> {
+  for (;;) {
+    const { base, forges } = await forgesOf(plane);
+    const lab = forges.find((one) => one.kind === "gitlab");
+    if (lab === undefined) break;
+    const written = await ask<{ kind: string; reasons?: string[]; referrers?: unknown[] }>(
+      "remove_project_forge",
+      { plane, base, id: lab.id },
+    );
+    if (written.kind !== "saved")
+      throw new Error(`the local project kept its GitLab block: ${JSON.stringify(written)}`);
+  }
+  const { forges } = await forgesOf(plane);
+  if (!forges.some((one) => one.kind === "github"))
+    throw new Error(`the local project tracks no GitHub to start from: ${JSON.stringify(forges)}`);
 }
 
 /**
@@ -170,21 +236,29 @@ describe("opening a repo says what it did to the project's forges", function () 
       { timeout: 60_000, timeoutMsg: "the local project never opened" },
     );
     local = (await ask<string[]>("open_planes")).find((one) => !before.includes(one)) ?? "";
+    await trackOnlyGitHub(local);
 
     await openFromNewProject(aRepo("forges-lab", "https://gitlab.com/scenario/forges-lab.git"));
 
-    // Said on the window's line, once, in the core's words.
+    // Said by the window, in the core's words: aloud while it is the newest result, and kept on
+    // the status bar's card after.
     let lines: string[] = [];
+    let card: string[] = [];
     await browser
       .waitUntil(
         async () => {
           lines = await windowLines();
-          return lines.some((said) => said.includes(ADDED));
+          if (lines.some((said) => said.includes(ADDED))) return true;
+          card = await statusCard();
+          return card.some((said) => said.includes(ADDED));
         },
         { timeout: 30_000, interval: 250 },
       )
       .catch(() => {
-        throw new Error(`the window never said "${ADDED}": it said ${JSON.stringify(lines)}`);
+        throw new Error(
+          `the window never said "${ADDED}": its lines said ${JSON.stringify(lines)}, ` +
+            `and the status bar's card ${JSON.stringify(card)}`,
+        );
       });
 
     // And it is so: the project's file holds a GitLab block now.
