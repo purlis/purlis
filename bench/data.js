@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796026268316,
+  "lastUpdate": 1796026788067,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -62412,6 +62412,48 @@ window.BENCHMARK_DATA = {
             "value": 118.3428375,
             "unit": "ms",
             "extra": "median of 5 runs: 110.781, 113.153, 118.343, 119.634, 126.076 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "120862bdc4ee72a87e64c0efef0af31f96df4636",
+          "message": "Window bench: the pane switch moves a shell beside, jobs end by the driver's patience, retries keep what was measured (#8366)\n\n* Benches: a job ends by the time it was given and gives the window back (#8352)\n\nRun 46358494406: the pane switch's split waited for a pane that never\nopened, the driver gave up after ten minutes, and the window's one job\nstayed taken, so the spec file's retry was refused with 'a job is\nalready running' in every test. begin() now ends a job by the time its\ndriver waits for it, with trouble that says so.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NHAH71CVPCVAETPXV208MX\nPurlis-Persona: steward\n\n* Benches: L2's pane switch puts its two shells in one tab by placement mode, not a split (#8352)\n\nRun 46358494406: 'split never finished'. The benchmark's plane declares\nno harness, so Split right asks for one (the picker, or the harness\nsetup tab, FR-29c) and opens no pane; the split job waited for one with\nno end of its own. The two shells are now opened a tab each, as 'next\npane' does, and the light one is moved beside the heavy one as a person\ndoes without a mouse: ⌘⇧M, a press on the other tab, its pane's\nright-hand target (#4764). A split that opens no pane now says so after\n30 s.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NHAH71CVPCVAETPXV208MX\nPurlis-Persona: steward\n\n* Benches: a spec file's retry keeps what an earlier attempt measured (#8352)\n\nRun 46358494406: the first attempt measured the tab switch and recorded\nit; the spec file's retry measured nothing and its after() wrote an\nempty record over it, so every L2 row read 'not recorded'. A spec's\ncases are now merged into the run's file by name: one kept until an\nattempt measures it again, a retried pass recorded once. The series\nstep still fails a run for each row it lacks (#8283).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NHAH71CVPCVAETPXV208MX\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T07:17:00Z",
+          "tree_id": "90ccff1627cfd4f4a0fe3c4cee06ecd99f0021f8",
+          "url": "https://github.com/purlis/purlis/commit/120862bdc4ee72a87e64c0efef0af31f96df4636"
+        },
+        "date": 1796026778970,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7063015,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.693, 0.695, 0.706, 0.711, 0.722 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5320435,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.495, 16.515, 16.532, 16.639, 16.733 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.09198749999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.326, 101.364, 102.092, 102.188, 102.591 ms"
           }
         ]
       }
