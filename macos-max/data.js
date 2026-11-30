@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796028183040,
+  "lastUpdate": 1796029469630,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -408,6 +408,78 @@ window.BENCHMARK_DATA = {
             "value": 41,
             "unit": "ms",
             "extra": "median of 10 switches: 36, 34, 38, 43, 41, 43, 41, 42, 40, 42 ms; worst 43 ms; commit b146d48988e91614cff69e292175430f13e6ec29, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "9366e4243467e8e49de15aa8cb9e84f59350b523",
+          "message": "The store's reads stay stale at once through a clock step (#8255) (#8392)\n\nTanStack judges staleness from Date.now() against dataUpdatedAt. With\nstaleTime 0, an answer dated ahead of a wall clock stepped back looked\nfresh: a withinOneTick reader that mounted or came to the front was not\nasked for and drew nothing (H15 forbids it the held answer), and\naskRead handed back the held answer, a read from before its ask.\nstaleTime -Infinity (STALE_AT_ONCE) is stale whatever the clock says\nand sets no stale timer. Followed reads keep staleTime Infinity with\nrefetchOnMount \"always\".\n\n\nAssisted-by: claude-code\nPurlis-Chat: 01M8NH7T76A3D0FYQCZMF27V44\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T07:49:03Z",
+          "tree_id": "86c5acaaeaf0120f9bb5f8fb4c1f45d07977c0b2",
+          "url": "https://github.com/purlis/purlis/commit/9366e4243467e8e49de15aa8cb9e84f59350b523"
+        },
+        "date": 1796029461282,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 42, 44, 41, 40, 43, 39, 40, 39, 41 ms; worst 44 ms; commit 9366e4243467e8e49de15aa8cb9e84f59350b523, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 46, 43, 46, 44, 42, 44, 42, 43, 42 ms; worst 54 ms; commit 9366e4243467e8e49de15aa8cb9e84f59350b523, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 51, 49, 52, 67, 51, 45, 52, 52, 50 ms; worst 67 ms; commit 9366e4243467e8e49de15aa8cb9e84f59350b523, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 49, 50, 48, 50, 57, 47, 51, 49, 46 ms; worst 57 ms; commit 9366e4243467e8e49de15aa8cb9e84f59350b523, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 43, 41, 41, 38, 39, 41, 39, 39, 44 ms; worst 44 ms; commit 9366e4243467e8e49de15aa8cb9e84f59350b523, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 41, 40, 39, 40, 39, 37, 37, 39, 38 ms; worst 41 ms; commit 9366e4243467e8e49de15aa8cb9e84f59350b523, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 40, 43, 40, 46, 46, 43, 39, 44 ms; worst 46 ms; commit 9366e4243467e8e49de15aa8cb9e84f59350b523, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 36, 41, 43, 37, 43, 39, 43, 44, 42 ms; worst 58 ms; commit 9366e4243467e8e49de15aa8cb9e84f59350b523, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
