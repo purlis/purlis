@@ -393,9 +393,21 @@ pub fn check_push_since(
                 }),
         )
         .map(|Counted { path, lines, gone }| {
+            // A file is a CI file here only where the push moves it and it differs from the
+            // default branch: one the push reverts to the default branch's content is in
+            // `changes` with `ci: false`, though its path is a CI file's (#8274).
             let ci = held.contains(path.as_str());
+            let hidden = ci && unshown.contains(path.as_str());
+            // An unshown file is counted by the patch it stands for, `against..tip`, never by
+            // what the push sends: a workflow far from the default branch that gains one line is
+            // not "+1 lines, too large to show" (Q340.6, #8298 R3-1). Each was counted above.
+            let lines = if hidden {
+                lines_of(&path).flatten()
+            } else {
+                lines
+            };
             ChangedFile {
-                shown: ci && !unshown.contains(path.as_str()),
+                shown: ci && !hidden,
                 ci,
                 added: lines.map(|(added, _)| added),
                 removed: lines.map(|(_, removed)| removed),

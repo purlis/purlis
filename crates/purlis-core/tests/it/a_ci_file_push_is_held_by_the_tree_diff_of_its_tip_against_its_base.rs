@@ -13,7 +13,7 @@ use std::path::Path;
 use purlis_core::forge::Kind;
 use purlis_core::heldact::{
     Against, Asked, GitTrees, HeldActs, NotDone, Pressed, PushCheck, PushError, Refused, Requested,
-    TipFiles, check_push, said,
+    TipFiles, check_push, check_push_since, said,
 };
 use purlis_core::mergehold::HeadSha;
 
@@ -592,6 +592,42 @@ fn a_ci_file_too_large_to_show_is_counted_as_added_and_removed_and_a_removed_one
             "{gone}: removed, −10000 lines, too large to show here."
         )) && !removed.contains("new tip"),
         "{removed}"
+    );
+}
+
+#[test]
+fn an_unshown_ci_file_on_a_branch_the_forge_has_is_counted_against_the_default_branch() {
+    purlis_core::unsteered!();
+    // The patch left unshown is the default branch's tip to the new tip, so its count is of that
+    // diff too: a workflow 10,000 lines from main that gains one line is never "+1 / −0 lines,
+    // too large to show here" (R3-1, Q340.6).
+    let clone = Clone::new();
+    git(&clone.path, &["checkout", "-q", "-b", "feature", "main"]);
+    let large = "# padding line that makes the patch big\n".repeat(10_000);
+    write(&clone.path, WORKFLOW, &large);
+    commit(&clone.path, "a large workflow, on the forge already");
+    let on_forge = clone.sha("HEAD");
+    write(&clone.path, WORKFLOW, &format!("{large}# one more\n"));
+    commit(&clone.path, "one more line");
+    let tip = clone.sha("HEAD");
+    let PushCheck::Hold(diff) = check_push_since(
+        Kind::GitHub,
+        None,
+        &clone.trees(),
+        &clone.sha("main"),
+        Some(&on_forge),
+        &tip,
+    ) else {
+        panic!("held");
+    };
+    let file = diff.changes.iter().find(|f| f.path == WORKFLOW).unwrap();
+    assert!(!file.shown, "{file:?}");
+    let said = purlis_core::heldact::too_large_to_show(file);
+    assert!(
+        said.starts_with(&format!(
+            "{WORKFLOW}: +10001 / −3 lines, too large to show here."
+        )),
+        "{said}"
     );
 }
 
