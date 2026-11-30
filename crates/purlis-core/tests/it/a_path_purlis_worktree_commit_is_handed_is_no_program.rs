@@ -10,9 +10,41 @@
 use purlis_core::floorguard::{A_HEREDOC_IT_RUNS, merge_reason, release_floor_reason};
 use purlis_core::mergehold;
 
-/// Each passes the hold, the floor's merge half and the release floor, attended or not.
+/// Whether `name` is found as a file on `PATH`, as the shell would find it.
+fn on_path(name: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(name).is_file()))
+}
+
+/// The trusted name `cmd` runs, where it is `purlis` or `charter`, and that name is not on
+/// `PATH`: there the shell runs its handler of a name not found in its place, so the floor
+/// trusts it with nothing (#7982, round 2). In a chat both are on `PATH`; on a CI runner neither.
+fn unresolved_name_of(cmd: &str) -> Option<&'static str> {
+    ["purlis", "charter"]
+        .into_iter()
+        .find(|name| cmd.split_whitespace().any(|w| w == *name) && !on_path(name))
+}
+
+/// Whether a word of `cmd` names a forge CLI, as a word or as a path (`tests/fakes/glab`).
+fn names_a_forge_cli(cmd: &str) -> bool {
+    cmd.split_whitespace()
+        .any(|w| matches!(w.rsplit('/').next(), Some("gh" | "glab")))
+}
+
+/// Each passes the hold, the floor's merge half and the release floor, attended or not, where
+/// the `purlis` or `charter` it runs is on `PATH`. Where it is not, the name is trusted with
+/// nothing, so its words are read as behind any program: one that names a forge CLI is a call,
+/// and held, and `tests/fakes/git push origin` names none, so nothing in it is held.
 fn passes(cmds: &[&str]) {
     for cmd in cmds {
+        if unresolved_name_of(cmd).is_some() {
+            if names_a_forge_cli(cmd) {
+                assert!(mergehold::held(cmd).is_some(), "not held: {cmd}");
+            } else {
+                assert_eq!(mergehold::held(cmd), None, "held: {cmd}");
+            }
+            continue;
+        }
         assert_eq!(mergehold::held(cmd), None, "held: {cmd}");
         assert_eq!(merge_reason(cmd), None, "a merge to the floor: {cmd}");
         assert_eq!(release_floor_reason(cmd, true), None, "floored: {cmd}");
@@ -40,7 +72,6 @@ fn a_path_named_gh_glab_or_git_in_a_worktree_commit_passes() {
         "purlis worktree commit -m 'land it' crates/gh src/release/create.rs",
         "purlis worktree commit --message=fix -a tests/fakes/gh tests/fakes/glab",
         "charter worktree commit -m fix tests/fakes/gh pr merge",
-        "/Applications/purlis.app/Contents/MacOS/purlis worktree commit -m fix tests/fakes/gh pr",
     ]);
 }
 

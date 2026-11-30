@@ -38,8 +38,10 @@ pub enum Request {
         head: String,
         head_ref: String,
     },
-    /// It is open, or there is none.
-    NotMerged,
+    /// It is open, and this is its number (R-269).
+    Open { number: u64 },
+    /// No request has the branch as its head.
+    None,
     /// The forge could not be asked, and why: offline, or no forge for the clone.
     Unasked(String),
 }
@@ -130,23 +132,37 @@ pub fn of_the_plane<'a>(
             Ok(found) => found,
             Err(why) => return Request::Unasked(why),
         };
-        match found.forge.backend().by_head(caller, &found.path, branch) {
-            Ok(Some(request)) => match request.state {
-                State::Merged { .. } => Request::Merged {
-                    number: request.number,
-                    head_ref: head_ref(found.forge.kind, request.number),
-                    head: request.head,
-                },
-                State::Closed => Request::Closed {
-                    number: request.number,
-                    head_ref: head_ref(found.forge.kind, request.number),
-                    head: request.head,
-                },
-                State::Open => Request::NotMerged,
+        read(
+            found.forge.kind,
+            found.forge.backend().by_head(caller, &found.path, branch),
+        )
+    }
+}
+
+/// **What a forge of `kind` answered of a branch's newest request**, as a [`Request`]: its
+/// state, with the number and the head a merged or closed one carries.
+fn read(
+    kind: crate::forge::Kind,
+    answered: Result<Option<crate::forge::pr::Request>, crate::forge::ForgeError>,
+) -> Request {
+    match answered {
+        Ok(Some(request)) => match request.state {
+            State::Merged { .. } => Request::Merged {
+                number: request.number,
+                head_ref: head_ref(kind, request.number),
+                head: request.head,
             },
-            Ok(None) => Request::NotMerged,
-            Err(why) => Request::Unasked(why.to_string()),
-        }
+            State::Closed => Request::Closed {
+                number: request.number,
+                head_ref: head_ref(kind, request.number),
+                head: request.head,
+            },
+            State::Open => Request::Open {
+                number: request.number,
+            },
+        },
+        Ok(None) => Request::None,
+        Err(why) => Request::Unasked(why.to_string()),
     }
 }
 
@@ -202,7 +218,7 @@ pub fn holding(
             head,
             head_ref,
         } => (number, head, head_ref, false),
-        Request::NotMerged => return Ok(Found::Nothing),
+        Request::Open { .. } | Request::None => return Ok(Found::Nothing),
         Request::Unasked(why) => return Err(why),
     };
     // A head is a whole commit id, SHA-1 or SHA-256, and nothing else is passed to git as one:
@@ -332,3 +348,6 @@ fn has(clone: &Path, commit: &str) -> bool {
     )
     .is_ok_and(|run| run.ok())
 }
+
+#[cfg(test)]
+mod tests;
