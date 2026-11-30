@@ -810,6 +810,7 @@ fn a_log_whose_last_line_was_cut_short_gets_its_own_line_back_before_the_writers
 /// whole by the writer, which only appends.
 #[test]
 fn where_a_records_time_goes_in_a_full_log() {
+    use std::io::Write as _;
     use std::time::Instant;
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join(FILE);
@@ -837,7 +838,8 @@ fn where_a_records_time_goes_in_a_full_log() {
     let began = Instant::now();
     log.cut().unwrap();
     let rewritten = began.elapsed();
-    eprintln!(
+    writeln!(
+        std::io::stderr(),
         "{size} bytes, {} lines ({} kinds): read {read:?}, kinds parsed {counted:?}, cut \
          {cut:?} to {} lines, written whole {rewritten:?}; an append p50 {:?} max {:?}",
         was.lines().count(),
@@ -845,5 +847,6 @@ fn where_a_records_time_goes_in_a_full_log() {
         keep.len(),
         whole[whole.len() / 2],
         whole[whole.len() - 1],
-    );
+    )
+    .unwrap();
 }
