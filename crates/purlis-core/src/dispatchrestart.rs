@@ -318,11 +318,11 @@ pub fn at_launch_where(
         let standing = match stands {
             Vouched::No | Vouched::Persons => {
                 // A chat no task of which is owed (#8471): its conversation went with its runner
-                // too, unless the session host still runs it.
-                if let Some(number) = chat
-                    .number
-                    .filter(|_| !left_running(chat) && runner_gone(chat))
-                {
+                // too, unless the session host still runs it. Its record's mark says so at every
+                // launch after the first, when the record of it on its pool is gone.
+                if let Some(number) = chat.number.filter(|_| {
+                    !left_running(chat) && (chat.ended_with_its_runner || runner_gone(chat))
+                }) {
                     back_without_its_runner.push(number);
                 }
                 None

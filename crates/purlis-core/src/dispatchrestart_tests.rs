@@ -1837,3 +1837,21 @@ fn a_plain_chat_whose_runner_is_kept_or_still_runs_it_comes_back_as_before() {
         assert!(!launch.ended_with_its_runner(&the_steward()));
     }
 }
+
+/// **A plain chat a launch put back ended with its runner stays ended at every launch after**
+/// (#8471): its record holds the mark, though the record of it on its pool is gone by then, so
+/// no runner is said gone for it.
+#[test]
+fn a_plain_chat_marked_ended_with_its_runner_comes_back_ended_at_the_next_launch() {
+    let (_d, root) = project();
+    let marked = Chat {
+        ended_with_its_runner: true,
+        ..the_steward()
+    };
+    let record = recorded(vec![marked.clone()]);
+
+    let launch = at_launch_where(&root, &record, &[], &|_| false, &|_| false);
+
+    assert_eq!(launch.back, record, "it comes back, mark and all");
+    assert!(launch.ended_with_its_runner(&marked));
+}

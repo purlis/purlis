@@ -562,8 +562,8 @@ fn a_chat_ended_with_its_runner_is_put_back_open_and_never_started() {
             .record()
             .chats
             .iter()
-            .any(|chat| chat.number == Some(2)),
-        "the record a quit writes keeps it"
+            .any(|chat| chat.number == Some(2) && chat.ended_with_its_runner),
+        "the record a quit writes keeps it, marked ended with its runner for every launch after"
     );
     chats
         .ask_restart(2)
@@ -573,4 +573,43 @@ fn a_chat_ended_with_its_runner_is_put_back_open_and_never_started() {
     assert_eq!(host.asked().len(), 2, "still nothing started for it");
     assert_eq!(chats.close(2), Ok(()), "its close asks nothing of the host");
     assert!(!chats.open_now().iter().any(|one| one.session == 2));
+}
+
+/// Chats `1` and `3` started, and chat `2` put back ended with its runner (#8471).
+fn one_put_back_ended_with_its_runner(host: &Pretend) -> Chats {
+    let (chats, _project) = chats_on(host, 2);
+    let mut record = a_record_of(3, 1);
+    record.chats[1].resume = Some(purlis_core::harness::SessionId::new("conv-2").unwrap());
+    chats.begin_put_back(&record, &|_| None, &|chat| chat.number == Some(2));
+    chats.finish_put_back(SIZE);
+    chats
+}
+
+/// **A chat put back ended with its runner is not started again without the sandbox** (#8471):
+/// a sandbox block's Notice would start it on a conversation that went with that runner.
+#[test]
+fn a_chat_ended_with_its_runner_is_not_started_again_without_the_sandbox() {
+    let host = Pretend::default();
+    let chats = one_put_back_ended_with_its_runner(&host);
+
+    let refused = chats
+        .restart_without_sandbox(2, SIZE)
+        .expect_err("nothing resumes it");
+
+    assert!(refused.contains("no longer keeps"), "{refused}");
+    assert_eq!(host.asked().len(), 2, "nothing started for it");
+}
+
+/// **A chat put back ended with its runner is not started again by a move** (#8471).
+#[test]
+fn a_chat_ended_with_its_runner_is_not_started_again_by_a_move() {
+    let host = Pretend::default();
+    let chats = one_put_back_ended_with_its_runner(&host);
+
+    let refused = chats
+        .start_again_held(2, SIZE)
+        .expect_err("nothing resumes it");
+
+    assert!(refused.contains("no longer keeps"), "{refused}");
+    assert_eq!(host.asked().len(), 2, "nothing started for it");
 }
