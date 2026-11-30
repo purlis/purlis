@@ -29,6 +29,7 @@ import {
 import { Button } from "./ui/button/Button";
 import { List, ListRow } from "./ui/list/List";
 import { RowLabel, RowLead, RowTrail } from "./ui/list/Row";
+import { useRowsChanged } from "./planeChanged";
 
 /** A file's mark, as the explorer says it. */
 const MARKS: Record<TaskFile["mark"], string> = {
@@ -88,6 +89,9 @@ export function TaskChangesTab({
     changed: () => setAgain((was) => was + 1),
   });
 
+  // The task's record changing, which no file of the project announces: a merge's tidy taking
+  // its folder away, or keeping it, after the merge has answered (#8021).
+  const rowsChanged = useRowsChanged([plane]);
   useEffect(() => {
     let gone = false;
     void commands
@@ -102,7 +106,7 @@ export function TaskChangesTab({
     return () => {
       gone = true;
     };
-  }, [plane, id, changed, again]);
+  }, [plane, id, changed, again, rowsChanged]);
 
   const askToMerge = () => {
     setTold(undefined);

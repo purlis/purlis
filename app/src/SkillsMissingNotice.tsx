@@ -1,9 +1,9 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useContext, useEffect, useState } from "react";
+import { useContext, useState } from "react";
 import { commands, type PlaneId, type SkillsMissing } from "./bindings";
-import { READS, askRead } from "./reads";
+import { READS, useRead } from "./reads";
 import { counted } from "./dispatches";
 import { Notice, NoticeOf } from "./Notice";
 import { SHOW_IN_SKILLS, askChatSkills, skillsMissingPutAway } from "./chatSkillsAsk";
@@ -24,23 +24,15 @@ import { SHOW_IN_SKILLS, askChatSkills, skillsMissingPutAway } from "./chatSkill
  * - **Dismiss**: puts it away for this run of the chat, off the Skills chip on its pane too.
  */
 export function SkillsMissingNotice({ plane, session }: { plane: PlaneId; session: number }) {
-  const [said, setSaid] = useState<SkillsMissing | null>(null);
+  const read = useRead(READS.chatSkillsMissing(plane, session));
+  /** Put away on this pane: for this run of the chat, as the core keeps it. */
+  const [away, setAway] = useState(false);
   const offScreen = useContext(NoticeOf) !== null;
-  useEffect(() => {
-    let gone = false;
-    void askRead(READS.chatSkillsMissing(plane, session))
-      .then((answer) => {
-        if (!gone && answer.status === "ok") setSaid(answer.data);
-      })
-      .catch(() => {});
-    return () => {
-      gone = true;
-    };
-  }, [plane, session]);
+  const said: SkillsMissing | null = away ? null : (read ?? null);
   if (said === null) return null;
   const chat = offScreen ? "That chat" : "This chat";
   const putAway = () => {
-    setSaid(null);
+    setAway(true);
     skillsMissingPutAway(plane, session);
     void commands.putAwayChatSkillsMissing(plane, session).catch(() => {});
   };

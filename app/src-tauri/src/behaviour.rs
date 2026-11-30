@@ -537,12 +537,48 @@ pub(crate) fn a_remote_docker_pool()
     // Its forwards and settings beside this target's own config home, inside the test fence.
     let folder = tempfile::tempdir().expect("a folder for the machine's settings");
     let docker = docker.with_settings_in(folder.path().join("docker-settings"));
-    let route = purlis_core::sshroute::Route::parse(&route).expect("the fixture's route");
-    let met =
-        purlis_core::poolsetup::connecting::meet(&docker, &route).expect("the machine is met");
-    let remote = purlis_core::poolsetup::connecting::trust(&docker, &route, &met.key.fingerprint())
-        .expect("the machine is trusted");
+    let remote = met_and_trusted(&docker, &route);
     Some(a_window_again_on_a_pool_on(&image, docker, Some(remote)))
+}
+
+/// The other machine at the fixture's `route`, met and trusted through `docker` as Connect does
+/// it: what a pool there is added on.
+fn met_and_trusted(
+    docker: &purlis_core::dockerpool::Docker,
+    route: &str,
+) -> purlis_core::runners::Remote {
+    let route = purlis_core::sshroute::Route::parse(route).expect("the fixture's route");
+    let met = purlis_core::poolsetup::connecting::meet(docker, &route)
+        .unwrap_or_else(|why| panic!("the machine at {route:?} is met: {why:?}"));
+    purlis_core::poolsetup::connecting::trust(docker, &route, &met.key.fingerprint())
+        .unwrap_or_else(|why| panic!("the machine at {route:?} is trusted: {why:?}"))
+}
+
+/// The variables naming the second other machine the remote parity job serves (#7836): its route,
+/// and the runner image by its digest in that machine's own registry.
+const SECOND_REMOTE_DOCKER_ROUTE: &str = "REMOTE_DOCKER_TEST_SECOND_ROUTE";
+const SECOND_REMOTE_DOCKER_IMAGE: &str = "REMOTE_DOCKER_TEST_SECOND_IMAGE";
+
+/// **A pool on the second other machine, beside `machine`'s** (#7836, for B5: two runners, each on
+/// a machine of its own, as #7188 rules): its engine met and trusted as Connect does it, and the
+/// pool added as the window adds one. Its name, and what removes it however the test ends. Where
+/// the job serves no second machine it is none, and where [`PARITY`] is set that fails.
+fn a_pool_on_the_second_machine(
+    machine: &crate::runnerlinks::Machine,
+) -> Option<(String, RemovesThePool)> {
+    let (Ok(image), Ok(route)) = (
+        std::env::var(SECOND_REMOTE_DOCKER_IMAGE),
+        std::env::var(SECOND_REMOTE_DOCKER_ROUTE),
+    ) else {
+        assert!(
+            std::env::var_os(PARITY).is_none(),
+            "{PARITY} is set and {SECOND_REMOTE_DOCKER_ROUTE} names no second machine: \
+             tests/remote-docker/up.sh served none"
+        );
+        return None;
+    };
+    let remote = met_and_trusted(&machine.docker, &route);
+    Some(a_pool_of(machine, &image, Some(remote)))
 }
 
 /// A window on a pool of `image` it adds on a machine of its own through `docker`: the target,

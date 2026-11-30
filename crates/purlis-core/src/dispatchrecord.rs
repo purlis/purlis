@@ -150,8 +150,12 @@ pub struct Worker {
 }
 
 /// How a dispatch's worktree came to be gone, where purlis took it away.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+///
+/// **A tolerant reader** (R-098, design §8.4): a spelling this build does not know reads as
+/// [`Removed::Unknown`], kept as it was written, so a record a newer purlis wrote stays
+/// readable here and is written back unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
 pub enum Removed {
     /// purlis found its branch merged into the branch it was cut from, and took the folder
     /// and the branch away.
@@ -161,6 +165,83 @@ pub enum Removed {
     MergedBranchKept,
     /// The person discarded it, from the window.
     Discarded,
+    /// The person put its folder away, keeping its branch (design §6.3). Written from phase
+    /// 3's B3 on.
+    PutAway,
+    /// Its request closed without merging and is on origin: the folder went, and the branch
+    /// stays (D9.1). Written from phase 3's B3 on.
+    ClosedBranchKept,
+    /// Its request merged into another base: the folder went, and the branch stays (D9.1).
+    /// Written from phase 3's B3 on.
+    MergedElsewhere,
+    /// A spelling this build does not know, as it was written.
+    Unknown(String),
+}
+
+impl Removed {
+    /// How it is spelled on disk.
+    pub fn spelled(&self) -> &str {
+        match self {
+            Self::Merged => "merged",
+            Self::MergedBranchKept => "merged_branch_kept",
+            Self::Discarded => "discarded",
+            Self::PutAway => "put_away",
+            Self::ClosedBranchKept => "closed_branch_kept",
+            Self::MergedElsewhere => "merged_elsewhere",
+            Self::Unknown(spelled) => spelled,
+        }
+    }
+}
+
+impl From<String> for Removed {
+    fn from(spelled: String) -> Self {
+        match spelled.as_str() {
+            "merged" => Self::Merged,
+            "merged_branch_kept" => Self::MergedBranchKept,
+            "discarded" => Self::Discarded,
+            "put_away" => Self::PutAway,
+            "closed_branch_kept" => Self::ClosedBranchKept,
+            "merged_elsewhere" => Self::MergedElsewhere,
+            _ => Self::Unknown(spelled),
+        }
+    }
+}
+
+impl From<Removed> for String {
+    fn from(removed: Removed) -> Self {
+        removed.spelled().to_owned()
+    }
+}
+
+/// **Why purlis's last look kept a worktree** (#8021, D26.7): a kind, and never the folder's
+/// own words, so nothing a chat chose reaches the record. The window says each in its words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kept {
+    /// A chat stands in its folder or holds it.
+    ChatOpen,
+    /// It holds uncommitted changes.
+    Uncommitted,
+    /// Its branch holds commits its base does not have.
+    Ahead,
+    /// Its branch holds commits its base does not have, and whether a merged request holds
+    /// them could not be told.
+    Unasked,
+    /// Its pull request closed without merging, and its commits are on no branch of origin.
+    ClosedNotOnOrigin,
+    /// It holds files git ignores that are not a build's.
+    Ignored,
+    /// Another folder links into it.
+    LinkedInto,
+    /// It holds git state of its own: a ref, settings, a commit only its HEAD's history has.
+    OwnGitState,
+    /// Its folder is on a branch purlis did not cut.
+    OtherBranch,
+    /// What would say how it stands could not be read.
+    Unread,
+    /// A word a newer build wrote.
+    #[serde(other)]
+    Unknown,
 }
 
 /// A worktree a persona chat worked in, on a branch of its own (#1453): the repo it was cut
@@ -177,6 +258,10 @@ pub struct Worktree {
     /// one removed by other means, which the folder's absence says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub removed: Option<Removed>,
+    /// Why purlis's last look kept it, each reason once ([`Kept`]). Empty where no look kept
+    /// it, and once it is taken away.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<Kept>,
 }
 
 /// Where the persona chat worked.
@@ -672,6 +757,25 @@ pub fn worktree_removed(root: &Path, id: &str, how: Removed) -> io::Result<bool>
         match record.place.worktree.as_mut() {
             Some(tree) if tree.removed.is_none() => {
                 tree.removed = Some(how);
+                tree.kept.clear();
+                true
+            }
+            _ => false,
+        }
+    })
+}
+
+/// Writes why purlis's look kept the worktree of dispatch `id` (#8021, D26.7), in place of
+/// what the last look said. `false` for a record that is not there, names no worktree, says it
+/// was taken away, still runs, or already says exactly that.
+pub fn worktree_kept(root: &Path, id: &str, why: &[Kept]) -> io::Result<bool> {
+    change(root, id, |record| {
+        if record.running() {
+            return false;
+        }
+        match record.place.worktree.as_mut() {
+            Some(tree) if tree.removed.is_none() && tree.kept != why => {
+                tree.kept = why.to_vec();
                 true
             }
             _ => false,
@@ -2001,7 +2105,8 @@ fn capped(record: &Record) -> Record {
                 repo: name(&tree.repo),
                 piece: name(&tree.piece),
                 branch: tree.branch.as_deref().map(name),
-                removed: tree.removed,
+                removed: tree.removed.clone(),
+                kept: tree.kept.clone(),
             }),
         },
         brief: cut(&record.brief, MOST_BRIEF_BYTES),

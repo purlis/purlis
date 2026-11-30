@@ -113,6 +113,7 @@ import { ScopeSwitch } from "./ScopeSwitch";
 import { hitSaid, placeOf, useFileFind, type FilesFoundNow } from "./fileFind";
 import { searchKeySaid } from "./searchKey";
 import { onAMac } from "./tabKeys";
+import { Pending } from "./ui/pending/Pending";
 
 /**
  * The left region: the repo and worktree **explorer** (ADR 0038).
@@ -1507,7 +1508,7 @@ function FoundFiles({
       <>
         {refused}
         {found.looking ? (
-          <Pending>Finding files…</Pending>
+          <Pending secondary>Finding files…</Pending>
         ) : (
           <p className="none ui-text-secondary">
             {`No file names match “${query}”. Search file contents instead.`}
@@ -1714,7 +1715,7 @@ function ReposSection({
       </Tree>
 
       {panels === undefined ? (
-        <Pending>Reading the project…</Pending>
+        <Pending secondary>Reading the project…</Pending>
       ) : (
         clones.length === 0 &&
         absent.length === 0 && <p className="none ui-text-secondary">No repos in this workspace</p>
@@ -1988,22 +1989,6 @@ function ReadRefused({
     <Notice cause={cause} tone="trouble" fixes={[{ label: "Read again", onPress: onReadAgain }]}>
       {children}
     </Notice>
-  );
-}
-
-/** Something charter is still reading.
- *
- *  **The one place in this region an animation earns its place.** A spinner here means "this
- *  is still happening", which is a state no colour and no word can distinguish from "this
- *  stopped and nothing came back" — the reason the operator asked for motion on the pipelines.
- *  It is a state that ends, and it is drawn at most twice. `prefers-reduced-motion` stops the
- *  spin and leaves the mark. */
-function Pending({ children }: { children: ReactNode }) {
-  return (
-    <p className="pending ui-text-secondary">
-      <LoaderCircle className="node-icon spinning" />
-      <span>{children}</span>
-    </p>
   );
 }
 

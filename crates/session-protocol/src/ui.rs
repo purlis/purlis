@@ -307,15 +307,8 @@ pub const WINDOW_ONLY: &[&str] = &[
     "signing_remove_other",
     "signing_replace_key",
     "signing_remove_everywhere",
-    // Agent identity (#4485): GitHub's App flow, the tool lines and the key, each the person's.
+    // Agent identity (#4485): what was set up before One login, listed and removed (#8313).
     "agent_identities",
-    "agent_identity_create",
-    "agent_identity_create_cancel",
-    "agent_identity_reopen",
-    "agent_identity_create_from_address",
-    "agent_identity_stand",
-    "agent_identity_lines",
-    "agent_identity_finish",
     "agent_identity_remove",
     "gitlab_access_list",
     "gitlab_access_lines",
@@ -1114,6 +1107,11 @@ pub const WINDOW_ONLY: &[&str] = &[
     // runs for the cluster).
     "pool_setup_forget_refused",
     "pool_setup_try_now",
+    // Where a pool's link stands (#7865): read from the links this window keeps, which only it
+    // holds.
+    "pool_setup_standing",
+    // Where a chat's start has got to (#7865): the steps this window's own Start is making.
+    "start_chat_step",
     "pool_setup_trust_and_create",
     "pool_setup_plugin_folder",
     "add_docker_pool",

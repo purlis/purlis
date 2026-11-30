@@ -2,12 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import {
-  HIBERNATION_CHANGED,
   HibernateRefusedNotice,
   HibernatedNotice,
   UnsentNotice,
@@ -16,6 +15,7 @@ import {
   useHibernationChanges,
 } from "./HibernatedNotice";
 import type { ChatHibernation, HandedBack } from "./bindings";
+import { HIBERNATION_CHANGED } from "./paneEvents";
 
 /**
  * A chat the person hibernated says so on its pane (SC-4a, #7630), with Resume, its restart on
@@ -94,8 +94,11 @@ describe("what the person typed into a hibernated chat (SC-4d, #7633)", () => {
     await act(async () => {
       await emit(HIBERNATION_CHANGED, { plane: PLANE, session: 7, hibernated: true });
     });
-    expect(await screen.findByRole("status", { name: "Hibernated" })).toHaveTextContent(
-      "What you typed since was not sent, and is kept until it wakes: “go on”.",
+    // The band stays up while the read after the change is asked, once the window is painted.
+    await waitFor(() =>
+      expect(screen.getByRole("status", { name: "Hibernated" })).toHaveTextContent(
+        "What you typed since was not sent, and is kept until it wakes: “go on”.",
+      ),
     );
   });
 
@@ -125,9 +128,13 @@ describe("what the person typed into a hibernated chat (SC-4d, #7633)", () => {
     await act(async () => {
       await emit(HIBERNATION_CHANGED, { plane: PLANE, session: 7, hibernated: true });
     });
-    const said = await screen.findByRole("status", { name: "Hibernated" });
-    expect(said).toHaveTextContent("purlis could not wake it: its harness would not start.");
-    expect(said).not.toHaveTextContent("kill switch");
+    // The band stays up while the read after the change is asked, once the window is painted.
+    await waitFor(() =>
+      expect(screen.getByRole("status", { name: "Hibernated" })).toHaveTextContent(
+        "purlis could not wake it: its harness would not start.",
+      ),
+    );
+    expect(screen.getByRole("status", { name: "Hibernated" })).not.toHaveTextContent("kill switch");
   });
 });
 
@@ -278,11 +285,40 @@ describe("why a chat was not hibernated (#7677)", () => {
         <HibernateRefusedNotice plane={PLANE} session={7} />
       </>,
     );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("status", { name: "Hibernated" })).toBeNull();
     held.hibernate(BY_YOU);
     act(() => hibernateRefusedFor(PLANE, 7, "hibernated"));
     expect(await screen.findByRole("status", { name: "Hibernated" })).toBeVisible();
     expect(screen.queryByRole("status", { name: "Not hibernated" })).toBeNull();
   });
+
+  // #8317: a Hibernate that fails says its refusal by `hibernateRefused`, as `PlaneView`'s
+  // `hibernateChat` does, with the core's error, or with what was thrown. The chat's answer is
+  // the one already held, so only reading whether a refusal is held puts it away.
+  it.each([
+    ["fails with an error", "The core could not reach the chat's host."],
+    ["throws", "purlis could not hibernate the chat: Error: the window went away"],
+  ])(
+    "is never left beside the band when a Hibernate on a chat already hibernated %s",
+    async (_path, why) => {
+      core(BY_YOU);
+      render(
+        <>
+          <HibernatedNotice plane={PLANE} session={7} onResume={() => {}} />
+          <HibernateRefusedNotice plane={PLANE} session={7} />
+        </>,
+      );
+      expect(await screen.findByRole("status", { name: "Hibernated" })).toBeVisible();
+      act(() => hibernateRefused(PLANE, 7, why));
+      await waitFor(() =>
+        expect(screen.queryByRole("status", { name: "Not hibernated" })).toBeNull(),
+      );
+      expect(screen.getByRole("status", { name: "Hibernated" })).toBeVisible();
+    },
+  );
 
   it("says any other reason in its words", async () => {
     core(null);

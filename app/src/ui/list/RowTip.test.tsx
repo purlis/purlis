@@ -4,6 +4,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { TOOLTIP_DELAY } from "../tooltip/Tooltip";
+import { userEvent } from "@testing-library/user-event";
+import { List, ListRow } from "./List";
 import { useRowTip } from "./RowTip";
 
 /** **A row's tooltip when the pointer leaves the window** with no leave on the row (#3095). */
@@ -40,5 +42,118 @@ describe("a row's tooltip, the pointer gone from the window (#3095)", () => {
     await act(async () => void fireEvent.pointerOut(document, { relatedTarget: null }));
     act(() => void vi.advanceTimersByTime(TOOLTIP_DELAY));
     expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+});
+
+/**
+ * **A list's row tip to the pointer alone, and the row the list is at** (R-447, D13.5): both are
+ * `ListRow`'s own props. `tipToPointer` keeps the keyboard from raising the row's tip, so the
+ * row's first Esc is never spent on a hint; `current` says the row is the one the view is at.
+ */
+describe("tip_to_pointer_and_current_are_list_row_api", () => {
+  it("raises a row's tip on the keyboard without tipToPointer, and none with it", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(
+      <List aria-label="Folders">
+        <ListRow id="a" textValue="A folder" tip="Its branch">
+          A folder
+        </ListRow>
+      </List>,
+    );
+    await user.tab();
+    expect(screen.queryByRole("tooltip")).not.toBeNull();
+    unmount();
+    render(
+      <List aria-label="Folders">
+        <ListRow id="a" textValue="A folder" tip="Its branch" tipToPointer>
+          A folder
+        </ListRow>
+      </List>,
+    );
+    await user.tab();
+    expect(screen.getByRole("row", { name: "A folder" })).toHaveFocus();
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("still raises a tipToPointer row's tip under the pointer", async () => {
+    vi.useFakeTimers();
+    render(
+      <List aria-label="Folders">
+        <ListRow id="a" textValue="A folder" tip="Its branch" tipToPointer>
+          A folder
+        </ListRow>
+      </List>,
+    );
+    fireEvent.pointerEnter(screen.getByRole("row", { name: "A folder" }), {
+      pointerType: "mouse",
+    });
+    act(() => void vi.advanceTimersByTime(TOOLTIP_DELAY));
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Its branch");
+  });
+
+  it("sets aria-current on the current row and on no other", () => {
+    render(
+      <List aria-label="Folders">
+        {[1, 2, 3, 4, 5, 6].map((n) => (
+          <ListRow key={n} id={`row-${n}`} textValue={`Row ${n}`} current={n === 5}>
+            {`Row ${n}`}
+          </ListRow>
+        ))}
+      </List>,
+    );
+    const rows = screen.getAllByRole("row");
+    expect(rows.map((row) => row.getAttribute("aria-current"))).toEqual([
+      null,
+      null,
+      null,
+      null,
+      "true",
+      null,
+    ]);
+  });
+});
+
+/**
+ * **One row tip at a time** (R-339, bug 11): a tip that opens takes down any other row's, so a
+ * list never shows two, whichever opened them: the pointer's tip on the row it rests on wins over
+ * the tip the keyboard raised on another row, and the last row rested on is the one told of.
+ */
+describe("a_row_tip_follows_the_pointer_one_at_a_time", () => {
+  /** Two rows with tips: to the pointer alone and under their rows (`tipToPointer`'s way), or
+   *  as a row's tip is by default, on the keyboard too. */
+  function TwoRows({ keyboardOn, toPointer }: { keyboardOn: "a" | null; toPointer: boolean }) {
+    const a = useRowTip("Row a's tip", toPointer, undefined, toPointer);
+    const b = useRowTip("Row b's tip", toPointer, undefined, toPointer);
+    return (
+      <>
+        <div data-testid="a" {...a.hover}>
+          {a.drawn(keyboardOn === "a")}
+        </div>
+        <div data-testid="b" {...b.hover}>
+          {b.drawn(false)}
+        </div>
+      </>
+    );
+  }
+
+  it("shows the last row's tip alone when the pointer rests on one row and then another", () => {
+    vi.useFakeTimers();
+    render(<TwoRows keyboardOn={null} toPointer />);
+    fireEvent.pointerEnter(screen.getByTestId("a"), { pointerType: "mouse" });
+    act(() => void vi.advanceTimersByTime(TOOLTIP_DELAY));
+    expect(screen.getAllByRole("tooltip").map((tip) => tip.textContent)).toEqual(["Row a's tip"]);
+    fireEvent.pointerLeave(screen.getByTestId("a"), { pointerType: "mouse" });
+    fireEvent.pointerEnter(screen.getByTestId("b"), { pointerType: "mouse" });
+    act(() => void vi.advanceTimersByTime(TOOLTIP_DELAY));
+    expect(screen.getAllByRole("tooltip").map((tip) => tip.textContent)).toEqual(["Row b's tip"]);
+  });
+
+  it("takes down the tip the keyboard raised on one row when the pointer rests on another", () => {
+    vi.useFakeTimers();
+    render(<TwoRows keyboardOn="a" toPointer={false} />);
+    expect(screen.getAllByRole("tooltip").map((tip) => tip.textContent)).toEqual(["Row a's tip"]);
+    fireEvent.pointerEnter(screen.getByTestId("b"), { pointerType: "mouse" });
+    act(() => void vi.advanceTimersByTime(TOOLTIP_DELAY));
+    expect(screen.getAllByRole("tooltip").map((tip) => tip.textContent)).toEqual(["Row b's tip"]);
   });
 });

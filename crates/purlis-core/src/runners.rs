@@ -49,7 +49,7 @@ use crate::machine::{RUNNERS_FILE, RUNNERS_LOCK};
 /// **The pools this machine does not warm as a project opens** (#7866): beside
 /// [`RUNNERS_FILE`], never in it. Every key of that file is one a purlis before #7866 must know,
 /// and it refuses the whole file on one it does not; this file it never reads.
-pub(crate) const NOT_WARMED_FILE: &str = "pools-not-warmed.json";
+pub const NOT_WARMED_FILE: &str = "pools-not-warmed.json";
 
 /// The pools named in [`NOT_WARMED_FILE`]: none where there is no file, `None` where it cannot be
 /// read, which warms no pool, since which the person turned off is not known.

@@ -1,13 +1,16 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-// No release build carries a crate's test-only feature (#2216, #3180).
+// No release build carries a crate's test-only feature (#2216, #3180), nor one that is not a
+// test's and still never ships (#7899).
 //
 // `TEST_ONLY` lists them: `purlis-session-protocol`'s `any-stream` (its test-only stand-ins: a
 // link served over any stream, a device taken as proved, the link's stand-in handshake),
 // `purlis-core`'s `fenced` (the plane fence) and `e2e-clock` (the test clock), and every crate's `test-support` (what a test of
 // another crate reaches in, such as `purlis-skills`' mover hook). Their tests ask for them from
-// `[dev-dependencies]`, which Cargo leaves out of a build that is not a test. This reads every
+// `[dev-dependencies]`, which Cargo leaves out of a build that is not a test. `NEVER_SHIPPED`
+// lists the features that are not a test's and still never ship: Tauri's `devtools`, the Web
+// Inspector, which only a build measured on the operator's machine carries. This reads every
 // build the shipping workflows make, asks Cargo which features that build resolves for each
 // crate (`cargo tree -e normal,build,features`, every target, nothing compiled), and fails with
 // an error on the manifest that turned a feature on.
@@ -22,10 +25,7 @@
 // shipping workflow with no build it can read,
 // `cargo tree` output it cannot parse, or a canary that no longer finds the feature where a
 // dev-dependency does turn it on: each is an error, so a change in how a binary is built or in
-// what Cargo prints cannot quietly turn the check off. One feature flag is read rather than
-// refused: `--features tauri/custom-protocol`, alone and once on a plain cargo build, the one
-// Tauri's own build adds, which the macOS `build` job's first pass asks for (#7851). It is
-// handed to `cargo tree`, so the check sees what that pass resolves.
+// what Cargo prints cannot quietly turn the check off.
 //
 // Not cargo-deny's `bans.features`: the `deny` job runs with `--all-features` and cargo-deny
 // resolves dev-dependencies into its graph, so the feature the tests ask for is always there;
@@ -87,6 +87,22 @@ export const CANARY = {
   "purlis-skills/test-support": "purlis-core",
   "purlis-terminal/test-support": "purlis-core",
 };
+
+/**
+ * The features no release build carries that are not a test's, each with its canary: the
+ * package and the features of it whose build does turn the feature on, and what to do instead.
+ * Tauri's `devtools` opens Safari's Web Inspector on the window through a private API on macOS
+ * (FS-W9, #7899): `purlis-app`'s `inspect` turns it on for a build measured on the operator's
+ * machine, and a release build carries it neither through `inspect` nor by asking Tauri for it.
+ */
+export const NEVER_SHIPPED = [
+  {
+    crate: "tauri",
+    feature: "devtools",
+    canary: { package: "purlis-app", features: ["inspect"] },
+    remedy: "Turn it on only from a feature no release build names, as purlis-app's `inspect` does.",
+  },
+];
 
 /** The Tauri project `tauri build` builds, run from `app/`. */
 export const TAURI_PROJECT = "app/src-tauri";
@@ -194,17 +210,22 @@ export function canarySees(seen, canary, crate) {
   return seen.some((f) => f.name === canary || (f.name === crate && f.via !== null && f.askedBy.some((a) => a.split(" ")[0] === canary)));
 }
 
-/** An `::error` line on each enabling crate's manifest. */
+/**
+ * An `::error` line on each enabling crate's manifest. `test` is an entry of `TEST_ONLY`, or of
+ * `NEVER_SHIPPED`, which says its own remedy.
+ */
 export function annotations({ found, test, build, manifests, root }) {
+  const kind = test.remedy === undefined ? "test-only feature" : "a feature that never ships";
+  const remedy = test.remedy ?? "Ask for it from [dev-dependencies] only.";
   return found.map(({ name, via, askedBy }) => {
     const manifest = manifests.get(name);
     const file = manifest ? relative(root, manifest) : "Cargo.toml";
     const where = via === null ? "in its [dependencies]" : `from its feature \`${via}\``;
     const chain = askedBy.length > 0 ? ` (asked for by ${askedBy.join(" <- ")})` : "";
     return (
-      `::error file=${file},title=test-only feature in a release build::` +
+      `::error file=${file},title=${kind} in a release build::` +
       `${name} turns on ${test.crate}'s \`${test.feature}\` ${where}${chain}, ` +
-      `so ${build} carries it. Ask for it from [dev-dependencies] only.`
+      `so ${build} carries it. ${remedy}`
     );
   });
 }
@@ -260,23 +281,10 @@ function unquote(token) {
   return token.replace(/^"(.*)"$/s, "$1").replace(/^'(.*)'$/s, "$1");
 }
 
-/**
- * The one feature a plain cargo build may ask for, spelled `--features tauri/custom-protocol`:
- * what Tauri's own build adds, so the macOS `build` job's first pass (#7851) resolves what Tauri's
- * run resolves and leaves it nothing of purlis-core's to compile. It is read into the build and
- * handed to `cargo tree`, so the check sees what that pass resolves.
- */
-const TAURI_OWN_FEATURE = "tauri/custom-protocol";
-
 /** Reads Cargo's arguments after `build` into `into`; returns an error or null. */
-function cargoArgs(tokens, into, { tauriOwnFeature = false } = {}) {
+function cargoArgs(tokens, into) {
   for (let i = 0; i < tokens.length; i++) {
     const [flag, inline] = splitFlag(tokens[i], CARGO_FLAGS);
-    if (tauriOwnFeature && tokens[i] === "--features" && unquote(tokens[i + 1] ?? "") === TAURI_OWN_FEATURE && !into.features) {
-      into.features = [TAURI_OWN_FEATURE];
-      i++;
-      continue;
-    }
     if (CARGO_FEATURE_FLAGS.includes(flag)) return `a feature flag (${tokens[i]}) on a release build`;
     if (!CARGO_FLAGS.has(flag)) return `\`${tokens[i]}\` is not a flag this check reads`;
     if (!CARGO_FLAGS.get(flag)) continue;
@@ -428,7 +436,7 @@ export function builds(workflow) {
     const into = { manifest: "Cargo.toml", packages: [] };
     // `cargo run`'s arguments after `--` are its program's, not the build's.
     const own = RUNS.includes(sub) ? ownArgs(tokens.slice(at + 1)) : tokens.slice(at + 1);
-    const error = cargoArgs(own, into, { tauriOwnFeature: BUILDS.includes(sub) });
+    const error = cargoArgs(own, into);
     if (error) found.push({ line, error });
     else if (into.manifest === "Cargo.toml" && into.packages.length === 0) {
       found.push({ line, error: "a build of the root workspace with no `-p` builds its default members: name the packages" });
@@ -558,8 +566,17 @@ export function tauriConfigFeatures(config) {
 
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * Cargo's answer, uncoloured whatever `CARGO_TERM_COLOR` says (CI sets `always`), so
+ * `notInTheGraph` reads its words. Its stderr is kept from the log: a refusal this check
+ * expects is not printed beside a passing check.
+ */
 function cargo(args) {
-  return execFileSync("cargo", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  return execFileSync("cargo", ["--color", "never", ...args], {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
 }
 
 function tree({ manifest, packages, features = [], crate, edges }) {
@@ -567,6 +584,24 @@ function tree({ manifest, packages, features = [], crate, edges }) {
     "tree", "--locked", "--manifest-path", manifest, "--prefix", "depth", "--target", "all",
     "-e", edges, "-i", crate, ...packages.flatMap((p) => ["-p", p]), ...features.flatMap((f) => ["--features", f]),
   ]);
+}
+
+/**
+ * `tree(args)`, or null when Cargo says the build's graph has no `crate` at all: a crate the lock
+ * holds for another build (Tauri, for the CLI's). Any other failure is thrown.
+ */
+function treeOf(args) {
+  try {
+    return tree(args);
+  } catch (error) {
+    if (notInTheGraph(String(error.stderr ?? ""), args.crate)) return null;
+    throw error;
+  }
+}
+
+/** Whether Cargo's `stderr` says `-i <crate>` names no package of the build's graph. */
+export function notInTheGraph(stderr, crate) {
+  return stderr.includes(`error: package ID specification \`${crate}\` did not match any packages`);
 }
 
 function main() {
@@ -591,6 +626,14 @@ function main() {
     if (!canarySees(seen, canary, test.crate)) {
       errors.push(`::error file=tools/release-features.mjs,title=canary::${canary}'s dev-dependency turns on ${test.crate}'s \`${test.feature}\`, and this check no longer sees it there`);
     } else console.log(`canary: ${canary}'s tests turn on ${test.crate}/${test.feature}, as seen`);
+  }
+  for (const test of NEVER_SHIPPED) {
+    const { package: canary, features } = test.canary;
+    const seen = enablers(tree({ manifest: "Cargo.toml", packages: [canary], crate: test.crate, edges: "normal,build,features", features }), test);
+    // Only the named features count as the canary's own: `canarySees` on what is left.
+    if (!canarySees(seen.filter((f) => f.name !== canary || features.includes(f.via)), canary, test.crate)) {
+      errors.push(`::error file=tools/release-features.mjs,title=canary::${canary}'s \`${features.join(", ")}\` turns on ${test.crate}'s \`${test.feature}\`, and this check no longer sees it there`);
+    } else console.log(`canary: ${canary}'s ${features.join(", ")} turns on ${test.crate}/${test.feature}, as seen`);
   }
 
   for (const file of readdirSync(TAURI_PROJECT).filter((f) => /^tauri.*\.json$/.test(f))) {
@@ -631,12 +674,17 @@ function main() {
       const lock = join(meta.workspace_root, "Cargo.lock");
       const manifests = new Map(meta.packages.map((p) => [p.name, p.manifest_path]));
       const label = `the build at ${at} (${packages.join(" + ")})`;
-      for (const test of TEST_ONLY) {
+      for (const test of [...TEST_ONLY, ...NEVER_SHIPPED]) {
         if (!readFileSync(lock, "utf8").includes(`name = "${test.crate}"`)) {
           console.log(`${label}: its lock has no ${test.crate}`);
           continue;
         }
-        const found = enablers(tree({ manifest: build.manifest, packages, features: build.features, crate: test.crate, edges: "normal,build,features" }), test);
+        const printed = treeOf({ manifest: build.manifest, packages, crate: test.crate, edges: "normal,build,features" });
+        if (printed === null) {
+          console.log(`${label}: builds no ${test.crate}`);
+          continue;
+        }
+        const found = enablers(printed, test);
         const lines = annotations({ found, test, build: label, manifests, root: process.cwd() });
         if (lines.length === 0) console.log(`${label}: no ${test.crate}/${test.feature}`);
         errors.push(...lines);

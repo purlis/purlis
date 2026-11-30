@@ -37,6 +37,20 @@ impl Transport for Fake {
         ));
         let (status, body) =
             (self.answer)(method, &path, call).unwrap_or((404, json!({"message": "Not Found"})));
+        // Status 0 stands for a call the forge never answered in time.
+        if status == 0 {
+            return Err(NoAnswer::Timeout(
+                "the forge did not answer in time".to_owned(),
+            ));
+        }
+        // Status 1 stands for a call that got no HTTP answer at all, failing the way the
+        // production transport fails (`Http::send`): a timeout, a reset, a DNS or TLS error,
+        // all as `NoAnswer::Missing` with the transport's words.
+        if status == 1 {
+            return Err(NoAnswer::Missing(format!(
+                "{method} https://api.github.com failed: io: Connection reset by peer (os error 54)"
+            )));
+        }
         let ok = status < 400;
         Ok(Reply {
             code: i32::from(!ok),
@@ -334,7 +348,9 @@ fn github_push_forge(branch_exists: bool) -> (Box<dyn HeldForge>, Seen, Arc<Mute
             }
             ("POST", "repos/acme/app/git/blobs") => Some((201, json!({"sha": "b1"}))),
             ("POST", "repos/acme/app/git/trees") => Some((201, json!({"sha": "t1"}))),
-            ("POST", "repos/acme/app/git/commits") => Some((201, json!({"sha": "c1"}))),
+            ("POST", "repos/acme/app/git/commits") => {
+                Some((201, json!({"sha": sha('c').as_str()})))
+            }
             ("PATCH", p) if branch_exists && p == "repos/acme/app/git/refs/heads/ci" => {
                 Some((200, json!({})))
             }
@@ -435,7 +451,9 @@ fn github_refuses_a_branch_that_moved_and_says_the_forges_words() {
             ("GET", p) if p.contains("git/commits/") => Some((200, json!({"tree": {"sha": "t0"}}))),
             ("POST", "repos/acme/app/git/blobs") => Some((201, json!({"sha": "b1"}))),
             ("POST", "repos/acme/app/git/trees") => Some((201, json!({"sha": "t1"}))),
-            ("POST", "repos/acme/app/git/commits") => Some((201, json!({"sha": "c1"}))),
+            ("POST", "repos/acme/app/git/commits") => {
+                Some((201, json!({"sha": sha('c').as_str()})))
+            }
             ("PATCH", _) => Some((422, json!({"message": "Update is not a fast forward"}))),
             _ => None,
         },
@@ -630,7 +648,7 @@ fn gitlab_push_forge(parent_of_commit: char) -> (Box<dyn HeldForge>, Seen) {
             }
             ("POST", "projects/acme%2Fapp/repository/commits") => Some((
                 201,
-                json!({"id": "new", "parent_ids": [sha(parent_of_commit).as_str()]}),
+                json!({"id": sha('e').as_str(), "parent_ids": [sha(parent_of_commit).as_str()]}),
             )),
             _ => None,
         },
@@ -788,7 +806,9 @@ fn github_parents_a_new_branch_on_the_shown_base_though_the_default_branch_moved
             }
             ("POST", "repos/acme/app/git/blobs") => Some((201, json!({"sha": "b1"}))),
             ("POST", "repos/acme/app/git/trees") => Some((201, json!({"sha": "t1"}))),
-            ("POST", "repos/acme/app/git/commits") => Some((201, json!({"sha": "c1"}))),
+            ("POST", "repos/acme/app/git/commits") => {
+                Some((201, json!({"sha": sha('c').as_str()})))
+            }
             ("POST", "repos/acme/app/git/refs") => Some((201, json!({}))),
             _ => None,
         },
@@ -852,9 +872,10 @@ fn gitlab_starts_a_new_branch_at_the_shown_base_though_the_default_branch_moved(
             ("GET", "projects/acme%2Fapp/repository/branches/main") => {
                 Some((200, json!({"commit": {"id": sha('5').as_str()}})))
             }
-            ("POST", "projects/acme%2Fapp/repository/commits") => {
-                Some((201, json!({"id": "new", "parent_ids": [sha('1').as_str()]})))
-            }
+            ("POST", "projects/acme%2Fapp/repository/commits") => Some((
+                201,
+                json!({"id": sha('e').as_str(), "parent_ids": [sha('1').as_str()]}),
+            )),
             _ => None,
         },
         vec![TipChange {
@@ -993,11 +1014,12 @@ fn answers_every_push(
         ("GET", p) if p.contains("/git/commits/") => Some((200, json!({"tree": {"sha": "t0"}}))),
         ("POST", p) if p.ends_with("git/blobs") => Some((201, json!({"sha": "b1"}))),
         ("POST", p) if p.ends_with("git/trees") => Some((201, json!({"sha": "t1"}))),
-        ("POST", p) if p.ends_with("git/commits") => Some((201, json!({"sha": "c1"}))),
+        ("POST", p) if p.ends_with("git/commits") => Some((201, json!({"sha": sha('c').as_str()}))),
         ("POST", p) if p.ends_with("git/refs") => Some((201, json!({}))),
-        ("POST", p) if p.ends_with("repository/commits") => {
-            Some((201, json!({"id": "new", "parent_ids": [base.as_str()]})))
-        }
+        ("POST", p) if p.ends_with("repository/commits") => Some((
+            201,
+            json!({"id": sha('e').as_str(), "parent_ids": [base.as_str()]}),
+        )),
         _ => None,
     }
 }
@@ -1092,4 +1114,222 @@ fn both_adapters_send_only_the_branchs_own_files_once_it_contains_the_base() {
         );
         assert_eq!(parent, [main.as_str()], "{kind:?}");
     }
+}
+
+// A push that fails says whether pressing again may work (#7691) --------------------------
+
+/// GitHub's push forge, with the call of `method` to `path` answered `status` instead: `0` for
+/// one never answered in time, `1` for one that got no HTTP answer at all, as `Http` fails.
+fn github_push_failing_at(
+    method: &'static str,
+    path: &'static str,
+    status: u16,
+) -> Box<dyn HeldForge> {
+    let (forge, ..) = build(
+        Kind::GitHub,
+        move |m, p, c| {
+            if m == method && p == path {
+                return Some((status, json!({"message": "Server Error"})));
+            }
+            github_push_answers(m, p, c)
+        },
+        workflow_file(),
+    );
+    forge
+}
+
+fn github_push_answers(method: &str, path: &str, _: &Call) -> Option<(u16, Value)> {
+    match (method, path) {
+        ("GET", "repos/acme/app/git/ref/heads/ci") => Some((
+            200,
+            json!({"object": {"type": "commit", "sha": sha('1').as_str()}}),
+        )),
+        ("GET", p) if p == format!("repos/acme/app/git/commits/{}", sha('1').as_str()) => {
+            Some((200, json!({"tree": {"sha": "t0"}})))
+        }
+        ("POST", "repos/acme/app/git/blobs") => Some((201, json!({"sha": "b1"}))),
+        ("POST", "repos/acme/app/git/trees") => Some((201, json!({"sha": "t1"}))),
+        ("POST", "repos/acme/app/git/commits") => Some((201, json!({"sha": sha('c').as_str()}))),
+        ("PATCH", "repos/acme/app/git/refs/heads/ci") => Some((200, json!({}))),
+        _ => None,
+    }
+}
+
+fn push_to_ci(forge: &dyn HeldForge) -> PushError {
+    let secret = Secret::new("wf".to_owned());
+    forge
+        .push_tip(
+            &repo("acme/app"),
+            &Base::try_from("ci").unwrap(),
+            &sha('9'),
+            &sha('1'),
+            false,
+            Some(&secret),
+        )
+        .unwrap_err()
+}
+
+#[test]
+fn a_github_push_the_forge_answers_with_a_server_error_before_the_branch_moves_may_be_pressed_again()
+ {
+    let said = push_to_ci(&*github_push_failing_at(
+        "POST",
+        "repos/acme/app/git/trees",
+        502,
+    ));
+    assert!(matches!(said, PushError::Again(_)), "{said:?}");
+}
+
+#[test]
+fn a_github_push_the_forge_rate_limits_may_be_pressed_again() {
+    let said = push_to_ci(&*github_push_failing_at(
+        "POST",
+        "repos/acme/app/git/blobs",
+        429,
+    ));
+    assert!(matches!(said, PushError::Again(_)), "{said:?}");
+}
+
+#[test]
+fn a_github_push_that_times_out_before_the_branch_moves_may_be_pressed_again() {
+    let said = push_to_ci(&*github_push_failing_at(
+        "POST",
+        "repos/acme/app/git/commits",
+        0,
+    ));
+    assert!(matches!(said, PushError::Again(_)), "{said:?}");
+}
+
+#[test]
+fn a_github_push_that_times_out_moving_the_branch_cannot_say_whether_it_was_pushed() {
+    let said = push_to_ci(&*github_push_failing_at(
+        "PATCH",
+        "repos/acme/app/git/refs/heads/ci",
+        0,
+    ));
+    assert!(matches!(said, PushError::Unknown(_)), "{said:?}");
+}
+
+#[test]
+fn a_github_push_whose_connection_fails_before_the_branch_moves_may_be_pressed_again() {
+    // The production transport says a timeout or a reset as `Missing`, not `Timeout` (#8254).
+    let said = push_to_ci(&*github_push_failing_at(
+        "POST",
+        "repos/acme/app/git/commits",
+        1,
+    ));
+    assert!(matches!(said, PushError::Again(_)), "{said:?}");
+}
+
+#[test]
+fn a_github_push_whose_connection_fails_moving_the_branch_cannot_say_whether_it_was_pushed() {
+    let said = push_to_ci(&*github_push_failing_at(
+        "PATCH",
+        "repos/acme/app/git/refs/heads/ci",
+        1,
+    ));
+    assert!(matches!(said, PushError::Unknown(_)), "{said:?}");
+}
+
+#[test]
+fn a_github_push_whose_branch_update_the_forge_refuses_has_failed() {
+    // A push rule or a protected branch: a definite answer, which pressing again cannot change.
+    let said = push_to_ci(&*github_push_failing_at(
+        "PATCH",
+        "repos/acme/app/git/refs/heads/ci",
+        422,
+    ));
+    assert!(matches!(said, PushError::Failed(_)), "{said:?}");
+}
+
+#[test]
+fn a_gitlab_push_whose_commit_times_out_cannot_say_whether_it_was_pushed() {
+    let (forge, _, _) = build(
+        Kind::GitLab,
+        |method, path, _| match (method, path) {
+            ("GET", "projects/acme%2Fapp/repository/branches/ci") => {
+                Some((200, json!({"commit": {"id": sha('1').as_str()}})))
+            }
+            ("POST", "projects/acme%2Fapp/repository/commits") => Some((0, json!({}))),
+            _ => None,
+        },
+        workflow_file(),
+    );
+    let said = forge
+        .push_tip(
+            &repo("acme/app"),
+            &Base::try_from("ci").unwrap(),
+            &sha('9'),
+            &sha('1'),
+            false,
+            None,
+        )
+        .unwrap_err();
+    assert!(matches!(said, PushError::Unknown(_)), "{said:?}");
+}
+
+#[test]
+fn a_gitlab_push_whose_commit_connection_fails_cannot_say_whether_it_was_pushed() {
+    let (forge, _, _) = build(
+        Kind::GitLab,
+        |method, path, _| match (method, path) {
+            ("GET", "projects/acme%2Fapp/repository/branches/ci") => {
+                Some((200, json!({"commit": {"id": sha('1').as_str()}})))
+            }
+            ("POST", "projects/acme%2Fapp/repository/commits") => Some((1, json!({}))),
+            _ => None,
+        },
+        workflow_file(),
+    );
+    let said = forge
+        .push_tip(
+            &repo("acme/app"),
+            &Base::try_from("ci").unwrap(),
+            &sha('9'),
+            &sha('1'),
+            false,
+            None,
+        )
+        .unwrap_err();
+    assert!(matches!(said, PushError::Unknown(_)), "{said:?}");
+}
+
+#[test]
+fn a_gitlab_push_whose_branch_read_connection_fails_may_be_pressed_again() {
+    let (forge, _, _) = build(
+        Kind::GitLab,
+        |_, _, _| Some((1, json!({}))),
+        workflow_file(),
+    );
+    let said = forge
+        .push_tip(
+            &repo("acme/app"),
+            &Base::try_from("ci").unwrap(),
+            &sha('9'),
+            &sha('1'),
+            false,
+            None,
+        )
+        .unwrap_err();
+    assert!(matches!(said, PushError::Again(_)), "{said:?}");
+}
+
+#[test]
+fn a_gitlab_push_whose_branch_read_fails_with_a_server_error_may_be_pressed_again() {
+    let (forge, _, _) = build(
+        Kind::GitLab,
+        |_, _, _| Some((503, json!({"message": "Service Unavailable"}))),
+        workflow_file(),
+    );
+    let said = forge
+        .push_tip(
+            &repo("acme/app"),
+            &Base::try_from("ci").unwrap(),
+            &sha('9'),
+            &sha('1'),
+            false,
+            None,
+        )
+        .unwrap_err();
+    assert!(matches!(said, PushError::Again(_)), "{said:?}");
 }

@@ -303,13 +303,17 @@ impl Routed {
         if let Some(program) = &program {
             crate::relay::stops_closing_a_late_start(program).await;
         }
+        // Whether the command was handed to a link to the runner (#3833).
+        let handed_on = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let answered = async {
             let waited = self.before_sending(relay, &command, peer, Some(by)).await?;
             if waited.is_some_and(|waited| waited.waking) {
                 by = tokio::time::Instant::now() + within;
                 *lock(&self.start_by) = Some(by);
             }
-            tokio::time::timeout_at(by, session::Host::call(relay, command, peer))
+            let relayed = session::Host::call(relay, command, peer);
+            let relayed = crate::relay::noting_whether_handed_on(Arc::clone(&handed_on), relayed);
+            tokio::time::timeout_at(by, relayed)
                 .await
                 .map_err(|_| ())
                 .map_or_else(|()| Err(None), |answered| answered.map_err(Some))
@@ -334,8 +338,15 @@ impl Routed {
                         )
                         .await;
                 }
+                // One handed to a link may have reached the runner and run there, however the
+                // link stands now (#3833); one never handed to a link did not start.
+                let code = if handed_on.load(std::sync::atomic::Ordering::SeqCst) {
+                    session::NOT_ANSWERED
+                } else {
+                    session::NOT_STARTED
+                };
                 Err(Refusal {
-                    code: session::NOT_STARTED.into(),
+                    code: code.into(),
                     why: format!(
                         "the start took longer than {} and was stopped while {step}",
                         how_long(within),
