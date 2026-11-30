@@ -1085,6 +1085,7 @@ test("Pool setup's walks on Docker and on a kind cluster run on a pull request t
     "tests/kind-cluster/up.sh",
     ".github/actions/kind/action.yml",
     "operator/e2e/kind-node.txt",
+    "operator/build-here.sh",
     "operator/src/lib.rs",
     "operator/deploy/crds.yaml",
     "operator/vendor/agent-sandbox/v1.0.6/kustomization.yaml",
