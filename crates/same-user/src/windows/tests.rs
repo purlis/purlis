@@ -194,39 +194,6 @@ fn an_unmapped_sid_is_refused_even_when_both_ends_are_it() {
     }
 }
 
-// -- A named pipe's peer ---------------------------------------------------------------------
-
-#[test]
-fn the_client_of_a_pipe_this_process_serves_is_this_process() {
-    use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_io()
-        .build()
-        .expect("a runtime");
-    runtime.block_on(async {
-        let name = format!(r"\\.\pipe\purlis-same-user-test-{}", std::process::id());
-        let server = ServerOptions::new()
-            .first_pipe_instance(true)
-            .create(&name)
-            .expect("served");
-        let _client = ClientOptions::new().open(&name).expect("connects");
-        server.connect().await.expect("connected");
-        assert_eq!(
-            peer_process_of(&server).expect("identified"),
-            (ours(), std::process::id())
-        );
-        assert_eq!(peer_of(&server).expect("identified"), ours());
-    });
-}
-
-#[test]
-fn a_handle_that_is_no_pipe_names_no_peer() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = File::create(dir.path().join("f")).unwrap();
-    assert!(peer_process_of(&file).is_err());
-    assert!(admit_peer(peer_of(&file), ours()).is_err());
-}
-
 // -- A private directory ---------------------------------------------------------------------
 
 #[test]
@@ -384,6 +351,8 @@ fn a_held_directory_writes_one_plain_name_only() {
         "aux.tar.gz",
         "COM1",
         "lpt9.log",
+        "COM0",
+        "lpt0.txt",
         "COM¹",
         "CONIN$",
         "a.",
@@ -415,6 +384,59 @@ fn a_held_directory_writes_one_plain_name_only() {
     ] {
         assert_eq!(plain_name(plain).unwrap(), plain);
     }
+}
+
+#[test]
+fn only_a_directory_this_call_made_for_this_user_is_taken_from_its_token_s_default_owner() {
+    let admins = Uid::parse("S-1-5-32-544").unwrap();
+    // Made just now, for this process's user, owned by what its token makes owner: taken.
+    assert!(may_take(true, ours(), ours(), Some(admins), Some(admins)));
+    // There already, whoever owns it: never.
+    assert!(!may_take(false, ours(), ours(), Some(admins), Some(admins)));
+    // For another user than this process's, owned by someone else, or by no one: never.
+    assert!(!may_take(true, other(), ours(), Some(admins), Some(admins)));
+    assert!(!may_take(true, ours(), ours(), Some(other()), Some(admins)));
+    assert!(!may_take(true, ours(), ours(), None, None));
+    assert!(!may_take(true, ours(), ours(), Some(admins), None));
+}
+
+#[test]
+fn a_directory_already_there_owned_by_administrators_is_refused() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("theirs");
+    std::fs::create_dir(&dir).unwrap();
+    ran(
+        "icacls",
+        &[&dir.display().to_string(), "/setowner", "*S-1-5-32-544"],
+    );
+    assert_eq!(acl_of(&dir).owner, "S-1-5-32-544");
+    let refused = private_directory(&dir).unwrap_err();
+    assert!(
+        refused.to_string().contains("is owned by S-1-5-32-544"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn a_directory_another_handle_holds_cannot_be_opened_sharing_nothing() {
+    // What keeps a directory this call made from being held by someone else from the moment it
+    // was made until its access list is set: its first open shares nothing, and is refused
+    // while any other handle reads, writes or deletes it.
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("made");
+    std::fs::create_dir(&dir).unwrap();
+    let theirs = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(BACKUP_SEMANTICS)
+        .open(&dir)
+        .unwrap();
+    let alone = std::fs::OpenOptions::new()
+        .access_mode(DIRECTORY_ACCESS)
+        .share_mode(0)
+        .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT)
+        .open(&dir);
+    assert_eq!(alone.unwrap_err().raw_os_error(), Some(SHARING_VIOLATION));
+    drop(theirs);
 }
 
 // -- A private file ---------------------------------------------------------------------------
@@ -584,6 +606,33 @@ fn an_entry_that_only_passes_down_denies_or_grants_nothing_is_passed_over() {
     assert_eq!(grants_only(Some(&list), ours()), Ok(()));
     // An empty list lets nobody in, this user included: private, if useless.
     assert_eq!(grants_only(Some(&acl(&[])), ours()), Ok(()));
+}
+
+// -- A file's change time ----------------------------------------------------------------------
+
+#[test]
+fn a_file_s_change_time_moves_when_its_metadata_changes_though_its_data_does_not() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("tracked");
+    std::fs::write(&path, "abc").unwrap();
+    let first = change_time(&path).expect("a change time");
+    assert_eq!(change_time(&path).unwrap(), first, "read twice, unchanged");
+    // A change time is after 2020 and before the far future, in FILETIME ticks.
+    assert!(time_of_filetime(first).is_some_and(
+        |at| at > std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_577_836_800)
+    ));
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    // Only an attribute: the data and the write time stay as they were.
+    let written = std::fs::metadata(&path).unwrap().modified().unwrap();
+    grant(&path, EVERYONE, "R");
+    let changed = change_time(&path).unwrap();
+    assert!(changed > first, "{changed} after {first}");
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().modified().unwrap(),
+        written
+    );
+    assert!(change_time(home.path()).is_ok(), "a directory has one too");
+    assert!(change_time(&home.path().join("missing")).is_err());
 }
 
 // -- Parents -------------------------------------------------------------------------------------

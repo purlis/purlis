@@ -23,6 +23,12 @@
 //!
 //! What it does not do yet: the directory is not synced after a write (Windows has no `fsync`
 //! of a directory; NTFS journals the rename), and the account's home and name are unix-only.
+//! **Nor does it say who is at the other end of a named pipe.** The client's pid
+//! (`GetNamedPipeClientProcessId`) is a number, not the connection: it can be another
+//! process's by the time it is read, a remote client's is another machine's, and on the client
+//! end it is the caller's own. The unix half's `peer_of` is the kernel's word for the
+//! connection, so its Windows form waits for the host's port (T5.2b) and the calls that read the
+//! connection's own token, rather than ship a weaker check under the same name.
 
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -47,6 +53,10 @@ const SHARE_NO_DELETE: u32 = 0x1 | 0x2;
 const DIRECTORY_ACCESS: u32 = 0x0002_0000 | 0x0004_0000 | 0x0008_0000 | 0x0080;
 /// `FILE_GENERIC_WRITE | READ_CONTROL | WRITE_DAC | WRITE_OWNER`, for a file this crate makes.
 const NEW_FILE_ACCESS: u32 = 0x0012_0116 | 0x0002_0000 | 0x0004_0000 | 0x0008_0000;
+/// `ERROR_SHARING_VIOLATION`: another handle holds what an open asked to share with nobody.
+const SHARING_VIOLATION: i32 = 32;
+/// `FILE_READ_ATTRIBUTES`: enough to read when a file changed.
+const FILE_READ_ATTRIBUTES: u32 = 0x0080;
 /// `FILE_ALL_ACCESS`: what this user is granted on what is theirs alone.
 const ALL_ACCESS: u32 = 0x001F_01FF;
 /// `ACCESS_ALLOWED_ACE_TYPE` and `ACCESS_DENIED_ACE_TYPE`.
@@ -184,23 +194,6 @@ impl std::fmt::Debug for Uid {
     }
 }
 
-/// The user of the process at the client end of the named pipe whose server end is `pipe`.
-pub fn peer_of(pipe: &impl AsHandle) -> io::Result<Uid> {
-    peer_process_of(pipe).map(|(uid, _)| uid)
-}
-
-/// The process at the client end of the named pipe whose server end is `pipe`: its user, and its
-/// pid as the pipe recorded it (`GetNamedPipeClientProcessId`). The pid is the number the client
-/// had when it connected; a caller that binds to that process compares
-/// [`crate::Parents::started`] as on unix.
-pub fn peer_process_of(pipe: &impl AsHandle) -> io::Result<(Uid, u32)> {
-    let pid = win_ffi::pipe_client_process(pipe.as_handle())?;
-    if pid == 0 {
-        return Err(io::Error::other("the pipe named no peer process"));
-    }
-    Ok((user_of(pid)?, pid))
-}
-
 /// The user process `pid` runs as.
 pub(crate) fn user_of(pid: u32) -> io::Result<Uid> {
     Uid::from_sid(&win_ffi::process_user(pid)?)
@@ -241,6 +234,19 @@ pub(crate) fn time_of_filetime(ticks: u64) -> Option<std::time::SystemTime> {
     const TO_1970: u64 = 116_444_736_000_000_000;
     let since = ticks.checked_sub(TO_1970)?;
     std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_nanos(since.checked_mul(100)?))
+}
+
+/// When what `path` names last changed, its data or its metadata (renamed, its access list or
+/// attributes set), as NTFS keeps it: `ChangeTime`, in `FILETIME` ticks, which unlike the write
+/// time no program can set back. Read through one handle, following a link as
+/// `std::fs::metadata` does; a directory too. For G1's manifest identity (D27.1, #8346).
+pub fn change_time(path: &Path) -> io::Result<u64> {
+    let opened = std::fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .share_mode(0x1 | 0x2 | 0x4)
+        .custom_flags(BACKUP_SEMANTICS)
+        .open(path)?;
+    win_ffi::change_time(opened.as_handle())
 }
 
 /// The access list that grants `owner` everything and nobody else anything, as words (an ACL
@@ -384,7 +390,7 @@ pub(crate) fn plain_name(name: &str) -> io::Result<&str> {
         stem.strip_prefix(port).is_some_and(|n| {
             matches!(
                 n,
-                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
             )
         })
     });
@@ -428,11 +434,45 @@ impl PrivateDirectory {
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => false,
             Err(err) => return Err(err),
         };
+        if made {
+            // A directory just made has its parent's access list until it is set: anyone that
+            // list lets in could open it in that moment and keep the handle, and access is
+            // checked only at an open. So it is first opened sharing nothing, which fails while
+            // any other handle that reads, writes or deletes it is open, and set private
+            // through that; then the checks below are made again on the handle that is held.
+            let alone = std::fs::OpenOptions::new()
+                .access_mode(DIRECTORY_ACCESS)
+                .share_mode(if GUARDED { 0 } else { 0x7 })
+                .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT)
+                .open(dir)
+                .map_err(|err| {
+                    if err.raw_os_error() == Some(SHARING_VIOLATION) {
+                        not_private(dir, "was opened by another while it was being made")
+                    } else {
+                        err
+                    }
+                })?;
+            Self::check_and_close(dir, &alone, owner, made)?;
+        }
         let opened = std::fs::OpenOptions::new()
             .access_mode(DIRECTORY_ACCESS)
             .share_mode(if GUARDED { SHARE_NO_DELETE } else { 0x7 })
             .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT)
             .open(dir)?;
+        // Made or not, what is held is checked as a directory found there: by now one this call
+        // made is this user's.
+        Self::check_and_close(dir, &opened, owner, false)?;
+        Ok(PrivateDirectory {
+            _held: opened,
+            path: dir.to_path_buf(),
+            owner,
+        })
+    }
+
+    /// The checks, on `opened`: a directory, not a link, owned by `owner` (or, when this call
+    /// `made` it, by its token's default owner, [`may_take`]); then its owner and its DACL set to
+    /// `owner`'s alone, passed down to everything below.
+    fn check_and_close(dir: &Path, opened: &File, owner: Uid, made: bool) -> io::Result<()> {
         let found = opened.metadata()?;
         not_a_link(dir, &found, "a directory")?;
         if GUARDED && !found.is_dir() {
@@ -440,14 +480,10 @@ impl PrivateDirectory {
         }
         let security = win_ffi::security_of(opened.as_handle())?;
         let by = Uid::from_sid(&security.owner);
-        let ours_to_take = made
-            && owner == Uid::effective()
-            && by.is_some()
-            && win_ffi::this_process_default_owner()
-                .ok()
-                .and_then(|sid| Uid::from_sid(&sid))
-                == by;
-        if !ours_to_take {
+        let default_owner = win_ffi::this_process_default_owner()
+            .ok()
+            .and_then(|sid| Uid::from_sid(&sid));
+        if !may_take(made, owner, Uid::effective(), by, default_owner) {
             owned_by(dir, by, owner)?;
         }
         if GUARDED {
@@ -457,11 +493,7 @@ impl PrivateDirectory {
                 &private_acl(owner, true),
             )?;
         }
-        Ok(PrivateDirectory {
-            _held: opened,
-            path: dir.to_path_buf(),
-            owner,
-        })
+        Ok(())
     }
 
     /// Puts `bytes` in this directory as the file `name`, replacing whole any file of that name
@@ -527,6 +559,20 @@ impl PrivateDirectory {
     pub fn path(&self) -> &Path {
         &self.path
     }
+}
+
+/// Whether a directory owned `by` may be made `owner`'s without the owner check: only one this
+/// call `made` itself, for this process's own user, owned by the owner its token gives what it
+/// creates (`default_owner`, which an elevated administrator's can make `BUILTIN\Administrators`).
+/// One that was there already is never taken, whoever owns it.
+pub(crate) fn may_take(
+    made: bool,
+    owner: Uid,
+    effective: Uid,
+    by: Option<Uid>,
+    default_owner: Option<Uid>,
+) -> bool {
+    !GUARDED || (made && owner == effective && by.is_some() && by == default_owner)
 }
 
 /// The whole of `path`, read only when it is a regular file, not a link, owned by `owner`, whose

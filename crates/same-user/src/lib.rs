@@ -27,12 +27,13 @@
 //! equal without being the same user, so a peer or an owner that is either is refused, never
 //! matched ([`Uid::is_unmapped`]).
 //!
-//! **On Windows** (#8278) a user is a SID, `0700` and `0600` are a protected DACL that grants
-//! this user alone, and the peer is a named pipe's client: [`Uid`], [`PrivateDirectory`],
-//! [`read_private_file`], [`peer_of`], [`peer_process_of`] and [`Parents`] keep the same
-//! guarantees there, through the one audited module of Win32 calls (`win_ffi`, D27.4; ADR 0031
-//! as amended 2026-11-30). What reads a unix socket's holder ([`admit_host`], [`socket_holder`]
-//! and the `lsof` and `/proc` readings), and the account's home and name, are unix's alone.
+//! **On Windows** (#8278) a user is a SID, and `0700` and `0600` are a protected DACL that
+//! grants this user alone: [`Uid`], [`admit_peer`], [`PrivateDirectory`], [`read_private_file`]
+//! and [`Parents`] keep the same guarantees there, through the one audited module of Win32 calls
+//! (`win_ffi`, D27.4; ADR 0031 as amended 2026-11-30). Who is at the other end of a socket or a
+//! pipe ([`peer_of`], [`peer_process_of`], [`admit_host`], [`socket_holder`] and the `lsof` and
+//! `/proc` readings), and the account's home and name, are unix's alone for now: a named pipe's
+//! client pid is no identity, so its Windows form comes with the host's port (T5.2b).
 
 #[cfg(unix)]
 use std::fs::File;
@@ -61,7 +62,7 @@ mod win_ffi;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{PrivateDirectory, Uid, peer_of, peer_process_of};
+pub use windows::{PrivateDirectory, Uid, change_time};
 
 /// A user id.
 #[cfg(unix)]

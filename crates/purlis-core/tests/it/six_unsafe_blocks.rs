@@ -25,7 +25,8 @@
 //! 6. `purlis_same_user`'s `win_ffi`, the Windows-only module of Win32 security and process
 //!    calls: a token's SID, a file's owner and DACL, a process's parent and creation time, a
 //!    named pipe's client (the operator's ruling D27.4, 2026-11-30, #8278; ADR 0031 as amended
-//!    that day). The module is allowed whole, by its one inner `allow`, because each call sits in
+//!    that day), and the NTFS change time G1's ruling allowed (D27.1, #8346), kept in the same
+//!    module so it is no seventh place. The module is allowed whole, by its one inner `allow`, because each call sits in
 //!    a small safe function of its own; every block in it carries a `SAFETY` comment just above
 //!    it, and it writes no `unsafe fn`, `impl`, `trait` or `extern`.
 //!
@@ -167,7 +168,14 @@ fn module_faults(text: &str) -> (Vec<String>, usize) {
             faults.push(format!("{}: {code}: only blocks are allowed here", n + 1));
             continue;
         }
-        blocks += 1;
+        let here = code.matches("unsafe").count();
+        blocks += here;
+        if here > 1 {
+            faults.push(format!(
+                "{}: {code}: one block a line, each under its own `// SAFETY:` comment",
+                n + 1
+            ));
+        }
         // The comment lines just above the statement this block is in: up past the lines of
         // the statement itself (those that do not end one), to the comment.
         let mut at = n;
@@ -209,6 +217,27 @@ fn the_audited_module_s_rules_refuse_a_block_without_its_reason_and_a_second_all
     assert_eq!(module_faults(&a_second_allow).0.len(), 1);
     let allowed_late = good.replace("//! Head.\n\n", "//! Head.\n\nuse x;\n");
     assert_eq!(module_faults(&allowed_late).0.len(), 1, "{allowed_late}");
+    // Two blocks on one line are two blocks, and one comment does not cover both.
+    let two = good.replace("unsafe { f() };", "unsafe { f() }; let y = unsafe { g() };");
+    let (faults, blocks) = module_faults(&two);
+    assert_eq!((faults.len(), blocks), (1, 2), "{two}: {faults:?}");
+}
+
+/// Whether `line`, outside the audited module's own declaration, reaches that module's file
+/// another way: by `#[path]`, `include!`, or a second `mod win_ffi`.
+fn reaches_the_module(line: &str) -> bool {
+    let code = line.trim_start();
+    !code.starts_with("//")
+        && (code.contains("win_ffi.rs") || (code.contains("mod win_ffi") && code != "mod win_ffi;"))
+}
+
+#[test]
+fn the_audited_module_is_reached_only_by_its_one_declaration() {
+    assert!(reaches_the_module(r#"#[path = "win_ffi.rs"]"#));
+    assert!(reaches_the_module(r#"include!("win_ffi.rs");"#));
+    assert!(reaches_the_module("pub mod win_ffi;"));
+    assert!(!reaches_the_module("mod win_ffi;"));
+    assert!(!reaches_the_module("// `win_ffi.rs` says why"));
 }
 
 #[test]
@@ -247,6 +276,22 @@ fn unsafe_code_appears_only_in_the_five_audited_functions_and_the_one_module() {
                 .windows(2)
                 .filter(|pair| *pair == AUDITED_MODULE.declaration)
                 .count();
+        }
+        let mods = text
+            .lines()
+            .filter(|line| line.trim() == "mod win_ffi;")
+            .count();
+        if mods > 0 && !at.ends_with(AUDITED_MODULE.declared_in) {
+            found.push(format!("{at}: declares a `win_ffi` of its own"));
+        }
+        for (n, line) in text.lines().enumerate() {
+            if reaches_the_module(line) {
+                found.push(format!(
+                    "{at}:{}: reaches the audited module: {}",
+                    n + 1,
+                    line.trim()
+                ));
+            }
         }
         let audited = AUDITED
             .iter()

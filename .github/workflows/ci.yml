@@ -2294,7 +2294,7 @@ jobs:
           BASE: ${{ steps.base.outputs.sha }}
         run: |
           changed=$(git diff --name-only "$BASE" HEAD)
-          if echo "$changed" | grep -qE '^(crates/same-user/|Cargo\.lock$|rust-toolchain\.toml$)'; then
+          if echo "$changed" | grep -qE '^(crates/same-user/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$|\.github/actions/(rust-toolchain|change-base)/)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "::notice::purlis-same-user has not changed; not run"

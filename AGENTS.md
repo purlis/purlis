@@ -70,10 +70,11 @@ amending the same record do not conflict (`tools/adr-amendments.mjs` holds it).
      glue `minidumper-child` held. Ruling of 2026-11-10 (#5691, ADR 0083 as amended that day):
      *"go"*, to one small, commented `unsafe` call.
   6. `purlis_same_user`'s `win_ffi`: the Windows-only module of Win32 security and process
-     calls (a token's SID, a file's owner and DACL, a process's parent and creation time, a
-     named pipe's client), each in a small safe function, that make "this user's alone" hold on
-     Windows. Ruling D27.4, 2026-11-30 (#8278, ADR 0031 as amended that day): a sixth audited
-     module, in `purlis-same-user`, Windows-only.
+     calls (a token's SID, a file's owner and DACL, a process's parent and creation time), each
+     in a small safe function, that make "this user's alone" hold on Windows. Ruling D27.4,
+     2026-11-30 (#8278, ADR 0031 as amended that day): a sixth audited module, in
+     `purlis-same-user`, Windows-only. It also holds G1's one call for a file's NTFS change time
+     (`GetFileInformationByHandleEx`, ruling D27.1, #8346), so that is no seventh place.
 
   Each block has a `// SAFETY:` comment (clippy's `undocumented_unsafe_blocks` is denied), and
   `crates/purlis-core/tests/it/six_unsafe_blocks.rs` names all six and fails if `unsafe` or an

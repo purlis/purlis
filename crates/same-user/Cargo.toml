@@ -27,23 +27,20 @@ nix = { version = "0.31", default-features = false, features = ["feature", "fs",
 
 [target."cfg(windows)".dependencies]
 # The Win32 calls of the one audited module, `win_ffi` (D27.4, 2026-11-30, #8278): a SID from a
-# token, a file's owner and DACL, a process's parent and creation time, a named pipe's client.
+# token, a file's owner and DACL, a process's parent and creation time, and a file's NTFS change
+# time (G1's, D27.1).
 # The version the tree already links, so it gains no crate.
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_ToolHelp",
-    "Win32_System_Pipes",
     "Win32_System_Threading",
 ] }
 
 [dev-dependencies]
 tempfile.workspace = true
-
-[target."cfg(windows)".dev-dependencies]
-# A named pipe to ask `peer_process_of` about, as the host will serve one (T5.2b).
-tokio = { version = "1", features = ["net", "rt"] }
 
 [lints]
 workspace = true

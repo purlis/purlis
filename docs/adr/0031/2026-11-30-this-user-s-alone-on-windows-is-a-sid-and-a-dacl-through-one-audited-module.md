@@ -9,7 +9,8 @@ directory, credential and peer check rests on (FD-6), and it could not be done i
 **The operator's ruling (D27.4, 2026-11-30, asked from #8278):** one sixth audited `unsafe`
 module, Windows-only, in `purlis-same-user`. Third-party safe wrappers (`windows-acl`,
 `windows-permissions`, `sysinfo`) were not taken: they would be unverified dependencies in
-security-critical code. G1's NTFS ChangeTime block (D27.1, #8346) is a separate ruling.
+security-critical code. G1's NTFS ChangeTime call (D27.1, #8346) is its own ruling, and is
+kept in the same module (below).
 
 - **The module is `crates/same-user/src/win_ffi.rs`, declared `#[cfg(windows)]`.** Every
   call sits alone in a small safe function with a `// SAFETY:` comment saying what it upholds:
@@ -20,9 +21,13 @@ security-critical code. G1's NTFS ChangeTime block (D27.1, #8346) is a separate 
   `GetTokenInformation` (a token's user and default owner), `GetSecurityInfo` and
   `SetSecurityInfo` (a file's or directory's owner and DACL), `GetLengthSid`, `LocalFree`,
   `GetProcessTimes`, `CreateToolhelp32Snapshot`, `Process32FirstW` and `Process32NextW` (a
-  process's parent and creation time), `GetNamedPipeClientProcessId` (a pipe's peer), and
-  `CloseHandle` through `OwnedHandle`. The ruling named `EqualSid` and `GetAce`; neither is
-  needed. A SID and an access list are compared and read as bytes copied out of these calls,
+  process's parent and creation time), and `CloseHandle` through `OwnedHandle`. Also `GetFileInformationByHandleEx` with `FileBasicInfo`,
+  for a file's NTFS `ChangeTime` (`purlis_same_user::change_time`): the one Windows call
+  G1's ruling allowed for the Windows manifest identity (D27.1, #8346, R-112). It lives in this
+  module, so the workspace's count of audited places stays at six and G1 calls the safe
+  wrapper. The ruling also named `EqualSid`, `GetAce` and `GetNamedPipeClientProcessId`;
+  none is used. The first two are not needed, and the third is no identity (under *What stays
+  unix's*). A SID and an access list are compared and read as bytes copied out of these calls,
   in safe code (`windows.rs`), and each copy is checked against the SID's own length (its
   sub-authority count) or the list's (`AclSize`).
 - **What "this user's alone" is on Windows:**
@@ -33,7 +38,10 @@ security-critical code. G1's NTFS ChangeTime block (D27.1, #8346) is a separate 
     grants this user everything. `PrivateDirectory` sets this on a directory it made or found of
     this user's. A directory this call made itself, owned by its token's default owner (an
     elevated administrator's can be `BUILTIN\Administrators`), is made this user's. One that
-    was there already, of anyone else's, is refused before anything changes. Every file it
+    was there already, of anyone else's, is refused before anything changes. A directory just
+    made has its parent's DACL until it is set, and access is checked only at an open, so its
+    first open shares nothing: it is refused while any other handle holds it, then set private,
+    then checked again on the handle that is held. Every file it
     writes is made with the same owner and DACL.
   - `read_private_file` reads only a file this user owns whose DACL lets nobody else in. A
     null DACL grants everyone and is refused. So is an allowed entry for any other SID,
@@ -51,19 +59,27 @@ security-critical code. G1's NTFS ChangeTime block (D27.1, #8346) is a separate 
     names purlis believes are ordinary* above.
   - A process's parent comes from one Toolhelp snapshot, and is its parent only if it was
     created no later than the child. Windows keeps a parent's pid after the parent ends, so the
-    number can be a newer process's. A pipe's peer is its client's pid and that process's
-    token's user.
-- **What stays unix's for now:** the holder of a unix socket (`admit_host`, `socket_holder`, the
-  `lsof` and `/proc` readings), whose Windows form comes with the host's named pipe (T5.2b);
+    number can be a newer process's.
+- **What stays unix's for now:** who is at the other end of a socket or a pipe (`peer_of`,
+  `peer_process_of`, `admit_host`, `socket_holder`, the `lsof` and `/proc` readings). On unix
+  that is the kernel's word for the connection. A named pipe's client pid is only a number: it
+  can be another process's by the time it is read, a remote client's is another machine's, and
+  on the client end it is the caller's own. Its Windows form comes with the host's named pipe
+  (T5.2b), with a ruling for the calls that read the connection's own token (impersonating the
+  client), that tell a server end from a client end, and that refuse a remote client, rather
+  than a weaker check under the same name;
   the session a process leads, which Windows has no counterpart of, so `session_of` refuses
   there and `inside_a_chat` vouches for no process; and the account's home and name.
 - **The guard** is `crates/purlis-core/tests/it/six_unsafe_blocks.rs`, renamed from
   `five_unsafe_blocks.rs`. It allows the module whole by its one inner `allow`. It fails on a
   block without a `// SAFETY:` comment, on an `unsafe fn`, `impl`, `trait` or `extern` in it,
-  on a second allow, on the module declared without `#[cfg(windows)]`, and on a block added or
+  on two blocks on one line, on a second allow, on the module declared without
+  `#[cfg(windows)]` or reached any other way (`#[path]`, `include!`, a second `mod`), and on a
+  block added or
   taken away without its count changing there. A seventh place is a new ruling.
 - **Proof that the DACL bites** is asked of Windows' own tools on a real Windows, on each pull
-  request that changes the crate (`ci.yml`'s `same-user-windows`): `whoami` for the SID,
+  request that changes the crate, the workspace manifest or the CI that runs it (`ci.yml`'s
+  `same-user-windows`): `whoami` for the SID,
   `Get-Acl` for the owner and the rules, `icacls` to open a file to others,
   `Get-CimInstance` for a parent. A second account on the runner, which this record asked for,
   is still not used. Granting another SID is what the check reads, and the kernel's enforcement

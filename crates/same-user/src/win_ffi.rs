@@ -13,10 +13,14 @@
 //!
 //! The calls, and nothing more: `GetCurrentProcess`, `OpenProcess`, `OpenProcessToken`,
 //! `GetTokenInformation`, `GetSecurityInfo`, `SetSecurityInfo`, `GetLengthSid`, `LocalFree`,
-//! `GetProcessTimes`, `CreateToolhelp32Snapshot`, `Process32FirstW`, `Process32NextW`,
-//! `GetNamedPipeClientProcessId`, and `CloseHandle` through `OwnedHandle`. A SID and an access
+//! `GetProcessTimes`, `CreateToolhelp32Snapshot`, `Process32FirstW`, `Process32NextW`, and
+//! `CloseHandle` through `OwnedHandle`; and, for G1's
+//! Windows manifest identity (D27.1, #8346), `GetFileInformationByHandleEx` with
+//! `FileBasicInfo`, for a file's NTFS change time, kept here so one module holds them all. A SID and an access
 //! list are compared and read as the bytes copied out of these, in safe code (`windows.rs`), so
-//! `EqualSid` and `GetAce` are not needed.
+//! `EqualSid` and `GetAce` are not needed. A named pipe's peer is not read here yet: the client's
+//! pid (`GetNamedPipeClientProcessId`) names a process, not the connection, so it is no identity;
+//! the host's port (T5.2b) asks for the calls that read the connection's own token.
 
 #![allow(
     unsafe_code,
@@ -38,10 +42,12 @@ use windows_sys::Win32::Security::{
     PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, TOKEN_INFORMATION_CLASS,
     TOKEN_QUERY, TokenOwner, TokenUser,
 };
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandleEx,
+};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
-use windows_sys::Win32::System::Pipes::GetNamedPipeClientProcessId;
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, GetProcessTimes, OpenProcess, OpenProcessToken,
     PROCESS_QUERY_LIMITED_INFORMATION,
@@ -147,17 +153,39 @@ pub(crate) fn processes() -> io::Result<Vec<(u32, u32)>> {
     Ok(listed)
 }
 
-/// The process at the client end of the named pipe whose server end is `pipe`, by pid.
-pub(crate) fn pipe_client_process(pipe: BorrowedHandle<'_>) -> io::Result<u32> {
-    let mut pid = 0u32;
-    // SAFETY: `pipe` is a handle the caller borrows to us for the call's length, so it is open
-    // throughout; a handle that is not a pipe's is an error return, not undefined behaviour.
-    // `pid` is a local the call writes one `u32` to.
-    let read = unsafe { GetNamedPipeClientProcessId(pipe.as_raw_handle(), &mut pid) };
+/// When what `file` has open last changed, its data or its metadata: NTFS's `ChangeTime`, in
+/// 100-nanosecond ticks since 1601, from `GetFileInformationByHandleEx` with `FileBasicInfo`
+/// (G1's manifest identity, D27.1, #8346). `file` must have been opened with
+/// `FILE_READ_ATTRIBUTES`. A file system that keeps no change time reports 0, which is an
+/// error here, never a time.
+pub(crate) fn change_time(file: BorrowedHandle<'_>) -> io::Result<u64> {
+    let mut info = FILE_BASIC_INFO {
+        CreationTime: 0,
+        LastAccessTime: 0,
+        LastWriteTime: 0,
+        ChangeTime: 0,
+        FileAttributes: 0,
+    };
+    let size = u32::try_from(size_of::<FILE_BASIC_INFO>()).map_err(io::Error::other)?;
+    // SAFETY: `file` is open for the call's length (the caller lends it). `info` is an
+    // initialised `FILE_BASIC_INFO` on this stack frame, borrowed exclusively for the call, and
+    // `size` is exactly its size, the size `FileBasicInfo` asks for, so the call writes nothing
+    // past it.
+    let read = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileBasicInfo,
+            (&raw mut info).cast(),
+            size,
+        )
+    };
     if read == 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(pid)
+    u64::try_from(info.ChangeTime)
+        .ok()
+        .filter(|ticks| *ticks > 0)
+        .ok_or_else(|| io::Error::other("this file system keeps no change time"))
 }
 
 /// What a file's or directory's security descriptor says: its owner's SID, and its access list
@@ -214,6 +242,13 @@ pub(crate) fn set_private(handle: BorrowedHandle<'_>, owner: &[u8], acl: &[u32])
     if sid_length(owner) != Some(owner.len()) {
         return Err(io::Error::other("the owner given is not one SID"));
     }
+    // A SID holds 32-bit sub-authorities, so it is handed over 4-aligned, in words.
+    let mut aligned = [0u32; MOST_SID / 4];
+    for (word, bytes) in aligned.iter_mut().zip(owner.chunks(4)) {
+        let mut four = [0u8; 4];
+        four[..bytes.len()].copy_from_slice(bytes);
+        *word = u32::from_ne_bytes(four);
+    }
     // The header's `AclSize`, bytes 2 and 3, as the words were made from the bytes (`to_ne`).
     let declared = acl.first().map(|word| {
         let header = word.to_ne_bytes();
@@ -224,10 +259,11 @@ pub(crate) fn set_private(handle: BorrowedHandle<'_>, owner: &[u8], acl: &[u32])
             "the access list given is not one access list",
         ));
     }
-    // SAFETY: `handle` is open for the call's length (the caller lends it). `owner` points to
-    // a SID's bytes and `acl` to an access list, each checked just above to be exactly as long
-    // as it says it is, so the call reads nothing past either; `acl` is a `u32` slice, so it is
-    // as aligned as an `ACL` must be. The call only reads them (the `*mut` the owner's type
+    // SAFETY: `handle` is open for the call's length (the caller lends it). `aligned` holds the
+    // SID `owner` is, checked just above to be exactly as long as it says it is (at most
+    // `MOST_SID` bytes, which `aligned` holds), and `acl` an access list checked to be exactly
+    // as long as its header says, so the call reads nothing past either. Both are `u32`s, so
+    // each is as aligned as a SID and an `ACL` must be. The call only reads them (the `*mut` the owner's type
     // asks for is never written through), and both outlive it. The group and SACL are null:
     // not set.
     let set = unsafe {
@@ -237,7 +273,7 @@ pub(crate) fn set_private(handle: BorrowedHandle<'_>, owner: &[u8], acl: &[u32])
             OWNER_SECURITY_INFORMATION
                 | DACL_SECURITY_INFORMATION
                 | PROTECTED_DACL_SECURITY_INFORMATION,
-            owner.as_ptr().cast_mut().cast(),
+            aligned.as_mut_ptr().cast(),
             std::ptr::null_mut(),
             acl.as_ptr().cast(),
             std::ptr::null(),

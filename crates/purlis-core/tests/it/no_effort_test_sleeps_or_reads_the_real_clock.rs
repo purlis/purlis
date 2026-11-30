@@ -17,7 +17,7 @@
 //! It fails on each of [`BANNED`] in any of them, however the path is imported (`thread::sleep`,
 //! `sleep(` after a `use`, `time::Instant::now`), naming the file, the line and the call. The
 //! one allowance is the real clock's three reads, in [`ALLOWED`], read from its file and held
-//! exactly as `six_unsafe_blocks.rs` holds its five blocks, so a second real-time read is a
+//! exactly as `six_unsafe_blocks.rs` holds its audited blocks, so a second real-time read is a
 //! visible change to this test. The calls already there are [`DEBTS`], by file and count, each
 //! with its reason: one more fails, and a debt is paid off by the next ticket that edits its
 //! file, never by widening the rule.
