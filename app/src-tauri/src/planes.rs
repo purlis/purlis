@@ -373,6 +373,9 @@ pub struct Held {
     lanes: crate::inputlanes::Lanes,
     /// The chats the person is stopping (#1448).
     stopping: crate::stopping::Stopping,
+    /// What each start token a chat's dispatch carried was answered (#8264): a dispatch asked
+    /// again starts its task once ([`purlis_core::dispatchstart`]).
+    starts: purlis_core::dispatchstart::Starts<purlis_core::hookwire::Answer>,
     /// The window, for each step of a stop.
     stops: crate::stopping::Teller,
     /// The window, for a change in how a chat stands that no file and no hook says (#1484).
@@ -487,6 +490,10 @@ pub struct Held {
     _prerequisites_watch: Option<crate::prerequisites::Watch>,
     /// This plane, once it is in its `Arc`: what a program's end writes the record through.
     me: Arc<std::sync::OnceLock<std::sync::Weak<Held>>>,
+    /// Its sweeper (V2.3, design §3.2): reads its folders on a thread of its own and works out
+    /// which are finished, where the registry was told to start one
+    /// ([`Planes::telling_sweeper`]). Stopped when the plane is let go of.
+    sweeper: Mutex<Option<purlis_core::sweep::sweeper::Sweeper>>,
 }
 
 /// `tell`, after each change has been applied to `model`, and `start_answers` dropped where it
@@ -1210,6 +1217,11 @@ impl Held {
     /// The chats the person is stopping (#1448).
     pub fn stopping(&self) -> &crate::stopping::Stopping {
         &self.stopping
+    }
+
+    /// What each dispatch's start token was answered (#8264).
+    pub fn starts(&self) -> &purlis_core::dispatchstart::Starts<purlis_core::hookwire::Answer> {
+        &self.starts
     }
 
     /// **Tells the window that what a chat's row says has changed** (#1484), where the change
@@ -2947,6 +2959,14 @@ impl Held {
     fn let_go(&self, to_update: bool, screens: TaskScreens) {
         // Nobody is told of its standing any more (H6c).
         purlis_core::planegit::tell_when_standing_moves(&self.root, None);
+        // Its sweeper stops, and is waited for: no run reads the plane past here. Taken out
+        // first, so the join holds no lock of the plane's.
+        let sweeper = self
+            .sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        drop(sweeper);
         // Auto-save first: ending the chats below tells the worker each one ended, and a plane
         // being let go of is saved once, at quit, not by a worker racing that save.
         drop(
@@ -3033,6 +3053,68 @@ impl Held {
             })
             .filter(|(_, busy)| !busy.is_empty())
             .collect()
+    }
+
+    /// **Whether its chats are back**: its record has been put back, every chat tried. Until
+    /// then who is open is not known (R-069).
+    pub(crate) fn chats_are_back(&self) -> bool {
+        matches!(*lock_put_back(self), PutBack::Done { .. })
+    }
+
+    /// Tells its sweeper to stop, without waiting for it ([`Self::let_go`] waits).
+    fn stop_sweeper(&self) {
+        if let Some(sweeper) = self
+            .sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            sweeper.stop();
+        }
+    }
+
+    /// **Its chats are back, so who is open is known** (D28.9): its sweeper reads every folder
+    /// again, cache only, since its open sweep ran while who was open was not known. Phase 3's
+    /// B2 (R-077) replaces this full re-read with a re-judge of the readings held.
+    fn who_is_open_is_known(&self) {
+        if let Some(sweeper) = self
+            .sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            sweeper.hand(
+                purlis_core::sweep::Trigger::ProjectOpened,
+                purlis_core::sweep::sweeper::every_folder(&self.root),
+            );
+        }
+    }
+
+    /// What its sweeper has seen so far; `None` where it has none.
+    // V2.4 reads it in the window; until then its tests do.
+    #[cfg(test)]
+    pub fn sweeper_seen(&self) -> Option<purlis_core::sweep::sweeper::Seen> {
+        self.sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(purlis_core::sweep::sweeper::Sweeper::seen)
+    }
+
+    /// Tells its sweeper `trigger` for `scope`, which it runs on its own thread; `None` where it
+    /// has none.
+    // V2.4 reads it in the window; until then its tests do.
+    #[cfg(test)]
+    pub fn hand_to_sweeper(
+        &self,
+        trigger: purlis_core::sweep::Trigger,
+        scope: purlis_core::sweep::Scope,
+    ) -> Option<purlis_core::sweep::sweeper::Accepted> {
+        self.sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|sweeper| sweeper.hand(trigger, scope))
     }
 
     /// The plane's auto-save, taken from it: the quit stops it ([`Planes::let_go_of_all`]).
@@ -3482,6 +3564,9 @@ pub struct Planes {
     /// How a merge's tidy is given its thread: [`crate::dispatches::a_thread_for_the_tidy`],
     /// or a test's own.
     tidies: crate::dispatches::StartsTidies,
+    /// How each project held is given its sweeper; none where the registry was not told to
+    /// ([`Self::telling_sweeper`]), so a test's project starts no thread that runs git.
+    sweepers: Option<crate::sweeper::Starts>,
     /// Told when auto-save saved a plane (charter-app#343).
     saves: crate::autosave::Saved,
     /// Ends the session host, for a quit it did not answer in time (#2002).
@@ -3826,6 +3911,7 @@ impl Planes {
             changes: Arc::new(|_, _| {}),
             forges: Arc::new(crate::dispatches::forges_of),
             tidies: Arc::new(crate::dispatches::a_thread_for_the_tidy),
+            sweepers: None,
             saves: Arc::new(|_, _| {}),
             end_the_host: Arc::new(|| {}),
             released: Arc::new(|_| {}),
@@ -4020,6 +4106,13 @@ impl Planes {
     #[cfg(test)]
     pub fn starting_tidies_with(mut self, tidies: crate::dispatches::StartsTidies) -> Self {
         self.tidies = tidies;
+        self
+    }
+
+    /// **Starts a sweeper for each project it holds** (V2.3, design §3.2), as `sweepers` builds
+    /// it: [`crate::sweeper::every_held_project`] in the app. A registry not told starts none.
+    pub fn telling_sweeper(mut self, sweepers: crate::sweeper::Starts) -> Self {
+        self.sweepers = Some(sweepers);
         self
     }
 
@@ -4399,6 +4492,10 @@ impl Planes {
         }
         let held = Arc::new(self.hold(id.clone(), root));
         let _ = held.me.set(Arc::downgrade(&held));
+        // Its sweeper, once the plane is in its `Arc`: it runs nothing on this thread (R-072).
+        if let Some(starts) = &self.sweepers {
+            *held.sweeper.lock().unwrap_or_else(PoisonError::into_inner) = starts(&held);
+        }
         // The picker's first answer, read ahead on a thread of its own (h19): a `Weak`, so a
         // plane closed meanwhile is not kept alive for it.
         {
@@ -5267,6 +5364,9 @@ impl Planes {
                 }
                 crate::projectready::ProjectOutcome::Failed { .. } => PutBack::Unread,
             };
+            if held.chats_are_back() {
+                held.who_is_open_is_known();
+            }
             ready(crate::projectready::ProjectReady {
                 plane: held.id.clone(),
                 outcome,
@@ -5419,6 +5519,7 @@ impl Planes {
         // A task drawn under the chat that asked reads from the same list (#1497).
         held.rows_changed();
         *lock_put_back(held) = PutBack::Done { wanted };
+        held.who_is_open_is_known();
         self.tell_back(held, wanted);
         RetriedProject {
             ask: None,
@@ -6653,6 +6754,7 @@ impl Planes {
             model,
             start_answers,
             autosave: Mutex::new(Some(autosave)),
+            sweeper: Mutex::new(None),
             started_on,
             typed,
             closing,
@@ -6661,6 +6763,7 @@ impl Planes {
             smart: Arc::clone(&self.smart),
             lanes,
             stopping: crate::stopping::Stopping::default(),
+            starts: purlis_core::dispatchstart::Starts::default(),
             stops: Arc::clone(&self.stops),
             changes: Arc::clone(&self.changes),
             forges: Arc::clone(&self.forges),
@@ -6929,6 +7032,11 @@ impl Planes {
         // Every plane's saving stops at once, against one short deadline, so a save at quit
         // never overlaps the session host's; a host that does not answer is ended first
         // (#2002).
+        // Every plane's sweeper is told to stop at once, so each one's run ends beside the
+        // others' and no plane's let-go below waits out another's.
+        for held in &all {
+            held.stop_sweeper();
+        }
         let roots: Vec<_> = all.iter().map(|held| held.root.clone()).collect();
         crate::autosave::stop_every_saver_by(
             all.iter().filter_map(|held| held.take_saver()).collect(),

@@ -24,6 +24,8 @@ import { findResult } from "./actionResult.testkit";
  * one that runs an action both ways and compares what the window became.
  */
 
+// One Start id for every press: the palette's and the button's starts are compared ask for ask.
+vi.mock("./startId", () => ({ mintStartId: () => "01JD3Q4M0R8W2ZK7A6F1B9CXYE" }));
 vi.mock("./SessionPane", () => ({
   SessionPane: ({ session, focused }: { session: number; focused: boolean }) => (
     <div data-testid="pane" data-focused={String(focused)}>

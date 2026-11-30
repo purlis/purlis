@@ -1110,6 +1110,8 @@ pub const WINDOW_ONLY: &[&str] = &[
     // Where a pool's link stands (#7865): read from the links this window keeps, which only it
     // holds.
     "pool_setup_standing",
+    // Where a chat's start has got to (#7865): the steps this window's own Start is making.
+    "start_chat_step",
     "pool_setup_trust_and_create",
     "pool_setup_plugin_folder",
     "add_docker_pool",

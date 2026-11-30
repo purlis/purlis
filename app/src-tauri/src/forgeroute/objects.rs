@@ -11,7 +11,8 @@
 //! ```graphql
 //! query($id: ID!) { node(id: $id) { __typename
 //!   ... on PullRequest { repository { nameWithOwner } }
-//!   ... on Issue { repository { nameWithOwner } } } }
+//!   ... on Issue { repository { nameWithOwner } }
+//!   ... on Milestone { repository { nameWithOwner } } } }
 //! ```
 //!
 //! - **With this run's own credential**, the one the proxy gives the same chat for the recorded
@@ -19,10 +20,10 @@
 //!   account cannot see answers nothing. The answer is a repo's name, never used to send anything.
 //! - **The core compares it** with each recorded repo's path, case-folded (both forges fold case),
 //!   so the lookup only has to say which repo the id is in.
-//! - **Fail closed.** An id that is not a pull request or an issue, one the forge does not know, a
-//!   forge that could not be reached, a credential that was not had, an id of a shape no forge
-//!   mints, and any forge but GitHub (GitLab names its project by path) answer `None`, and the core
-//!   refuses the mutation as another repo.
+//! - **Fail closed.** An id that is not a pull request, an issue or a milestone (#8360), one the
+//!   forge does not know, a forge that could not be reached, a credential that was not had, an id
+//!   of a shape no forge mints, and any forge but GitHub (GitLab names its project by path) answer
+//!   `None`, and the core refuses the mutation as another repo.
 //! - **Cached per run, bounded** ([`MOST_CACHED`], oldest out first): a document names an id
 //!   twice (the hold and the merge stance read it again), and a chat repeats itself. A forge that
 //!   could not be asked is **not** cached, so the next request asks again.
@@ -63,7 +64,8 @@ const LOOKUP_TIMEOUT: Duration = Duration::from_secs(10);
 
 const QUERY: &str = "query($id: ID!) { node(id: $id) { __typename \
     ... on PullRequest { repository { nameWithOwner } } \
-    ... on Issue { repository { nameWithOwner } } } }";
+    ... on Issue { repository { nameWithOwner } } \
+    ... on Milestone { repository { nameWithOwner } } } }";
 
 const NUMBER_QUERY: &str = "query($id: ID!) { node(id: $id) { ... on PullRequest { number } } }";
 
@@ -85,8 +87,9 @@ fn head_by_number(number: u64) -> String {
 /// What asks the forge which repo a node id is in. A trait so a test stands where the network
 /// would.
 pub trait NodeRepos: Send + Sync {
-    /// `Ok(Some(owner/name))` for a pull request or an issue, `Ok(None)` for anything else the
-    /// forge answered (no such node, another kind of node), `Err` when it could not be asked.
+    /// `Ok(Some(owner/name))` for a pull request, an issue or a milestone, `Ok(None)` for anything
+    /// else the forge answered (no such node, another kind of node), `Err` when it could not be
+    /// asked.
     /// `request` carries the credential's terms: the run's chat and a recorded repo on the host.
     fn repo_of_node(&self, request: &CredentialRequest, id: &str)
     -> Result<Option<String>, String>;

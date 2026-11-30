@@ -555,6 +555,10 @@ describe("the first run", () => {
       profile: "claude",
     });
     expect(screen.queryByRole("dialog", { name: "Start a chat" })).not.toBeInTheDocument();
+    // A Start of its own (#7865), never one a picker's press made before it.
+    expect(calls("start_chat")[0].args).toMatchObject({
+      boxes: { start: expect.stringMatching(/^[0-9A-Z]{26}$/) },
+    });
   });
 
   it("starts the first chat on a branch of its own and says which (GL-1)", async () => {
