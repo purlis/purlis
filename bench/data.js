@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796053365138,
+  "lastUpdate": 1796053453262,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -63042,6 +63042,48 @@ window.BENCHMARK_DATA = {
             "value": 101.2628325,
             "unit": "ms",
             "extra": "median of 5 runs: 101.038, 101.111, 101.263, 101.486, 101.506 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "46ec5cbead482793b90136b63b5b86b2b1489aa0",
+          "message": "slowlog: record_slow hands a line to the log's own writer thread, which only appends (#8319) (#8425)\n\n* slowlog: a record is only appended, by one writer thread (#8319)\n\nrecord_slow read the whole slow.jsonl and, with any kind at its cap,\nwrote it again whole on every record, under the lock the core's other\nslow-log writers share: in a full log (2.3 MB, 4,200 lines) one record\ntook p50 125 ms, 72.6 ms of it the rewrite. Now slowlog::record hands\nthe line to one writer thread and returns; the writer counts the log\nonce, appends, and cuts it back to the caps only once a kind passes its\ncap by half again. A read takes the newest of each kind up to its cap,\nas before. plane-format.md says so.\n\nPart of #7889.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MDF3ETJK93D0KC6BQYGAGY\nPurlis-Persona: steward\n\n* slowlog tests: cargo fmt (#8319)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8MDF3ETJK93D0KC6BQYGAGY\nPurlis-Persona: steward\n\n* slowlog tests: the evidence line writes to stderr by name, not eprintln (#8319)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8MDF3ETJK93D0KC6BQYGAGY\nPurlis-Persona: steward\n\n* slowlog tests: a busy stall names its terminal_ms, which main added (#8319)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8MDF3ETJK93D0KC6BQYGAGY\nPurlis-Persona: steward\n\n* plane-format: the slow log's queue drops a line when its writer is 1,024 behind (#8319)\n\nFrom review of #8425: the format doc now says what the rustdoc already did. A line asked for\nwhile the writer is 1,024 behind is dropped, lines still queued at exit are lost, and the\nexit summary can add one line past the between-cuts bound.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M6C6C5TP048KRJ0GFF03FF20\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T13:49:12Z",
+          "tree_id": "b1eb411e5901d9711072554d1b59f63e2adedf29",
+          "url": "https://github.com/purlis/purlis/commit/46ec5cbead482793b90136b63b5b86b2b1489aa0"
+        },
+        "date": 1796053444568,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5583294999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.554, 0.558, 0.558, 0.569, 0.570 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.278142000000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.247, 16.247, 16.278, 16.280, 16.440 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.42863750000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.699, 100.253, 101.429, 101.690, 103.422 ms"
           }
         ]
       }
