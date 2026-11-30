@@ -9054,6 +9054,24 @@ nav.piece-files-head {
   font-size: var(--font-size-sm);
   line-height: var(--line-height-body);
 }
+/* Where the pool's link stands (#7865): a strip of cells, the last link folded under it. */
+.pool-setup-link {
+  display: grid;
+  gap: var(--space-2);
+}
+.pool-setup-link-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.pool-setup-link-steps {
+  margin: 0;
+  padding-inline-start: var(--space-4);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-body);
+}
 .pool-setup-action {
   display: grid;
   gap: var(--space-3);

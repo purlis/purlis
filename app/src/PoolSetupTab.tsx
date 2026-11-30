@@ -31,6 +31,7 @@ import { NOTHING_CHOSEN, PoolStep, type Chosen } from "./poolsetup/PoolStep";
 import { SignInsStep } from "./poolsetup/SignInsStep";
 import { tookWords } from "./poolsetup/took";
 import { ForgetPoolDialog, machineAnswers } from "./poolsetup/ForgetPool";
+import { PoolLinkStrip } from "./poolsetup/LinkStrip";
 import { PoolStatusBar, type Where } from "./poolsetup/PoolStatusBar";
 import { poolStateOf, type WithPoolState } from "./poolsetup/poolState";
 import { TryStep } from "./poolsetup/TryStep";
@@ -576,6 +577,10 @@ function PoolSetupGuide({
           onRemake={() => setShowing("pool")}
           onForget={() => setForgetting(true)}
         />
+      )}
+      {/* Where the made pool's link stands, as the window keeps it (#7865). */}
+      {madePool && (
+        <PoolLinkStrip pool={madePool} onTryNow={() => rereadThrough(commands.poolSetupTryNow)} />
       )}
       {forgetting && status && shownPool && (
         <ForgetPoolDialog

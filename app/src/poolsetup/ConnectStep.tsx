@@ -127,8 +127,8 @@ const TLS_CHECKS: readonly Check[] = [
 
 const checksOf = (over: Over) => (over === "tls" ? TLS_CHECKS : SSH_CHECKS);
 
-/** The trouble card's title for each cause. */
-const TITLES: Record<string, string> = {
+/** The trouble card's title for each cause: what a check found, in words (the strip's last check too). */
+export const TITLES: Record<string, string> = {
   "no-such-name": "purlis couldn't find that machine",
   "no-answer": "The machine didn't answer",
   "not-ssh": "The machine didn't answer as SSH",

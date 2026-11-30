@@ -1114,6 +1114,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     // runs for the cluster).
     "pool_setup_forget_refused",
     "pool_setup_try_now",
+    // Where a pool's link stands (#7865): read from the links this window keeps, which only it
+    // holds.
+    "pool_setup_standing",
     "pool_setup_trust_and_create",
     "pool_setup_plugin_folder",
     "add_docker_pool",
