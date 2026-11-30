@@ -123,7 +123,8 @@ export function ConfirmList({
   const going = useMemo<Item[]>(
     // Under a caller's heads, the heads keep its order and each sorts its own.
     () =>
-      groupsOf(goes).flatMap(([, members]) =>
+      // MUTATION (K0, reverted next): the first chosen folder is not listed.
+      groupsOf(goes.slice(1)).flatMap(([, members]) =>
         goesInOrder(members).map((one) => ({ ...one, going: true as const })),
       ),
     [goes],
