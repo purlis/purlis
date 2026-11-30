@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796000220087,
+  "lastUpdate": 1796001020903,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -61782,6 +61782,48 @@ window.BENCHMARK_DATA = {
             "value": 101.55356950000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.706, 101.362, 101.554, 101.598, 102.413 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c018a35208ab3ba2a0295e52232766d1fd6f97b6",
+          "message": "fix(guard): a stand-in under a trusted program name runs no words unjudged (#7982) (#8103)\n\n* fix(guard): a stand-in under a trusted program name runs no words unjudged (#7982)\n\nThe floor trusts some programs, by name, never to run their words (the\nNAMES_ONLY list, git log, purlis/charter worktree commit). A stand-in under\nsuch a name broke that trust, so a forge call among its words went unjudged.\n\n- A function or an alias the line defines under a trusted name, or under a\n  wrapper the reader steps over on the way to one (env, nohup, ...), is held.\n  The refusal quotes the base name, never the chat's spelling.\n- A trusted name is trusted only when written bare, or as the absolute path\n  its bare name resolves to on PATH; never as a relative or planted path,\n  behind a PATH/LD_/DYLD_ assignment or env -P, nor on a line (or a line\n  around it) that changes PATH, a shell's command/function/alias tables, or\n  runs hash, enable, source, ., eval, autoload or zmodload.\n\nCloses #7982.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8HY9HMCNNP2HZ69PTCMTZ4Z\nPurlis-Persona: steward\n\n* Round 2 of #7982: close the stand-in plant routes (#8103)\n\nA nested shell's startup plants (BASH_ENV, ENV, ZDOTDIR, BASH_FUNC_, --rcfile, --init-file),\nPATH changed where no word starts with it (trap, emulate, ${PATH::=}, $-filled or brace or glob\ntargets of export/declare/typeset/local/readonly/read/printf -v, a whole-text scan, and the plant\ncarried across a piped script's fed lines), LD_/DYLD_ exported earlier on the line, definitions\nwhose name the shell fills in, and the command-not-found handler. A bare trusted name must\nresolve on PATH. A trap's string is read as a script. The layer walk fails closed instead of\nslicing. A definition under a trusted name is held only where the line names a forge CLI or\nfills in a word; alone it takes the trust away.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8K47HH8B84T4TVAPGTWDSQ3\nPurlis-Persona: steward\n\n* Round 2 of #7982, self-review: keep the whole verdict inside its budget\n\nA trusted name's PATH lookup is kept per name for each PATH on the thread (the floor asked the\nfile system for every trusted segment at every level), and a fed line is checked for a plant in\none pass over its words rather than read as commands. The whole-verdict budget test goes from\n25-38 s back to 15.5-17.4 s in release, as on 98125ec4 (15.6 s).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8K47HH8B84T4TVAPGTWDSQ3\nPurlis-Persona: steward\n\n* Round 3 of #7982: HOME, arithmetic and zsh expansions plant a program (#8103)\n\n- HOME and XDG_CONFIG_HOME join the names that say what a name runs: a\n  nested zsh, login bash or fish reads its startup files under them.\n- Any arithmetic counts as a plant, as let already did: ((, $((, $[,\n  [[ ... -eq|-ne|-lt|-le|-gt|-ge ... ]], a subscript or an offset that is\n  not a number. The text scan skips blanks before =.\n- zsh's ::= and any ${( flag group count as a plant, which covers (P)\n  and (e).\n- A definition whose name the shell fills in sets the plant flag too, and\n  the backtick-rewritten reading keeps the depth-0 text scan's flag.\n- The change note says no list of names can be complete.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8KJSWG612DZR8VK4HMDH9AE\nPurlis-Persona: steward\n\n* Round 4 of #7982: the guard tests hold where a trusted name does not resolve, so they pass on Linux CI (#8103)\n\nThe resolve rule stays: a bare trusted name PATH does not hold is trusted with nothing.\n\n- round_thirteens::the_kept_programs_still_take_gh_as_a_name passes each kept program where it\n  resolves on PATH and asserts the hold where it does not (md5 on Linux, md5sum on macOS), and\n  first asserts cat, grep and git resolve, so a pass is always proved.\n- a_path_purlis_worktree_commit_is_handed_is_no_program: where purlis or charter does not\n  resolve, a line that names gh or glab is held, and one that names neither\n  (tests/fakes/git push origin) is not, since it merges nothing.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MNF0ZXH1M26JSGZBVYST8M\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T00:27:12Z",
+          "tree_id": "d369cd8b98f287931999374e6be9c7fdbbc18fa6",
+          "url": "https://github.com/purlis/purlis/commit/c018a35208ab3ba2a0295e52232766d1fd6f97b6"
+        },
+        "date": 1796001013570,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.73998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.721, 0.725, 0.740, 0.746, 0.751 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.591776,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.391, 16.575, 16.592, 16.666, 16.684 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.161889,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.400, 100.771, 102.162, 102.477, 102.553 ms"
           }
         ]
       }
