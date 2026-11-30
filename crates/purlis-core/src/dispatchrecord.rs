@@ -150,8 +150,12 @@ pub struct Worker {
 }
 
 /// How a dispatch's worktree came to be gone, where purlis took it away.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+///
+/// **A tolerant reader** (R-098, design §8.4): a spelling this build does not know reads as
+/// [`Removed::Unknown`], kept as it was written, so a record a newer purlis wrote stays
+/// readable here and is written back unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
 pub enum Removed {
     /// purlis found its branch merged into the branch it was cut from, and took the folder
     /// and the branch away.
@@ -161,6 +165,52 @@ pub enum Removed {
     MergedBranchKept,
     /// The person discarded it, from the window.
     Discarded,
+    /// The person put its folder away, keeping its branch (design §6.3). Written from phase
+    /// 3's B3 on.
+    PutAway,
+    /// Its request closed without merging and is on origin: the folder went, and the branch
+    /// stays (D9.1). Written from phase 3's B3 on.
+    ClosedBranchKept,
+    /// Its request merged into another base: the folder went, and the branch stays (D9.1).
+    /// Written from phase 3's B3 on.
+    MergedElsewhere,
+    /// A spelling this build does not know, as it was written.
+    Unknown(String),
+}
+
+impl Removed {
+    /// How it is spelled on disk.
+    pub fn spelled(&self) -> &str {
+        match self {
+            Self::Merged => "merged",
+            Self::MergedBranchKept => "merged_branch_kept",
+            Self::Discarded => "discarded",
+            Self::PutAway => "put_away",
+            Self::ClosedBranchKept => "closed_branch_kept",
+            Self::MergedElsewhere => "merged_elsewhere",
+            Self::Unknown(spelled) => spelled,
+        }
+    }
+}
+
+impl From<String> for Removed {
+    fn from(spelled: String) -> Self {
+        match spelled.as_str() {
+            "merged" => Self::Merged,
+            "merged_branch_kept" => Self::MergedBranchKept,
+            "discarded" => Self::Discarded,
+            "put_away" => Self::PutAway,
+            "closed_branch_kept" => Self::ClosedBranchKept,
+            "merged_elsewhere" => Self::MergedElsewhere,
+            _ => Self::Unknown(spelled),
+        }
+    }
+}
+
+impl From<Removed> for String {
+    fn from(removed: Removed) -> Self {
+        removed.spelled().to_owned()
+    }
 }
 
 /// **Why purlis's last look kept a worktree** (#8021, D26.7): a kind, and never the folder's
@@ -2055,7 +2105,7 @@ fn capped(record: &Record) -> Record {
                 repo: name(&tree.repo),
                 piece: name(&tree.piece),
                 branch: tree.branch.as_deref().map(name),
-                removed: tree.removed,
+                removed: tree.removed.clone(),
                 kept: tree.kept.clone(),
             }),
         },

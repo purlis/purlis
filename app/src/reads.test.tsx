@@ -621,6 +621,69 @@ describe("a reader that mounts onto a key another reader holds", () => {
   });
 });
 
+describe("a read held while the wall clock steps back", () => {
+  // NTP, a time zone or DST change, or a person setting the clock (#8255): the answer held is then
+  // dated ahead of `Date.now()`, which TanStack's staleness measures it by. Only `Date` is faked.
+  const HOUR = 60 * 60 * 1000;
+  afterEach(() => vi.useRealTimers());
+  async function heldThenStepped(core: ReturnType<typeof aCoreAnsweringWhenTold>) {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-11-30T10:00:00Z") });
+    const first = render(<Offer id="first" />);
+    await tick();
+    core.releaseOldest("sandbox_state", { offer: "held" });
+    await waitFor(() => expect(screen.getByTestId("first")).toHaveTextContent("held"));
+    vi.setSystemTime(Date.now() - HOUR);
+    return first;
+  }
+
+  it("is asked once for a reader that mounts onto it, which draws the answer to its ask", async () => {
+    const core = aCoreAnsweringWhenTold();
+    await heldThenStepped(core);
+    render(<Offer id="late" />);
+    await act(() => tick());
+    expect(core.count("sandbox_state")).toBe(2);
+    core.releaseOldest("sandbox_state", { offer: false });
+    await waitFor(() => expect(screen.getByTestId("late")).toHaveTextContent("false"));
+  });
+
+  it("is asked of the core for an ask of the caller's own, never handed what is held", async () => {
+    const core = aCoreAnsweringWhenTold();
+    await heldThenStepped(core);
+    const asked = askRead(READS.sandboxState("/p"));
+    await tick();
+    expect(core.count("sandbox_state")).toBe(2);
+    core.releaseOldest("sandbox_state", { offer: false });
+    expect(await asked).toEqual({ status: "ok", data: { offer: false } });
+  });
+
+  it("is asked again for a reader whose project comes back to the front", async () => {
+    const core = aCoreAnsweringWhenTold();
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-11-30T10:00:00Z") });
+    const { rerender } = render(
+      <ProjectShownProvider value>
+        <Offer />
+      </ProjectShownProvider>,
+    );
+    await painted();
+    core.releaseOldest("sandbox_state", { offer: "held" });
+    await waitFor(() => expect(screen.getByTestId("offer")).toHaveTextContent("held"));
+    rerender(
+      <ProjectShownProvider value={false}>
+        <Offer />
+      </ProjectShownProvider>,
+    );
+    await painted();
+    vi.setSystemTime(Date.now() - HOUR);
+    rerender(
+      <ProjectShownProvider value>
+        <Offer />
+      </ProjectShownProvider>,
+    );
+    await painted();
+    expect(core.count("sandbox_state")).toBe(2);
+  });
+});
+
 describe("a read nobody holds any more", () => {
   function Waiting() {
     const waiting = useRead(READS.signingWaiting("/p"));

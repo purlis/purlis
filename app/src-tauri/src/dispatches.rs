@@ -636,6 +636,8 @@ pub(crate) fn tidy_open_chats(held: &Held) -> purlis_core::dispatchplace::OpenCh
                 && held.chats().id_of(chat.session).is_none()
         }),
         stand_at: open.into_iter().filter_map(|chat| chat.cwd).collect(),
+        // The window's own chats: it knows them.
+        unknown: false,
     }
 }
 

@@ -24,6 +24,19 @@ import { HIBERNATION_CHANGED, LOST, MCP_FAILED, TASK_QUIET } from "./paneEvents"
 import { CLUSTER_POOL_ADDED, POLICY_CHANGED, TLS_POOL_ADDED } from "./sandboxEvents";
 
 /**
+ * **Stale the moment it lands, whatever the wall clock does** (#8255). TanStack judges an answer
+ * stale once `dataUpdatedAt + staleTime <= Date.now()`. With `0`, an answer dated ahead of a wall
+ * clock stepped back (NTP, a time zone or DST change, a person setting it) looks fresh, so a
+ * reader that mounts or comes to the front is not asked for, and an {@link askRead} is handed
+ * what is held: a `withinOneTick` reader then draws nothing until the next reason (H15 forbids it
+ * the held answer), and a caller is handed a read from before its ask. With no finite age, no
+ * date is ever ahead of `Date.now()` by enough to be fresh, and no stale timer is set
+ * (`isValidTimeout` takes only a finite age of 0 or more). `reads.test.tsx` holds it, with a
+ * stepped clock, for any bump of `@tanstack/react-query`.
+ */
+const STALE_AT_ONCE = -Infinity;
+
+/**
  * **The window's one store of the core's reads** (FS-W4a, #7912, epic #7889): TanStack Query
  * (ruling of 2026-11-27), one client for the window's life, each read under a typed key.
  *
@@ -68,7 +81,7 @@ export const reads = new QueryClient({
   defaultOptions: {
     queries: {
       // Never fresh past the moment it landed: a reader that asks again is sent to the core.
-      staleTime: 0,
+      staleTime: STALE_AT_ONCE,
       // Nothing is kept once no reader holds it.
       gcTime: 0,
       // A refused read is said, and the next ask is the core's; nothing asks again by itself.
@@ -443,16 +456,18 @@ export function askRead<T, K extends QueryKey>(
   if (query !== undefined) askedAnew(query);
   // Asked always, even of a followed read (`staleTime: Infinity`), which would hand back what it
   // holds without asking: the caller asks for the core's answer now.
-  return reads.fetchQuery({ ...(read as FetchQueryOptions<T, Error, T, K>), staleTime: 0 }).then(
-    (data) => ({ status: "ok", data }),
-    (error: unknown) => {
-      if (error instanceof Refused) return { status: "error", error: error.message };
-      // Only where the store itself is let go of (a test's window, gone) with the read unanswered.
-      if (isCancelledError(error))
-        return { status: "error", error: "The read was let go of before it was answered." };
-      throw error;
-    },
-  );
+  return reads
+    .fetchQuery({ ...(read as FetchQueryOptions<T, Error, T, K>), staleTime: STALE_AT_ONCE })
+    .then(
+      (data) => ({ status: "ok", data }),
+      (error: unknown) => {
+        if (error instanceof Refused) return { status: "error", error: error.message };
+        // Only where the store itself is let go of (a test's window, gone) with the read unanswered.
+        if (isCancelledError(error))
+          return { status: "error", error: "The read was let go of before it was answered." };
+        throw error;
+      },
+    );
 }
 
 /**

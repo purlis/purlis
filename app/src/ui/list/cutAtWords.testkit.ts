@@ -75,3 +75,25 @@ export async function untilFitted(inside: HTMLElement): Promise<void> {
     { timeout: 3_000 },
   );
 }
+
+/** **A geometry token in px**, as the theme resolves it now: the computed length of a padding
+ *  set to it, on an element no layout is asked of. */
+function tokenPx(token: string): number {
+  const probe = document.createElement("span");
+  probe.style.paddingInlineStart = `var(${token})`;
+  document.body.append(probe);
+  const px = parseFloat(getComputedStyle(probe).paddingInlineStart);
+  probe.remove();
+  return px;
+}
+
+/**
+ * **What a dense list's row takes from its list's width around its parts**, in px: the list
+ * body's own padding (`--space-2`) and the dense row's (`--space-3`) at each end, and the row's
+ * gap between parts (`--space-3`), read from the tokens `list.css` draws them with.
+ */
+export function denseRowInset(): { inset: number; gap: number } {
+  const body = tokenPx("--space-2");
+  const row = tokenPx("--space-3");
+  return { inset: 2 * body + 2 * row, gap: row };
+}

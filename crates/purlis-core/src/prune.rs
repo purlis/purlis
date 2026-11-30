@@ -63,6 +63,9 @@ pub fn prune(
     now: Timestamp,
     say: &mut dyn FnMut(Say),
 ) -> u8 {
+    if asked.dry_run {
+        return dry_run(asked, asker, plane, now, say);
+    }
     let ws = asked.ws;
     say(Say::Info(format!("workspace: {ws}").into()));
     let listed = match finished::folders(plane, ws) {
@@ -151,11 +154,8 @@ pub fn prune(
         }
         for at in ready.into_iter().rev() {
             let one = candidates.remove(at);
-            let went = asked.dry_run || remove_one(plane, ws, &one, asked, asker, now, say);
+            let went = remove_one(plane, ws, &one, asked, asker, now, say);
             alive::beat();
-            if asked.dry_run {
-                say(Say::Info(would_go(&one, asked.keep_branches).into()));
-            }
             if went {
                 // Only a folder that went lets go of what it linked into.
                 remaining.retain(|f| f != &one.folder);
@@ -188,22 +188,121 @@ pub fn prune(
         }
     }
     say(Say::Info(
-        if asked.dry_run {
-            format!(
-                "Would remove {} and keep {}. Nothing was removed.",
-                counted(removed, "finished folder", "finished folders"),
-                kept.len()
-            )
-        } else {
-            format!(
-                "Removed {}, kept {}.",
-                counted(removed, "finished folder", "finished folders"),
-                kept.len()
-            )
-        }
+        format!(
+            "Removed {}, kept {}.",
+            counted(removed, "finished folder", "finished folders"),
+            kept.len()
+        )
         .into(),
     ));
     code
+}
+
+/// **A dry run** (R-565, D7.3): a front end over [`crate::sweep::run`] in `Mode::Prune {
+/// dry_run: true, .. }`, which says what would go; then each folder kept and why, from its
+/// `Swept`, and the branches whose folder is gone that would be deleted, as before. `1` where
+/// anything could not be read.
+fn dry_run(
+    asked: &Asked<'_>,
+    asker: &Asker<'_>,
+    plane: &Path,
+    now: Timestamp,
+    say: &mut dyn FnMut(Say),
+) -> u8 {
+    let ws = asked.ws;
+    say(Say::Info(format!("workspace: {ws}").into()));
+    let repos = match crate::repos::clones(plane, ws) {
+        Ok(clones) => clones
+            .repos
+            .into_iter()
+            .map(|repo| repo.name)
+            .collect::<Vec<_>>(),
+        Err(why) => {
+            say(Say::Fail(why.to_string().into()));
+            return 1;
+        }
+    };
+    if let Some(repo) = asked.repo
+        && !repos.iter().any(|name| name == repo)
+    {
+        say(Say::Fail(
+            format!("'{repo}' is not a repo of workspace '{ws}'. Nothing was removed.").into(),
+        ));
+        return 1;
+    }
+    let failed = std::cell::Cell::new(false);
+    let mut said = |line: Say| {
+        failed.set(failed.get() || matches!(line, Say::Fail(_)));
+        say(line);
+    };
+    let live = asker.live.map(<[piececlaim::Live]>::to_vec);
+    let open = move || crate::dispatchplace::OpenChats {
+        live: live.clone(),
+        stand_at: Vec::new(),
+        unnamed: false,
+        unknown: false,
+    };
+    let ask = |_: &str, repo: &str, branch: &str| asked.forge.ask(repo, branch);
+    let isolation = worktree::git::isolation().unwrap_or_default();
+    let limits = crate::sweep::Limits::default();
+    let records = crate::sweep::Counting::default();
+    let swept = crate::sweep::run(
+        plane,
+        &crate::sweep::Asked {
+            scope: crate::sweep::Scope::Every {
+                ws: vec![ws.to_owned()],
+            },
+            mode: crate::sweep::Mode::Prune {
+                dry_run: true,
+                keep_branches: asked.keep_branches,
+                repo: asked.repo.map(str::to_owned),
+            },
+            branches: if asked.keep_branches {
+                crate::sweep::BranchPolicy::KeepAll
+            } else {
+                crate::sweep::BranchPolicy::DeleteReached
+            },
+            open: &open,
+            asker: *asker,
+            who: asker.who,
+            isolation: &isolation,
+            forge: finished::Forges::asking(&ask),
+            records: &records,
+            limits: &limits,
+            trigger: crate::sweep::Trigger::Prune,
+        },
+        now,
+        &mut said,
+    );
+    let mut kept = swept.kept;
+    kept.sort_by(|a, b| a.0.cmp(&b.0));
+    for (folder, why) in &kept {
+        let named = Folder {
+            repo: folder.repo.clone(),
+            piece: folder.piece.clone(),
+        }
+        .named();
+        said(Say::Info(format!("Kept {named}: {}", why.why()).into()));
+    }
+    let mut code = 0;
+    if !asked.keep_branches {
+        let repos: Vec<&String> = repos
+            .iter()
+            .filter(|repo| asked.repo.is_none_or(|asked| asked == repo.as_str()))
+            .collect();
+        if branches(plane, ws, &repos, asked, asker, &mut said) != 0 {
+            code = 1;
+        }
+    }
+    said(Say::Info(
+        format!(
+            "Would remove {} and keep {}. Nothing was removed.",
+            counted(swept.proposed.len(), "finished folder", "finished folders"),
+            kept.len()
+        )
+        .into(),
+    ));
+    code.max(u8::from(failed.get()))
 }
 
 /// **The branches purlis cut whose folder is gone, in `repos`** (#5439): each one deleting
@@ -381,24 +480,16 @@ fn why_kept(
     if let Some(why) = piececlaim::held_open(plane, &at, asker.who.chat.as_deref(), asker.live) {
         return Err(PruneKept::HeldOpen(why));
     }
-    finished::own(plane, ws, &folder.repo, &folder.piece, forge).map_err(PruneKept::NotFinished)
-}
-
-/// What a dry run says of `one`.
-fn would_go(one: &Candidate, keep_branches: bool) -> String {
-    let branch = match (one.commits, keep_branches) {
-        (_, true) | (Commits::NoBranch, _) => "",
-        (Commits::InHistory, false) => ", keeping its branch (its base has changed it since)",
-        (Commits::OnBase | Commits::Carried, false) => ", and delete its branch",
-        (Commits::InMergedRequest(_) | Commits::InClosedRequestOnOrigin(_), false) => {
-            return format!(
-                "Would remove {}, and delete its branch ({})",
-                one.folder.named(),
-                one.commits.why_its_branch_goes()
-            );
-        }
-    };
-    format!("Would remove {}{branch}", one.folder.named())
+    let listed = worktree::list(plane, ws, &folder.repo).map_err(|why| why.to_string());
+    finished::own(
+        plane,
+        ws,
+        &folder.repo,
+        &folder.piece,
+        listed.as_deref().map_err(String::as_str),
+        forge,
+    )
+    .map_err(PruneKept::NotFinished)
 }
 
 /// Removes `one`, held to its claim, and deletes its branch where asked; whether it went.

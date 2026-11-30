@@ -431,6 +431,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`/tmp/purlis-g-<random>/`](#tmppurlis-g-random)
   - [`<data>/app-state/<clone key>/skill-levels/<chat id>.json`](#dataapp-stateclone-keyskill-levelschat-idjson)
   - [`<data>/app-state/<clone key>/removed-folders/<ws>/<yyyy-mm>.jsonl`](#dataapp-stateclone-keyremoved-folderswsyyyy-mmjsonl)
+  - [`<data>/app-state/<clone key>/sweeper.lock`](#dataapp-stateclone-keysweeperlock)
   - [Environment variables that move or key this state](#environment-variables-that-move-or-key-this-state)
   - [What the tmux frame and the status line read that a **hook** wrote](#what-the-tmux-frame-and-the-status-line-read-that-a-hook-wrote)
 - [Appendix: what this survey found in the code](#appendix-what-this-survey-found-in-the-code)
@@ -7772,7 +7773,12 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
     discarded its folder from the window, which deletes the branch only where git finds it
     merged, so a branch that holds a commit found nowhere else is still in the repo. Absent
     while the worktree is kept, and for one removed by other means, which the folder's absence
-    says. Written once, and never for a dispatch still running.
+    says. Written once, and never for a dispatch still running. Three more are read and not yet
+    written (their writer is map #7990's phase 3, D9.1): `"put_away"` (the person put the folder
+    away, its branch kept), `"closed_branch_kept"` (its request closed and is on origin: the
+    folder went, the branch stays) and `"merged_elsewhere"` (its request merged into another
+    base: the folder went, the branch stays). **A word a reader does not know reads without
+    error**, as a worktree that is gone, and is written back as it was (R-098).
   - `kept` — why purlis's last look kept the worktree (#8021, D26.7), each reason once:
     `"chat_open"` (a chat stands in its folder or holds it), `"uncommitted"`, `"ahead"` (its
     branch holds commits its base does not have), `"unasked"` (and whether a merged pull
@@ -9966,6 +9972,19 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   not parse. `title` and `bytes_freed` are always written, as `null` where there is none.
 - **Status:** **internal**, not yet written.
 - **Tier:** Machine, device-bound — this machine's own; nothing rebuilds it.
+- **Git:** outside every project, in the data home.
+
+### `<data>/app-state/<clone key>/sweeper.lock`
+- **Format:** an empty file, `0600`, opened through no link, whose `flock` the project's sweeper
+  holds for as long as the app holds the project (map #7990, design §3.2, V2.3): one sweeper per
+  project on this machine. It is taken with a try that never waits (`File::try_lock`). An app
+  that finds it held by another (`WouldBlock`) neither sweeps, proposes nor removes, and tries
+  it again at each timer tick; any other failure to take it reads as purlis not being able to
+  write its own records, never as another window.
+- **Status:** **internal**. Nothing is removed by its holder before phase 2.
+- **Tier:** Machine, device-bound, transient — a lock that holds nothing and is never read;
+  losing it loses nothing.
+- **Written by:** the sweeper (`purlis_core::sweep::sweeper`), on its own thread.
 - **Git:** outside every project, in the data home.
 
 ### `<socket folder>/fp-<random>.sock` and the chat's forge-proxy authority certificate
