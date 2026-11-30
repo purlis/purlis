@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **The fault suite's cases that need the app** (#7816, of #7188's fifteen): Pool forgotten
-//! (case 7) and the runner browsers' B1 to B4, on the remote parity job's pool, through what the
+//! (case 7) and the runner browsers' B1 to B5, on the remote parity job's pool, through what the
 //! window runs: Forget ([`crate::dockerpools::forget_on`], the command's own body) and the
 //! window's browsers ([`crate::browsers::WindowBrowsers`]). Each asserts what the window is told.
 //! The rest of the suite is purlis-core's
@@ -15,8 +15,8 @@
 //! browser outlives an app quit, as its chats do. #2022 ("Quit ends every browser") holds for
 //! this machine alone.
 //!
-//! **B5** (two runners starting browsers at once, each on a machine of its own) is not here: the
-//! rig has one other machine (#7836).
+//! **B5 runs on two machines** (#7836): the pool's, and a second pool on the rig's second other
+//! machine (`tests/remote-docker/up.sh`), each runner on a machine of its own as #7188 rules.
 //!
 //! The drop is the one [`super::ssh_reconnect`] puts: this pool's SSH forward killed outright, so
 //! only this pool's link goes and the job's other tests run beside it. Run by the remote parity
@@ -97,16 +97,21 @@ fn the_windows_browsers(target: &Target) -> (WindowBrowsers, Arc<Mutex<Vec<Said>
 
 /// A browser of the project, started on the pool's runner as a chat's is.
 fn a_browser_on_the_runner(target: &Target, browsers: &WindowBrowsers) -> String {
-    use crate::chatbrowsers::Driver as _;
     let pool = &target.runner.as_ref().expect("a pool's runner").pool;
+    a_browser_on(browsers, &target.root, pool)
+}
+
+/// A browser of the project at `root`, started on `pool`'s runner as a chat's is.
+fn a_browser_on(browsers: &WindowBrowsers, root: &std::path::Path, pool: &str) -> String {
+    use crate::chatbrowsers::Driver as _;
     browsers
         .start(
-            &target.root,
+            root,
             Some(pool),
             purlis_session_protocol::browsing::BrowserReach::default(),
             None,
         )
-        .unwrap_or_else(|why| panic!("a browser starts on the runner: {why:?}"))
+        .unwrap_or_else(|why| panic!("a browser starts on {pool}'s runner: {why:?}"))
 }
 
 /// How many of the engine's processes run on `runner`: what a browser ended there leaves none of.
@@ -393,5 +398,129 @@ mod b4_an_app_quit_with_a_runner_browser_open_leaves_it_running_on_its_runner {
                 )),
             "the runner's browser is not said closed by the quit"
         );
+    }
+}
+
+/// **B5: two runners that start browsers at once run them in parallel** (#7188, #7187 item 8):
+/// one window, two pools, each runner on a machine of its own. Each runner first starts and ends
+/// a browser alone, which fetches its engine (the runner image has none), so what is timed after
+/// is a start and nothing else. Then [`ROUNDS`] rounds, each a start on each runner alone and a
+/// start on each at the same moment, read by their medians, so one start slowed by the rig's
+/// simulated loss decides nothing. **The check**: at once, neither waits for the other, the slower
+/// start well short of the twice the faster that a start queued behind it would take. **The
+/// bound**: the two at once take about as long as one alone, under twice the slower runner's.
+/// The rig's machines share one CI runner's processors, so two engines starting side by side are
+/// each somewhat slower than one alone, queued or not; the job runs this case by itself
+/// (`.config/nextest.toml`), so the other cases load neither machine. Both views of the last round
+/// open and draw, each browser kept with its own pool.
+mod b5_two_runners_that_start_browsers_at_once_run_them_in_parallel {
+    use super::*;
+
+    /// How many times each start is timed: its median is what is read.
+    const ROUNDS: usize = 3;
+
+    /// A browser started on `pool`'s runner, and how long its start took.
+    fn timed(browsers: &WindowBrowsers, root: &std::path::Path, pool: &str) -> (String, Duration) {
+        let began = Instant::now();
+        let program = a_browser_on(browsers, root, pool);
+        (program, began.elapsed())
+    }
+
+    /// The median of `times`.
+    fn median(mut times: Vec<Duration>) -> Duration {
+        times.sort();
+        times[times.len() / 2]
+    }
+
+    /// One browser started on each of `pools` at the same moment, each with how long it took.
+    fn at_once(
+        browsers: &WindowBrowsers,
+        root: &std::path::Path,
+        pools: [&str; 2],
+    ) -> Vec<(String, Duration)> {
+        let together = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let starts: Vec<_> = pools
+                .into_iter()
+                .map(|pool| {
+                    let together = &together;
+                    scope.spawn(move || {
+                        together.wait();
+                        timed(browsers, root, pool)
+                    })
+                })
+                .collect();
+            starts
+                .into_iter()
+                .map(|start| start.join().expect("a start answers"))
+                .collect()
+        })
+    }
+
+    #[test]
+    fn in_a_remote_docker_pool() {
+        let Some((target, machine, one, _again)) = super::super::a_remote_docker_pool() else {
+            return;
+        };
+        let Some((two, _removes_two)) = super::super::a_pool_on_the_second_machine(&machine) else {
+            return;
+        };
+        let (browsers, _said) = the_windows_browsers(&target);
+        let (root, pools) = (target.root.as_path(), [one.as_str(), two.as_str()]);
+        for pool in pools {
+            let (program, _) = timed(&browsers, root, pool);
+            browsers.close(&program).expect("the first browser ends");
+        }
+
+        let (mut alone, mut faster, mut slower) = ([Vec::new(), Vec::new()], vec![], vec![]);
+        let mut last = Vec::new();
+        for round in 0..ROUNDS {
+            for (times, pool) in alone.iter_mut().zip(pools) {
+                let (program, took) = timed(&browsers, root, pool);
+                times.push(took);
+                browsers.close(&program).expect("the browser alone ends");
+            }
+            let started = at_once(&browsers, root, pools);
+            let (a, b) = (started[0].1, started[1].1);
+            faster.push(a.min(b));
+            slower.push(a.max(b));
+            if round + 1 < ROUNDS {
+                for (program, _) in &started {
+                    browsers.close(program).expect("the browser ends");
+                }
+            } else {
+                last = started;
+            }
+        }
+        let [alone_one, alone_two] = alone;
+        println!(
+            "B5: alone {alone_one:?} and {alone_two:?}; at once, faster {faster:?}, slower {slower:?}"
+        );
+        let alone = median(alone_one).max(median(alone_two));
+        let (faster, slower) = (median(faster), median(slower));
+        assert!(
+            slower < faster * 3 / 2,
+            "at once the starts took {faster:?} and {slower:?} (medians): one waited for the other"
+        );
+        assert!(
+            slower < alone * 2,
+            "at once the slower start took {slower:?} where one alone took {alone:?} (medians): \
+             as long as two"
+        );
+
+        for ((program, _), pool) in last.iter().zip(pools) {
+            assert_eq!(
+                browsers.pool_of(program).as_deref(),
+                Some(pool),
+                "each browser is kept with the pool it started on"
+            );
+            let view = a_view_of(&browsers, program);
+            until_within(START_LIMIT, "each browser's view draws its page", || {
+                view.drew_a_frame()
+            });
+        }
+        for (program, _) in &last {
+            browsers.close(program).expect("the browser ends");
+        }
     }
 }
