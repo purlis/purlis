@@ -404,3 +404,39 @@ fn the_window_does_not_know_who_is_open_until_the_chats_are_back() {
     );
     drop(project.dir);
 }
+
+#[test]
+fn a_folder_kept_not_known_before_the_put_back_is_judged_after_it() {
+    let project = a_project();
+    let (clock, scope) = (a_clock(), a_scope());
+    // Who is open read from the window, which knows only once the chats are back (D28.9).
+    let planes = sweeping(&clock, &scope, &project, None);
+    let plane = planes.open(&project.root);
+    let held = planes.held(&plane).expect("held");
+    clock.until_waiting(1);
+    let before = held
+        .sweeper_seen()
+        .and_then(|seen| seen.swept)
+        .expect("it ran");
+    assert_eq!(
+        before.kept,
+        [(
+            on_base(),
+            Kept::Held("purlis does not know yet which chats are open".to_owned())
+        )]
+    );
+
+    // The record is put back (none to start): who is open is known, and the folder is read again.
+    planes.retry_project(&plane).expect("put back");
+    assert!(held.chats_are_back());
+    clock.until_waiting(2);
+    let after = held
+        .sweeper_seen()
+        .and_then(|seen| seen.swept)
+        .expect("it ran again");
+    assert_eq!(
+        after.proposed.iter().map(|(at, _)| at).collect::<Vec<_>>(),
+        [&on_base()]
+    );
+    drop(project.dir);
+}
