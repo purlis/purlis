@@ -393,14 +393,18 @@ fn an_unwired_chat_s_gh_names_why_it_has_no_route_and_the_fix() {
     let dir = tempfile::tempdir().expect("a folder");
     let program = dir.path().join("gh");
     std::fs::write(&program, shim).expect("the shim");
-    let out = std::process::Command::new("/bin/sh")
-        .arg(&program)
-        .arg("status")
-        .output()
-        .expect("the shim runs");
+    let out = crate::forklock::output(
+        std::process::Command::new("/bin/sh")
+            .arg(&program)
+            .arg("status"),
+    )
+    .expect("the shim runs");
     let told = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{told}");
-    assert!(told.contains("sign in under Settings › You › Accounts"), "{told}");
+    assert!(
+        told.contains("sign in under Settings › You › Accounts"),
+        "{told}"
+    );
     assert!(told.contains("then start the chat again"), "{told}");
     assert!(!told.contains("login"), "{told}");
 }

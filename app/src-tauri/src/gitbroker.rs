@@ -408,7 +408,10 @@ mod route_tests {
 
     #[test]
     fn a_push_or_an_update_of_a_chat_with_a_route_goes_through_it() {
-        assert!(matches!(route_for(&push(), Some(route()), &|| None), Ok(Some(_))));
+        assert!(matches!(
+            route_for(&push(), Some(route()), &|| None),
+            Ok(Some(_))
+        ));
         assert!(matches!(
             route_for(&GitWork::RootUpdate {}, Some(route()), &|| None),
             Ok(Some(_))
@@ -434,7 +437,10 @@ mod route_tests {
         use purlis_core::forgelock::NoRoute;
         let said = route_for(&push(), None, &|| Some(NoRoute::Untrusted(4))).unwrap_err();
         assert!(said.contains("no forge route"), "{said}");
-        assert!(said.contains("4 clones of this project are not trusted"), "{said}");
+        assert!(
+            said.contains("4 clones of this project are not trusted"),
+            "{said}"
+        );
         assert!(said.contains("Trust these clones"), "{said}");
         assert!(said.contains("start the chat again"), "{said}");
         assert!(said.ends_with("Nothing was sent."), "{said}");

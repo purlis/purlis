@@ -382,15 +382,30 @@ fn a_chat_with_no_route_is_told_the_first_cause_that_holds() {
 #[test]
 fn each_cause_names_the_fix_and_the_restart_and_never_a_login() {
     for (cause, fix) in [
-        (NoRoute::NotSignedIn, "sign in under Settings › You › Accounts"),
-        (NoRoute::Untrusted(4), "press Trust these clones in the window's Asks"),
-        (NoRoute::Unconfirmed(1), "confirm them under Settings › You › Accounts"),
+        (
+            NoRoute::NotSignedIn,
+            "sign in under Settings › You › Accounts",
+        ),
+        (
+            NoRoute::Untrusted(4),
+            "press Trust these clones in the window's Asks",
+        ),
+        (
+            NoRoute::Unconfirmed(1),
+            "confirm them under Settings › You › Accounts",
+        ),
         (NoRoute::Unknown, "run purlis doctor"),
     ] {
         let said = cause.said();
         assert!(said.contains(fix), "{cause:?}: {said}");
-        assert!(said.contains("then start the chat again"), "{cause:?}: {said}");
-        assert!(said.contains("cannot sign in to the forge itself"), "{cause:?}: {said}");
+        assert!(
+            said.contains("then start the chat again"),
+            "{cause:?}: {said}"
+        );
+        assert!(
+            said.contains("cannot sign in to the forge itself"),
+            "{cause:?}: {said}"
+        );
         assert!(!said.contains("auth login"), "{cause:?}: {said}");
         assert!(said.ends_with(&cause.remedy()), "{cause:?}: {said}");
     }
@@ -416,5 +431,8 @@ fn each_cause_names_the_fix_and_the_restart_and_never_a_login() {
 fn a_config_home_with_no_account_reads_as_not_signed_in() {
     let root = tempfile::tempdir().unwrap();
     let config = tempfile::tempdir().unwrap();
-    assert_eq!(no_route_in(root.path(), config.path()), NoRoute::NotSignedIn);
+    assert_eq!(
+        no_route_in(root.path(), config.path()),
+        NoRoute::NotSignedIn
+    );
 }

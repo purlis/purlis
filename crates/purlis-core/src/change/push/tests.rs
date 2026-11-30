@@ -1351,7 +1351,10 @@ fn a_sandboxed_chat_with_no_forge_route_is_refused_naming_why_its_start_read() {
     ];
     let (code, said, _, routes) = world.push_in(&env, json!([]));
     assert_eq!(code, REFUSED, "{said}");
-    assert!(said.contains("4 clones of this project are not trusted"), "{said}");
+    assert!(
+        said.contains("4 clones of this project are not trusted"),
+        "{said}"
+    );
     assert!(said.contains("press Trust these clones"), "{said}");
     assert!(said.contains("nothing was pushed"), "{said}");
     assert!(!said.contains("\nsecond line"), "one line: {said:?}");

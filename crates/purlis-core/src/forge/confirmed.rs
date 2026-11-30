@@ -772,6 +772,50 @@ pub fn forget_clone(host: &HostScope, config_root: &Path, clone: &Path) -> Resul
     forget_by_key(host, config_root, &clone_key(clone))
 }
 
+/// **The repos confirmed under one of `from`, a clone's keys from before #8359, named by `to`, its
+/// key now** ([`crate::rekey`]): each entry keeps everything else it holds. An entry that names a
+/// repo already confirmed under `to` is dropped as the same one, never kept twice. The number of
+/// entries that moved. Nothing is written where none did; a file that cannot be read is an error,
+/// and nothing is moved.
+pub(crate) fn rekey(config_root: &Path, from: &[String], to: &str) -> Result<usize, String> {
+    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut file = read(config_root)?;
+    let held: Vec<(Kind, String, String, u64)> = file
+        .repos
+        .iter()
+        .filter_map(repo_of)
+        .filter(|repo| repo.clone_key == to)
+        .map(|repo| (repo.kind, repo.host, repo.path, repo.repo_id))
+        .collect();
+    let mut moved = 0;
+    let mut kept = Vec::with_capacity(file.repos.len());
+    for mut value in std::mem::take(&mut file.repos) {
+        let old = value
+            .get("clone_key")
+            .and_then(Value::as_str)
+            .is_some_and(|key| from.iter().any(|one| one == key));
+        if !old {
+            kept.push(value);
+            continue;
+        }
+        moved += 1;
+        let same = repo_of(&value)
+            .is_some_and(|repo| held.contains(&(repo.kind, repo.host, repo.path, repo.repo_id)));
+        if same {
+            continue;
+        }
+        if let Value::Object(fields) = &mut value {
+            fields.insert("clone_key".to_owned(), Value::String(to.to_owned()));
+        }
+        kept.push(value);
+    }
+    file.repos = kept;
+    if moved > 0 {
+        write(config_root, file)?;
+    }
+    Ok(moved)
+}
+
 /// [`forget_clone`] for the clone named by `key` ([`key_of_clone`]).
 pub fn forget_by_key(_host: &HostScope, config_root: &Path, key: &str) -> Result<(), String> {
     let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());

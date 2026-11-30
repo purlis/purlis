@@ -124,22 +124,29 @@ pub(crate) fn config_home() -> Option<PathBuf> {
     }
 }
 
-/// **The clone's key here**: its real path, and, where it is a repository, the identity of its
-/// `.git` (device and inode), so a different repository cloned into the same folder later is
-/// another key, and takes nothing allowed for the one before.
+/// **The clone's key here**: its real path, and the identity of the folder and, where it is a
+/// repository, of its `.git` (each its volume and inode), so a different repository cloned into
+/// the same folder later is another key, and takes nothing allowed for the one before.
+///
+/// **The volume is named by its UUID, never by `st_dev`** (#8359): macOS deals `st_dev` out as
+/// volumes mount, so after a reboot the same clone had another key and every record kept for it
+/// read as missing (its trust, its confirmed repos, its grants). A volume with no UUID that can be
+/// read names none ([`purlis_same_user::volume::uuid_of`]), and the key holds its path and inodes
+/// alone. Records kept under the older key move to this one once ([`crate::rekey`]).
 pub fn clone_key(root: &Path) -> String {
     let real = super::real(root);
     key_of(&real, &real)
 }
 
-/// The identity of `folder` itself (device and inode), so a folder made again at the same path
-/// is another one.
+/// The identity of `folder` itself: its volume's UUID (none where it has none) and its inode, so
+/// a folder made again at the same path is another one.
 fn identity_of(folder: &Path) -> String {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         if let Ok(meta) = std::fs::symlink_metadata(folder) {
-            return format!("{}:{}", meta.dev(), meta.ino());
+            let volume = purlis_same_user::volume::uuid_of(folder).unwrap_or_default();
+            return format!("{volume}:{}", meta.ino());
         }
     }
     let _ = folder;
@@ -148,22 +155,74 @@ fn identity_of(folder: &Path) -> String {
 
 /// [`clone_key`] for a clone whose real path was `spelled`, its `.git` now in `at`.
 fn key_of(spelled: &Path, at: &Path) -> String {
+    let git = identity_of(&at.join(".git"));
+    key_with(
+        spelled,
+        &identity_of(at),
+        (!git.is_empty()).then_some(git.as_str()),
+    )
+}
+
+/// The key of `spelled` whose folder is `folder` and whose `.git` is `git` (each an identity as
+/// [`identity_of`] or [`legacy_keys`] writes it; no `.git`, none).
+pub(crate) fn key_with(spelled: &Path, folder: &str, git: Option<&str>) -> String {
     use sha2::Digest;
     let mut hash = sha2::Sha256::new();
     hash.update(spelled.as_os_str().as_encoded_bytes());
     // The folder itself, which a rename keeps and a folder made again does not.
-    hash.update(format!("\0{}", identity_of(at)).as_bytes());
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if let Ok(git) = std::fs::symlink_metadata(at.join(".git")) {
-            hash.update(format!("\0{}:{}", git.dev(), git.ino()).as_bytes());
-        }
+    hash.update(format!("\0{folder}").as_bytes());
+    if let Some(git) = git {
+        hash.update(format!("\0{git}").as_bytes());
     }
     let mut key = crate::extension::hex(&hash.finalize());
     key.truncate(16);
     key
 }
+
+/// **The keys the clone at `root` had before #8359**, under each device number it could have had:
+/// its real path and the inodes of its folder and `.git` as they are now, with `st_dev` in place
+/// of the volume. On macOS a device number is `0x01000000` plus the order the volume mounted in,
+/// so the first [`LEGACY_DEVICES`] of those are tried, and the one it has now; elsewhere, only the
+/// one it has now. The one it has now is first. A key here is the clone's own only where its path
+/// and both inodes are this clone's: a record under any other key never matches.
+pub fn legacy_keys(root: &Path) -> Vec<String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let real = super::real(root);
+        let Ok(folder) = std::fs::symlink_metadata(&real) else {
+            return Vec::new();
+        };
+        let git = std::fs::symlink_metadata(real.join(".git"))
+            .ok()
+            .map(|git| git.ino());
+        let now = folder.dev();
+        let mut devices = vec![now];
+        if cfg!(target_os = "macos") {
+            devices.extend(
+                (0..LEGACY_DEVICES)
+                    .map(|n| 0x0100_0000 + n)
+                    .filter(|dev| *dev != now),
+            );
+        }
+        devices
+            .into_iter()
+            .map(|dev| {
+                let git = git.map(|ino| format!("{dev}:{ino}"));
+                key_with(&real, &format!("{dev}:{}", folder.ino()), git.as_deref())
+            })
+            .collect()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = root;
+        Vec::new()
+    }
+}
+
+/// How many of macOS's device numbers [`legacy_keys`] tries: volumes mounted since boot, which
+/// on a desktop are a few dozen at most.
+pub const LEGACY_DEVICES: u64 = 512;
 
 /// **This machine's file follows a project moved** from `old` (its real path then) to `new`
 /// ([`crate::localproject`]): a rename keeps the `.git`, so the file it was kept under is found
