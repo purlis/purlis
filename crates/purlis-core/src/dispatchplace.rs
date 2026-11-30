@@ -1456,10 +1456,18 @@ impl Standing {
 /// How the worktree of `record` stands, or `None` for a dispatch that had none.
 pub fn standing(root: &Path, record: &Record) -> Option<Standing> {
     let recorded = record.place.worktree.as_ref()?;
-    Some(match recorded.removed {
+    Some(match &recorded.removed {
         Some(Removed::Merged) => Standing::Merged,
         Some(Removed::MergedBranchKept) => Standing::MergedBranchKept,
         Some(Removed::Discarded) => Standing::Discarded,
+        // Its folder went, by a way this build has no word for: it is gone.
+        // (A request merged into another base is not merged into the branch it was cut from.)
+        Some(
+            Removed::PutAway
+            | Removed::ClosedBranchKept
+            | Removed::MergedElsewhere
+            | Removed::Unknown(_),
+        ) => Standing::Gone,
         None if Tree::of(record).is_some_and(|tree| tree.there(root)) => Standing::Kept,
         None => Standing::Gone,
     })
@@ -2398,7 +2406,8 @@ fn tidy_linked_why(
     let forge = crate::finished::Forge::asking(&ask);
     crate::gitbroker::in_a_checked_folder(root, ws, repo, piece, isolation, || {
         // A folder its chat switched to another branch is not the branch purlis cut.
-        let on_its_branch = worktree::list(root, ws, repo).is_ok_and(|found| {
+        let listed = worktree::list(root, ws, repo).map_err(|why| why.to_string());
+        let on_its_branch = listed.as_ref().is_ok_and(|found| {
             found
                 .iter()
                 .any(|p| &p.piece == piece && p.branch.as_deref() == Some(branch))
@@ -2406,7 +2415,14 @@ fn tidy_linked_why(
         if !on_its_branch {
             return Err(vec![Kept::OtherBranch]);
         }
-        let commits = match crate::finished::own(root, ws, repo, piece, forge) {
+        let commits = match crate::finished::own(
+            root,
+            ws,
+            repo,
+            piece,
+            listed.as_deref().map_err(String::as_str),
+            forge,
+        ) {
             Ok(commits) => commits,
             Err(not) => {
                 let mut why = Vec::new();

@@ -72,7 +72,7 @@ impl<'a> Forge<'a> {
         Forge(&NONE)
     }
 
-    fn ask(&self, repo: &str, branch: &str) -> Request {
+    pub(crate) fn ask(&self, repo: &str, branch: &str) -> Request {
         (self.0)(repo, branch)
     }
 }
