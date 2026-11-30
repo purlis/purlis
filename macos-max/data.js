@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796075545541,
+  "lastUpdate": 1796077379691,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -1774,6 +1774,78 @@ window.BENCHMARK_DATA = {
             "value": 40,
             "unit": "ms",
             "extra": "median of 10 switches: 40, 32, 37, 43, 38, 43, 40, 43, 39, 43 ms; worst 43 ms; commit d813ec8a4b6c3ea14265dce4a3401ef616c1e63d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "9418f1940b01882ec8fead55c56fc193c1d966fa",
+          "message": "Runners: a gone runner nothing was listening for still names it on its tasks (#4528) (#8464)\n\n* Runners: a gone runner nothing was listening for still names it on its tasks\n\nA launch that finds a task's recorded runner (chatsOnPools.runner) no longer kept ends it with\nits runner, in #4420's words, so its asking chat reads why and Reopen is refused. A host a branch\nfetch lets go of as its draining runner leaves the list tells the chats lost on it first, and\nends its link with its runner.\n\nCloses #4528.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PDECVXGXAZ0ZM6MKB5YTX6\nPurlis-Persona: steward\n\n* Runners: a host that stayed on a runner gone from the list ends its live chats with it\n\nA test with a live stays_on link, which fails if runner_is_gone ends that link plainly again, and\nthe let-go host's test now pins that a lost chat is told once while its host is still held.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PDECVXGXAZ0ZM6MKB5YTX6\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T20:03:35Z",
+          "tree_id": "423b608edec66cf59fa635c030d8405e864823cb",
+          "url": "https://github.com/purlis/purlis/commit/9418f1940b01882ec8fead55c56fc193c1d966fa"
+        },
+        "date": 1796077373225,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 39, 39, 44, 43, 43, 38, 40, 45 ms; worst 46 ms; commit 9418f1940b01882ec8fead55c56fc193c1d966fa, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 46, 44, 44, 42, 42, 41, 41, 43, 43 ms; worst 55 ms; commit 9418f1940b01882ec8fead55c56fc193c1d966fa, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 51, 50, 50, 50, 50, 51, 52, 50, 52 ms; worst 52 ms; commit 9418f1940b01882ec8fead55c56fc193c1d966fa, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 47.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 55, 48, 47, 45, 51, 45, 51, 46, 51 ms; worst 55 ms; commit 9418f1940b01882ec8fead55c56fc193c1d966fa, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 41, 42, 42, 45, 44, 40, 41, 42, 44 ms; worst 47 ms; commit 9418f1940b01882ec8fead55c56fc193c1d966fa, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 39, 38, 38, 38, 39, 39, 38, 38, 39 ms; worst 39 ms; commit 9418f1940b01882ec8fead55c56fc193c1d966fa, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 42, 42, 42, 39, 42, 43, 43, 42, 43 ms; worst 43 ms; commit 9418f1940b01882ec8fead55c56fc193c1d966fa, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 34, 42, 39, 44, 42, 43, 43, 44, 41 ms; worst 44 ms; commit 9418f1940b01882ec8fead55c56fc193c1d966fa, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
