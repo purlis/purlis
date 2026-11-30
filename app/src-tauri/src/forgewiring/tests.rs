@@ -479,6 +479,35 @@ fn a_rebase_that_changes_a_ci_file_is_read_against_the_default_branchs_tip_not_t
 }
 
 #[test]
+fn a_push_whose_ci_file_is_only_behind_the_default_branch_is_told_to_merge_it_and_nobody_is_asked()
+{
+    // #8377: the branch's CI file is the old main's, unchanged by the branch, and main has since
+    // changed it. Not the branch's change: refused with the merge that clears it, never held for
+    // an ask or a second sign-in.
+    let scene = rebase_scene();
+    git_in(&scene.forge, &["checkout", "-q", "-B", "stale", "main~1"]).unwrap();
+    let tip = commit_with(&scene.forge, &[("s.txt", b"s\n")], "s1");
+    git_in(&scene.forge, &["checkout", "-q", "main"]).unwrap();
+    let pack = thin_pack(&scene.forge, &tip, &[&scene.old_tip, &scene.default_tip]);
+
+    let (read, kept) = scene.read_keeping(&tip, &pack);
+
+    let why = match read {
+        Err(PushVerdict::Refuse(why)) => why,
+        other => panic!("not refused: {other:?}"),
+    };
+    assert!(
+        why.contains("`purlis worktree update --merge --base origin/main`"),
+        "{why}"
+    );
+    assert!(why.contains(CI), "{why}");
+    assert!(!why.contains("held acts are not on here"), "{why}");
+    assert!(!why.contains("sign-in"), "{why}");
+    assert!(why.len() <= 200, "{} bytes: {why}", why.len());
+    assert!(!kept, "no ask, so no quarantine is kept");
+}
+
+#[test]
 fn a_held_ci_push_nobody_waits_on_keeps_no_quarantine() {
     // #7685 review (F6): no sink is on here, so no ask waits on the push, and the repository it
     // was read in is not kept until the chat closes.
@@ -615,14 +644,16 @@ fn a_reset_of_a_branch_the_chat_holds_by_allow_to_an_older_commit_is_refused_tho
  {
     // A rewind adds no commit, so its pack is empty: only the gate's reading of the forge's
     // objects shows that it drops the branch's tip. On the chat's own branch the same reset is
-    // no rewind refused: only its CI file (back to the old default's) is read, and held.
+    // no rewind refused: only its CI file (back to the old default's) is read, and as that is
+    // only the default branch's older copy, the chat is told to merge it (#8377).
     let scene = rebase_scene();
     let older = scene.older();
     let own = match scene.read(&older, &scene.empty()) {
         Err(PushVerdict::Refuse(why)) => why,
-        other => panic!("not held: {other:?}"),
+        other => panic!("not refused: {other:?}"),
     };
-    assert!(own.contains("changes CI files"), "{own}");
+    assert!(own.contains("main has newer CI files"), "{own}");
+    assert!(!own.contains("not this chat's"), "{own}");
 
     let why = match scene.read_allowed(&older, &scene.empty()) {
         Err(PushVerdict::Refuse(why)) => why,

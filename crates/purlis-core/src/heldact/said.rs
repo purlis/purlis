@@ -127,6 +127,7 @@ pub fn refused(why: &Refused) -> String {
         ),
         Refused::CannotCheck(why) => super::cannot_check_said(why),
         Refused::Behind(base) => format!("Not offered: {}.", super::behind(base)),
+        Refused::BehindDefault(said) => format!("Not offered: {said}"),
         Refused::ForkNotAllowed(repo) => format!(
             "The host does not let the person fork {}. Ask an owner to allow forks.",
             repo.as_str()

@@ -33,6 +33,11 @@
 //!   fetch that fails refuses, as a push purlis could not check ([`PushCheck::CannotCheck`],
 //!   #8243).
 //!
+//! **A push whose CI files differ from the default branch's only because that branch moved** (each
+//! is at the tip as it is at the merge base of the tip and the default branch's tip) is not the
+//! branch's change: it is refused, with the merge that clears it, and nobody is asked
+//! ([`PushCheck::BehindDefault`], #8377). One CI file the branch itself changed holds the push.
+//!
 //! **Which paths are CI files is decided by the path alone, never by reading a file.** A push is
 //! held if it adds, changes, deletes or renames:
 //!
@@ -130,6 +135,12 @@ pub enum PushCheck {
     NoCiFiles,
     /// The push changes CI files: it is held, with this diff.
     Hold(CiDiff),
+    /// **The CI files the push would change differ from the default branch's only because that
+    /// branch moved** (#8377): each is at the tip as it is where the branch last took the default
+    /// branch in. Nothing of the branch's own is judged, so nobody is asked: the push is refused
+    /// with [`behind_default_said`], and merging the default branch clears it. These are the
+    /// files, sorted.
+    BehindDefault(Vec<String>),
     /// The diff could not be computed, or cannot be shown: the push is refused, for this reason.
     Refuse(String),
     /// A commit the push is compared with could not be read, even once fetched from the forge
@@ -145,6 +156,27 @@ pub fn cannot_check_said(why: &str) -> String {
     format!(
         "purlis could not check this push for CI files, because {why}. Nothing was sent: push \
          again in a minute, which reads it again."
+    )
+}
+
+/// **The sentence of a push refused as [`PushCheck::BehindDefault`]**: the default branch
+/// `default` changed CI files since the branch last merged it, the command that merges it, then
+/// the files. The command comes before any path and only the first file is named, so a refusal
+/// cut at 200 bytes still carries the way on.
+pub fn behind_default_said(default: &str, files: &[String]) -> String {
+    let first = files
+        .first()
+        .map_or_else(String::new, |path| crate::askoutcome::code(path));
+    let more = match files.len() {
+        0 | 1 => String::new(),
+        n => format!(" and {} more", n - 1),
+    };
+    format!(
+        "{default} has newer CI files than this branch. Run {} and push again \
+         ({first}{more}).",
+        crate::askoutcome::code(&format!(
+            "purlis worktree update --merge --base origin/{default}"
+        ))
     )
 }
 
@@ -167,10 +199,15 @@ pub fn check_push(
 ///
 /// A CI file of `tip` that is not what `against` holds is a change, however the branch came by it:
 /// a rebase onto the current default branch brings that branch's CI files in, and so is clean,
-/// while a tip built on an older commit, with that commit's CI files, is held. The one exception
-/// is `already`, the branch's old tip on the forge, for a push to a branch that is there: a file
-/// the push leaves as it was at `already` is not a change the push makes, whatever it differs from
-/// `against` by. Where there is no `already` (a new branch) nothing is excepted.
+/// while a tip built on an older commit, with that commit's CI files, is never sent as it is. The
+/// one exception is `already`, the branch's old tip on the forge, for a push to a branch that is
+/// there: a file the push leaves as it was at `already` is not a change the push makes, whatever
+/// it differs from `against` by. Where there is no `already` (a new branch) nothing is excepted.
+///
+/// Where every such file is at the tip as it is at the merge base of the tip and `against`, only
+/// the default branch moved: [`PushCheck::BehindDefault`], refused with the merge that clears it
+/// and asked of nobody (#8377). Where any of them differs from the merge base, the branch changed
+/// it, and the push is held ([`PushCheck::Hold`]).
 pub fn check_push_since(
     kind: Kind,
     ci_config: Option<&str>,
@@ -224,6 +261,23 @@ pub fn check_push_since(
     }
     if files.is_empty() {
         return PushCheck::NoCiFiles;
+    }
+    // **Only the default branch moved** (#8377): every CI file that differs from its tip is at the
+    // tip as it is at the merge base, a commit of the default branch's own history. The branch
+    // carries an older copy of the default branch's files, which is not its change, so it is not
+    // asked about; it is still not sent, as running an older workflow is what the hold prevents.
+    // A merge base that cannot be read, or a file that differs from it (added, changed or removed
+    // by the branch), keeps the push held as before. The merge base is an ancestor of `against`,
+    // the forge's own tip, so what it holds was on the default branch, whatever the chat sent.
+    // Looked up by path: both lists are as long as the push makes them.
+    let own = trees
+        .merge_base(tip, against)
+        .and_then(|base| trees.changed(&base, tip))
+        .map(|own| own.into_iter().collect::<std::collections::HashSet<_>>());
+    if let Ok(own) = own
+        && !files.iter().any(|path| own.contains(path))
+    {
+        return PushCheck::BehindDefault(files);
     }
     // Refused on its paths before any patch is read: the ask names every CI file in one row, and
     // a list it could not show is not read for it at all. This also bounds how many there are.
@@ -681,6 +735,12 @@ impl Trees for GitTrees {
         Ok(paths)
     }
 
+    fn merge_base(&self, tip: &HeadSha, against: &HeadSha) -> Result<HeadSha, String> {
+        let out = self.git_capped(&["merge-base", tip.as_str(), against.as_str()], 1024)?;
+        HeadSha::try_from(out.trim())
+            .map_err(|_| "git named no merge base purlis can read".to_owned())
+    }
+
     fn patch(&self, against: &HeadSha, tip: &HeadSha, paths: &[String]) -> Result<String, String> {
         self.patch_within(against, tip, paths, MOST_DIFF)?
             .ok_or_else(|| {
@@ -889,6 +949,10 @@ impl Trees for FetchingTrees {
 
     fn changed(&self, against: &HeadSha, tip: &HeadSha) -> Result<Vec<String>, String> {
         self.quarantine.trees().changed(against, tip)
+    }
+
+    fn merge_base(&self, tip: &HeadSha, against: &HeadSha) -> Result<HeadSha, String> {
+        self.quarantine.trees().merge_base(tip, against)
     }
 
     fn patch(&self, against: &HeadSha, tip: &HeadSha, paths: &[String]) -> Result<String, String> {

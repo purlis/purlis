@@ -709,6 +709,9 @@ impl CiPushGate {
         // The base is the branch's tip on the forge, and the push must start from it: a push
         // that names another old tip is not the push whose diff is read here. A new branch's
         // base is the default branch's.
+        // The default branch's name, as the forge said it with its tip: what a push refused for
+        // carrying an older copy of its CI files is told to merge (#8377).
+        let mut default_name = None;
         let base = match (created, forge.branch_tip(repo, branch)) {
             (false, Ok(Some(base))) if base.as_str().eq_ignore_ascii_case(old) => base,
             (false, Ok(_)) => {
@@ -718,7 +721,10 @@ impl CiPushGate {
                 return refuse("it makes a branch that is there already.".to_owned());
             }
             (true, Ok(None)) => match forge.default_branch(repo) {
-                Ok((_, base)) => base,
+                Ok((name, base)) => {
+                    default_name = Some(name);
+                    base
+                }
                 Err(why) => {
                     return refuse(format!("it could not read the default branch ({why})."));
                 }
@@ -745,7 +751,10 @@ impl CiPushGate {
             base.clone()
         } else {
             match forge.default_branch(repo) {
-                Ok((_, default_tip)) => default_tip,
+                Ok((name, default_tip)) => {
+                    default_name = Some(name);
+                    default_tip
+                }
                 Err(why) => {
                     return refuse(format!("it could not read the default branch ({why})."));
                 }
@@ -800,6 +809,13 @@ impl CiPushGate {
         ) {
             PushCheck::NoCiFiles => Ok(()),
             PushCheck::Refuse(why) => refuse(why),
+            // Only the default branch moved since this branch merged it: nothing of the branch's
+            // own is judged, so nobody is asked and no second sign-in is named (#8377). Not sent
+            // either: the merge the sentence names clears it.
+            PushCheck::BehindDefault(files) => {
+                let default = default_name.as_ref().map_or("main", |name| name.as_str());
+                refuse(purlis_core::heldact::behind_default_said(default, &files))
+            }
             PushCheck::CannotCheck(why) => {
                 Err(Self::refuse(purlis_core::heldact::cannot_check_said(&why)))
             }

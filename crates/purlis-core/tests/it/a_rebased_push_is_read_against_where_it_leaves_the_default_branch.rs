@@ -4,9 +4,13 @@
 //! **A push to a branch is read for CI files against the default branch's tip now**, less what the
 //! branch had on the forge already. A rebase onto the current default branch brings its CI files
 //! in and is clean; a tip built on an older commit, whose CI files are not the default branch's,
-//! is held, as is a new branch cut from one; and a file the push leaves as the branch's old tip
-//! had it is not the push's change. Merging with the merge base let a stale base's CI files
-//! through, and the held act and the gate now read the one way.
+//! is never sent as it is, nor is a new branch cut from one; and a file the push leaves as the
+//! branch's old tip had it is not the push's change. Merging with the merge base let a stale
+//! base's CI files through, and the held act and the gate now read the one way.
+//!
+//! Where the stale CI files are only the default branch's older ones (each as at the merge base),
+//! the push is refused with the merge that clears it and nobody is asked; a CI file the branch
+//! changed, added or removed itself still holds it (#8377).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -213,17 +217,18 @@ fn a_rebased_branchs_own_ci_change_is_held() {
 }
 
 #[test]
-fn a_tip_built_on_a_stale_base_whose_ci_files_differ_from_the_default_branchs_is_held() {
+fn a_tip_built_on_a_stale_base_is_told_to_merge_the_default_branch_never_held() {
     purlis_core::unsteered!();
     let s = scene();
     // `fresh` on the forge has the current workflow; the chat pushes over it a tip built on the old
     // main, with that main's workflow: no commit of the chat's touches it, yet it is not main's.
+    // Only main moved, so nothing of the branch's own is judged and nobody is asked (#8377).
     let tip = commit_on(&s, s.old_main.as_str(), |chat| {
         write(chat, "src/s.txt", "s\n")
     });
     match over(&s, &s.fresh, &tip) {
-        PushCheck::Hold(diff) => assert_eq!(diff.files, vec![WORKFLOW.to_owned()]),
-        other => panic!("held, got {other:?}"),
+        PushCheck::BehindDefault(files) => assert_eq!(files, vec![WORKFLOW.to_owned()]),
+        other => panic!("behind the default branch, got {other:?}"),
     }
 }
 
@@ -259,18 +264,116 @@ fn a_fast_forward_that_adds_a_workflow_is_held() {
 }
 
 #[test]
-fn a_new_branch_cut_from_an_old_main_with_its_old_ci_files_is_held() {
+fn a_new_branch_cut_from_an_old_main_with_its_old_ci_files_is_told_to_merge_the_default_branch() {
     purlis_core::unsteered!();
     let s = scene();
     let stale = commit_on(&s, s.old_main.as_str(), |chat| {
         write(chat, "src/s.txt", "s\n")
     });
     match creating(&s, &stale) {
-        PushCheck::Hold(diff) => assert_eq!(diff.files, vec![WORKFLOW.to_owned()]),
-        other => panic!("held, got {other:?}"),
+        PushCheck::BehindDefault(files) => assert_eq!(files, vec![WORKFLOW.to_owned()]),
+        other => panic!("behind the default branch, got {other:?}"),
     }
     // Cut from the current main it is clean.
     let current = commit_on(&s, "main", |chat| write(chat, "src/c.txt", "c\n"));
     let checked = creating(&s, &current);
     assert!(matches!(checked, PushCheck::NoCiFiles), "{checked:?}");
+}
+
+#[test]
+fn a_new_branch_that_merges_a_lane_which_merged_an_older_main_is_told_to_merge_the_default_branch()
+{
+    purlis_core::unsteered!();
+    let s = scene();
+    // `topic` stands for another lane that merged main before main changed the workflow again;
+    // the chat's branch merges it. No commit of the chat's own touches the workflow (#8401).
+    git(
+        &s.chat,
+        &["checkout", "-q", "-B", "work", s.old_main.as_str()],
+    );
+    write(&s.chat, "src/w.txt", "w\n");
+    commit(&s.chat, "own work");
+    git(
+        &s.chat,
+        &["merge", "-q", "--no-edit", "--no-ff", s.topic.as_str()],
+    );
+    let tip = sha_of(&s.chat, "HEAD");
+    match creating(&s, &tip) {
+        PushCheck::BehindDefault(files) => assert_eq!(files, vec![WORKFLOW.to_owned()]),
+        other => panic!("behind the default branch, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_stale_branchs_own_ci_change_is_held_as_its_change() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let tip = commit_on(&s, s.old_main.as_str(), |chat| {
+        write(chat, WORKFLOW, "name: mine\non: push\njobs: {}\n")
+    });
+    match creating(&s, &tip) {
+        PushCheck::Hold(diff) => assert_eq!(diff.files, vec![WORKFLOW.to_owned()]),
+        other => panic!("held, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_stale_branch_that_deletes_a_workflow_main_has_is_held() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let tip = commit_on(&s, s.old_main.as_str(), |chat| {
+        std::fs::remove_file(chat.join(WORKFLOW)).unwrap();
+    });
+    match creating(&s, &tip) {
+        PushCheck::Hold(diff) => assert_eq!(diff.files, vec![WORKFLOW.to_owned()]),
+        other => panic!("held, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_stale_branch_that_also_adds_a_ci_file_of_its_own_is_held_whole() {
+    purlis_core::unsteered!();
+    let s = scene();
+    // One CI file is only behind main, the other is the branch's own: the push is held as today,
+    // with both, never told that only main moved.
+    let tip = commit_on(&s, s.old_main.as_str(), |chat| {
+        write(
+            chat,
+            ".github/workflows/new.yml",
+            "name: new\non: push\njobs: {}\n",
+        )
+    });
+    match creating(&s, &tip) {
+        PushCheck::Hold(diff) => assert_eq!(
+            diff.files,
+            vec![WORKFLOW.to_owned(), ".github/workflows/new.yml".to_owned()]
+        ),
+        other => panic!("held, got {other:?}"),
+    }
+}
+
+#[test]
+fn the_merge_the_default_branch_sentence_names_the_files_and_the_command_and_no_sign_in() {
+    purlis_core::unsteered!();
+    let said = purlis_core::heldact::behind_default_said(
+        "main",
+        &[
+            WORKFLOW.to_owned(),
+            ".github/workflows/release.yml".to_owned(),
+        ],
+    );
+    assert!(said.contains("`.github/workflows/ci.yml`"), "{said}");
+    assert!(said.contains("1 more"), "{said}");
+    assert!(
+        said.contains("`purlis worktree update --merge --base origin/main`"),
+        "{said}"
+    );
+    assert!(!said.contains("sign-in"), "{said}");
+    // Room for the listener's "purlis did not send this push: " within the 200 bytes it carries,
+    // and the command before any path, so a cut at that cap never loses it.
+    assert!(said.len() <= 160, "{} bytes: {said}", said.len());
+    assert!(
+        said.find("purlis worktree update") < said.find(".github"),
+        "{said}"
+    );
 }

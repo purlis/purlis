@@ -80,7 +80,7 @@ mod tip;
 
 pub use ci::{
     ChangedFile, CiDiff, FetchingTrees, GITLAB_DEFAULT, GitTrees, MOST_DIFF, NoClone, PushCheck,
-    cannot_check_said, check_push, check_push_since, too_large_to_show,
+    behind_default_said, cannot_check_said, check_push, check_push_since, too_large_to_show,
 };
 pub use handoff::{AsksWindow, Handoff, HeldContext, OwnedWorld};
 pub use holds::{
@@ -255,6 +255,12 @@ pub trait Trees: Send + Sync {
     /// or removed, with a rename read as the removal and the addition it is. An object the clone
     /// lacks is an error: there is no tree to compare.
     fn changed(&self, against: &HeadSha, tip: &HeadSha) -> Result<Vec<String>, String>;
+    /// **The best common ancestor of `tip` and `against`**, as `git merge-base` names it: where a
+    /// branch last took the default branch in (#8377). A store that cannot say has none, and a
+    /// push it reads is then held as any CI change is.
+    fn merge_base(&self, _tip: &HeadSha, _against: &HeadSha) -> Result<HeadSha, String> {
+        Err("no clone".to_owned())
+    }
     /// The patch of `paths` between the trees.
     fn patch(&self, against: &HeadSha, tip: &HeadSha, paths: &[String]) -> Result<String, String>;
     /// **The patch of `paths`, or `None` where it is more than `most` bytes**: what the ask can
@@ -484,6 +490,10 @@ pub enum Refused {
     /// knows it (`main`, or the branch on the forge): one commit on it with the tip's files would
     /// undo what it has that the tip lacks (#7690).
     Behind(String),
+    /// The push's CI files differ from the default branch's only because that branch moved since
+    /// the branch merged it (#8377): not the branch's change, so nobody is asked. The sentence is
+    /// [`ci::behind_default_said`]'s, naming the merge that clears it.
+    BehindDefault(String),
     /// The host or the organization forbids the person forking the repo.
     ForkNotAllowed(Repo),
     /// The forge did not say, in its words.
