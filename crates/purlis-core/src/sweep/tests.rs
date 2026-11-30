@@ -656,3 +656,54 @@ fn the_version_check_reads_any_other_v_as_newer_and_follows_no_link() {
         assert_eq!(answer.expect("the stores read"), newer, "{lines:?}");
     }
 }
+
+#[test]
+fn a_folder_listed_again_unlike_before_is_not_read_until_it_is_read_again() {
+    // V2.4: an answer is the folder's only while the listing says the same of it. A folder
+    // cut again under the same name on another branch, or gone since, is read afresh.
+    let at = |s| jiff::Timestamp::from_second(s).unwrap();
+    let folder = |piece: &str| Folder {
+        ws: "alpha".to_owned(),
+        repo: "api".to_owned(),
+        piece: piece.to_owned(),
+    };
+    let listed = |piece: &str, branch: &str, gone: bool| ListedFolder {
+        folder: folder(piece),
+        branch: Some(branch.to_owned()),
+        path: std::path::PathBuf::from(format!("/p/{piece}")),
+        gone,
+    };
+    let listing = |folders: Vec<ListedFolder>| Heard::Listed {
+        ws: "alpha".to_owned(),
+        repos: vec!["api".to_owned()],
+        folders,
+    };
+    let mut seen = sweeper::Seen::default();
+    seen.heard(
+        listing(vec![
+            listed("same", "a", false),
+            listed("recut", "old", false),
+            listed("went", "w", false),
+        ]),
+        at(1),
+    );
+    seen.heard(
+        Heard::Read {
+            ws: "alpha".to_owned(),
+            answers: ["same", "recut", "went"]
+                .map(|piece| (folder(piece), Ok(Removal::Proposed(Because::NotChosenYet))))
+                .to_vec(),
+        },
+        at(2),
+    );
+    seen.heard(
+        listing(vec![
+            listed("same", "a", false),
+            listed("recut", "feat", false),
+            listed("went", "w", true),
+        ]),
+        at(3),
+    );
+    let kept: Vec<&str> = seen.answers.keys().map(|f| f.piece.as_str()).collect();
+    assert_eq!(kept, ["same"]);
+}

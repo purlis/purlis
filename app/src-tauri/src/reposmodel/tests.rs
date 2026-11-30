@@ -263,9 +263,12 @@ fn read_of(model: &ReposModel) -> Option<ReadState> {
 
 #[test]
 fn the_view_is_not_mounted_until_x1_and_the_head_says_so() {
-    // R-625, D24.4.
-    assert!(!purlis_core::sweep::view_is_mounted());
-    assert!(!super::assembled(None).view_is_mounted);
+    // R-625, D24.4. Unset, held, so no other test's setting is read here.
+    {
+        let _unset = purlis_core::sweep::view_mounted_for_a_test(false);
+        assert!(!purlis_core::sweep::view_is_mounted());
+        assert!(!super::assembled(None).view_is_mounted);
+    }
     {
         let _mounted = purlis_core::sweep::view_mounted_for_a_test(true);
         assert!(purlis_core::sweep::view_is_mounted());
@@ -276,9 +279,8 @@ fn the_view_is_not_mounted_until_x1_and_the_head_says_so() {
     }
     {
         let _unmounted = purlis_core::sweep::view_mounted_for_a_test(false);
-        assert!(!super::assembled(None).view_is_mounted);
+        assert!(!super::assembled(None).view_is_mounted, "set back");
     }
-    assert!(!super::assembled(None).view_is_mounted, "set back");
 }
 
 #[test]

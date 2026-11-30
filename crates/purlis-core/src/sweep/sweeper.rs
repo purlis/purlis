@@ -355,12 +355,22 @@ pub struct Answer {
 
 impl Seen {
     /// Keeps what a run heard at `at`.
-    fn heard(&mut self, heard: Heard, at: jiff::Timestamp) {
+    pub(crate) fn heard(&mut self, heard: Heard, at: jiff::Timestamp) {
         match heard {
             Heard::Listed { ws, repos, folders } => {
-                self.answers.retain(|folder, _| {
-                    folder.ws != ws || folders.iter().any(|one| one.folder == *folder)
-                });
+                // An answer stays only where this listing says the same of its folder as the one
+                // it was read under: a folder gone since, or cut again under the same name on
+                // another branch, is not read until it is read again.
+                let before = self.listings.get(&ws);
+                let unchanged = |folder: &Folder| {
+                    let now = folders.iter().find(|one| one.folder == *folder);
+                    let then = before.and_then(|listing| {
+                        listing.folders.iter().find(|one| one.folder == *folder)
+                    });
+                    now.is_some() && now == then
+                };
+                self.answers
+                    .retain(|folder, _| folder.ws != ws || unchanged(folder));
                 self.listings.insert(ws, Listing { at, repos, folders });
             }
             Heard::Read { answers, .. } => {
