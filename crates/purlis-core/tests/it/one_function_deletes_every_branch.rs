@@ -226,3 +226,135 @@ fn a_hidden_ref_already_there_with_the_branch_back_keeps_the_branch() {
     assert!(matches!(answer, Dropped::Kept(_)), "{answer:?}");
     assert!(has_branch(&f.clone, "lane"));
 }
+
+/// The text of `path` under the crate, with each line's `//` comment cut off, and nothing
+/// from its first `#[cfg(test)]` on: the code that runs, not what is said of it or its tests.
+fn code_of(path: &Path) -> String {
+    let text = std::fs::read_to_string(path).unwrap();
+    let text = text.split("#[cfg(test)]").next().unwrap_or("");
+    text.lines()
+        .map(|line| match line.find("//") {
+            Some(at) if !line[..at].contains('"') => &line[..at],
+            _ => line,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn crate_path(path: &str) -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(path)
+}
+
+#[test]
+fn no_branch_delete_is_left_in_a_removal_path() {
+    // R-062: every removal path deletes a branch through the one delete function, never by
+    // `git branch -d` or `-D` (at 7b8920d0ae: worktree/mod.rs:1269, worktree/standing.rs:268,
+    // dispatchplace.rs:2052).
+    let mut paths: Vec<std::path::PathBuf> = [
+        "src/sweep.rs",
+        "src/prune.rs",
+        "src/worktree/mod.rs",
+        "src/worktree/standing.rs",
+        "src/dispatchplace.rs",
+    ]
+    .iter()
+    .map(|p| crate_path(p))
+    .collect();
+    paths.extend(
+        std::fs::read_dir(crate_path("src/sweep"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|e| e == "rs")),
+    );
+    for path in paths {
+        let code = code_of(&path);
+        for flag in ["\"-d\"", "\"-D\"", "\"--delete\"", "branch -d", "branch -D"] {
+            assert!(
+                !code.contains(flag),
+                "{} still deletes a branch by git's own `branch`: {flag}",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn drop_carried_is_the_one_delete_function() {
+    // R-494: the delete is `standing::drop_carried`, changed in place: its one body is the only
+    // ref write in standing.rs, and finished.rs says so where `OnBase` is.
+    let standing = code_of(&crate_path("src/worktree/standing.rs"));
+    let body_from = standing
+        .find("pub(crate) fn drop_in_clone(")
+        .expect("drop_carried's body");
+    let body = &standing[body_from..];
+    let body = &body[..body.find("\n}\n").unwrap()];
+    assert_eq!(standing.matches("update-ref").count(), 1, "one ref write");
+    assert!(body.contains("\"update-ref\", \"--stdin\""), "{body}");
+    let carried = code_of(&crate_path("src/worktree/standing.rs"));
+    let wrapper_from = carried.find("pub fn drop_carried(").unwrap();
+    let wrapper = &carried[wrapper_from..];
+    let wrapper = &wrapper[..wrapper.find("\n}\n").unwrap()];
+    assert!(wrapper.contains("drop_carried_with("), "{wrapper}");
+    let finished = std::fs::read_to_string(crate_path("src/finished.rs")).unwrap();
+    assert!(
+        finished.contains("the one delete function at the judged tip"),
+        "finished.rs's OnBase still names git's own delete"
+    );
+    assert!(
+        !finished.contains("git branch -d"),
+        "finished.rs names `git branch -d`"
+    );
+    assert!(
+        !finished.contains("git branch -D"),
+        "finished.rs names `git branch -D`"
+    );
+}
+
+/// Every `.rs` file below `dir`.
+fn rust_files(dir: &Path, into: &mut Vec<std::path::PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            rust_files(&path, into);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            into.push(path);
+        }
+    }
+}
+
+#[test]
+fn only_the_one_delete_function_and_restore_write_refs_purlis_removed() {
+    // R-165: the namespace's name is written once, in standing.rs, and any other file names it
+    // only to leave it out of a reading (`--exclude=`), never to write it.
+    let mut files = Vec::new();
+    rust_files(&crate_path("src"), &mut files);
+    rust_files(&crate_path("../../app/src-tauri/src"), &mut files);
+    let standing = crate_path("src/worktree/standing.rs");
+    for path in files {
+        let name = path.to_string_lossy();
+        if name.ends_with("tests.rs") || name.contains("/tests/") || name.ends_with("_tests.rs") {
+            continue;
+        }
+        let code = code_of(&path);
+        if path == standing {
+            assert_eq!(
+                code.matches("refs/purlis/removed").count(),
+                1,
+                "one spelling"
+            );
+            continue;
+        }
+        assert!(
+            !code.contains("refs/purlis/removed"),
+            "{name} spells the hidden refs' namespace"
+        );
+        for (at, _) in code.match_indices("standing::REMOVED") {
+            let before = &code[at.saturating_sub(40)..at];
+            assert!(
+                before.contains("--exclude="),
+                "{name} names the hidden refs other than to leave them out: {}",
+                &code[at.saturating_sub(40)..(at + 20).min(code.len())]
+            );
+        }
+    }
+}
