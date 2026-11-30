@@ -835,7 +835,9 @@ impl Default for Limits {
 #[cfg(any(test, feature = "test-support"))]
 mod memory;
 mod reading;
+#[cfg(unix)]
 pub mod removed;
+#[cfg(unix)]
 pub mod small;
 
 #[cfg(any(test, feature = "test-support"))]

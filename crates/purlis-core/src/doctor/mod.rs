@@ -53,6 +53,7 @@ mod plugin;
 mod profiles;
 mod readiness;
 mod remote;
+#[cfg(unix)]
 mod removed;
 mod repos_folder;
 mod rules;
@@ -607,6 +608,7 @@ impl Doctor {
         rows.extend(extensions::renamed_manifests(self));
         rows.push(clones::workspace_clones(self));
         rows.extend(repos_folder::rows(self));
+        #[cfg(unix)]
         rows.extend(removed::rows(self));
         rows.extend(clones::hidden_agents_md(self));
         rows.extend(clones::clone_git_config(self));

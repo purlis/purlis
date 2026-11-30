@@ -4318,6 +4318,7 @@ fn inside_a_chats_sandbox_no_row_looks_at_what_the_sandbox_denies_and_each_says_
 
 /// R-161, R-501's later part: Removed's unreadable lines are a row, word for word, and only when
 /// there is one.
+#[cfg(unix)]
 #[test]
 fn a_removed_line_that_does_not_parse_is_skipped_and_counted() {
     let (_dir, root) = plane("schema = 1\n");

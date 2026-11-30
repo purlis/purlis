@@ -239,6 +239,34 @@ impl PrivateDirectory {
         Self::open_of(dir, Uid::effective())
     }
 
+    /// `dir` where it is there, held open to read what is in it: a directory (never a link to
+    /// one) that this user owns. Nothing is made and nothing is changed, so a process that may
+    /// only read (a chat's sandbox) opens it too; a directory not there is
+    /// [`io::ErrorKind::NotFound`]. What is written through it is refused by the system where
+    /// the caller may not write.
+    pub fn open_existing(dir: &Path) -> io::Result<PrivateDirectory> {
+        let opened = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_DIRECTORY | nix::libc::O_CLOEXEC)
+            .open(dir)
+            .map_err(|err| {
+                if err.kind() == io::ErrorKind::NotFound {
+                    err
+                } else {
+                    refused_open(dir, "a directory", err)
+                }
+            })?;
+        let found = opened.metadata()?;
+        if !found.is_dir() {
+            return Err(not_private(dir, "is not a directory"));
+        }
+        owned_by(dir, &found, Uid::effective())?;
+        Ok(PrivateDirectory {
+            opened,
+            path: dir.to_path_buf(),
+        })
+    }
+
     fn open_of(dir: &Path, owner: Uid) -> io::Result<PrivateDirectory> {
         if let Some(above) = dir.parent() {
             std::fs::create_dir_all(above)?;
@@ -275,12 +303,7 @@ impl PrivateDirectory {
         use nix::sys::stat::Mode;
         use std::io::Write;
 
-        if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\0']) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("{name:?} is not one plain file name"),
-            ));
-        }
+        plain_name(name)?;
         let flags =
             OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
         let mode = Mode::from_bits_truncate(0o600);
@@ -321,12 +344,7 @@ impl PrivateDirectory {
         use nix::sys::stat::Mode;
         use std::io::Write;
 
-        if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\0']) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("{name:?} is not one plain file name"),
-            ));
-        }
+        plain_name(name)?;
         let flags =
             OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
         let file = File::from(
@@ -340,16 +358,20 @@ impl PrivateDirectory {
         nix::unistd::fsync(&self.opened).map_err(io::Error::from)
     }
 
-    /// The file `name` in this directory, opened to read and to append to, `0600`, made where it
-    /// is not there: relative to the held descriptor and following no link (`O_NOFOLLOW`), so a
+    /// The file `name` in this directory, opened to read and to append to, made where it is not
+    /// there, and `0600` and this user's either way (one another user owns is refused): relative to the held descriptor and following no link (`O_NOFOLLOW`), so a
     /// link put in its place is refused, never written through. Anything but a regular file is
     /// refused. `name` is one plain name, as for [`PrivateDirectory::replace_file`].
     pub fn append_file(&self, name: &str) -> io::Result<File> {
         use nix::fcntl::OFlag;
-        self.opened_file(
+        let file = self.opened_file(
             name,
             OFlag::O_RDWR | OFlag::O_APPEND | OFlag::O_CREAT | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
-        )
+        )?;
+        // A file that was there already is held to this user's alone too.
+        owned_by(&self.path.join(name), &file.metadata()?, Uid::effective())?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        Ok(file)
     }
 
     /// The file `name` in this directory, opened to read: relative to the held descriptor and
@@ -447,8 +469,6 @@ fn owned_by(path: &Path, found: &std::fs::Metadata, owner: Uid) -> io::Result<()
     Ok(())
 }
 
-/// `O_NOFOLLOW` on a link fails with `ELOOP` on Linux and macOS, which reads better as what it
-/// means.
 /// Refuses `name` unless it is one plain file name: not empty, not `.` or `..`, no `/` or NUL.
 fn plain_name(name: &str) -> io::Result<()> {
     if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\0']) {
@@ -460,6 +480,8 @@ fn plain_name(name: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// `O_NOFOLLOW` on a link fails with `ELOOP` on Linux and macOS, which reads better as what it
+/// means.
 fn refused_open(path: &Path, what: &str, err: io::Error) -> io::Error {
     if err.raw_os_error() == Some(nix::libc::ELOOP) {
         not_private(path, &format!("is a link, not {what}"))

@@ -12,9 +12,8 @@
 //!   its line where the file does not end in one, so a line never welds onto a torn tail. A
 //!   whole line that does not parse, and a torn tail, are skipped and counted
 //!   ([`Read::unreadable`]), and `purlis doctor` says how many ([`said::could_not_read`]).
-//! - **The `v` rule.** A line of a `"v"` this build does not know is another version's: it is
-//!   read where it reads as this version's line, skipped otherwise, and never counted as
-//!   unreadable; [`Removed::newer_version`] is what closes automatic removal over it (R-105).
+//! - **The `v` rule.** A line of a `"v"` above this build's is a newer version's: it is read
+//!   where it reads as this version's line, skipped otherwise, and never counted as unreadable; [`Removed::newer_version`] is what closes automatic removal over it (R-105).
 //! - **Private, and no link followed.** Every folder is this user's alone and `0700`, every file
 //!   `0600`, and each file is opened through its folder's held descriptor without following a
 //!   link ([`purlis_same_user::PrivateDirectory`]); a month file or a workspace folder that is a
@@ -292,15 +291,20 @@ impl Removed {
     fn ws_dir(&self, ws: &str, make: bool) -> io::Result<Option<PrivateDirectory>> {
         plain(ws)?;
         let at = self.folder.join(ws);
-        if !make {
-            match std::fs::symlink_metadata(&at) {
+        if make {
+            PrivateDirectory::open(&self.folder)?;
+            return PrivateDirectory::open(&at).map(Some);
+        }
+        // Read without making or changing anything: a chat's sandbox reads it too.
+        for folder in [&self.folder, &at] {
+            match PrivateDirectory::open_existing(folder) {
                 Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(None),
                 Err(why) => return Err(why),
+                Ok(dir) if folder == &at => return Ok(Some(dir)),
                 Ok(_) => {}
             }
         }
-        PrivateDirectory::open(&self.folder)?;
-        PrivateDirectory::open(&at).map(Some)
+        Ok(None)
     }
 
     /// The workspaces Removed has a folder for: links and files are not one.
@@ -315,6 +319,7 @@ impl Removed {
             let entry = entry?;
             if entry.file_type()?.is_dir()
                 && let Ok(name) = entry.file_name().into_string()
+                && plain(&name).is_ok()
             {
                 found.push(name);
             }
@@ -325,7 +330,9 @@ impl Removed {
 
 /// **Expires whole month files** (R-154): each workspace's file of a month that ended more than
 /// `keep_for` before `now` is deleted, and only where `clocks` agree. No file is rewritten, and
-/// a link is never followed. The files deleted.
+/// a link is never followed. The files deleted. A workspace or a file that cannot be expired is
+/// passed by, and kept, and the rest still expire; only a folder of Removed that cannot be listed
+/// is an error.
 pub fn expire(
     removed: &Removed,
     now: jiff::Timestamp,
@@ -338,17 +345,37 @@ pub fn expire(
     }
     let keep_for = jiff::SignedDuration::try_from(keep_for).map_err(io::Error::other)?;
     for ws in removed.workspaces()? {
-        let Some(dir) = removed.ws_dir(&ws, false)? else {
-            continue;
+        let files = match removed.ws_dir(&ws, false) {
+            Ok(Some(dir)) => month_files(&dir).map(|files| (dir, files)),
+            Ok(None) => continue,
+            Err(why) => Err(why),
         };
-        for (name, month) in month_files(&dir)? {
-            let ended = month_end(month)?;
-            if ended
-                .checked_add(keep_for)
-                .is_ok_and(|expires| expires < now)
-            {
-                dir.remove_file(&name)?;
-                gone.push(dir.path().join(&name));
+        let (dir, files) = match files {
+            Ok(found) => found,
+            Err(why) => {
+                tracing::warn!("purlis: Removed of {ws} is kept, not expired: {why}");
+                continue;
+            }
+        };
+        for (name, month) in files {
+            let expired = month_end(month).is_ok_and(|ended| {
+                ended
+                    .checked_add(keep_for)
+                    .is_ok_and(|expires| expires < now)
+            });
+            if !expired {
+                continue;
+            }
+            match dir.remove_file(&name) {
+                Ok(()) => gone.push(dir.path().join(&name)),
+                // Another expiry deleted it first.
+                Err(why) if why.kind() == io::ErrorKind::NotFound => {}
+                Err(why) => {
+                    tracing::warn!(
+                        "purlis: {} is kept, not expired: {why}",
+                        dir.path().join(&name).display()
+                    );
+                }
             }
         }
     }
@@ -448,7 +475,23 @@ fn read_dir(dir: &PrivateDirectory) -> io::Result<Read> {
     let mut unreadable = 0;
     for (name, _) in month_files(dir)? {
         let mut bytes = Vec::new();
-        dir.open_file(&name)?.read_to_end(&mut bytes)?;
+        match dir
+            .open_file(&name)
+            .and_then(|mut file| file.read_to_end(&mut bytes))
+        {
+            Ok(_) => {}
+            // Expired since it was listed.
+            Err(why) if why.kind() == io::ErrorKind::NotFound => continue,
+            // One file that cannot be read hides no other: it is counted, and the rest read.
+            Err(why) => {
+                tracing::warn!(
+                    "purlis: {} could not be read: {why}",
+                    dir.path().join(&name).display()
+                );
+                unreadable += 1;
+                continue;
+            }
+        }
         let mut lines: Vec<&[u8]> = bytes.split(|b| *b == b'\n').collect();
         // What follows the last newline is a torn tail, unless it is nothing.
         if lines.pop().is_some_and(|tail| !tail.is_empty()) {
@@ -497,11 +540,12 @@ fn read_dir(dir: &PrivateDirectory) -> io::Result<Read> {
     })
 }
 
-/// Whether `text` is a JSON object of a `"v"` this build does not know: another version's line,
-/// which says nothing to this one and is not unreadable.
+/// Whether `text` is a JSON object whose `"v"` is a version above this build's: a newer
+/// purlis's line, which says nothing to this one and is not unreadable. Any other `"v"` (a
+/// string, a fraction, none) is a line that does not parse.
 fn another_version(text: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(text)
         .ok()
-        .and_then(|line| line.get("v").cloned())
-        .is_some_and(|v| v.as_u64() != Some(STORE_V))
+        .and_then(|line| line.get("v").and_then(serde_json::Value::as_u64))
+        .is_some_and(|v| v > STORE_V)
 }
