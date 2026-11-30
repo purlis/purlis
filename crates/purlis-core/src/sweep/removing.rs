@@ -283,15 +283,6 @@ fn remove_here(
         .ok()
         .and_then(|clone| worktree::recorded_base(&clone, &branch))
         .unwrap_or_default();
-    let not_deleted = || {
-        Say::Warn(
-            format!(
-                "Kept branch {branch}: git would not delete it. See what only it holds with \
-                 `git log {branch} --not --remotes`."
-            )
-            .into(),
-        )
-    };
     let fate = match super::its_branch(one.commits, asked.branches) {
         ItsBranch::Deleted(_) => {
             let dropped = match one.tip.as_deref() {
@@ -303,15 +294,33 @@ fn remove_here(
                     lines.push(Say::Done(format!("Deleted branch {branch}").into()));
                     BranchFate::Deleted
                 }
-                standing::Dropped::Gone => BranchFate::Gone,
-                standing::Dropped::Kept(_) | standing::Dropped::Pending => {
-                    lines.push(not_deleted());
+                standing::Dropped::Gone => {
+                    lines.push(Say::Info(
+                        format!("Branch {branch} was already deleted").into(),
+                    ));
+                    BranchFate::Gone
+                }
+                standing::Dropped::Kept(why) => {
+                    lines.push(Say::Warn(format!("Kept branch {branch}: {why}").into()));
+                    BranchFate::Kept
+                }
+                standing::Dropped::Pending => {
+                    lines.push(Say::Warn(
+                        format!("Kept branch {branch} for now: git's lock on it is held").into(),
+                    ));
                     BranchFate::Kept
                 }
             }
         }
         ItsBranch::Kept(BranchKept::InHistory) => {
-            lines.push(not_deleted());
+            lines.push(Say::Warn(
+                format!(
+                    "Kept branch {branch}: {}. See what only it holds with `git log {branch} \
+                     --not --remotes`.",
+                    BranchKept::InHistory.why()
+                )
+                .into(),
+            ));
             BranchFate::Kept
         }
         ItsBranch::Kept(
@@ -407,11 +416,9 @@ pub(super) fn gone_branches(
                 continue;
             }
             let drop = || match (tip.as_deref(), super::mark_id_at(now)) {
-                (Some(tip), Ok(id)) => {
-                    standing::drop_carried(plane, ws, repo, branch, tip, id)
-                        == standing::Dropped::Deleted
-                }
-                _ => false,
+                (Some(tip), Ok(id)) => standing::drop_carried(plane, ws, repo, branch, tip, id),
+                (None, _) => standing::Dropped::Kept("its tip could not be read".to_owned()),
+                (_, Err(why)) => standing::Dropped::Kept(why.to_string()),
             };
             let dropped = if asked.asker.brokered {
                 crate::gitbroker::in_a_checked_clone(plane, ws, repo, asked.isolation, drop)
@@ -420,15 +427,22 @@ pub(super) fn gone_branches(
             };
             alive::beat();
             match dropped {
-                Ok(true) => {
+                Ok(standing::Dropped::Deleted) => {
                     went += 1;
                     say(Say::Done(
                         format!("Deleted branch {branch} of {repo}, whose folder was gone ({why})")
                             .into(),
                     ));
                 }
-                Ok(false) => say(Say::Fail(
-                    format!("Kept branch {branch} of {repo}: git would not delete it").into(),
+                Ok(standing::Dropped::Gone) => say(Say::Info(
+                    format!("Branch {branch} of {repo} was already deleted").into(),
+                )),
+                Ok(standing::Dropped::Kept(why)) => say(Say::Fail(
+                    format!("Kept branch {branch} of {repo}: {why}").into(),
+                )),
+                Ok(standing::Dropped::Pending) => say(Say::Fail(
+                    format!("Kept branch {branch} of {repo} for now: git's lock on it is held")
+                        .into(),
                 )),
                 Err(not_run) => say(Say::Fail(
                     format!("Kept branch {branch} of {repo}: {not_run}").into(),

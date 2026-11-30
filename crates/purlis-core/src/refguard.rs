@@ -16,13 +16,16 @@
 //! writes `refs/PURLIS/` into the same folder):
 //!
 //! - `update-ref` naming one, `-d` among them;
-//! - `update-ref --stdin` whose line names one anywhere: a transaction's lines are its input,
-//!   which reaches git as a heredoc or a pipe written on the line;
+//! - every `update-ref --stdin`: a transaction's lines are input the guard cannot always see;
 //! - `branch`, `tag` or `symbolic-ref` naming one;
-//! - a `fetch`, `pull` or `push` refspec whose destination is one, and a `push --delete` of one.
+//! - a `fetch` or `pull` refspec whose destination is one, or a pattern that may name one
+//!   (`refs/*`); any `push` of one, or to one;
+//! - `notes --ref` naming one.
 //!
-//! **A mistake guard, not the boundary**: an input git reads from a file the line does not
-//! show is not seen.
+//! **The only thing in a chat's way.** A sandboxed chat may write its clone's `.git/refs/`, as
+//! ordinary git work does (`sandbox::tests::git_still_writes_what_is_inside_a_held_git_folder`),
+//! so no sandbox rule stands behind this arm: a git it cannot read (an alias, a script) is not
+//! seen.
 
 use crate::shellwrap::{self, base_lower};
 use crate::{heredoc, shellseg};
@@ -57,7 +60,7 @@ fn refusal_once(cmd: &str) -> Option<(String, String)> {
         let Some((sub, args)) = rest.split_first() else {
             continue;
         };
-        if let Some(spelling) = writes_under(sub, args, cmd) {
+        if let Some(spelling) = writes_under(sub, args) {
             return Some((spelling, WHY.to_owned()));
         }
     }
@@ -67,6 +70,16 @@ fn refusal_once(cmd: &str) -> Option<(String, String)> {
 /// Whether `name` is under `refs/purlis/`, any letter case.
 fn hidden(name: &str) -> bool {
     name.to_ascii_lowercase().starts_with(NAMESPACE)
+}
+
+/// Whether a refspec's destination `to` may name a ref under `refs/purlis/`: one there, or a
+/// pattern whose fixed part comes before it or inside it (`refs/*`, `refs/purlis/*`).
+fn may_be_hidden(to: &str) -> bool {
+    let to = to.to_ascii_lowercase();
+    match to.split_once('*') {
+        Some((fixed, _)) => NAMESPACE.starts_with(fixed) || fixed.starts_with(NAMESPACE),
+        None => to.starts_with(NAMESPACE),
+    }
 }
 
 /// A refspec's destination: what follows its last `:`, or the whole of one with none.
@@ -93,15 +106,17 @@ fn operands_of<'a>(args: &'a [String], taking: &[&str]) -> Vec<&'a str> {
     operands
 }
 
-/// The spelling of `git <sub> <args>` that writes under `refs/purlis/`, or `None`. `line` is
-/// the whole command line, read for a transaction's input. Only the ref written counts: a
+/// The spelling of `git <sub> <args>` that writes under `refs/purlis/`, or `None`. Only the ref
+/// written counts: a
 /// start point or a value read from the namespace is a read (`git branch x
 /// refs/purlis/removed/<id>` is how a removed branch is brought back by hand).
-fn writes_under(sub: &str, args: &[String], line: &str) -> Option<String> {
+fn writes_under(sub: &str, args: &[String]) -> Option<String> {
     let operands = || args.iter().filter(|arg| !arg.starts_with('-'));
     let has = |flags: &[&str]| args.iter().any(|arg| flags.contains(&arg.as_str()));
     let hit = match sub {
-        "update-ref" if has(&["--stdin"]) => line.to_ascii_lowercase().contains(NAMESPACE),
+        // A transaction's lines are input the guard may not see (a file, a pipe from one): every
+        // one is refused, as a chat has no use for one.
+        "update-ref" if has(&["--stdin"]) => true,
         // The ref is the first operand; what follows is its new value and old one.
         "update-ref" | "symbolic-ref" => operands_of(args, &["-m"])
             .first()
@@ -119,10 +134,25 @@ fn writes_under(sub: &str, args: &[String], line: &str) -> Option<String> {
         )
         .first()
         .is_some_and(|name| hidden(name)),
-        "fetch" | "pull" => operands().any(|arg| arg.contains(':') && hidden(destination(arg))),
-        "push" => {
-            let deletes = args.iter().any(|arg| arg == "--delete" || arg == "-d");
-            operands().any(|arg| hidden(destination(arg)) && (arg.contains(':') || deletes))
+        "fetch" | "pull" => {
+            operands().any(|arg| arg.contains(':') && may_be_hidden(destination(arg)))
+        }
+        // Any of them, with a `:` or without: a push to `.` writes here, and one to a remote
+        // sends refs that are never pushed.
+        "push" => operands().any(|arg| may_be_hidden(destination(arg))),
+        // `--ref` names the notes ref written, which may be any full ref.
+        "notes" => {
+            let mut each = args.iter();
+            let mut named = false;
+            while let Some(arg) = each.next() {
+                let value = match arg.strip_prefix("--ref=") {
+                    Some(value) => Some(value),
+                    None if arg == "--ref" => each.next().map(String::as_str),
+                    None => None,
+                };
+                named |= value.is_some_and(hidden);
+            }
+            named
         }
         _ => false,
     };
@@ -141,6 +171,12 @@ mod tests {
             "git update-ref -d refs/purlis/removed/x",
             "printf 'create refs/purlis/other/y HEAD\\n' | git update-ref --stdin",
             "git update-ref --stdin <<'EOF'\ndelete refs/purlis/other/y\nEOF",
+            "git update-ref --stdin < transaction.txt",
+            "git fetch origin '+refs/*:refs/*'",
+            "git fetch origin refs/heads/*:refs/purlis/removed/*",
+            "git notes --ref=refs/purlis/removed/x add -m n",
+            "git notes --ref refs/purlis/removed/x add -m n",
+            "git push origin refs/purlis/removed/x",
             "git branch -f refs/purlis/removed/x HEAD",
             "git tag refs/purlis/removed/x",
             "git tag -a -m note refs/purlis/removed/x",
@@ -172,7 +208,6 @@ mod tests {
             "git fetch origin refs/purlis/removed/x:refs/heads/x",
             "git push origin HEAD:refs/heads/x",
             "echo refs/purlis/removed/x",
-            "git update-ref --stdin < transaction.txt",
         ] {
             assert_eq!(refusal(line), None, "refused: {line}");
         }

@@ -1857,16 +1857,7 @@ pub fn discard_as_shown(
                     standing::drop_if_merged(root, &tree.workspace, &tree.repo, branch)
                         || (carried
                             && tip.as_deref().is_some_and(|tip| {
-                                standing::removal_id().is_some_and(|id| {
-                                    standing::drop_carried(
-                                        root,
-                                        &tree.workspace,
-                                        &tree.repo,
-                                        branch,
-                                        tip,
-                                        id,
-                                    ) == standing::Dropped::Deleted
-                                })
+                                standing::drop_at(root, &tree.workspace, &tree.repo, branch, tip)
                             }))
                 });
                 if gone {
@@ -2090,8 +2081,9 @@ pub fn branch_left(
 
 /// **Deletes `tree`'s branch, whose folder is gone, where git finds it merged and it is still
 /// at `seen`**, the commit the person was shown. The person's own act, from the window, and
-/// nothing else in purlis calls it. By git's own `branch -d` and nothing stronger: a branch
-/// that holds work stays (ADR 0072 §4), whatever the window asked.
+/// nothing else in purlis calls it. Only where git finds it merged, then by the one delete
+/// function at `seen`, which keeps its commit under a hidden ref: a branch that holds work
+/// stays (ADR 0072 §4), whatever the window asked.
 ///
 /// Every question is asked again inside the pinned call, the folder's absence too. git's record
 /// of the gone folder is cleared first, and only where git itself finds that folder gone

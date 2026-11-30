@@ -178,7 +178,7 @@ fn own_git(tree: &Path) -> Option<OwnGit> {
         // `--all` is every ref, this HEAD and every other worktree's, less the hidden refs that
         // keep a removed branch's commits (R-168): those are lost with the folder all the same.
         // `--exclude` is read only before the `--all` it narrows.
-        let hidden = format!("--exclude={REMOVED}*");
+        let hidden = without_hidden_refs();
         let mut args = vec!["log", "--format=%h %s", &named];
         args.extend(seen.iter().copied());
         args.extend(["--not", &hidden, "--all", "--"]);
@@ -342,6 +342,19 @@ pub(crate) fn patiently() -> impl FnMut() -> bool {
     }
 }
 
+/// **Deletes `branch` at `tip` by the one delete function, under a new removal's id**; whether
+/// it went. For a caller with no removal of its own to name it by.
+pub fn drop_at(plane: &Path, ws: &str, repo: &str, branch: &str, tip: &str) -> bool {
+    removal_id()
+        .is_some_and(|id| drop_carried(plane, ws, repo, branch, tip, id) == Dropped::Deleted)
+}
+
+/// `--exclude=refs/purlis/removed/*`: what leaves the hidden refs out of a `--all` it is
+/// written **before** (R-168); after the `--all`, git excludes nothing.
+pub fn without_hidden_refs() -> String {
+    format!("--exclude={REMOVED}*")
+}
+
 /// **A new removal's id** for [`drop_carried`]'s hidden ref, until a removal's mark gives it
 /// (A2.1): a ULID at the system clock's time. `None` where no randomness could be had, and the
 /// branch is then kept.
@@ -349,10 +362,10 @@ pub fn removal_id() -> Option<ulid::Ulid> {
     crate::sweep::mark_id(&crate::forge::budget::SystemClock::new()).ok()
 }
 
-/// **Whether `branch`'s commit `tip` reached a branch it may be deleted against**, as git's
-/// `branch -d` asks and more: its recorded base (D10.4), else its upstream, else the clone's
-/// HEAD. Asked at `tip`, never at whatever the branch is at now. `false` wherever git does not
-/// answer "is an ancestor".
+/// **Whether `branch`'s commit `tip` reached a branch it may be deleted against**: its recorded
+/// base alone where one is recorded (D9.1, D10.4); for a branch with none, its upstream, else
+/// the clone's HEAD, as git's `branch -d` asks. Asked at `tip`, never at whatever the branch is
+/// at now. `false` wherever git does not answer "is an ancestor".
 pub(crate) fn reached(clone: &Path, branch: &str, tip: &str) -> bool {
     let inside = |into: &str| {
         git::run(
@@ -362,10 +375,8 @@ pub(crate) fn reached(clone: &Path, branch: &str, tip: &str) -> bool {
         )
         .is_ok_and(|seen| seen.ok())
     };
-    if let Some(base) = super::recorded_base(clone, branch)
-        && inside(&name::as_ref(&base))
-    {
-        return true;
+    if let Some(base) = super::recorded_base(clone, branch) {
+        return inside(&name::as_ref(&base));
     }
     let upstream = format!("{}@{{upstream}}", name::as_ref(branch));
     let has_upstream = git::run(
@@ -403,9 +414,14 @@ pub(crate) fn drop_in_clone(
     id: ulid::Ulid,
     wait: &mut dyn FnMut() -> bool,
 ) -> Dropped {
-    let unread = |why: String| Dropped::Kept(why);
-    if name::branch_name_ok(branch).is_err() {
-        return unread(format!("'{branch}' cannot be a branch's name"));
+    // The transaction is git's input, one line per ref: a name or a tip that could carry a
+    // second line, or a tip that is not a whole commit id, never reaches it.
+    if name::branch_name_ok(branch).is_err() || branch.chars().any(char::is_whitespace) {
+        return Dropped::Kept(format!("'{branch}' cannot be a branch's name"));
+    }
+    let whole = matches!(judged.len(), 40 | 64) && judged.chars().all(|c| c.is_ascii_hexdigit());
+    if !whole {
+        return Dropped::Kept(format!("`{branch}` was judged at no whole commit id"));
     }
     let heads = name::as_ref(branch);
     let hidden = format!("{REMOVED}{id}");
@@ -413,11 +429,11 @@ pub(crate) fn drop_in_clone(
         match open_in_a_folder(clone, &heads) {
             Ok(false) => {}
             Ok(true) => return Dropped::Kept(format!("`{branch}` is open in another folder")),
-            Err(why) => return unread(why),
+            Err(why) => return Dropped::Kept(why),
         }
         let (at, kept) = match two_refs(clone, &heads, &hidden) {
             Ok(both) => both,
-            Err(why) => return unread(why),
+            Err(why) => return Dropped::Kept(why),
         };
         match (at.as_deref(), kept.is_some()) {
             // Deleted before, by this removal: only its config may be left.
@@ -442,7 +458,7 @@ pub(crate) fn drop_in_clone(
             git::READ,
         ) {
             Ok(ran) => ran,
-            Err(why) => return unread(why.to_string()),
+            Err(why) => return Dropped::Kept(why.to_string()),
         };
         if ran.code == Some(0) {
             forget_branch_config(clone, branch);
@@ -456,7 +472,7 @@ pub(crate) fn drop_in_clone(
                 Ok((Some(at), None)) if at != judged => {
                     Dropped::Kept(format!("`{branch}` moved after it was judged"))
                 }
-                _ => unread(format!(
+                _ => Dropped::Kept(format!(
                     "git would not delete `{branch}`: {}",
                     said.lines().next().unwrap_or("").trim()
                 )),

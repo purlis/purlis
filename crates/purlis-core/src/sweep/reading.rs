@@ -319,8 +319,8 @@ fn read_workspace(
                     asked,
                     prune.is_some(),
                     forge,
-                    tip.clone(),
                 );
+                read.tip = tip.clone();
             });
             // A folder the broker refuses is not read at all, its links neither: it may link
             // into any other, so the workspace's folders that are there are kept (fail closed).
@@ -474,7 +474,6 @@ fn read_one(
     asked: &Asked<'_>,
     prune: bool,
     forge: finished::Forge<'_>,
-    tip: Option<String>,
 ) -> Read {
     let judged = item.judged.then(|| {
         if item.gone {
@@ -484,7 +483,11 @@ fn read_one(
         }
     });
     let links = path.and_then(finished::link_targets);
-    Read { judged, tip, links }
+    Read {
+        judged,
+        tip: None,
+        links,
+    }
 }
 
 /// How the branch of `folder`, whose folder is already gone, stands where git's record of it
