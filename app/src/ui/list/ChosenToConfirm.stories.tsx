@@ -14,6 +14,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useRef, useState, type CSSProperties } from "react";
 import type { Selection } from "react-aria-components";
 import { expect, waitFor, within } from "storybook/test";
+import { onAMac } from "../../mac";
 import { drawnCut } from "../drawnCut";
 import { expectDrawnWhole, pictureNow, untilFocused, untilSettled } from "../../stories.testkit";
 import { ConfirmList } from "../dialog/ConfirmList";
@@ -186,7 +187,7 @@ const intersect = (one: DOMRect, other: DOMRect) =>
 const drawn = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
 /** ⌘ on a Mac, Ctrl elsewhere: the key that toggles a row. */
-const COMMAND = () => (navigator.platform.startsWith("Mac") ? "Meta" : "Control");
+const COMMAND = () => (onAMac() ? "Meta" : "Control");
 
 /**
  * **Every name the confirm list draws ends at a word** (D8.8, C81): a name that does not fit its
