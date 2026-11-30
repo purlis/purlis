@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796054251746,
+  "lastUpdate": 1796068673116,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -63168,6 +63168,48 @@ window.BENCHMARK_DATA = {
             "value": 102.284457,
             "unit": "ms",
             "extra": "median of 5 runs: 101.810, 101.889, 102.284, 102.402, 103.160 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "bda88f96995ef75ea880cc59964d6f560ea3187e",
+          "message": "R1.1: Removed is monthly append-only files with the newline rule (#8139) (#8413)\n\n* R1.1 (#8139): red tests for Removed, its reader, expiry, small files and the fake Records\n\nEach test is named for its R-ID (R-011, R-153, R-154, R-158, R-159, R-160,\nR-161, R-162, R-053, R-526) and fails against a todo!() skeleton of the API.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NXB3QBEZ1JRDZFJN7D3XD0\nPurlis-Persona: steward\n\n* R1.1 (#8139): the red tests' new files and the API skeleton they compile against\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NXB3QBEZ1JRDZFJN7D3XD0\nPurlis-Persona: steward\n\n* R1.1 (#8139): Removed is monthly append-only files under the newline rule\n\n- sweep::removed: the store at <state>/removed-folders/<ws>/<yyyy-mm>.jsonl,\n  append-only, private (0700/0600 through PrivateDirectory, no link\n  followed). Appends follow the newline rule; the reader joins freed_for,\n  branch_for and restored lines, drops a second line of a mark, shows the\n  last 30 days by the mark, and skips and counts lines it cannot read.\n  expire deletes whole month files, only when the clocks agree.\n- sweep::small: the one reader (unreadable reads empty) and the one\n  writer (temp file and rename) of folders-seen.json, sweep-consent.json\n  and clock.json.\n- sweep::Memory: the fake Records (test-support) that fails step at n\n  and holds a mark's lock.\n- doctor: \"Removed lines purlis could not read: N\", only when N > 0.\n- same-user: PrivateDirectory::append_file, open_file, remove_file.\n- plane-format.md: Removed's reading, newline rule and status; the\n  small files' entry and tier.\n\nNothing in a shipped path writes a Removed line yet (D27.3).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NXB3QBEZ1JRDZFJN7D3XD0\nPurlis-Persona: steward\n\n* R1.1 (#8139): red test from the self-review: reading writes nothing, one bad file hides nothing\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NXB3QBEZ1JRDZFJN7D3XD0\nPurlis-Persona: steward\n\n* R1.1 (#8139): the self-review's fixes\n\n- Reading Removed makes and changes nothing (PrivateDirectory::open_existing),\n  so a chat's read-only sandbox reads it and doctor gives no false warning.\n- One month file that cannot be opened is counted, and the others still read;\n  one expired between listing and reading is passed by.\n- expire passes by a workspace or file it cannot expire, and treats a file\n  already gone as expired, so the rest still go.\n- workspaces() lists only plain names.\n- An append holds an existing month file to this user's and 0600.\n- The v rule: only a v above this version's is another version's line;\n  \"v\":\"1\" and the like are lines that do not parse, and are counted.\n- removed, small and the doctor row are unix-only, as same-user is.\n- same-user: plain_name sits apart from refused_open's comment, and\n  replace_file and create_file use it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NXB3QBEZ1JRDZFJN7D3XD0\nPurlis-Persona: steward\n\n* R1.1 (#8139): the live sandbox test starts sandbox-exec by a string literal, as the support rule asks\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NXB3QBEZ1JRDZFJN7D3XD0\nPurlis-Persona: steward\n\n* R1.1 (#8139): red tests from the review of #8413: an append cut short leaves the file as it was; a whole unreadable file is carried with its error and named by doctor; expire returns what it kept; reads check the folder's mode; the reader and the version check agree\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NXB3QBEZ1JRDZFJN7D3XD0\nPurlis-Persona: steward\n\n* R1.1 (#8139): the review of #8413's fixes\n\n- An append takes the month file's flock, and a write or sync that fails\n  part way is taken back to the length before it, its error returned.\n- A month file that cannot be read is carried whole in Read::files with\n  its error, never counted as a line; doctor names it in a row of its\n  own; expire returns what it kept, with why (D26.11).\n- Reads open <ws> through removed-folders' held descriptor\n  (PrivateDirectory::open_dir), refuse a folder others may reach and a\n  file another user owns, and change nothing; small::read goes through\n  PrivateDirectory too.\n- The reader and newer_version_in agree: any v but the integer 1 is\n  another version's line; a line that is not UTF-8 says nothing of its\n  version to newer_version_in, and is counted by the reader.\n- The store's Windows note (D27.2); plane-format.md: folders-seen.json is\n  not rebuildable, and the newline rule, rollback and unreadable files.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NXB3QBEZ1JRDZFJN7D3XD0\nPurlis-Persona: steward\n\n* R1.1 (#8139): the live sandbox tests run under the floor too, where the app state's own denial is what holds a chat's write, with a control write beside it\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NXB3QBEZ1JRDZFJN7D3XD0\nPurlis-Persona: steward\n\n* MUTATION, reverted by the next commit (R1.1 #8139): the app state is left out of sandbox::Denied, to show R-011/R-153's live tests red on CI\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NXB3QBEZ1JRDZFJN7D3XD0\nPurlis-Persona: steward\n\n* MUTATION, reverted with the one before it (R1.1 #8139): it compiles\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NXB3QBEZ1JRDZFJN7D3XD0\nPurlis-Persona: steward\n\n* R1.1 (#8139): onto main's renames: sweep::Why is RemovedWhy (D28.7), and the reader's entry is sweep::removed::Entry, apart from the model's reposmodel::RemovedEntry; the trigger grep holds both\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NXB3QBEZ1JRDZFJN7D3XD0\nPurlis-Persona: steward\n\n* R1.1 (#8139): revert the mutation of 7c40fb1 and d8f2ee2: the app state is back in sandbox::Denied\n\nCI run 46437829666 on 69671c6 showed the mutation red: both live tests failed under the floor\nprofile (beside, write, make, read = yes x4; read, append, make, remove = yes x4), as did\nfour sandbox unit tests.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NXB3QBEZ1JRDZFJN7D3XD0\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T18:20:31Z",
+          "tree_id": "7584cb24a650de82a430951e51f65413e597f514",
+          "url": "https://github.com/purlis/purlis/commit/bda88f96995ef75ea880cc59964d6f560ea3187e"
+        },
+        "date": 1796068665519,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5792045,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.536, 0.572, 0.579, 0.580, 0.580 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.250911,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.167, 16.244, 16.251, 16.329, 16.367 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.2994535,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.387, 100.367, 101.299, 101.320, 101.922 ms"
           }
         ]
       }
