@@ -1030,3 +1030,116 @@ fn purlis_s_own_lock_file_is_never_opened_through_a_link() {
     assert_eq!(std::fs::read_to_string(&state).expect("it reads"), planted);
     assert!(!lock.exists());
 }
+
+/// **Claude Code 2.1.332's `auth status`, as it treats the state file** (#8057), measured on the
+/// operator's Mac: where the file lacks its first-run marks it saves them as it starts, under its
+/// lock, and exits with that lock still there, untouched, as often as not. Where the lock is
+/// already held it saves without it after about 1.5 s, and never makes one. It answers 0, signed
+/// in, either way.
+struct ClaudeCodesAuthStatus;
+
+impl crate::profilestore::sign_in::Look for ClaudeCodesAuthStatus {
+    fn status(&self, _: &str, args: &[&str], env: &[(String, String)]) -> Option<i32> {
+        assert_eq!(args, ["auth", "status"]);
+        let (_, config) = env.iter().find(|(name, _)| name == "CLAUDE_CONFIG_DIR")?;
+        let state = Path::new(config).join(claude_wrap::STATE_FILE);
+        // Made here, the lock is left behind: the process exits before it lets go. Held by
+        // another, it is waited for and then saved without.
+        let _ = std::fs::create_dir(claude_wrap::state_lock_of(&state));
+        let mut doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&state).ok()?).ok()?;
+        doc["firstStartTime"] = "2026-11-30T00:00:00.000Z".into();
+        doc["migrationVersion"] = 15.into();
+        std::fs::write(&state, doc.to_string()).ok()?;
+        Some(0)
+    }
+
+    fn is_there(&self, _: &Path) -> bool {
+        false
+    }
+}
+
+/// A Claude Code profile purlis made, whose config folder is `config`.
+fn a_made_profile_in(config: &Path) -> crate::profiles::Profile {
+    let record = crate::profilestore::MachineProfile {
+        name: "work".to_owned(),
+        harness: "claude".to_owned(),
+        title: "work".to_owned(),
+        folders: crate::profilestore::Folders {
+            config: config.to_path_buf(),
+            data: None,
+        },
+        adopted: None,
+        imported: None,
+        sign_in: None,
+        pinned: None,
+        sandbox_only: false,
+        kept_for: None,
+        rest: Default::default(),
+    };
+    crate::profiles::of_record(&record).expect("a made profile runs")
+}
+
+/// **A chat started right after a keep does not wait for the stale mark** (#8057). After each
+/// keep the runner asks Claude Code's `auth status` whether the profile is signed in, and Claude
+/// Code 2.1.332 leaves its lock on the state file behind as that check saves its first-run marks.
+/// The chat started next then waited up to [`claude_wrap::STATE_LOCK_STALE`] for that lock to
+/// turn stale. The check runs under the lock purlis holds, so it makes none to leave.
+#[test]
+fn a_chat_started_right_after_a_keep_does_not_wait_for_the_stale_mark() {
+    let place = place(FULL, true);
+    let home = place.home.join("work");
+    std::fs::create_dir_all(&home).expect("a folder");
+    let state = home.join(claude_wrap::STATE_FILE);
+    let servers = serde_json::json!({"docs": {"command": "npx"}});
+    claude_wrap::keep_mcp_servers(&state, Some(&servers)).expect("kept");
+    let profile = a_made_profile_in(&home);
+    assert_eq!(
+        crate::profilestore::sign_in::standing(&profile, &ClaudeCodesAuthStatus),
+        crate::profilestore::sign_in::Standing::SignedIn
+    );
+    let wrap = wrap_of(&started(&place, &home));
+
+    let started_at = std::time::Instant::now();
+    claude_wrap::prepare(&wrap, place.plane.path()).expect("the chat is readied");
+
+    let waited = started_at.elapsed();
+    assert!(
+        waited < std::time::Duration::from_secs(2),
+        "the chat waited {waited:?} for a lock the check left"
+    );
+    assert!(
+        !claude_wrap::state_lock_of(&state).exists(),
+        "no lock stays"
+    );
+    let doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&state).expect("it reads")).expect("JSON");
+    assert_eq!(doc["migrationVersion"], 15, "the check's save stays: {doc}");
+    assert_eq!(doc["hasCompletedOnboarding"], true, "{doc}");
+}
+
+/// **A sign-in check whose state file another holds past its wait is asked all the same**
+/// (#8057), without the lock, once [`CHECK_LOCK_WAIT`](crate::profilestore::sign_in::CHECK_LOCK_WAIT)
+/// is over: a check never stops on a lock, and the other holder's lock stays.
+#[test]
+fn a_sign_in_check_is_asked_all_the_same_while_another_holds_the_lock() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let home = dir.path().join("work");
+    std::fs::create_dir_all(&home).expect("a folder");
+    let state = home.join(claude_wrap::STATE_FILE);
+    std::fs::write(&state, r#"{"numStartups":4}"#).expect("its state");
+    let lock = claude_wrap::state_lock_of(&state);
+    std::fs::create_dir(&lock).expect("another's lock, fresh");
+    let profile = a_made_profile_in(&home);
+
+    let asked_at = std::time::Instant::now();
+    let said = crate::profilestore::sign_in::standing(&profile, &ClaudeCodesAuthStatus);
+
+    assert_eq!(said, crate::profilestore::sign_in::Standing::SignedIn);
+    let waited = asked_at.elapsed();
+    assert!(
+        waited < crate::profilestore::sign_in::CHECK_LOCK_WAIT * 2,
+        "the check waited {waited:?} for the lock"
+    );
+    assert!(lock.is_dir(), "the other holder's lock stays");
+}

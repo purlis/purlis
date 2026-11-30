@@ -173,6 +173,9 @@ enum Status {
     Command {
         words: &'static [&'static str],
         sign_in: &'static str,
+        /// The state file in its config folder that the command may save as it starts, run
+        /// holding that file's lock so it leaves no lock behind ([`asked_holding_the_lock`]).
+        saves: Option<&'static str>,
     },
     /// A file of this name under its own folder in the profile's data folder: there, it is
     /// signed in; not there, it may still run on a model that needs no sign-in.
@@ -244,6 +247,7 @@ const FLOWS: [Flow; 3] = [
         status: Status::Command {
             words: &["auth", "status"],
             sign_in: ".credentials.json",
+            saves: Some(crate::sandbox::claude_wrap::STATE_FILE),
         },
     },
     Flow {
@@ -259,6 +263,7 @@ const FLOWS: [Flow; 3] = [
         status: Status::Command {
             words: &["login", "status"],
             sign_in: "auth.json",
+            saves: None,
         },
     },
     Flow {
@@ -324,11 +329,20 @@ pub fn standing(profile: &Profile, look: &dyn Look) -> Standing {
         return Standing::CannotTell;
     };
     match flow.status {
-        Status::Command { words, sign_in } => {
+        Status::Command {
+            words,
+            sign_in,
+            saves,
+        } => {
             let Some(program) = program_of(profile) else {
                 return Standing::CannotTell;
             };
-            match look.status(&program, words, &profile.env) {
+            let asked = || look.status(&program, words, &profile.env);
+            let said = match saves {
+                Some(state) => asked_holding_the_lock(profile, state, asked),
+                None => asked(),
+            };
+            match said {
                 Some(0) => Standing::SignedIn,
                 // A program that failed for its own reasons answers one too: signed out only
                 // with no sign-in of its in its folder.
@@ -356,6 +370,43 @@ pub fn standing(profile: &Profile, look: &dyn Look) -> Standing {
                 _ => Standing::CannotTell,
             }
         }
+    }
+}
+
+/// **How long a status command waits for the lock on its state file** (#8057): about as long
+/// as Claude Code 2.1.332 itself waits for a held one before it saves without it. Only a holder
+/// that keeps it past that, or a lock left by another run, is not waited for: the command is
+/// asked without the lock then, as it was before.
+pub const CHECK_LOCK_WAIT: Duration = Duration::from_secs(1);
+
+/// **What `asked` answers, asked holding the lock on the state file `state` in `profile`'s
+/// config folder** (#8057), where the profile names that folder.
+///
+/// Claude Code 2.1.332's `auth status` saves its first-run marks into a state file that lacks
+/// them (a new profile's, or one a keep wrote), under its own lock on the file, and then exits
+/// with that lock often still there. The chat started or the keep made next found it fresh, and
+/// waited for it to turn stale, up to
+/// [`STATE_LOCK_STALE`](crate::sandbox::claude_wrap::STATE_LOCK_STALE). Holding the lock, purlis
+/// leaves the command none of its own to make: it waits for the lock, saves without it, and
+/// answers as it would have. It saves nothing where the file has its marks, and then holding the
+/// lock costs it nothing. purlis lets go of only the lock it made itself.
+///
+/// A profile that names no config folder is asked without the lock, since its state file is the
+/// home's, which purlis does not hold.
+fn asked_holding_the_lock(
+    profile: &Profile,
+    state: &str,
+    asked: impl FnOnce() -> Option<i32>,
+) -> Option<i32> {
+    let config = crate::harness_declaration::builtin(&profile.kind)
+        .and_then(|d| folder(profile, d.folders.config_env.as_deref()));
+    match config {
+        Some(config) => crate::sandbox::claude_wrap::holding_state_lock(
+            &config.join(state),
+            CHECK_LOCK_WAIT,
+            asked,
+        ),
+        None => asked(),
     }
 }
 

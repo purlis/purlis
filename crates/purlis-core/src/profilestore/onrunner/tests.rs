@@ -902,6 +902,9 @@ fn a_profiles_settings_reach_the_runner_that_keeps_it_and_no_credential_file_doe
     assert_eq!(
         files,
         vec![
+            // purlis's own lock, taken as the keep asks Claude Code whether it is signed in
+            // (#8057): empty, and never sent.
+            PathBuf::from(".claude.json.purlis-lock"),
             PathBuf::from("CLAUDE.md"),
             PathBuf::from("agents/review.md"),
             PathBuf::from("settings.json"),

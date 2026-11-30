@@ -649,12 +649,38 @@ fn rewritten_under_lock(
     Ok(())
 }
 
+/// **`run`, run holding Claude Code's lock on the state file `state`** (#8057), waited for at
+/// most `wait`: what purlis runs that may save the file itself, so that a Claude Code that would
+/// save it under a lock of its own and exit before it lets go makes none. Where the lock is not
+/// taken in time, or the file has no folder to be in, `run` is run all the same, without it.
+pub(crate) fn holding_state_lock<T>(
+    state: &Path,
+    wait: std::time::Duration,
+    run: impl FnOnce() -> T,
+) -> T {
+    if state.parent().is_some_and(|folder| !folder.is_dir()) {
+        return run();
+    }
+    let held = StateLock::take(state, wait)
+        .inspect_err(|not| {
+            tracing::info!(
+                "purlis: a check runs without the state file's lock: {}",
+                not.why
+            );
+        })
+        .ok();
+    let answer = run();
+    drop(held);
+    answer
+}
+
 /// **How long purlis waits for Claude Code's lock on the state file** (#7947): past the
 /// [`STATE_LOCK_STALE`] mark, so that a lock a holder left as it stopped is always taken over
 /// within one wait, and only a holder still touching its lock outlasts it, for the keep to fail
-/// in words. Claude Code 2.1.332 leaves one now and then: one run of `claude auth status` in three
-/// on a new config folder exited with its `.claude.json.lock` still there, and the standing purlis
-/// asks of a runner runs it. A wait shorter than the stale mark failed the chat started next.
+/// in words. Claude Code 2.1.332 leaves one now and then: a run that saves the file can exit with
+/// its `.claude.json.lock` still there. purlis's own `claude auth status` check is run holding the
+/// lock, so it leaves none ([`holding_state_lock`], #8057); any other run of Claude Code on the
+/// profile still may.
 pub(crate) const STATE_LOCK_WAIT: std::time::Duration =
     STATE_LOCK_STALE.saturating_add(std::time::Duration::from_secs(2));
 
@@ -729,7 +755,9 @@ impl NotTaken {
 /// save of the file and reads the file again under. Made, the lock is purlis's until it is
 /// dropped, when the folder goes, if it is still the one purlis made. A held lock is waited for,
 /// up to the wait given; one not touched for [`STATE_LOCK_STALE`] is taken over. Purlis holds it
-/// far less than that, for one read and one write, so it never touches it.
+/// for less than that, so it never touches it: for one read and one write, or for one sign-in
+/// check ([`holding_state_lock`]), which is ended at
+/// [`PATIENCE`](crate::profilestore::sign_in::PATIENCE), the stale mark itself.
 ///
 /// No crate speaks this protocol, which is `proper-lockfile`'s, so it is written here: a folder
 /// made, looked at, and taken out again. Before it purlis takes its own lock, an exclusive
@@ -858,7 +886,9 @@ impl StateLock {
 
 /// The folder goes only while it is still the one purlis made. Between that look and the
 /// `rmdir` another holder could take it over and make its own, but only once purlis's own lock
-/// has already turned stale, past [`STATE_LOCK_STALE`], which one read and one write never reach.
+/// has already turned stale, past [`STATE_LOCK_STALE`], which one read and one write never reach,
+/// and a sign-in check reaches only in the instant before it is ended. A Claude Code that took
+/// it over then leaves its own, which turns stale as any other.
 impl Drop for StateLock {
     fn drop(&mut self) {
         if self.made.is_some() && identity(&self.path) == self.made {
