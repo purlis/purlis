@@ -373,7 +373,7 @@ function groupsOf<T extends { group?: string }>(items: readonly T[]): [string | 
 }
 
 /** **What a list's rows take from its room around their parts**, read off its first item. */
-interface RowRoomOf {
+interface RowEdges {
   /** The room's width less a row's content box: the list's padding, a scrollbar's gutter and the
    *  row's padding. */
   edge: number;
@@ -384,9 +384,9 @@ interface RowRoomOf {
   partFont: string;
 }
 
-const RowRoomOf = createContext<RowRoomOf | null>(null);
+const RowEdgesOf = createContext<RowEdges | null>(null);
 
-const sameRoom = (one: RowRoomOf | null, other: RowRoomOf) =>
+const sameRoom = (one: RowEdges | null, other: RowEdges) =>
   one !== null &&
   one.edge === other.edge &&
   one.gap === other.gap &&
@@ -406,7 +406,7 @@ function RowRoom({
   children: ReactNode;
 }) {
   const room = useCutRoom();
-  const [read, setRead] = useState<RowRoomOf | null>(null);
+  const [read, setRead] = useState<RowEdges | null>(null);
   useLayoutEffect(() => {
     const element = list.current;
     if (element === null || room.width <= 0) return;
@@ -419,7 +419,7 @@ function RowRoom({
       (parseFloat(style.paddingInlineStart) || 0) -
       (parseFloat(style.paddingInlineEnd) || 0);
     const trail = element.querySelector<HTMLElement>('[data-part="trail"]');
-    const next: RowRoomOf = {
+    const next: RowEdges = {
       edge: room.width - content,
       gap: parseFloat(style.columnGap) || 0,
       trailGap: trail === null ? 0 : parseFloat(getComputedStyle(trail).columnGap) || 0,
@@ -428,17 +428,19 @@ function RowRoom({
     // eslint-disable-next-line react-hooks/set-state-in-effect -- what it reads is its rows' layout, read before the paint
     setRead((was) => (sameRoom(was, next) ? was : next));
   }, [room, list]);
-  return <RowRoomOf.Provider value={read}>{children}</RowRoomOf.Provider>;
+  return <RowEdgesOf.Provider value={read}>{children}</RowEdgesOf.Provider>;
 }
 
 /**
  * **What an item's other parts take from its list's room**, for its name's `CutWords`: the row's
  * edge, its description, which never gives way (`dialog.css`), and its trail, each with its gap,
  * measured in the parts' font. Rounded up, so a name never runs past its box by a part's
- * fraction of a pixel. 0 until its list's rows are read, when its name is drawn whole.
+ * fraction of a pixel. Not `giveWay`'s: nothing in an item gives way but its name. The trail is
+ * drawn in every row, empty in a staying one, so its gap is always taken. 0 until its list's
+ * rows are read, before the paint (`RowRoom`), when the name is cut to the room's whole width.
  */
 function lessOf(
-  row: RowRoomOf | null,
+  row: RowEdges | null,
   measure: (text: string, font: string) => number,
   description: string,
   trail: readonly string[],
@@ -446,12 +448,8 @@ function lessOf(
   if (row === null) return 0;
   const width = (text: string) => Math.ceil(measure(text, row.partFont));
   const trailWidth =
-    trail.length === 0
-      ? 0
-      : row.gap +
-        trail.reduce((sum, one) => sum + width(one), 0) +
-        row.trailGap * (trail.length - 1);
-  return row.edge + row.gap + width(description) + trailWidth;
+    trail.reduce((sum, one) => sum + width(one), 0) + row.trailGap * Math.max(0, trail.length - 1);
+  return row.edge + 2 * row.gap + width(description) + trailWidth;
 }
 
 /** **Words the item's row is described by**, drawn nowhere: the row hears them (`RowHeard`). */
@@ -491,8 +489,9 @@ const NO_AGE = new Date(0);
 function ItemRowAt({ item, now }: { item: Item; now: Date | undefined }) {
   const size = item.going ? sizeWords(item.size, now ?? NO_AGE) : undefined;
   const room = useCutRoom();
-  const row = useContext(RowRoomOf);
-  const fate = item.going
+  const row = useContext(RowEdgesOf);
+  // What becomes of its branch, or why it stays: the words after its repo.
+  const then = item.going
     ? item.branch === "deleted"
       ? BRANCH_DELETED
       : BRANCH_KEPT
@@ -507,16 +506,17 @@ function ItemRowAt({ item, now }: { item: Item; now: Date | undefined }) {
       <RowLabel>
         <CutWords
           text={item.name}
-          less={lessOf(row, room.measure, `${item.repo} · ${fate}`, trail)}
+          less={lessOf(row, room.measure, `${item.repo} · ${then}`, trail)}
         />
       </RowLabel>
       <RowDescription>
         {item.repo} ·{" "}
-        {item.going ? (
-          <span data-confirm-fate="">{fate}</span>
-        ) : (
-          <span data-confirm-reason="">{fate}</span>
-        )}
+        <span
+          data-confirm-fate={item.going ? "" : undefined}
+          data-confirm-reason={item.going ? undefined : ""}
+        >
+          {then}
+        </span>
       </RowDescription>
       <RowTrail>
         {item.changed && (

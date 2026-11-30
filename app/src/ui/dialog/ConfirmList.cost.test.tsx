@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { countReactsCommits, renderedBy } from "../../reactCommits.testkit";
 import { pinClock } from "../../rowClock";
@@ -124,6 +124,36 @@ describe("the confirm list's cost, at 35 going (W1, W2)", () => {
       expect(draws("ItemRowAt")).toBe(0);
     } finally {
       pinClock(undefined);
+    }
+  });
+
+  it("draws each item's name a fixed number of times as its room is told its width", async () => {
+    // The room's observer says a width as a browser's does, after the list is laid out.
+    class Told {
+      constructor(private readonly told: ResizeObserverCallback) {}
+      observe(target: Element) {
+        const entry = { target, contentRect: { width: 560 } } as unknown as ResizeObserverEntry;
+        queueMicrotask(() => act(() => this.told([entry], this as unknown as ResizeObserver)));
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", Told);
+    try {
+      open();
+      await screen.findByRole("row", { name: /^28 more: scroll the list$/ });
+      await waitFor(() =>
+        expect(document.querySelectorAll('[data-part="cut-words"][data-fitted]')).toHaveLength(35),
+      );
+      expect({
+        ConfirmList: draws("ConfirmList"),
+        Items: draws("Items"),
+        ItemRow: draws("ItemRow"),
+        ItemRowAt: draws("ItemRowAt"),
+        RowRoom: draws("RowRoom"),
+      }).toEqual({ ConfirmList: 1, Items: 1, ItemRow: 35, ItemRowAt: 140, RowRoom: 4 });
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 

@@ -804,6 +804,13 @@ export const NamesCutAtWords: Story = {
           changed: true,
         },
         ...PUT_AWAY_GOES.slice(0, 4),
+        {
+          id: "a-short-one",
+          name: "Chat pane band rows",
+          repo: "site",
+          branch: "kept",
+          size: known(0.4 * GB),
+        },
         { ...FOLDERS[12], branch: "kept", size: unmeasured },
       ],
       stays: [
@@ -822,6 +829,14 @@ export const NamesCutAtWords: Story = {
     );
     await expect(long).toHaveLength(2);
     for (const name of long) await expect(name.dataset.cut).toBe("true");
+    // A name that fits is drawn whole.
+    const short = [...dialog.querySelectorAll<HTMLElement>('[data-part="cut-words"]')].find(
+      (one) => one.querySelector(".sr-only")?.textContent === "Chat pane band rows",
+    );
+    await expect(short?.dataset.cut).toBeUndefined();
+    await expect(short?.querySelector('[aria-hidden="true"]')).toHaveTextContent(
+      /^Chat pane band rows$/,
+    );
     // No label the stylesheet cuts: each is a name cut at words, or fits whole.
     const labels = [...dialog.querySelectorAll<HTMLElement>('[data-part="label"]')];
     const cutByCss = labels.filter(
