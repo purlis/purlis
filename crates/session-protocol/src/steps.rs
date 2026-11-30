@@ -392,7 +392,7 @@ pub struct Step {
     /// Whether this step still runs, shared with every [`Context`] made inside it, so a context
     /// kept past its step names it no more.
     running: OnceLock<Arc<AtomicBool>>,
-    /// Its place among the steps under way for a Start ([`under_way`]), while it runs.
+    /// Its place among the steps under way for a Start ([`under_way_for`]), while it runs.
     under_way: Option<u64>,
 }
 
@@ -422,12 +422,6 @@ pub fn under_way_for(id: &StartId) -> Option<&'static str> {
         .rev()
         .find(|one| one.start.id == *id && one.start.running().is_some())
         .map(|one| one.name)
-}
-
-/// **The Start this thread works for**, while it runs ([`starting`]): what a start named by its
-/// asker before it began goes on under, rather than minting another.
-pub fn named_start() -> Option<StartId> {
-    start_now().map(|start| start.id)
 }
 
 /// One step a [`Context`] is inside, and whether it still runs.

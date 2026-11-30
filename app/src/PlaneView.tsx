@@ -4464,8 +4464,7 @@ export const PlaneView = memo(function PlaneView({
    * or `undefined` once the chat is on a tab. `filedIn` names the strip the tab goes on when the
    * caller has just focused one this render cannot see yet.
    */
-  /** The Start the picker's last press made (#7865), for the start call and the dialog's read. */
-  const startIdNow = useRef<string | undefined>(undefined);
+  /** The Start the picker's last press made (#7865), whose step its dialog reads. */
   const [pickedStart, setPickedStart] = useState<string | undefined>();
   const startOn = useCallback(
     async (
@@ -4479,6 +4478,9 @@ export const PlaneView = memo(function PlaneView({
       filedIn?: string,
       withoutSandbox: WithoutSandbox | null = null,
       runsOn: RunsOnPick | null = null,
+      // The Start this call makes (#7865): each call a new one, unless its caller named it, as
+      // the picker does to read its step by it.
+      startId: string = mintStartId(),
     ): Promise<LimitRefused | undefined> => {
       // A tab asked for in one directory starts there; everything else starts where the
       // explorer's pick says (charter-app#174).
@@ -4511,8 +4513,8 @@ export const PlaneView = memo(function PlaneView({
             new_branch: newBranch,
             without_sandbox: withoutSandbox,
             ...(runsOn === null ? {} : { runs_on: runsOn }),
-            // This press's Start, whose step the dialog reads (#7865).
-            ...(startIdNow.current === undefined ? {} : { start: startIdNow.current }),
+            // This call's Start, whose steps name it (#7865).
+            start: startId,
           },
           STARTING_SIZE.columns,
           STARTING_SIZE.rows,
@@ -4603,7 +4605,6 @@ export const PlaneView = memo(function PlaneView({
       const thisStart = ++startRun.current;
       // This press's Start (#7865): its steps name it, and the dialog reads its step by it.
       const startId = mintStartId();
-      startIdNow.current = startId;
       setPickedStart(startId);
       setStarting(true);
       const started = await startOn(
@@ -4617,6 +4618,7 @@ export const PlaneView = memo(function PlaneView({
         undefined,
         withoutSandbox,
         runsOn,
+        startId,
       ).finally(() => {
         if (startRun.current !== thisStart) return;
         startingNow.current = false;

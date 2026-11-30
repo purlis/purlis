@@ -4,8 +4,9 @@
 //! **Where a chat's start has got to** (#7865 part 2): the step of the step contract under way for
 //! the Start the window named as the person pressed Start (`Boxes::start`), which Start chat says
 //! in plain words while it waits, with the seconds since Start was pressed. Keyed by that Start,
-//! so another start's step is never said of this one. Read from what the steps keep in memory while each runs
-//! (`steps::under_way`); a step a runner makes on its own machine is not among them.
+//! so another start's step is never said of this one. Read from what the steps keep in memory
+//! while each runs (`steps::under_way_for`); a step a runner makes on its own machine is not
+//! among them.
 
 /// **The step under way for the Start `start`**, by its name in the step contract
 /// (`runner_start`), or none: it has not begun one, has ended, or `start` names no Start.

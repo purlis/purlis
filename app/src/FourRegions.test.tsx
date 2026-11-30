@@ -496,6 +496,8 @@ describe("the four regions", () => {
       // The workspace's own directory is in no repo: nothing to cut, and nothing asked for.
       { show_footer: false, new_branch: false, without_sandbox: null, start },
     ]);
+    // Each press a Start of its own: two starts never log under one id (#7864's join).
+    expect(new Set(boxes().map((one) => (one as { start: string }).start)).size).toBe(3);
   });
 
   it("cuts a new branch from a repo's menu, and new chats start on it (GL-1)", async () => {
