@@ -73,6 +73,11 @@ describe("bursts and switches", () => {
     });
   }
 
+  // L3's "other panes responsive": a pane on screen beside the burst, typed into while it lands.
+  // The typing pane is opened in a tab of its own and moved beside the bursting one (placement
+  // mode, #4764), as the pane switch below has it: this plane declares no harness, so Split
+  // right asks for one and opens no pane (#8367). What is measured is the pane beside, not how
+  // it got there.
   it("13 MB in one pane: typing in the pane beside it, and the longest frame", async () => {
     nextLoad(
       ["--corpus", corpus, "--loops", "99", "--wait-for-input"].concat([
@@ -81,13 +86,12 @@ describe("bursts and switches", () => {
         "--interactive",
       ]),
     );
-    const { session: bursting } = await openTab();
+    const { session: bursting, tab } = await openTab();
     nextLoad(["--synthetic", "4096", "--sentinel", "BESIDE-READY", "--interactive"]);
-    const { session: typing } = await job<{ session: number }>({
-      kind: "split",
-      direction: "Split right",
-      sentinel: "BESIDE-READY",
-    });
+    const { session: typing } = await openTab();
+    // Two panes side by side need the room a split does, or the drop beside is refused.
+    await roomForTwoPanes();
+    await job({ kind: "move beside", session: typing, tab });
     await frame(bursting);
     await sleep(500);
 
@@ -249,7 +253,13 @@ describe("bursts and switches", () => {
     };
   });
 
-  it("split: pressed until the new pane has painted", async () => {
+  // **Not measured** (#8367): the split command itself, which no budget names. A split asks for a
+  // harness, always (`PlaneView`'s `ask`): in this plane, which declares none, the harness setup
+  // tab (FR-29c, D-963-2), which opens no pane; in one that declares a harness, the picker, which
+  // waits for a Start. No plane config makes a split open a pane without one of them, and timing
+  // the picker's Start too would be another case (L14 times the picker's open). Until a split
+  // can open a pane by itself, this has nothing of its own to time.
+  it.skip("split: pressed until the new pane has painted", async () => {
     nextLoad(["--synthetic", "4096", "--sentinel", "SPLIT-FIRST", "--interactive"]);
     await openTab();
 

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type * as Bench from "./bench";
 import { dropPane, PlacingHere, STRIP, TAB, usePaneDrag } from "./paneDrag";
 import type { DropContext } from "./paneDrop";
-import { contentsOf, noTabs, openTab, type Tabs } from "./tabs";
+import { contentsOf, type Layout, noTabs, openTab, type Tabs } from "./tabs";
 
 /**
  * **The bench's `move beside`: two shells in one tab, as a person puts them there** (run
@@ -97,8 +97,33 @@ function Shell({
 }
 
 /** Two tabs, a shell each, the second in front, as two `next pane`s leave them. */
-function Window({ heard }: { heard: (tabs: Tabs) => void }) {
-  const first = openTab(openTab(noTabs(), 1, "1", "shell"), 2, "2", "shell");
+function twoShells(): Tabs {
+  return openTab(openTab(noTabs(), 1, "1", "shell"), 2, "2", "shell");
+}
+
+/** Two tabs: the first with shells 1 and 3 side by side, as one `move beside` leaves them, and
+ *  the second, in front, with shell 2. */
+function threeShells(): Tabs {
+  const tabs = twoShells();
+  const [first] = tabs.order;
+  const one = tabs.byId[first];
+  const pane = tabs.named.panes + 1;
+  const layout: Layout = {
+    kind: "split",
+    direction: "row",
+    children: [
+      one.layout,
+      { kind: "pane", pane, content: { kind: "session", session: 3, chat: "3" } },
+    ],
+  };
+  return {
+    ...tabs,
+    byId: { ...tabs.byId, [first]: { ...one, layout } },
+    named: { ...tabs.named, panes: pane },
+  };
+}
+
+function Window({ heard, first = twoShells() }: { heard: (tabs: Tabs) => void; first?: Tabs }) {
   const [tabs, setTabs] = useState(first);
   const now = useRef(first);
   const change = useCallback(
@@ -175,6 +200,46 @@ it("moves the shell in front beside the other tab's, so both are panes of that t
     ),
   ).toEqual([1, 2]);
   expect(document.querySelectorAll('[data-testid="pane"]')).toHaveLength(2);
+});
+
+it("puts the shell below the pane of the session it is asked to be beside, of several", async () => {
+  let last: Tabs | undefined;
+  render(<Window heard={(tabs) => (last = tabs)} first={threeShells()} />);
+
+  const state = await finished({
+    kind: "move beside",
+    session: 2,
+    tab: "shells 1",
+    beside: 3,
+    place: "bottom",
+    patienceMs: 1_000,
+  });
+
+  expect(state.trouble).toBeUndefined();
+  const tabs = last as Tabs;
+  const into = tabs.byId[tabs.order[0]].layout;
+  const sessionIn = (layout: Layout) =>
+    layout.kind === "pane" && layout.content.kind === "session" ? layout.content.session : 0;
+  // Shell 1 stays where it was; 3 and, under it, 2 share the right-hand side.
+  expect(into.kind === "split" && into.direction).toBe("row");
+  const right = into.kind === "split" ? into.children[1] : into;
+  expect(right.kind === "split" && right.direction).toBe("column");
+  expect(right.kind === "split" ? right.children.map(sessionIn) : []).toEqual([3, 2]);
+});
+
+it("says so when the session it is asked to be beside has no pane in that tab", async () => {
+  render(<Window heard={() => undefined} />);
+
+  const state = await finished({
+    kind: "move beside",
+    session: 2,
+    tab: "shells 1",
+    beside: 7,
+    place: "bottom",
+    patienceMs: 300,
+  });
+
+  expect(state.trouble).toMatch(/offered no place below session 7's pane for session 2/);
 });
 
 it("says so when no tab on the strip is called what it was asked for", async () => {
