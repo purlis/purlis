@@ -122,6 +122,7 @@ fn defines(line: &str, name: &str) -> bool {
 
 #[test]
 fn each_repos_model_type_is_defined_once_in_core() {
+    purlis_core::unsteered!();
     let core = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
     rust_files(&core.join("src"), &mut files);
@@ -139,22 +140,33 @@ fn each_repos_model_type_is_defined_once_in_core() {
             });
         tail.to_string_lossy().replace('\\', "/")
     };
+    // Each file is read once, and only its lines that open a `struct` or an `enum` are kept.
+    let sources: Vec<(String, Vec<String>)> = files
+        .iter()
+        .map(|file| {
+            let source = std::fs::read_to_string(file).expect("a readable source");
+            let kinds = source
+                .lines()
+                .filter(|line| line.contains("struct ") || line.contains("enum "))
+                .map(str::to_owned)
+                .collect();
+            (named(file), kinds)
+        })
+        .collect();
     let mut wrong = Vec::new();
     for (name, home) in OWNED {
-        let mut at: Vec<String> = Vec::new();
-        for file in &files {
-            let source = std::fs::read_to_string(file).expect("a readable source");
-            let count = source.lines().filter(|line| defines(line, name)).count();
-            for _ in 0..count {
-                at.push(named(file));
+        let mut at: Vec<&str> = Vec::new();
+        for (file, lines) in &sources {
+            for _ in lines.iter().filter(|line| defines(line, name)) {
+                at.push(file);
             }
         }
-        let homes = at.iter().filter(|f| f.as_str() == *home).count();
+        let homes = at.iter().filter(|f| **f == *home).count();
         if homes != 1 {
             wrong.push(format!("{name}: {homes} definitions in {home}, not one"));
         }
-        for file in at.iter().filter(|f| f.as_str() != *home) {
-            if !HOMONYMS.contains(&(name, file.as_str())) {
+        for file in at.iter().filter(|f| **f != *home) {
+            if !HOMONYMS.contains(&(name, *file)) {
                 wrong.push(format!("{name}: defined again in {file}"));
             }
         }
@@ -168,6 +180,7 @@ fn each_repos_model_type_is_defined_once_in_core() {
 
 #[test]
 fn notify_is_not_a_core_dependency() {
+    purlis_core::unsteered!();
     let manifest =
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
             .expect("core's manifest");
