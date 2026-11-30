@@ -870,7 +870,7 @@ const REGENERATED_AT: [&str; 3] = [
 /// Vite's cache. A `logs/` counts beside a `package.json` holding only logs (#7406). Nothing
 /// else counts, a build's copy of a tracked folder included (ADR 0110, amended 2026-11-28;
 /// a repo will declare such folders, #8013). None counts with a repository inside it.
-fn regenerated(folder: &Path, path: &str) -> bool {
+pub(crate) fn regenerated(folder: &Path, path: &str) -> bool {
     let Some(dir) = path.strip_suffix('/') else {
         return false;
     };
