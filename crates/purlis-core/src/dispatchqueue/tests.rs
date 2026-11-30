@@ -422,3 +422,47 @@ fn only_a_harness_that_runs_purlis_s_tools_outside_its_sandbox_has_tools_that_qu
         ToolPath::KeptOut
     );
 }
+
+/// #8339 round 2: an acknowledgement with no words keeps its shape. It folds no older note,
+/// since it would have to gain a text to say so: on a full queue it is refused as one more
+/// message, and the notes it would have folded still wait.
+#[test]
+fn an_acknowledgement_with_no_words_folds_nothing_and_gains_no_text() {
+    let (_root, socket, token) = project(3, "tok-three");
+    for n in 0..MOST_QUEUED {
+        queue(&socket, 3, &token, note(&format!("note {n}")), 1).expect("queued");
+    }
+    let ack = Queued::Note {
+        text: None,
+        ack: Some(7),
+    };
+
+    let refused = queue(&socket, 3, &token, ack, 2).expect_err("full");
+
+    assert!(matches!(refused, Unqueued::Full));
+    let left = messages(waiting(&socket, 3));
+    assert_eq!(left.len(), MOST_QUEUED, "nothing folded");
+    assert!(
+        left.iter()
+            .all(|one| matches!(&one.what, Queued::Note { text: Some(_), ack: None })),
+        "{left:?}"
+    );
+}
+
+/// #8339 round 2: a queue that has not changed is not read again for its count of notes. A
+/// file changed in place, which purlis never does, shows it: the count stays what was read,
+/// until a message queued moves the folder, and it is all read again.
+#[test]
+fn the_notes_waiting_of_an_unchanged_queue_are_not_read_again() {
+    let (_root, socket, token) = project(3, "tok-three");
+    queue(&socket, 3, &token, note("one"), 20).expect("queued");
+    queue(&socket, 3, &token, note("two"), 30).expect("queued");
+    assert_eq!(notes_waiting(&socket, 3), Some((2, 20)));
+    let oldest = messages(waiting(&socket, 3)).remove(0).path;
+
+    std::fs::write(&oldest, b"not a message").expect("written in place");
+    assert_eq!(notes_waiting(&socket, 3), Some((2, 20)), "not read again");
+
+    queue(&socket, 3, &token, note("three"), 40).expect("queued");
+    assert_eq!(notes_waiting(&socket, 3), Some((2, 30)), "read again");
+}

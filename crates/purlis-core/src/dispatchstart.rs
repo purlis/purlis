@@ -15,11 +15,14 @@
 //! is waited on, and one it answered is answered the same way, so the task starts once and
 //! every ask of it hears for certain whether it did.
 //!
-//! **What is kept, and for how long.** What the app chooses to keep ([`Starting::answered`]):
-//! the app keeps a task that started, for [`KEPT_FOR`], and not a refusal or a hold, which
-//! asking again may answer otherwise. The tokens are kept by the asking chat's number, so one chat's token says nothing
-//! of another's, and at most [`MOST_KEPT`] of them, the oldest let go first. They are kept in
-//! the app's memory only: an app started since has none.
+//! **What is kept, and for how long.** The app says how long each answer is kept
+//! ([`Starting::answered`]): a task that started, for [`KEPT_FOR`]; a hold or a wait on memory,
+//! for [`ANSWERED_AGAIN_FOR`], so a try asked just after is not held a second time (#8339); a
+//! refusal not at all, since asking again may answer otherwise. **Whatever it is, every ask
+//! already waiting on the start is handed it**, so none of them starts the dispatch again. The
+//! tokens are kept by the asking chat's number, so one chat's token says nothing of another's,
+//! and at most [`MOST_KEPT`] of them, the oldest let go first. They are kept in the app's memory
+//! only: an app started since has none.
 
 use std::collections::HashMap;
 use std::sync::{Condvar, Mutex, PoisonError};
@@ -28,6 +31,16 @@ use std::time::{Duration, Instant};
 /// How long the app keeps what it answered a start token: a dispatch run again within it is
 /// answered with the task it started, not started again.
 pub const KEPT_FOR: Duration = Duration::from_secs(30 * 60);
+
+/// How long a hold or a wait on memory is answered again for its token (#8339): long enough
+/// for every try of one run of the command, which asks again within seconds, and short enough
+/// that a dispatch run again after the person answered the hold is decided again.
+pub const ANSWERED_AGAIN_FOR: Duration = Duration::from_secs(60);
+
+/// How long an answer, however briefly kept, stays for the asks that waited on its start to
+/// read it: a woken ask takes the lock again after others may have, and one of them must not
+/// let the answer go first.
+const HANDED_TO_WAITERS_FOR: Duration = Duration::from_secs(10);
 
 /// The most start tokens the app keeps at once.
 pub const MOST_KEPT: usize = 1024;
@@ -88,8 +101,8 @@ pub fn well_formed(token: &str) -> bool {
 enum Entry<A> {
     /// Being started now.
     Starting,
-    /// Answered, at this instant.
-    Answered(A, Instant),
+    /// Answered, at this instant, kept for so long for a new ask of the token.
+    Answered(A, Instant, Duration),
 }
 
 /// **What the app answered each start token** (see the module): `A` is its answer.
@@ -133,13 +146,19 @@ impl<A: Clone> Starts<A> {
         let key = (chat, token.to_owned());
         let until = Instant::now() + patience;
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        // Whether this ask waited on a start of the token: then any answer found after is that
+        // start's, and is this ask's, however briefly it is kept.
+        let mut waited = false;
         loop {
             let now = Instant::now();
             match kept.get(&key) {
-                Some(Entry::Answered(answer, at)) if now.duration_since(*at) < KEPT_FOR => {
+                Some(Entry::Answered(answer, at, kept_for))
+                    if waited || now.duration_since(*at) < *kept_for =>
+                {
                     return Begun::Known(answer.clone());
                 }
                 Some(Entry::Starting) => {
+                    waited = true;
                     let Some(left) = until.checked_duration_since(now).filter(|d| !d.is_zero())
                     else {
                         return Begun::StillStarting;
@@ -163,18 +182,21 @@ impl<A: Clone> Starts<A> {
     }
 }
 
-/// Makes room for one more: every answer past [`KEPT_FOR`] is let go, and then, while
-/// [`MOST_KEPT`] are kept still, the oldest answer.
+/// Makes room for one more: every answer past how long it is kept (and past
+/// [`HANDED_TO_WAITERS_FOR`]) is let go, and then, while [`MOST_KEPT`] are kept still, the
+/// oldest answer.
 fn let_go_of_the_oldest<A>(kept: &mut HashMap<(u32, String), Entry<A>>, now: Instant) {
     kept.retain(|_, entry| match entry {
-        Entry::Answered(_, at) => now.duration_since(*at) < KEPT_FOR,
+        Entry::Answered(_, at, kept_for) => {
+            now.duration_since(*at) < (*kept_for).max(HANDED_TO_WAITERS_FOR)
+        }
         Entry::Starting => true,
     });
     while kept.len() >= MOST_KEPT {
         let oldest = kept
             .iter()
             .filter_map(|(key, entry)| match entry {
-                Entry::Answered(_, at) => Some((key.clone(), *at)),
+                Entry::Answered(_, at, _) => Some((key.clone(), *at)),
                 Entry::Starting => None,
             })
             .min_by_key(|(_, at)| *at)
@@ -190,9 +212,9 @@ fn let_go_of_the_oldest<A>(kept: &mut HashMap<(u32, String), Entry<A>>, now: Ins
 }
 
 impl<A> Starting<'_, A> {
-    /// **The start was answered `answer`**: kept for its token where `keep` (it started or
-    /// held something), let go where not (a refusal), and every ask waiting on it is woken.
-    pub fn answered(mut self, answer: A, keep: bool) {
+    /// **The start was answered `answer`**: answered again to a new ask of its token for
+    /// `kept_for` (zero for none), and handed to every ask waiting on it, which is woken.
+    pub fn answered(mut self, answer: A, kept_for: Duration) {
         let Some(key) = self.key.take() else {
             return;
         };
@@ -201,11 +223,7 @@ impl<A> Starting<'_, A> {
             .kept
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if keep {
-            kept.insert(key, Entry::Answered(answer, Instant::now()));
-        } else {
-            kept.remove(&key);
-        }
+        kept.insert(key, Entry::Answered(answer, Instant::now(), kept_for));
         drop(kept);
         self.starts.changed.notify_all();
     }

@@ -403,10 +403,12 @@ fn foldable(what: &Queued) -> bool {
 }
 
 /// **Removes chat `chat`'s older plain notes, for `newer` to stand in for** (#8260): how many
-/// were removed. Nothing is removed unless `newer` is a note itself. Each is retired, never
-/// marked delivered, so the floor of the chat's numbers stays where it is.
+/// were removed. Nothing is removed unless `newer` is a note with words of its own, which can
+/// say how many it stands for: an acknowledgement with none keeps its shape and folds nothing
+/// (#8339). Each is retired, never marked delivered, so the floor of the chat's numbers stays
+/// where it is.
 fn fold_older_notes(spool: &Path, chat: u32, newer: &Queued) -> usize {
-    if !matches!(newer, Queued::Note { .. }) {
+    if !matches!(newer, Queued::Note { text: Some(_), .. }) {
         return 0;
     }
     waiting_in(spool, chat)
@@ -420,24 +422,26 @@ fn fold_older_notes(spool: &Path, chat: u32, newer: &Queued) -> usize {
 }
 
 /// What a note that stands in for `folded` older ones says: its own words, and how many it
-/// stands for, where that still fits a message's bounds ([`crate::dispatchtalk::text`]).
+/// stands for, where that still fits a message's bounds ([`crate::dispatchtalk::text`]). Only a
+/// note with words folds ([`fold_older_notes`]); anything else is as it was.
 fn with_folded(what: Queued, folded: usize) -> Queued {
-    let Queued::Note { text, ack } = what else {
+    let Queued::Note {
+        text: Some(text),
+        ack,
+    } = what
+    else {
         return what;
     };
-    let said = folded_said(folded);
-    let text = match text {
-        Some(text) => {
-            let longer = format!("{text}\n\n{said}");
-            Some(if crate::dispatchtalk::text(&longer).is_ok() {
-                longer
-            } else {
-                text
-            })
-        }
-        None => Some(said),
+    let longer = format!("{text}\n\n{}", folded_said(folded));
+    let text = if crate::dispatchtalk::text(&longer).is_ok() {
+        longer
+    } else {
+        text
     };
-    Queued::Note { text, ack }
+    Queued::Note {
+        text: Some(text),
+        ack,
+    }
 }
 
 /// The line a folded note ends with: how many older notes it stands for.
@@ -456,10 +460,49 @@ pub fn folded_said(folded: usize) -> String {
 /// **How many progress notes chat `chat` has waiting for the app, and when the oldest was
 /// queued** (#8260): what its asking chat's task list says of a task whose notes are delayed.
 /// `None` where none waits.
+///
+/// **A queue that has not changed is not read again** (#8339): a busy app's list would read and
+/// check up to [`MOST_QUEUED`] files of every task each time it is asked. What was counted is
+/// kept by the queue folder's modified time, which every message queued, delivered or retired
+/// moves, since each is a file made or removed there and none is ever rewritten.
 pub fn notes_waiting(socket: &Path, chat: u32) -> Option<(usize, i64)> {
+    use std::sync::{Mutex, PoisonError};
+    type Counted = Option<(usize, i64)>;
+    type Seen = std::collections::HashMap<std::path::PathBuf, (std::time::SystemTime, Counted)>;
+    static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+    /// The most queue folders whose count is kept: past it, every one is counted again.
+    const MOST_SEEN: usize = 1024;
+
+    let dir = dir_for(socket, chat);
+    let seen = || SEEN.lock().unwrap_or_else(PoisonError::into_inner);
     if !holds(socket, chat) {
+        if let Some(seen) = seen().as_mut() {
+            seen.remove(&dir);
+        }
         return None;
     }
+    // Read before the count, so a message that moves the folder meanwhile is counted next time.
+    let modified = std::fs::metadata(&dir).and_then(|meta| meta.modified()).ok();
+    if let Some(modified) = modified
+        && let Some((at, counted)) = seen().as_ref().and_then(|seen| seen.get(&dir).copied())
+        && at == modified
+    {
+        return counted;
+    }
+    let counted = count_notes_waiting(socket, chat);
+    if let Some(modified) = modified {
+        let mut seen = seen();
+        let seen = seen.get_or_insert_with(Seen::new);
+        if seen.len() >= MOST_SEEN {
+            seen.clear();
+        }
+        seen.insert(dir, (modified, counted));
+    }
+    counted
+}
+
+/// [`notes_waiting`], read off every message waiting.
+fn count_notes_waiting(socket: &Path, chat: u32) -> Option<(usize, i64)> {
     let notes: Vec<i64> = waiting(socket, chat)
         .into_iter()
         .filter_map(|found| match found {

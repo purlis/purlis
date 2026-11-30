@@ -61,7 +61,7 @@ fn a_token_asked_again_while_it_starts_and_after_is_answered_what_the_first_star
     };
     std::thread::sleep(Duration::from_millis(50));
     started.fetch_add(1, Ordering::SeqCst);
-    first.answered(9, true);
+    first.answered(9, KEPT_FOR);
 
     assert_eq!(again.join().unwrap(), 9, "the waiting ask hears chat 9");
     assert!(matches!(
@@ -82,7 +82,7 @@ fn a_refusal_is_not_kept_and_a_start_dropped_on_the_way_is_let_go() {
     let Begun::Fresh(refused) = starts.begin(3, "t", Duration::ZERO) else {
         panic!("fresh");
     };
-    refused.answered(0, false);
+    refused.answered(0, Duration::ZERO);
     let Begun::Fresh(dropped) = starts.begin(3, "t", Duration::ZERO) else {
         panic!("a refusal is asked again");
     };
@@ -112,7 +112,7 @@ fn at_most_so_many_answers_are_kept_and_the_oldest_goes_first() {
         let Begun::Fresh(start) = starts.begin(3, &n.to_string(), Duration::ZERO) else {
             panic!("fresh");
         };
-        start.answered(1, true);
+        start.answered(1, KEPT_FOR);
     }
     assert!(matches!(
         starts.begin(3, "0", Duration::ZERO),
@@ -122,4 +122,50 @@ fn at_most_so_many_answers_are_kept_and_the_oldest_goes_first() {
         starts.begin(3, &MOST_KEPT.to_string(), Duration::ZERO),
         Begun::Known(1)
     ));
+}
+
+/// #8339 round 2: an ask waiting on a start whose answer is not kept long (a hold, a wait on
+/// memory, a refusal) is handed that answer, and starts nothing of its own: a hold it started
+/// again would be queued twice.
+#[test]
+fn an_ask_waiting_on_a_start_hears_its_answer_even_one_not_kept_and_starts_nothing() {
+    let starts: Arc<Starts<u32>> = Arc::default();
+    let Begun::Fresh(first) = starts.begin(3, "t", Duration::ZERO) else {
+        panic!("nothing was kept for it yet");
+    };
+    let again = {
+        let starts = Arc::clone(&starts);
+        std::thread::spawn(
+            move || match starts.begin(3, "t", Duration::from_secs(30)) {
+                Begun::Known(answer) => answer,
+                Begun::Fresh(_) => 0,
+                Begun::StillStarting => u32::MAX,
+            },
+        )
+    };
+    std::thread::sleep(Duration::from_millis(50));
+    first.answered(7, Duration::ZERO);
+
+    assert_eq!(again.join().unwrap(), 7, "the waiting ask hears the hold");
+}
+
+/// #8339 round 2: a hold or a wait on memory is answered again for [`ANSWERED_AGAIN_FOR`], so
+/// an ask just after it is not queued a second time, and decided again after.
+#[test]
+fn an_answer_kept_briefly_is_answered_again_within_it_and_decided_again_after() {
+    let starts: Starts<u32> = Starts::default();
+    let Begun::Fresh(held) = starts.begin(3, "t", Duration::ZERO) else {
+        panic!("fresh");
+    };
+    held.answered(5, Duration::from_millis(40));
+    assert!(matches!(
+        starts.begin(3, "t", Duration::ZERO),
+        Begun::Known(5)
+    ));
+    std::thread::sleep(Duration::from_millis(60));
+    assert!(matches!(
+        starts.begin(3, "t", Duration::ZERO),
+        Begun::Fresh(_)
+    ));
+    assert!(ANSWERED_AGAIN_FOR >= Duration::from_secs(60));
 }

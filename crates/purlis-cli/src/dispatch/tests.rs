@@ -370,3 +370,27 @@ fn only_a_read_a_close_and_a_read_receipt_may_be_asked_twice() {
         within_secs: 1
     }));
 }
+
+/// #8339 round 2: a refusal on a try after the first never says nothing was started, since
+/// the first try, which the app did not answer in time, may have started or held the task. It
+/// says so, and that the same dispatch run again is found by its start token. The first try's
+/// refusal still says nothing was started.
+#[test]
+fn a_refusal_on_a_later_try_never_says_nothing_was_started() {
+    let why = "this chat's ticket was already spent";
+    assert!(refused_on_try(why, 1).ends_with(NOTHING));
+    for tries in [2, 5] {
+        let said = refused_on_try(why, tries);
+        assert!(
+            !said.to_lowercase().contains("nothing was started"),
+            "{said}"
+        );
+        assert!(said.contains("may have started or held the task"), "{said}");
+        assert!(said.contains("same start token"), "{said}");
+    }
+    assert!(
+        !gone_on_a_later_try()
+            .to_lowercase()
+            .contains("nothing was started")
+    );
+}

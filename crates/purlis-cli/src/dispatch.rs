@@ -448,10 +448,17 @@ pub fn send(
         each: within,
         total: within + A_START_IS_ASKED_AGAIN_FOR,
     });
+    let mut this_try = 0;
     let (asked, tries) = tried(patience, |within| {
-        // An app whose socket is gone is not busy: nothing listens, so nothing started.
+        this_try += 1;
+        // An app whose socket is gone is not busy: nothing listens, so nothing started by this
+        // try, though an earlier try's may have.
         if !its_socket_is_there() {
-            return Err(Failed::Refused(no_app()));
+            return Err(Failed::Refused(if this_try > 1 {
+                gone_on_a_later_try()
+            } else {
+                no_app()
+            }));
         }
         let mut asking = match crate::handoff::ticketed_within(
             crate::handoff::A_BUSY_APP_TAKES_AT_MOST.min(within),
@@ -460,7 +467,9 @@ pub fn send(
                 dispatch.ticket = ticket;
                 asking
             }
-            Ticketed::Refused(why) => return Err(Failed::Refused(app_refused(&why))),
+            Ticketed::Refused(why) => {
+                return Err(Failed::Refused(refused_on_try(&why, this_try)));
+            }
             Ticketed::NoApp => return Err(Failed::NoAnswer(Silence::NotReached)),
         };
         asking
@@ -538,7 +547,7 @@ pub fn send(
         // Held, not refused: every check let it through, and it waits on this machine's memory
         // (#1467). Not a failure either.
         Ok(Answer::WaitingOnMemory { to }) => Ok(waiting_on_memory(to.as_deref(), &name)),
-        Ok(Answer::No { why }) => Err(app_refused(&why)),
+        Ok(Answer::No { why }) => Err(refused_on_try(&why, tries)),
         Ok(
             Answer::Ticket { .. }
             | Answer::Opened { .. }
@@ -724,6 +733,34 @@ fn app_refused(why: &str) -> String {
     } else {
         format!("{SAYS} {why} {NOTHING}")
     }
+}
+
+/// What a refusal on try `tries` says (#8339). On the first, that nothing was started. On a
+/// later one **never that**: the first try, which the app did not answer in time, may have
+/// started or held the task, as `close` says of a close asked again.
+fn refused_on_try(why: &str, tries: u32) -> String {
+    if tries > 1 {
+        format!("{SAYS} {} {AN_EARLIER_TRY}", whole(why))
+    } else {
+        app_refused(why)
+    }
+}
+
+/// What a refusal after the first try adds, in place of [`NOTHING`].
+const AN_EARLIER_TRY: &str = "The app did not answer this dispatch at first, so purlis asked \
+     again; the first ask may have started or held the task already. Running the same dispatch \
+     again is safe: it carries the same start token, so the app answers with what the first ask \
+     started or held, and starts nothing more. `purlis dispatch list` shows where it stands.";
+
+/// What a try after the first is told where the app's socket has gone: the first ask may have
+/// started or held the task, and an app started since keeps no start token, so it is checked
+/// before it is asked again.
+fn gone_on_a_later_try() -> String {
+    format!(
+        "{SAYS} the purlis app stopped answering while purlis asked again. The first ask may \
+         have started or held the task already: once the app is back, check `purlis dispatch \
+         list` before dispatching it again."
+    )
 }
 
 fn no_app() -> String {
@@ -2070,3 +2107,4 @@ fn read_brief() -> Result<String, String> {
 
 #[cfg(test)]
 mod tests;
+
