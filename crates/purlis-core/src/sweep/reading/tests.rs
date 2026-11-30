@@ -1,0 +1,234 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+use std::path::{Path, PathBuf};
+use std::sync::{Condvar, Mutex};
+
+use super::*;
+use crate::dispatchplace::OpenChats;
+use crate::finished::Forges;
+use crate::forklock::counting;
+use crate::pieces::Who;
+use crate::sweep::{Asked, Asker, BranchPolicy, Counting, Limits, Mode, Scope, Trigger};
+use crate::testgit;
+use crate::worktree::git::Isolated;
+
+/// Where the judges are: how many run now, the most at once, how many began, and a count
+/// that moves each time a batch is let go.
+#[derive(Default)]
+struct Judges {
+    running: usize,
+    most: usize,
+    began: usize,
+    let_go: usize,
+}
+
+#[test]
+fn reading_runs_at_most_eight_judges_at_once_with_the_tip_before_the_judge() {
+    let folders: Vec<usize> = (0..30).collect();
+    let width = Limits::default().readers;
+    let expected = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZeroUsize::get)
+        .min(width);
+    let judges = (Mutex::new(Judges::default()), Condvar::new());
+    let order = Mutex::new(Vec::new());
+    let note = |what: String| order.lock().unwrap().push(what);
+
+    let read = each_folder(
+        &folders,
+        width,
+        |n| {
+            note(format!("tip {n}"));
+            Some(format!("tip-{n}"))
+        },
+        |n, tip| {
+            note(format!("judge {n}"));
+            assert_eq!(tip.as_deref(), Some(format!("tip-{n}").as_str()));
+            // Each judge waits until as many as may run at once are in, or every folder has
+            // begun: so the most at once is the limiter's width, and never more.
+            let (lock, moved) = &judges;
+            let mut at = lock.lock().unwrap();
+            at.running += 1;
+            at.began += 1;
+            at.most = at.most.max(at.running);
+            let batch = at.let_go;
+            if at.running == expected || at.began == folders.len() {
+                at.let_go += 1;
+                moved.notify_all();
+            } else {
+                while at.let_go == batch {
+                    at = moved.wait(at).unwrap();
+                }
+            }
+            at.running -= 1;
+            *n
+        },
+    );
+
+    assert_eq!(
+        read, folders,
+        "each folder's judgement, in the folders' order"
+    );
+    let most = judges.0.lock().unwrap().most;
+    assert_eq!(
+        most, expected,
+        "the most judges at once is min({width}, the available parallelism)"
+    );
+    let order = order.into_inner().unwrap();
+    for n in &folders {
+        let tip = order.iter().position(|e| *e == format!("tip {n}"));
+        let judge = order.iter().position(|e| *e == format!("judge {n}"));
+        assert!(
+            tip.is_some() && tip < judge,
+            "folder {n}'s tip is read before its judge"
+        );
+    }
+}
+
+/// A plane with workspace `alpha` holding clones `api` and `site`, each one commit in, and
+/// `folders` plain folders cut in each.
+fn a_plane_of_two_repos(folders: usize) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let plane = std::fs::canonicalize(dir.path()).unwrap();
+    std::fs::write(plane.join("charter.toml"), "schema = 1\n").unwrap();
+    for repo in ["api", "site"] {
+        let clone = plane.join("workspaces/alpha").join(repo);
+        std::fs::create_dir_all(&clone).unwrap();
+        for args in [
+            &["init", "-q", "-b", "main", "."][..],
+            &["config", "user.name", "Tester"],
+            &["config", "user.email", "t@e.invalid"],
+            &["config", "commit.gpgsign", "false"],
+        ] {
+            assert!(testgit::run(&clone, args).ok());
+        }
+        std::fs::write(clone.join("README.md"), "one\n").unwrap();
+        assert!(testgit::run(&clone, &["add", "README.md"]).ok());
+        assert!(testgit::run(&clone, &["commit", "-q", "-m", "one"]).ok());
+        for n in 0..folders {
+            let code = crate::piececmd::add(
+                &plane,
+                "alpha",
+                repo,
+                &format!("lane-{n}"),
+                None,
+                Some(crate::piececmd::HEAD),
+                None,
+                None,
+                &Who::here(None, None, None),
+                jiff::Timestamp::from_second(1_764_000_000).unwrap(),
+                &mut |_| {},
+            );
+            assert_eq!(code, 0);
+        }
+    }
+    (dir, plane)
+}
+
+/// A broker that runs each folder's reading as the real one does, recording which folder and
+/// isolation it was asked for and how many processes started inside it.
+struct Recording<'a> {
+    asked_isolation: &'a Isolated,
+    calls: Mutex<Vec<(Folder, bool, usize)>>,
+}
+
+impl Broker for Recording<'_> {
+    fn in_folder(
+        &self,
+        plane: &Path,
+        folder: &Folder,
+        isolation: &Isolated,
+        read: &mut dyn FnMut(),
+    ) -> Result<(), String> {
+        let scope = counting::carried();
+        let before = scope.snapshot();
+        let ran = Checked.in_folder(plane, folder, isolation, read);
+        let inside = scope.snapshot().since(&before).started;
+        self.calls.lock().unwrap().push((
+            folder.clone(),
+            std::ptr::eq(isolation, self.asked_isolation),
+            inside,
+        ));
+        ran
+    }
+}
+
+#[test]
+fn every_git_call_of_a_run_passes_through_the_checked_folder() {
+    let (_dir, plane) = a_plane_of_two_repos(3);
+    let who = Who::here(None, None, None);
+    let isolation = Isolated::default();
+    let limits = Limits::default();
+    let records = Counting::default();
+    let asked = Asked {
+        scope: Scope::Every {
+            ws: vec!["alpha".to_owned()],
+        },
+        mode: Mode::Propose,
+        branches: BranchPolicy::DeleteReached,
+        open: &OpenChats::nobody,
+        asker: Asker {
+            who: &who,
+            live: Some(&[]),
+            brokered: false,
+            stands_in: None,
+        },
+        who: &who,
+        isolation: &isolation,
+        forge: Forges::none(),
+        records: &records,
+        limits: &limits,
+        trigger: Trigger::ProjectOpened,
+    };
+    let broker = Recording {
+        asked_isolation: &isolation,
+        calls: Mutex::new(Vec::new()),
+    };
+
+    let (swept, tally) = counting::counted(|| {
+        run_through(
+            &plane,
+            &asked,
+            jiff::Timestamp::from_second(1_764_000_000).unwrap(),
+            &mut |_| {},
+            &broker,
+        )
+    });
+
+    assert_eq!(swept.proposed.len(), 6, "{:?}", swept.kept);
+    let mut calls = broker.calls.into_inner().unwrap();
+    calls.sort_by(|a, b| a.0.cmp(&b.0));
+    let folders: Vec<String> = calls
+        .iter()
+        .map(|(f, _, _)| format!("{}/{}", f.repo, f.piece))
+        .collect();
+    let mut each: Vec<String> = ["api", "site"]
+        .iter()
+        .flat_map(|repo| (0..3).map(move |n| format!("{repo}/lane-{n}")))
+        .collect();
+    each.sort();
+    let mut once = folders.clone();
+    once.dedup();
+    assert_eq!(once, each, "every folder is read through the broker");
+    assert!(
+        calls.iter().all(|(_, same, _)| *same),
+        "every folder runs with asked.isolation"
+    );
+    let lists = tally
+        .programs
+        .iter()
+        .filter(|p| p.contains("worktree list"))
+        .count();
+    assert_eq!(lists, 2, "each repo's listing, the clone's own");
+    let inside: usize = calls.iter().map(|(_, _, n)| n).sum();
+    assert!(
+        inside > 0,
+        "the positive control: the folders' git runs inside"
+    );
+    assert_eq!(
+        tally.started,
+        lists + inside,
+        "no git call of the run bypasses the checked folder but each repo's listing:\n{:#?}",
+        tally.programs
+    );
+}
