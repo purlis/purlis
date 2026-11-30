@@ -25,10 +25,7 @@
 // shipping workflow with no build it can read,
 // `cargo tree` output it cannot parse, or a canary that no longer finds the feature where a
 // dev-dependency does turn it on: each is an error, so a change in how a binary is built or in
-// what Cargo prints cannot quietly turn the check off. One feature flag is read rather than
-// refused: `--features tauri/custom-protocol`, alone and once on a plain cargo build, the one
-// Tauri's own build adds, which the macOS `build` job's first pass asks for (#7851). It is
-// handed to `cargo tree`, so the check sees what that pass resolves.
+// what Cargo prints cannot quietly turn the check off.
 //
 // Not cargo-deny's `bans.features`: the `deny` job runs with `--all-features` and cargo-deny
 // resolves dev-dependencies into its graph, so the feature the tests ask for is always there;
@@ -284,23 +281,10 @@ function unquote(token) {
   return token.replace(/^"(.*)"$/s, "$1").replace(/^'(.*)'$/s, "$1");
 }
 
-/**
- * The one feature a plain cargo build may ask for, spelled `--features tauri/custom-protocol`:
- * what Tauri's own build adds, so the macOS `build` job's first pass (#7851) resolves what Tauri's
- * run resolves and leaves it nothing of purlis-core's to compile. It is read into the build and
- * handed to `cargo tree`, so the check sees what that pass resolves.
- */
-const TAURI_OWN_FEATURE = "tauri/custom-protocol";
-
 /** Reads Cargo's arguments after `build` into `into`; returns an error or null. */
-function cargoArgs(tokens, into, { tauriOwnFeature = false } = {}) {
+function cargoArgs(tokens, into) {
   for (let i = 0; i < tokens.length; i++) {
     const [flag, inline] = splitFlag(tokens[i], CARGO_FLAGS);
-    if (tauriOwnFeature && tokens[i] === "--features" && unquote(tokens[i + 1] ?? "") === TAURI_OWN_FEATURE && !into.features) {
-      into.features = [TAURI_OWN_FEATURE];
-      i++;
-      continue;
-    }
     if (CARGO_FEATURE_FLAGS.includes(flag)) return `a feature flag (${tokens[i]}) on a release build`;
     if (!CARGO_FLAGS.has(flag)) return `\`${tokens[i]}\` is not a flag this check reads`;
     if (!CARGO_FLAGS.get(flag)) continue;
@@ -452,7 +436,7 @@ export function builds(workflow) {
     const into = { manifest: "Cargo.toml", packages: [] };
     // `cargo run`'s arguments after `--` are its program's, not the build's.
     const own = RUNS.includes(sub) ? ownArgs(tokens.slice(at + 1)) : tokens.slice(at + 1);
-    const error = cargoArgs(own, into, { tauriOwnFeature: BUILDS.includes(sub) });
+    const error = cargoArgs(own, into);
     if (error) found.push({ line, error });
     else if (into.manifest === "Cargo.toml" && into.packages.length === 0) {
       found.push({ line, error: "a build of the root workspace with no `-p` builds its default members: name the packages" });
@@ -695,7 +679,7 @@ function main() {
           console.log(`${label}: its lock has no ${test.crate}`);
           continue;
         }
-        const printed = treeOf({ manifest: build.manifest, packages, features: build.features, crate: test.crate, edges: "normal,build,features" });
+        const printed = treeOf({ manifest: build.manifest, packages, crate: test.crate, edges: "normal,build,features" });
         if (printed === null) {
           console.log(`${label}: builds no ${test.crate}`);
           continue;
