@@ -1,0 +1,210 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+// The cluster operator image's certificates in CI, from the pinned runner base (#8248's sequel):
+// every CI build of `operator/Dockerfile` copies its CA bundle out of the runner base that
+// `runner-image/base.json` pins by digest, so none of them asks Ubuntu's archive; the published
+// image still installs `ca-certificates` from the archive on the day it is built (ADR 0078 as
+// amended 2026-11-29, D-8248-4). Run with `node --test tools/`.
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { jobLines } from "./workflow-jobs.mjs";
+
+const root = new URL("../", import.meta.url);
+const read = (path) => readFileSync(new URL(path, root), "utf8");
+const REF = `ghcr.io/purlis/purlis-runner-base@sha256:${"cd".repeat(32)}`;
+const APT = /\bapt(-get)?\b|\bdpkg\b/;
+
+/**
+ * The text of every stage a build of `text` with `args` builds: the last stage, the stage it is
+ * `FROM`, and each stage a `COPY --from=` of them names, transitively, as BuildKit builds them.
+ * An `ARG` before the first `FROM` reaches a `FROM`, with its default unless `args` names it.
+ */
+function stagesBuilt(text, args = {}) {
+  const lines = text.split("\n");
+  const first = lines.findIndex((l) => l.startsWith("FROM "));
+  const globals = {};
+  for (const line of lines.slice(0, first)) {
+    const m = /^ARG (\w+)(?:=(.*))?$/.exec(line);
+    if (m) globals[m[1]] = m[2] ?? "";
+  }
+  const expand = (s) => s.replace(/\$\{(\w+)\}/g, (_, k) => args[k] ?? globals[k] ?? "");
+  const stages = [];
+  for (const line of lines.slice(first)) {
+    const m = /^FROM (\S+)(?: AS (\S+))?$/.exec(line);
+    if (m) stages.push({ from: expand(m[1]), name: m[2] ?? null, body: [] });
+    else stages.at(-1).body.push(line);
+  }
+  const byName = new Map(stages.filter((s) => s.name).map((s) => [s.name, s]));
+  const built = [];
+  const visit = (stage) => {
+    if (built.includes(stage)) return;
+    built.push(stage);
+    if (byName.has(stage.from)) visit(byName.get(stage.from));
+    for (const line of stage.body) {
+      const m = /^COPY .*--from=(\S+)/.exec(line);
+      if (m && byName.has(m[1])) visit(byName.get(m[1]));
+    }
+  };
+  visit(stages.at(-1));
+  return built.map((s) => ({ ...s, text: s.body.filter((l) => !l.trim().startsWith("#")).join("\n") }));
+}
+
+const dockerfile = read("operator/Dockerfile");
+
+test("a build handed the pinned runner base runs no apt, and copies the CA bundle from that base", () => {
+  const built = stagesBuilt(dockerfile, { CERTIFICATES: "pinned", RUNNER_BASE: REF });
+  for (const stage of built) assert.doesNotMatch(stage.text, APT, `stage ${stage.name ?? "(last)"} runs apt`);
+  assert.ok(built.some((s) => s.from === REF), "nothing is taken from the pinned runner base");
+  assert.ok(built.some((s) => /^COPY --from=\S+ \/etc\/ssl\/certs\/ca-certificates\.crt \/etc\/ssl\/certs\/ca-certificates\.crt$/m.test(s.text)), "the CA bundle is not copied in");
+  // The C library the binary runs on is still Ubuntu's, by the digest Dependabot moves.
+  assert.ok(built.some((s) => /^ubuntu:26\.04@sha256:[0-9a-f]{64}$/.test(s.from)), "the pinned build is not on the pinned Ubuntu");
+});
+
+test("a build handed nothing installs ca-certificates from the archive, as the published image does", () => {
+  const built = stagesBuilt(dockerfile);
+  assert.ok(built.some((s) => /apt-get[^\n]*install[^\n]*ca-certificates|install --yes --no-install-recommends ca-certificates/.test(s.text)), "the published image does not install ca-certificates");
+  assert.ok(!built.some((s) => s.from.includes("purlis-runner-base")), "the published image takes something of the runner base");
+});
+
+test("the image built on either is the operator alone, as a numbered user", () => {
+  for (const args of [{}, { CERTIFICATES: "pinned", RUNNER_BASE: REF }]) {
+    const last = stagesBuilt(dockerfile, args)[0].text;
+    assert.match(last, /^COPY --chmod=0755 purlis-cluster-operator \/usr\/local\/bin\/purlis-cluster-operator$/m);
+    assert.match(last, /^USER 65532:65532$/m);
+    assert.match(last, /^ENTRYPOINT \["\/usr\/local\/bin\/purlis-cluster-operator"\]$/m);
+    assert.doesNotMatch(last, /^RUN /m, "the operator's own layer runs something");
+  }
+});
+
+// ---- The build CI runs: operator/build-here.sh ----
+
+/**
+ * Runs `operator/build-here.sh` with a `node` that answers `from runner-base` with `base` and a
+ * `docker` that records its arguments and exits `dockerExit`: `{ status, docker, out }`.
+ */
+function buildHere(base, dockerExit = 0) {
+  const dir = mkdtempSync(join(tmpdir(), "operator-build-here-"));
+  const calls = join(dir, "calls");
+  writeFileSync(calls, "");
+  const realNode = process.execPath;
+  writeFileSync(
+    join(dir, "node"),
+    `#!/bin/sh\necho "node $*" >> "${calls}"\ncase "$*" in *" from runner-base"*) echo "${base}" ;; *) exec "${realNode}" "$@" ;; esac\n`,
+  );
+  writeFileSync(join(dir, "docker"), `#!/bin/sh\necho "docker $*" >> "${calls}"\necho "E: Failed to fetch http://security.ubuntu.com/ubuntu/dists/resolute-security/InRelease  Unable to connect" \nexit ${dockerExit}\n`);
+  writeFileSync(join(dir, "sleep"), "#!/bin/sh\n");
+  for (const p of ["node", "docker", "sleep"]) chmodSync(join(dir, p), 0o755);
+  const run = spawnSync("bash", ["operator/build-here.sh", join(dir, "context"), "purlis-cluster-operator:test"], {
+    cwd: new URL(".", root),
+    env: { PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, TMPDIR: dir },
+    encoding: "utf8",
+  });
+  const lines = readFileSync(calls, "utf8").trim().split("\n").filter(Boolean);
+  return { status: run.status, out: run.stdout + run.stderr, node: lines.filter((l) => l.startsWith("node ")), docker: lines.filter((l) => l.startsWith("docker ")) };
+}
+
+test("CI's build of the operator image is handed the pinned runner base, pulled by digest", () => {
+  const { status, node, docker, out } = buildHere(REF);
+  assert.equal(status, 0, out);
+  assert.equal(node[0], "node tools/fixture-images.mjs --manifest runner-image/base.json from runner-base --pull");
+  assert.equal(docker.length, 1, docker.join("\n"));
+  assert.ok(docker[0].includes("--build-arg CERTIFICATES=pinned"), docker[0]);
+  assert.ok(docker[0].includes(`--build-arg RUNNER_BASE=${REF}`), docker[0]);
+  assert.ok(docker[0].includes("--file operator/Dockerfile"), docker[0]);
+  assert.ok(docker[0].endsWith("/context"), `the context is not the one folder: ${docker[0]}`);
+});
+
+test("with no current pin it installs from the archive, and warns that it did", () => {
+  const { status, docker, out } = buildHere("base");
+  assert.equal(status, 0, out);
+  assert.ok(!docker[0].includes("CERTIFICATES=pinned"), docker[0]);
+  assert.match(out, /^::warning title=The operator image's certificates fetched here::/m);
+});
+
+test("a build whose apt could not reach the archive names that cause, after four tries", () => {
+  const { status, docker, out } = buildHere("base", 1);
+  assert.notEqual(status, 0);
+  assert.equal(docker.length, 4);
+  assert.match(out, /^::error title=The Ubuntu archive is unreachable::/m);
+});
+
+test("every CI build of the operator image goes through operator/build-here.sh", () => {
+  const code = (text) => text.split("\n").filter((l) => !l.trim().startsWith("#")).join("\n");
+  for (const path of [".github/workflows/operator.yml", ".github/workflows/ci.yml", "tests/kind-cluster/up.sh"]) {
+    assert.doesNotMatch(code(read(path)), /docker (buildx )?build[^\n]*operator\/Dockerfile|--file operator\/Dockerfile/, `${path} builds the operator image around the pin`);
+  }
+  assert.match(code(read(".github/workflows/operator.yml")), /operator\/build-here\.sh "\$RUNNER_TEMP\/operator" purlis-cluster-operator:e2e/);
+  assert.match(code(read("tests/kind-cluster/up.sh")), /operator\/build-here\.sh "\$context" "localhost:\$port\/purlis-cluster-operator:scenario"/);
+  assert.match(code(read(".github/workflows/ci.yml")), /tests\/kind-cluster\/up\.sh /);
+});
+
+// ---- operator-image.yml: a pull request's build, and the published one ----
+
+/** The script of the step named `name` in `job`'s lines, dedented. */
+function stepScript(body, name) {
+  const at = body.findIndex((l) => l.trim() === `- name: ${name}`);
+  assert.ok(at >= 0, `no step named ${name}`);
+  const run = body.findIndex((l, i) => i > at && l.trim() === "run: |");
+  const indent = body[run].indexOf("run:") + 2;
+  const script = [];
+  for (const line of body.slice(run + 1)) {
+    if (line.trim() !== "" && line.search(/\S/) < indent) break;
+    script.push(line.slice(indent));
+  }
+  return script.join("\n");
+}
+
+const STEP = "Where the image's certificates come from";
+
+/** Runs operator-image.yml's certificates step with `PUBLISH`: `{ args, calls }`. */
+function certificatesStep(publish) {
+  const body = jobLines(read(".github/workflows/operator-image.yml")).get("image");
+  const dir = mkdtempSync(join(tmpdir(), "operator-image-certificates-"));
+  const calls = join(dir, "calls");
+  writeFileSync(calls, "");
+  for (const [program, answer] of [["node", REF], ["gh", ""]]) {
+    writeFileSync(join(dir, program), `#!/bin/sh\necho "${program} $*" >> "${calls}"\necho "${answer}"\n`);
+    chmodSync(join(dir, program), 0o755);
+  }
+  const output = join(dir, "output");
+  writeFileSync(output, "");
+  execFileSync("bash", ["-c", stepScript(body, STEP)], {
+    env: { PATH: `${dir}:${process.env.PATH}`, PUBLISH: publish, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "purlis/purlis", GITHUB_SERVER_URL: "https://github.com" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const said = readFileSync(output, "utf8");
+  const args = /^args<<(\S+)\n([\s\S]*?)\n\1$/m.exec(said)?.[2].split("\n");
+  return { args, calls: readFileSync(calls, "utf8").trim().split("\n").filter(Boolean) };
+}
+
+test("the published operator image installs its certificates fresh, and never takes the pin", () => {
+  const { args, calls } = certificatesStep("true");
+  assert.deepEqual(args, ["CERTIFICATES=archive"]);
+  assert.deepEqual(calls, [], "the publish asked for the pin, or verified it");
+});
+
+test("a pull request's build of the operator image takes the pin, once its provenance verifies", () => {
+  const { args, calls } = certificatesStep("false");
+  assert.deepEqual(args, ["CERTIFICATES=pinned", `RUNNER_BASE=${REF}`]);
+  assert.equal(calls[0], "node tools/fixture-images.mjs --manifest runner-image/base.json from runner-base");
+  assert.match(calls[1] ?? "", /^gh attestation verify oci:\/\/\S+ --repo purlis\/purlis --cert-identity https:\/\/github\.com\/purlis\/purlis\/\.github\/workflows\/runner-image-base\.yml@refs\/heads\/main --deny-self-hosted-runners$/);
+});
+
+test("operator-image.yml builds on the certificates its step names, once they are settled", () => {
+  const image = jobLines(read(".github/workflows/operator-image.yml")).get("image");
+  const text = image.join("\n");
+  const settled = text.indexOf(`name: ${STEP}`);
+  const build = text.indexOf("name: Build the operator's image into a file");
+  assert.ok(settled > 0 && settled < build, "the certificates are not settled before the build");
+  assert.ok(text.includes("build-args: ${{ steps.certificates.outputs.args }}"));
+  assert.ok(image.includes("      attestations: read"), "the image job cannot read the base's attestation");
+  // A pull request that moves the pin builds the operator's image on it.
+  assert.match(read(".github/workflows/operator-image.yml"), /^ {6}- runner-image\/base\.json$/m);
+  assert.match(read(".github/workflows/operator-image.yml"), /^ {6}- tools\/fixture-images\*$/m);
+});
