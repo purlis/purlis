@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796078800178,
+  "lastUpdate": 1796080354114,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -1918,6 +1918,78 @@ window.BENCHMARK_DATA = {
             "value": 41.5,
             "unit": "ms",
             "extra": "median of 10 switches: 39, 36, 42, 41, 42, 42, 40, 43, 44, 40 ms; worst 44 ms; commit e113ee3bab341b9994ca56282f00696ec0fd2f21, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "24b4bfd01ed4780eb53fe9fefeb2cacfe1a31d91",
+          "message": "ci-scope: Pool setup's gate covers what its run reads, found from the run (#8457) (#8487)\n\nThe pool-setup gate left out tools/fixture-images.mjs, its manifest and\nthe ssh-runner fixtures prepare-all builds, the plugin copied into the\nrunner image, and the Claude Code version the pool runner installs, so a\npull request changing only one of those skipped Pool setup and a break\nshowed first in the merge queue. A test now walks the pool-only steps of\nthe scenario legs, the scripts, actions, npm script, imports and image\nmanifests they name, and fails on any tracked file the gate misses.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8Q2H1N1G07AV80Z8D25XFSM\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T21:44:30Z",
+          "tree_id": "f1944ba91c84354bf675ba3dc0603ee078c70837",
+          "url": "https://github.com/purlis/purlis/commit/24b4bfd01ed4780eb53fe9fefeb2cacfe1a31d91"
+        },
+        "date": 1796080346165,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 59, 40, 45, 39, 44, 39, 44, 43, 42, 47 ms; worst 59 ms; commit 24b4bfd01ed4780eb53fe9fefeb2cacfe1a31d91, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 46, 42, 43, 44, 45, 43, 41, 42, 44 ms; worst 54 ms; commit 24b4bfd01ed4780eb53fe9fefeb2cacfe1a31d91, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 70, 49, 55, 51, 50, 50, 48, 52, 48, 51 ms; worst 70 ms; commit 24b4bfd01ed4780eb53fe9fefeb2cacfe1a31d91, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 53, 67, 48, 49, 52, 51, 50, 52, 49 ms; worst 67 ms; commit 24b4bfd01ed4780eb53fe9fefeb2cacfe1a31d91, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 42, 39, 41, 37, 38, 41, 42, 40, 43 ms; worst 47 ms; commit 24b4bfd01ed4780eb53fe9fefeb2cacfe1a31d91, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 39, 39, 37, 39, 38, 40, 39, 39, 39 ms; worst 40 ms; commit 24b4bfd01ed4780eb53fe9fefeb2cacfe1a31d91, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 64, 41, 40, 43, 43, 44, 42, 43, 40, 42 ms; worst 64 ms; commit 24b4bfd01ed4780eb53fe9fefeb2cacfe1a31d91, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 37, 43, 43, 42, 47, 44, 44, 43, 41 ms; worst 47 ms; commit 24b4bfd01ed4780eb53fe9fefeb2cacfe1a31d91, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
