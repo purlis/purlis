@@ -219,6 +219,13 @@ export const a_confirm_list_of_chosen_cut_names_opens_above_the_sticky_line_and_
   {
     parameters: { screenshot: "page" },
     play: async ({ canvas, userEvent }) => {
+      // TEMPORARY (#8468): where the play's time goes in WebKit.
+      let since = performance.now();
+      const lap = (step: string) => {
+        const now = performance.now();
+        console.log(`K0 timing: ${step} ${Math.round(now - since)} ms`);
+        since = now;
+      };
       const scroller = canvas.getByTestId("scroller");
       const pinned = canvas.getByTestId("pinned");
       const list = canvas.getByRole("grid", { name: "Folders" });
@@ -237,18 +244,22 @@ export const a_confirm_list_of_chosen_cut_names_opens_above_the_sticky_line_and_
         return found;
       };
       const line = within(list).getByRole("row", { name: `purlis, ${purlis.length}` });
+      lap("queries");
 
       // L3: scrolled so the range's first row is a little under the top, purlis's line sticks.
       scroller.scrollTop += boxOf(row(first)).top - boxOf(scroller).top - boxOf(line).height * 3;
       await drawn();
       await waitFor(() => expect(boxOf(line).top).toBeCloseTo(boxOf(pinned).bottom, 0));
+      lap("scrolled and stuck");
       await expect(boxOf(line).top, "purlis's line has scrolled away").toBeGreaterThan(
         boxOf(scroller).top,
       );
 
       // L2: every name drawn is cut at a word, and the very long branch is cut.
       await untilFitted(list);
+      lap("untilFitted");
       expectCutAtWords(list, "the list's names");
+      lap("expectCutAtWords list");
       await expect(row(last).querySelector('[data-part="cut-words"]')).toHaveAttribute(
         "data-cut",
         "true",
@@ -258,31 +269,38 @@ export const a_confirm_list_of_chosen_cut_names_opens_above_the_sticky_line_and_
       const command = COMMAND();
       await userEvent.keyboard(`{${command}>}`);
       await userEvent.click(row(first));
+      lap("cmd-click");
       await userEvent.keyboard(`{/${command}}`);
       await waitFor(() => expect(row(first)).toHaveAttribute("aria-selected", "true"));
+      lap("first selected");
       await expect(within(document.body).queryByRole("dialog")).toBeNull();
       await userEvent.keyboard("{Shift>}");
       await userEvent.click(row(last));
+      lap("shift-click");
       await userEvent.keyboard("{/Shift}");
       for (let at = first; at <= last; at++)
         await expect(row(at)).toHaveAttribute("aria-selected", "true");
       await expect(within(list).getAllByRole("row", { selected: true })).toHaveLength(4);
+      lap("range asserted");
       await expect(within(document.body).queryByRole("dialog")).toBeNull();
 
       // L4: Enter on the focused row opens the confirm list of the four chosen folders.
       const opener = row(last);
       await untilFocused(() => opener, "the keyboard is on the range's last folder");
+      lap("focused opener");
       await userEvent.keyboard("{Enter}");
       const dialog = await within(document.body).findByRole("dialog", {
         name: "Put folders away?",
       });
       await waitFor(() => expect(dialog).toBeVisible());
+      lap("dialog open and visible");
       const goes = within(dialog).getByRole("grid", { name: /^Goes/ });
       await waitFor(() =>
         expect(goes.querySelectorAll('[role="row"][data-confirm-item]')).toHaveLength(4),
       );
       for (let at = first; at <= last; at++)
         await expect(within(goes).getByRole("row", { name: purlis[at].name })).toBeVisible();
+      lap("goes rows");
 
       // L3 with L4: the dialog stands over the stuck line, and is drawn whole above it.
       await expect(
@@ -290,19 +308,26 @@ export const a_confirm_list_of_chosen_cut_names_opens_above_the_sticky_line_and_
         "the stuck line stands under part of the dialog",
       ).toBe(true);
       await untilSettled(dialog);
+      lap("untilSettled");
       expectDrawnWhole(dialog, "The confirm list over the list", [pinned, line]);
+      lap("expectDrawnWhole");
 
       // L2 with L4: every name the confirm list draws ends at a word.
       expectTheListsNamesEndAtAWord(dialog, "the confirm list's names");
+      lap("dialog names");
       // Pictured with the confirm list over the list, before Esc takes it away.
       await pictureNow();
+      lap("pictureNow");
 
       // L4 with L1: Esc closes it, and the keyboard is back on the row that opened it.
       await userEvent.keyboard("{Escape}");
       await waitFor(() => expect(within(document.body).queryByRole("dialog")).toBeNull());
+      lap("escape closed");
       await expect(canvas.getByTestId("said")).toHaveTextContent("Cancelled");
       await untilFocused(() => opener, "Esc: the keyboard is back on the row that opened it");
+      lap("focus back");
       await expect(opener).toHaveAccessibleName(purlis[last].name);
       await focusLandsOnANamedElement("Esc");
+      lap("named element");
     },
   };
