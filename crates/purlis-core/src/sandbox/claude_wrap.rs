@@ -150,33 +150,6 @@ pub fn tmp_base(system: &Path, uid: u32) -> PathBuf {
     }
 }
 
-/// The `$TMPDIR` Claude Code's own sandbox gives a chat whose temporary folder is `tmp`
-/// ([`TMP_ENV`]), and lets its commands write: `<tmp>/claude-<uid>`, or, past
-/// [`ROOTED_TMP_MAX`], the `/tmp/claude-<uid>` it falls back to.
-pub fn sandbox_tmp(tmp: &Path, uid: u32) -> PathBuf {
-    let rooted = tmp.join(format!("claude-{uid}"));
-    if rooted.as_os_str().len() <= ROOTED_TMP_MAX {
-        rooted
-    } else {
-        PathBuf::from("/tmp").join(format!("claude-{uid}"))
-    }
-}
-
-/// What a Claude Code chat under Claude Code's own sandbox is started with for its temporary
-/// folder `tmp`: [`TMP_ENV`] naming it, and xcrun's cache (`xcrun_db`) in the [`sandbox_tmp`] it
-/// may write (#8383). xcrun reads no `TMPDIR`; left alone it caches in the per-user
-/// `/var/folders/…/T`, which no chat may write, and prints an error on every lookup that cache
-/// misses.
-pub fn temp_env(tmp: &Path, uid: u32) -> Vec<(String, String)> {
-    vec![
-        (TMP_ENV.to_owned(), tmp.display().to_string()),
-        (
-            "xcrun_db".to_owned(),
-            sandbox_tmp(tmp, uid).join("xcrun_db").display().to_string(),
-        ),
-    ]
-}
-
 /// A new temporary folder of a Claude Code chat's own, in [`tmp_base`], removed when dropped.
 /// Where `/tmp` cannot be written, in the system's temporary folder: still the chat's own, though
 /// Claude Code then roots its sandbox's `$TMPDIR` in the shared one.

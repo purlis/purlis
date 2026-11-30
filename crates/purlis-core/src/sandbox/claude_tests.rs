@@ -722,12 +722,13 @@ fn two_claude_code_chats_are_each_given_a_temporary_folder_of_their_own() {
     assert!(other.is_dir());
 }
 
-/// #8383: `xcrun` reads no `TMPDIR`. Left alone it keeps its cache in the per-user
-/// `/var/folders/…/T`, which no chat may write (D-1342-11), so every lookup the machine's shared
-/// cache misses printed `couldn't create cache file` (python3's, once that cache was made anew
-/// without it). A Claude Code chat's `xcrun_db` is in the `$TMPDIR` its own sandbox lets it write.
+/// The `claude` process is started with no `xcrun_db` (security review of #8454, #8383). xcrun
+/// trusts its cache as a plain name to path table, and every unsandboxed child of `claude` (hook
+/// commands, MCP servers, plugin scripts, Claude Code's own git calls) inherits the variable. A
+/// cache in a folder the chat may write would let the chat choose which binary `/usr/bin/git`
+/// runs outside its sandbox.
 #[test]
-fn a_claude_code_chats_xcrun_cache_is_in_the_temporary_folder_its_sandbox_lets_it_write() {
+fn a_claude_code_chat_is_started_with_no_xcrun_cache_it_could_write() {
     let dir = tempfile::tempdir().expect("a project");
     let root = dir.path().canonicalize().expect("real");
     let cwd = root.join("w");
@@ -755,52 +756,20 @@ fn a_claude_code_chats_xcrun_cache_is_in_the_temporary_folder_its_sandbox_lets_i
             },
         )
         .expect("a line");
-    let named = |name: &str| {
+    assert!(
         line.env
             .iter()
-            .find(|(key, _)| key == name)
-            .map(|(_, at)| std::path::PathBuf::from(at))
-    };
-    let tmp = confinement.tmp().expect("a temporary folder");
-    let uid = rustix::process::getuid().as_raw();
-    let writable = super::claude_wrap::sandbox_tmp(tmp, uid);
-    assert_eq!(named("xcrun_db"), Some(writable.join("xcrun_db")));
-    assert_eq!(named("TMPDIR"), None, "Claude Code's sandbox sets its own");
-}
-
-/// [`super::claude_wrap::temp_env`], what that start line carries, read without a proxy: the
-/// chat's temporary folder, and xcrun's cache in the `$TMPDIR` Claude Code roots there (#8383).
-#[test]
-fn claude_codes_temp_env_puts_xcruns_cache_in_the_temp_its_sandbox_may_write() {
-    let tmp = std::path::Path::new("/tmp/charter-chat-ii16S4");
-    assert_eq!(
-        super::claude_wrap::temp_env(tmp, 501),
-        [
-            (
-                super::claude_wrap::TMP_ENV.to_owned(),
-                "/tmp/charter-chat-ii16S4".to_owned()
-            ),
-            (
-                "xcrun_db".to_owned(),
-                "/tmp/charter-chat-ii16S4/claude-501/xcrun_db".to_owned()
-            ),
-        ]
+            .any(|(key, _)| key == super::claude_wrap::TMP_ENV),
+        "the start line is the confined one: {:?}",
+        line.env
     );
-}
-
-/// The `$TMPDIR` Claude Code's sandbox roots in a chat's own temporary folder, and the shared
-/// one past [`super::claude_wrap::ROOTED_TMP_MAX`], where Claude Code falls back to it.
-#[test]
-fn claude_codes_sandbox_temp_is_rooted_in_the_chats_folder_where_it_fits() {
-    let short = std::path::Path::new("/tmp/charter-chat-ii16S4");
-    assert_eq!(
-        super::claude_wrap::sandbox_tmp(short, 501),
-        short.join("claude-501")
-    );
-    let long = std::path::Path::new("/var/folders/wg/4mzc_bgn1n7gbzglgwq6mjb00000gn/T/charter-x");
-    assert_eq!(
-        super::claude_wrap::sandbox_tmp(long, 501),
-        std::path::PathBuf::from("/tmp/claude-501")
+    assert!(
+        !line
+            .env
+            .iter()
+            .any(|(key, _)| key.eq_ignore_ascii_case("xcrun_db")),
+        "{:?}",
+        line.env
     );
 }
 
