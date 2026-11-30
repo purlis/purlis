@@ -2107,6 +2107,7 @@ export const commands = {
 	poolSetupCheckAgain: __WINDOW_ONLY_RESULT,
 	poolSetupTryNow: __WINDOW_ONLY_RESULT,
 	poolSetupStanding: __WINDOW_ONLY_RESULT,
+	startChatStep: __WINDOW_ONLY,
 	poolSetupForgetRefused: __WINDOW_ONLY_RESULT,
 	poolSetupTrustAndCreate: __WINDOW_ONLY_RESULT,
 	poolSetupChooseDocker: __WINDOW_ONLY_RESULT,
@@ -2931,6 +2932,13 @@ export type About = {
 	 */
 	notes: Notes | null,
 };
+
+/**  **What a button or menu item does** (design §7.1, *Where each act is carried*). */
+export type Act = 
+/**  A catalogue offer's id, run by the window's `onPress`. */
+{ kind: "offer"; of: string } | { kind: "try_again" } | { kind: "restore" } | { kind: "forget" } | { kind: "new_folder" } | { kind: "clone_again" } | { kind: "start_anyway"; of: {
+	task: number,
+} } | { kind: "put_back" } | { kind: "delete_set_aside" } | { kind: "reveal" };
 
 /**  What running an action answered (charter-app#341). */
 export type ActionAnswer = {
@@ -4129,6 +4137,11 @@ export type BatchState = { state: "waiting" } | { state: "running" } |
 /**  It was never graded, and why, in a sentence. */
 { state: "not-run"; why: string };
 
+/**  **Why a finished folder is proposed and not removed** (design §3.8). */
+export type Because = { kind: "not_chosen_yet" } | { kind: "listed" } | { kind: "turned_off"; of: {
+	by: Source,
+} } | { kind: "another_window_sweeps" } | { kind: "no_data_folder" } | { kind: "settings_unreadable" } | { kind: "setting_unsaved"; of: string } | { kind: "state_unwritable"; of: string } | { kind: "disk_full" } | { kind: "newer_version" };
+
 /**  One file that stays behind. */
 export type BehindFile = {
 	path: string,
@@ -4297,12 +4310,21 @@ export type Boxes = {
 	 *  It never writes a setting.
 	 */
 	runs_on?: RunsOnPick | null,
+	/**
+	 *  The id of this Start, minted by the window as the person pressed Start (session protocol
+	 *  1.98, #7865): every step the start makes names it, and the dialog asks for its step by it
+	 *  (`start_chat_step`). One that has not a Start id's shape is none, and one is minted.
+	 */
+	start?: string | null,
 };
 
 /**  What `branch-changed` carries: the branches, of those this window listens to, that moved. */
 export type BranchChanged = {
 	branches: WatchedBranch[],
 };
+
+/**  What became of a removed folder's branch. */
+export type BranchFate = "kept" | "deleted" | "gone";
 
 /**
  *  One folder of a branch, as the window names it: the plane, the workspace, the repo, the piece
@@ -4567,6 +4589,9 @@ export type BusNotice = {
 	/**  Whether the bus answers now, so a restart onto it is worth offering. */
 	can_restart: boolean,
 };
+
+/**  **What a row is busy with**, so its act cannot be pressed twice (design §7.1, UI.5). */
+export type Busy = "restoring" | "clearing" | "forgetting" | "putting_back" | "cutting" | "cloning" | "starting";
 
 /**  A chat working in the folder that is not idle. */
 export type BusyChat = {
@@ -5502,6 +5527,9 @@ export type CheckSet = {
 /**  How much a check result matters, in SARIF's words. */
 export type CheckSeverity = "error" | "warning" | "note" | "none";
 
+/**  How a repo head's checks stand. */
+export type Checks = "none" | "passing" | "running" | "failing";
+
 /**  One child agent of a chat, as the window draws it under the chat (ADR 0066, ADR 0076 §6). */
 export type ChildAgent = {
 	/**  The harness's id for it, unique within the chat. */
@@ -5560,6 +5588,11 @@ export type CloneRefused = {
 	/**  The server the person needs to sign in to, where that is why (#4079). */
 	sign_in: string | null,
 };
+
+/**  **Whether a repo is cloned** (D8.4). */
+export type CloneState = { kind: "cloned" } | { kind: "not_cloned" } | { kind: "cloning"; of: {
+	percent: number,
+} } | { kind: "failed"; of: Reason };
 
 /**  A clone of the project's workspaces that purlis did not clone and the person has not trusted. */
 export type CloneToVouch = {
@@ -5703,6 +5736,13 @@ export type CommandDoes =
 /**  Runs one of its actions, on nothing in particular. */
 { kind: "run"; action: RowAction };
 
+/**  A commit, as a row or a Removed line names it. */
+export type Commit = {
+	sha: string,
+	subject: string,
+	at: string,
+};
+
 /**  What a recording found, for the window to say. */
 export type ConfirmedAnswer = {
 	/**  `recorded`, `choose` (several accounts on the host: the person picks) or `sign-in` (none). */
@@ -5710,6 +5750,21 @@ export type ConfirmedAnswer = {
 	/**  The repo as recorded, `owner/name`. */
 	path: string | null,
 	host: string | null,
+};
+
+/**  **How many read rows are in each state** (design §7.1). A row not read yet is in none (C94). */
+export type Counts = {
+	needs_you: number,
+	working: number,
+	/**  Every finished row, held ones included. */
+	finished: number,
+	finished_can_go: number,
+	/**  Finished and held by a chat: never due (C93). */
+	finished_held: number,
+	dormant: number,
+	unfinished: number,
+	gone: number,
+	set_aside: number,
 };
 
 /**  The crash Notice's state (#5700), as the window names it. */
@@ -5961,6 +6016,18 @@ export type DiscardTarget =
 /**  A binary file's change, whole. */
 { kind: "whole" };
 
+/**  **One filesystem that holds folders** (design §5.4). */
+export type Disk = {
+	mount: string,
+	free_bytes: number | null,
+	size_bytes: number | null,
+	/**  When its free space was read: the tooltip's "read 1m ago". */
+	read_at: string,
+	pressure: Pressure,
+	/**  The tasks waiting for disk; Start anyway names one by its number. */
+	waiting_for_disk: WaitingTask[],
+};
+
 /**  **The disk each pool's runners hold**, as the use table says it (#3493). */
 export type DiskHeld = 
 /**  Each pool's, in the order the pools were added. */
@@ -5969,6 +6036,11 @@ export type DiskHeld =
 { state: "not_read"; why: string } | 
 /**  It was not read within the time a second read of it waits ([`WAITS_AT_MOST`]). */
 { state: "unanswered" };
+
+/**  A disk's notice; its words are built from `disks` (design §5.4). */
+export type DiskNotice = {
+	mount: string,
+};
 
 /**  Why a grant the person accepted before waits for a yes again. */
 export type DispatchAgain = 
@@ -7045,6 +7117,9 @@ export type FactColumn = {
 	cells: FactCell[],
 };
 
+/**  Why a removal failed (design §3.9). The words are phase 2's and 3's. */
+export type FailWhy = { kind: "in_use" } | { kind: "no_permission"; of: string } | { kind: "disk_full" } | { kind: "name_taken" } | { kind: "place_taken"; of: string } | { kind: "git_busy" } | { kind: "git"; of: string };
+
 /**
  *  One check that failed on a save's pull request: its name as the forge shows it, and its
  *  page there when it has one. Both are made safe to show by the core
@@ -7540,6 +7615,58 @@ export type FolderListing_Serialize = {
 	more: number,
 };
 
+/**  **What needs the person**, in urgency order (D4.9, D4.12): an input to [`state`] (C35). */
+export type FolderNeedsYou = { kind: "conflict"; request: number } | { kind: "check_failed"; request: number; check: string; at: string } | { kind: "behind_dirty"; behind: number; changed: number } | { kind: "unwired"; layer: string } | { kind: "merge_waiting"; request: number };
+
+/**  **One row of the view** (design §7.1). */
+export type FolderRow = {
+	/**  [`row_id`]: stable across Put away and Restore. */
+	id: string,
+	kind: RowKind,
+	repo: string,
+	piece: string | null,
+	branch: string | null,
+	path: string | null,
+	/**  The task's or chat's title. */
+	title: string | null,
+	state: FolderState,
+	/**  For the tooltip and, where it adds something, the second line. */
+	reasons: Reason[],
+	size: Size,
+	untouched_since: string | null,
+	owner: RowOwner | null,
+	last_commit: Commit | null,
+	request: RequestRef | null,
+	ahead: number | null,
+	behind: number | null,
+	changed: number | null,
+	/**  Set only where `Mode::Auto` would remove it (design §3.3). */
+	settling: string | null,
+	/**  So a button cannot be pressed twice. */
+	busy: Busy | null,
+	words: RowWords,
+	/**  Working's three sub-groups. */
+	working: WorkingKind | null,
+};
+
+/**
+ *  **The one state a folder is in** (design §2.2), from [`state`].
+ * 
+ *  `Finished` here is not the app's `crate::finished`, the ended-task rows: that module is never
+ *  imported under that name beside this (C35).
+ */
+export type FolderState = 
+/**  Its first reading has not ended (rule 0, C94). */
+{ kind: "not_read" } | { kind: "needs_you"; of: FolderNeedsYou[] } | { kind: "working" } | { kind: "unfinished" } | 
+/**  How it stands as a finished folder, `Held { by }` among them (C93). */
+{ kind: "finished"; of: Removal } | 
+/**  Sent and drawn, its place kept (C74). */
+{ kind: "removing"; of: {
+	by_you: boolean,
+} } | { kind: "dormant"; of: {
+	has_folder: boolean,
+} } | { kind: "gone" };
+
 /**
  *  **The trust ask a refused theme's Review and allow draws** (#2647): the project's [`Ask`],
  *  about font files alone, and the theme folders those files belong to, which the dialog names.
@@ -7682,6 +7809,9 @@ export type ForgeRow = {
 	/**  Whether it is logged in to its default host. */
 	signed_in: boolean,
 };
+
+/**  **How the forge of a repo answers**, per repo (design §4.3). */
+export type ForgeState = { kind: "ok" } | { kind: "not_asked_yet" } | { kind: "offline"; since: string } | { kind: "no_forge" } | { kind: "signed_out" } | { kind: "limited"; until: string };
 
 /**  A token the window hands over: never printed, and wiped as it is handed to the core. */
 export type ForgeToken = string;
@@ -9536,6 +9666,9 @@ export type MergeShown = {
 	 */
 	digest: string,
 };
+
+/**  **How the merge watch stands** (design §4.3). */
+export type MergeWatchState = { kind: "ok"; read_at: string } | { kind: "failing"; since: string; why: string };
 
 /**  What a merge did, for the window to report. */
 export type Merged = {
@@ -12606,6 +12739,13 @@ export type Pressed =
 /**  The notice was drawn again and takes another press: what changed. */
 { kind: "drawn-again"; said: string };
 
+/**  **Disk pressure** (design §5.4). */
+export type Pressure = { kind: "off" } | 
+/**  Free space fell under this many bytes. */
+{ kind: "on"; threshold: number | null } | 
+/**  Under the floor. */
+{ kind: "floor" };
+
 /**
  *  **A pool's price per hour, as it declares it** (#3491): its amount the decimal it was
  *  written as, and its currency's ISO 4217 code. Money is shown in it, never converted.
@@ -13004,6 +13144,17 @@ export type ProofShot = {
 	digest: string,
 };
 
+/**  **The first sweep's proposal** (design §3.8). */
+export type Proposal = {
+	because: Because,
+	folders: number,
+	/**  `None` while measuring. */
+	bytes: number | null,
+	workspaces: number,
+	branches_left_behind: number,
+	still_checking: number,
+};
+
 /**
  *  **A proposed pin, as Pin to workspace offers it** (#5963): the dialog's ask, and the chat and
  *  command it came with, which the dialog names.
@@ -13283,6 +13434,16 @@ export type ReadOnlyProject = {
 	mendable: boolean,
 };
 
+/**
+ *  **How far the first readings have got** (R-291): there is no "not read yet" reason, only
+ *  this and a row's [`FolderState::NotRead`].
+ */
+export type ReadState = 
+/**  `done` of `of` folders have had their first reading: "Reading 40 of 133 branches…". */
+{ kind: "reading"; done: number; of: number } | 
+/**  Every first reading has ended, the last at `at`. */
+{ kind: "read"; at: string };
+
 /**  What asking about the project's forge came to. */
 export type ReadinessAnswer = 
 /**
@@ -13307,6 +13468,20 @@ export type ReadinessCheck = {
 	/**  A short message for whoever can fix it, when it is not the person. */
 	request: string | null,
 };
+
+/**  **Why a row is as it is, in window words** (C65). */
+export type Reason = {
+	kind: ReasonKind,
+	in_window: string,
+	next_step: string | null,
+	act: Act | null,
+};
+
+/**
+ *  **Which reason it is**: one per row of design §7.1's table of reasons. There is no
+ *  `NotReadYet`: a folder not read yet is [`FolderState::NotRead`] (R-291).
+ */
+export type ReasonKind = "uncommitted" | "ahead" | "ahead_unasked" | "closed_not_on_origin" | "ignored" | "own_state" | "linked_into" | "unread" | "task_running" | "open_request" | "held" | "held_not_known" | "locked" | "mount" | "other_disk" | "git_busy" | "gone" | "not_worked_in" | "young" | "restored" | "proposed" | "set_aside" | "failed";
 
 /**  The prefix rebuilds this conversation has paid for (`↻N 696k`). */
 export type Rebuilds = {
@@ -13518,6 +13693,59 @@ export type RemoteReaders =
 { kind: "unknown"; why: string };
 
 /**
+ *  **How a finished folder stands** (design §2.2's sub-status), as the Repos view reads it
+ *  too ([`crate::reposmodel::FolderState::Finished`]).
+ */
+export type Removal = { kind: "due" } | { kind: "proposed"; of: Because } | { kind: "not_worked_in"; of: {
+	restored: boolean,
+} } | { kind: "young"; of: {
+	until: string,
+	restored: boolean,
+} } | 
+/**  An open chat holds it or stands in it: never due. */
+{ kind: "held"; of: {
+	by: string,
+} } | 
+/**  Neither trash place is on its filesystem. */
+{ kind: "other_disk" } | { kind: "retrying"; of: number } | { kind: "failed"; of: FailWhy } | { kind: "set_aside"; of: {
+	why: SetAsideWhy,
+	path: string,
+} };
+
+/**
+ *  **One line of Removed, as the view draws it** (design §3.6, §7.1). Its `trigger` is never on
+ *  screen, so it is not here.
+ */
+export type RemovedEntry = {
+	id: string,
+	at: string,
+	repo: string,
+	title: string | null,
+	branch_name: string,
+	last_commit: Commit,
+	/**  Built as [`RowWords::name`]. */
+	name: string,
+	/**  `why` in window words. */
+	why_said: string,
+	freed: number | null,
+	why: RemovedWhy,
+	branch: BranchFate,
+	tip_moved: boolean,
+	restore: RemovedRestore,
+	/**  An entry set aside after `removed`. */
+	set_aside: SetAsideNote | null,
+	busy: Busy | null,
+};
+
+/**  **Whether a Removed line can be restored.** */
+export type RemovedRestore = { kind: "can" } | { kind: "cannot"; of: Reason } | 
+/**  A clearing has none. */
+{ kind: "none" };
+
+/**  Why a folder was removed (design §3.6, §7.1), as a line's `why` writes it. */
+export type RemovedWhy = { kind: "pr_merged"; number: number; forge: string } | { kind: "merged_elsewhere"; number: number; into: string } | { kind: "on_base" } | { kind: "carried" } | { kind: "in_history" } | { kind: "closed_pushed"; number: number } | { kind: "nothing_left" } | { kind: "no_branch" } | { kind: "you_removed" } | { kind: "you_deleted_branch" } | { kind: "you_discarded" } | { kind: "by_chat"; chat: number } | { kind: "from_terminal" };
+
+/**
  *  What opening a repo on the first run came to: opened, or a question about the forge.
  * 
  *  Two nullable fields rather than a tagged union, as `Opened` is: exactly one is ever set.
@@ -13545,6 +13773,33 @@ export type RepoChanged = {
 	changes: FolderChanges | null,
 	/**  Why it could not be read, in the sentence the window shows; `null` when it was. */
 	trouble: string | null,
+};
+
+/**  **One repo of a workspace** (D9.5). */
+export type RepoFolders = {
+	repo: string,
+	clone: CloneState,
+	subtotal: Totals,
+	/**  `None` while not cloned. */
+	head: RepoHead | null,
+	/**
+	 *  The repo's rows, in the order its folders are listed; `repos-model-changed` patches
+	 *  them by [`FolderRow::id`] (D28.3).
+	 */
+	folders: FolderRow[],
+};
+
+/**  **A repo's own checkout, as Changes reads it** (C85, C89). */
+export type RepoHead = {
+	branch: string,
+	on_default: boolean,
+	ahead: number,
+	behind: number,
+	checks: Checks,
+	uncommitted: number,
+	forge: ForgeState,
+	/**  Extension columns, from Changes. */
+	facts: ([string, string])[],
 };
 
 /**  `[repos.<name>]` for one repo, as `planesave::Settings::repo` resolves it. */
@@ -13813,6 +14068,23 @@ export type ReportSamples = {
 	crash: string,
 	/**  A Report draft an agent wrote, exactly as Always send would send it. */
 	draft: string,
+};
+
+/**  **The model the Repos view draws** (design §7.1). */
+export type ReposModel = {
+	workspaces: WorkspaceRepos[],
+	disks: Disk[],
+	/**  The one first-sweep proposal for the project (design §3.8). */
+	proposal: Proposal | null,
+	merge_watch: MergeWatchState,
+	/**  One counter per plane, stepping by one with each event (design §7.2). */
+	generation: number,
+};
+
+/**  A row's pull request, from the RequestCache (design §4.3). */
+export type RequestRef = {
+	number: number,
+	open: boolean,
 };
 
 /**
@@ -14217,6 +14489,38 @@ export type RowDetails = {
 	sandbox: SandboxAhead | null,
 	/**  As [`ProfileRow::billed_to`]. */
 	billed_to: string | null,
+};
+
+/**
+ *  **Which of `piece`, `branch` and `path` a row carries** (D13.4, D15.1). Repos has no row for
+ *  a clone's own folder and none for the workspace, so there is no `Own` and no `Workspace`.
+ */
+export type RowKind = 
+/**  A folder on a branch. */
+"branch" | 
+/**  A folder on no branch. */
+"detached" | 
+/**  A branch whose folder was put away. */
+"branch_only";
+
+/**  **Who a row is**: its task, its chat or its pull request. */
+export type RowOwner = { kind: "task"; of: string } | { kind: "chat"; of: string } | { kind: "request"; of: number };
+
+/**  **A row's words, in one place** (K7997 §5). */
+export type RowWords = {
+	/**  The title, else the branch as words. */
+	name: string,
+	/**  The short form, used only in Stays. */
+	short: string | null,
+	/**  Only where it adds something; never a lone number. */
+	second: string | null,
+	/**  2 for Needs you and failed or held Finished rows, else 1. */
+	clamp: number,
+	trail: string | null,
+	/**  A Needs-you row's one action. */
+	act: Act | null,
+	/**  What the row does not show. */
+	tip: string[],
 };
 
 /**  A dispatch's worktree, as its row lists it (#1453). */
@@ -15434,6 +15738,15 @@ export type SessionRecordView = {
 	session: number | null,
 };
 
+/**  Where a set-aside entry is, and why (design §3.4). */
+export type SetAsideNote = {
+	why: SetAsideWhy,
+	path: string,
+};
+
+/**  Why an entry purlis stopped working on was set aside (design §3.4). */
+export type SetAsideWhy = { kind: "changed_after_removal" } | { kind: "could_not_put_back"; of: FailWhy } | { kind: "could_not_delete"; of: FailWhy } | { kind: "could_not_finish"; of: FailWhy } | { kind: "unreadable" } | { kind: "unexpected" };
+
 /**  What a save is: Edit as TOML's whole text, or a form's changes to the text it was read as. */
 export type SettingsChange = { kind: "raw"; text: string } | { kind: "edits"; edits: SettingsEdit[] };
 
@@ -16099,6 +16412,9 @@ export type SigningWaiting = {
 	/**  Why the last Sign and retry did not send it, where it did not. */
 	why?: string | null,
 };
+
+/**  **A folder's size** (design §5.2). */
+export type Size = { kind: "no_folder" } | { kind: "not_measured" } | { kind: "failed" } | { kind: "known"; total: number | null; build_outputs: number | null; measured_at: string; stale: boolean };
 
 /**  **One skill act this machine recorded** (#6031), as the audit wrote it: metadata only. */
 export type SkillAct = {
@@ -17275,6 +17591,21 @@ export type SnoozedChat = {
 	session: number,
 	asks: string[],
 };
+
+/**
+ *  Where an answer came from: which layer of the Shared/Workspace/Local overlay decided it
+ *  (ADR 0048). Every reader of the overlay answers with it: [`crate::extension::project`],
+ *  [`crate::planesave`] and the rest (charter-app#309).
+ */
+export type Source = 
+/**  No file said: the machine's answer, or the setting's declared default. */
+"default" | 
+/**  `charter.toml`. */
+"shared" | 
+/**  The `settings` of the workspace's `workspace.json` (charter-app#280). */
+"workspace" | 
+/**  `charter.local.toml`. */
+"local";
 
 /**  What a source offers. */
 export type SourceBrowse = {
@@ -18572,6 +18903,25 @@ export type TodoView = {
 	body: string,
 };
 
+/**
+ *  **What the read rows add up to** (design §7.1, *Sizes*). A row not read yet adds nothing
+ *  (C94).
+ */
+export type Totals = {
+	bytes: number | null,
+	folders: number,
+	can_go: number | null,
+	can_go_finished: number | null,
+	can_go_build_outputs: number | null,
+	dormant: number | null,
+	dormant_can_go: number | null,
+	dormant_can_go_count: number,
+	set_aside_bytes: number | null,
+	/**  Rows whose size is not [`Size::Known`]. */
+	unmeasured: number,
+	upper_bound: boolean,
+};
+
 /**  One file across one turn on a branch: the file diff's turn picker (#5405, #5408). */
 export type TurnChanged = 
 /**  No turn to show, and why, in a sentence. */
@@ -19071,6 +19421,12 @@ export type WaitingProject = {
 	views: number,
 };
 
+/**  A task waiting for disk (design §5.5). */
+export type WaitingTask = {
+	number: number,
+	title: string,
+};
+
 /**  What a task waiting to start again offers beside trying again and ending it. */
 export type WaitsToStart = {
 	/**
@@ -19430,6 +19786,9 @@ export type WorkedIn = {
 	personas: string[],
 };
 
+/**  **Working's three sub-groups** (K7997 §4.7). */
+export type WorkingKind = { kind: "chat_working"; holder: string | null } | { kind: "waiting_on_request" } | { kind: "idle"; dormant_in_days: number };
+
 /**  A file of a workspace's own files, as the light editor draws it, and whether purlis keeps it. */
 export type WorkspaceFile = {
 	file: PieceFile,
@@ -19482,6 +19841,21 @@ export type WorkspaceRepo = {
 	name: string,
 	/**  In `repos/`, or at the top as a clone made before structure version 6 (ADR 0114). */
 	inside_repos: boolean,
+};
+
+/**  **One workspace's folders** (design §7.1). */
+export type WorkspaceRepos = {
+	workspace: string,
+	read: ReadState,
+	/**  The Everything filter's tooltip. */
+	totals: Totals,
+	counts: Counts,
+	repos: RepoFolders[],
+	/**  Today's Removed lines. */
+	removed: RemovedEntry[],
+	/**  The lines under "Earlier", paged by `removed_earlier`. */
+	earlier: number,
+	notices: DiskNotice[],
 };
 
 /**

@@ -570,3 +570,16 @@ fn an_issue_named_by_its_numeric_id_is_asked_about_in_the_form_the_route_sends()
     );
     assert_eq!(lookup.asked.load(Ordering::SeqCst), 2);
 }
+
+/// #8360: `gh issue create`, `gh pr create` and `gh pr edit` name a milestone by its node id
+/// (`milestoneId`), so the lookup asks the forge which repo a milestone is in, as it does for a
+/// pull request and an issue, and reads the answer the same way.
+#[test]
+fn a_milestone_is_asked_for_and_placed_in_the_repo_the_forge_names() {
+    assert!(
+        QUERY.contains("... on Milestone { repository { nameWithOwner } }"),
+        "{QUERY}"
+    );
+    let milestone = r#"{"data":{"node":{"__typename":"Milestone","repository":{"nameWithOwner":"Acme/Widgets"}}}}"#;
+    assert_eq!(repo_in(milestone), Ok(Some("acme/widgets".to_owned())));
+}

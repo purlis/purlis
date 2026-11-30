@@ -42,6 +42,13 @@ impl Timestamp {
         time.wait_until(self.0);
     }
 
+    /// [`Timestamp::wait_on`], or until `stopped` answers true when `time` is woken
+    /// ([`Time::wait_until_or`]): whether this moment came, `false` for a stop. The sweeper's
+    /// wait, which its release and a trigger told to it end.
+    pub fn wait_on_or(self, time: &dyn Time, stopped: &dyn Fn() -> bool) -> bool {
+        time.wait_until_or(self.0, stopped)
+    }
+
     /// **The one conversion to [`crate::forge::poll::Poller::due`]'s `u64`**: whole seconds on
     /// the same monotonic clock. It is for `Poller::due` and `Poller::next_due` alone, which
     /// compare it only with itself; never for [`crate::forge::poll::interval`] or a budget's

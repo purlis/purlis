@@ -258,9 +258,17 @@ impl HeldActState {
                     .ok_or_else(|| "the ask's number is out of range".to_owned())?;
                 Ok(HeldPress::AsksOnceMore { shown, nonce })
             }
-            Pressed::Done(done) => Ok(HeldPress::Done {
-                said: made(&done.act, done.forked.as_ref()),
-            }),
+            Pressed::Done(done) => {
+                let mut said = made(&done.act, done.forked.as_ref());
+                // A CI-file push is published as another commit than the chat's: its branch
+                // follows it where it is what the person approved (#8273).
+                if let Some(published) = &done.published
+                    && let Some(followed) = context.pushed(session.0, &done.act, published)
+                {
+                    said = format!("{said} {followed}");
+                }
+                Ok(HeldPress::Done { said })
+            }
         }
     }
 

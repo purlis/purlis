@@ -55,6 +55,20 @@ const fromADependencyLine = [
 
 const FEATURE = { crate: "purlis-session-protocol", feature: "any-stream" };
 
+// `purlis-core`'s `specta` ships: the app's release build turns it on to export the Repos
+// view's model from core's own types (D28.1, #8131). So it is in neither list, and a build that
+// leaves it out (the `purlis` CLI's) is not refused for it either.
+test("purlis-core's specta feature ships, so it is neither test-only nor never shipped", () => {
+  const listed = [...TEST_ONLY, ...NEVER_SHIPPED].filter(
+    ({ crate, feature }) => crate === "purlis-core" && feature === "specta",
+  );
+  assert.deepEqual(listed, []);
+  const manifest = readFileSync(new URL("../crates/purlis-core/Cargo.toml", import.meta.url), "utf8");
+  assert.match(manifest, /^specta = \["dep:specta"\]$/m, "the feature is declared, so this pins a real one");
+  const app = readFileSync(new URL("../app/src-tauri/Cargo.toml", import.meta.url), "utf8");
+  assert.match(app, /^purlis-core = \{ workspace = true, features = \["specta"\] \}$/m);
+});
+
 test("a release build without the feature has nothing to name", () => {
   assert.deepEqual(enablers(clean, FEATURE), []);
 });
