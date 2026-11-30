@@ -1742,7 +1742,7 @@ pub enum SkillAct {
 pub struct CodeHeld {
     pub most_bytes: u64,
     pub within_secs: u64,
-    /// **The bundle's exact length** (1.102, #3070), where the client sends one: a host of 1.102
+    /// **The bundle's exact length** (1.103, #3070), where the client sends one: a host of 1.103
     /// or later takes nothing from a stream that ends short of it, which a send given up on
     /// leaves, its stream reset (Yamux reads a reset as the end). A host before reads no such
     /// field and still relies on git's own check of the pack.

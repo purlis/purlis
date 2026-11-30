@@ -216,7 +216,7 @@ fn the_same_uncommitted_work_sent_again_sends_nothing() {
 }
 
 /// **A bundle cut short is refused, and the runner's refs stay where they were** (#3070): what a
-/// send given up on leaves where its host could not tell (one before 1.102, which reads no length),
+/// send given up on leaves where its host could not tell (one before 1.103, which reads no length),
 /// git's own check of the pack refuses.
 #[test]
 fn a_bundle_cut_short_is_refused_and_the_runners_refs_stay_where_they_were() {

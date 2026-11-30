@@ -2763,7 +2763,7 @@ impl HostLink {
             given: (!older).then_some(session::CodeHeld {
                 most_bytes: most,
                 within_secs: within.as_secs(),
-                // So a send given up on is never taken short (1.102, #3070).
+                // So a send given up on is never taken short (1.103, #3070).
                 bytes: bundle.is_some().then_some(size),
             }),
             late: Some(limits.waited(CodeSendTime, minutes, time_highest)),

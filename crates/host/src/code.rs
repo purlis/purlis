@@ -329,7 +329,7 @@ impl Hosting {
                 } => {
                     let read = take_in(&mut stream, &file, most).await?;
                     // A send given up on resets its stream, which reads as its end: what came
-                    // short of the length its client named is never taken (1.102, #3070).
+                    // short of the length its client named is never taken (1.103, #3070).
                     if let Some(named) = held.and_then(|held| held.bytes)
                         && read != named
                     {

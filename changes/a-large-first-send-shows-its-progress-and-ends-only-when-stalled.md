@@ -7,4 +7,4 @@
   and how much had gone, instead of waiting out that whole limit. The step's log line names the
   new cause `stalled`. A send given up on is never taken
   short by a runner of this version: the window names its bundle's length (session protocol
-  1.102).
+  1.103).

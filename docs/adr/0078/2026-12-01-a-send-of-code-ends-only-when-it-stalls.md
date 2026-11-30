@@ -14,6 +14,6 @@ Amends §7's bound on a transfer of code, after the amendment of 2026-11-01. Iss
 3. **A fetch back has no stall bound.** The runner opens its stream before it bundles, so a large
    repository's first byte may come long after; it stays under its own bound, as before.
 4. **A send given up on is never taken short.** The window names its bundle's length in the send
-   (`held.bytes`, session protocol 1.102), and a host takes nothing from a stream that ends short
+   (`held.bytes`, session protocol 1.103), and a host takes nothing from a stream that ends short
    of it: a send given up on resets its stream, and Yamux reads a reset as an end. A host before
-   1.102 ignores the field, and git's own check of the pack refuses a bundle cut short.
+   1.103 ignores the field, and git's own check of the pack refuses a bundle cut short.
