@@ -33,6 +33,14 @@ pub const FILE: &str = "held-acts-waiting.json";
 /// The record's version.
 const VERSION: u32 = 1;
 
+/// **The most asks the record names**: what is written past it is left out, and a record read
+/// back names no more. Each is one line its chat is told, and far fewer wait at once.
+const MOST_WAITING: usize = 200;
+
+/// **The most bytes of the record read back**: one larger was not written by purlis, and names
+/// none. Well above [`MOST_WAITING`] asks of the longest names a forge allows.
+const MOST_BYTES: u64 = 1024 * 1024;
+
 /// **One ask that waits**, as its chat is told of it once lost.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Waiting {
@@ -50,7 +58,7 @@ impl Waiting {
     /// What its chat is told once it is lost.
     pub fn outcome(&self) -> Outcome {
         Outcome {
-            about: About::LostHeldAct {
+            about: About::HeldAct {
                 ask: self.ask,
                 act: self.act.clone(),
                 repo: self.repo.clone(),
@@ -73,15 +81,27 @@ pub fn path_of(root: &Path) -> PathBuf {
 }
 
 /// **The asks the record names**, read and the record removed. A record that does not read
-/// names none: it says only what a chat is told, so nothing is lost but that line.
+/// names none: it says only what a chat is told, so nothing is lost but that line. One larger
+/// than [`MOST_BYTES`] names none, and one that names more than [`MOST_WAITING`] names the
+/// first of them.
 pub fn take(root: &Path) -> Vec<Waiting> {
     let path = path_of(root);
-    let read = std::fs::read(&path).ok();
+    let read = read_capped(&path);
     let _ = std::fs::remove_file(&path);
     read.and_then(|bytes| serde_json::from_slice::<File>(&bytes).ok())
         .filter(|file| file.version == VERSION)
-        .map(|file| file.waiting)
+        .map(|file| file.waiting.into_iter().take(MOST_WAITING).collect())
         .unwrap_or_default()
+}
+
+/// The file at `path`, where it is no larger than [`MOST_BYTES`]: read through a limit, so a
+/// file that grows while it is read is refused too.
+fn read_capped(path: &Path) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+    let file = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(MOST_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= MOST_BYTES).then_some(bytes)
 }
 
 /// Writes `waiting` as project `root`'s record, whole, or removes it where none waits.
@@ -155,7 +175,7 @@ impl Record {
 
     /// **The record made what waits now**: each `(session, ask, act, repo, named)`. Written only
     /// where it changed, and only once [`Self::told`] has run. A chat with no lasting id is left
-    /// out: nothing could name it after a restart.
+    /// out: nothing could name it after a restart. At most [`MOST_WAITING`] are written.
     pub fn keep(&self, now: &[(u32, u64, String, String, String)]) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if !state.0 {
@@ -172,6 +192,7 @@ impl Record {
                     named: named.clone(),
                 })
             })
+            .take(MOST_WAITING)
             .collect();
         if waiting == state.1 {
             return;

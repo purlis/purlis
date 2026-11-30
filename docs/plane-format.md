@@ -1194,7 +1194,9 @@ key refuses.
 - **Status:** **internal** — only the app reads it. At the next launch, once the project's chats
   are put back, each chat it names that is open again is told, as an Ask's answer, that its ask
   was lost and that asking again asks the person again; the file is then removed. Nothing is
-  asked or pushed from it. A file that does not read names nobody.
+  asked or pushed from it. A file that does not read, or is larger than 1 MiB, names nobody; at
+  most 200 entries are written, and no more are read back. An `act` other than the four words is
+  told to its chat only in a code span, never as purlis's own words.
 - **Tier:** Clone state, transient — what this clone's app held when it stopped; a lost file
   only means a chat is not told.
 - **Written by:** the app (`app/src-tauri/src/heldlost.rs`). Chats are denied it.

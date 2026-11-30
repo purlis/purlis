@@ -47,15 +47,6 @@ pub enum About {
     Listen { port: String },
     /// A vault its persona may not use.
     Vault { vault: String },
-    /// A forge act the chat's route held for the person's press (ADR 0128 D8), ask `ask`, of
-    /// `act` (a held act's own word, `CI-file push`), in `repo`, naming `named` (its branch, tag
-    /// or source), which purlis lost in a restart before anyone answered it (#8265).
-    LostHeldAct {
-        ask: u64,
-        act: String,
-        repo: String,
-        named: String,
-    },
     /// A browser for the chat (#2013): the first browser tool it called asked the person what
     /// its browser may reach. `open_web` is what an Allow let it reach (none for Keep off).
     Browser { open_web: Option<bool> },
@@ -82,7 +73,8 @@ pub enum About {
     Permission { asked: String },
     /// A forge act the chat's route held for the person's press (ADR 0128 D8, #7691): ask `ask`,
     /// of `act` (a held act's own word, `CI-file push`), in `repo`, naming `named` (its branch,
-    /// tag or source), as the window's row draws it.
+    /// tag or source), as the window's row draws it. Also the ask purlis lost in a restart before
+    /// anyone answered it ([`Answer::LostInRestart`], #8265), read back from a file.
     HeldAct {
         ask: u64,
         act: String,
@@ -140,17 +132,6 @@ impl About {
                     .map_or_else(|_| String::new(), crate::sandbox::localport::listen_said)
             ),
             Self::Vault { vault } => format!("using vault {}", code(vault)),
-            Self::LostHeldAct {
-                ask,
-                act,
-                repo,
-                named,
-            } => format!(
-                "your held {} of {} in {} (Ask {ask})",
-                crate::shown::one_line(act, MOST_NAMED),
-                code(named),
-                code(repo)
-            ),
             Self::BrowserSite { site } => {
                 format!("its browser going to and sending to {}", code(site))
             }
@@ -190,7 +171,7 @@ impl About {
                 named,
             } => format!(
                 "your held {} of {} in {} (Ask {ask})",
-                crate::shown::one_line(act, MOST_NAMED),
+                held_act_word(act),
                 code(named),
                 code(repo)
             ),
@@ -458,6 +439,16 @@ pub fn reason(typed: Option<&str>) -> Option<String> {
 fn quoted(why: &str) -> String {
     let kept = reason(Some(why)).unwrap_or_default();
     serde_json::to_string(&kept).unwrap_or_else(|_| "\"\"".to_owned())
+}
+
+/// **A held act's word, as purlis's sentence says it**: one of the four words a held act is
+/// drawn with is said as it is, and anything else (an `act` read back from a file, #8265) only
+/// in a code span, so it can never read as purlis's own words.
+fn held_act_word(act: &str) -> String {
+    match act {
+        "tag" | "release" | "CI-file push" | "fork" => act.to_owned(),
+        other => code(other),
+    }
 }
 
 /// `name` in a code span: one line, with no backtick to close the span early.

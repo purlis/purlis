@@ -434,7 +434,10 @@ pub enum Refused {
     NoSuchCommit { rev: String, why: String },
     /// The CI-file push touches no CI file, so it is not a held act.
     NoCiFiles,
-    /// The second credential is not there (GitHub only).
+    /// **No sign-in could let purlis push CI files for this host** (GitHub only, #8265): GitHub
+    /// folded the workflow permission into the everyday sign-in, so the two cannot be kept apart.
+    /// In these words, which say what the person does instead. A second sign-in not made yet is
+    /// not this: its ask waits ([`NotDone::WorkflowCredential`]).
     NoWorkflowCredential(String),
     /// A title or notes too long, or text purlis will not show, in these words.
     Text(&'static str),

@@ -126,3 +126,42 @@ fn a_second_put_back_in_the_same_run_tells_nothing_of_the_asks_that_wait_now() {
     assert!(one.told(|_| Some(1)).is_empty());
     assert!(path_of(dir.path()).exists(), "it is still recorded");
 }
+
+#[test]
+fn a_record_too_large_names_none_and_one_naming_too_many_names_only_the_first() {
+    purlis_core::unsteered!();
+    let dir = project();
+    let one = |ask: u64| Waiting {
+        chat: "chat-one".to_owned(),
+        ask,
+        act: "CI-file push".to_owned(),
+        repo: "acme/app".to_owned(),
+        named: "main".to_owned(),
+    };
+    let many = File {
+        version: VERSION,
+        waiting: (0..MOST_WAITING as u64 + 50).map(one).collect(),
+    };
+    std::fs::write(path_of(dir.path()), serde_json::to_vec(&many).unwrap()).unwrap();
+    let taken = take(dir.path());
+    assert_eq!(taken.len(), MOST_WAITING);
+    assert_eq!(taken[0].ask, 0, "the first of them");
+    // Past the byte limit, even a record that reads names none, and it is removed.
+    let mut big = serde_json::to_vec(&File {
+        version: VERSION,
+        waiting: vec![one(1)],
+    })
+    .unwrap();
+    big.resize(usize::try_from(MOST_BYTES).unwrap() + 1, b' ');
+    std::fs::write(path_of(dir.path()), &big).unwrap();
+    assert!(take(dir.path()).is_empty());
+    assert!(!path_of(dir.path()).exists());
+    // Nor does the record write more than it reads back.
+    let kept = record(dir.path());
+    kept.told(|_| None);
+    let now: Vec<_> = (0..MOST_WAITING as u64 + 5)
+        .map(|ask| push(1, ask, "main"))
+        .collect();
+    kept.keep(&now);
+    assert_eq!(take(dir.path()).len(), MOST_WAITING);
+}
