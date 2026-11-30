@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796011983661,
+  "lastUpdate": 1796013781083,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -192,6 +192,54 @@ window.BENCHMARK_DATA = {
             "value": 40,
             "unit": "ms",
             "extra": "median of 10 switches: 40, 41, 40, 36, 40, 39, 38, 40, 39, 40 ms; worst 41 ms; commit 5bb41894f6033686a4eb747799670da28f68b9a1, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c0e1aa734de047a6aa84606239ca6700a646c507",
+          "message": "A failed links read keeps the folder: red-first tests at finished::links (#8004) (#8350)\n\n* finished::links hands its two reads to links_read, so a test can make either fail (#8004)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N5WDC3WT2ZCS80XW22AJ43\nPurlis-Persona: steward\n\n* A failed folders() or git status read in finished::links keeps the folder (#8004)\n\nEach test was seen red by a deliberate mutation: dropping the Err guard on the\nfolders() read, and dropping the unread push after a failed git status.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N5WDC3WT2ZCS80XW22AJ43\nPurlis-Persona: steward\n\n* dispatchplace: the once-per-workspace links read misses a link made after it (#8004)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N5WDC3WT2ZCS80XW22AJ43\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T03:53:44Z",
+          "tree_id": "2fa9390ba4ee8bcc44fc12961fefbfb00d13a70a",
+          "url": "https://github.com/purlis/purlis/commit/c0e1aa734de047a6aa84606239ca6700a646c507"
+        },
+        "date": 1796013771746,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 41, 39, 44, 42, 43, 41, 41, 39, 40 ms; worst 45 ms; commit c0e1aa734de047a6aa84606239ca6700a646c507, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 47, 43, 44, 43, 46, 42, 45, 44, 44 ms; worst 52 ms; commit c0e1aa734de047a6aa84606239ca6700a646c507, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 43, 40, 55, 38, 38, 38, 41, 39, 38 ms; worst 55 ms; commit c0e1aa734de047a6aa84606239ca6700a646c507, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 41, 38, 37, 40, 38, 39, 38, 37, 40 ms; worst 41 ms; commit c0e1aa734de047a6aa84606239ca6700a646c507, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
