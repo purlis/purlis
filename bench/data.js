@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796053453262,
+  "lastUpdate": 1796053984079,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -63084,6 +63084,48 @@ window.BENCHMARK_DATA = {
             "value": 101.42863750000001,
             "unit": "ms",
             "extra": "median of 5 runs: 99.699, 100.253, 101.429, 101.690, 103.422 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "561f51fe814c782d8b6f0acd8f4d5fd6abd68719",
+          "message": "Relay's unanswered start gets its own refusal code, not_answered (protocol 1.101) (#3833) (#8443)\n\n* A relay's unanswered command is refused not_answered, protocol 1.101 (#3833)\n\nThe relay refused a command it sent on and had no answer to (its link to\nthe runner ended first, or what came was no answer) as not_started, the\ncode of a start its host could not begin. It now says not_answered, and\nthe window counts such a start as one that may have run: kept out of the\ncodes that say nothing started, and its start step ends gave_up. A\ncommand on a client link that has already ended is sent nowhere and keeps\nnot_started.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P840A4C0WSDV1SEMD2VVC6\nPurlis-Persona: steward\n\n* A start given up on after it reached the runner is not_answered too (#3833)\n\nThe host's three-minute start limit refused a start the relay had already\nsent on as not_started, though the runner may have begun it (its closer\nexists for that case). It now says not_answered when the start reached a\nlink that was up, and keeps not_started while the relay was still linking,\nwhen nothing was sent. Docs say any relayed command may be refused so, and\nthat a window counts such a start as may-have-run from 1.49 (#3702).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P840A4C0WSDV1SEMD2VVC6\nPurlis-Persona: steward\n\n* The start limit reads whether the start was handed on, not the link's standing (#3833)\n\nReview of #8443: the limit picked its code from how the relay's link\nstood when it fired, so a start sent on a link that then went Down, or\nwhose relay then stood Linking, was refused not_started though it may\nhave run. Routing now scopes a task-local mark around the relay call,\nset as Upstream::call hands the command to the link, and the limit\nreads that. Two routing tests drive the standing by hand\n(Links::told_by) and were seen red first. Docs say the command may\nhave reached the runner, since a closed link may have written none.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P840A4C0WSDV1SEMD2VVC6\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T14:55:46Z",
+          "tree_id": "32fb7ec1f15c2c92c13fbbf1841daf8315261cad",
+          "url": "https://github.com/purlis/purlis/commit/561f51fe814c782d8b6f0acd8f4d5fd6abd68719"
+        },
+        "date": 1796053975268,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.730699,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.718, 0.724, 0.731, 0.734, 0.739 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.584294,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.421, 16.487, 16.584, 16.602, 16.679 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.0327445,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.345, 101.459, 102.033, 102.473, 103.347 ms"
           }
         ]
       }
