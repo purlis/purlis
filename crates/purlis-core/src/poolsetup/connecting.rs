@@ -609,6 +609,37 @@ const CONNECT_TLS_DOES: &str = "Reads the CA file, and checks that the machine's
 const CONNECT_DOES: &str = "Reads the key the machine shows, and keeps nothing. Nothing on it \
                             changes.";
 
+/// **Every word [`cause`] says**, each once: what a finding may be told by where its own words,
+/// which can name a host, a user or a path, may not go (#7865).
+pub const CAUSES: [&str; 26] = [
+    "no-such-name",
+    "no-answer",
+    "not-ssh",
+    "not-met",
+    "not-met-through",
+    "pool-pin-changed",
+    "sign-in-refused",
+    "no-engine",
+    "not-allowed",
+    "engine-silent",
+    "forwarding-refused",
+    "pool-engine-changed",
+    "needs-podman",
+    "tls-file",
+    "tls-not-signed",
+    "tls-expired",
+    "tls-wrong-name",
+    "tls-client-refused",
+    "tls-client-expired",
+    "unconfined",
+    "unsupported-architecture",
+    "disk-full",
+    "image-unreachable",
+    "kernel-short",
+    CONTEXT_MOVED,
+    "here",
+];
+
 /// **The cause of a finding**, the key the window draws its card by.
 #[must_use]
 pub fn cause(finding: &Finding) -> &'static str {

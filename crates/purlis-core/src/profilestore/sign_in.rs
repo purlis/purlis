@@ -104,6 +104,19 @@ pub trait Look {
     /// away; `None` where it could not be found or run, was ended by a signal, or did not end
     /// within [`PATIENCE`].
     fn status(&self, program: &str, args: &[&str], env: &[(String, String)]) -> Option<i32>;
+    /// [`Look::status`], ended where it has not answered within `patience`: what a check holding
+    /// a lock is given ([`PATIENCE_UNDER_LOCK`]). A look with no clock of its own answers as
+    /// [`Look::status`] does.
+    fn status_within(
+        &self,
+        program: &str,
+        args: &[&str],
+        env: &[(String, String)],
+        patience: Duration,
+    ) -> Option<i32> {
+        let _ = patience;
+        self.status(program, args, env)
+    }
     /// Whether something is at `path`, by its name, without opening it.
     fn is_there(&self, path: &Path) -> bool;
     /// **The program of the version `record` is pinned to, where this machine installs it**
@@ -127,6 +140,16 @@ pub struct ThisMachine;
 
 impl Look for ThisMachine {
     fn status(&self, program: &str, args: &[&str], env: &[(String, String)]) -> Option<i32> {
+        self.status_within(program, args, env, PATIENCE)
+    }
+
+    fn status_within(
+        &self,
+        program: &str,
+        args: &[&str],
+        env: &[(String, String)],
+        patience: Duration,
+    ) -> Option<i32> {
         use std::process::{Command, Stdio};
         let program = crate::programs::resolve(program).ok()?;
         let mut command = Command::new(program);
@@ -137,7 +160,7 @@ impl Look for ThisMachine {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         let mut child = crate::forklock::spawn(&mut command).ok()?;
-        let until = Instant::now() + PATIENCE;
+        let until = Instant::now() + patience;
         loop {
             match child.try_wait() {
                 Ok(Some(status)) => return status.code(),
@@ -173,6 +196,9 @@ enum Status {
     Command {
         words: &'static [&'static str],
         sign_in: &'static str,
+        /// The state file in its config folder that the command may save as it starts, run
+        /// holding that file's lock so it leaves no lock behind ([`asked_holding_the_lock`]).
+        saves: Option<&'static str>,
     },
     /// A file of this name under its own folder in the profile's data folder: there, it is
     /// signed in; not there, it may still run on a model that needs no sign-in.
@@ -244,6 +270,7 @@ const FLOWS: [Flow; 3] = [
         status: Status::Command {
             words: &["auth", "status"],
             sign_in: ".credentials.json",
+            saves: Some(crate::sandbox::claude_wrap::STATE_FILE),
         },
     },
     Flow {
@@ -259,6 +286,7 @@ const FLOWS: [Flow; 3] = [
         status: Status::Command {
             words: &["login", "status"],
             sign_in: "auth.json",
+            saves: None,
         },
     },
     Flow {
@@ -318,27 +346,40 @@ fn folder(profile: &Profile, variable: Option<&str>) -> Option<PathBuf> {
         .map(|(_, value)| PathBuf::from(value))
 }
 
+/// The config folder `profile` names for its harness, by its declared variable.
+fn config_folder(profile: &Profile) -> Option<PathBuf> {
+    crate::harness_declaration::builtin(&profile.kind)
+        .and_then(|d| folder(profile, d.folders.config_env.as_deref()))
+}
+
 /// **Whether `profile` is signed in on this device**, as its harness says it through `look`.
 pub fn standing(profile: &Profile, look: &dyn Look) -> Standing {
     let Some(flow) = flow(&profile.kind) else {
         return Standing::CannotTell;
     };
     match flow.status {
-        Status::Command { words, sign_in } => {
+        Status::Command {
+            words,
+            sign_in,
+            saves,
+        } => {
             let Some(program) = program_of(profile) else {
                 return Standing::CannotTell;
             };
-            match look.status(&program, words, &profile.env) {
+            let asked = |patience| look.status_within(&program, words, &profile.env, patience);
+            let said = match saves {
+                Some(state) => asked_holding_the_lock(profile, state, asked),
+                None => asked(PATIENCE),
+            };
+            match said {
                 Some(0) => Standing::SignedIn,
                 // A program that failed for its own reasons answers one too: signed out only
                 // with no sign-in of its in its folder.
                 Some(1) => {
-                    let config = crate::harness_declaration::builtin(&profile.kind)
-                        .and_then(|d| folder(profile, d.folders.config_env.as_deref()))
-                        .or_else(|| {
-                            let home = crate::profiles::home()?;
-                            super::defaults(&profile.kind, &home).map(|(config, ..)| config)
-                        });
+                    let config = config_folder(profile).or_else(|| {
+                        let home = crate::profiles::home()?;
+                        super::defaults(&profile.kind, &home).map(|(config, ..)| config)
+                    });
                     if config.is_some_and(|config| look.is_there(&config.join(sign_in))) {
                         Standing::CannotTell
                     } else {
@@ -358,6 +399,47 @@ pub fn standing(profile: &Profile, look: &dyn Look) -> Standing {
         }
     }
 }
+
+/// **How long a status command waits for the lock on its state file** (#8057): about as long
+/// as Claude Code 2.1.332 itself waits for a held one before it saves without it. Only a holder
+/// that keeps it past that, or a lock left by another run, is not waited for: the command is
+/// asked without the lock then, as it was before.
+pub const CHECK_LOCK_WAIT: Duration = Duration::from_secs(1);
+
+/// **What `asked` answers, asked holding the lock on the state file `state` in `profile`'s
+/// config folder** (#8057), where the profile names that folder.
+///
+/// Claude Code 2.1.332's `auth status` saves its first-run marks into a state file that lacks
+/// them (a new profile's, or one a keep wrote), under its own lock on the file, and then exits
+/// with that lock often still there. The chat started or the keep made next found it fresh, and
+/// waited for it to turn stale, up to
+/// [`STATE_LOCK_STALE`](crate::sandbox::claude_wrap::STATE_LOCK_STALE). Holding the lock, purlis
+/// leaves the command none of its own to make: it waits for the lock, saves without it, and
+/// answers as it would have. It saves nothing where the file has its marks, and then holding the
+/// lock costs it nothing. purlis lets go of only the lock it made itself.
+///
+/// A profile that names no config folder is asked without the lock, since its state file is the
+/// home's, which purlis does not hold.
+fn asked_holding_the_lock(
+    profile: &Profile,
+    state: &str,
+    asked: impl FnOnce(Duration) -> Option<i32>,
+) -> Option<i32> {
+    match config_folder(profile) {
+        Some(config) => crate::sandbox::claude_wrap::holding_state_lock(
+            &config.join(state),
+            CHECK_LOCK_WAIT,
+            |held| asked(if held { PATIENCE_UNDER_LOCK } else { PATIENCE }),
+        ),
+        None => asked(PATIENCE),
+    }
+}
+
+/// **How long a status command run holding the lock on its state file has to answer** (#8057):
+/// short of the lock's stale mark by more than a second, so that the lock is let go of before
+/// anyone could take it over as left behind. A check that has not answered by then is ended, and
+/// its harness cannot tell.
+pub const PATIENCE_UNDER_LOCK: Duration = Duration::from_secs(8);
 
 /// How long what a harness said of a profile is remembered.
 pub const REMEMBERED: Duration = Duration::from_secs(60);

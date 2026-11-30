@@ -728,8 +728,9 @@ pub struct ForgeRoutes {
     root: PathBuf,
     helper_exe: PathBuf,
     seams: Seams,
-    /// Held for the whole of [`Self::start_for`], so the check of who a run belongs to and the
-    /// insert of its route are one step. **Lock order: `starting`, then `live`, then
+    /// Held by [`Self::start_for`] from the check of who a run belongs to to the insert of its
+    /// route, so the two are one step. The run's repos are read from the forge before it is
+    /// taken (#8406). **Lock order: `starting`, then `live`, then
     /// `sessions`.** Nothing under it starts a route (the seams are called, none re-enter), and
     /// `stop` and the others never take it.
     starting: Mutex<()>,
@@ -801,8 +802,18 @@ impl ForgeRoutes {
         peer: Option<String>,
         chain: Option<&str>,
     ) -> io::Result<Started> {
-        // One start at a time: the check below and the insert at the end are atomic against
-        // another start, so two peers asking for one run cannot both pass the check.
+        let pin = (self.seams.pin)(project);
+        // **No repo on a pinned forge is enrolled** (D3g): a chat has no route to a forge an
+        // administrator pinned, and its authority is made for no name of it. Read before the
+        // start lock: it asks the forge about every repo (seconds each), and chats put back after
+        // a relaunch must not wait for one another's reads (#8406). It reads only the record and
+        // the forge, never `live`, so a start that waits for the lock below loses nothing by it.
+        let repos = self.unpinned(project, pin.as_ref());
+        // One check-to-insert at a time: the check below and the insert at the end are atomic
+        // against another start, so two peers asking for one run cannot both pass the check.
+        // Two starts of one run each read first, so the one that takes the lock last wins with
+        // its own read, which may have begun before the other's; both began inside their own
+        // call, seconds apart at most.
         let _starting = self.starting.lock().unwrap_or_else(PoisonError::into_inner);
         // **A runner never takes another route**: a run live for another peer or a desktop chat
         // is refused before anything of it is stopped.
@@ -818,10 +829,6 @@ impl ForgeRoutes {
         // The same run starting again replaces its route, or ends it where nothing is recorded
         // now: the old sentinel stops working either way.
         self.stop(run);
-        let pin = (self.seams.pin)(project);
-        // **No repo on a pinned forge is enrolled** (D3g): a chat has no route to a forge an
-        // administrator pinned, and its authority is made for no name of it.
-        let repos = self.unpinned(project, pin.as_ref());
         if repos.is_empty() {
             return Ok(Started::Route(None));
         }
@@ -1676,6 +1683,7 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::MergeCommand => "the text tells the forge or a bot to merge or approve",
         Refusal::QuickAction => "the text holds a quick action",
         Refusal::LabelById => "labels were named by id",
+        Refusal::MilestoneNotCarried => "the milestone is not one of the same repo's",
         Refusal::Approval => "approving or reviewing is not allowed from a chat",
         Refusal::ReleaseOrTag => "releases and tags are not allowed from a chat",
         Refusal::Ruleset => "rules over the repo are not allowed from a chat",

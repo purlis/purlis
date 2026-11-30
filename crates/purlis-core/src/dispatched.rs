@@ -301,6 +301,41 @@ pub enum Waited {
 /// one through it; a list row and a turn's roster say "under a chat number no longer known".
 pub const NO_NUMBER_KNOWN: u32 = 0;
 
+/// **A task's progress notes that wait for the app** (#8260): [`Row::notes_waiting`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct NotesWaiting {
+    /// How many wait.
+    pub count: u32,
+    /// How long ago the oldest of them was queued, in seconds.
+    pub oldest_secs: u64,
+}
+
+impl NotesWaiting {
+    /// From what [`crate::dispatchqueue::notes_waiting`] found, as of `now` (seconds since the
+    /// epoch).
+    pub fn of(found: Option<(usize, i64)>, now: i64) -> Option<Self> {
+        let (count, oldest) = found?;
+        Some(Self {
+            count: u32::try_from(count).unwrap_or(u32::MAX),
+            oldest_secs: u64::try_from(now.saturating_sub(oldest)).unwrap_or(0),
+        })
+    }
+
+    /// What a task list says of them.
+    pub fn said(&self) -> String {
+        let notes = if self.count == 1 {
+            "1 note".to_owned()
+        } else {
+            format!("{} notes", self.count)
+        };
+        format!(
+            "its notes are delayed: {notes} from it wait for the app, the oldest queued {} \
+             ago, and reach this chat once the app takes them",
+            age_word(Duration::from_secs(self.oldest_secs))
+        )
+    }
+}
+
 /// One task in a chat's list of the tasks it dispatched.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Row {
@@ -328,6 +363,10 @@ pub struct Row {
     /// How that branch's worktree stands ([`crate::dispatchplace::Standing::said`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch_stands: Option<String>,
+    /// **Its notes are delayed** (#8260): how many of its progress notes wait for the app in
+    /// purlis's message queue, and how long ago the oldest was queued. Absent where none waits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes_waiting: Option<NotesWaiting>,
     /// It has finished and its program has ended (#1485): listed from its dispatch record
     /// until its row is cleared or the asking chat closes. `chat` is then the number its chat
     /// had, which `wait` still reads its report by; or 0 where that number is no longer
@@ -2562,6 +2601,11 @@ pub fn list_text(rows: &[Row]) -> String {
         // Whether it is alive (#3900), where the app said.
         let age = match &row.liveness {
             Some(live) => format!("{age} · {}", live.said()),
+            None => age,
+        };
+        // Its notes that wait for the app, so a quiet task is not read as a silent one (#8260).
+        let age = match &row.notes_waiting {
+            Some(waiting) => format!("{age} · {}", waiting.said()),
             None => age,
         };
         said.push_str(&format!(

@@ -2340,7 +2340,7 @@ impl HostLink {
                 }
             });
         }
-        step.ended(answer)
+        start_step_ends(step, answer)
     }
 
     /// The Start `program` was started for, taken (#7864): the first view drawn of it names it,
@@ -5102,7 +5102,7 @@ impl HostedSessions {
                     Err(why)
                         if why
                             .refusal()
-                            .is_some_and(|said| NOTHING_STARTED.contains(&said.code.as_str())) =>
+                            .is_some_and(|said| says_nothing_started(&said.code)) =>
                     {
                         (false, None)
                     }
@@ -5179,7 +5179,7 @@ impl HostedSessions {
             Err(refused)
                 if refused.code == CANCELLED
                     || refused.code == WAITED_OUT
-                    || NOTHING_STARTED.contains(&refused.code.as_str()) =>
+                    || says_nothing_started(&refused.code) =>
             {
                 // A cancel is this window giving up on the answer: the host may start it yet.
                 if refused.code != CANCELLED {
@@ -5260,9 +5260,24 @@ pub(crate) fn runner_shown(pool: &str, reached: Option<&str>) -> String {
     }
 }
 
+/// **How a start's wait ends, as its step says it** (#7236, #3833): `done` where it started,
+/// `refused` where its host refused it, and `gave_up` where its host's relay had no answer
+/// ([`session::NOT_ANSWERED`]): the runner may have started it, and a start that worked is never
+/// logged as refused.
+fn start_step_ends(
+    step: purlis_session_protocol::steps::Step,
+    answer: Result<Answer, session::Refusal>,
+) -> Result<Answer, session::Refusal> {
+    if matches!(&answer, Err(refusal) if refusal.code == session::NOT_ANSWERED) {
+        step.gave_up();
+        return answer;
+    }
+    step.ended(answer)
+}
+
 /// **The refusals of a start that say nothing started** (#3702): any other, or none, may have
-/// started it, and on a pool's runner a chat that may have run without the sandbox counts as one
-/// that did (D-2050-27).
+/// started it (a relay's [`session::NOT_ANSWERED`] is one, #3833), and on a pool's runner a chat
+/// that may have run without the sandbox counts as one that did (D-2050-27).
 const NOTHING_STARTED: &[&str] = &[
     session::UNKNOWN_COMMAND,
     session::MALFORMED,
@@ -5273,6 +5288,11 @@ const NOTHING_STARTED: &[&str] = &[
     session::KEY_CHANGED,
     session::PROFILE_CHANGED,
 ];
+
+/// **Whether a start refused with `code` started nothing** ([`NOTHING_STARTED`]).
+fn says_nothing_started(code: &str) -> bool {
+    NOTHING_STARTED.contains(&code)
+}
 
 /// **Why a start did not begin** ([`HostedSessions::started`]), in words, and whether its runner
 /// refused it as no longer holding its profile as it was kept (1.99, #7863), which a keep made

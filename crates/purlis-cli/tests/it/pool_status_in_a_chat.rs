@@ -110,6 +110,7 @@ fn unreachable_lab() -> Standing {
             },
         ],
         rtt_ms: None,
+        last_found: None,
     }
 }
 

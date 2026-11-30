@@ -12,7 +12,7 @@
 //! |---|---|---|
 //! | **Tag** | repo, name, **the commit**, and **whether it is on the default branch** | creates the tag at that commit. An existing tag is never moved: refused, not held |
 //! | **Release** | the same, plus the title, the notes and whether it makes the tag | makes the tag at the commit shown, then the release **against the tag**, with no `target_commitish` |
-//! | **CI-file push** | the branch, the new tip, what it was compared with and **the changed lines of the CI files** | pushes the held tip: on GitHub with **the second credential** ([`WorkflowCredential`]), on GitLab with the everyday sign-in |
+//! | **CI-file push** | the branch, the new tip, what it was compared with and **the changed lines of the CI files** | pushes the held tip: on GitHub with **the second credential** ([`WorkflowCredential`]), on GitLab with the everyday sign-in; then the app brings the chat's branch to the commit it published, where that holds exactly the tip's files ([`published_as_approved`], #8273) |
 //! | **Fork** | the source (a recorded repo) and the person's own account as the only place it goes | forks into that account, and says what it made |
 //!
 //! # The ask is what happens
@@ -67,6 +67,7 @@ use crate::harness::asks::{Answerer, HumanScope};
 use crate::mergehold::{Base, HeadSha, Repo};
 use crate::secrets::keyring::Secret;
 
+mod adopt;
 mod ci;
 mod handoff;
 mod holds;
@@ -78,13 +79,15 @@ pub mod said;
 mod tag;
 mod tip;
 
+pub use adopt::{Adopted, NotAdopted, follow_published, published_as_approved};
 pub use ci::{
     CiDiff, FetchingTrees, GITLAB_DEFAULT, GitTrees, MOST_DIFF, NoClone, PushCheck,
     cannot_check_said, check_push, check_push_since,
 };
 pub use handoff::{AsksWindow, Handoff, HeldContext, OwnedWorld};
 pub use holds::{
-    Asked, HeldActs, NotDone, Performed, Pressed, Waiting, holds_global_limit, holds_limits,
+    Asked, HeldActs, MOST_KEPT, MOST_WAIT, NotDone, Performed, Pressed, Told, Waiting,
+    holds_global_limit, holds_limits,
 };
 pub use objectcache::{
     FILL, FIRST_FILL, FIRST_FILL_TARGET, Fetch, LOG_EVERY, MOST, ObjectCache, PUSH, Progress,
@@ -94,7 +97,7 @@ pub use prepare::{pinned, prepare};
 pub use quarantine::{BaseObjects, FetchLimits, FromForge, Quarantine, sweep as sweep_quarantines};
 pub use recognise::{Call, Recognised, Recorded, Requested, Why, recognise, valid_rev};
 pub use tag::{InvalidTag, TagName};
-pub use tip::{MOST_BYTES, MOST_FILES, TipChange, TipFiles, behind};
+pub use tip::{MOST_BYTES, MOST_FILES, TipChange, TipFiles, behind, behind_why};
 
 /// The source a held act is listed under, and the one a rule made from an answer may never name.
 pub const SOURCE: &str = "held-act";
@@ -319,7 +322,8 @@ pub trait HeldForge: Send + Sync {
     /// the commit objects of `tip`; this sends exactly them as one commit **whose parent is
     /// `base`**, the commit the ask showed (never a default branch's tip read again), and updates
     /// only `branch`: with `new_branch` false it must still be at `base` (a lease), and with it
-    /// true it must still not exist.
+    /// true it must still not exist. **Answers the commit it published**, as the forge named it:
+    /// what the app brings the chat's branch to (#8273).
     fn push_tip(
         &self,
         repo: &Repo,
@@ -328,7 +332,7 @@ pub trait HeldForge: Send + Sync {
         base: &HeadSha,
         new_branch: bool,
         workflow: Option<&Secret>,
-    ) -> Result<(), PushError>;
+    ) -> Result<HeadSha, PushError>;
 }
 
 /// Why a push to the forge did not happen.
@@ -337,8 +341,17 @@ pub enum PushError {
     /// The forge answered 401 to the second credential: that token is dead, so sending the push
     /// again can never succeed. Carries the forge's words.
     SecondSignInRefused(String),
-    /// Any other refusal or failure, in the forge's or the app's words.
+    /// Any other refusal or failure, in the forge's or the app's words: a definite answer
+    /// (too large, a push rule, a protected branch, a lease the branch no longer holds) that
+    /// sending the same push again cannot change.
     Failed(String),
+    /// **Nothing was pushed, and sending it again may work** (#7691): the forge answered a call
+    /// before the branch moved with a server error or a rate limit, or did not answer it in time.
+    /// Told by the status alone, never by the forge's words.
+    Again(String),
+    /// **Whether it was pushed is not known** (#7691): the call that moves the branch got no
+    /// answer in time, or a server error, so the forge may have taken it.
+    Unknown(String),
 }
 
 impl From<String> for PushError {
@@ -350,7 +363,10 @@ impl From<String> for PushError {
 impl std::fmt::Display for PushError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            PushError::SecondSignInRefused(said) | PushError::Failed(said) => f.write_str(said),
+            PushError::SecondSignInRefused(said)
+            | PushError::Failed(said)
+            | PushError::Again(said)
+            | PushError::Unknown(said) => f.write_str(said),
         }
     }
 }

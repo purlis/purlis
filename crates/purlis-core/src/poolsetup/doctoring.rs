@@ -343,6 +343,35 @@ pub fn lay_over(connect: &mut super::connecting::Connecting) {
     }
 }
 
+/// **The word for a check that found nothing wrong**, beside a finding's cause words.
+pub const PASSED: &str = "passed";
+
+/// **`word` as one a last check can be said in**: [`PASSED`] or a finding's cause word
+/// ([`super::connecting::CAUSES`]). Anything else is none.
+#[must_use]
+pub fn found_word(word: &str) -> Option<&'static str> {
+    std::iter::once(PASSED)
+        .chain(super::connecting::CAUSES)
+        .find(|known| *known == word)
+}
+
+/// **What doctor last found of pool `pool`'s machine, in a word** ([`found_word`]), read from
+/// what this process keeps ([`note`]). `None` for a pool on this machine, or where no check of
+/// its machine ran.
+#[must_use]
+pub fn last_found_of(pool: &crate::runners::Pool) -> Option<&'static str> {
+    let route = route_of(pool)?;
+    let kept = found()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&route)
+        .cloned()?;
+    Some(match kept {
+        Ok(_) => PASSED,
+        Err(finding) => super::connecting::cause(&finding),
+    })
+}
+
 /// **What the chat picker says of pool `pool` where doctor last found its host's kernel short**
 /// (#7084), read from what this process keeps ([`note`]): no chat starts there, so it isn't
 /// offered. `None` for any other pool, or where doctor found nothing of it.

@@ -659,9 +659,19 @@ use crate::view::{Limits, Views};
 /// safe, as a bundle's prerequisites are checked by hash: a send the runner refuses is made again
 /// whole. A window does not ask a host before 1.100, and sends each repository whole once after
 /// a hold again, as before.
+///
+/// 1.101 has a relaying host refuse a command it sent on and had no answer to as
+/// [`NOT_ANSWERED`] (#3833), where it said [`NOT_STARTED`] before: the link to the other host
+/// ended first, what came was no answer to it, or a start ran past its limit once handed to the
+/// link, so it may have reached that host. Any relayed command may be refused so; one the relay
+/// never handed to a link is still [`NOT_STARTED`]. A
+/// window before 1.101 reads it as any code it does not know, a refusal whose `why` it shows; one
+/// of 1.49 or later (#3702) also counts such a start as one that may have run, as it does every
+/// code but those that say nothing started. A relay before 1.101 still says [`NOT_STARTED`], which
+/// a window takes at its word, as before.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 100,
+    minor: 101,
 };
 
 /// The version that first names the heads it holds of a repository (`heads_held`, #7866): a
@@ -1084,6 +1094,14 @@ pub const LOGIN_NOT_RUN: &str = "login_not_run";
 /// and starts the chat after.
 pub const PROFILE_CHANGED: &str = "profile_changed";
 
+/// A host that relays a command to another host has no answer to it (1.101, #3833): the link to
+/// that host ended before the answer came, what came was no answer to it, or a start handed to
+/// the link ran past its limit unanswered. The command may have reached that host and been
+/// carried out there: a start refused so may have run, which the window counts as one that did,
+/// never as [`NOT_STARTED`]. Its `why` says what the relay saw. Only a relay says it, of a command
+/// it handed on, whatever the command; the other host's own refusal is passed on as it said it.
+pub const NOT_ANSWERED: &str = "not_answered";
+
 /// Every refusal code this version says. A later minor may add one; a client treats one it
 /// does not know as a refusal and shows its `why`.
 pub const REFUSALS: &[&str] = &[
@@ -1107,6 +1125,7 @@ pub const REFUSALS: &[&str] = &[
     NO_ENGINE_SANDBOX,
     PROGRAMS_NOT_KNOWN,
     PROFILE_CHANGED,
+    NOT_ANSWERED,
 ];
 
 /// A command, as the client sends it. Unknown fields are ignored, so a later minor may add

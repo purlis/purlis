@@ -1,9 +1,9 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { type PlaneId, type SharedFolder } from "./bindings";
-import { READS, askRead } from "./reads";
+import { READS, useRead } from "./reads";
 import { useChatsHere, useChatsSelect } from "./chatState";
 import { Notice } from "./Notice";
 
@@ -21,20 +21,10 @@ const heardOf = (states: { bySession: Readonly<Record<number, unknown>> }) =>
  */
 export function TasksSharingNotice({ plane, session }: { plane: PlaneId; session: number }) {
   const chats = useChatsSelect(useChatsHere(), heardOf);
-  const [shared, setShared] = useState<readonly SharedFolder[]>([]);
+  // Asked again as a chat starts or ends. A list that cannot be read warns of nothing.
+  const said = useRead(READS.tasksSharingAFolder(plane, session), chats);
+  const shared: readonly SharedFolder[] = Array.isArray(said) ? said : [];
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
-  useEffect(() => {
-    let live = true;
-    void askRead(READS.tasksSharingAFolder(plane, session))
-      .then((said) => {
-        if (live && said.status === "ok") setShared(Array.isArray(said.data) ? said.data : []);
-      })
-      // A list that cannot be read warns of nothing.
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, [plane, session, chats]);
   return (
     <>
       {shared.map((one) => {

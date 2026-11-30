@@ -1,7 +1,8 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! `charter report bug|feature`: the command line over [`purlis_core::report`].
+//! `charter report bug|feature`: the command line over [`purlis_core::report`]. `report
+//! diagnostics` writes a local file and files nothing ([`diagnostics`]).
 //!
 //! Every run drafts, scrubs and prints the draft. Only the reporter's yes files it: `y` at a
 //! prompt on a terminal, or `--yes <digest>` naming the digest the preview printed, so a chat
@@ -27,6 +28,8 @@ use std::process::ExitCode;
 use purlis_core::forge::Caller;
 use purlis_core::report::{self, Draft, Evidence, Kind, Outcome, Refusal, Reports, Route};
 
+mod diagnostics;
+
 #[derive(clap::Subcommand)]
 pub enum ReportCommand {
     /// Draft a bug report on purlis's own tracker. Shows the draft; files nothing without
@@ -45,6 +48,15 @@ pub enum ReportCommand {
     Feature {
         #[command(flatten)]
         text: TextArgs,
+    },
+    /// Write a file of what purlis knows about remote starts: the last 7 days of their steps,
+    /// each pool's standing and last check, the link's tries and the versions. It holds no host,
+    /// user, path or key, and purlis sends it nowhere.
+    Diagnostics {
+        /// Where to write it: a file that is not there yet, or a folder. The default is a new
+        /// file in this folder, where, in a workspace, `purlis save` could commit it.
+        #[arg(long, value_name = "PATH")]
+        out: Option<PathBuf>,
     },
 }
 
@@ -83,6 +95,9 @@ pub struct TextArgs {
 }
 
 pub fn run(command: &ReportCommand) -> ExitCode {
+    if let ReportCommand::Diagnostics { out } = command {
+        return diagnostics::run(out.as_deref());
+    }
     // No working directory means no plane, and a report needs none.
     let plane = std::env::current_dir()
         .ok()
@@ -122,6 +137,9 @@ fn evidence(command: &ReportCommand) -> Result<(Evidence, &TextArgs), String> {
     let (kind, args, panic) = match command {
         ReportCommand::Bug { text, panic } => (Kind::Bug, text, *panic),
         ReportCommand::Feature { text } => (Kind::Feature, text, false),
+        ReportCommand::Diagnostics { .. } => {
+            return Err("diagnostics are written, not drafted".to_owned());
+        }
     };
     let words = words(args)?;
     let saved = report::panic_log()
