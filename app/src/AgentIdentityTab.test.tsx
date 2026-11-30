@@ -120,7 +120,7 @@ describe("Agent identity", () => {
     fake({
       agent_identities: {
         ...NONE,
-        rows: [{ ...ROW, by_hand: true, acts_as: null, repos: null, settings_page: null }],
+        rows: [{ ...ROW, by_hand: true }],
       },
     });
     render(<AgentIdentityTab plane="p" />);

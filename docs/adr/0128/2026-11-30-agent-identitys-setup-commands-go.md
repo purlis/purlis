@@ -21,5 +21,11 @@ GitHub. A command nobody calls is still one the window can invoke.
   App's JWT with its kept key, once, before the key goes, and reads who the App is and where it is
   installed. It mints no installation token, so no command the window can call reads an App's key
   to get a token that acts on a repo.
+- **That narrows #8313's second criterion**, which reads "Nothing the window can call reads an App's
+  key to get a token". The App's JWT is a token GitHub takes, and removal still signs one, because
+  the App's page needs its slug and owner and only GitHub knows them. The person's review decides
+  whether that narrowing stands: dropping the page from a removal's Notice would meet the
+  criterion as written. Reading only `GET /app` for the page, not where the App is installed too,
+  would be a smaller ask of GitHub, and is left to the core's own change.
 - **The core keeps its refused setup functions** until the switch goes, as H said: the dead mint
   code is the switch's to delete, not this change's.
