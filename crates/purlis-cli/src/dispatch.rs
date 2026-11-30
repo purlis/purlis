@@ -397,26 +397,42 @@ pub fn send(
         ));
     }
 
-    let (mut asking, chat, ticket) = match crate::handoff::ticketed() {
-        Ticketed::Yes(asking, chat, ticket) => (asking, chat, ticket),
-        Ticketed::Refused(why) => return Err(app_refused(&why)),
-        Ticketed::NoApp => return Err(no_app()),
+    let Some(chat) = crate::handoff::names_an_app()
+        .then(|| purlis_core::envvar::var(purlis_core::hookwire::CHAT_ENV))
+        .flatten()
+        .and_then(|chat| chat.parse::<u32>().ok())
+    else {
+        return Err(no_app());
     };
-    let ask = Ask::Dispatch(Box::new(DispatchAsk {
+    let profile = options
+        .profile
+        .map(str::trim)
+        .filter(|profile| !profile.is_empty())
+        .map(str::to_owned);
+    // **One token for this dispatch** (#8264): the same each time it is asked, here or by a
+    // dispatch run again, so the app starts its task once.
+    let start = purlis_core::dispatchstart::token(&purlis_core::dispatchstart::Asked {
+        chat,
+        to,
+        name: &name,
+        brief,
+        profile: profile.as_deref(),
+        place: place.as_deref(),
+        long: options.long,
+        runs_on: runs_on.as_deref(),
+    });
+    let mut dispatch = DispatchAsk {
         chat,
         to: to.map(str::to_owned),
-        name,
+        name: name.clone(),
         brief: brief.to_owned(),
-        profile: options
-            .profile
-            .map(str::trim)
-            .filter(|profile| !profile.is_empty())
-            .map(str::to_owned),
+        profile,
         place,
-        ticket,
+        ticket: String::new(),
         long: options.long,
         runs_on,
-    }));
+        start: Some(start),
+    };
     // A worktree is cut before the chat starts: a checkout, which on a large repo takes far
     // longer than a start alone, and from a workspace's folder a question to the remote too.
     let persona = to.map(str::to_owned).or_else(|| here.active_persona(None));
@@ -426,7 +442,41 @@ pub fn send(
     } else {
         crate::handoff::AN_OPEN_TAKES_AT_MOST
     };
-    match asking.ask(&ask, within) {
+    // **Asked until the app answers** (#8264): each try on a ticket of its own, since a ticket
+    // is bound to the connection it was minted on, and every try with the one start token.
+    let patience = patience(Patience {
+        each: within,
+        total: within + A_START_IS_ASKED_AGAIN_FOR,
+    });
+    let mut this_try = 0;
+    let (asked, tries) = tried(patience, |within| {
+        this_try += 1;
+        // An app whose socket is gone is not busy: nothing listens, so nothing started by this
+        // try, though an earlier try's may have.
+        if !its_socket_is_there() {
+            return Err(Failed::Refused(if this_try > 1 {
+                gone_on_a_later_try()
+            } else {
+                no_app()
+            }));
+        }
+        let mut asking = match crate::handoff::ticketed_within(
+            crate::handoff::A_BUSY_APP_TAKES_AT_MOST.min(within),
+        ) {
+            Ticketed::Yes(asking, _, ticket) => {
+                dispatch.ticket = ticket;
+                asking
+            }
+            Ticketed::Refused(why) => {
+                return Err(Failed::Refused(refused_on_try(&why, this_try)));
+            }
+            Ticketed::NoApp => return Err(Failed::NoAnswer(Silence::NotReached)),
+        };
+        asking
+            .ask(&Ask::Dispatch(Box::new(dispatch.clone())), within)
+            .map_err(|err| Failed::NoAnswer(silence_of(&err, within)))
+    });
+    match asked {
         Ok(Answer::Dispatched {
             chat,
             name,
@@ -478,14 +528,14 @@ pub fn send(
             waiting: None,
             held_by: Some(pool),
             ..
-        }) => Ok(held_on_a_pool(&pool, &ask_name(&ask))),
+        }) => Ok(held_on_a_pool(&pool, &name)),
         Ok(Answer::NeedsGrant {
             from,
             to,
             waiting: None,
             held_by: None,
-        }) => Ok(held_for_the_person(from.as_deref(), &to, &ask_name(&ask))),
-        Ok(Answer::HeldToMove { runs_on, .. }) => Ok(held_to_move(&runs_on, &ask_name(&ask))),
+        }) => Ok(held_for_the_person(from.as_deref(), &to, &name)),
+        Ok(Answer::HeldToMove { runs_on, .. }) => Ok(held_to_move(&runs_on, &name)),
         // Not held: the person is already being asked about this pair for another task, and
         // this one was dropped. Nothing of it will start, so it is a refusal.
         Ok(Answer::NeedsGrant {
@@ -493,11 +543,11 @@ pub fn send(
             to,
             waiting: Some(first),
             ..
-        }) => Err(not_held(from.as_deref(), &to, &ask_name(&ask), &first)),
+        }) => Err(not_held(from.as_deref(), &to, &name, &first)),
         // Held, not refused: every check let it through, and it waits on this machine's memory
         // (#1467). Not a failure either.
-        Ok(Answer::WaitingOnMemory { to }) => Ok(waiting_on_memory(to.as_deref(), &ask_name(&ask))),
-        Ok(Answer::No { why }) => Err(app_refused(&why)),
+        Ok(Answer::WaitingOnMemory { to }) => Ok(waiting_on_memory(to.as_deref(), &name)),
+        Ok(Answer::No { why }) => Err(refused_on_try(&why, tries)),
         Ok(
             Answer::Ticket { .. }
             | Answer::Opened { .. }
@@ -524,8 +574,9 @@ pub fn send(
             | Answer::PoolStandings(_)
             | Answer::Pointed { .. }
             | Answer::Task(_),
-        )
-        | Err(_) => Err(no_answer(&ask_name(&ask), cuts_a_worktree)),
+        ) => Err(no_answer(&name, cuts_a_worktree, tries)),
+        Err(Failed::Refused(why)) => Err(why),
+        Err(Failed::NoAnswer(_)) => Err(no_answer(&name, cuts_a_worktree, tries)),
     }
 }
 
@@ -546,22 +597,34 @@ fn may_cut_a_worktree(root: &std::path::Path, place: Option<&str>, persona: Opti
 /// then the chat's start. Still a bound, for the reason every wait here is one.
 const A_WORKTREE_TAKES_AT_MOST: std::time::Duration = std::time::Duration::from_secs(120);
 
-/// What a chat is told where the app did not answer in time. **It is not told nothing
-/// started**: the app may still be cutting the worktree or starting the chat, and a second
-/// dispatch of the same task would make a second chat.
-fn no_answer(task: &str, cuts_a_worktree: bool) -> String {
+/// What a chat is told where the app did not answer in time, after `tries` tries. **It is not
+/// told nothing started**: the app may still be cutting the worktree or starting the chat. It
+/// is told that dispatching it again is safe (#8264, #7593): the same dispatch carries the same
+/// start token ([`purlis_core::dispatchstart`]), so the app answers it with the task it started
+/// and starts nothing more.
+fn no_answer(task: &str, cuts_a_worktree: bool, tries: u32) -> String {
     let task = purlis_core::personas::one_line(task);
+    let asked = if tries > 1 {
+        format!(" purlis asked {tries} times, with one start token.")
+    } else {
+        String::new()
+    };
+    let again = format!(
+        "To hear for certain, dispatch '{task}' again exactly as before (the same name, brief \
+         and place) within {} minutes: if it started, the app answers with its task and starts \
+         nothing more.",
+        purlis_core::dispatchstart::KEPT_FOR.as_secs() / 60
+    );
     if cuts_a_worktree {
         return format!(
-            "{SAYS} the purlis app did not answer in time, so purlis cannot say whether the \
-             chat started. Cutting a worktree of a large repo can take longer than this \
-             command waits, and the chat may still start. Look for '{task}' under this chat \
-             in the explorer before you dispatch it again."
+            "{SAYS} the purlis app did not answer in time, so purlis cannot say yet whether the \
+             chat started.{asked} Cutting a worktree of a large repo can take longer than this \
+             command waits, and the chat may still start. {again}"
         );
     }
     format!(
-        "{SAYS} the purlis app did not answer, so purlis cannot say whether the chat started. \
-         Look for '{task}' under this chat in the explorer before you dispatch it again."
+        "{SAYS} the purlis app did not answer, so purlis cannot say yet whether the chat \
+         started.{asked} {again}"
     )
 }
 
@@ -662,14 +725,6 @@ fn whole(said: &str) -> String {
     purlis_core::shown::one_line(said, purlis_core::shown::NO_CLIP)
 }
 
-/// The name a dispatch ask carries.
-fn ask_name(ask: &Ask) -> String {
-    match ask {
-        Ask::Dispatch(dispatch) => dispatch.name.clone(),
-        _ => String::new(),
-    }
-}
-
 fn app_refused(why: &str) -> String {
     let why = whole(why);
     // A refusal that already says nothing was started is not told so twice.
@@ -678,6 +733,34 @@ fn app_refused(why: &str) -> String {
     } else {
         format!("{SAYS} {why} {NOTHING}")
     }
+}
+
+/// What a refusal on try `tries` says (#8339). On the first, that nothing was started. On a
+/// later one **never that**: the first try, which the app did not answer in time, may have
+/// started or held the task, as `close` says of a close asked again.
+fn refused_on_try(why: &str, tries: u32) -> String {
+    if tries > 1 {
+        format!("{SAYS} {} {AN_EARLIER_TRY}", whole(why))
+    } else {
+        app_refused(why)
+    }
+}
+
+/// What a refusal after the first try adds, in place of [`NOTHING`].
+const AN_EARLIER_TRY: &str = "The app did not answer this dispatch at first, so purlis asked \
+     again; the first ask may have started or held the task already. Running the same dispatch \
+     again is safe: it carries the same start token, so the app answers with what the first ask \
+     started or held, and starts nothing more. `purlis dispatch list` shows where it stands.";
+
+/// What a try after the first is told where the app's socket has gone: the first ask may have
+/// started or held the task, and an app started since keeps no start token, so it is checked
+/// before it is asked again.
+fn gone_on_a_later_try() -> String {
+    format!(
+        "{SAYS} the purlis app stopped answering while purlis asked again. The first ask may \
+         have started or held the task already: once the app is back, check `purlis dispatch \
+         list` before dispatching it again."
+    )
 }
 
 fn no_app() -> String {
@@ -1582,14 +1665,154 @@ fn the_app() -> Option<(purlis_core::hookwire::Asking, u32)> {
 }
 
 /// One ask after a dispatched task, answered: what the app said of it, or the refusal.
+///
+/// **An ask that may be asked twice is asked until the app answers** (#8267): `list`, `read`,
+/// `close` and a report's read-receipt wait longer than `within` for each try, and are asked
+/// again on a new connection after a pause that doubles, all within [`MAY_ASK_TWICE`]. Any
+/// other ask is asked once, as before: asked twice, it could do twice what it does.
 fn asked(what: What, within: std::time::Duration) -> Result<Answered, String> {
-    let Some((mut asking, chat)) = the_app() else {
-        return Err(format!(
-            "{SAYS} no purlis app answered this call. A chat's dispatched tasks are the app's \
-             to say: run it from a chat the purlis app started."
-        ));
-    };
-    answered(&mut asking, chat, what, within)
+    const NO_APP: &str = "no purlis app answered this call. A chat's dispatched tasks are the \
+                          app's to say: run it from a chat the purlis app started.";
+    if !may_ask_twice(&what) {
+        let Some((mut asking, chat)) = the_app() else {
+            return Err(format!("{SAYS} {NO_APP}"));
+        };
+        return answered(&mut asking, chat, what, within);
+    }
+    if !crate::handoff::names_an_app() {
+        return Err(format!("{SAYS} {NO_APP}"));
+    }
+    let patience = patience(Patience {
+        each: within.max(MAY_ASK_TWICE.each),
+        total: MAY_ASK_TWICE.total,
+    });
+    let closes = matches!(what, What::Close { .. });
+    let (outcome, tries) = tried(patience, |within| match the_app() {
+        Some((mut asking, chat)) => ask_app(&mut asking, chat, what.clone(), within),
+        None if !its_socket_is_there() => Err(Failed::Refused(format!("{SAYS} {NO_APP}"))),
+        None => Err(Failed::NoAnswer(Silence::NotReached)),
+    });
+    outcome.map_err(|failed| match failed {
+        // A close the app did not answer may have closed the task before a later try was
+        // refused for it: said so, never as though nothing happened.
+        Failed::Refused(why) if closes && tries > 1 => format!(
+            "{why} The app did not answer this close at first, so purlis asked again; the \
+             first ask may have closed the task already. `purlis dispatch list` shows where it \
+             stands."
+        ),
+        Failed::Refused(why) => why,
+        Failed::NoAnswer(silence) => no_answer_after(&silence, tries),
+    })
+}
+
+/// Whether the hook socket this chat's environment names is there: where it is not, no app
+/// listens, and a try is not asked again.
+fn its_socket_is_there() -> bool {
+    purlis_core::envvar::var_os(purlis_core::hookwire::SOCKET_ENV)
+        .filter(|socket| !socket.is_empty())
+        .is_some_and(|socket| std::path::Path::new(&socket).exists())
+}
+
+/// **Whether asking it twice does what asking it once does** (#8267): a read, a close (a closed
+/// task stays closed) and a read-receipt. What sends, starts, cancels or waits is not.
+fn may_ask_twice(what: &What) -> bool {
+    matches!(
+        what,
+        What::List | What::Output { .. } | What::Read { .. } | What::Close { .. }
+    )
+}
+
+/// **How long an ask waits for a busy app**: each try, and all of them together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Patience {
+    each: std::time::Duration,
+    total: std::time::Duration,
+}
+
+/// How long an ask that may be asked twice waits (#8267): eight seconds a try, half a minute
+/// in all. A busy app took two seconds and more under load; one that has not answered in half
+/// a minute is said to be busy, as it was before, but after half a minute and not two seconds.
+const MAY_ASK_TWICE: Patience = Patience {
+    each: std::time::Duration::from_secs(8),
+    total: std::time::Duration::from_secs(30),
+};
+
+/// How much longer than its first try a dispatch's start is asked again for (#8264).
+const A_START_IS_ASKED_AGAIN_FOR: std::time::Duration = std::time::Duration::from_secs(40);
+
+/// The first pause between two tries, which doubles up to [`LONGEST_PAUSE`].
+const FIRST_PAUSE: std::time::Duration = std::time::Duration::from_millis(250);
+const LONGEST_PAUSE: std::time::Duration = std::time::Duration::from_secs(4);
+
+/// In a debug build, the patience the test suite set: each try this many milliseconds, and
+/// five tries' worth in all. A test of a late app then takes seconds, not minutes.
+#[cfg(debug_assertions)]
+const PATIENCE_ENV: &str = "PURLIS_TEST_APP_PATIENCE_MS";
+
+/// `real`, or what the test suite set in a debug build ([`PATIENCE_ENV`]).
+fn patience(real: Patience) -> Patience {
+    #[cfg(debug_assertions)]
+    if let Ok(ms) = std::env::var(PATIENCE_ENV) {
+        let ms: u64 = ms
+            .parse()
+            .unwrap_or_else(|_| panic!("{PATIENCE_ENV} is {ms:?}, not a whole number"));
+        let each = std::time::Duration::from_millis(ms);
+        return Patience {
+            each,
+            total: each * 5,
+        };
+    }
+    real
+}
+
+/// **Tries `attempt` until the app answers it**, each try waiting at most what is left of
+/// `patience` (and at most its `each`), with a pause between tries that doubles: what the last
+/// try came to, with how many there were. Only a silence that may be a busy app is tried again
+/// (no answer in time, a connection closed or not made); an answer, a refusal and an answer
+/// that does not read are not. Where it runs out, a silence in time names the whole wait.
+fn tried<T>(
+    patience: Patience,
+    mut attempt: impl FnMut(std::time::Duration) -> Result<T, Failed>,
+) -> (Result<T, Failed>, u32) {
+    let began = std::time::Instant::now();
+    let mut pause = FIRST_PAUSE;
+    let mut tries = 0;
+    loop {
+        let left = patience.total.saturating_sub(began.elapsed());
+        let within = patience
+            .each
+            .min(left)
+            .max(std::time::Duration::from_millis(1));
+        tries += 1;
+        let outcome = attempt(within);
+        let busy = matches!(
+            outcome,
+            Err(Failed::NoAnswer(
+                Silence::OutOfTime(_) | Silence::Closed | Silence::NotReached
+            ))
+        );
+        if !busy || began.elapsed() + pause >= patience.total {
+            let outcome = match outcome {
+                Err(Failed::NoAnswer(Silence::OutOfTime(_))) => {
+                    Err(Failed::NoAnswer(Silence::OutOfTime(began.elapsed())))
+                }
+                other => other,
+            };
+            return (outcome, tries);
+        }
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(LONGEST_PAUSE);
+    }
+}
+
+/// [`no_answer_said`], after `tries` tries.
+fn no_answer_after(silence: &Silence, tries: u32) -> String {
+    let said = no_answer_said(silence);
+    if tries > 1 {
+        format!("{said} purlis asked {tries} times.")
+    } else {
+        said
+    }
 }
 
 /// The app's refusal of an ask after a task or of a message, as it is printed: one line and
@@ -1618,6 +1841,23 @@ enum Silence {
     Closed,
     /// What came back was not an answer this command reads.
     Unreadable,
+    /// The app named in this chat's environment could not be reached, or did not mint a ticket
+    /// in time: busy, or gone.
+    NotReached,
+}
+
+/// Which silence a failed ask on the socket met.
+fn silence_of(err: &std::io::Error, within: std::time::Duration) -> Silence {
+    use std::io::ErrorKind;
+    match err.kind() {
+        // A read past its deadline is `WouldBlock` on unix and `TimedOut` elsewhere.
+        ErrorKind::WouldBlock | ErrorKind::TimedOut => Silence::OutOfTime(within),
+        ErrorKind::UnexpectedEof
+        | ErrorKind::ConnectionReset
+        | ErrorKind::ConnectionAborted
+        | ErrorKind::BrokenPipe => Silence::Closed,
+        _ => Silence::Unreadable,
+    }
 }
 
 /// One ask after a task, answered: the app's answer, its refusal, or no answer.
@@ -1639,20 +1879,11 @@ fn failed_of(
     asked: std::io::Result<Answer>,
     within: std::time::Duration,
 ) -> Result<Answered, Failed> {
-    use std::io::ErrorKind;
     match asked {
         Ok(Answer::Task(answered)) => Ok(*answered),
         Ok(Answer::No { why }) => Err(Failed::Refused(task_refused(&why))),
         Ok(_) => Err(Failed::NoAnswer(Silence::Unreadable)),
-        Err(err) => Err(Failed::NoAnswer(match err.kind() {
-            // A read past its deadline is `WouldBlock` on unix and `TimedOut` elsewhere.
-            ErrorKind::WouldBlock | ErrorKind::TimedOut => Silence::OutOfTime(within),
-            ErrorKind::UnexpectedEof
-            | ErrorKind::ConnectionReset
-            | ErrorKind::ConnectionAborted
-            | ErrorKind::BrokenPipe => Silence::Closed,
-            _ => Silence::Unreadable,
-        })),
+        Err(err) => Err(Failed::NoAnswer(silence_of(&err, within))),
     }
 }
 
@@ -1674,6 +1905,10 @@ fn no_answer_said(silence: &Silence) -> String {
         Silence::Unreadable => format!(
             "{SAYS} the purlis app answered, but purlis could not read the answer: this \
              command and the app may be different versions (`purlis version`). {LOOK}"
+        ),
+        Silence::NotReached => format!(
+            "{SAYS} purlis could not reach the purlis app that started this chat: it is busy \
+             or has closed. {LOOK}"
         ),
     }
 }

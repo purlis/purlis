@@ -351,3 +351,35 @@ fn the_same_secret_ask_from_this_machine_is_one_notice_offering_the_allow() {
         "with the program's Allow"
     );
 }
+
+/// #8339 round 2: a dispatch heard from a pool and asked again with its start token, as a try
+/// the app answered late is, hears the same hold and is one row for the person.
+#[test]
+fn a_dispatch_heard_from_a_pool_asked_again_with_its_token_is_held_once() {
+    let plane = a_plane_with_personas();
+    let planes = planes();
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = a_chat_as(&held, &plane.root, Some("devops"), &plane.root);
+    let tickets = Tickets::default();
+    let token = "0123456789abcdef0123456789abcdef";
+
+    for _try in 0..2 {
+        let said = crate::hooks::heard_from(Some(POOL.to_owned()), || {
+            dispatch_with_its_token(
+                &held,
+                &id,
+                &tickets,
+                asking,
+                Some("devops"),
+                "check prod",
+                token,
+            )
+        });
+        assert!(
+            matches!(&said, Answer::NeedsGrant { waiting: None, held_by: Some(pool), .. } if pool == POOL),
+            "{said:?}"
+        );
+    }
+    assert_eq!(held.runner_dispatches().every().len(), 1);
+}
