@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796008985373,
+  "lastUpdate": 1796011983661,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -144,6 +144,54 @@ window.BENCHMARK_DATA = {
             "value": 40,
             "unit": "ms",
             "extra": "median of 10 switches: 42, 42, 40, 36, 41, 38, 39, 40, 38, 41 ms; worst 42 ms; commit 36d7c48b81745ee33a8b1ec3f6b2218db2d66794, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "5bb41894f6033686a4eb747799670da28f68b9a1",
+          "message": "sweep.rs holds the effort's types, Limits and the Records seam (V1.1, #8128) (#8343)\n\n* sweep: V1.1's tests, red before the module (#8128)\n\nThe unit tests of sweep's types, Limits, the Records seam and the mark id;\nthe compile test that names every type design §13 lists for V1; and the\nno-sleep lint's planted-sleep case for sweep's files. Red: the module is a stub.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n* sweep: the effort's types, Limits and the Records seam (#8128)\n\ncrates/purlis-core/src/sweep.rs holds what every later ticket of map #7990\nspeaks: Asked, Mode, Scope, Folder, Trigger, BranchPolicy, Swept, Kept and\nPruneKept's mapping onto it, Removal, Because, Failure, FailWhy, Step, Mark\nand its clock-minted id, RemovedLine, the Records trait with a counting fake,\nRecovered, Cleared and Limits. prune's Asker moves here with the derivation\nof who judges (ADR 0110 §5); prune imports it. Nothing reads, removes or\nstarts a timer. Removed's line shape, trigger_request among it (D26.10), is\nrecorded in plane-format.md; nothing writes the store yet.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n* sweep: review fixes (#8128)\n\nA gone folder whose task runs maps onto Kept::Task; a Removed line's id is a\nULID; the limit scan follows escapes, raw strings, char literals and strings\nacross lines (its own test, seen red without escapes); the counting fake's\ntest claims only the counting; mark ids say they sort by millisecond.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n* sweep: red tests, an unreadable record or lock is an error (D26.11)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n* sweep: open_marks and lock_mark answer io::Result (D26.11)\n\nAn intent record that cannot be read is an error, never \"nothing open\", and\na lock that cannot be opened is an error, never \"another holds it\": every\ncaller holds on Err and keeps the folder. The counting fake gains a failure\nmode, through which both are tested.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n* sweep: prune says its kept reasons from PruneKept, one copy of the words (#8128)\n\nprune's why_kept and gone_folder answer a PruneKept, and the Kept lines are\nprinted through Kept::from, so the words live once, in sweep. The kept-reason\ntable pins every reason to today's literal, collecting each mismatch (seen red\nrow by row against mutated words). The Removed line's test pins a trigger with\na stray request and the always-written title and bytes_freed, which\nplane-format.md now says. The compile test opens unsteered, as every it test does.\nGoneNotFinished keeps folding into Unread: carrying its NotFinished would\nchange prune's words.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T03:10:10Z",
+          "tree_id": "9eb01045f4f7cc3b544ca8f8617a6f51ed2195f5",
+          "url": "https://github.com/purlis/purlis/commit/5bb41894f6033686a4eb747799670da28f68b9a1"
+        },
+        "date": 1796011974947,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 40, 42, 40, 41, 41, 41, 42, 38, 41 ms; worst 47 ms; commit 5bb41894f6033686a4eb747799670da28f68b9a1, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 44, 44, 43, 42, 42, 44, 43, 42, 43 ms; worst 56 ms; commit 5bb41894f6033686a4eb747799670da28f68b9a1, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 43, 41, 39, 39, 39, 41, 39, 40, 38 ms; worst 45 ms; commit 5bb41894f6033686a4eb747799670da28f68b9a1, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 41, 40, 36, 40, 39, 38, 40, 39, 40 ms; worst 41 ms; commit 5bb41894f6033686a4eb747799670da28f68b9a1, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
