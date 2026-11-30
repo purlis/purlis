@@ -1177,6 +1177,9 @@ fn a_host_let_go_of_as_its_runner_left_the_list_still_marks_the_chats_lost_on_it
         .retain(|row| row["name"] != OLD);
     write_private(&path, &kept.to_string());
     assert!(chats.runner_is_gone());
+    // Asked again, and the window's own end of gone links, while the host is still held: once.
+    assert!(chats.runner_is_gone());
+    window.links_to_gone_runners_end(config.path());
     drop(chats);
     window.links_to_gone_runners_end(config.path());
 
@@ -1186,6 +1189,55 @@ fn a_host_let_go_of_as_its_runner_left_the_list_still_marks_the_chats_lost_on_it
     }
     std::thread::sleep(std::time::Duration::from_millis(50));
     assert_eq!(*lock(&told), [1], "told once that it ended with its runner");
+}
+
+/// **A host that stayed on a draining runner ends that link with its runner once the runner leaves
+/// the list** (#4528): a branch fetch lets go of the host at once, and its live chats are lost
+/// with the runner, so nothing waits to resume them, nor tells them twice.
+#[test]
+fn a_host_that_stayed_on_a_runner_that_left_the_list_ends_its_chats_with_the_runner() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let chats = HostedSessions::on_a_runner(pool.connection.to_a_pool("builds"), &root);
+    let told: Arc<Mutex<Vec<(u32, purlis_core::session::Exit)>>> = Arc::default();
+    {
+        let told = Arc::clone(&told);
+        chats.when_one_ends(Arc::new(move |id, exit| lock(&told).push((id, exit))));
+    }
+    let chat = started(&chats).expect("it starts on the runner");
+    until("the runner runs it", || pool.old.ran().len() == 1);
+    pool.follows();
+    assert!(
+        chats.stays_on_a_draining_runner(),
+        "its chats stay where they run"
+    );
+    assert!(!chats.runner_is_gone(), "the runner drains, and is kept");
+
+    let path =
+        purlis_core::machine::dir(pool.config.path()).join(purlis_core::machine::RUNNERS_FILE);
+    let mut kept: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    kept["runners"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|row| row["name"] != OLD);
+    write_private(&path, &kept.to_string());
+    assert!(chats.runner_is_gone());
+
+    until("its chat is told its program ended", || {
+        !lock(&told).is_empty()
+    });
+    assert!(chats.lost_with_its_runner(chat), "lost with its runner");
+    pool.connection
+        .links_to_gone_runners_end(pool.config.path());
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(
+        lock(&told).iter().filter(|(id, _)| *id == chat).count(),
+        1,
+        "told once: {:?}",
+        lock(&told)
+    );
 }
 
 /// **A host cannot say a runner went** (#4421): that word is the window's, and a host's signal is
