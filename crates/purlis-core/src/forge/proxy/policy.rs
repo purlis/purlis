@@ -54,6 +54,9 @@ pub enum Refusal {
     /// A write that names labels by id (`label_ids`, `labelIds`): the proxy cannot tell a merge
     /// label from another by its id.
     LabelById,
+    /// A milestone (`milestoneId`) the forge does not place in the repo of the issue or pull
+    /// request the mutation writes: one it cannot place, or another repo's (#8360).
+    MilestoneNotCarried,
     /// Approving or reviewing in a way that counts toward a merge.
     Approval,
     /// A release, or a tag.
@@ -126,6 +129,9 @@ impl Refusal {
                 "set labels through the API's labels field, not a /label, /unlabel or /relabel line, and leave other quick actions out of the text",
             ),
             Self::LabelById => Some("name labels in the API's labels field, not by id"),
+            Self::MilestoneNotCarried => Some(
+                "a milestone is carried only when it is one of the same repo's: name it by its title as `gh api repos/OWNER/REPO/milestones` lists it, or set it by its number through REST, `gh api -X PATCH repos/OWNER/REPO/issues/N -F milestone=NUMBER` (a pull request's milestone is set on its number the same way)",
+            ),
             // A chat put back after a restart keeps the credential of a route that went with the
             // old app (ADR 0128 D3a); the app's own git has one for it (#7694, #7878).
             Self::UnknownChat | Self::WrongSentinel | Self::Locked => Some(
