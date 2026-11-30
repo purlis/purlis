@@ -876,3 +876,99 @@ fn a_repo_recorded_with_no_account_is_listed_and_served_by_none() {
         Serving::Unchosen
     );
 }
+
+/// A forge that takes `pause` over every read, as a far host does (#8407), and answers from
+/// `table` as [`Answers`] does.
+struct Slow {
+    pause: std::time::Duration,
+    table: HashMap<String, (i32, String)>,
+}
+
+impl crate::forge::transport::Transport for Slow {
+    fn send(
+        &self,
+        _forge: &Forge,
+        call: &Call,
+    ) -> Result<crate::forge::transport::Reply, crate::forge::transport::NoAnswer> {
+        std::thread::sleep(self.pause);
+        let (code, out) = self
+            .table
+            .get(call.path())
+            .cloned()
+            .unwrap_or((1, String::new()));
+        Ok(crate::forge::transport::Reply::of(code, out, String::new()))
+    }
+
+    fn check_auth(&self, _forge: &Forge) -> Result<(), ForgeError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_starts_repos_are_read_side_by_side_each_answered_as_its_own_read_would_be() {
+    let pause = std::time::Duration::from_millis(200);
+    let home = tempfile::tempdir().unwrap();
+    let keyring = accounts::keyring_at(home.path());
+    let who = personal();
+    let out = account("01OUT", Kind::GitHub, "github.com", "signedout");
+    keyring
+        .set(&accounts::service(&who), "token", "canaryPERSONALtoken")
+        .unwrap();
+    let mut table = HashMap::new();
+    for n in 1..=7u64 {
+        table.insert(
+            format!("repos/octocat/r{n}"),
+            (
+                0,
+                format!(r#"{{"id": {n}, "default_branch": "main", "node_id": "N{n}"}}"#),
+            ),
+        );
+    }
+    let reached = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = reached.clone();
+    let reach = move |_: &Forge, _: Arc<dyn TokenSource>| {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(Arc::new(Slow {
+            pause,
+            table: table.clone(),
+        }) as Arc<dyn crate::forge::transport::Transport>)
+    };
+    let lookup = AsThePerson {
+        keyring: keyring.as_ref(),
+        reach: &reach,
+    };
+    // Seven repos the forge shows, one it does not, and one of a signed-out account.
+    let mut wanted: Vec<(&ForgeAccount, String)> =
+        (1..=7).map(|n| (&who, format!("octocat/r{n}"))).collect();
+    wanted.insert(3, (&who, "octocat/gone".to_string()));
+    wanted.push((&out, "signedout/r1".to_string()));
+    let asked: Vec<(&ForgeAccount, &str)> = wanted
+        .iter()
+        .map(|(account, path)| (*account, path.as_str()))
+        .collect();
+
+    let began = std::time::Instant::now();
+    let all = lookup.read_all(&asked);
+    let took = began.elapsed();
+
+    // About one read's time, not eight (1.6 s one after another).
+    assert!(took < pause * 3, "the reads took {took:?}");
+    // One transport for the signed-in account; the signed-out one reaches nothing.
+    assert_eq!(reached.load(std::sync::atomic::Ordering::SeqCst), 1);
+    // Each answer, in the order asked, is what that repo's own read answers.
+    let one_by_one: Vec<Result<RepoRead, String>> = asked
+        .iter()
+        .map(|(account, path)| lookup.read(account, path))
+        .collect();
+    assert_eq!(all, one_by_one);
+    assert_eq!(all.len(), 9);
+    assert_eq!(all[0].as_ref().unwrap().id, 1);
+    assert_eq!(all[4].as_ref().unwrap().id, 4);
+    assert!(
+        all[3]
+            .as_ref()
+            .unwrap_err()
+            .contains("did not show octocat/gone")
+    );
+    assert!(all[8].as_ref().unwrap_err().contains("signed out"));
+}
