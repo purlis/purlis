@@ -40,8 +40,8 @@ const NAMESPACE: &str = "refs/purlis/";
 
 /// The sentence a refusal says.
 const WHY: &str = "a chat's git may not name, write or delete anything under `refs/purlis/`: \
-                   purlis keeps a removed branch's commits there for Restore, and only purlis \
-                   writes them. Leave those refs as they are";
+                   those refs keep a removed branch's commits for Restore, and no chat writes \
+                   them. Leave them as they are";
 
 /// **The git that would touch `refs/purlis/`, and why it is refused**, or `None`.
 pub fn refusal(cmd: &str) -> Option<(String, String)> {

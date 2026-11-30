@@ -923,7 +923,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let clone = dir.path();
         assert!(crate::testgit::run(clone, &["init", "-q", "-b", "main", "."]).ok());
-        assert!(crate::testgit::run(clone, &["commit", "-q", "--allow-empty", "-m", "a"]).ok());
+        let commit = [
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "a",
+        ];
+        assert!(crate::testgit::run(clone, &commit).ok());
         assert!(crate::testgit::run(clone, &["branch", "lane"]).ok());
         let tip = crate::testgit::run(clone, &["rev-parse", "lane"])
             .out
