@@ -1,0 +1,373 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **The app's sweepers** (V2.3, #8132): one thread per held project, started only where the
+//! registry was told to, on the shared test clock, counted in a scope the test hands it.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use purlis_core::dispatchplace::OpenChats;
+use purlis_core::forge::budget::VirtualClock;
+use purlis_core::forklock::counting::{self, Carried, Tally};
+use purlis_core::sweep::sweeper::{Accepted, Pending, WhoIsOpen};
+use purlis_core::sweep::{Folder, Kept, Limits, Scope, Trigger};
+
+use crate::planes::{PlaneId, Planes};
+
+fn git(dir: &Path, args: &[&str]) {
+    let ran = purlis_core::forklock::output(
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.email=t@e.invalid", "-c", "user.name=t"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args),
+    )
+    .unwrap();
+    assert!(ran.status.success(), "git {args:?}: {ran:?}");
+}
+
+/// A project with workspace `alpha`, its clone `api` and one folder cut from it on its base,
+/// `on-base`; and a folder for its app state.
+struct Project {
+    dir: tempfile::TempDir,
+    root: PathBuf,
+    state: PathBuf,
+}
+
+fn a_project() -> Project {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("plane");
+    let clone = root.join("workspaces/alpha/api");
+    std::fs::create_dir_all(&clone).unwrap();
+    std::fs::write(root.join(purlis_core::plane::MANIFEST), "").unwrap();
+    std::fs::write(root.join("workspaces/alpha/workspace.md"), "# alpha\n").unwrap();
+    git(&clone, &["init", "-q", "-b", "main", "."]);
+    std::fs::write(clone.join("README.md"), "one\n").unwrap();
+    git(&clone, &["add", "README.md"]);
+    git(&clone, &["commit", "-q", "-m", "one"]);
+    let code = purlis_core::piececmd::add(
+        &root,
+        "alpha",
+        "api",
+        "on-base",
+        None,
+        Some(purlis_core::piececmd::HEAD),
+        None,
+        None,
+        &purlis_core::pieces::Who::here(None, None, None),
+        jiff::Timestamp::from_second(1_764_000_000).unwrap(),
+        &mut |_| {},
+    );
+    assert_eq!(code, 0, "the folder was cut");
+    let state = dir.path().join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    Project { dir, root, state }
+}
+
+fn on_base() -> Folder {
+    Folder {
+        ws: "alpha".to_owned(),
+        repo: "api".to_owned(),
+        piece: "on-base".to_owned(),
+    }
+}
+
+/// A scope of the test's own, to hand a sweeper: read part way by `snapshot`.
+fn a_scope() -> Carried {
+    counting::counted(counting::carried).0
+}
+
+fn a_registry() -> Planes {
+    Planes::telling(Arc::new(|_| {}), crate::Shipped::default(), None)
+}
+
+/// A registry told to start sweepers on `clock`, counting in `scope`.
+fn sweeping(
+    clock: &Arc<VirtualClock>,
+    scope: &Carried,
+    project: &Project,
+    open: Option<Arc<dyn WhoIsOpen>>,
+) -> Planes {
+    a_registry().telling_sweeper(crate::sweeper::counted(
+        Arc::clone(clock) as _,
+        scope.clone(),
+        project.state.clone(),
+        open,
+    ))
+}
+
+fn a_clock() -> Arc<VirtualClock> {
+    Arc::new(VirtualClock::new(1_764_000_000_000, 0))
+}
+
+fn timer() -> u64 {
+    u64::try_from(Limits::default().timer.as_millis()).unwrap()
+}
+
+/// How many `git worktree list` runs `tally` counted.
+fn listings(tally: &Tally) -> usize {
+    tally
+        .programs
+        .iter()
+        .filter(|program| program.contains("worktree") && program.contains("list"))
+        .count()
+}
+
+fn every_folder() -> Pending {
+    Pending {
+        scope: Scope::Every {
+            ws: vec!["alpha".to_owned()],
+        },
+        trigger: Trigger::ProjectOpened,
+    }
+}
+
+#[test]
+fn holding_a_project_starts_one_sweeper_and_releasing_it_stops_it() {
+    let project = a_project();
+    let (clock, scope) = (a_clock(), a_scope());
+    let planes = sweeping(&clock, &scope, &project, None);
+    let plane = planes.open(&project.root);
+    let held = planes.held(&plane).expect("held");
+    assert!(held.sweeper_seen().is_some(), "holding it started its sweeper");
+    // After the open sweep it waits for the timer's first due.
+    clock.until_waiting(1);
+    assert_eq!(planes.open(&project.root), plane, "held once");
+    assert_eq!(clock.waits_begun(), 1, "one sweeper waits");
+    assert_eq!(held.sweeper_seen().map(|seen| seen.runs), Some(1));
+
+    // It waits for the timer's due and for nothing sooner.
+    assert_eq!(clock.waiting_for(), [timer()]);
+    let before = scope.snapshot();
+    clock.advance(timer());
+    clock.until_waiting(2);
+    assert_eq!(clock.waiting_for(), [2 * timer()]);
+    clock.advance(timer());
+    clock.until_waiting(3);
+    let woke = scope.snapshot().since(&before);
+    assert_eq!((woke.wakeups, woke.doors), (2, 2), "{woke:?}");
+
+    // Released, it stops: nothing waits on the clock and nothing wakes.
+    drop(held);
+    planes.close(&plane).expect("it closes");
+    let after = scope.snapshot();
+    clock.advance(timer());
+    clock.advance(timer());
+    assert_eq!(clock.waits_begun(), 3, "no wait began after the release");
+    assert_eq!(scope.snapshot().since(&after), Tally::default());
+
+    // A registry not told starts none.
+    let quiet = a_registry();
+    let plane = quiet.open(&project.root);
+    assert!(quiet.held(&plane).expect("held").sweeper_seen().is_none());
+    drop(project.dir);
+}
+
+#[test]
+fn a_timer_due_starts_no_run_before_the_stamps() {
+    let project = a_project();
+    let (clock, scope) = (a_clock(), a_scope());
+    let planes = sweeping(&clock, &scope, &project, None);
+    let plane = planes.open(&project.root);
+    let held = planes.held(&plane).expect("held");
+    clock.until_waiting(1);
+
+    let first = scope.snapshot();
+    clock.advance(timer());
+    clock.until_waiting(2);
+    clock.advance(timer());
+    clock.until_waiting(3);
+    let second = scope.snapshot();
+    let timers = second.since(&first);
+    assert_eq!(timers.wakeups, 2, "{timers:?}");
+    assert_eq!(timers.started, 0, "two timer dues ran nothing: {timers:?}");
+    assert_eq!(held.sweeper_seen().map(|seen| seen.runs), Some(1));
+
+    // The control, read after the zero: a project's open told after them runs once.
+    assert_eq!(held.hand_to_sweeper(every_folder()), Some(Accepted));
+    clock.until_waiting(4);
+    let third = scope.snapshot().since(&second);
+    assert!(listings(&third) >= 1, "{third:?}");
+    assert_eq!(held.sweeper_seen().map(|seen| seen.runs), Some(2));
+    drop(project.dir);
+}
+
+/// **The stand-in act** (R-627): what phase 2's presses do, a command that hands its work to
+/// the sweeper and answers at once.
+fn a_stand_in_act(planes: &Planes, plane: &PlaneId) -> Option<Accepted> {
+    planes.held(plane).ok()?.hand_to_sweeper(every_folder())
+}
+
+#[test]
+fn run_once_is_counted_in_its_own_scope_and_an_act_only_to_accepted() {
+    let project = a_project();
+    // `run_once`, in this test's own scope, on this thread.
+    let records = purlis_core::sweep::Counting::default();
+    let isolation = purlis_core::worktree::git::Isolated::default();
+    struct Nobody;
+    impl WhoIsOpen for Nobody {
+        fn open_chats(&self) -> OpenChats {
+            OpenChats::nobody()
+        }
+    }
+    let (swept, own) = counting::counted(|| {
+        purlis_core::sweep::sweeper::run_once(
+            &every_folder(),
+            &purlis_core::sweep::sweeper::Run {
+                plane: &project.root,
+                open: &Nobody,
+                records: &records,
+                isolation: &isolation,
+                limits: &Limits::default(),
+            },
+        )
+    });
+    assert!(listings(&own) >= 1, "{own:?}");
+    assert_eq!(swept.proposed.iter().map(|(at, _)| at).collect::<Vec<_>>(), [&on_base()]);
+
+    // The sweeper's work lands in its own scope, and an act's in none but up to its answer.
+    let (clock, scope) = (a_clock(), a_scope());
+    let planes = sweeping(&clock, &scope, &project, None);
+    let plane = planes.open(&project.root);
+    clock.until_waiting(1);
+    let before = scope.snapshot();
+    let (accepted, act) = counting::counted(|| a_stand_in_act(&planes, &plane));
+    assert_eq!(accepted, Some(Accepted));
+    clock.until_waiting(2);
+    assert_eq!(act.started, 0, "the act answered before its run: {act:?}");
+    let run = scope.snapshot().since(&before);
+    assert!(listings(&run) >= 1, "its run is the sweeper's: {run:?}");
+    drop(project.dir);
+}
+
+#[test]
+fn opening_a_project_starts_no_process_on_the_opening_thread() {
+    let project = a_project();
+    let (clock, scope) = (a_clock(), a_scope());
+    let planes = sweeping(&clock, &scope, &project, None);
+    let (_, opening) = counting::counted(|| {
+        let plane = planes.open(&project.root);
+        // The open sweep has run before this scope closes, wherever it ran.
+        clock.until_waiting(1);
+        plane
+    });
+    assert_eq!(listings(&opening), 0, "{opening:?}");
+    // The control: the sweeper, handed its own scope, listed the repo there.
+    let sweeper = scope.snapshot();
+    assert!(listings(&sweeper) >= 1, "{sweeper:?}");
+    assert!(sweeper.doors >= 1, "{sweeper:?}");
+    drop(project.dir);
+}
+
+/// **A session host's side of who is open** (R-069), which has not answered until told to.
+struct Host {
+    answered: AtomicBool,
+    held: std::sync::Mutex<Option<(Arc<Planes>, PlaneId)>>,
+    reads_held: AtomicBool,
+}
+
+impl WhoIsOpen for Host {
+    fn open_chats(&self) -> OpenChats {
+        // Read while the run reads git: every lock of the plane is free (R-072).
+        if let Some((planes, plane)) = self.held.lock().unwrap().clone() {
+            let held = planes.held(&plane).expect("still held");
+            let window = crate::sweeper::Window(Arc::downgrade(&held));
+            let _ = window.open_chats();
+            let _ = crate::dispatches::tidy_open_chats(&held);
+            self.reads_held.store(true, Ordering::SeqCst);
+        }
+        if self.answered.load(Ordering::SeqCst) {
+            OpenChats::nobody()
+        } else {
+            crate::sweeper::not_known()
+        }
+    }
+}
+
+#[test]
+fn a_finished_folder_is_kept_until_the_session_host_answers() {
+    let project = a_project();
+    let (clock, scope) = (a_clock(), a_scope());
+    let host = Arc::new(Host {
+        answered: AtomicBool::new(false),
+        held: std::sync::Mutex::new(None),
+        reads_held: AtomicBool::new(false),
+    });
+    let planes = sweeping(&clock, &scope, &project, Some(Arc::clone(&host) as _));
+    let plane = planes.open(&project.root);
+    let held = planes.held(&plane).expect("held");
+    clock.until_waiting(1);
+    let swept = held.sweeper_seen().and_then(|seen| seen.swept).expect("it ran");
+    assert!(swept.proposed.is_empty(), "{swept:?}");
+    assert_eq!(
+        swept.kept,
+        [(
+            on_base(),
+            Kept::Held("purlis does not know yet which chats are open".to_owned())
+        )]
+    );
+
+    host.answered.store(true, Ordering::SeqCst);
+    held.hand_to_sweeper(every_folder());
+    clock.until_waiting(2);
+    let swept = held.sweeper_seen().and_then(|seen| seen.swept).expect("it ran");
+    assert_eq!(
+        swept.proposed.iter().map(|(at, _)| at).collect::<Vec<_>>(),
+        [&on_base()]
+    );
+    drop(project.dir);
+}
+
+#[test]
+fn the_sweepers_thread_holds_no_lock_of_the_plane_while_it_reads_git() {
+    let project = a_project();
+    let (clock, scope) = (a_clock(), a_scope());
+    let host = Arc::new(Host {
+        answered: AtomicBool::new(true),
+        held: std::sync::Mutex::new(None),
+        reads_held: AtomicBool::new(false),
+    });
+    let planes = Arc::new(sweeping(&clock, &scope, &project, Some(Arc::clone(&host) as _)));
+    let plane = planes.open(&project.root);
+    clock.until_waiting(1);
+    *host.held.lock().unwrap() = Some((Arc::clone(&planes), plane.clone()));
+    // A run whose every folder's read takes the plane's locks from inside it: one held across
+    // its git would never be let go of.
+    planes.held(&plane).unwrap().hand_to_sweeper(every_folder());
+    clock.until_waiting(2);
+    assert!(host.reads_held.load(Ordering::SeqCst), "the reads ran inside the run");
+    *host.held.lock().unwrap() = None;
+    drop(project.dir);
+}
+
+#[test]
+fn the_window_does_not_know_who_is_open_until_the_chats_are_back() {
+    let project = a_project();
+    let planes = a_registry();
+    let plane = planes.open(&project.root);
+    let held = planes.held(&plane).expect("held");
+    let window = crate::sweeper::Window(Arc::downgrade(&held));
+    // Opened, and its record not put back: its chats are not known.
+    assert!(!held.chats_are_back());
+    assert!(window.open_chats().unknown);
+    // Gone: not known either.
+    drop(held);
+    planes.close(&plane).expect("it closes");
+    assert!(window.open_chats().unknown);
+
+    // The control: opened and put back, its chats are known, and none is open.
+    let plane = match planes.open_if_approved(&project.root).expect("it is a plane") {
+        crate::planes::Opening::Open(plane) => plane,
+        crate::planes::Opening::Ask(ask) => planes
+            .approve_and_open(&project.root, &ask.contributes)
+            .expect("yes"),
+    };
+    let held = planes.held(&plane).expect("held");
+    assert!(held.chats_are_back());
+    let known = crate::sweeper::Window(Arc::downgrade(&held)).open_chats();
+    assert!(!known.unknown && !known.unnamed && known.stand_at.is_empty(), "{known:?}");
+    drop(project.dir);
+}
