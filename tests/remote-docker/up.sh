@@ -14,7 +14,7 @@
 # mismatch. Nothing is published but the sshd's port and that TLS port, on loopback.
 #
 # **A second machine** (#7836, as #7188 rules B5: two runners, each on a machine of its own): a
-# second dind behind a second sshd on 127.0.0.1:2223, the same image in a registry inside it,
+# second dind behind a second sshd on 127.0.0.1:2226, the same image in a registry inside it,
 # named by its digest there in `REMOTE_DOCKER_TEST_SECOND_IMAGE` and reached by
 # `REMOTE_DOCKER_TEST_SECOND_ROUTE`, with the same latency and loss and a host key of its own. It
 # has no TLS port and none of the faults' images: only B5 uses it. Its copy runs beside the first
@@ -42,12 +42,12 @@ cp "$RUNNER_TEMP/remote-ssh/id.pub" "$RUNNER_TEMP/remote-ssh/authorized/outsider
 docker run --detach --name sshd --cap-add NET_ADMIN --publish 127.0.0.1:2222:22 \
   --volume dind-run:/var/run --volume "$RUNNER_TEMP/remote-ssh/authorized:/etc/ssh/authorized-src:ro" \
   remote-docker-sshd
-docker run --detach --name sshd-two --cap-add NET_ADMIN --publish 127.0.0.1:2223:22 \
+docker run --detach --name sshd-two --cap-add NET_ADMIN --publish 127.0.0.1:2226:22 \
   --volume dind-two-run:/var/run --volume "$RUNNER_TEMP/remote-ssh/authorized:/etc/ssh/authorized-src:ro" \
   remote-docker-sshd
 for _ in $(seq 60); do
   if docker exec dind docker info >/dev/null 2>&1 && ssh-keyscan -p 2222 127.0.0.1 >/dev/null 2>&1 \
-    && docker exec dind-two docker info >/dev/null 2>&1 && ssh-keyscan -p 2223 127.0.0.1 >/dev/null 2>&1; then
+    && docker exec dind-two docker info >/dev/null 2>&1 && ssh-keyscan -p 2226 127.0.0.1 >/dev/null 2>&1; then
     break
   fi
   sleep 1
@@ -59,7 +59,7 @@ docker exec dind-two docker info --format '{{.ID}} {{.ServerVersion}}'
 docker exec sshd-two sh -c "rm -f /etc/ssh/ssh_host_ed25519_key /etc/ssh/ssh_host_ed25519_key.pub \
   && ssh-keygen -q -t ed25519 -N '' -f /etc/ssh/ssh_host_ed25519_key && kill -HUP 1"
 for _ in $(seq 30); do
-  if [ "$(ssh-keyscan -t ed25519 -p 2223 127.0.0.1 2>/dev/null | cut -d' ' -f3)" \
+  if [ "$(ssh-keyscan -t ed25519 -p 2226 127.0.0.1 2>/dev/null | cut -d' ' -f3)" \
     = "$(docker exec sshd-two cut -d' ' -f2 /etc/ssh/ssh_host_ed25519_key.pub)" ]; then
     second_key=new
     break
@@ -144,6 +144,6 @@ ssh-add "$RUNNER_TEMP/remote-ssh/id"
   echo "REMOTE_DOCKER_TEST_RISCV_IMAGE=$riscv"
   echo "REMOTE_DOCKER_TEST_FULL_DISK_IMAGE=$full_disk"
   echo "REMOTE_DOCKER_TEST_REGISTRY_DOWN_IMAGE=$registry_down"
-  echo "REMOTE_DOCKER_TEST_SECOND_ROUTE=ssh://pool@127.0.0.1:2223"
+  echo "REMOTE_DOCKER_TEST_SECOND_ROUTE=ssh://pool@127.0.0.1:2226"
   echo "REMOTE_DOCKER_TEST_SECOND_IMAGE=$image_two"
 } >> "$GITHUB_ENV"

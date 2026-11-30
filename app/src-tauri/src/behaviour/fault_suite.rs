@@ -404,20 +404,57 @@ mod b4_an_app_quit_with_a_runner_browser_open_leaves_it_running_on_its_runner {
 /// **B5: two runners that start browsers at once run them in parallel** (#7188, #7187 item 8):
 /// one window, two pools, each runner on a machine of its own. Each runner first starts and ends
 /// a browser alone, which fetches its engine (the runner image has none), so what is timed after
-/// is a start and nothing else. Then a browser is started on one runner alone, and one on each at
-/// the same moment: the two take about as long as one, not as long as two, and neither waits for
-/// the other, the slower well short of the twice the faster that a start queued behind it would
-/// take. The rig's machines share one CI runner's processors, so two engines starting side by side
-/// are each somewhat slower than one alone, queued or not. Both views open and draw, each browser
-/// kept with its own pool.
+/// is a start and nothing else. Then [`ROUNDS`] rounds, each a start on each runner alone and a
+/// start on each at the same moment, read by their medians, so one start slowed by the rig's
+/// simulated loss decides nothing. **The check**: at once, neither waits for the other, the slower
+/// start well short of the twice the faster that a start queued behind it would take. **The
+/// bound**: the two at once take about as long as one alone, under twice the slower runner's.
+/// The rig's machines share one CI runner's processors, so two engines starting side by side are
+/// each somewhat slower than one alone, queued or not; the job runs this case by itself
+/// (`.config/nextest.toml`), so the other cases load neither machine. Both views of the last round
+/// open and draw, each browser kept with its own pool.
 mod b5_two_runners_that_start_browsers_at_once_run_them_in_parallel {
     use super::*;
+
+    /// How many times each start is timed: its median is what is read.
+    const ROUNDS: usize = 3;
 
     /// A browser started on `pool`'s runner, and how long its start took.
     fn timed(browsers: &WindowBrowsers, root: &std::path::Path, pool: &str) -> (String, Duration) {
         let began = Instant::now();
         let program = a_browser_on(browsers, root, pool);
         (program, began.elapsed())
+    }
+
+    /// The median of `times`.
+    fn median(mut times: Vec<Duration>) -> Duration {
+        times.sort();
+        times[times.len() / 2]
+    }
+
+    /// One browser started on each of `pools` at the same moment, each with how long it took.
+    fn at_once(
+        browsers: &WindowBrowsers,
+        root: &std::path::Path,
+        pools: [&str; 2],
+    ) -> Vec<(String, Duration)> {
+        let together = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let starts: Vec<_> = pools
+                .into_iter()
+                .map(|pool| {
+                    let together = &together;
+                    scope.spawn(move || {
+                        together.wait();
+                        timed(browsers, root, pool)
+                    })
+                })
+                .collect();
+            starts
+                .into_iter()
+                .map(|start| start.join().expect("a start answers"))
+                .collect()
+        })
     }
 
     #[test]
@@ -429,43 +466,49 @@ mod b5_two_runners_that_start_browsers_at_once_run_them_in_parallel {
             return;
         };
         let (browsers, _said) = the_windows_browsers(&target);
-        let pools = [one.as_str(), two.as_str()];
+        let (root, pools) = (target.root.as_path(), [one.as_str(), two.as_str()]);
         for pool in pools {
-            let (program, _) = timed(&browsers, &target.root, pool);
+            let (program, _) = timed(&browsers, root, pool);
             browsers.close(&program).expect("the first browser ends");
         }
-        let (program, alone) = timed(&browsers, &target.root, &one);
-        browsers.close(&program).expect("the browser alone ends");
 
-        let at_once = std::sync::Barrier::new(2);
-        let started: Vec<(String, Duration)> = std::thread::scope(|scope| {
-            let starts: Vec<_> = pools
-                .into_iter()
-                .map(|pool| {
-                    let (browsers, root, at_once) = (&browsers, &target.root, &at_once);
-                    scope.spawn(move || {
-                        at_once.wait();
-                        timed(browsers, root, pool)
-                    })
-                })
-                .collect();
-            starts
-                .into_iter()
-                .map(|start| start.join().expect("a start answers"))
-                .collect()
-        });
-
-        let took: Vec<Duration> = started.iter().map(|(_, took)| *took).collect();
-        let (faster, slower) = (took[0].min(took[1]), took[0].max(took[1]));
-        assert!(
-            slower < alone * 2,
-            "the two starts at once took {took:?} where one alone took {alone:?}: as long as two"
+        let (mut alone, mut faster, mut slower) = ([Vec::new(), Vec::new()], vec![], vec![]);
+        let mut last = Vec::new();
+        for round in 0..ROUNDS {
+            for (times, pool) in alone.iter_mut().zip(pools) {
+                let (program, took) = timed(&browsers, root, pool);
+                times.push(took);
+                browsers.close(&program).expect("the browser alone ends");
+            }
+            let started = at_once(&browsers, root, pools);
+            let (a, b) = (started[0].1, started[1].1);
+            faster.push(a.min(b));
+            slower.push(a.max(b));
+            if round + 1 < ROUNDS {
+                for (program, _) in &started {
+                    browsers.close(program).expect("the browser ends");
+                }
+            } else {
+                last = started;
+            }
+        }
+        let [alone_one, alone_two] = alone;
+        println!(
+            "B5: alone {alone_one:?} and {alone_two:?}; at once, faster {faster:?}, slower {slower:?}"
         );
+        let alone = median(alone_one).max(median(alone_two));
+        let (faster, slower) = (median(faster), median(slower));
         assert!(
             slower < faster * 3 / 2,
-            "the two starts at once took {took:?}: one waited for the other"
+            "at once the starts took {faster:?} and {slower:?} (medians): one waited for the other"
         );
-        for ((program, _), pool) in started.iter().zip(pools) {
+        assert!(
+            slower < alone * 2,
+            "at once the slower start took {slower:?} where one alone took {alone:?} (medians): \
+             as long as two"
+        );
+
+        for ((program, _), pool) in last.iter().zip(pools) {
             assert_eq!(
                 browsers.pool_of(program).as_deref(),
                 Some(pool),
@@ -476,7 +519,7 @@ mod b5_two_runners_that_start_browsers_at_once_run_them_in_parallel {
                 view.drew_a_frame()
             });
         }
-        for (program, _) in &started {
+        for (program, _) in &last {
             browsers.close(program).expect("the browser ends");
         }
     }
