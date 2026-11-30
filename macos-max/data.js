@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796032782463,
+  "lastUpdate": 1796035081097,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -552,6 +552,78 @@ window.BENCHMARK_DATA = {
             "value": 43,
             "unit": "ms",
             "extra": "median of 10 switches: 58, 36, 41, 41, 38, 43, 43, 43, 43, 46 ms; worst 58 ms; commit 98939d1d7885a991782c26e53c943e1733737c13, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d9cfded8d3276dbfaf8bc50ae716f4a862244dde",
+          "message": "sweep: the schedule is a pure machine on a virtual clock, and a forge that asks nothing (#8130) (#8395)\n\n* sweep: V1.1's tests, red before the module (#8128)\n\nThe unit tests of sweep's types, Limits, the Records seam and the mark id;\nthe compile test that names every type design §13 lists for V1; and the\nno-sleep lint's planted-sleep case for sweep's files. Red: the module is a stub.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n* sweep: the effort's types, Limits and the Records seam (#8128)\n\ncrates/purlis-core/src/sweep.rs holds what every later ticket of map #7990\nspeaks: Asked, Mode, Scope, Folder, Trigger, BranchPolicy, Swept, Kept and\nPruneKept's mapping onto it, Removal, Because, Failure, FailWhy, Step, Mark\nand its clock-minted id, RemovedLine, the Records trait with a counting fake,\nRecovered, Cleared and Limits. prune's Asker moves here with the derivation\nof who judges (ADR 0110 §5); prune imports it. Nothing reads, removes or\nstarts a timer. Removed's line shape, trigger_request among it (D26.10), is\nrecorded in plane-format.md; nothing writes the store yet.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n* sweep: review fixes (#8128)\n\nA gone folder whose task runs maps onto Kept::Task; a Removed line's id is a\nULID; the limit scan follows escapes, raw strings, char literals and strings\nacross lines (its own test, seen red without escapes); the counting fake's\ntest claims only the counting; mark ids say they sort by millisecond.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n* sweep: red tests, an unreadable record or lock is an error (D26.11)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n* sweep: open_marks and lock_mark answer io::Result (D26.11)\n\nAn intent record that cannot be read is an error, never \"nothing open\", and\na lock that cannot be opened is an error, never \"another holds it\": every\ncaller holds on Err and keeps the folder. The counting fake gains a failure\nmode, through which both are tested.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n* sweep: prune says its kept reasons from PruneKept, one copy of the words (#8128)\n\nprune's why_kept and gone_folder answer a PruneKept, and the Kept lines are\nprinted through Kept::from, so the words live once, in sweep. The kept-reason\ntable pins every reason to today's literal, collecting each mismatch (seen red\nrow by row against mutated words). The Removed line's test pins a trigger with\na stray request and the always-written title and bytes_freed, which\nplane-format.md now says. The compile test opens unsteered, as every it test does.\nGoneNotFinished keeps folding into Unread: carrying its NotFinished would\nchange prune's words.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n* sweep: V1.2's tests, red before the reading (#8129)\n\nThe propose run across two workspaces, prune's dry run byte for byte (its\ngolden recorded from today's prune), one listing per repo, the limiter's width\nwith the tip before the judge, every git call through the checked folder,\nthe v rule, the tolerant Removed reader and the open read's ceiling k.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n* sweep::run reads in Mode::Propose; prune's dry run prints from Swept (#8129)\n\nrun reads every folder of its scope and removes nothing: each repo listed\nonce and handed to finished::own (R-055); each folder's tip, judgement and\nlinks read inside gitbroker::in_a_checked_folder with asked.isolation (R-071);\nat most the limiter's width at once, the tip before the judge (R-056). Any mode\nbut Propose and a dry prune is answered as Propose, with a warning.\npurlis worktree prune --dry-run is a front end over it, its words unchanged.\nThe tolerant readers ship first: dispatchrecord::Removed reads put_away,\nclosed_branch_kept, merged_elsewhere and any later word (R-098), and the\nversion check proposes with Because::NewerVersion on a newer store's v\n(R-105), its sentence on copy.rust.test.ts's PLACES (R-633). k = 34 (R-626).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n* sweep: review fixes (#8129)\n\nA request merged into another base reads as a worktree that is gone, never as\nmerged into its own base. The version check reads any v but this build's as\nnewer and follows no link (its own test, seen red). Listed::of lends the\nrepo's list, so own borrows it. A scope's folder git does not list says its\nrepo's listing error, within prune's repo. prune's real path loses its dead\ndry-run branches. The writer grep reads a value, not a pattern.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n* sweep: the broker's refusal is tested; review nits (#8129)\n\na_folder_the_broker_refuses_keeps_its_workspace_s_folders: a fake broker\nrefuses one folder of a two-repo plane in a dry prune; the refused folder is\nkept saying why, every other finished folder still there is kept because it\nmay be linked into, and a gone one is still proposed (seen red with the\nfallback removed). The judge test's wait is a bounded loop of turns, no\nclock. The link tests are unix only. The reading starts its links from\nfinished::linkable. The writer grep reads by parentheses, so a variant\npassed as an argument is a write, with its own test.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MZ4WWR2S0K3EXCQ3WE8MDZ\nPurlis-Persona: steward\n\n* sweep: red tests for the schedule and the cache-only forge (#8130)\n\nR-079, R-080, R-081, R-087 and R-537, before their code.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NMYN293GZJ25SG9HWZ8M08\nPurlis-Persona: steward\n\n* sweep: the schedule is a pure machine on a virtual clock, and a forge that asks nothing (#8130)\n\nsweep::Schedule (told, due, next_due, ran) on the time seam's monotonic\nmilliseconds: single flight, the open and timer triggers, every number from\nLimits, and Timestamp::as_poll_secs as the one conversion to the Poller.\nfinished::Forges::cache_only answers only from a RequestCache (always empty\nuntil phase 2's C2), so a cache-only run, the open sweep's above all, sends no\nforge request and keeps an ahead branch as AheadUnasked.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NMYN293GZJ25SG9HWZ8M08\nPurlis-Persona: steward\n\n* sweep: review fixes to the schedule (#8130)\n\nOnly a run of every workspace puts the timer off; cache only wins a merge, so\none fresh trigger cannot make the open sweep ask of every branch; a follow-up\nnames the trigger due first; as_poll_secs says it is for the Poller's dues\nalone; the RequestCache's key is said as it is; the conversion grep reads any\nimpl naming a Timestamp and a number. Each with a test seen red.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NMYN293GZJ25SG9HWZ8M08\nPurlis-Persona: steward\n\n* sweep: a merged Pending keeps every cause, and says whether the timer alone caused it (#8130)\n\nUntil B5 the sweeper starts no run the timer alone caused (R-624, D25.2). A\ntimer due first with the project opening merged in keeps Timer as its trigger\n(R-080), so Pending::timer_only tells the two apart, from the causes queue()\nmerges. Pending::new builds one cause.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NMYN293GZJ25SG9HWZ8M08\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T09:41:33Z",
+          "tree_id": "ef2762fec1ce3bb5c1a8d180c7d8e6d5c693743f",
+          "url": "https://github.com/purlis/purlis/commit/d9cfded8d3276dbfaf8bc50ae716f4a862244dde"
+        },
+        "date": 1796035068359,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 40, 42, 40, 40, 40, 41, 42, 37, 44 ms; worst 50 ms; commit d9cfded8d3276dbfaf8bc50ae716f4a862244dde, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 44, 42, 44, 44, 56, 44, 44, 43, 44 ms; worst 56 ms; commit d9cfded8d3276dbfaf8bc50ae716f4a862244dde, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 50, 45, 52, 66, 53, 45, 51, 50, 49 ms; worst 66 ms; commit d9cfded8d3276dbfaf8bc50ae716f4a862244dde, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 50, 49, 48, 51, 57, 47, 50, 49, 46 ms; worst 57 ms; commit d9cfded8d3276dbfaf8bc50ae716f4a862244dde, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 43, 39, 38, 37, 40, 42, 38, 41, 39 ms; worst 46 ms; commit d9cfded8d3276dbfaf8bc50ae716f4a862244dde, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 42, 40, 39, 39, 39, 39, 40, 39, 41 ms; worst 42 ms; commit d9cfded8d3276dbfaf8bc50ae716f4a862244dde, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 40, 42, 41, 43, 44, 42, 44, 40, 43 ms; worst 46 ms; commit d9cfded8d3276dbfaf8bc50ae716f4a862244dde, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 32, 39, 43, 42, 41, 39, 43, 43, 40 ms; worst 57 ms; commit d9cfded8d3276dbfaf8bc50ae716f4a862244dde, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
