@@ -12,18 +12,12 @@ import { AgentIdentityTab } from "./AgentIdentityTab";
 const NONE: IdentitiesShown = {
   rows: [],
   pending: [],
-  owners: [{ name: "acme", personal: false }],
-  personas: ["steward", "reviewer"],
 };
 
 const ROW: IdentityRow = {
   host: "github.com",
   app: "Iv23li",
   personas: ["steward"],
-  acts_as: null,
-  repos: null,
-  settings_page: null,
-  trouble: null,
   by_hand: false,
 };
 
@@ -96,7 +90,7 @@ describe("Agent identity", () => {
 
   it("offers an App made and never finished for removal alone", async () => {
     const asked = fake({
-      agent_identities: { ...NONE, pending: [{ app: "Iv23li", stand: null, trouble: null }] },
+      agent_identities: { ...NONE, pending: [{ app: "Iv23li" }] },
       agent_identity_remove: { settings_page: REMOVED_PAGE },
     });
     render(<AgentIdentityTab plane="p" />);
