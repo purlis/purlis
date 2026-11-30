@@ -219,8 +219,8 @@ pub(crate) struct Notes {
     count: u64,
 }
 
-/// The most window notes one relay keeps (#3380): far past the browsers a device runs at once,
-/// so only a window that never closes what ended reaches it.
+/// The most window notes the desktop's host keeps, across every relay it makes (#3380): far past
+/// the browsers a device runs at once, so only a window that never closes what ended reaches it.
 const MOST_NOTES_KEPT: usize = 1024;
 
 /// Whose a kept note is: the runner (as [`Relay::claiming`] names it), the window, the program.
