@@ -42,6 +42,10 @@ pub enum Commits {
     /// Only `git branch -D` deletes it.
     InMergedRequest(u64),
     /// Neither on its base nor carried, but its tip is inside the head of a request that
+    /// merged into another base than the one recorded for it, or into one the forge did not
+    /// name, by its number (R-065): the folder is finished, and its branch is kept.
+    InRequestMergedElsewhere(u64),
+    /// Neither on its base nor carried, but its tip is inside the head of a request that
     /// closed without merging, by its number, and that head is on a branch of origin
     /// ([`merged::holding`], #4500). Only `git branch -D` deletes it.
     InClosedRequestOnOrigin(u64),
@@ -55,18 +59,21 @@ impl Commits {
         matches!(self, Self::OnBase | Self::NoBranch)
     }
 
-    /// Why deleting a branch that stands so loses nothing, as a clause: "it is on its base".
-    pub fn why_its_branch_goes(self) -> String {
+    /// **Why deleting a branch that stands so loses nothing**, as a clause: "it is on its
+    /// base". `None` for a branch whose commits have not reached its own base, which stays
+    /// (D9.1): one only in history, inside a request closed without merging, or inside one
+    /// merged into another base; and for no branch at all.
+    pub fn why_its_branch_goes(self) -> Option<String> {
         match self {
-            Self::Carried => "it is carried by a squash merge".to_owned(),
-            Self::InMergedRequest(number) => {
-                format!("its commits are in pull request {number}, which merged")
-            }
-            Self::InClosedRequestOnOrigin(number) => format!(
-                "its commits are in pull request {number}, which closed without merging, and \
-                 on origin"
-            ),
-            Self::OnBase | Self::InHistory | Self::NoBranch => "it is on its base".to_owned(),
+            Self::OnBase => Some("it is on its base".to_owned()),
+            Self::Carried => Some("it is carried by a squash merge".to_owned()),
+            Self::InMergedRequest(number) => Some(format!(
+                "its commits are in pull request {number}, which merged"
+            )),
+            Self::InRequestMergedElsewhere(_)
+            | Self::InClosedRequestOnOrigin(_)
+            | Self::InHistory
+            | Self::NoBranch => None,
         }
     }
 }
@@ -138,6 +145,7 @@ impl NotFinished {
 pub fn by_its_request(found: Result<Found, String>) -> Result<Commits, NotFinished> {
     match found {
         Ok(Found::Merged(number)) => Ok(Commits::InMergedRequest(number)),
+        Ok(Found::MergedElsewhere(number)) => Ok(Commits::InRequestMergedElsewhere(number)),
         Ok(Found::ClosedOnOrigin(number)) => Ok(Commits::InClosedRequestOnOrigin(number)),
         Ok(Found::ClosedNotOnOrigin(number)) => Err(NotFinished::ClosedNotOnOrigin(number)),
         Ok(Found::Nothing) => Err(NotFinished::Ahead),

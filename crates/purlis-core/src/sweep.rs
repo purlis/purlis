@@ -212,6 +212,77 @@ pub enum BranchPolicy {
     KeepAll,
 }
 
+/// **What becomes of a removed folder's branch** (design §3.1's mapping; D2.4, D2.10, D9.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ItsBranch {
+    /// Deleted by the one delete function at its judged tip
+    /// ([`crate::worktree::standing::drop_carried`]), and why that loses nothing.
+    Deleted(String),
+    /// Kept, and why.
+    Kept(BranchKept),
+    /// The folder is on no branch.
+    None,
+}
+
+/// **Why a removed folder's branch is kept** (design §3.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BranchKept {
+    /// Every branch was asked to be kept ([`BranchPolicy::KeepAll`]).
+    Asked,
+    /// One commit already on its base makes its whole change, and its base changed it since.
+    InHistory,
+    /// Its request closed without merging: its commits have not reached its base (D9.1).
+    ClosedUnmerged(u64),
+    /// Its request merged into another base than its own (R-065).
+    MergedElsewhere(u64),
+}
+
+impl BranchKept {
+    /// The spelling on disk: `asked`, `in_history`, `closed_unmerged`, `merged_elsewhere`.
+    pub fn spelled(self) -> &'static str {
+        match self {
+            Self::Asked => "asked",
+            Self::InHistory => "in_history",
+            Self::ClosedUnmerged(_) => "closed_unmerged",
+            Self::MergedElsewhere(_) => "merged_elsewhere",
+        }
+    }
+
+    /// The reason, as a clause, as prune says it.
+    pub fn why(self) -> String {
+        match self {
+            Self::Asked => "its branches were asked to be kept".to_owned(),
+            Self::InHistory => "its base has changed it since".to_owned(),
+            Self::ClosedUnmerged(number) => format!(
+                "its pull request {number} closed without merging, so its commits have not \
+                 reached its base"
+            ),
+            Self::MergedElsewhere(number) => {
+                format!("its pull request {number} merged into another base than its own")
+            }
+        }
+    }
+}
+
+/// **What becomes of the branch of a folder whose commits stand as `commits`**, under
+/// `policy` (design §3.1's table).
+pub fn its_branch(commits: finished::Commits, policy: BranchPolicy) -> ItsBranch {
+    use finished::Commits;
+    let kept = match (commits, policy) {
+        (Commits::NoBranch, _) => return ItsBranch::None,
+        (_, BranchPolicy::KeepAll) => BranchKept::Asked,
+        (Commits::InHistory, _) => BranchKept::InHistory,
+        (Commits::InClosedRequestOnOrigin(number), _) => BranchKept::ClosedUnmerged(number),
+        (Commits::InRequestMergedElsewhere(number), _) => BranchKept::MergedElsewhere(number),
+        (Commits::OnBase | Commits::Carried | Commits::InMergedRequest(_), _) => {
+            return commits
+                .why_its_branch_goes()
+                .map_or(ItsBranch::Kept(BranchKept::InHistory), ItsBranch::Deleted);
+        }
+    };
+    ItsBranch::Kept(kept)
+}
+
 /// **What a run answers** (design §3.1).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Swept {

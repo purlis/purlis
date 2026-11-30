@@ -30,6 +30,8 @@ pub enum Request {
         number: u64,
         head: String,
         head_ref: String,
+        /// The branch it merged into, as the forge names it; `None` where it did not.
+        base: Option<String>,
     },
     /// It closed without merging: its number, the commit its head was at, and the ref the
     /// forge keeps that head under.
@@ -151,6 +153,7 @@ fn read(
                 number: request.number,
                 head_ref: head_ref(kind, request.number),
                 head: request.head,
+                base: request.base,
             },
             State::Closed => Request::Closed {
                 number: request.number,
@@ -180,6 +183,9 @@ pub enum Found {
     /// The tip is inside the head of request `n`, which merged: by a merge, a squash or the
     /// merge queue, its commits are part of what merged.
     Merged(u64),
+    /// The tip is inside the head of request `n`, which merged into another base than the one
+    /// recorded for the branch, or into one the forge or the clone did not name (R-065).
+    MergedElsewhere(u64),
     /// The tip is inside the head of request `n`, which closed without merging, and that head
     /// is on a branch origin has now: nothing is lost with the folder.
     ClosedOnOrigin(u64),
@@ -212,12 +218,13 @@ pub fn holding(
             number,
             head,
             head_ref,
-        } => (number, head, head_ref, true),
+            base,
+        } => (number, head, head_ref, Some(base)),
         Request::Closed {
             number,
             head,
             head_ref,
-        } => (number, head, head_ref, false),
+        } => (number, head, head_ref, None),
         Request::Open { .. } | Request::None => return Ok(Found::Nothing),
         Request::Unasked(why) => return Err(why),
     };
@@ -258,8 +265,14 @@ pub fn holding(
     if !inside(&name::as_ref(branch))? {
         return Ok(Found::Nothing);
     }
-    if merged {
-        return Ok(Found::Merged(number));
+    if let Some(base) = merged {
+        // Into its own base, as the clone records it; any other, or one either side cannot
+        // name, keeps the branch (R-065).
+        let own = worktree::recorded_base(&clone, branch);
+        return Ok(match (base, own) {
+            (Some(into), Some(own)) if into == own => Found::Merged(number),
+            _ => Found::MergedElsewhere(number),
+        });
     }
     Ok(if on_origin(plane, &clone, branch, &head)? {
         Found::ClosedOnOrigin(number)

@@ -351,7 +351,15 @@ fn branches(
             let Some((tip, judged)) = judged else {
                 continue;
             };
-            let commits = match judged {
+            // D9.1: a branch goes only where its commits reached its base.
+            let goes = judged.and_then(|commits| {
+                match crate::sweep::its_branch(commits, crate::sweep::BranchPolicy::DeleteReached) {
+                    crate::sweep::ItsBranch::Deleted(why) => Ok(why),
+                    crate::sweep::ItsBranch::Kept(kept) => Err(kept.why()),
+                    crate::sweep::ItsBranch::None => Err("it is on no branch".to_owned()),
+                }
+            });
+            let why = match goes {
                 Err(why) => {
                     stayed += 1;
                     say(Say::Info(
@@ -359,9 +367,8 @@ fn branches(
                     ));
                     continue;
                 }
-                Ok(commits) => commits,
+                Ok(why) => why,
             };
-            let why = commits.why_its_branch_goes();
             if asked.dry_run {
                 went += 1;
                 say(Say::Info(
@@ -515,17 +522,12 @@ fn remove_one(
     let delete = !asked.keep_branches;
     let named = one.folder.named();
     let run = || -> (u8, Vec<Say>) {
+        // The branch stays through the removal: it goes after, by the one delete function.
         let removed = match one.commits {
-            _ if one.gone => worktree::remove_keeping_branch(plane, ws, repo, piece),
-            Commits::OnBase | Commits::NoBranch => {
-                worktree::remove(plane, ws, repo, piece, false, delete)
+            Commits::OnBase | Commits::NoBranch if !one.gone => {
+                worktree::remove(plane, ws, repo, piece, false, false)
             }
-            Commits::Carried
-            | Commits::InHistory
-            | Commits::InMergedRequest(_)
-            | Commits::InClosedRequestOnOrigin(_) => {
-                worktree::remove_keeping_branch(plane, ws, repo, piece)
-            }
+            _ => worktree::remove_keeping_branch(plane, ws, repo, piece),
         };
         let removed = match removed {
             Err(why) => return (1, vec![Say::Fail(format!("{named}: {why}").into())]),
@@ -533,31 +535,45 @@ fn remove_one(
         };
         let mut lines = vec![Say::Done(format!("Removed {named}").into())];
         if let Some(branch) = removed.branch.as_deref() {
-            let gone = removed.branch_deleted
-                || (delete
-                    && (one.gone
-                        || matches!(
-                            one.commits,
-                            Commits::Carried
-                                | Commits::InMergedRequest(_)
-                                | Commits::InClosedRequestOnOrigin(_)
-                        ))
-                    && one.tip.as_deref().is_some_and(|tip| {
+            let policy = if delete {
+                crate::sweep::BranchPolicy::DeleteReached
+            } else {
+                crate::sweep::BranchPolicy::KeepAll
+            };
+            let not_deleted = Say::Warn(
+                format!(
+                    "Kept branch {branch}: git would not delete it. See what only it holds \
+                     with `git log {branch} --not --remotes`."
+                )
+                .into(),
+            );
+            match crate::sweep::its_branch(one.commits, policy) {
+                crate::sweep::ItsBranch::Deleted(_) => {
+                    let gone = one.tip.as_deref().is_some_and(|tip| {
                         standing::removal_id().is_some_and(|id| {
                             standing::drop_carried(plane, ws, repo, branch, tip, id)
                                 == standing::Dropped::Deleted
                         })
-                    }));
-            if gone {
-                lines.push(Say::Done(format!("Deleted branch {branch}").into()));
-            } else if delete {
-                lines.push(Say::Warn(
-                    format!(
-                        "Kept branch {branch}: git would not delete it. See what only it holds \
-                         with `git log {branch} --not --remotes`."
-                    )
-                    .into(),
-                ));
+                    });
+                    lines.push(if gone {
+                        Say::Done(format!("Deleted branch {branch}").into())
+                    } else {
+                        not_deleted
+                    });
+                }
+                crate::sweep::ItsBranch::Kept(crate::sweep::BranchKept::InHistory) => {
+                    lines.push(not_deleted);
+                }
+                crate::sweep::ItsBranch::Kept(
+                    kept @ (crate::sweep::BranchKept::ClosedUnmerged(_)
+                    | crate::sweep::BranchKept::MergedElsewhere(_)),
+                ) => {
+                    lines.push(Say::Info(
+                        format!("Kept branch {branch}: {}", kept.why()).into(),
+                    ));
+                }
+                crate::sweep::ItsBranch::Kept(crate::sweep::BranchKept::Asked)
+                | crate::sweep::ItsBranch::None => {}
             }
         }
         (0, lines)

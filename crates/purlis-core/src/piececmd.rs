@@ -760,7 +760,13 @@ fn branch_of_a_gone_folder(
         return kept("its task has not ended", say);
     }
     let why = match crate::finished::branch_only(plane, ws, repo, &branch, forge)? {
-        Ok(commits) => commits.why_its_branch_goes(),
+        Ok(commits) => {
+            match crate::sweep::its_branch(commits, crate::sweep::BranchPolicy::DeleteReached) {
+                crate::sweep::ItsBranch::Deleted(why) => why,
+                crate::sweep::ItsBranch::Kept(kept_by) => return kept(&kept_by.why(), say),
+                crate::sweep::ItsBranch::None => return kept("it is on no branch", say),
+            }
+        }
         Err(why) => return kept(&why.why(), say),
     };
     if registered.is_some() {

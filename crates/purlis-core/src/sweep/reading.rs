@@ -479,18 +479,23 @@ fn why_kept(
 /// its branch".
 fn would_go(folder: &finished::Folder, commits: Commits, keep_branches: bool) -> String {
     let named = folder.named();
-    let branch = match (commits, keep_branches) {
-        (_, true) | (Commits::NoBranch, _) => "",
-        (Commits::InHistory, false) => ", keeping its branch (its base has changed it since)",
-        (Commits::OnBase | Commits::Carried, false) => ", and delete its branch",
-        (Commits::InMergedRequest(_) | Commits::InClosedRequestOnOrigin(_), false) => {
-            return format!(
-                "Would remove {named}, and delete its branch ({})",
-                commits.why_its_branch_goes()
-            );
+    if keep_branches {
+        return format!("Would remove {named}");
+    }
+    match super::its_branch(commits, super::BranchPolicy::DeleteReached) {
+        super::ItsBranch::None | super::ItsBranch::Kept(super::BranchKept::Asked) => {
+            format!("Would remove {named}")
         }
-    };
-    format!("Would remove {named}{branch}")
+        super::ItsBranch::Kept(kept) => {
+            format!("Would remove {named}, keeping its branch ({})", kept.why())
+        }
+        super::ItsBranch::Deleted(_) if matches!(commits, Commits::OnBase | Commits::Carried) => {
+            format!("Would remove {named}, and delete its branch")
+        }
+        super::ItsBranch::Deleted(why) => {
+            format!("Would remove {named}, and delete its branch ({why})")
+        }
+    }
 }
 
 #[cfg(test)]
