@@ -1,0 +1,455 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+use std::time::Duration;
+
+use super::*;
+use crate::finished::NotFinished;
+use crate::forge::budget::VirtualClock;
+
+const GB: u64 = 1_000_000_000;
+
+fn a_line(trigger: Trigger) -> RemovedLine {
+    RemovedLine {
+        v: 1,
+        id: "01JDQ0000000000000000000AB".to_owned(),
+        ts: "2026-11-29T09:12:03Z".to_owned(),
+        repo: "purlis".to_owned(),
+        title: Some("Fix the merge queue retry".to_owned()),
+        branch_name: "fix-merge-queue-8015-ab12cd34".to_owned(),
+        piece: "fix-merge-queue-8015-ab12cd34".to_owned(),
+        base: "main".to_owned(),
+        last_commit: LastCommit {
+            sha: "9f31e19d".to_owned(),
+            subject: "Retry once".to_owned(),
+            at: "2026-11-28T18:00:00Z".to_owned(),
+        },
+        checkout_bytes: 1_400_000_000,
+        why: Why::PrMerged {
+            number: 8015,
+            forge: "github".to_owned(),
+        },
+        trigger,
+        branch: BranchFate::Deleted,
+        bytes_freed: None,
+    }
+}
+
+#[test]
+fn every_trigger_round_trips_through_the_removed_line() {
+    let every = [
+        (Trigger::PrMergeSeen(8015), "pr_merge_seen"),
+        (Trigger::ChatClosed, "chat_closed"),
+        (Trigger::ProjectOpened, "project_opened"),
+        (Trigger::Timer, "timer"),
+        (Trigger::You, "you"),
+        (Trigger::Prune, "prune"),
+        (Trigger::FirstSweep, "first_sweep"),
+        (Trigger::SettingChanged, "setting_changed"),
+    ];
+    for (trigger, spelled) in every {
+        let written = serde_json::to_value(a_line(trigger)).expect("a line writes");
+        assert_eq!(written["trigger"], spelled, "{trigger:?} is spelled {spelled}");
+        match trigger {
+            Trigger::PrMergeSeen(number) => assert_eq!(written["trigger_request"], number),
+            _ => assert!(
+                written.get("trigger_request").is_none(),
+                "only a merge seen writes its request: {written}"
+            ),
+        }
+        let read: RemovedLine = serde_json::from_value(written).expect("the line reads back");
+        assert_eq!(read, a_line(trigger));
+    }
+
+    let mut unknown = serde_json::to_value(a_line(Trigger::Timer)).expect("a line writes");
+    unknown["trigger"] = "something_later".into();
+    assert!(
+        serde_json::from_value::<RemovedLine>(unknown).is_err(),
+        "an unknown spelling is an error, never a default"
+    );
+    let mut no_number = serde_json::to_value(a_line(Trigger::PrMergeSeen(8015))).unwrap();
+    no_number
+        .as_object_mut()
+        .unwrap()
+        .remove("trigger_request");
+    assert!(
+        serde_json::from_value::<RemovedLine>(no_number).is_err(),
+        "a merge seen with no request is refused, never read as some other request"
+    );
+}
+
+fn folder(ws: &str, repo: &str, piece: &str) -> Folder {
+    Folder {
+        ws: ws.to_owned(),
+        repo: repo.to_owned(),
+        piece: piece.to_owned(),
+    }
+}
+
+#[test]
+fn a_scope_names_the_workspace_in_each_folder() {
+    let scope = Scope::Folders(vec![
+        folder("smart-ide", "purlis", "fix-a"),
+        folder("charter", "purlis", "fix-a"),
+    ]);
+    let Scope::Folders(folders) = &scope else {
+        unreachable!("built as Folders")
+    };
+    assert_eq!(
+        folders.iter().map(|f| f.ws.as_str()).collect::<Vec<_>>(),
+        ["smart-ide", "charter"]
+    );
+    assert_ne!(
+        folders[0], folders[1],
+        "one repo and piece in two workspaces is two folders"
+    );
+
+    let every = Scope::Every {
+        ws: vec!["smart-ide".to_owned(), "charter".to_owned()],
+    };
+    assert_eq!(every.workspaces(), ["smart-ide", "charter"]);
+    assert_eq!(scope.workspaces(), ["smart-ide", "charter"]);
+}
+
+#[test]
+fn a_swept_lists_each_kept_folder_with_its_reason() {
+    let finished = folder("smart-ide", "purlis", "on-base");
+    let held = folder("smart-ide", "purlis", "held");
+    let dirty = folder("smart-ide", "purlis", "dirty");
+    let readings = vec![
+        (finished.clone(), Ok(Removal::Proposed(Because::NotChosenYet))),
+        (held.clone(), Err(Kept::Held("an open chat holds it".to_owned()))),
+        (
+            dirty.clone(),
+            Err(Kept::Not(NotFinished::Uncommitted(vec!["a.md".to_owned()]))),
+        ),
+    ];
+    let swept = Swept::of_readings(readings);
+    assert_eq!(
+        swept.proposed,
+        [(finished, Removal::Proposed(Because::NotChosenYet))]
+    );
+    assert_eq!(
+        swept.kept,
+        [
+            (held, Kept::Held("an open chat holds it".to_owned())),
+            (
+                dirty,
+                Kept::Not(NotFinished::Uncommitted(vec!["a.md".to_owned()]))
+            ),
+        ]
+    );
+    assert!(swept.removed.is_empty() && swept.failed.is_empty());
+}
+
+#[test]
+fn the_counting_records_fake_sees_every_call_and_writes_nothing() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let records = Counting::default();
+    let seam: &dyn Records = &records;
+    let mark = Mark {
+        id: ulid::Ulid::from_parts(1, 2),
+        folder: folder("smart-ide", "purlis", "fix-a"),
+    };
+    seam.step(&mark, Step::Marked).expect("a counted step");
+    seam.removed(&a_line(Trigger::Prune)).expect("a counted line");
+    assert!(seam.open_marks("smart-ide").is_empty());
+    assert!(seam.lock_mark(&mark).is_none());
+    assert_eq!(
+        records.calls(),
+        Calls {
+            step: 1,
+            removed: 1,
+            open_marks: 1,
+            lock_mark: 1
+        }
+    );
+    assert_eq!(
+        std::fs::read_dir(dir.path()).expect("the dir").count(),
+        0,
+        "the fake writes nothing"
+    );
+}
+
+#[test]
+fn prune_by_a_chat_is_judged_by_a_chat_and_by_the_person_by_the_person() {
+    let person = Who {
+        session: None,
+        persona: None,
+        chat: None,
+        host: "here".to_owned(),
+        log: "here".to_owned(),
+    };
+    let chat = Who {
+        chat: Some("01CHAT".to_owned()),
+        ..person.clone()
+    };
+    let live: Vec<Live> = Vec::new();
+    let own = crate::finished::Folder {
+        repo: "purlis".to_owned(),
+        piece: "fix-a".to_owned(),
+    };
+    let asker = |who, brokered, stands_in| Asker {
+        who,
+        live: Some(&live),
+        brokered,
+        stands_in,
+    };
+    let by_a_chat = |judged: piececlaim::Judged<'_>| {
+        matches!(judged, piececlaim::Judged::ByAChat(Some(l)) if l.is_empty())
+    };
+    assert!(by_a_chat(asker(&chat, false, Some(&own)).judged()), "a chat's prune");
+    assert!(by_a_chat(asker(&person, true, None).judged()), "a brokered prune");
+    assert!(matches!(
+        asker(&person, false, None).judged(),
+        piececlaim::Judged::ByThePerson
+    ));
+    assert_eq!(asker(&chat, false, Some(&own)).stands_in, Some(&own));
+}
+
+#[test]
+fn each_of_prunes_kept_reasons_maps_onto_one_kept_variant() {
+    let gone = crate::finished::Folder {
+        repo: "purlis".to_owned(),
+        piece: "gone".to_owned(),
+    };
+    let each_not_finished = [
+        NotFinished::Unread("git did not say".to_owned()),
+        NotFinished::Uncommitted(vec!["a.md".to_owned()]),
+        NotFinished::Ahead,
+        NotFinished::AheadUnasked("offline".to_owned()),
+        NotFinished::ClosedNotOnOrigin(7),
+        NotFinished::Ignored(vec!["notes/".to_owned()]),
+        NotFinished::Several(vec![NotFinished::Ahead, NotFinished::Ignored(vec![])]),
+    ];
+    let mut table: Vec<(PruneKept, &str)> = vec![
+        (PruneKept::TaskNotEnded("Fix it".to_owned()), "Task"),
+        (PruneKept::UnreadDispatchRecord("01REC".to_owned()), "Task"),
+        (PruneKept::HeldOpen("a chat holds it".to_owned()), "Held"),
+        (PruneKept::StandsIn, "Held"),
+        (
+            PruneKept::NotFinished(NotFinished::LinkedInto(vec!["purlis · b".to_owned()])),
+            "Linked",
+        ),
+        (PruneKept::GoneRecordAlone(gone.clone()), "Not"),
+        (PruneKept::GoneNotFinished(gone, NotFinished::Ahead), "Not"),
+        (PruneKept::Locked, "Locked"),
+    ];
+    table.extend(
+        each_not_finished
+            .into_iter()
+            .map(|not| (PruneKept::NotFinished(not), "Not")),
+    );
+    for (reason, variant) in table {
+        let said = reason.said();
+        let kept = Kept::from(reason.clone());
+        let named = match &kept {
+            Kept::Task(_) => "Task",
+            Kept::Held(_) => "Held",
+            Kept::Not(_) => "Not",
+            Kept::Linked(_) => "Linked",
+            Kept::Locked => "Locked",
+        };
+        assert_eq!(named, variant, "{reason:?}");
+        assert_eq!(kept.why(), said, "{reason:?} keeps its words");
+    }
+    assert_eq!(
+        Kept::from(PruneKept::TaskNotEnded("Fix it".to_owned())).why(),
+        "its task 'Fix it' has not ended"
+    );
+    assert_eq!(Kept::from(PruneKept::StandsIn).why(), "this chat stands in it");
+    assert_eq!(
+        Kept::from(PruneKept::NotFinished(NotFinished::LinkedInto(vec![
+            "purlis · b".to_owned()
+        ])))
+        .why(),
+        "purlis · b links into it"
+    );
+}
+
+#[test]
+fn limits_default_holds_every_number_the_design_fixes() {
+    let minute = Duration::from_secs(60);
+    let hour = 60 * minute;
+    let day = 24 * hour;
+    let limits = Limits::default();
+    assert_eq!(
+        limits,
+        Limits {
+            pressure_free: 50 * GB,
+            pressure_share: 10,
+            floor: 15 * GB,
+            hysteresis: 5 * GB,
+            dormant_after: 7 * day,
+            grace: day,
+            unused_after: hour,
+            settle: Duration::from_secs(10),
+            settle_cap: Duration::from_secs(30),
+            timer: 30 * minute,
+            keep_for: 30 * day,
+            watch_per_hour: 30,
+            merge_by_head_per_hour: 60,
+            coalesce: Duration::from_millis(250),
+            coalesce_measuring: Duration::from_secs(1),
+            prompt_floor: minute,
+            free_space_every: minute,
+            git_timeout: 2 * minute,
+            measure_at_most_every: 2 * minute,
+            working_tree_reread: 10 * minute,
+            readers: 8,
+        }
+    );
+    assert_eq!(limits.floor + limits.hysteresis, 20 * GB, "the resume point");
+}
+
+/// `source` with its comments and its string literals blanked, lines kept.
+fn code_only(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    for line in source.lines() {
+        let mut kept = String::new();
+        let mut in_str = false;
+        let mut chars = line.chars().peekable();
+        while let Some(c) = chars.next() {
+            if !in_str && c == '/' && chars.peek() == Some(&'/') {
+                break;
+            }
+            if c == '"' {
+                in_str = !in_str;
+                kept.push(' ');
+                continue;
+            }
+            kept.push(if in_str { ' ' } else { c });
+        }
+        out.push_str(&kept);
+        out.push('\n');
+    }
+    out
+}
+
+/// The numbers written in `code`, by line, that are not 0 or 1.
+fn numbers_in(code: &str) -> Vec<(usize, String)> {
+    let mut found = Vec::new();
+    for (at, line) in code.lines().enumerate() {
+        let bytes = line.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            let starts = bytes[i].is_ascii_digit()
+                && (i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_'));
+            if !starts {
+                i += 1;
+                continue;
+            }
+            let from = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let number = &line[from..i];
+            if !matches!(number, "0" | "1") {
+                found.push((at + 1, number.to_owned()));
+            }
+        }
+    }
+    found
+}
+
+/// The files that hold a number of [`Limits`] in their code, each checked outside
+/// `Limits::default`. A later ticket that adds `Schedule`, `Pressure` or the measure queue adds
+/// its file here.
+const LIMITED: [&str; 1] = ["src/sweep.rs"];
+
+/// The files that read or declare a settings key.
+const SETTINGS: [&str; 4] = [
+    "src/settings.rs",
+    "src/settings",
+    "../../app/src-tauri/src/settings.rs",
+    "../../app/src-tauri/src/projectsettings.rs",
+];
+
+fn files_under(at: &std::path::Path, into: &mut Vec<std::path::PathBuf>) {
+    if at.is_dir() {
+        for entry in std::fs::read_dir(at).expect("a readable folder").flatten() {
+            files_under(&entry.path(), into);
+        }
+    } else if at.extension().is_some_and(|e| e == "rs") {
+        into.push(at.to_owned());
+    }
+}
+
+#[test]
+fn no_limit_literal_outside_limits() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for file in LIMITED {
+        let source = std::fs::read_to_string(root.join(file)).expect("a limited file");
+        let code = code_only(&source);
+        let (before, rest) = code
+            .split_once("impl Default for Limits {")
+            .unwrap_or((&code, ""));
+        let after = rest.split_once("\n}\n").map_or("", |(_, after)| after);
+        let skipped = before.lines().count() + rest.lines().count() - after.lines().count();
+        let mut found: Vec<String> = numbers_in(before)
+            .into_iter()
+            .map(|(line, n)| format!("{file}:{line}: {n}"))
+            .collect();
+        found.extend(
+            numbers_in(after)
+                .into_iter()
+                .map(|(line, n)| format!("{file}:{}: {n}", line + skipped - 1)),
+        );
+        assert!(
+            found.is_empty(),
+            "a number outside Limits::default; take it from sweep::Limits (R-002):\n{}",
+            found.join("\n")
+        );
+        assert!(!rest.is_empty(), "{file} holds Limits::default");
+    }
+
+    let fields = [
+        "pressure_free",
+        "pressure_share",
+        "floor",
+        "hysteresis",
+        "dormant_after",
+        "grace",
+        "unused_after",
+        "settle",
+        "settle_cap",
+        "timer",
+        "keep_for",
+        "watch_per_hour",
+        "merge_by_head_per_hour",
+        "coalesce",
+        "coalesce_measuring",
+        "prompt_floor",
+        "free_space_every",
+        "git_timeout",
+        "measure_at_most_every",
+        "working_tree_reread",
+        "readers",
+    ];
+    let mut files = Vec::new();
+    for place in SETTINGS {
+        files_under(&root.join(place), &mut files);
+    }
+    assert!(files.len() > 3, "the settings files are found: {files:?}");
+    for file in files {
+        let source = std::fs::read_to_string(&file).expect("a settings file");
+        for field in fields {
+            assert!(
+                !source.contains(&format!("\"{field}\"")),
+                "{} names the limit {field} as a settings key: no limit is a setting (C69)",
+                file.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn a_mark_id_carries_the_injected_clock_s_time() {
+    let clock = VirtualClock::new(1_764_000_000_000, 0);
+    let first = mark_id(&clock).expect("a mark id");
+    assert_eq!(first.timestamp_ms(), 1_764_000_000_000);
+    clock.advance(1);
+    let second = mark_id(&clock).expect("a mark id");
+    assert_eq!(second.timestamp_ms(), 1_764_000_000_001);
+    assert!(second > first, "a later mark sorts after an earlier one");
+}

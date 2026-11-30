@@ -865,3 +865,37 @@ fn a_module_word_in_any_folder_under_it_names_an_effort_file() {
     assert_eq!(it("sweeping/helpers.rs"), None);
     assert_eq!(it("a_sweeper_s_own_case.rs"), None);
 }
+
+#[test]
+fn a_planted_sleep_in_a_sweep_test_fails_the_lint() {
+    purlis_core::unsteered!();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let planted = [
+        (
+            "crates/purlis-core/tests/it/sweep_holds_the_effort_s_types_in_one_core_module.rs",
+            "\n#[test]\nfn planted() {\n    std::thread::sleep(std::time::Duration::from_millis(1));\n}\n",
+            "std::thread::sleep",
+        ),
+        (
+            "crates/purlis-core/src/sweep.rs",
+            "\nfn planted() -> ulid::Ulid {\n    ulid::Ulid::generate()\n}\n",
+            "ulid::Ulid::generate",
+        ),
+    ];
+    for (at, plant, call) in planted {
+        assert!(prefix_of(at).is_some(), "{at} is one of the effort's files");
+        let source = std::fs::read_to_string(root.join(at)).expect("the sweep's file");
+        assert!(
+            calls_in(&source).is_empty(),
+            "{at} as it stands calls nothing the lint refuses"
+        );
+        let with = format!("{source}{plant}");
+        let found = calls_in(&with);
+        let line = source.lines().count() + plant.lines().position(|l| l.contains(call.rsplit("::").next().unwrap())).unwrap() + 1;
+        assert_eq!(
+            found.iter().map(|c| (c.line, c.call.as_str())).collect::<Vec<_>>(),
+            [(line, call)],
+            "the planted call in {at} is found, by its line"
+        );
+    }
+}
