@@ -777,7 +777,7 @@ fn a_task_folder_inside_a_merged_requests_head_is_taken_away_and_its_branch_kept
                 head_ref: "refs/pull/7/head".to_owned(),
             }
         } else {
-            Request::NotMerged
+            Request::None
         }
     };
 
