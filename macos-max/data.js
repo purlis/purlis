@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796049145451,
+  "lastUpdate": 1796050676085,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -1126,6 +1126,78 @@ window.BENCHMARK_DATA = {
             "value": 40.5,
             "unit": "ms",
             "extra": "median of 10 switches: 36, 36, 39, 45, 40, 44, 39, 43, 41, 43 ms; worst 45 ms; commit ce53db1909d0859f632aa6cc5d8416daede75b0d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b87b6a079a26376ed00fab24ea7173729ea4cc00",
+          "message": "Dispatch under a busy app: a start asked again starts once, idempotent asks retry, a full queue keeps the newest note (#8429)\n\n* Dispatch under a busy app: a start asked again starts once, idempotent asks retry, a full queue keeps the newest note (#8264, #8267, #8260)\n\n#8264, #7593: a dispatch carries a start token derived from what it asks.\nThe command asks again on a fresh ticket until the app answers, within\nits wait plus 40 s. The app keeps what it answered each (chat, token) for\n30 minutes (purlis_core::dispatchstart::Starts): an ask of a token still\nbeing started waits for it, and one answered is answered the same, so the\ntask starts once. A dispatch that never heard back says that dispatching\nit again exactly as before is safe.\n\n#8267: list, read, close and the read-receipt wait 8 s a try and are\nasked again with doubling pauses, 30 s in all. Other asks are unchanged.\n\n#8260: a full message queue folds a chat's older plain notes into the\nnewest note instead of refusing it. Acks and tells are kept. A task's\nwaiting notes are shown on its row in dispatch list as delayed.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MESC8SC60M1CA4FAJAV13Q\nPurlis-Persona: steward\n\n* dispatchstart: the start token and the registry of starts (#8264, #7593)\n\nThe new module the previous commit uses: purlis_core::dispatchstart, with its tests.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MESC8SC60M1CA4FAJAV13Q\nPurlis-Persona: steward\n\n* dispatchstart: keep only a started task for its token, never a hold (#8264)\n\nSelf-review: a hold kept for 30 minutes would tell a dispatch asked again\nafter the person blocked it that it is still held. Only Answer::Dispatched\nis kept now; a hold still makes a concurrent ask of its token wait, and a\nsecond hold of one pair is the hold's own to refuse. The answer asked\nagain says the task may have finished since.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MESC8SC60M1CA4FAJAV13Q\nPurlis-Persona: steward\n\n* Round 2 (#8339): a waiter hears a hold, a later try never says nothing was started, an ack keeps its shape, an unchanged queue is not read again\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8MYZPGB630529XBG9XE500H\nPurlis-Persona: steward\n\n* Round 2 (#8339): a hold or a wait on memory asked again is held once\n\nA start's answer is handed to every ask waiting on it and answered again for a minute where\nit is a hold or a wait on memory; the memory waits and the pool's held dispatches keep one per\n(chat, start token).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8MYZPGB630529XBG9XE500H\nPurlis-Persona: steward\n\n* Round 2 (#8339): the CLI's start-token test keeps its started task for KEPT_FOR\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8MYZPGB630529XBG9XE500H\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T13:26:26Z",
+          "tree_id": "cbaa90e47ef1e54b34b2b579df25e7ef34a74117",
+          "url": "https://github.com/purlis/purlis/commit/b87b6a079a26376ed00fab24ea7173729ea4cc00"
+        },
+        "date": 1796050665478,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 42, 41, 40, 41, 39, 38, 41, 41, 40 ms; worst 49 ms; commit b87b6a079a26376ed00fab24ea7173729ea4cc00, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 45, 43, 43, 45, 43, 43, 43, 43, 45 ms; worst 56 ms; commit b87b6a079a26376ed00fab24ea7173729ea4cc00, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 70, 51, 51, 50, 66, 52, 46, 53, 73, 51 ms; worst 73 ms; commit b87b6a079a26376ed00fab24ea7173729ea4cc00, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 54, 50, 50, 50, 57, 46, 51, 49, 54 ms; worst 57 ms; commit b87b6a079a26376ed00fab24ea7173729ea4cc00, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 41, 39, 41, 40, 38, 42, 42, 41, 40 ms; worst 47 ms; commit b87b6a079a26376ed00fab24ea7173729ea4cc00, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 40, 42, 37, 40, 38, 40, 36, 36, 42 ms; worst 42 ms; commit b87b6a079a26376ed00fab24ea7173729ea4cc00, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 40, 41, 42, 41, 44, 42, 43, 41, 43 ms; worst 44 ms; commit b87b6a079a26376ed00fab24ea7173729ea4cc00, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 34, 37, 40, 39, 43, 40, 43, 39, 43 ms; worst 43 ms; commit b87b6a079a26376ed00fab24ea7173729ea4cc00, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
