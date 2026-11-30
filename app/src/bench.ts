@@ -206,6 +206,12 @@ const NEW_SHELL = "New shell";
  * Only a pane that is laid out counts: a tab behind the one in front may hold an empty pane too.
  */
 async function pressInTheEmptyPane(name: string, patienceMs = 10_000): Promise<void> {
+  (await inTheEmptyPane(name, patienceMs)).click();
+}
+
+/** The button called `name` on the empty pane in front, once it is drawn: the press is the
+ *  caller's, so a timed job starts its clock at the press and not at the look. */
+async function inTheEmptyPane(name: string, patienceMs: number): Promise<HTMLElement> {
   const until = performance.now() + patienceMs;
   for (;;) {
     const shown = [...document.querySelectorAll<HTMLElement>('[data-testid="empty-pane"]')].find(
@@ -214,15 +220,12 @@ async function pressInTheEmptyPane(name: string, patienceMs = 10_000): Promise<v
     const found = [...(shown?.querySelectorAll("button") ?? [])].find(
       (one) => one.getAttribute("aria-label") === name || one.textContent?.trim() === name,
     );
-    if (found) {
-      found.click();
-      return;
-    }
+    if (found) return found;
     if (performance.now() > until)
       throw new Error(
         shown
           ? `the empty pane in front has no button called ${JSON.stringify(name)}`
-          : `${NEW_TAB} drew no empty pane in front to press ${JSON.stringify(name)} in`,
+          : `there is no empty pane in front to press ${JSON.stringify(name)} in`,
       );
     await sleep(20);
   }
@@ -499,11 +502,13 @@ export type Plan =
   /** How many times the pane's terminal draws, over `ms`. */
   | { kind: "draw rate"; ms: number; session?: number }
   /**
-   * Press `press`, which opens the new-chat dialog, and measure until the frame after its
-   * Harness group lists a row (row L14, #4744): the person can choose from then on. The dialog
-   * is left open for the caller to close.
+   * Press New chat (`chat.new`) on the empty pane in front, which opens the new-chat dialog, and measure
+   * until the frame after its Harness group lists a row (row L14, #4744): the person can choose
+   * from then on. Not the strip's `+`: since #4758 that opens a tab of one empty pane, and no
+   * dialog (#8340). `patienceMs`, 10 s unless said, is how long it looks for that pane. The
+   * dialog is left open for the caller to close, and the empty pane under it with it.
    */
-  | { kind: "dialog open"; press: string };
+  | { kind: "dialog open"; press: "New chat"; patienceMs?: number };
 
 async function work(plan: Plan): Promise<unknown> {
   switch (plan.kind) {
@@ -738,8 +743,9 @@ async function work(plan: Plan): Promise<unknown> {
     }
 
     case "dialog open": {
+      const press = await inTheEmptyPane(plan.press, plan.patienceMs ?? 10_000);
       const from = performance.now();
-      button(plan.press).click();
+      press.click();
       await until(() => harnessRow());
       const at = await new Promise<number>((done) =>
         requestAnimationFrame(() => done(performance.now())),
