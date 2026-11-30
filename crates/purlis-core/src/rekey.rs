@@ -16,7 +16,7 @@
 //!
 //! **Only a record that is this clone's moves.** An older key is this clone's only where it is
 //! the digest of the clone's real path and the inodes its folder and `.git` have now, under some
-//! device number ([`crate::sandbox::local::legacy_keys`]): a folder made again, another repository
+//! device number ([`crate::sandbox::local::clone_keys`]): a folder made again, another repository
 //! cloned into the same place, or a copy elsewhere has other inodes or another path, so its record
 //! matches nothing and stays where it is, as untrusted as before. A clone that has a record under
 //! its new key already keeps it, and nothing older replaces it.
@@ -95,11 +95,7 @@ pub fn project(root: &Path, config_root: &Path) -> Moved {
 
 /// [`project`] for one clone.
 pub fn clone_records(config_root: &Path, clone: &Path) -> Moved {
-    let now = crate::sandbox::local::clone_key(clone);
-    let older: Vec<String> = crate::sandbox::local::legacy_keys(clone)
-        .into_iter()
-        .filter(|key| *key != now)
-        .collect();
+    let (now, older) = crate::sandbox::local::clone_keys(clone);
     if older.is_empty() {
         return Moved::default();
     }
@@ -179,11 +175,14 @@ fn drop_older(
 }
 
 /// The clone's own file under one of `older`, renamed to its key now where it has none: the one
-/// under its device number now first, else the one most lately written.
+/// under its device number now first, else the one most lately written. Once the key now has a
+/// file, moved or already there, every other file under one of `older` is taken out: each is this
+/// clone's (module docs), and nothing reads it again.
 fn own_file(config_root: &Path, older: &[String], now: &str) -> bool {
     let dir = crate::machine::dir(config_root).join(crate::sandbox::local::MACHINE_GRANTS);
     let to = dir.join(format!("{now}.json"));
     if to.exists() {
+        drop_older_files(&dir, older);
         return false;
     }
     let found: Vec<(usize, PathBuf, Option<std::time::SystemTime>)> = older
@@ -203,10 +202,26 @@ fn own_file(config_root: &Path, older: &[String], now: &str) -> bool {
         return false;
     };
     match std::fs::rename(from, &to) {
-        Ok(()) => true,
+        Ok(()) => {
+            drop_older_files(&dir, older);
+            true
+        }
         Err(why) => {
             tracing::warn!("purlis: a clone's own file was not moved: {why}");
             false
+        }
+    }
+}
+
+/// Takes the clone's files under `older` out of `dir`: grants under a key nothing reads.
+fn drop_older_files(dir: &Path, older: &[String]) {
+    for key in older {
+        match std::fs::remove_file(dir.join(format!("{key}.json"))) {
+            Ok(()) => {}
+            Err(why) if why.kind() == std::io::ErrorKind::NotFound => {}
+            Err(why) => {
+                tracing::warn!("purlis: an older file of a clone was not taken out: {why}");
+            }
         }
     }
 }

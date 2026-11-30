@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use super::*;
 use crate::forge::gitcredential::{read_push_remotes, vouch, write_push_remotes};
-use crate::sandbox::local::{self, clone_key, key_with, legacy_keys};
+use crate::sandbox::local::{self, Seen, clone_key, clone_keys, key_from, key_with};
 
 const PLACE: &str = "github.com/acme/api";
 
@@ -28,7 +28,7 @@ fn key_under_device(clone: &Path, dev: u64) -> String {
     )
 }
 
-/// A device number the clone does not have now, among those [`legacy_keys`] tries: the volume
+/// A device number the clone does not have now, among those [`clone_keys`] tries: the volume
 /// mounted in another order, as after a reboot.
 fn another_device(clone: &Path) -> u64 {
     let now = std::fs::symlink_metadata(clone).unwrap().dev();
@@ -82,7 +82,9 @@ fn the_key_holds_no_device_number() {
     let dir = tempfile::tempdir().unwrap();
     let clone = clone_in(dir.path());
     let key = clone_key(&clone);
-    assert!(!legacy_keys(&clone).contains(&key), "{key} is an older key");
+    let (now, older) = clone_keys(&clone);
+    assert_eq!(now, key);
+    assert!(!older.contains(&key), "{key} is an older key");
 }
 
 /// **Another volume UUID with the same path and inodes is another clone**, never trusted: what
@@ -251,4 +253,98 @@ fn a_project_s_clones_are_moved_once_per_run() {
         before,
         "nothing was read again"
     );
+}
+
+/// The clone's folder or `.git` as a key names it, on a volume whose UUID is `volume`.
+fn seen_on(path: &Path, volume: Option<&str>) -> Seen {
+    let meta = std::fs::symlink_metadata(path).unwrap();
+    Seen {
+        dev: meta.dev(),
+        ino: meta.ino(),
+        volume: volume.map(str::to_owned),
+    }
+}
+
+/// **A clone on a volume with no UUID keeps the key it had before #8359** (round 2 of #8442): its
+/// key holds `st_dev` beside each inode, as it did, so it is no weaker than before and none of its
+/// records has to move. Only a volume with a UUID gets the key that survives a remount.
+#[test]
+fn a_clone_on_a_volume_with_no_uuid_keeps_its_key_from_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let clone = clone_in(dir.path());
+    let (folder, git) = (seen_on(&clone, None), seen_on(&clone.join(".git"), None));
+
+    assert_eq!(
+        key_from(&clone, Some(&folder), Some(&git)),
+        key_under_device(&clone, folder.dev)
+    );
+    let named = "00000000-0000-4000-8000-000000008442";
+    let (folder, git) = (
+        seen_on(&clone, Some(named)),
+        seen_on(&clone.join(".git"), Some(named)),
+    );
+    assert_ne!(
+        key_from(&clone, Some(&folder), Some(&git)),
+        key_under_device(&clone, folder.dev),
+        "a volume with a UUID is named by it"
+    );
+}
+
+/// The clone's own file under `key`, holding `body`.
+fn grants_under(config: &Path, key: &str, body: &str) -> PathBuf {
+    let grants = crate::machine::dir(config).join(local::MACHINE_GRANTS);
+    std::fs::create_dir_all(&grants).unwrap();
+    let file = grants.join(format!("{key}.json"));
+    std::fs::write(&file, body).unwrap();
+    file
+}
+
+/// **Once the key now has the clone's own file, the files under its older keys go** (round 2 of
+/// #8442): the one moved, and every other older one of this clone, so no dead grants linger.
+/// macOS alone tries more than one device number, so only there can a clone have two.
+#[cfg(target_os = "macos")]
+#[test]
+fn moving_the_clone_s_own_file_takes_its_other_older_files_out() {
+    let (dir, config) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let clone = clone_in(dir.path());
+    let dev_now = std::fs::symlink_metadata(&clone).unwrap().dev();
+    let under_now = grants_under(
+        config.path(),
+        &key_under_device(&clone, dev_now),
+        "{\"offer\":\"now\"}",
+    );
+    let under_another = grants_under(
+        config.path(),
+        &key_under_device(&clone, another_device(&clone)),
+        "{\"offer\":\"before\"}",
+    );
+    let theirs = grants_under(config.path(), "0123456789abcdef", "{}");
+
+    let moved = clone_records(config.path(), &clone);
+
+    assert_eq!(moved.files, 1, "{moved:?}");
+    let to = under_now.with_file_name(format!("{}.json", clone_key(&clone)));
+    assert_eq!(std::fs::read_to_string(to).unwrap(), "{\"offer\":\"now\"}");
+    assert!(!under_now.exists() && !under_another.exists());
+    assert!(theirs.exists(), "another clone's file stays");
+}
+
+/// **A clone whose key now has a file already keeps it, and its older files go**: nothing older
+/// replaces it, and nothing older lingers beside it.
+#[test]
+fn a_file_under_the_key_now_stays_and_the_older_one_goes() {
+    let (dir, config) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let clone = clone_in(dir.path());
+    let now = grants_under(config.path(), &clone_key(&clone), "{\"offer\":\"now\"}");
+    let old = grants_under(
+        config.path(),
+        &key_under_device(&clone, another_device(&clone)),
+        "{\"offer\":\"before\"}",
+    );
+
+    let moved = clone_records(config.path(), &clone);
+
+    assert_eq!(moved.files, 0, "{moved:?}");
+    assert_eq!(std::fs::read_to_string(now).unwrap(), "{\"offer\":\"now\"}");
+    assert!(!old.exists(), "the older file is taken out");
 }

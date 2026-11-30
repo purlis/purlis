@@ -14,37 +14,22 @@
 //! - **Linux**: the filesystem UUID that udev names in `/dev/disk/by-uuid`, the entry whose block
 //!   device is the folder's `st_dev`. No `unsafe`.
 //! - **Anywhere else, or where none can be read** (a tmpfs, an overlay, a btrfs subvolume, a
-//!   system with no udev, a refused call): `None`, and the key then holds no volume part at all,
-//!   only the path and the inodes. Never a guess.
+//!   system with no udev, a refused call): `None`, never a guess, and the key then holds the
+//!   folder's `st_dev` as it did before #8359.
 //!
-//! Each `st_dev` is asked once per process: a device number is stable while the volume stays
-//! mounted, and a volume mounted again is dealt a new one, which is asked afresh.
+//! **Asked afresh at every call, never kept by `st_dev`**: two volumes can share one device
+//! number (on macOS the system volume and the data volume firmlinked into it, `/` and `/Users`,
+//! both report the same `st_dev`), and a disk mounted in place of another can be dealt the number
+//! the gone one had, so a UUID kept by `st_dev` could name another volume. The call is one cheap
+//! system call on macOS, and one read of udev's folder on Linux.
 
-use std::collections::HashMap;
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
-use std::sync::Mutex;
 
 /// The volume UUID of the volume `path` is on, lower-case and hyphenated, or `None` where this
-/// system gives none for it (module docs). `path` itself is never followed if it is a link.
-pub fn uuid_of(path: &Path) -> Option<String> {
-    let dev = std::fs::symlink_metadata(path).ok()?.dev();
-    static ASKED: Mutex<Option<HashMap<u64, Option<String>>>> = Mutex::new(None);
-    if let Some(known) = ASKED
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .and_then(|asked| asked.get(&dev))
-    {
-        return known.clone();
-    }
-    let read = read_uuid(path, dev);
-    ASKED
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get_or_insert_with(HashMap::new)
-        .insert(dev, read.clone());
-    read
+/// system gives none for it (module docs). `path` itself is never followed if it is a link, and
+/// `dev` is its `st_dev` as the caller read it (`symlink_metadata`), which Linux looks up.
+pub fn uuid_of(path: &Path, dev: u64) -> Option<String> {
+    read_uuid(path, dev)
 }
 
 #[cfg(target_os = "macos")]
@@ -160,7 +145,7 @@ mod apple {
         //   whatever is or is not written it stays a valid array; the `u32` and the UUID are
         //   read back with safe, bounds-checked slicing and `from_ne_bytes`, never a cast.
         // - `options` is `FSOPT_NOFOLLOW`: a link at `path` is not followed, so the volume read
-        //   is the one the folder's own `st_dev` names.
+        //   is the one the folder itself is on, whose inode the key holds beside it.
         // A path that is gone, or that this user may not reach, is an error return (-1), never
         // undefined behaviour, and anything but 0 is refused below.
         let got = unsafe {
