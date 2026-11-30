@@ -38,7 +38,7 @@
 //! | `board_moved`, `board` (1.10) | yes | | | | | |
 //! | `browse`, an act of a chat's browser, and a browser's `reach` (1.11) | yes | | | | | relayed (1.38) |
 //! | `programs_of` (1.13), a project's browsers among them | yes | | | | | relayed (1.67), its own window's alone; refused `programs_not_known` for a runner before 1.67 (1.68) |
-//! | `note_program` and a start's `note` (1.39) | yes | | | | | |
+//! | `note_program` and a start's `note` (1.39); of a program it relays, kept by the relaying host for its own window and never sent on (1.102) | yes | | | | | |
 //! | `note_strays` (1.80) | yes | | | | | |
 //! | `hold` (1.85) | yes | | | | | |
 //! | `hibernate` (1.96) | yes | | | | | |
@@ -139,7 +139,10 @@
 //!   them back. The relay sends `programs_of` on for a `local-ui` client alone, and the runner
 //!   answers a link between hosts only what was opened for the window that link named: never
 //!   its own window's, another window's, or anything for a link that named none. A program's
-//!   note stays the window's on its own host.
+//!   note stays the window's on its own host: **the desktop's relay keeps the window's note of
+//!   each program it relays, and never sends it on** (1.102, #3380), so a link between hosts
+//!   still keeps none. The relay keeps it as that window's, by the name it gives the window's
+//!   link, and puts it only into what the runner answers a link of that same window.
 //! - **A window takes back its own runner chats' sandboxes after a re-link, and only its own**
 //!   (1.22, #2511, ruled 2026-10-17). `take_back` is the desktop's relay's own word over the
 //!   link between hosts, never a client's: on each link it makes for one window it names that

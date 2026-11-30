@@ -193,6 +193,54 @@ pub struct Relay {
     claims_on: String,
     /// What each new link to the other host sends first while this host is stopped (#2051).
     stop_first: Option<crate::reach::StopFirst>,
+    /// The window's note of each program it relays (#3380), kept here and never sent on.
+    notes: Arc<Mutex<Notes>>,
+}
+
+/// **The window's notes of the programs a relay sends on for it** (#3380, session protocol
+/// 1.102): what a window that comes back after a crash takes a runner's browser back by. A
+/// link between hosts keeps no note of a program (the grants table's `note_program` row), so
+/// the window's own host keeps it, as that window's: by the relay's name for the window's link
+/// ([`taken_back_as`]) and the program, read back only into what the other host answers a link
+/// of that same window to `programs_of`. At most [`MOST_NOTES_KEPT`]: one more lets go of the
+/// one kept longest. A program closed through the relay has its note let go of.
+#[derive(Default)]
+struct Notes {
+    kept: HashMap<(String, String), (u64, session::ProgramNote)>,
+    /// How many notes were kept: the order each was kept in.
+    count: u64,
+}
+
+/// The most window notes one relay keeps (#3380): far past the browsers a device runs at once,
+/// so only a window that never closes what ended reaches it.
+const MOST_NOTES_KEPT: usize = 1024;
+
+impl Notes {
+    fn keep(&mut self, window: &str, program: String, note: session::ProgramNote) {
+        let key = (window.to_owned(), program);
+        if !self.kept.contains_key(&key)
+            && self.kept.len() >= MOST_NOTES_KEPT
+            && let Some(oldest) = self
+                .kept
+                .iter()
+                .min_by_key(|(_, (order, _))| *order)
+                .map(|(key, _)| key.clone())
+        {
+            self.kept.remove(&oldest);
+        }
+        self.count += 1;
+        self.kept.insert(key, (self.count, note));
+    }
+
+    fn of(&self, window: &str, program: &str) -> Option<session::ProgramNote> {
+        self.kept
+            .get(&(window.to_owned(), program.to_owned()))
+            .map(|(_, note)| note.clone())
+    }
+
+    fn forget(&mut self, window: &str, program: &str) {
+        self.kept.remove(&(window.to_owned(), program.to_owned()));
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -232,6 +280,7 @@ impl Relay {
             claimed: Arc::default(),
             claims_on: String::new(),
             stop_first: None,
+            notes: Arc::default(),
         }
     }
 
@@ -253,6 +302,11 @@ impl Relay {
         self.claimed = claimed;
         self.claims_on = runner.to_owned();
         self
+    }
+
+    /// How many window notes this relay keeps for the programs it relays (#3380).
+    pub fn notes_kept(&self) -> usize {
+        lock(&self.notes).kept.len()
     }
 
     /// What the relay keeps for `peer`'s link, made with its first command. A link that has
@@ -1852,11 +1906,67 @@ impl session::Host for Relay {
                 Ok(answer)
             }
             Command::ProgramsOf { project } => {
-                relayed
+                let answer = relayed
                     .up(peer)
                     .await?
                     .programs_of(project, peer.version())
-                    .await
+                    .await?;
+                // Each with the note the window kept of it here (#3380): the other host keeps
+                // none for a link between hosts.
+                let Answer::Programs(mut programs) = answer else {
+                    return Ok(answer);
+                };
+                let notes = lock(&self.notes);
+                for program in &mut programs {
+                    if let Some(note) = notes.of(&client.window, &program.program) {
+                        program.note = Some(note);
+                    }
+                }
+                Ok(Answer::Programs(programs))
+            }
+            Command::NoteProgram { program, note } => {
+                // Kept here, for the window alone, and never sent on (#3380).
+                if peer.scope() != Scope::LocalUi {
+                    return Err(Refusal {
+                        code: session::NOT_ALLOWED.into(),
+                        why: format!(
+                            "a program's note is kept for purlis's window only, and this link is \
+                             `{}`",
+                            peer.scope()
+                        ),
+                    });
+                }
+                if !note.fits() {
+                    return Err(Refusal {
+                        code: session::TOO_LARGE.into(),
+                        why: format!(
+                            "a program's note is at most {} bytes, and this one is {}",
+                            session::ProgramNote::MOST,
+                            note.bytes()
+                        ),
+                    });
+                }
+                lock(&self.notes).keep(&client.window, program, note);
+                Ok(Answer::Done)
+            }
+            Command::Close { program } => {
+                let answer = relayed
+                    .up(peer)
+                    .await?
+                    .call(Command::Close {
+                        program: program.clone(),
+                    })
+                    .await;
+                // Nothing takes a closed program back: its note goes, and one the other host no
+                // longer has goes too.
+                if answer.is_ok()
+                    || answer
+                        .as_ref()
+                        .is_err_and(|refusal| refusal.code == session::NO_SUCH_CHAT)
+                {
+                    lock(&self.notes).forget(&client.window, &program);
+                }
+                answer
             }
             command => relayed.up(peer).await?.call(command).await,
         }
