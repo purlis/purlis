@@ -246,7 +246,7 @@ impl GitHubHeld {
         tip: &HeadSha,
         base: &HeadSha,
         new_branch: bool,
-    ) -> Result<(), String> {
+    ) -> Result<HeadSha, String> {
         ref_name(branch.as_str())?;
         let path = Self::repo_path(repo);
         // The lease, read before anything is sent: the branch must be where the ask showed it (or
@@ -310,6 +310,8 @@ impl GitHubHeld {
         let commit = commit["sha"]
             .as_str()
             .ok_or_else(|| "the forge gave no commit".to_owned())?;
+        let published = HeadSha::try_from(commit)
+            .map_err(|_| "the forge named the commit it made oddly".to_owned())?;
         over.moving();
         match new_branch {
             // The lease: not forced, so a branch that is no longer at the base is no fast-forward.
@@ -332,7 +334,7 @@ impl GitHubHeld {
                 "making the branch",
             ),
         }
-        .map(|_| ())
+        .map(|_| published)
     }
 
     fn tree_entry(
@@ -538,7 +540,7 @@ impl HeldForge for GitHubHeld {
         base: &HeadSha,
         new_branch: bool,
         workflow: Option<&Secret>,
-    ) -> Result<(), PushError> {
+    ) -> Result<HeadSha, PushError> {
         let Some(secret) = workflow else {
             return Err(
                 "a push to GitHub that changes CI files needs the second sign-in"
@@ -548,7 +550,7 @@ impl HeldForge for GitHubHeld {
         };
         let over = Watching::over(self.0.workflow.with(&self.0.forge, secret)?);
         match self.push(&over, repo, branch, tip, base, new_branch) {
-            Ok(()) => Ok(()),
+            Ok(published) => Ok(published),
             // A 401 on the second token is the forge ending it: it says so with the status, not
             // with words, and the status is what decides (nothing here reads a message).
             Err(said) if over.refused() => Err(PushError::SecondSignInRefused(said)),
@@ -861,7 +863,7 @@ impl HeldForge for GitLabHeld {
         base: &HeadSha,
         new_branch: bool,
         _: Option<&Secret>,
-    ) -> Result<(), PushError> {
+    ) -> Result<HeadSha, PushError> {
         let over = Watching::over(self.0.person.clone());
         self.push_commit(&over, repo, branch, base, tip, new_branch)
             .map_err(|said| over.failed(said))
@@ -877,7 +879,7 @@ impl GitLabHeld {
         base: &HeadSha,
         tip: &HeadSha,
         new_branch: bool,
-    ) -> Result<(), String> {
+    ) -> Result<HeadSha, String> {
         ref_name(branch.as_str())?;
         // The lease: the branch is read right before, and must be where the ask said.
         let now = self.branch_tip_over(over, repo, branch)?;
@@ -939,7 +941,7 @@ impl GitLabHeld {
             .as_array()
             .is_some_and(|parents| parents.iter().any(|p| p.as_str() == Some(parent.as_str())));
         if on {
-            Ok(())
+            Self::commit_id(&made, "the commit it made")
         } else {
             Err(format!(
                 "the branch moved while the push was made, so the commit is on its new tip and \

@@ -64,7 +64,8 @@
 //! for, so the runner's lines join the window's (#7864, id 222), and 1.99's start that names the
 //! settings its profile was last kept with, refused as changed (#7863, id 223), and 1.100's
 //! branches and snapshots a runner holds of one repository, which a send after a hold again
-//! leaves out (#7866, id 224).
+//! leaves out (#7866, id 224), and 1.101's start a relay sent on and had no answer to, refused as
+//! not answered (#3833, id 225).
 //! 1.35 adds no frame of the
 //! control lane: its origin frame is a browser view's bytes, held by
 //! `a_browser_views_bytes_are_whole_frames_however_they_are_cut.rs` (#2300). Each must read back

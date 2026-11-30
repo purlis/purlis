@@ -168,7 +168,8 @@ impl RunnerDispatches {
 
     /// Holds `wanted`, of a chat running as `from` on `pool`: its id, or why not. A move (no
     /// pool, a place named) to a place the person refused this chat before is not held: the
-    /// person isn't asked again ([`NotHeld::RefusedBefore`]).
+    /// person isn't asked again ([`NotHeld::RefusedBefore`]). One of the same chat and start
+    /// token already held is the one held: its id is answered.
     pub fn note(
         &self,
         pool: Option<&str>,
@@ -177,6 +178,16 @@ impl RunnerDispatches {
         now: u64,
     ) -> Result<u32, NotHeld> {
         let mut inner = self.lock();
+        // **One row per start token** (#8339): a try of the same dispatch asked again is the
+        // one already held, never a second row for the person.
+        if wanted.start.is_some()
+            && let Some(one) = inner
+                .held
+                .iter()
+                .find(|one| one.session == wanted.chat && one.wanted.start == wanted.start)
+        {
+            return Ok(one.id);
+        }
         if pool.is_none()
             && let Some(runs_on) = &wanted.runs_on
             && inner.refused_before(wanted.chat, runs_on)
