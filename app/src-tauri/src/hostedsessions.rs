@@ -137,8 +137,10 @@ const LINK_WITHIN: Duration = Duration::from_secs(30);
 /// Every repository a runner holds, and what it could not look through (1.69, #4569).
 pub(crate) type ReposHeld = (Vec<purlis_session_protocol::session::RepoHeld>, Vec<String>);
 
-/// How long a command waits for the host's answer.
-pub(crate) const ANSWER_WITHIN: Duration = Duration::from_secs(30);
+/// How long a command waits for the host's answer where no pool's limit is to hand: this
+/// machine's own host. The default of a pool's "Longest wait for a runner's answer", never a
+/// number of its own (#4470).
+pub(crate) const ANSWER_WITHIN: Duration = purlis_core::poollimits::ANSWER_WAIT;
 
 /// What a command no host answered in time says.
 const NOT_IN_TIME: &str = "the session host did not answer in time";
@@ -497,6 +499,40 @@ struct LostChat {
 /// The chats of one project whose program ended with their host, by number.
 type LostChats = Arc<Mutex<HashMap<u32, LostChat>>>;
 
+/// **Marks each chat of `lost` that `went` says was on a gone runner, and tells it through
+/// `ended`** (#4421): once, off the caller's thread. Nothing resumes it now.
+fn tell_lost_on_a_gone_runner(
+    lost: &LostChats,
+    ended: &Mutex<Option<Ends>>,
+    went: &dyn Fn(Option<&str>) -> bool,
+) {
+    let marked: Vec<u32> = lock(lost)
+        .iter_mut()
+        .filter(|(_, chat)| !chat.with_the_runner && went(chat.on.as_deref()))
+        .map(|(id, chat)| {
+            chat.with_the_runner = true;
+            *id
+        })
+        .collect();
+    let tell = lock(ended).clone();
+    if let Some(tell) = tell.filter(|_| !marked.is_empty()) {
+        // Off the caller's thread: each tell writes files and types into the asking chat.
+        let told = std::thread::Builder::new()
+            .name("purlis-runner-went".into())
+            .spawn(move || {
+                for id in marked {
+                    tell(
+                        id,
+                        purlis_core::session::Exit::Signal(ITS_RUNNER_WENT.to_owned()),
+                    );
+                }
+            });
+        if let Err(why) = told {
+            tracing::warn!("purlis: chats on a gone runner were not told: {why}");
+        }
+    }
+}
+
 /// What a connection tells a project's chats through when a runner goes (#4421). Weak: a project
 /// let go of hears no more, and its next launch reads its tasks from their records.
 struct HearsOfGoneRunners {
@@ -599,31 +635,7 @@ impl Connection {
             .filter_map(|one| Some((one.lost.upgrade()?, one.ended.upgrade()?)))
             .collect();
         for (lost, ended) in hearing {
-            let marked: Vec<u32> = lock(&lost)
-                .iter_mut()
-                .filter(|(_, chat)| !chat.with_the_runner && went(chat.on.as_deref()))
-                .map(|(id, chat)| {
-                    chat.with_the_runner = true;
-                    *id
-                })
-                .collect();
-            let tell = lock(&ended).clone();
-            if let Some(tell) = tell.filter(|_| !marked.is_empty()) {
-                // Off the caller's thread: each tell writes files and types into the asking chat.
-                let told = std::thread::Builder::new()
-                    .name("purlis-runner-went".into())
-                    .spawn(move || {
-                        for id in marked {
-                            tell(
-                                id,
-                                purlis_core::session::Exit::Signal(ITS_RUNNER_WENT.to_owned()),
-                            );
-                        }
-                    });
-                if let Err(why) = told {
-                    tracing::warn!("purlis: chats on a gone runner were not told: {why}");
-                }
-            }
+            tell_lost_on_a_gone_runner(&lost, &ended, went);
         }
     }
 
@@ -5181,8 +5193,9 @@ impl HostedSessions {
                     || refused.code == WAITED_OUT
                     || says_nothing_started(&refused.code) =>
             {
-                // A cancel is this window giving up on the answer: the host may start it yet.
-                if refused.code != CANCELLED {
+                // A cancel, or the pool's answer wait run out, is this window giving up on the
+                // answer, not a refusal: the host may start it yet (#8446).
+                if refused.code != CANCELLED && refused.code != WAITED_OUT {
                     asked_to_run.unmark();
                 }
                 return Err(refused.why.into());
@@ -5973,9 +5986,14 @@ impl SessionHost for HostedSessions {
                 && matches!(purlis_core::runners::named(&config, &runner), Ok(None))
                 && purlis_core::runners::read(&config).is_ok_and(|kept| !kept.is_empty())
         });
+        // **Whoever asked lets go of this host now** (a branch fetch, #4528), before the window
+        // ends the links to gone runners: what was lost on that runner is told here, or never.
+        if gone {
+            tell_lost_on_a_gone_runner(&self.lost, &self.ended, &|on| on == Some(runner.as_str()));
+        }
         if let (true, Some(link)) = (gone, link) {
             self.connection.lets_go_of_left(&self.root, link.id());
-            link.end();
+            link.end_with_its_runner();
         }
         gone
     }
@@ -6325,13 +6343,20 @@ impl SessionHost for HostedSessions {
         lock(&self.left).get(&number)?.sandbox.clone()
     }
 
-    fn browsers_left(&self) -> Vec<HeldProgram> {
+    fn browsers_left(&self) -> Vec<crate::host::LeftBrowser> {
         if self.link().is_err() {
             return Vec::new();
         }
+        let pool = self.connection.pool().map(str::to_owned);
         lock(&self.browsers_left)
             .replace(Vec::new())
             .unwrap_or_default()
+            .into_iter()
+            .map(|browser| crate::host::LeftBrowser {
+                pool: pool.clone(),
+                browser,
+            })
+            .collect()
     }
 
     fn runs_left(&self) -> Vec<(u32, String)> {

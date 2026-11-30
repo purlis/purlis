@@ -653,6 +653,8 @@ struct Inner {
     /// The window each link this host relays is named, across every relay its links make
     /// (#2744): one link holds a name at a time.
     claimed: crate::relay::Claimed,
+    /// The window's notes of what this host's relays send on (#3380), shared as `claimed` is.
+    relayed_notes: crate::relay::KeptNotes,
     /// What moves code in a project this host keeps (#2046): the binary's, or nothing, and every
     /// transfer is refused.
     code: OnceLock<Arc<dyn crate::code::Code>>,
@@ -1288,6 +1290,7 @@ impl Hosting {
                 elsewhere: OnceLock::new(),
                 relays: OnceLock::new(),
                 claimed: Arc::default(),
+                relayed_notes: Arc::default(),
                 code: OnceLock::new(),
                 projects: OnceLock::new(),
                 most_bundle: OnceLock::new(),
@@ -1620,6 +1623,21 @@ impl Hosting {
     /// The names this host's relayed links hold (#2744), which every relay it makes shares.
     pub(crate) fn claimed(&self) -> crate::relay::Claimed {
         Arc::clone(&self.inner.claimed)
+    }
+
+    /// The window's notes of the programs this host's relays send on (#3380), which every
+    /// relay it makes shares.
+    pub(crate) fn relayed_notes(&self) -> crate::relay::KeptNotes {
+        Arc::clone(&self.inner.relayed_notes)
+    }
+
+    /// How many of the window's notes this host keeps for the programs it relays (#3380).
+    pub fn relayed_notes_kept(&self) -> usize {
+        self.inner
+            .relayed_notes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
     }
 
     /// A host that moves code in the projects it keeps with `code` (`take_code`, `give_code`,

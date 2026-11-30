@@ -864,8 +864,12 @@ mod hosted {
             WindowBrowsers::note(self, root, program, note);
         }
 
-        fn taken_back(&self, root: &Path, program: &str) {
-            WindowBrowsers::taken_back(self, root, program);
+        fn taken_back(&self, root: &Path, pool: Option<&str>, program: &str) {
+            WindowBrowsers::taken_back(self, root, pool, program);
+        }
+
+        fn end_left(&self, root: &Path, pool: Option<&str>, program: &str) {
+            WindowBrowsers::end_left(self, root, pool, program);
         }
 
         fn driven(&self) -> Result<Vec<String>, String> {
@@ -973,12 +977,19 @@ mod hosted {
         dimmed: bool,
     }
 
-    /// A window note on its way to the host: the project's root, the browser, the note.
+    /// A window note on its way to the host: where it goes, the browser, the note.
     type Noted = (
-        PathBuf,
+        NotedOn,
         String,
         purlis_session_protocol::session::ProgramNote,
     );
+
+    /// Where a window note goes (#3380): the link of the project at its root on this machine's
+    /// host, or the link a runner's browser was started over, which its host relays.
+    enum NotedOn {
+        Root(PathBuf),
+        Relayed(Arc<HostLink>),
+    }
 
     /// Told the program of each browser the window started whose engine ended (#2385), on the
     /// link's own thread: whoever is told does its work elsewhere.
@@ -1026,12 +1037,17 @@ mod hosted {
         /// in its host** (#2025), on that project's own link: sent after every note given before
         /// it, never waited on. A host before 1.39 keeps none, and is sent none.
         pub(crate) fn note(&self, root: &Path, program: &str, note: &crate::chatbrowsers::Note) {
-            // Kept on this machine's host alone: a runner's browser has none yet (#3380).
-            if self.pool_of(program).is_some() {
-                return;
-            }
             let Some(note) = note.kept() else {
                 return;
+            };
+            // A runner's browser's note is kept by this machine's host, which relays it (#3380),
+            // on the link it was started over: one that is gone keeps none.
+            let on = match self.at_of(program) {
+                Some(at) if at.pool.is_some() => match self.link_it_started_over(&at, program) {
+                    Some(link) => NotedOn::Relayed(link),
+                    None => return,
+                },
+                _ => NotedOn::Root(root.to_path_buf()),
             };
             let mut notes = lock(&self.notes);
             let sender = notes.get_or_insert_with(|| {
@@ -1040,9 +1056,18 @@ mod hosted {
                 let spawned = std::thread::Builder::new()
                     .name("purlis-browser-notes".into())
                     .spawn(move || {
-                        for (root, program, note) in noted {
-                            let sent = connection.of_project(&root, LINK_WITHIN).and_then(|link| {
-                                if link.version() < session::KNOWS_BROWSERS_TAKEN_BACK {
+                        for (on, program, note) in noted {
+                            // A host before 1.39 keeps no note, and one before 1.102 none of a
+                            // browser it relays.
+                            let (link, keeps) = match on {
+                                NotedOn::Root(root) => (
+                                    connection.of_project(&root, LINK_WITHIN),
+                                    session::KNOWS_BROWSERS_TAKEN_BACK,
+                                ),
+                                NotedOn::Relayed(link) => (Ok(link), session::KNOWS_RELAYED_NOTES),
+                            };
+                            let sent = link.and_then(|link| {
+                                if link.version() < keeps {
                                     return Ok(());
                                 }
                                 link.call(Command::NoteProgram {
@@ -1064,17 +1089,17 @@ mod hosted {
                 }
                 sender
             });
-            let _ = sender.send((root.to_path_buf(), program.to_owned(), note));
+            let _ = sender.send((on, program.to_owned(), note));
         }
 
         /// **Browser `program`, left in the host by a window before this one, is this window's
-        /// again** in the project at `root` (#2025): listed among the browsers started there, and
-        /// its end told as for one it started.
-        pub(crate) fn taken_back(&self, root: &Path, program: &str) {
-            // Left on this machine's host: a runner's are not taken back yet (#3380).
+        /// again** in the project at `root` (#2025), on the runner of `pool` where one is named
+        /// (#3380): listed among the browsers started there, and its end told as for one it
+        /// started.
+        pub(crate) fn taken_back(&self, root: &Path, pool: Option<&str>, program: &str) {
             let at = At {
                 root: root.to_path_buf(),
-                pool: None,
+                pool: pool.map(str::to_owned),
             };
             let link = match self.held(&at) {
                 Ok((link, _)) => link,
@@ -2022,6 +2047,43 @@ mod hosted {
             }
             lock(&self.logged).remove(program);
             Ok(())
+        }
+
+        /// **Ends browser `program`, left in the host by a window before this one and taken back
+        /// by nothing** (#2025), in the project at `root`, on the runner of `pool` where one is
+        /// named (#3380, #4434): closed over the link the project is held on there, or stopped by
+        /// its id where a close did not end it. Its end is never followed: it was never listed.
+        pub(crate) fn end_left(&self, root: &Path, pool: Option<&str>, program: &str) {
+            let Some(pool) = pool else {
+                if self.close(program).is_err() {
+                    let _ = crate::chatbrowsers::Driver::stop(self, program);
+                }
+                return;
+            };
+            let at = At {
+                root: root.to_path_buf(),
+                pool: Some(pool.to_owned()),
+            };
+            let ended = self.link_at(&at, LINK_WITHIN).and_then(|link| {
+                let end = |command| match link.call_refused_within(command, LINK_WITHIN) {
+                    Err(refusal) if refusal.code != session::NO_SUCH_CHAT => Err(refusal.why),
+                    _ => Ok(()),
+                };
+                end(Command::Close {
+                    program: program.to_owned(),
+                })
+                .or_else(|_| {
+                    end(Command::Stop {
+                        chat: program.to_owned(),
+                    })
+                })
+            });
+            if let Err(why) = ended {
+                tracing::warn!(
+                    "purlis: browser {program}, left on pool {pool}'s runner, could not be ended: \
+                     {why}"
+                );
+            }
         }
 
         /// The project at `root` is let go of (#2012): every browser the window started in it is

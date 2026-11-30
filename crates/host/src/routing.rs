@@ -154,7 +154,7 @@ impl Routed {
                 let named = runner_named(&resolved).to_owned();
                 *lock(&self.runner) = Some(named.clone());
                 let relay = Relay::kept(keep)
-                    .claiming(self.hosting.claimed(), &named)
+                    .claiming(self.hosting.claimed(), self.hosting.relayed_notes(), &named)
                     .stopping_first(self.hosting.stop_first(named));
                 (relay, resolved)
             }

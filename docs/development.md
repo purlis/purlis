@@ -232,6 +232,17 @@ request from the compare link in the run's notices, so its checks run, and merge
 CI stays on the old pin, or builds the base itself. `fixture-images.mjs --manifest
 runner-image/base.json pin runner-base <ref>` is what writes the pin, never a hand edit.
 
+The cluster operator's image takes its CA bundle from the same pin (ADR 0078 as amended
+2026-11-30). `operator/Dockerfile`'s `CERTIFICATES` names the stage the image is built on:
+`archive`, the default and what a publish builds, installs `ca-certificates` from Ubuntu's archive;
+`pinned`, with `RUNNER_BASE` set to the pin, copies only `/etc/ssl/certs/ca-certificates.crt` out of
+it and asks the archive for nothing. Every CI build is pinned: `operator.yml`'s kind run and Pool
+setup's (through `tests/kind-cluster/up.sh`) build with `operator/build-here.sh <context> <tag>`,
+which you can run on your own machine too, and `operator-image.yml`'s run of a pull request takes
+the pin once its provenance verifies. A pinned image lists no `ca-certificates` package in its
+SBOM, so only an archive build is asked for one. With a stale or missing pin, a build installs from
+the archive and warns that it did.
+
 The fault suite is `crates/purlis-core/tests/it/a_live_remote_chat_survives_the_faults_that_define_trust.rs`:
 fifteen cases, one test each, each putting a fault under a live chat with
 `tests/remote-faults/faults.sh` (`drop`, `blackhole`, `slow`, `restart-sshd`, `rotate-hostkey`,

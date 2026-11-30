@@ -1132,6 +1132,114 @@ fn a_gone_runner_tells_only_the_chats_lost_on_it_and_only_once() {
     assert_eq!(told_now(2), vec![1, 2], "a removed pool's runners all went");
 }
 
+/// **A host a branch fetch lets go of, as its draining runner has left the list, still marks the
+/// chats lost on it** (#4528): the fetch finds the runner gone before the window ends the links to
+/// gone runners, and once the host is let go of, nothing would hear that runner go.
+#[test]
+fn a_host_let_go_of_as_its_runner_left_the_list_still_marks_the_chats_lost_on_it() {
+    let root = tempfile::tempdir().unwrap();
+    let config = tempfile::tempdir().unwrap();
+    keep_runners(config.path(), true);
+    let window = Arc::new(Connection::default());
+    window.runners_in(config.path().to_path_buf());
+    let chats = HostedSessions::on_a_runner(window.to_a_pool(&format!("{OLD}/{OLD}")), root.path());
+    let told: Arc<Mutex<Vec<u32>>> = Arc::default();
+    {
+        let told = Arc::clone(&told);
+        chats.when_one_ends(Arc::new(move |id, exit| {
+            assert_eq!(
+                exit,
+                purlis_core::session::Exit::Signal(ITS_RUNNER_WENT.to_owned())
+            );
+            lock(&told).push(id);
+        }));
+    }
+    lock(&chats.lost).insert(
+        1,
+        LostChat {
+            with_the_runner: false,
+            pool_forgotten: false,
+            on: Some(OLD.to_owned()),
+        },
+    );
+    assert!(
+        !chats.runner_is_gone(),
+        "its runner is still kept, draining"
+    );
+
+    // The drain is over: the runner leaves the list, and the fetch lets go of its host.
+    let path = purlis_core::machine::dir(config.path()).join(purlis_core::machine::RUNNERS_FILE);
+    let mut kept: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    kept["runners"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|row| row["name"] != OLD);
+    write_private(&path, &kept.to_string());
+    assert!(chats.runner_is_gone());
+    // Asked again, and the window's own end of gone links, while the host is still held: once.
+    assert!(chats.runner_is_gone());
+    window.links_to_gone_runners_end(config.path());
+    drop(chats);
+    window.links_to_gone_runners_end(config.path());
+
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while lock(&told).is_empty() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(*lock(&told), [1], "told once that it ended with its runner");
+}
+
+/// **A host that stayed on a draining runner ends that link with its runner once the runner leaves
+/// the list** (#4528): a branch fetch lets go of the host at once, and its live chats are lost
+/// with the runner, so nothing waits to resume them, nor tells them twice.
+#[test]
+fn a_host_that_stayed_on_a_runner_that_left_the_list_ends_its_chats_with_the_runner() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let chats = HostedSessions::on_a_runner(pool.connection.to_a_pool("builds"), &root);
+    let told: Arc<Mutex<Vec<(u32, purlis_core::session::Exit)>>> = Arc::default();
+    {
+        let told = Arc::clone(&told);
+        chats.when_one_ends(Arc::new(move |id, exit| lock(&told).push((id, exit))));
+    }
+    let chat = started(&chats).expect("it starts on the runner");
+    until("the runner runs it", || pool.old.ran().len() == 1);
+    pool.follows();
+    assert!(
+        chats.stays_on_a_draining_runner(),
+        "its chats stay where they run"
+    );
+    assert!(!chats.runner_is_gone(), "the runner drains, and is kept");
+
+    let path =
+        purlis_core::machine::dir(pool.config.path()).join(purlis_core::machine::RUNNERS_FILE);
+    let mut kept: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    kept["runners"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|row| row["name"] != OLD);
+    write_private(&path, &kept.to_string());
+    assert!(chats.runner_is_gone());
+
+    until("its chat is told its program ended", || {
+        !lock(&told).is_empty()
+    });
+    assert!(chats.lost_with_its_runner(chat), "lost with its runner");
+    pool.connection
+        .links_to_gone_runners_end(pool.config.path());
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(
+        lock(&told).iter().filter(|(id, _)| *id == chat).count(),
+        1,
+        "told once: {:?}",
+        lock(&told)
+    );
+}
+
 /// **A host cannot say a runner went** (#4421): that word is the window's, and a host's signal is
 /// free text.
 #[test]
@@ -1202,6 +1310,41 @@ fn a_start_nobody_can_cancel_ends_at_its_pools_answer_wait_when_the_runner_never
     assert!(
         said.starts_with("the runner did not answer in time"),
         "{said}"
+    );
+}
+
+/// **A start the window gave up on at its pool's answer wait stays one that may have run**
+/// (#8446): the runner was asked and may start it yet, so, as with a Cancel, its mark (#4781)
+/// stays and a fresh runner it made goes only on proof. Waits that long, for real.
+#[test]
+fn a_start_given_up_on_at_the_answer_wait_stays_asked_to_run() {
+    let runtime = a_runtime();
+    let pool = Pool::whose_old_runner_starts_after(Duration::from_secs(3600), &runtime);
+    answers_awaited_for(pool.config.path(), LEAST_ANSWER_WAIT);
+    let (_dir, root) = a_project();
+    let sessions = Arc::new(routed(&pool, &root));
+    let named = by_its_names();
+    let asked_to_run = named.asked_to_run.clone();
+
+    let said = std::thread::spawn({
+        let sessions = Arc::clone(&sessions);
+        move || {
+            sessions
+                .open_named(None, &named, Default::default(), &|_| {})
+                .map(|composed| composed.number)
+        }
+    })
+    .join()
+    .unwrap()
+    .expect_err("a start the runner never answers fails");
+
+    assert!(
+        said.starts_with("the runner did not answer in time"),
+        "{said}"
+    );
+    assert!(
+        asked_to_run.was(),
+        "given up on, not refused: it may have run"
     );
 }
 

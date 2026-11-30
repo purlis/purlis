@@ -1696,9 +1696,21 @@ impl SessionHost for RoutedSessions {
         self.here.runs_left()
     }
 
-    /// This machine's host's alone: a browser runs only there (#2025).
-    fn browsers_left(&self) -> Vec<purlis_session_protocol::session::HeldProgram> {
-        self.here.browsers_left()
+    /// This machine's host's, and each pool's runner's, named by its pool (#3380): what the put
+    /// back takes back or ends, so no browser on a runner runs on with no row or tab (#4434).
+    fn browsers_left(&self) -> Vec<crate::host::LeftBrowser> {
+        let mut left = self.here.browsers_left();
+        for (pool, host) in lock(&self.shared.pools).clone() {
+            left.extend(
+                host.browsers_left()
+                    .into_iter()
+                    .map(|browser| crate::host::LeftBrowser {
+                        pool: Some(pool.clone()),
+                        ..browser
+                    }),
+            );
+        }
+        left
     }
 }
 

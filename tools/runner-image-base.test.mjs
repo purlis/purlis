@@ -100,13 +100,15 @@ test("a pinned base that will not pull is one cause, naming it", () => {
   assert.equal(d.calls.length, 2);
 });
 
-test("a stale or missing pin builds the base in the job, from its own stage, and says why", () => {
+test("a stale or missing pin is not used, and says why, true for every build that asks for it", () => {
   const stale = { ...base, image: { ref: REF, source: `sha256:${"0".repeat(64)}` } };
   const d = docker();
   const said = baseOf({ name: "runner-base", fixture: stale, readFile, docker: d.run, pull: true });
   assert.equal(said.base, "base");
   assert.equal(said.how, "built");
-  assert.match(said.notice, /runner-base: built in this job from the base stage of runner-image\/Dockerfile, because .* changed since it was pinned; its apt layer asks Ubuntu's archive/);
+  assert.match(said.notice, /^runner-base: its pin is not used, because .* changed since it was pinned, so this job asks Ubuntu's archive for what the base stage of runner-image\/Dockerfile holds$/);
+  // The operator image asks for the pin too, and builds no stage of the runner image's (#8453).
+  assert.doesNotMatch(said.notice, /built/);
   assert.deepEqual(d.calls, [], "nothing pulled for a base built here");
   assert.match(baseOf({ name: "runner-base", fixture: base, readFile, docker: d.run }).notice, /not pinned yet/);
 });

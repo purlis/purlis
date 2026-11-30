@@ -937,11 +937,22 @@ fn a_runner_too_old_to_list_what_it_holds_is_said_from_the_records_not_proved() 
 
 /// A runner whose check takes `check` before its program, which never answers the handshake.
 fn a_slow_silent_runner(check: Duration) -> ToARunner {
+    a_runner_running(
+        "/bin/sleep",
+        &["600"],
+        check,
+        purlis_core::poollimits::ANSWER_WAIT,
+    )
+}
+
+/// A runner whose check takes `check` before `program` runs as it, on a pool whose wait for an
+/// answer is `answer`.
+fn a_runner_running(program: &str, args: &[&str], check: Duration, answer: Duration) -> ToARunner {
     use purlis_session_protocol::hostlink::{LinkKey, Pinned};
     ToARunner {
         connector: CommandConnector::new(
-            "/bin/sleep",
-            vec!["600".to_owned()],
+            program,
+            args.iter().map(|arg| (*arg).to_owned()).collect(),
             Arc::new(move || {
                 std::thread::sleep(check);
                 Ok(())
@@ -954,7 +965,32 @@ fn a_slow_silent_runner(check: Duration) -> ToARunner {
             key: LinkKey::generate().unwrap().public(),
         },
         pool: "docker".to_owned(),
+        answer,
     }
+}
+
+/// **A link waits as long as its pool's "Longest wait for a runner's answer"** (#4470): one wait,
+/// as the person reads it, so a pool's raised or lowered limit moves it, where the link once
+/// held to a fixed 20 seconds of its own.
+#[test]
+fn a_link_waits_for_an_answer_as_long_as_its_pools_limit() {
+    let answer = Duration::from_secs(2);
+    // A runner that ends at once: the link is down at its first word, and what runs on it then
+    // never answers, so only the pool's wait ends it.
+    let to = a_runner_running("/usr/bin/true", &[], Duration::ZERO, answer);
+    let asked = std::time::Instant::now();
+    let said = on_one_link(&to, async |_| {
+        std::future::pending::<()>().await;
+        Ok(())
+    })
+    .unwrap_err();
+    let waited = asked.elapsed();
+    assert_eq!(said, LATE);
+    assert!(waited >= answer, "gave up after {waited:?}");
+    assert!(
+        waited < answer + Duration::from_secs(10),
+        "waited {waited:?}, not the pool's {answer:?}"
+    );
 }
 
 /// **A link that fails is said by why, with a way on, never as a runner that did not answer in
@@ -984,8 +1020,10 @@ fn the_first_link_waits_out_the_checks_and_the_handshakes_own_deadlines() {
     let handshake = purlis_session_protocol::version::HANDSHAKE_TIMEOUT;
     // Hello and handshake, then the session protocol's proof: each its own deadline.
     assert!(FIRST_LINK_WITHIN > CHECK_WITHIN + handshake * 2);
-    // A sign-in waits for the link's first word inside its own wait.
-    assert!(SIGN_IN_STARTS_WITHIN > FIRST_LINK_WITHIN);
+    // A sign-in waits for the link's first word inside its own wait, however short the pool's
+    // wait for an answer.
+    let least = Duration::from_secs(purlis_core::poollimits::LimitId::AnswerWait.limit().least);
+    assert!(sign_in_starts_within(least) > FIRST_LINK_WITHIN);
 }
 
 /// **A machine that answers and refuses is not dialled again on a timer** (#7187): the forward's

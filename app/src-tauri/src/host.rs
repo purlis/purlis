@@ -1038,11 +1038,20 @@ pub trait SessionHost: Send + Sync {
 
     /// **The browsers this plane left in the host from before this window** (#2025), running
     /// or ended, each answered once: what the put back takes back with their chats
-    /// (`crate::chatbrowsers::take_back`). A host in the window's own process outlives no window,
-    /// and one before 1.39 answers no browser, so either has none.
-    fn browsers_left(&self) -> Vec<purlis_session_protocol::session::HeldProgram> {
+    /// (`crate::chatbrowsers::take_back`), each with the pool whose runner it runs on (#3380).
+    /// A host in the window's own process outlives no window, and one before 1.39 answers no
+    /// browser, so either has none.
+    fn browsers_left(&self) -> Vec<LeftBrowser> {
         Vec::new()
     }
+}
+
+/// **A browser left in a session host from before this window** (#2025), and the pool whose
+/// runner it runs on, none for this machine's host (#3380): where it is taken back, or ended.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LeftBrowser {
+    pub pool: Option<String>,
+    pub browser: purlis_session_protocol::session::HeldProgram,
 }
 
 /// One chat as the board has it, read under one hold so the three agree.
@@ -2226,8 +2235,14 @@ pub(crate) mod pretend {
         fn unwatch_left(&self, number: u32, view: u32) {
             self.reached(format!("unwatched left {number} {view}"));
         }
-        fn browsers_left(&self) -> Vec<purlis_session_protocol::session::HeldProgram> {
+        fn browsers_left(&self) -> Vec<crate::host::LeftBrowser> {
             std::mem::take(&mut *lock(&self.seen.browsers_left))
+                .into_iter()
+                .map(|browser| crate::host::LeftBrowser {
+                    pool: None,
+                    browser,
+                })
+                .collect()
         }
         fn runs_left(&self) -> Vec<(u32, String)> {
             lock(&self.seen.runs_left)

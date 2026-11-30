@@ -9378,7 +9378,7 @@ impl Chats {
     /// **The browsers the session host still runs, or ran, in this project from before this
     /// window** (#2025), each once: what the project's put back takes back with their chats, or
     /// ends.
-    pub(crate) fn browsers_left(&self) -> Vec<purlis_session_protocol::session::HeldProgram> {
+    pub(crate) fn browsers_left(&self) -> Vec<crate::host::LeftBrowser> {
         self.sessions.browsers_left()
     }
 
