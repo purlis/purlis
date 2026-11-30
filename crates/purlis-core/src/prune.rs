@@ -25,6 +25,7 @@ use crate::finished::{self, Commits, Folder};
 use crate::hookwire::alive;
 use crate::piececlaim;
 use crate::repocmd::Say;
+use crate::sweep::{Kept, PruneKept};
 use crate::worktree::{self, Located, standing};
 
 /// What a prune was asked.
@@ -84,7 +85,7 @@ pub fn prune(
         say(Say::Fail(format!("{repo}: {why}").into()));
         code = 1;
     }
-    let mut kept: Vec<(Folder, String)> = Vec::new();
+    let mut kept: Vec<(Folder, PruneKept)> = Vec::new();
     let mut candidates: Vec<Candidate> = Vec::new();
     let in_scope: Vec<&(Folder, bool)> = listed
         .folders
@@ -97,7 +98,7 @@ pub fn prune(
         let judged = if *gone {
             gone_folder(plane, ws, folder, asked.forge)
         } else if asker.stands_in == Some(folder) {
-            Err("this chat stands in it".to_owned())
+            Err(PruneKept::StandsIn)
         } else {
             why_kept(plane, ws, folder, asker, asked.forge)
         };
@@ -118,7 +119,9 @@ pub fn prune(
     // Where a folder could not be read, it may link into any other, so none that is still
     // there goes; one already gone has nothing to link into.
     let links = finished::links(plane, ws).unwrap_or_else(|unread| {
-        let why = finished::unread_links(&unread);
+        let why = PruneKept::NotFinished(finished::NotFinished::Unread(finished::unread_links(
+            &unread,
+        )));
         let (gone, there): (Vec<Candidate>, Vec<Candidate>) =
             candidates.drain(..).partition(|one| one.gone);
         kept.extend(there.into_iter().map(|one| (one.folder, why.clone())));
@@ -164,10 +167,14 @@ pub fn prune(
     }
     for one in candidates {
         let by = finished::linking_into(&links, &one.folder);
-        kept.push((one.folder, finished::NotFinished::LinkedInto(by).why()));
+        kept.push((
+            one.folder,
+            PruneKept::NotFinished(finished::NotFinished::LinkedInto(by)),
+        ));
     }
     kept.sort_by(|a, b| a.0.cmp(&b.0));
     for (folder, why) in &kept {
+        let why = Kept::from(why.clone()).why();
         say(Say::Info(format!("Kept {}: {why}", folder.named()).into()));
     }
     if !asked.keep_branches {
@@ -325,29 +332,25 @@ fn gone_folder(
     ws: &str,
     folder: &Folder,
     forge: finished::Forge<'_>,
-) -> Result<Commits, String> {
-    let clears = format!(
-        "its folder is already gone, and only git's record of it is left: `purlis worktree \
-         remove {} {}` clears it",
-        folder.repo, folder.piece
-    );
+) -> Result<Commits, PruneKept> {
     if let Some(InFolder::Task(record)) =
         dispatchplace::held_in_folder(plane, ws, &folder.repo, &folder.piece)
         && record.running()
     {
-        return Err(clears);
+        return Err(PruneKept::GoneTaskRunning(folder.clone()));
     }
+    let alone = || PruneKept::GoneRecordAlone(folder.clone());
     let Some(branch) = worktree::list(plane, ws, &folder.repo)
         .ok()
         .and_then(|found| found.into_iter().find(|p| p.piece == folder.piece))
         .and_then(|found| found.branch)
     else {
-        return Err(clears);
+        return Err(alone());
     };
     match finished::branch_only(plane, ws, &folder.repo, &branch, forge) {
         Some(Ok(commits)) => Ok(commits),
-        Some(Err(why)) => Err(format!("{clears}, and {}", why.why())),
-        None => Err(clears),
+        Some(Err(why)) => Err(PruneKept::GoneNotFinished(folder.clone(), why)),
+        None => Err(alone()),
     }
 }
 
@@ -358,19 +361,15 @@ fn why_kept(
     folder: &Folder,
     asker: &Asker<'_>,
     forge: finished::Forge<'_>,
-) -> Result<Commits, String> {
+) -> Result<Commits, PruneKept> {
     match dispatchplace::held_in_folder(plane, ws, &folder.repo, &folder.piece) {
         Some(InFolder::Task(record)) if record.running() => {
-            return Err(format!(
-                "its task '{}' has not ended",
-                crate::shown::short(&record.task.unwrap_or(record.worker.chat.name))
-            ));
+            return Err(PruneKept::TaskNotEnded(crate::shown::short(
+                &record.task.unwrap_or(record.worker.chat.name),
+            )));
         }
         Some(InFolder::Unread(id)) => {
-            return Err(format!(
-                "a dispatch record purlis cannot read ({id}.json) names it: if no task works \
-                 there, move that file out of its folder"
-            ));
+            return Err(PruneKept::UnreadDispatchRecord(id));
         }
         _ => {}
     }
@@ -380,9 +379,9 @@ fn why_kept(
         piece: folder.piece.clone(),
     };
     if let Some(why) = piececlaim::held_open(plane, &at, asker.who.chat.as_deref(), asker.live) {
-        return Err(why);
+        return Err(PruneKept::HeldOpen(why));
     }
-    finished::own(plane, ws, &folder.repo, &folder.piece, forge).map_err(|why| why.why())
+    finished::own(plane, ws, &folder.repo, &folder.piece, forge).map_err(PruneKept::NotFinished)
 }
 
 /// What a dry run says of `one`.

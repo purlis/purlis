@@ -14,6 +14,7 @@ use purlis_core::sweep::{
 
 #[test]
 fn sweep_holds_the_effort_s_types_in_one_core_module() {
+    purlis_core::unsteered!();
     let named = [
         type_name::<Asked<'static>>(),
         type_name::<Asker<'static>>(),

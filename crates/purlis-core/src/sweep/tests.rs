@@ -70,6 +70,22 @@ fn every_trigger_round_trips_through_the_removed_line() {
         serde_json::from_value::<RemovedLine>(unknown).is_err(),
         "an unknown spelling is an error, never a default"
     );
+    let mut timer_with_a_request = serde_json::to_value(a_line(Trigger::Timer)).unwrap();
+    timer_with_a_request["trigger_request"] = 8015.into();
+    assert!(
+        serde_json::from_value::<RemovedLine>(timer_with_a_request).is_err(),
+        "only a merge seen carries a request"
+    );
+    let mut bare = a_line(Trigger::Timer);
+    bare.title = None;
+    let written = serde_json::to_value(&bare).expect("a line writes");
+    for always in ["title", "bytes_freed"] {
+        assert_eq!(
+            written.get(always),
+            Some(&serde_json::Value::Null),
+            "{always} is written, as null where there is none"
+        );
+    }
     let mut no_number = serde_json::to_value(a_line(Trigger::PrMergeSeen(8015))).unwrap();
     no_number.as_object_mut().unwrap().remove("trigger_request");
     assert!(
@@ -244,36 +260,81 @@ fn each_of_prunes_kept_reasons_maps_onto_one_kept_variant() {
         repo: "purlis".to_owned(),
         piece: "gone".to_owned(),
     };
-    let each_not_finished = [
-        NotFinished::Unread("git did not say".to_owned()),
-        NotFinished::Uncommitted(vec!["a.md".to_owned()]),
-        NotFinished::Ahead,
-        NotFinished::AheadUnasked("offline".to_owned()),
-        NotFinished::ClosedNotOnOrigin(7),
-        NotFinished::Ignored(vec!["notes/".to_owned()]),
-        NotFinished::Several(vec![NotFinished::Ahead, NotFinished::Ignored(vec![])]),
-    ];
-    let mut table: Vec<(PruneKept, &str)> = vec![
-        (PruneKept::TaskNotEnded("Fix it".to_owned()), "Task"),
-        (PruneKept::UnreadDispatchRecord("01REC".to_owned()), "Task"),
-        (PruneKept::HeldOpen("a chat holds it".to_owned()), "Held"),
-        (PruneKept::StandsIn, "Held"),
+    let clears = "its folder is already gone, and only git's record of it is left: `purlis \
+                  worktree remove purlis gone` clears it";
+    // Every reason prune keeps a folder for, as `prune.rs` said it before it printed from
+    // `Kept` (7b8920d0ae), word for word: one copy of the words, in `Kept::from`, and this.
+    let table: Vec<(PruneKept, &str, String)> = vec![
         (
-            PruneKept::NotFinished(NotFinished::LinkedInto(vec!["purlis · b".to_owned()])),
-            "Linked",
+            PruneKept::TaskNotEnded("Fix it".to_owned()),
+            "Task",
+            "its task 'Fix it' has not ended".to_owned(),
         ),
-        (PruneKept::GoneRecordAlone(gone.clone()), "Not"),
-        (PruneKept::GoneTaskRunning(gone.clone()), "Task"),
-        (PruneKept::GoneNotFinished(gone, NotFinished::Ahead), "Not"),
-        (PruneKept::Locked, "Locked"),
+        (
+            PruneKept::UnreadDispatchRecord("01REC".to_owned()),
+            "Task",
+            "a dispatch record purlis cannot read (01REC.json) names it: if no task works \
+             there, move that file out of its folder"
+                .to_owned(),
+        ),
+        (
+            PruneKept::HeldOpen("a chat that has not said it is done holds it".to_owned()),
+            "Held",
+            "a chat that has not said it is done holds it".to_owned(),
+        ),
+        (
+            PruneKept::StandsIn,
+            "Held",
+            "this chat stands in it".to_owned(),
+        ),
+        (
+            PruneKept::NotFinished(NotFinished::LinkedInto(vec![
+                "purlis · b".to_owned(),
+                "site · c".to_owned(),
+            ])),
+            "Linked",
+            "purlis · b and site · c links into it".to_owned(),
+        ),
+        (
+            PruneKept::NotFinished(NotFinished::Uncommitted(vec!["a.md".to_owned()])),
+            "Not",
+            "it holds uncommitted changes (`a.md`)".to_owned(),
+        ),
+        (
+            PruneKept::NotFinished(NotFinished::Ahead),
+            "Not",
+            "its branch holds commits its base does not have".to_owned(),
+        ),
+        (
+            PruneKept::NotFinished(NotFinished::Unread(
+                "the links of site could not be read".to_owned(),
+            )),
+            "Not",
+            "the links of site could not be read".to_owned(),
+        ),
+        (
+            PruneKept::GoneRecordAlone(gone.clone()),
+            "Not",
+            clears.to_owned(),
+        ),
+        (
+            PruneKept::GoneTaskRunning(gone.clone()),
+            "Task",
+            clears.to_owned(),
+        ),
+        (
+            PruneKept::GoneNotFinished(gone, NotFinished::Ahead),
+            "Not",
+            format!("{clears}, and its branch holds commits its base does not have"),
+        ),
+        (
+            PruneKept::Locked,
+            "Locked",
+            "git's record of it is locked".to_owned(),
+        ),
     ];
-    table.extend(
-        each_not_finished
-            .into_iter()
-            .map(|not| (PruneKept::NotFinished(not), "Not")),
-    );
-    for (reason, variant) in table {
-        let said = reason.said();
+    let mut wrong = Vec::new();
+    for (reason, variant, words) in table {
         let kept = Kept::from(reason.clone());
         let named = match &kept {
             Kept::Task(_) => "Task",
@@ -282,23 +343,17 @@ fn each_of_prunes_kept_reasons_maps_onto_one_kept_variant() {
             Kept::Linked(_) => "Linked",
             Kept::Locked => "Locked",
         };
-        assert_eq!(named, variant, "{reason:?}");
-        assert_eq!(kept.why(), said, "{reason:?} keeps its words");
+        if named != variant {
+            wrong.push(format!("{reason:?} maps onto {named}, not {variant}"));
+        }
+        if kept.why() != words {
+            wrong.push(format!("{reason:?} says {:?}, not {words:?}", kept.why()));
+        }
     }
-    assert_eq!(
-        Kept::from(PruneKept::TaskNotEnded("Fix it".to_owned())).why(),
-        "its task 'Fix it' has not ended"
-    );
-    assert_eq!(
-        Kept::from(PruneKept::StandsIn).why(),
-        "this chat stands in it"
-    );
-    assert_eq!(
-        Kept::from(PruneKept::NotFinished(NotFinished::LinkedInto(vec![
-            "purlis · b".to_owned()
-        ])))
-        .why(),
-        "purlis · b links into it"
+    assert!(
+        wrong.is_empty(),
+        "each reason keeps one variant and prune's words:\n{}",
+        wrong.join("\n")
     );
 }
 

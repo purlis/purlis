@@ -322,13 +322,6 @@ pub enum PruneKept {
     Locked,
 }
 
-impl PruneKept {
-    /// The words prune says for it, after "Kept <folder>: ".
-    pub fn said(&self) -> String {
-        Kept::from(self.clone()).why()
-    }
-}
-
 impl From<PruneKept> for Kept {
     fn from(reason: PruneKept) -> Self {
         let clears = |folder: &finished::Folder| {

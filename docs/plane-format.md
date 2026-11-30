@@ -9952,8 +9952,9 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   `branch` (`kept`, `deleted` or `gone`) and `bytes_freed`. `trigger` is always one of eight words:
   `pr_merge_seen`, `chat_closed`, `project_opened`, `timer`, `you`, `prune`, `first_sweep` or
   `setting_changed`. A `pr_merge_seen` line also carries `trigger_request`, the number of the pull
-  request seen merged; no other line has it (D26.10). A line whose `trigger` is another word, or a
-  `pr_merge_seen` line without its `trigger_request`, does not parse.
+  request seen merged; no other line has it (D26.10). A line whose `trigger` is another word, a
+  `pr_merge_seen` line without its `trigger_request`, or a line of another trigger with one does
+  not parse. `title` and `bytes_freed` are always written, as `null` where there is none.
 - **Status:** **internal**, not yet written.
 - **Tier:** Machine, device-bound — this machine's own; nothing rebuilds it.
 - **Git:** outside every project, in the data home.
