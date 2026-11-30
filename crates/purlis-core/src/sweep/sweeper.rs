@@ -18,7 +18,8 @@
 //! - **One thread, in order** (R-072): `recover`, the sweep, the measure pass, on one
 //!   [`Limiter`] of [`Limits::readers`]. In phase 1 `recover` and the measure pass are empty
 //!   (phase 2's A4 and D2).
-//! - **A `Timer` due starts no run** until phase 3's B5 (R-624, D24.1): it is passed over.
+//! - **A due the timer alone caused starts no run** until phase 3's B5 (R-624, D24.1): it is
+//!   passed over ([`Pending::timer_only`]). One a project's open is merged into runs.
 //!
 //! No file here sleeps or reads the real clock (R-606).
 
@@ -35,8 +36,8 @@ use crate::pieces::Who;
 use crate::worktree::git;
 
 use super::{
-    Asked, Asker, Because, BranchPolicy, Limits, Mark, Mode, Records, RemovedLine, Scope, Step,
-    Swept, Trigger,
+    Asked, Asker, Because, BranchPolicy, Limits, Mark, Mode, Pending, Records, RemovedLine,
+    Schedule, Scope, Step, Swept, Timestamp, Trigger,
 };
 
 /// The lock file in the project's app state (`<data>/app-state/<clone key>/`).
@@ -188,6 +189,7 @@ pub struct Run<'a> {
 /// scope: the sweeper's thread enters its handed scope around it.
 pub fn run_once(pending: &Pending, with: &Run<'_>) -> Swept {
     let who = Who::here(None, None, None);
+    let cache = crate::finished::RequestCache::empty();
     let at_start = with.open.open_chats();
     let open = || with.open.open_chats();
     let asked = Asked {
@@ -203,8 +205,9 @@ pub fn run_once(pending: &Pending, with: &Run<'_>) -> Swept {
         },
         who: &who,
         isolation: with.isolation,
-        // SCAFFOLD(V2.1): `Forges::cache_only(cache)` once V2.1 lands; `none` asks nothing too.
-        forge: crate::finished::Forges::none(),
+        // Fresh only for phase 2's acts, which bring the forge they ask; before them every run
+        // is cache only, from a cache phase 2's C2 fills.
+        forge: pending.forges(crate::finished::Forges::none(), &cache),
         records: with.records,
         limits: with.limits,
         trigger: pending.trigger,
@@ -283,7 +286,7 @@ pub struct Seen {
 /// What the sweeper's thread shares with its owner.
 struct Shared {
     stopped: AtomicBool,
-    handed: Mutex<Vec<Pending>>,
+    handed: Mutex<Vec<(Trigger, Scope)>>,
     seen: Mutex<Seen>,
 }
 
@@ -337,9 +340,10 @@ impl Sweeper {
         })
     }
 
-    /// **Hands `pending` to the thread**, which runs it next; answered at once.
-    pub fn hand(&self, pending: Pending) -> Accepted {
-        lock(&self.shared.handed).push(pending);
+    /// **Tells the thread `trigger`, for `scope`**: its schedule makes it due, and the thread
+    /// runs it; answered at once.
+    pub fn hand(&self, trigger: Trigger, scope: Scope) -> Accepted {
+        lock(&self.shared.handed).push((trigger, scope));
         self.time.wake();
         Accepted
     }
@@ -407,6 +411,13 @@ pub fn every_folder(plane: &Path) -> Scope {
     Scope::Every { ws }
 }
 
+/// **Whether the sweeper runs nothing for `pending`**: until phase 3's B5 a due the timer alone
+/// caused (R-624, D25.2), though one another trigger is merged into still runs; and every due
+/// of an app that does not hold the lock (R-074).
+pub fn passes_over(pending: &Pending, standing: &Standing) -> bool {
+    pending.timer_only() || *standing != Standing::Sweeps
+}
+
 /// **The thread**: takes the lock, then waits for each due and runs it, until stopped.
 fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
     let stopped = || shared.stopped.load(Ordering::SeqCst);
@@ -416,15 +427,15 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
     let limiter = Limiter {
         width: built.limits.readers,
     };
-    let mut schedule = Scaffold::opened(built.time.monotonic(), &built.limits);
-    // The project's open: every folder of every workspace, at once (design §3.3).
-    schedule.told(
-        Pending {
-            scope: every_folder(&built.plane),
-            trigger: Trigger::ProjectOpened,
-        },
-        built.time.monotonic(),
+    let time = &*built.time;
+    let every = every_folder(&built.plane);
+    let mut schedule = Schedule::new(
+        built.limits.clone(),
+        every.workspaces().into_iter().map(str::to_owned).collect(),
+        Timestamp::read(time),
     );
+    // The project's open: every folder of every workspace, at once (design §3.3).
+    schedule.told(Trigger::ProjectOpened, every.clone(), Timestamp::read(time));
     let mut stamp = None;
     let note = |held: &Lock, stamp: &mut Option<_>| {
         let mut seen = lock(&shared.seen);
@@ -440,14 +451,15 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
     };
     note(&held, &mut stamp);
     while !stopped() {
-        let now = built.time.monotonic();
-        for pending in std::mem::take(&mut *lock(&shared.handed)) {
-            schedule.told(pending, now);
+        let now = Timestamp::read(time);
+        for (trigger, scope) in std::mem::take(&mut *lock(&shared.handed)) {
+            schedule.told(trigger, scope, now);
         }
         if let Some(pending) = schedule.due(now) {
-            // Until B5 a timer due runs nothing (R-624); an app without the lock runs nothing.
-            if pending.trigger == Trigger::Timer || !matches!(held, Lock::Held(_)) {
-                schedule.ran(Ran::PassedOver, now);
+            // Until B5 a due the timer alone caused runs nothing (R-624, D25.2); an app without
+            // the lock runs nothing.
+            if passes_over(&pending, &held.standing()) {
+                schedule.ran(&Swept::default(), Timestamp::read(time));
                 continue;
             }
             let swept = counts.enter(|| {
@@ -456,17 +468,22 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                 steps.measure(&limiter);
                 swept
             });
+            schedule.ran(&swept, Timestamp::read(time));
             {
                 let mut seen = lock(&shared.seen);
                 seen.swept = Some(swept);
                 seen.runs += 1;
             }
-            schedule.ran(Ran::Ran, now);
             continue;
         }
-        let at = schedule.next_due(now);
         let handed = || !lock(&shared.handed).is_empty();
-        if built.time.wait_until_or(at, &|| stopped() || handed()) {
+        let woken = || stopped() || handed();
+        let came = match schedule.next_due(now) {
+            Some(due) => due.wait_on_or(time, &woken),
+            // Nothing is due until it is told: only a stop or a trigger wakes it.
+            None => time.wait_until_or(u64::MAX, &woken),
+        };
+        if came {
             counts.enter(counting::note_a_wakeup);
             // A tick tries the lock again, and reads another window's records again (R-074).
             if !matches!(held, Lock::Held(_)) {
@@ -474,79 +491,9 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                 note(&held, &mut stamp);
                 // Taken over: this app's own open sweep, as the first app's was.
                 if matches!(held, Lock::Held(_)) {
-                    schedule.told(
-                        Pending {
-                            scope: every_folder(&built.plane),
-                            trigger: Trigger::ProjectOpened,
-                        },
-                        built.time.monotonic(),
-                    );
+                    schedule.told(Trigger::ProjectOpened, every.clone(), Timestamp::read(time));
                 }
             }
         }
-    }
-}
-
-// SCAFFOLD(V2.1): everything below is replaced by `sweep::Schedule` and `sweep::Pending` when
-// V2.1's branch lands. It answers only the open due and the timer's, as phase 1 has.
-
-/// A run that is due.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Pending {
-    pub scope: Scope,
-    pub trigger: Trigger,
-}
-
-/// How a due went.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Ran {
-    Ran,
-    PassedOver,
-}
-
-struct Scaffold {
-    every: Scope,
-    told: Vec<Pending>,
-    next_timer: u64,
-    timer: u64,
-}
-
-impl Scaffold {
-    fn opened(now: u64, limits: &Limits) -> Self {
-        let timer = u64::try_from(limits.timer.as_millis()).unwrap_or(u64::MAX);
-        Self {
-            every: Scope::Every { ws: Vec::new() },
-            told: Vec::new(),
-            next_timer: now.saturating_add(timer),
-            timer,
-        }
-    }
-
-    fn told(&mut self, pending: Pending, _now: u64) {
-        if pending.trigger == Trigger::ProjectOpened {
-            self.every = pending.scope.clone();
-        }
-        self.told.push(pending);
-    }
-
-    fn due(&mut self, now: u64) -> Option<Pending> {
-        if !self.told.is_empty() {
-            return Some(self.told.remove(0));
-        }
-        (now >= self.next_timer).then(|| Pending {
-            scope: self.every.clone(),
-            trigger: Trigger::Timer,
-        })
-    }
-
-    fn ran(&mut self, ran: Ran, now: u64) {
-        let _ = ran;
-        if now >= self.next_timer {
-            self.next_timer = now.saturating_add(self.timer);
-        }
-    }
-
-    fn next_due(&self, _now: u64) -> u64 {
-        self.next_timer
     }
 }

@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use purlis_core::forge::budget::VirtualClock;
-use purlis_core::sweep::sweeper::{Accepted, Pending};
+use purlis_core::sweep::sweeper::Accepted;
 use purlis_core::sweep::{Limits, Scope, Trigger};
 
 use super::{Asked, recording, started};
@@ -28,10 +28,7 @@ fn the_sweepers_thread_runs_recover_then_the_sweep_then_the_measure_pass_on_one_
         &clock,
         1,
     );
-    let handed = sweeper.hand(Pending {
-        scope: Scope::Every { ws: Vec::new() },
-        trigger: Trigger::You,
-    });
+    let handed = sweeper.hand(Trigger::You, Scope::Every { ws: Vec::new() });
     assert_eq!(handed, Accepted);
     clock.until_waiting(2);
     assert_eq!(

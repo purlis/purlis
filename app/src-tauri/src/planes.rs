@@ -3033,18 +3033,20 @@ impl Held {
             .map(purlis_core::sweep::sweeper::Sweeper::seen)
     }
 
-    /// Hands `pending` to its sweeper, which runs it on its own thread; `None` where it has none.
+    /// Tells its sweeper `trigger` for `scope`, which it runs on its own thread; `None` where it
+    /// has none.
     // V2.4 reads it in the window; until then its tests do.
     #[cfg(test)]
     pub fn hand_to_sweeper(
         &self,
-        pending: purlis_core::sweep::sweeper::Pending,
+        trigger: purlis_core::sweep::Trigger,
+        scope: purlis_core::sweep::Scope,
     ) -> Option<purlis_core::sweep::sweeper::Accepted> {
         self.sweeper
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
-            .map(|sweeper| sweeper.hand(pending))
+            .map(|sweeper| sweeper.hand(trigger, scope))
     }
 
     /// The plane's auto-save, taken from it: the quit stops it ([`Planes::let_go_of_all`]).

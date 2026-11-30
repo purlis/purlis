@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use purlis_core::dispatchplace::OpenChats;
 use purlis_core::forge::budget::VirtualClock;
 use purlis_core::forklock::counting::{self, Carried, Tally};
-use purlis_core::sweep::sweeper::{Accepted, Pending, WhoIsOpen};
-use purlis_core::sweep::{Folder, Kept, Limits, Scope, Trigger};
+use purlis_core::sweep::sweeper::{Accepted, WhoIsOpen};
+use purlis_core::sweep::{Folder, Freshness, Kept, Limits, Pending, Scope, Trigger};
 
 use crate::planes::{PlaneId, Planes};
 
@@ -116,12 +116,9 @@ fn listings(tally: &Tally) -> usize {
         .count()
 }
 
-fn every_folder() -> Pending {
-    Pending {
-        scope: Scope::Every {
-            ws: vec!["alpha".to_owned()],
-        },
-        trigger: Trigger::ProjectOpened,
+fn every_folder() -> Scope {
+    Scope::Every {
+        ws: vec!["alpha".to_owned()],
     }
 }
 
@@ -190,7 +187,10 @@ fn a_timer_due_starts_no_run_before_the_stamps() {
     assert_eq!(held.sweeper_seen().map(|seen| seen.runs), Some(1));
 
     // The control, read after the zero: a project's open told after them runs once.
-    assert_eq!(held.hand_to_sweeper(every_folder()), Some(Accepted));
+    assert_eq!(
+        held.hand_to_sweeper(Trigger::ProjectOpened, every_folder()),
+        Some(Accepted)
+    );
     clock.until_waiting(4);
     let third = scope.snapshot().since(&second);
     assert!(listings(&third) >= 1, "{third:?}");
@@ -201,7 +201,10 @@ fn a_timer_due_starts_no_run_before_the_stamps() {
 /// **The stand-in act** (R-627): what phase 2's presses do, a command that hands its work to
 /// the sweeper and answers at once.
 fn a_stand_in_act(planes: &Planes, plane: &PlaneId) -> Option<Accepted> {
-    planes.held(plane).ok()?.hand_to_sweeper(every_folder())
+    planes
+        .held(plane)
+        .ok()?
+        .hand_to_sweeper(Trigger::ProjectOpened, every_folder())
 }
 
 #[test]
@@ -218,7 +221,7 @@ fn run_once_is_counted_in_its_own_scope_and_an_act_only_to_accepted() {
     }
     let (swept, own) = counting::counted(|| {
         purlis_core::sweep::sweeper::run_once(
-            &every_folder(),
+            &Pending::new(every_folder(), Trigger::ProjectOpened, Freshness::CacheOnly),
             &purlis_core::sweep::sweeper::Run {
                 plane: &project.root,
                 open: &Nobody,
@@ -320,7 +323,7 @@ fn a_finished_folder_is_kept_until_the_session_host_answers() {
     );
 
     host.answered.store(true, Ordering::SeqCst);
-    held.hand_to_sweeper(every_folder());
+    held.hand_to_sweeper(Trigger::ProjectOpened, every_folder());
     clock.until_waiting(2);
     let swept = held
         .sweeper_seen()
@@ -353,7 +356,10 @@ fn the_sweepers_thread_holds_no_lock_of_the_plane_while_it_reads_git() {
     *host.held.lock().unwrap() = Some((Arc::clone(&planes), plane.clone()));
     // A run whose every folder's read takes the plane's locks from inside it: one held across
     // its git would never be let go of.
-    planes.held(&plane).unwrap().hand_to_sweeper(every_folder());
+    planes
+        .held(&plane)
+        .unwrap()
+        .hand_to_sweeper(Trigger::ProjectOpened, every_folder());
     clock.until_waiting(2);
     assert!(
         host.reads_held.load(Ordering::SeqCst),
