@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796079744296,
+  "lastUpdate": 1796081296896,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -63504,6 +63504,48 @@ window.BENCHMARK_DATA = {
             "value": 101.723815,
             "unit": "ms",
             "extra": "median of 5 runs: 100.543, 100.992, 101.724, 101.742, 102.316 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "da2097e2896d5b7831feb92053aee3433c212b39",
+          "message": "A runner's browsers come back after the window crashes, and none runs on without a row (protocol 1.102) (#3380) (#8483)\n\n* The desktop's relay keeps the window's notes of the browsers it relays (protocol 1.102, #3380)\n\nA link between hosts keeps no note of a program, so a browser the window\nstarted on a pool's runner had none to be taken back by after a crash.\nThe relay now answers a local-ui client's note_program itself, keeps it\nby the name it gives the window's link, never sends it on, and puts it\ninto what the runner answers that window's next link to programs_of.\nA close lets the note go; at most 1024 are kept, the oldest let go.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PYTWE5RFNRM6ST0XQJH31G\nPurlis-Persona: steward\n\n* A restarted window takes back or ends the browsers on a pool's runner (#3380, #4434)\n\nThe window now sends a runner browser's note over the link it was started\non, to a host of 1.102 or later, which keeps it. After a restart, routing\nhands the put back each pool's runner's browsers too, named by their pool:\neach is taken back on that pool by its note, as one on this machine is, and\none nothing takes back is closed on its runner, so no browser there runs\nwith no row or tab. ADR 0068 amended; changelog fragment added.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PYTWE5RFNRM6ST0XQJH31G\nPurlis-Persona: steward\n\n* Notes are the desktop host's, shared by every relay it makes (#3380 review)\n\nEach window link that asks relay_to gets a relay of its own, which ends\nwith it, so notes kept in one relay died with the crashed link. They now\nlive on Hosting, handed to every relay through claiming() as the names\nits links hold are, keyed by runner, window and program: a draining\nrunner and the pool's runner share one window name (#4248). Notes come\nonly from the relay the window wrote them to: a runner's answer always\nhas its note replaced by the relay's, none where it keeps none. A note\nalso goes when its program is stopped, or the runner says it ended.\n\nBoth acceptance tests now go through Routed and relay_to, a new relay\nper link as in the app, and were seen red on per-link notes first. The\nADR 0068 amendment and the changelog fragment were left out of the last\ncommit; they are in this one.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PYTWE5RFNRM6ST0XQJH31G\nPurlis-Persona: steward\n\n* MOST_NOTES_KEPT is sorted as purlis's own tuning, and its doc says the host keeps the notes (#3380)\n\nThe limits test (#4275) found the new cap with no group. It bounds only\nwhat this machine's own window sends, and no runner or peer reaches it,\nso it guards no boundary: Internal, a backstop. Its doc said one relay\nkeeps the notes; since the review the host keeps them across every relay.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PYTWE5RFNRM6ST0XQJH31G\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T22:27:37Z",
+          "tree_id": "c0bdc8ee67ca7b1885c66a039f28fd6ebf9efca6",
+          "url": "https://github.com/purlis/purlis/commit/da2097e2896d5b7831feb92053aee3433c212b39"
+        },
+        "date": 1796081286477,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5658935,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.562, 0.562, 0.566, 0.570, 0.571 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.226906999999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.191, 16.211, 16.227, 16.241, 16.267 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.080082,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.364, 100.188, 101.080, 101.382, 101.400 ms"
           }
         ]
       }
