@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796076343762,
+  "lastUpdate": 1796079744296,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -63462,6 +63462,48 @@ window.BENCHMARK_DATA = {
             "value": 101.8021885,
             "unit": "ms",
             "extra": "median of 5 runs: 100.930, 101.757, 101.802, 102.048, 102.887 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "24b4bfd01ed4780eb53fe9fefeb2cacfe1a31d91",
+          "message": "ci-scope: Pool setup's gate covers what its run reads, found from the run (#8457) (#8487)\n\nThe pool-setup gate left out tools/fixture-images.mjs, its manifest and\nthe ssh-runner fixtures prepare-all builds, the plugin copied into the\nrunner image, and the Claude Code version the pool runner installs, so a\npull request changing only one of those skipped Pool setup and a break\nshowed first in the merge queue. A test now walks the pool-only steps of\nthe scenario legs, the scripts, actions, npm script, imports and image\nmanifests they name, and fails on any tracked file the gate misses.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8Q2H1N1G07AV80Z8D25XFSM\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T21:44:30Z",
+          "tree_id": "f1944ba91c84354bf675ba3dc0603ee078c70837",
+          "url": "https://github.com/purlis/purlis/commit/24b4bfd01ed4780eb53fe9fefeb2cacfe1a31d91"
+        },
+        "date": 1796079735002,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6871375,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.682, 0.684, 0.687, 0.691, 0.712 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.526633,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.235, 16.406, 16.527, 16.627, 16.692 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.723815,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.543, 100.992, 101.724, 101.742, 102.316 ms"
           }
         ]
       }
