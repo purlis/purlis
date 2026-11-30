@@ -15,9 +15,9 @@
 //! is waited on, and one it answered is answered the same way, so the task starts once and
 //! every ask of it hears for certain whether it did.
 //!
-//! **What is kept, and for how long.** An answer that started or held something, for
-//! [`KEPT_FOR`]; a refusal is not kept, since nothing started and asking again may be answered
-//! otherwise. The tokens are kept by the asking chat's number, so one chat's token says nothing
+//! **What is kept, and for how long.** What the app chooses to keep ([`Starting::answered`]):
+//! the app keeps a task that started, for [`KEPT_FOR`], and not a refusal or a hold, which
+//! asking again may answer otherwise. The tokens are kept by the asking chat's number, so one chat's token says nothing
 //! of another's, and at most [`MOST_KEPT`] of them, the oldest let go first. They are kept in
 //! the app's memory only: an app started since has none.
 

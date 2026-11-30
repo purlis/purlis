@@ -202,6 +202,16 @@ const STILL_STARTING: &str = "this dispatch is still being started from an earli
      so nothing was started by this ask. Do not dispatch it again: its task is listed once it \
      has started.";
 
+/// **Whether a dispatch's answer is kept for its start token** (#8264): only a task that
+/// started. A refusal started nothing, so asking again is decided again. A hold is not kept
+/// either: the person may answer it before the token would be let go, and a dispatch asked
+/// again after they blocked it must not be told it is still held. While a hold is being decided,
+/// an ask of the same token still waits for it, and a second hold of one pair is the hold's own
+/// to refuse.
+pub(crate) fn kept_for_its_token(answer: &Answer) -> bool {
+    matches!(answer, Answer::Dispatched { .. })
+}
+
 /// An answer to a dispatch asked before, as its ask again is told: a task it started is said
 /// to be the one that dispatch started, and that nothing more was started.
 fn asked_again(answer: Answer) -> Answer {
@@ -214,7 +224,7 @@ fn asked_again(answer: Answer) -> Answer {
             works,
         } => {
             let again = "this dispatch was asked before, and this is the task it started; \
-                         nothing more was started";
+                         nothing more was started, and the task may have finished since";
             Answer::Dispatched {
                 chat,
                 name,
@@ -397,8 +407,7 @@ pub fn answer(
                 Begun::StillStarting => no(STILL_STARTING.to_owned()),
                 Begun::Fresh(starting) => {
                     let answer = dispatch_asked(held, plane, &dispatch, arrived);
-                    // A refusal started nothing, so asking again is decided again.
-                    let keep = !matches!(answer, Answer::No { .. });
+                    let keep = kept_for_its_token(&answer);
                     starting.answered(answer.clone(), keep);
                     answer
                 }

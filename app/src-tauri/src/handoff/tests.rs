@@ -16184,3 +16184,28 @@ fn a_dispatch_asked_again_with_its_start_token_is_answered_its_task_and_starts_n
     assert!(note.contains("nothing more was started"), "{note}");
     assert_eq!(held.chats().record().chats.len(), before, "no second chat");
 }
+
+/// #8264: only a task that started is kept for its start token. A refusal and a hold are
+/// decided again, so a dispatch the person blocked is never told it is still held.
+#[test]
+fn only_a_started_task_is_kept_for_its_start_token() {
+    assert!(crate::handoff::kept_for_its_token(&Answer::Dispatched {
+        chat: 9,
+        name: "lint".to_owned(),
+        persona: None,
+        note: None,
+        works: None,
+    }));
+    assert!(!crate::handoff::kept_for_its_token(&Answer::No {
+        why: "no".to_owned()
+    }));
+    assert!(!crate::handoff::kept_for_its_token(&Answer::NeedsGrant {
+        from: None,
+        to: "qa".to_owned(),
+        waiting: None,
+        held_by: None,
+    }));
+    assert!(!crate::handoff::kept_for_its_token(
+        &Answer::WaitingOnMemory { to: None }
+    ));
+}
