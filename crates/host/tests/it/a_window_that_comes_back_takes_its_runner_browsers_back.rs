@@ -182,7 +182,11 @@ async fn a_browser_on_the_runner_is_back_with_its_note_when_the_window_comes_bac
     assert_eq!(browsers[0].program, program);
     assert_eq!(browsers[0].note, Some(a_note()));
     assert!(browsers[0].exit.is_none(), "it still runs");
-    assert_eq!(hosts.runner.started().len(), 1, "it was never started again");
+    assert_eq!(
+        hosts.runner.started().len(),
+        1,
+        "it was never started again"
+    );
 }
 
 #[tokio::test]
@@ -282,7 +286,10 @@ async fn a_browser_the_window_kept_no_note_of_comes_back_with_none() {
     let browsers = browsers_of(&back).await;
 
     assert_eq!(browsers.len(), 1);
-    assert_eq!(browsers[0].note, None, "the window ends it: nothing says whose");
+    assert_eq!(
+        browsers[0].note, None,
+        "the window ends it: nothing says whose"
+    );
 }
 
 #[tokio::test]

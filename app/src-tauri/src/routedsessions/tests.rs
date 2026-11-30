@@ -1399,8 +1399,68 @@ fn the_browsers_left_on_this_machines_host_reach_the_put_back_through_the_routin
     let left = world.sessions.browsers_left();
 
     assert_eq!(left.len(), 1);
-    assert_eq!(left[0].program, "01J9BRWSR000000000000000000");
+    assert_eq!(left[0].browser.program, "01J9BRWSR000000000000000000");
+    assert_eq!(left[0].pool, None, "this machine's own");
     assert!(world.sessions.browsers_left().is_empty(), "each once");
+}
+
+/// #3380, #4434: a browser left on a pool's runner reaches the put back too, named by its pool,
+/// so it is taken back or ended there: none runs on with no row or tab.
+#[test]
+fn the_browsers_left_on_a_pools_runner_reach_the_put_back_named_by_their_pool() {
+    let world = a_world();
+    world
+        .sessions
+        .open_named(None, &named_in("app"), Default::default(), &|_| {})
+        .unwrap();
+    world
+        .builds
+        .leaves_a_browser(a_left_browser("01J9BRWSR000000000000000001"));
+    world
+        .here
+        .leaves_a_browser(a_left_browser("01J9BRWSR000000000000000002"));
+
+    let mut left: Vec<(Option<String>, String)> = world
+        .sessions
+        .browsers_left()
+        .into_iter()
+        .map(|left| (left.pool, left.browser.program))
+        .collect();
+    left.sort();
+
+    assert_eq!(
+        left,
+        [
+            (None, "01J9BRWSR000000000000000002".to_owned()),
+            (
+                Some("builds".to_owned()),
+                "01J9BRWSR000000000000000001".to_owned()
+            ),
+        ]
+    );
+}
+
+fn a_left_browser(program: &str) -> purlis_session_protocol::session::HeldProgram {
+    purlis_session_protocol::session::HeldProgram {
+        program: program.into(),
+        kind: purlis_session_protocol::session::ProgramKind::Browser,
+        number: 0,
+        process: Some(4343),
+        run: None,
+        exit: None,
+        confined: None,
+        plan: None,
+        sandbox: None,
+        cols: 1280,
+        rows: 800,
+        driver: None,
+        note: None,
+        logins: Vec::new(),
+        prompt_key: None,
+        armed_skills: None,
+        skills_not_there: None,
+        pools_held: None,
+    }
 }
 
 /// Every method of the window's chats' host that has a default is one the routing says, so no

@@ -2231,3 +2231,159 @@ fn a_browser_view_told_it_is_back_with_no_frame_since_has_not_drawn_again() {
         "no frame came since it was told it is back"
     );
 }
+
+/// [`a_window_with_a_runner`], its links to the runner relayed by a real relaying host, as this
+/// machine's host relays them (#3380): one that keeps the window's notes of what it relays.
+fn a_window_with_a_relayed_runner() -> WithARunner {
+    let store = tempfile::tempdir().unwrap();
+    let on_the_runner = StandInBrowsers::in_folder(store.path().join("runner-browsers"));
+    let runner = Hosting::running_with(ComposesNothing, StandIns::default())
+        .with_browsers(on_the_runner.clone())
+        .keeping_projects_in(store.path().join("projects"));
+    let relay = purlis_host::Relay::new(Arc::new(move || {
+        let runner = runner.clone();
+        Box::pin(async move { crate::hostedsessions::tests::a_bare_link_to(runner, || {}).await })
+    }));
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let here_store = tempfile::tempdir().unwrap();
+    let started = StandInBrowsers::in_folder(here_store.path().join("browsers"));
+    let hosting =
+        Hosting::running_with(ComposesNothing, StandIns::default()).with_browsers(started.clone());
+    let connection =
+        crate::hostedsessions::tests::in_memory_with_a_runner(hosting, relay, &runtime);
+    let project = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(project.path()).unwrap();
+    std::fs::write(root.join(purlis_core::plane::MANIFEST), "").unwrap();
+    WithARunner {
+        window: Window {
+            browsers: WindowBrowsers::new(connection),
+            started,
+            root,
+            _dirs: (here_store, project),
+            _runtime: runtime,
+        },
+        on_the_runner,
+        _store: store,
+    }
+}
+
+impl WithARunner {
+    /// A browser of the project's on pool `builds`'s runner.
+    fn a_runner_browser(&self) -> String {
+        use crate::chatbrowsers::Driver;
+        self.window
+            .browsers
+            .start(
+                &self.window.root,
+                Some("builds"),
+                purlis_session_protocol::browsing::BrowserReach::default(),
+                None,
+            )
+            .expect("it starts on the runner")
+    }
+
+    /// The browsers the runner answers the project's link there, as its host relays them.
+    fn on_the_runner_now(&self) -> Vec<purlis_session_protocol::session::HeldProgram> {
+        use purlis_session_protocol::session::{Answer, Command, ProgramKind};
+        let root = &self.window.root;
+        let project = purlis_core::scaffold::planefile::id_to_hold_by(root).unwrap();
+        let link = self
+            .window
+            .browsers
+            .connection
+            .to_a_pool("builds")
+            .of_project(root, Duration::from_secs(5))
+            .unwrap();
+        match link.call(Command::ProgramsOf { project }).unwrap() {
+            Answer::Programs(programs) => programs
+                .into_iter()
+                .filter(|program| program.kind == ProgramKind::Browser)
+                .collect(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// This window's browsers forgotten, as a window started again has none of them.
+    fn started_again(&self) -> WindowBrowsers {
+        WindowBrowsers::new(Arc::clone(&self.window.browsers.connection))
+    }
+}
+
+/// #3380: a runner browser's note goes to the host that relays it, which keeps it.
+#[test]
+fn a_runner_browsers_note_is_kept_by_the_host_that_relays_it() {
+    use crate::chatbrowsers::{Note, Owner};
+    let with = a_window_with_a_relayed_runner();
+    let program = with.a_runner_browser();
+    let note = Note::of(Owner::Theirs);
+
+    with.window
+        .browsers
+        .note(&with.window.root, &program, &note);
+
+    until("the relaying host keeps the note", || {
+        with.on_the_runner_now().iter().any(|left| {
+            left.program == program && Note::read(left.note.as_ref()) == Some(note.clone())
+        })
+    });
+}
+
+/// #3380: a browser on a runner, left from before this window, is taken back on its pool and
+/// driven there.
+#[test]
+fn a_runner_browser_left_from_before_this_window_is_taken_back_on_its_pool() {
+    use crate::chatbrowsers::Driver;
+    let with = a_window_with_a_relayed_runner();
+    let program = with.a_runner_browser();
+    let again = with.started_again();
+
+    again.taken_back(&with.window.root, Some("builds"), &program);
+    let browsed = again.act(
+        &program,
+        "c-2",
+        purlis_session_protocol::browsing::Act::Pages,
+        purlis_session_protocol::browsing::BrowserReach::default(),
+    );
+
+    assert_eq!(again.pool_of(&program).as_deref(), Some("builds"));
+    assert!(browsed.expect("its act reaches it on the runner").settled);
+    assert_eq!(with.on_the_runner.started()[0].shown().acts.len(), 1);
+}
+
+/// #4434: after a restart, a browser on a runner that nothing takes back is ended there: none
+/// runs on with no row or tab.
+#[test]
+fn a_runner_browser_nothing_takes_back_after_a_restart_is_ended_on_its_runner() {
+    use crate::chatbrowsers::{AsPersona, Back, ChatBrowsers, Driver};
+    let with = a_window_with_a_relayed_runner();
+    with.a_runner_browser();
+    let left = with.on_the_runner_now();
+    assert_eq!(left.len(), 1);
+    let again: Arc<dyn Driver> = Arc::new(with.started_again());
+
+    crate::chatbrowsers::take_back_from(
+        left.into_iter()
+            .map(|browser| crate::host::LeftBrowser {
+                pool: Some("builds".into()),
+                browser,
+            })
+            .collect(),
+        &Back {
+            open: &|_| None,
+            as_persona: &|_| AsPersona::default(),
+            may_log_in: &|_, _| Ok(()),
+        },
+        &ChatBrowsers::default(),
+        Some(&again),
+        &with.window.root,
+    );
+
+    assert!(
+        with.on_the_runner_now().is_empty(),
+        "it no longer runs on the runner"
+    );
+}

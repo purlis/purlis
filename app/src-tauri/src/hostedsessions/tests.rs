@@ -234,7 +234,7 @@ async fn a_named_link_to<H: session::Host>(
 }
 
 /// The link [`a_link_to`] speaks over, bare: for a test that speaks the protocol itself.
-async fn a_bare_link_to<H: session::Host>(
+pub(crate) async fn a_bare_link_to<H: session::Host>(
     hosting: H,
     closed: impl FnOnce() + Send + 'static,
 ) -> Result<Link, String> {
