@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795996598440,
+  "lastUpdate": 1795996812651,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -61572,6 +61572,48 @@ window.BENCHMARK_DATA = {
             "value": 100.9484635,
             "unit": "ms",
             "extra": "median of 5 runs: 100.108, 100.427, 100.948, 101.057, 102.658 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "f191d25c6373869c942ae35d2b1e17ba3227db72",
+          "message": "Pool setup: the identity step is Forge sign-in, read as Settings › Accounts reads it (#8244) (#8276)\n\n* Pool setup's identity step reads the forge sign-in (#8244)\n\nThe step is Forge sign-in: done once the person is signed in to the forge\ntheir repos are on, read from forge::accounts as Settings › Accounts reads\nit. No tool line, App key or vault token is read. Try it's App proof goes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8K56NPQQY1W2BKDXY2VBB6Y\nPurlis-Persona: steward\n\n* Forge sign-in step in the window; Agent identity and GitLab access set nothing up (#8244)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8K56NPQQY1W2BKDXY2VBB6Y\nPurlis-Persona: steward\n\n* Bindings, formatting and the new files for the Forge sign-in step (#8244)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8K56NPQQY1W2BKDXY2VBB6Y\nPurlis-Persona: steward\n\n* Review fixes for the Forge sign-in step (#8244)\n\nThe token sign-in opens on the step's host; an account on a port serves a\nrepo on that host; a setup saved with the step skipped is shown to load;\nAgent identity's empty tab is an EmptyState; obsolete story baselines go.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8K56NPQQY1W2BKDXY2VBB6Y\nPurlis-Persona: steward\n\n* Lint and format the review fixes (#8244)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8K56NPQQY1W2BKDXY2VBB6Y\nPurlis-Persona: steward\n\n* Step test: the fake core answers forge_token_help as the core does (#8244)\n\nThe refused-route test presses Sign in with a token…, whose dialog reads the\ncore's token help; a null answer threw after the test and failed web part 1.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8K56NPQQY1W2BKDXY2VBB6Y\nPurlis-Persona: steward\n\n* Forge sign-in says what is true for a pool today, and Agent identity only inspects (#8244)\n\nReview of #8276:\n- Copy: a chat on a pool uses its runner's token connection until pools can\n  use the sign-in (ADR 0128 D9); Try it doesn't run gh or git push (#8288).\n- A host with no application for a browser sign-in signs in with a token.\n- An account serves a repo on its own host and port only (#1850): the\n  project's servers keep an HTTPS remote's port.\n- Opening Agent identity reads the lines and key names; no App's key is used.\n- An accounts file that can't be read is said without its path.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8K56NPQQY1W2BKDXY2VBB6Y\nPurlis-Persona: steward\n\n* Story baselines from #8276's stories run (#8244)\n\nTaken with tools/story-baselines-pull.mjs 8276 from run 46277231304 and\nreviewed: Forge sign-in's four states, Agent identity's and GitLab access's\ninspect-only tabs, and Try it's reworded lines.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8K56NPQQY1W2BKDXY2VBB6Y\nPurlis-Persona: steward\n\n* Agent identity shows an App by its client id, with no proven state left (#8244)\n\nRe-review of #8276: the fixtures and the row drop what only a proof against\nGitHub could say (acts as, repos, its page, its trouble).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8K56NPQQY1W2BKDXY2VBB6Y\nPurlis-Persona: steward\n\n* Agent identity's baselines and views test without the proven state (#8244)\n\nBaselines taken with tools/story-baselines-pull.mjs 8276 from run 46293716804\nand reviewed: SetUp, RemoveAsksFirst, Removed and WrittenByHand show the App's\nclient id and who uses it. The views test waits for the client id.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8K56NPQQY1W2BKDXY2VBB6Y\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T22:02:55Z",
+          "tree_id": "13caa4807f7332e766b3787cb1956c25f6ba724d",
+          "url": "https://github.com/purlis/purlis/commit/f191d25c6373869c942ae35d2b1e17ba3227db72"
+        },
+        "date": 1795996801641,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3334645,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.321, 0.328, 0.333, 0.338, 0.341 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6196905,
+            "unit": "ms",
+            "extra": "median of 5 runs: 15.973, 16.533, 16.620, 16.651, 16.763 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.31527249999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.730, 101.734, 102.315, 103.019, 103.535 ms"
           }
         ]
       }
