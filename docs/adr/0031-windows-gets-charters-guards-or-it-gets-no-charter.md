@@ -452,3 +452,10 @@ and nothing more, which means the guarantee spec decision 15 gives on macOS and 
 the two implementations leave the same plane — has no Windows counterpart, and the Windows
 port is covered by unit tests alone. That is a real reduction in what is known about the
 platform and it belongs in the estimate.
+
+## Amendments
+
+The amendments to this decision are files of their own in [`0031/`](0031/), one per
+amendment, named `<yyyy-mm-dd>-<slug>.md`. A new amendment is a new file there and never a
+section added to this record, so two pull requests that amend it do not touch the same lines
+(#1982).
