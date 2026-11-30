@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796069025053,
+  "lastUpdate": 1796071360827,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -1558,6 +1558,78 @@ window.BENCHMARK_DATA = {
             "value": 40.5,
             "unit": "ms",
             "extra": "median of 10 switches: 59, 36, 38, 44, 38, 44, 39, 44, 40, 41 ms; worst 59 ms; commit 0e1b6dc4eb4bc66624533fa78ba2aeefe13e7972, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "7bc34f23b0f708dbe2100c788494b57c766d9b7d",
+          "message": "purlis-same-user on Windows: SIDs and DACLs through one audited module (#8278) (#8393)\n\n* purlis-same-user on Windows, red first: the tests, and the Windows half with its guards taken out (#8278)\n\nThe Windows half of purlis-same-user, through the sixth audited unsafe\nmodule the operator allowed (D27.4, 2026-11-30): win_ffi, every Win32\ncall in a small safe function with a SAFETY comment. windows.rs here has\nevery guard switched off (GUARDED = false), so the Windows tests are seen\nto fail for want of each guard; the next commit switches them on.\n\n- the five-block guard becomes six_unsafe_blocks.rs and names the module;\n- ci.yml's same-user-windows job runs the crate's tests and clippy on\n  windows-latest, on a pull request that changes it, and only there;\n- ADR 0031 amended with the ruling and the list of calls.\n\nPart of #7990.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NHG0Z790CFB3F6ET09ZXKJ\nPurlis-Persona: steward\n\n* purlis-same-user on Windows, red first again: the review's tests, guards still off (#8278)\n\nFrom the review of the first step:\n- a named pipe's peer is no longer offered on Windows: its client pid names\n  a process, not the connection, and on the client end it is the caller's\n  own. peer_of and peer_process_of stay unix's until T5.2b's ruling;\n- a directory just made is first opened sharing nothing, so one someone\n  opened in the moment before its DACL was set is refused;\n- the decision to take a just-made directory from the token's default\n  owner is one function, may_take, tested on its own;\n- COM0 and LPT0 are device names too;\n- the SID handed to SetSecurityInfo is 4-aligned;\n- the guard counts blocks, not lines, and refuses win_ffi.rs reached by\n  #[path], include! or a second mod;\n- change_time: G1's NTFS ChangeTime (D27.1, #8346), in the same module;\n- the Windows job also runs for the workspace manifest and its own CI.\n\nwindows.rs still has GUARDED = false, so the new tests are seen red too.\n\nPart of #7990.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NHG0Z790CFB3F6ET09ZXKJ\nPurlis-Persona: steward\n\n* purlis-same-user on Windows: clippy's two lints there, and the tests run even when it fails (#8278)\n\nThe first Windows run compiled, and stopped at clippy before any test:\nresult_large_err, because a Windows Uid holds a whole SID inline so it\nstays Copy (allowed on Windows alone, with that reason), and chunks_exact\nwith a constant size (as_chunks). The test step now runs after a failed\nclippy, so one run says both. windows.rs still has GUARDED = false.\n\nPart of #7990.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NHG0Z790CFB3F6ET09ZXKJ\nPurlis-Persona: steward\n\n* purlis-same-user on Windows: the guards on (#8278)\n\nGUARDED goes. Run 46381460994, with the guards off, failed 22 of the 37\nWindows tests, each for want of its own guard. Two failed for another\nreason, both fixed here:\n- the open that shares nothing asked for no access to the data, and\n  Windows checks sharing only for an open that does, so it was granted\n  beside another handle; it asks for FILE_LIST_DIRECTORY too;\n- denying Everyone denies this user as well, so the deny-rule test denies\n  Guests.\n\nPart of #7990.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NHG0Z790CFB3F6ET09ZXKJ\nPurlis-Persona: steward\n\n* purlis-same-user on Windows: the held directory's handle counts for sharing (#8278)\n\nRun 46385772865, guards on, failed one test for want of its guard: the\nheld directory was renamed while held. Windows records what a handle\nshares only when the handle has some access to the data, and the held one\nasked for security and attributes alone, so its sharing no delete never\ncounted. Both directory opens now ask for FILE_LIST_DIRECTORY too: one\naccess mask, the one the sharing-nothing open already needed.\n\nPart of #7990.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NHG0Z790CFB3F6ET09ZXKJ\nPurlis-Persona: steward\n\n* purlis-same-user on Windows: its job is a workflow of its own, and two guards' rules kept (#8278)\n\nThe Windows job was a pull request's alone inside ci.yml, which ADR 0127's rule refuses (a pull\nrequest's run is a subset of the queue's) and which had no budget. It is now\n`.github/workflows/same-user-windows.yml`, on pull_request paths alone, listed in ci-stages'\nPR_ONLY with why; its gate, change-scope output and ci-scope tests go.\n\nThe guard tests' two new tests open with `unsteered!()`, and windows.rs's paragraph on what it\nleaves out says so without deferral wording and cites #8279 for the pipe peer.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NHG0Z790CFB3F6ET09ZXKJ\nPurlis-Persona: steward\n\n* purlis-same-user on Windows: main's new sweep test reads the guard's files by its new name (#8278)\n\nMain added crates/purlis-core/tests/it/sweep/as_poll_secs_is_the_one_conversion_to_the_poller.rs,\nwhich lists files through five_unsafe_blocks::rust_files; that module is six_unsafe_blocks now,\nso purlis-core's it target did not build on the merge (run 46408882940).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NHG0Z790CFB3F6ET09ZXKJ\nPurlis-Persona: steward\n\n* purlis-same-user on Windows: the review's fixes, and the three guards seen red by mutation (#8278)\n\n- change_time's doc no longer says nothing can set ChangeTime back: SetFileInformationByHandle\n  with FILE_WRITE_ATTRIBUTES can. It finds a change that was not meant, not one made to hide.\n- Three tests passed with every guard off. Each now has a patch in crates/same-user/mutants/\n  that takes its one guard away (the held handle, the length cap, the change time read), and\n  same-user-windows.yml requires the test the patch names to fail.\n- The workflow says why it keeps workflow_dispatch.\n- six_unsafe_blocks.rs's header no longer lists a named pipe's client (D27.6).\n- ADR 0031's amendment: 8.3 short names, and the made directory's WRITE_DAC window.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NHG0Z790CFB3F6ET09ZXKJ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T18:44:44Z",
+          "tree_id": "42c80e622048210c83edab998ede8c44b8047a35",
+          "url": "https://github.com/purlis/purlis/commit/7bc34f23b0f708dbe2100c788494b57c766d9b7d"
+        },
+        "date": 1796071353031,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 40, 40, 58, 38, 42, 42, 40, 37, 44 ms; worst 58 ms; commit 7bc34f23b0f708dbe2100c788494b57c766d9b7d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 51, 44, 45, 46, 45, 44, 42, 45, 44 ms; worst 56 ms; commit 7bc34f23b0f708dbe2100c788494b57c766d9b7d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 51, 50, 50, 49, 53, 60, 50, 51, 50 ms; worst 60 ms; commit 7bc34f23b0f708dbe2100c788494b57c766d9b7d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 50, 49, 45, 49, 51, 63, 48, 43, 51 ms; worst 63 ms; commit 7bc34f23b0f708dbe2100c788494b57c766d9b7d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 44, 39, 42, 38, 37, 39, 41, 40, 46 ms; worst 46 ms; commit 7bc34f23b0f708dbe2100c788494b57c766d9b7d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 39, 39, 35, 40, 44, 40, 39, 39, 41 ms; worst 44 ms; commit 7bc34f23b0f708dbe2100c788494b57c766d9b7d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 40, 43, 41, 44, 46, 42, 41, 44 ms; worst 46 ms; commit 7bc34f23b0f708dbe2100c788494b57c766d9b7d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 38, 42, 41, 37, 44, 39, 44, 44, 41 ms; worst 57 ms; commit 7bc34f23b0f708dbe2100c788494b57c766d9b7d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
