@@ -679,6 +679,7 @@ fn an_opening_written_before_its_start_was_kept_reads_as_a_new_chats() {
         }
     );
 }
+
 /// A stall as the window writes one in a busy frame: each of its lists at its top five.
 fn busy_stall(at: u64) -> Slow {
     let counted = |what: &str| {

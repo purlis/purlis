@@ -24,11 +24,11 @@ use std::time::{Duration, Instant};
 pub(crate) enum Phase {
     /// The core read what it starts as: its profile, persona and plan (`purlis_core::start`).
     Ready,
-    /// Its run's forge route (ADR 0128 J) is started (#8408): a slow forge read is this phase's,
-    /// never [`Self::Proxy`]'s.
+    /// From [`Self::Ready`] to its run's forge route (ADR 0128 J) started (#8408): a slow forge
+    /// read is this phase's, never [`Self::Proxy`]'s.
     Route,
-    /// What its sandbox needs beside it, the egress proxy among them, is running: its
-    /// confinement alone.
+    /// From the route to its confinement running: its runner, skills, hooks and sandbox, the
+    /// egress proxy among them.
     Proxy,
     /// Its sandboxed line is composed, the project's package caches made with it.
     Line,

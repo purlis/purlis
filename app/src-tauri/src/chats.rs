@@ -951,7 +951,7 @@ pub struct Chats {
     #[cfg(test)]
     taken: Mutex<Vec<u32>>,
     /// In a test: the slow log a put-back's or a Retry's opening is written to
-    /// ([`Self::slow_log`]), in place of the machine's.
+    /// ([`Self::recording`]), in place of the machine's; with none, it is written nowhere.
     #[cfg(test)]
     slow_log: Option<PathBuf>,
     /// The ids of the chats launches registered, in the order their records held them: a
@@ -2189,20 +2189,21 @@ impl Chats {
         None
     }
 
-    /// The slow log an opening started here is written to: the machine's, or a test's own.
-    fn slow_log(&self) -> Option<PathBuf> {
-        #[cfg(test)]
-        if let Some(log) = &self.slow_log {
-            return Some(log.clone());
-        }
-        purlis_core::slowlog::path()
-    }
-
-    /// Runs `start`, a start of kind `kind`, timed by phase, and writes its opening to the slow
-    /// log where it took a second or more (H12, #8408), with the chats open beside it.
+    /// Runs `start`, a start of kind `kind`, timed by phase, and hands its opening to the slow
+    /// log's writer where it took a second or more (H12, #8408), with the chats open beside it.
+    ///
+    /// In a test, an opening goes to the test's own log, written there and then, and with none
+    /// set it goes nowhere, so no test writes the machine's log.
     fn recording<T>(&self, kind: purlis_core::slowlog::Start, start: impl FnOnce() -> T) -> T {
-        let log = self.slow_log();
-        purlis_core::opening::recording_in(log.as_deref(), self.open_count(), kind, start)
+        #[cfg(test)]
+        {
+            let Some(log) = &self.slow_log else {
+                return start();
+            };
+            purlis_core::opening::recording_in(log, self.open_count(), kind, start)
+        }
+        #[cfg(not(test))]
+        purlis_core::opening::recording(self.open_count(), kind, start)
     }
 
     /// How many chats this window has open: what an opening's slow-log line says it ran beside

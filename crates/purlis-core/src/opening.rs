@@ -1,20 +1,20 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **How long each phase of opening a new chat takes** (H12): the phases a start passes
-//! through before its program runs, each named and timed, so a report of "a new chat takes
-//! minutes" names the phase.
+//! **How long each phase of opening a chat takes** (H12): the phases a start passes through
+//! before its program runs, each named and timed, so a report of "a chat takes minutes to
+//! open" names the phase. A start is a new chat's, a chat put back as the app opens, or one
+//! started again with Retry now ([`Start`], #8408).
 //!
 //! A start runs on one blocking thread, so the phases are kept in a thread-local list rather
 //! than threaded through every signature: [`recording`] opens the list for the closure it
 //! runs, [`phase`] adds one to the list that is open (and costs nothing when none is), and
-//! [`recording`] writes one line to the slow log ([`crate::slowlog::Slow::Opening`]) when the
+//! [`recording`] hands one line to the slow log ([`crate::slowlog::Slow::Opening`]) when the
 //! whole took [`SLOW_MS`] or longer.
 //!
 //! **Never a chat's content**: a phase is a name from this file's callers, and its milliseconds.
 
 use std::cell::RefCell;
-use std::path::Path;
 use std::time::Instant;
 
 use crate::slowlog::{Kind, Slow, Start, Took};
@@ -69,31 +69,58 @@ pub fn timed<T>(work: impl FnOnce() -> T) -> Timed<T> {
 }
 
 /// [`timed`], and a line in the slow log when the opening took [`SLOW_MS`] or longer, with
-/// `hot` chats open beside it, naming which `start` it was. A log that cannot be written costs
-/// the line and nothing else.
+/// `hot` chats open beside it, naming which `start` it was. The line is handed to the log's one
+/// writer thread ([`crate::slowlog::record`]), so the start never waits on the file (#8319). A
+/// log that cannot be written costs the line and nothing else.
 pub fn recording<T>(hot: u32, start: Start, work: impl FnOnce() -> T) -> T {
-    recording_in(crate::slowlog::path().as_deref(), hot, start, work)
+    recording_to(
+        |slow| {
+            let _ = crate::slowlog::record(slow);
+        },
+        hot,
+        start,
+        work,
+    )
 }
 
-/// [`recording`] into the slow log at `log`, or into none where there is no log to write.
-pub fn recording_in<T>(log: Option<&Path>, hot: u32, start: Start, work: impl FnOnce() -> T) -> T {
+/// **For tests only**: [`recording`] into the slow log at `log`, written on this thread, so a
+/// test's openings never reach the machine's log.
+#[cfg(any(test, feature = "test-support"))]
+pub fn recording_in<T>(
+    log: &std::path::Path,
+    hot: u32,
+    start: Start,
+    work: impl FnOnce() -> T,
+) -> T {
+    recording_to(
+        |slow| {
+            let _ = crate::slowlog::record_in(log, slow);
+        },
+        hot,
+        start,
+        work,
+    )
+}
+
+/// [`timed`], handing `sink` the opening's line when it took [`SLOW_MS`] or longer.
+fn recording_to<T>(
+    sink: impl FnOnce(&Slow),
+    hot: u32,
+    start: Start,
+    work: impl FnOnce() -> T,
+) -> T {
     let Timed { out, ms, phases } = timed(work);
-    if ms >= SLOW_MS
-        && let Some(log) = log
-    {
+    if ms >= SLOW_MS {
         let at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as u64);
-        let _ = crate::slowlog::record_in(
-            log,
-            &Slow::Opening {
-                ms,
-                at,
-                hot,
-                phases,
-                start,
-            },
-        );
+        sink(&Slow::Opening {
+            ms,
+            at,
+            hot,
+            phases,
+            start,
+        });
     }
     out
 }
