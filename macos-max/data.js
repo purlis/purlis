@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796016678499,
+  "lastUpdate": 1796028183040,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -336,6 +336,78 @@ window.BENCHMARK_DATA = {
             "value": 37.5,
             "unit": "ms",
             "extra": "median of 10 switches: 37, 40, 39, 37, 54, 36, 36, 38, 37, 41 ms; worst 54 ms; commit 1953f6f192d397232a8752670cb4abcf2f3759a8, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b146d48988e91614cff69e292175430f13e6ec29",
+          "message": "Revert \"Release macOS build: compile everything but the app lib first, then tauri build (#7851) (#8270)\" (#8387)\n\nThis reverts commit dbff16b0ff972432f881501f46e3780b9acb7156.\n\nOn main's dev build run 46275248517 the two-pass split took 255 s + 423 s\n= 678 s for the macOS (.app) compile, against 607-638 s (median about\n614 s) for the single tauri build before it. Slower, so back to one run.\n\ntools/release-features.mjs keeps tree()'s features argument, which the\nNEVER_SHIPPED canary from #8240 uses; only the build's own features are\nno longer read.\n\nRefs #7851.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MHYJGS3XTWZJRHWMGA8HRN\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T07:22:29Z",
+          "tree_id": "77a0eb4d6a3e6fe8e56b75e5d5b27fa76de241b1",
+          "url": "https://github.com/purlis/purlis/commit/b146d48988e91614cff69e292175430f13e6ec29"
+        },
+        "date": 1796028171905,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 46, 41, 39, 60, 42, 45, 40, 39, 48 ms; worst 60 ms; commit b146d48988e91614cff69e292175430f13e6ec29, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 45, 43, 45, 43, 47, 43, 41, 43, 45 ms; worst 53 ms; commit b146d48988e91614cff69e292175430f13e6ec29, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 51, 52, 51, 48, 51, 51, 50, 47, 51, 47 ms; worst 52 ms; commit b146d48988e91614cff69e292175430f13e6ec29, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 55, 50, 48, 49, 50, 49, 51, 49, 51 ms; worst 55 ms; commit b146d48988e91614cff69e292175430f13e6ec29, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 39, 41, 41, 44, 40, 45, 41, 40, 41 ms; worst 45 ms; commit b146d48988e91614cff69e292175430f13e6ec29, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 41, 40, 38, 37, 35, 37, 38, 38, 43 ms; worst 43 ms; commit b146d48988e91614cff69e292175430f13e6ec29, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 40, 39, 43, 42, 45, 42, 43, 42, 44 ms; worst 45 ms; commit b146d48988e91614cff69e292175430f13e6ec29, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 34, 38, 43, 41, 43, 41, 42, 40, 42 ms; worst 43 ms; commit b146d48988e91614cff69e292175430f13e6ec29, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
