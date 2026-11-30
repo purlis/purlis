@@ -137,8 +137,10 @@ const LINK_WITHIN: Duration = Duration::from_secs(30);
 /// Every repository a runner holds, and what it could not look through (1.69, #4569).
 pub(crate) type ReposHeld = (Vec<purlis_session_protocol::session::RepoHeld>, Vec<String>);
 
-/// How long a command waits for the host's answer.
-pub(crate) const ANSWER_WITHIN: Duration = Duration::from_secs(30);
+/// How long a command waits for the host's answer where no pool's limit is to hand: this
+/// machine's own host. The default of a pool's "Longest wait for a runner's answer", never a
+/// number of its own (#4470).
+pub(crate) const ANSWER_WITHIN: Duration = purlis_core::poollimits::ANSWER_WAIT;
 
 /// What a command no host answered in time says.
 const NOT_IN_TIME: &str = "the session host did not answer in time";

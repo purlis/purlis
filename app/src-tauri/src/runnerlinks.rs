@@ -39,6 +39,9 @@ pub struct ToARunner {
     pinned: Pinned,
     /// The pool it serves, named in what a link that is down says.
     pool: String,
+    /// **How long this link waits for one answer**: its pool's "Longest wait for a runner's
+    /// answer" as the link was made (#4470), so raising the limit moves it from the next link.
+    answer: std::time::Duration,
 }
 
 /// Where this machine's runners are: its config home, its `docker` and the keyring its link
@@ -253,6 +256,7 @@ impl ToARunner {
             key: desktop.key,
             pinned: kept.pinned.clone(),
             pool: kept.pool().to_owned(),
+            answer: purlis_core::runners::longest_answer_of(&machine.config, kept.pool()),
         })
     }
 
@@ -307,6 +311,7 @@ impl ToARunner {
             key: desktop.key,
             pinned: kept.pinned.clone(),
             pool: pool.name().to_owned(),
+            answer: purlis_core::runners::longest_answer_of(config, pool.name()),
         })
     }
 
@@ -736,15 +741,15 @@ pub fn count_of(
     }
 }
 
-/// **Runs `then` on the first link to `to`**, on a runtime of its own, waiting at most
-/// [`ANSWER_WITHIN`] for the link and for `then`: a link that is up, or why there is none.
+/// **Runs `then` on the first link to `to`**, on a runtime of its own, waiting at most its pool's
+/// wait for an answer for `then`: a link that is up, or why there is none.
 fn on_one_link<T>(
     to: &ToARunner,
     then: impl AsyncFnOnce(
         Result<purlis_session_protocol::session::Client, hostlink::Down>,
     ) -> Result<T, String>,
 ) -> Result<T, String> {
-    on_one_link_within(to, ANSWER_WITHIN, then)
+    on_one_link_within(to, to.answer, then)
 }
 
 /// [`on_one_link`], waiting at most `within` for `then`.
@@ -826,7 +831,7 @@ pub type Held = (Vec<purlis_core::codelink::held::Held>, Vec<String>);
 /// where it did not list.
 pub fn repos_held_on(to: &ToARunner) -> Result<Option<Held>, String> {
     use purlis_session_protocol::session::{Answer, Command, KNOWS_REPOS_HELD};
-    let within = purlis_core::codelink::held::LOOK_WITHIN + ANSWER_WITHIN;
+    let within = purlis_core::codelink::held::LOOK_WITHIN + to.answer;
     on_one_link_within(to, within, async |linked| {
         let client = linked.map_err(|down| down.why)?;
         if client.version() < KNOWS_REPOS_HELD {
@@ -916,9 +921,9 @@ fn refused_by_the_runner(why: &purlis_session_protocol::session::CallError) -> S
 }
 
 /// **`sending`, kept over `client`'s link** (#4081): its batches first, each answered before the
-/// next and each given [`ANSWER_WITHIN`], so a large profile is held to a runner that keeps
-/// answering, within [`all_kept_within`]. The first refused stops them, and no keep is sent: what the link
-/// staged is dropped there, so nothing of it is kept.
+/// next and each given the pool's wait for an answer, so a large profile is held to a runner that
+/// keeps answering, within [`all_kept_within`]. The first refused stops them, and no keep is sent:
+/// what the link staged is dropped there, so nothing of it is kept.
 async fn keep_one(
     client: &purlis_session_protocol::session::Client,
     sending: purlis_core::profilestore::onrunner::ToKeep,
@@ -1110,6 +1115,7 @@ pub fn sign_in_on(
     start: purlis_session_protocol::session::SignInToStart,
 ) -> Result<Option<purlis_core::profilestore::sign_in::driven::Started>, String> {
     let to = to.clone();
+    let answer = to.answer;
     let (said, heard) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let runtime = match tokio::runtime::Builder::new_current_thread()
@@ -1125,7 +1131,7 @@ pub fn sign_in_on(
         runtime.block_on(signing_in_over(to, start, said));
     });
     heard
-        .recv_timeout(SIGN_IN_STARTS_WITHIN)
+        .recv_timeout(sign_in_starts_within(answer))
         .map_err(|_| LATE.to_owned())?
 }
 
@@ -1139,9 +1145,10 @@ struct OverTheLink {
 
 /// How long a sign-in over the link waits to start: the link's first word, up or down and why,
 /// then the runner's answer to the start. Never shorter than the first word's own wait, or a link
-/// that is down would be said as a runner that was late.
-const SIGN_IN_STARTS_WITHIN: std::time::Duration =
-    std::time::Duration::from_secs(FIRST_LINK_WITHIN.as_secs() + ANSWER_WITHIN.as_secs());
+/// that is down would be said as a runner that was late. `answer` is the pool's wait for one.
+fn sign_in_starts_within(answer: std::time::Duration) -> std::time::Duration {
+    FIRST_LINK_WITHIN + answer
+}
 
 /// How long ending a sign-in over the link waits for the runner to say it ended.
 const A_SIGN_IN_ENDS_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
@@ -1191,6 +1198,7 @@ async fn signing_in_over(
         Some(refused) => said_by_the_runner(&refused.why),
         None => why.to_string(),
     };
+    let answer = to.answer;
     let mut links = to.keep();
     let client = match tokio::time::timeout(FIRST_LINK_WITHIN, links.next()).await {
         Ok(Some(hostlink::Linked::Up(link))) => Arc::new(Client::new(*link).0),
@@ -1211,7 +1219,7 @@ async fn signing_in_over(
         let _ = said.send(Ok(None));
         return;
     }
-    let sign_in = match tokio::time::timeout(ANSWER_WITHIN, client.start_sign_in(start)).await {
+    let sign_in = match tokio::time::timeout(answer, client.start_sign_in(start)).await {
         Ok(Ok(sign_in)) => sign_in,
         Ok(Err(why)) => {
             let _ = said.send(Err(refused(why)));
@@ -1270,16 +1278,16 @@ async fn signing_in_over(
     };
     let code = loop {
         if state.ending.load(std::sync::atomic::Ordering::SeqCst) {
-            let _ = tokio::time::timeout(ANSWER_WITHIN, client.end_sign_in(sign_in)).await;
+            let _ = tokio::time::timeout(answer, client.end_sign_in(sign_in)).await;
             break None;
         }
-        match tokio::time::timeout(ANSWER_WITHIN, client.sign_in_next(sign_in)).await {
+        match tokio::time::timeout(answer, client.sign_in_next(sign_in)).await {
             Ok(Ok((out, err, ended))) => {
                 let shown = out_here
                     .write_all(&out)
                     .and_then(|()| err_here.write_all(&err));
                 if shown.is_err() {
-                    let _ = tokio::time::timeout(ANSWER_WITHIN, client.end_sign_in(sign_in)).await;
+                    let _ = tokio::time::timeout(answer, client.end_sign_in(sign_in)).await;
                     break None;
                 }
                 if let Some(ended) = ended {
@@ -1510,9 +1518,6 @@ pub fn listed(
     }
 }
 
-/// How long one link to a runner waits for it to answer.
-const ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(20);
-
 /// **How long the check before each link to a Docker runner may take** (ADR 0078, amended
 /// 2026-11-17): its runs of `docker` (over the pool's SSH forward, for a pool on another machine,
 /// which may be opened again) and the start of a runner stopped or suspended. One that takes
@@ -1554,7 +1559,7 @@ fn stopped_answering(why: &str) -> bool {
 fn answer_wait(kept: &purlis_core::profilestore::onrunner::Kept) -> std::time::Duration {
     kept.limits
         .wait(purlis_core::poollimits::LimitId::AnswerWait)
-        .unwrap_or(ANSWER_WITHIN)
+        .unwrap_or(purlis_core::poollimits::ANSWER_WAIT)
 }
 
 /// How long a runner has to keep a profile's staged settings: it writes each of them.
