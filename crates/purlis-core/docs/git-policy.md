@@ -434,10 +434,12 @@ removal's ULID, so a removed folder can come back without the forge: by hand now
   hidden ref and deletes the branch, both at the commit the branch was judged at, or neither.
   A branch open in any folder, the clone's own checkout included, is never deleted. The
   branch's `branch.<name>` section of the clone's config goes with it.
-- **A chat's own git that names `refs/purlis/` is refused** by the Bash guard's arm A9c, broad
-  and simple: any git whose words (refs, refspecs, option values, `-c` values) name the
-  namespace in any letter case, a read among them; any refspec whose destination is a pattern
-  that may name it (`refs/*`); any alias given on git's own line (`-c alias.*`, `--config-env
+- **A chat's own git that may write under `refs/purlis/` is refused** by the Bash guard's arm
+  A9c, broad and simple: a git that may write a ref (`update-ref`, `branch`, `tag`, `fetch`,
+  `push`, `replace`, `symbolic-ref`, `notes`, `config`, `pull`, `remote`, and a subcommand that
+  is not git's own, which may be an alias) any of whose words, a message aside, names the
+  namespace in any letter case or is a refspec whose destination is a pattern that may name it
+  (`refs/*`); any `-c` value that does; a read, a grep or a commit message naming it goes on; any alias given on git's own line (`-c alias.*`, `--config-env
   alias.*`); a remote's refspec or refmap given through `--config-env`; `git fast-import`; and
   `update-ref` with `--stdin` or any prefix of it. **It is a mistake guard, not a boundary**: a
   sandboxed chat may write its clone's `.git/refs/` as ordinary git work does, so a git the guard

@@ -15,9 +15,11 @@
 //! (`sandbox::tests::git_still_writes_what_is_inside_a_held_git_folder`). So rather than read
 //! what each subcommand writes, it refuses, in any letter case, a git:
 //!
-//! - any of whose words names `refs/purlis` (a ref, a refspec, an alias's target given as an
-//!   argument, an abbreviated option's value, a `-c` value), a read among them;
-//! - any of whose words is a refspec whose destination is a pattern that may name it (`refs/*`);
+//! - that may write a ref (`update-ref`, `branch`, `tag`, `fetch`, `push`, `replace`,
+//!   `symbolic-ref`, `notes`, `config`, `pull`, `remote`, and a subcommand that is not git's
+//!   own, which may be an alias) and any of whose words, a message aside, names `refs/purlis`
+//!   or is a refspec whose destination is a pattern that may name it (`refs/*`); or any of
+//!   whose `-c` values does. A read, a grep or a commit's message that names it goes on;
 //! - that gives an alias on its own line (`-c alias.*`, `--config-env alias.*`): a chat has no
 //!   use for one; or a remote's refspec or refmap through the environment (`--config-env`),
 //!   whose value it cannot read;
@@ -64,22 +66,64 @@ fn refusal_once(cmd: &str) -> Option<(String, String)> {
 /// The spelling of the git `argv` (its own name first) that may touch `refs/purlis/`, or
 /// `None`.
 fn touches(argv: &[String]) -> Option<String> {
-    let words = argv.get(1..).unwrap_or(&[]);
-    if words.iter().any(|word| names_it(word)) {
-        return Some("git naming refs/purlis/".to_owned());
-    }
     let (globals, rest) = shellwrap::git_globals(argv);
     if let Some(key) = configured(&globals) {
         return Some(format!("git -c {key}"));
     }
+    if globals.iter().any(|word| names_it(word)) {
+        return Some("git -c naming refs/purlis/".to_owned());
+    }
     let (sub, args) = rest.split_first()?;
     match sub.as_str() {
-        "fast-import" => Some("git fast-import".to_owned()),
+        "fast-import" => return Some("git fast-import".to_owned()),
         "update-ref" if args.iter().any(|arg| is_stdin(arg)) => {
-            Some("git update-ref --stdin".to_owned())
+            return Some("git update-ref --stdin".to_owned());
         }
-        _ => None,
+        _ => {}
     }
+    let may_write =
+        WRITES_REFS.contains(&sub.as_str()) || !crate::branchgit::GITS_OWN.contains(&sub.as_str());
+    (may_write && outside_messages(args).any(names_it)).then(|| format!("git {sub}"))
+}
+
+/// git's own subcommands that may write a ref a word names. Any other of git's own reads, or
+/// writes only the branch it is on; a subcommand that is not git's own may be an alias, and is
+/// read as one of these.
+const WRITES_REFS: [&str; 15] = [
+    "update-ref",
+    "symbolic-ref",
+    "branch",
+    "tag",
+    "replace",
+    "notes",
+    "fetch",
+    "pull",
+    "push",
+    "send-pack",
+    "remote",
+    "config",
+    "fast-import",
+    "filter-branch",
+    "pack-refs",
+];
+
+/// `args` less each message (`-m`, `-F`, `--message`, `--file` and its value), which is prose.
+fn outside_messages(args: &[String]) -> impl Iterator<Item = &str> {
+    let mut skip = false;
+    args.iter().filter_map(move |arg| {
+        if std::mem::take(&mut skip) {
+            return None;
+        }
+        let arg = arg.as_str();
+        if matches!(arg, "-m" | "-F" | "--message" | "--file") {
+            skip = true;
+            return None;
+        }
+        if arg.starts_with("--message=") || arg.starts_with("--file=") {
+            return None;
+        }
+        Some(arg)
+    })
 }
 
 /// Whether `word` names the namespace (any letter case), or is a refspec (`<src>:<dst>`, a
@@ -191,7 +235,6 @@ mod tests {
             "git -c alias.l=log l",
             // A git that names the namespace at all, a read among them: a mistake guard is
             // broad (the boundary is #8423's).
-            "git log refs/purlis/removed/x",
             "git branch x refs/purlis/removed/x",
             "git branch -f refs/purlis/removed/x HEAD",
             "git tag refs/purlis/removed/x",
@@ -201,6 +244,12 @@ mod tests {
             "git fetch origin +refs/heads/x:refs/purlis/removed/x",
             "git pull origin refs/heads/x:refs/purlis/other/y",
             "git push . HEAD:refs/purlis/removed/x",
+            "git push . HEAD:refs/purlis/x",
+            "git replace refs/purlis/removed/x HEAD",
+            "git remote add x --mirror=fetch refs/purlis/x",
+            "git config remote.origin.fetch +refs/heads/*:refs/purlis/removed/*",
+            "git filter-branch --original refs/purlis/removed -- HEAD",
+            "git my-alias refs/purlis/removed/x",
             "git push . :refs/purlis/removed/x",
             "git push --delete . refs/purlis/removed/x",
             "git -C ../api update-ref refs/purlis/turns/c/1/end HEAD",
@@ -222,6 +271,15 @@ mod tests {
             "git log --oneline -3",
             "git -c core.quotepath=off status",
             "git push origin HEAD:refs/heads/x",
+            // Reads and messages that name the namespace: everyday work in a repo whose docs
+            // name it.
+            "git grep refs/purlis",
+            "git log --grep refs/purlis/removed",
+            "git log refs/purlis/removed/x",
+            "git commit -m 'refs/purlis'",
+            "git commit -m \"keep refs/purlis/removed/<id>\" -- docs/a.md",
+            "git tag -m 'see refs/purlis/removed/x' v1",
+            "git notes add -m 'refs/purlis/x is purlis own'",
             "echo refs/purlis/removed/x",
         ] {
             assert_eq!(refusal(line), None, "refused: {line}");
