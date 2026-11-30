@@ -49,12 +49,6 @@ const wordsOf = (name: string): string[] => name.trim().split(/\s+/u).filter(Boo
 export function wordCut(name: string, room: number, measure: Measure, font: string): Cut {
   const width = measure(name, font);
   if (width <= room) return { drawn: name, cut: false, clipped: false, width };
-  // MUTATION (K0, reverted next): cut by characters.
-  for (let n = name.length - 1; n > 0; n--) {
-    const text = `${name.slice(0, n)}${ELLIPSIS}`;
-    const at = measure(text, font);
-    if (at <= room) return { drawn: text, cut: true, clipped: false, width: at };
-  }
   const words = wordsOf(name);
   const ellipsis = measure(ELLIPSIS, font);
   const kept = (count: number) => words.slice(0, count).join(" ").replace(TRAILING, "");
