@@ -159,8 +159,8 @@ fn the_counting_records_fake_sees_every_call_and_writes_nothing() {
     seam.step(&mark, Step::Marked).expect("a counted step");
     seam.removed(&a_line(Trigger::Prune))
         .expect("a counted line");
-    assert!(seam.open_marks("smart-ide").is_empty());
-    assert!(seam.lock_mark(&mark).is_none());
+    assert!(seam.open_marks("smart-ide").expect("read").is_empty());
+    assert!(seam.lock_mark(&mark).expect("tried").is_none());
     assert_eq!(
         records.calls(),
         Calls {
@@ -170,6 +170,32 @@ fn the_counting_records_fake_sees_every_call_and_writes_nothing() {
             lock_mark: 1
         }
     );
+}
+
+#[test]
+fn an_intent_record_that_cannot_be_read_is_an_error_never_nothing_open() {
+    let records = Counting::failing(std::io::ErrorKind::InvalidData);
+    let seam: &dyn Records = &records;
+    let unread = seam
+        .open_marks("smart-ide")
+        .expect_err("an unreadable record is not an empty one (D26.11)");
+    assert_eq!(unread.kind(), std::io::ErrorKind::InvalidData);
+    assert_eq!(records.calls().open_marks, 1);
+}
+
+#[test]
+fn a_mark_s_lock_that_cannot_be_opened_is_an_error_never_taken() {
+    let records = Counting::failing(std::io::ErrorKind::PermissionDenied);
+    let seam: &dyn Records = &records;
+    let mark = Mark {
+        id: ulid::Ulid::from_parts(1, 2),
+        folder: folder("smart-ide", "purlis", "fix-a"),
+    };
+    let refused = seam
+        .lock_mark(&mark)
+        .expect_err("a lock that cannot be opened is not one another holds (D26.11)");
+    assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
+    assert_eq!(records.calls().lock_mark, 1);
 }
 
 #[test]
