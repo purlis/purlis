@@ -878,10 +878,13 @@ fn a_repo_recorded_with_no_account_is_listed_and_served_by_none() {
 }
 
 /// A forge that takes `pause` over every read, as a far host does (#8407), and answers from
-/// `table` as [`Answers`] does.
+/// `table` as [`Answers`] does. It counts the reads it is in the middle of, and keeps the most
+/// there ever were at once in `peak`.
 struct Slow {
     pause: std::time::Duration,
     table: HashMap<String, (i32, String)>,
+    in_flight: Arc<std::sync::atomic::AtomicUsize>,
+    peak: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl crate::forge::transport::Transport for Slow {
@@ -890,7 +893,11 @@ impl crate::forge::transport::Transport for Slow {
         _forge: &Forge,
         call: &Call,
     ) -> Result<crate::forge::transport::Reply, crate::forge::transport::NoAnswer> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let now = self.in_flight.fetch_add(1, SeqCst) + 1;
+        self.peak.fetch_max(now, SeqCst);
         std::thread::sleep(self.pause);
+        self.in_flight.fetch_sub(1, SeqCst);
         let (code, out) = self
             .table
             .get(call.path())
@@ -905,8 +912,9 @@ impl crate::forge::transport::Transport for Slow {
 }
 
 #[test]
-fn a_starts_repos_are_read_side_by_side_each_answered_as_its_own_read_would_be() {
-    let pause = std::time::Duration::from_millis(200);
+fn a_starts_repos_are_read_side_by_side_no_more_than_reads_at_once_each_answered_as_its_own_read_would_be()
+ {
+    let pause = std::time::Duration::from_millis(100);
     let home = tempfile::tempdir().unwrap();
     let keyring = accounts::keyring_at(home.path());
     let who = personal();
@@ -915,7 +923,9 @@ fn a_starts_repos_are_read_side_by_side_each_answered_as_its_own_read_would_be()
         .set(&accounts::service(&who), "token", "canaryPERSONALtoken")
         .unwrap();
     let mut table = HashMap::new();
-    for n in 1..=7u64 {
+    // More repos than one start reads at once, so the bound is what holds the peak.
+    let many = (READS_AT_ONCE as u64) * 2 + 3;
+    for n in 1..=many {
         table.insert(
             format!("repos/octocat/r{n}"),
             (
@@ -926,20 +936,26 @@ fn a_starts_repos_are_read_side_by_side_each_answered_as_its_own_read_would_be()
     }
     let reached = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let count = reached.clone();
+    let in_flight = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let peak = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let most = peak.clone();
     let reach = move |_: &Forge, _: Arc<dyn TokenSource>| {
         count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(Arc::new(Slow {
             pause,
             table: table.clone(),
+            in_flight: in_flight.clone(),
+            peak: most.clone(),
         }) as Arc<dyn crate::forge::transport::Transport>)
     };
     let lookup = AsThePerson {
         keyring: keyring.as_ref(),
         reach: &reach,
     };
-    // Seven repos the forge shows, one it does not, and one of a signed-out account.
-    let mut wanted: Vec<(&ForgeAccount, String)> =
-        (1..=7).map(|n| (&who, format!("octocat/r{n}"))).collect();
+    // Repos the forge shows, one it does not, and one of a signed-out account.
+    let mut wanted: Vec<(&ForgeAccount, String)> = (1..=many)
+        .map(|n| (&who, format!("octocat/r{n}")))
+        .collect();
     wanted.insert(3, (&who, "octocat/gone".to_string()));
     wanted.push((&out, "signedout/r1".to_string()));
     let asked: Vec<(&ForgeAccount, &str)> = wanted
@@ -947,12 +963,14 @@ fn a_starts_repos_are_read_side_by_side_each_answered_as_its_own_read_would_be()
         .map(|(account, path)| (*account, path.as_str()))
         .collect();
 
-    let began = std::time::Instant::now();
     let all = lookup.read_all(&asked);
-    let took = began.elapsed();
 
-    // About one read's time, not eight (1.6 s one after another).
-    assert!(took < pause * 3, "the reads took {took:?}");
+    // Side by side, and never more than one start may ask at once: with more repos than that,
+    // the most reads ever in flight together is exactly the bound.
+    assert_eq!(
+        peak.load(std::sync::atomic::Ordering::SeqCst),
+        READS_AT_ONCE
+    );
     // One transport for the signed-in account; the signed-out one reaches nothing.
     assert_eq!(reached.load(std::sync::atomic::Ordering::SeqCst), 1);
     // Each answer, in the order asked, is what that repo's own read answers.
@@ -961,7 +979,8 @@ fn a_starts_repos_are_read_side_by_side_each_answered_as_its_own_read_would_be()
         .map(|(account, path)| lookup.read(account, path))
         .collect();
     assert_eq!(all, one_by_one);
-    assert_eq!(all.len(), 9);
+    let last = asked.len() - 1;
+    assert_eq!(asked.len() as u64, many + 2);
     assert_eq!(all[0].as_ref().unwrap().id, 1);
     assert_eq!(all[4].as_ref().unwrap().id, 4);
     assert!(
@@ -970,5 +989,5 @@ fn a_starts_repos_are_read_side_by_side_each_answered_as_its_own_read_would_be()
             .unwrap_err()
             .contains("did not show octocat/gone")
     );
-    assert!(all[8].as_ref().unwrap_err().contains("signed out"));
+    assert!(all[last].as_ref().unwrap_err().contains("signed out"));
 }

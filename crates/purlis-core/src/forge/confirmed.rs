@@ -146,7 +146,8 @@ pub struct RepoRead {
 }
 
 /// The most repos one [`AsThePerson::read_all`] reads side by side (#8407): a start with a
-/// person's usual handful of repos takes about one read, and no host is asked more at once.
+/// person's usual handful of repos takes about one read, and one start asks no more than 8 at
+/// once. Starts running together each have their own 8; a limit across the process is #8432.
 pub const READS_AT_ONCE: usize = 8;
 
 impl AsThePerson<'_> {
@@ -174,22 +175,26 @@ impl AsThePerson<'_> {
             })
             .collect();
         let next = AtomicUsize::new(0);
+        // What each read starts counts where this thread's does (#7892).
+        let counting = crate::forklock::counting::carried();
         let mut answers: Vec<(usize, Result<RepoRead, String>)> = std::thread::scope(|scope| {
             let workers: Vec<_> = (0..wanted.len().min(READS_AT_ONCE))
                 .map(|_| {
                     scope.spawn(|| {
-                        let mut read = Vec::new();
-                        loop {
-                            let at = next.fetch_add(1, Relaxed);
-                            let Some((account, path)) = wanted.get(at) else {
-                                break read;
-                            };
-                            let answer = match &reached[over[at]].1 {
-                                Ok(transport) => read_over(transport.as_ref(), account, path),
-                                Err(why) => Err(why.clone()),
-                            };
-                            read.push((at, answer));
-                        }
+                        counting.within(|| {
+                            let mut read = Vec::new();
+                            loop {
+                                let at = next.fetch_add(1, Relaxed);
+                                let Some((account, path)) = wanted.get(at) else {
+                                    break read;
+                                };
+                                let answer = match &reached[over[at]].1 {
+                                    Ok(transport) => read_over(transport.as_ref(), account, path),
+                                    Err(why) => Err(why.clone()),
+                                };
+                                read.push((at, answer));
+                            }
+                        })
                     })
                 })
                 .collect();
