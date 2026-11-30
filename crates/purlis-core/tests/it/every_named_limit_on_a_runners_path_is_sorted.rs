@@ -222,6 +222,13 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "how purlis waits or looks",
     ),
     (
+        "crates/host/src/relay.rs",
+        "MOST_NOTES_KEPT",
+        Internal,
+        "purlis's own tuning: a backstop on the notes this machine's own window sends (#3380); \
+         nothing a runner or a peer says reaches it, so it guards no boundary",
+    ),
+    (
         "crates/purlis-core/src/boundedrun.rs",
         "SAID_AT_LEAST",
         Internal,

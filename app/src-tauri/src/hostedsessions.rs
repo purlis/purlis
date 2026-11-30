@@ -6343,13 +6343,20 @@ impl SessionHost for HostedSessions {
         lock(&self.left).get(&number)?.sandbox.clone()
     }
 
-    fn browsers_left(&self) -> Vec<HeldProgram> {
+    fn browsers_left(&self) -> Vec<crate::host::LeftBrowser> {
         if self.link().is_err() {
             return Vec::new();
         }
+        let pool = self.connection.pool().map(str::to_owned);
         lock(&self.browsers_left)
             .replace(Vec::new())
             .unwrap_or_default()
+            .into_iter()
+            .map(|browser| crate::host::LeftBrowser {
+                pool: pool.clone(),
+                browser,
+            })
+            .collect()
     }
 
     fn runs_left(&self) -> Vec<(u32, String)> {
