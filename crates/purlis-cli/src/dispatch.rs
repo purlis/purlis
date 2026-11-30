@@ -2107,4 +2107,3 @@ fn read_brief() -> Result<String, String> {
 
 #[cfg(test)]
 mod tests;
-

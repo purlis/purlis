@@ -4186,6 +4186,24 @@ fn dispatch(
     (said, told.into_inner().unwrap())
 }
 
+/// [`dispatch`] with start token `start`, as `purlis dispatch` asks each of its tries (#8264).
+fn dispatch_with_its_token(
+    held: &Held,
+    id: &PlaneId,
+    tickets: &Tickets,
+    asking: u32,
+    to: Option<&str>,
+    name: &str,
+    start: &str,
+) -> Answer {
+    let ticket = ticket(held, id, tickets, asking);
+    let Ask::Dispatch(mut ask) = a_dispatch(asking, &ticket, to, name) else {
+        unreachable!("a dispatch");
+    };
+    ask.start = Some(start.to_owned());
+    answer(held, id, tickets, 1, Ask::Dispatch(ask), &nobody)
+}
+
 /// The first message a task was started on, once the stand-in has written its argv whole.
 fn tasks_first_message(plane: &Plane) -> String {
     let handed = |plane: &Plane| {
@@ -4372,6 +4390,40 @@ fn a_dispatch_to_another_persona_needs_a_grant_and_starts_nothing() {
     assert_eq!(waiting.len(), 1, "{waiting:?}");
     assert_eq!(waiting[0].target, "devops");
     assert!(!waiting[0].task.handoff, "a task is held as a task (#1471)");
+}
+
+/// #8339 round 2: a dispatch held for a grant and asked again with its start token, as a
+/// try the app answered late is, hears the same hold and is held once: never "not held",
+/// since its own first try's hold stands.
+#[test]
+fn a_dispatch_held_for_a_grant_asked_again_with_its_token_hears_the_same_hold_and_is_held_once() {
+    let plane = a_plane_with_personas();
+    let planes = planes();
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = a_chat_as(&held, &plane.root, Some("steward"), &plane.root);
+    let tickets = Tickets::default();
+    let token = "0123456789abcdef0123456789abcdef";
+    let held_for = Answer::NeedsGrant {
+        from: Some("steward".to_owned()),
+        to: "devops".to_owned(),
+        waiting: None,
+        held_by: None,
+    };
+
+    for _try in 0..2 {
+        let said = dispatch_with_its_token(
+            &held,
+            &id,
+            &tickets,
+            asking,
+            Some("devops"),
+            "check the cluster",
+            token,
+        );
+        assert_eq!(said, held_for);
+    }
+    assert_eq!(held.dispatch_grants().waiting(asking).len(), 1);
 }
 
 #[test]
@@ -4635,6 +4687,7 @@ fn many_dispatches_at_once_from_one_chat_start_no_more_than_its_limit() {
     let asking = a_chat_as(&held, &plane.root, Some("steward"), &plane.root);
     let ask = |n: usize| Wanted {
         runs_on: None,
+        start: None,
         chat: asking,
         to: None,
         name: format!("task {n}"),
@@ -12881,6 +12934,7 @@ fn many_dispatches_at_once_under_one_name_start_one_task() {
     let asking = a_chat_as(&held, &plane.root, Some("steward"), &plane.root);
     let ask = Wanted {
         runs_on: None,
+        start: None,
         chat: asking,
         to: None,
         name: "check prod".to_owned(),
@@ -16190,27 +16244,51 @@ fn a_dispatch_asked_again_with_its_start_token_is_answered_its_task_and_starts_n
     assert_eq!(held.chats().record().chats.len(), before, "no second chat");
 }
 
-/// #8264: only a task that started is kept for its start token. A refusal and a hold are
-/// decided again, so a dispatch the person blocked is never told it is still held.
+/// #8264, #8339: a task that started is kept for its start token for the long while; a hold
+/// and a wait on memory for a minute only, so a try asked just after hears the same hold and a
+/// dispatch run again after the person answered it is decided again; a refusal not at all.
 #[test]
-fn only_a_started_task_is_kept_for_its_start_token() {
-    assert!(crate::handoff::kept_for_its_token(&Answer::Dispatched {
-        chat: 9,
-        name: "lint".to_owned(),
-        persona: None,
-        note: None,
-        works: None,
-    }));
-    assert!(!crate::handoff::kept_for_its_token(&Answer::No {
-        why: "no".to_owned()
-    }));
-    assert!(!crate::handoff::kept_for_its_token(&Answer::NeedsGrant {
-        from: None,
-        to: "qa".to_owned(),
-        waiting: None,
-        held_by: None,
-    }));
-    assert!(!crate::handoff::kept_for_its_token(
-        &Answer::WaitingOnMemory { to: None }
-    ));
+fn a_started_task_is_kept_for_its_token_a_hold_briefly_and_a_refusal_not_at_all() {
+    use purlis_core::dispatchstart::{ANSWERED_AGAIN_FOR, KEPT_FOR};
+    use std::time::Duration;
+    let kept_for = crate::handoff::kept_for_its_token;
+    assert_eq!(
+        kept_for(&Answer::Dispatched {
+            chat: 9,
+            name: "lint".to_owned(),
+            persona: None,
+            note: None,
+            works: None,
+        }),
+        KEPT_FOR
+    );
+    assert_eq!(
+        kept_for(&Answer::No {
+            why: "no".to_owned()
+        }),
+        Duration::ZERO
+    );
+    assert_eq!(
+        kept_for(&Answer::NeedsGrant {
+            from: None,
+            to: "qa".to_owned(),
+            waiting: None,
+            held_by: None,
+        }),
+        ANSWERED_AGAIN_FOR
+    );
+    // Not held beside another task's hold: nothing of it waits, so it is decided again.
+    assert_eq!(
+        kept_for(&Answer::NeedsGrant {
+            from: None,
+            to: "qa".to_owned(),
+            waiting: Some("another".to_owned()),
+            held_by: None,
+        }),
+        Duration::ZERO
+    );
+    assert_eq!(
+        kept_for(&Answer::WaitingOnMemory { to: None }),
+        ANSWERED_AGAIN_FOR
+    );
 }

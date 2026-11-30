@@ -443,8 +443,13 @@ fn an_acknowledgement_with_no_words_folds_nothing_and_gains_no_text() {
     let left = messages(waiting(&socket, 3));
     assert_eq!(left.len(), MOST_QUEUED, "nothing folded");
     assert!(
-        left.iter()
-            .all(|one| matches!(&one.what, Queued::Note { text: Some(_), ack: None })),
+        left.iter().all(|one| matches!(
+            &one.what,
+            Queued::Note {
+                text: Some(_),
+                ack: None
+            }
+        )),
         "{left:?}"
     );
 }

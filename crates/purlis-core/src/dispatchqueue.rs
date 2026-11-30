@@ -482,7 +482,9 @@ pub fn notes_waiting(socket: &Path, chat: u32) -> Option<(usize, i64)> {
         return None;
     }
     // Read before the count, so a message that moves the folder meanwhile is counted next time.
-    let modified = std::fs::metadata(&dir).and_then(|meta| meta.modified()).ok();
+    let modified = std::fs::metadata(&dir)
+        .and_then(|meta| meta.modified())
+        .ok();
     if let Some(modified) = modified
         && let Some((at, counted)) = seen().as_ref().and_then(|seen| seen.get(&dir).copied())
         && at == modified

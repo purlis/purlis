@@ -202,14 +202,24 @@ const STILL_STARTING: &str = "this dispatch is still being started from an earli
      so nothing was started by this ask. Do not dispatch it again: its task is listed once it \
      has started.";
 
-/// **Whether a dispatch's answer is kept for its start token** (#8264): only a task that
-/// started. A refusal started nothing, so asking again is decided again. A hold is not kept
-/// either: the person may answer it before the token would be let go, and a dispatch asked
-/// again after they blocked it must not be told it is still held. While a hold is being decided,
-/// an ask of the same token still waits for it, and a second hold of one pair is the hold's own
-/// to refuse.
-pub(crate) fn kept_for_its_token(answer: &Answer) -> bool {
-    matches!(answer, Answer::Dispatched { .. })
+/// **How long a dispatch's answer is kept for its start token** (#8264, #8339). A task that
+/// started, for [`KEPT_FOR`](purlis_core::dispatchstart::KEPT_FOR): asked again, it is that
+/// task. A hold or a wait on memory, for
+/// [`ANSWERED_AGAIN_FOR`](purlis_core::dispatchstart::ANSWERED_AGAIN_FOR) only: a try of the
+/// command asked just after hears the same hold instead of being queued twice, while a
+/// dispatch run again later, after the person may have blocked it, is decided again (and the
+/// stores that hold it keep one per token). A refusal is not kept: it started nothing, so
+/// asking again is decided again. Whatever it is, every ask already waiting on the start hears
+/// it ([`purlis_core::dispatchstart::Starting::answered`]).
+pub(crate) fn kept_for_its_token(answer: &Answer) -> std::time::Duration {
+    use purlis_core::dispatchstart::{ANSWERED_AGAIN_FOR, KEPT_FOR};
+    match answer {
+        Answer::Dispatched { .. } => KEPT_FOR,
+        Answer::NeedsGrant { waiting: None, .. }
+        | Answer::HeldToMove { .. }
+        | Answer::WaitingOnMemory { .. } => ANSWERED_AGAIN_FOR,
+        _ => std::time::Duration::ZERO,
+    }
 }
 
 /// An answer to a dispatch asked before, as its ask again is told: a task it started is said
@@ -407,8 +417,8 @@ pub fn answer(
                 Begun::StillStarting => no(STILL_STARTING.to_owned()),
                 Begun::Fresh(starting) => {
                     let answer = dispatch_asked(held, plane, &dispatch, arrived);
-                    let keep = kept_for_its_token(&answer);
-                    starting.answered(answer.clone(), keep);
+                    let kept_for = kept_for_its_token(&answer);
+                    starting.answered(answer.clone(), kept_for);
                     answer
                 }
             }
@@ -2270,6 +2280,11 @@ pub struct Wanted {
     /// the target workspace's and its project's own. `None` follows them. A chat on a pool's
     /// runner that asks for anything, this machine among it, is held for the person first.
     pub runs_on: Option<purlis_core::machine::StartChoice>,
+    /// **Its start token** (#8264, [`purlis_core::dispatchstart::token`]), where the command
+    /// sent a well-formed one: what a dispatch held or waiting on memory is told apart by, so
+    /// a try asked again is not held twice (#8339). `None` for a handoff, a person's ask and
+    /// a command older than it.
+    pub start: Option<String>,
 }
 
 impl Wanted {
@@ -2297,6 +2312,10 @@ impl Wanted {
             moved: None,
             long: ask.long,
             runs_on,
+            start: ask
+                .start
+                .clone()
+                .filter(|token| purlis_core::dispatchstart::well_formed(token)),
         })
     }
 
@@ -2324,6 +2343,8 @@ impl Wanted {
             long: false,
             // A handoff's chat runs where the workspace it moved to runs its chats.
             runs_on: None,
+            // A handoff carries no start token.
+            start: None,
         }
     }
 
@@ -2579,9 +2600,19 @@ impl HeldDispatches {
     }
 
     /// Holds `wanted` until memory frees (#1467), counted from now, or answers why not: its
-    /// chat already has [`MOST_ON_MEMORY_PER_CHAT`] waiting.
+    /// chat already has [`MOST_ON_MEMORY_PER_CHAT`] waiting. One of the same chat and start
+    /// token already waiting is the one that waits.
     fn wait_on_memory(&self, wanted: &Wanted) -> Result<(), String> {
         let mut waiting = self.on_memory();
+        // **One wait per start token** (#8339): a try of the same dispatch asked again is the
+        // one already waiting, never a second task once memory frees.
+        if wanted.start.is_some()
+            && waiting
+                .iter()
+                .any(|one| one.wanted.chat == wanted.chat && one.wanted.start == wanted.start)
+        {
+            return Ok(());
+        }
         let theirs = waiting
             .iter()
             .filter(|one| one.wanted.chat == wanted.chat)
@@ -4710,6 +4741,8 @@ pub fn ask_persona(
         moved: None,
         long: false,
         runs_on: None,
+        // The person's ask is answered in the window, never asked again by a command.
+        start: None,
     };
     match dispatch_it(held, plane, &wanted, size)? {
         Dispatched::Started { it, .. } => Ok(*it),
