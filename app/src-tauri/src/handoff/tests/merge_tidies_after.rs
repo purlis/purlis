@@ -68,7 +68,7 @@ impl HeldForges {
             let asked = Arc::clone(&held.asked);
             Arc::new(move |_: &str, _: &str, _: &str| {
                 asked.fetch_add(1, Ordering::SeqCst);
-                purlis_core::finished::merged::Request::NotMerged
+                purlis_core::finished::merged::Request::None
             })
         })
     }
