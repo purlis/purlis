@@ -11,6 +11,13 @@ mod ipc_commands;
 /// `tauri::generate_context!`, with its arguments, in the one place that allows it: Tauri's own
 /// expansion prints with `eprintln!`, which `clippy.toml` refuses in this crate (#647). The
 /// allow is for Tauri's code, not charter's. Above every module, so each of them can use it.
+///
+/// **Every input the expansion reads is one rustc is told of** (#7737): Tauri reads the config
+/// `tauri build --config` merges in (the `TAURI_CONFIG` variable) and the capabilities and
+/// permissions tauri-build left in `OUT_DIR` with plain reads, which rustc's dep-info never
+/// names. sccache keys a compile on what dep-info names, so it answered the window bench's build
+/// with an app compiled under the e2e capability before `set_focus` was added to it (run
+/// 46275248229). Included below, they are inputs of this crate like its sources.
 macro_rules! tauri_context {
     ($($arg:tt)*) => {{
         #[allow(clippy::disallowed_macros)]
@@ -18,6 +25,14 @@ macro_rules! tauri_context {
         context
     }};
 }
+
+/// What `tauri_context!`'s expansion reads, included so rustc's dep-info names it (#7737).
+const _: [&[u8]; 4] = [
+    include_bytes!("../tauri.conf.json"),
+    include_bytes!(concat!(env!("OUT_DIR"), "/tauri-config.json")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/capabilities.json")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/acl-manifests.json")),
+];
 
 mod about;
 mod activity;

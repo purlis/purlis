@@ -27,6 +27,14 @@
 //! counts it and the notifier tells of it, and the window reads its asks again. An ask of a chat
 //! the window does not have open is withdrawn, and the chat is told nobody was asked.
 //!
+//! **Every ending reaches the chat** (#7691): a push made, one that failed, an ask withdrawn
+//! because its branch is behind its base, the person's Don't and an ask that waited too long are
+//! each told to the chat on its next turn (`tell_endings_to`, wired where the project is held),
+//! and its next push of the branch hears it first. A press that ends an ask says so where its row
+//! was: "failed: <reason>", that the outcome is not known, or why it was withdrawn. A press that
+//! may work again (a timeout, a server error, a rate limit, a missing CI-file sign-in, a push that
+//! could not be checked) leaves the ask waiting, says why, and ends nothing.
+//!
 //! **Tier** (ADR 0069): memory only; a relaunch holds none and the chat's next try asks again.
 //! Which asks wait, and for which chat, is also kept in the project's state folder
 //! (`crate::heldlost`, #8265), so a relaunch tells each chat its ask was lost.
@@ -226,10 +234,9 @@ impl HeldActState {
             .iter()
             .filter_map(|one| {
                 let (shown, _) = self.acts.shown(one.id)?;
-                let named = ["Branch", "Tag", "Source"]
-                    .iter()
-                    .find_map(|label| shown.rows.iter().find(|row| row.label == *label))
-                    .map_or_else(String::new, |row| row.value.clone());
+                let named = purlis_core::heldact::said::named(&shown)
+                    .unwrap_or_default()
+                    .to_owned();
                 Some((
                     one.session,
                     one.id,
@@ -266,6 +273,11 @@ impl HeldActState {
         self.keep_record();
     }
 
+    /// From now on, `told` is told how each held act ended, for its chat (#7691).
+    pub fn tell_endings_to(&self, told: purlis_core::heldact::Told) {
+        self.acts.tell_endings_to(told);
+    }
+
     /// Whether a held act of chat `session` waits: its pane draws none, Asks alone does.
     pub fn waits_for(&self, session: u32) -> bool {
         self.acts.every().iter().any(|one| one.session == session)
@@ -289,6 +301,12 @@ impl HeldActState {
     /// [`Self::waiting`], each with when it was asked (seconds since 1970): what the asks
     /// registry lists.
     pub fn waiting_since(&self) -> Vec<(HeldActShown, u64)> {
+        // An ask that waited too long goes, and its chat is told, before the rest are listed: by
+        // the clock its asks were stamped with. Only then is the record kept, so an ask its chat
+        // was told is not answered is never told lost by a restart as well (#8265).
+        if let Some(context) = self.context() {
+            self.acts.expire(context.now());
+        }
         self.keep_record();
         self.acts
             .every()
@@ -318,6 +336,14 @@ impl HeldActState {
     pub fn press(&self, ask: u32, digest: &str, nonce: Option<&str>) -> Result<HeldPress, String> {
         let by = the_window()?;
         let id = u64::from(ask);
+        let context = self.context().ok_or_else(|| {
+            "held acts are not turned on for this project, so nothing was done".to_owned()
+        })?;
+        // The wait is a hard limit (#7691): an ask past it goes, and its chat is told, before a
+        // press can perform it, even where the window has not listed the asks since.
+        self.acts.expire(context.now());
+        // What expired leaves the record now, even where the press goes no further (#8265).
+        self.keep_record();
         let session = self
             .acts
             .every()
@@ -331,9 +357,6 @@ impl HeldActState {
                 )
             })
             .ok_or_else(|| NotDone::NotHeld.to_string())?;
-        let context = self.context().ok_or_else(|| {
-            "held acts are not turned on for this project, so nothing was done".to_owned()
-        })?;
         let world = context.world(session.0, &session.1)?;
         let borrowed: World<'_> = world.as_world();
         let pressed = self.acts.press(&borrowed, id, digest, nonce, by);
@@ -421,8 +444,10 @@ pub async fn held_acts_waiting(
 
 /// **The person's press** of a held act, as the window: the first press asks once more, the second
 /// (naming the nonce the first returned) performs, with the person's own sign-in, exactly the act
-/// the row showed (`digest`). Where the forge refuses, the ask waits again and the refusal is
-/// said.
+/// the row showed (`digest`). Where it fails, the failure is said: a push the forge refused for
+/// good, or whose outcome is not known, ends the ask and its chat is told; one that may work if
+/// pressed again (a timeout, a server error, a rate limit, a missing CI-file sign-in, a commit
+/// that could not be fetched to check it) waits again.
 #[tauri::command]
 #[specta::specta]
 pub async fn press_held_act(

@@ -6,7 +6,7 @@ import {
   type EventCallback,
   type UnlistenFn,
 } from "@tauri-apps/api/event";
-import { listenerCalled } from "./slowLog";
+import { listenerCalled, namedWork } from "./slowLog";
 
 /**
  * This window's own name, and the one way the page listens for the core's events (charter#126).
@@ -95,6 +95,8 @@ function heardBy(event: string, parts: Set<Part>) {
           });
       }
     }
+    // What they took is theirs, never the next terminal's parse (`slowLog.ts`, #7899).
+    namedWork();
   };
 }
 

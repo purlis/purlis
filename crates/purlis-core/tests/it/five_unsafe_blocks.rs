@@ -88,7 +88,7 @@ fn is_unsafe(line: &str) -> bool {
         || code.contains("unsafe_op_in_unsafe_fn")
 }
 
-fn rust_files(dir: &Path, into: &mut Vec<PathBuf>) {
+pub(crate) fn rust_files(dir: &Path, into: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };

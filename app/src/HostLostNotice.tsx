@@ -1,13 +1,10 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useContext, useEffect, useState } from "react";
+import { useCallback, useContext } from "react";
 import { commands, type LostChat, type PlaneId } from "./bindings";
-import { listen } from "./here";
 import { Notice, NoticeOf } from "./Notice";
-
-/** The event the core sends when a chat's program ended with its session host. */
-export const LOST = "chat-lost-with-the-host";
+import { READS, readAgain, useRead } from "./reads";
 
 /**
  * **A chat whose program ended with its session host, on its pane** (#2007, ADR 0068 §3).
@@ -101,45 +98,16 @@ export function HostLostNotice({
 }
 
 /**
- * Whether chat `session`'s program ended with its session host, read when the pane mounts and
- * each time the core says one did, and `read` to read it again after a press. What cannot be
- * read shows nothing.
+ * Whether chat `session`'s program ended with its session host, read through the window's store
+ * (`reads.ts`) when the pane is given the chat and each time the core says it did, and `read` to
+ * read it again after a press. What cannot be read shows nothing.
  */
 function useLost(plane: PlaneId, session: number): { lost: LostChat | null; read: () => void } {
-  const [lost, setLost] = useState<LostChat | null>(null);
-  const read = useCallback(() => {
-    void commands
-      .chatLostWithTheHost(plane, session)
-      .then((answer) => {
-        if (answer.status === "ok")
-          setLost(
-            answer.data?.left_in === "failed" || answer.data?.left_in === "hibernated"
-              ? answer.data
-              : null,
-          );
-      })
-      .catch(() => {});
-  }, [plane, session]);
-  useEffect(() => {
-    read();
-    let gone = false;
-    let stop: (() => void) | undefined;
-    void (async () => {
-      try {
-        const unlisten = await listen<LostChat>(LOST, (event) => {
-          if (event.payload.plane !== plane || event.payload.session !== session) return;
-          read();
-        });
-        if (gone) unlisten();
-        else stop = unlisten;
-      } catch {
-        // No window to listen in: a unit test, or a webview being torn down.
-      }
-    })();
-    return () => {
-      gone = true;
-      stop?.();
-    };
-  }, [plane, session, read]);
+  const said = useRead(READS.chatLostWithTheHost(plane, session));
+  const read = useCallback(
+    () => readAgain(READS.chatLostWithTheHost(plane, session)),
+    [plane, session],
+  );
+  const lost = said?.left_in === "failed" || said?.left_in === "hibernated" ? said : null;
   return { lost, read };
 }

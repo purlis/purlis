@@ -52,6 +52,16 @@ fn main() {
     .expect("the app's permission sets are written");
     let pattern: &'static str = Box::leak(format!("{}/*.toml", sets.display()).into_boxed_str());
 
+    // The config `tauri build --config` merges in (TAURI_CONFIG, the e2e build's capability
+    // among it), as a file `src/lib.rs` includes, so rustc's dep-info names it and a compile
+    // cache keys on it (#7737). tauri-build reruns this script when the variable changes.
+    let out = PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets OUT_DIR"));
+    fs::write(
+        out.join("tauri-config.json"),
+        std::env::var("TAURI_CONFIG").unwrap_or_default(),
+    )
+    .expect("the merged config is written");
+
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(
             tauri_build::AppManifest::new()

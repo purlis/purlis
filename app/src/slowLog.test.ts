@@ -138,6 +138,7 @@ describe("a stall", () => {
         // The test's frames are not the thread's: whether it was dark is the culprits' test's.
         dark: expect.any(Boolean),
         render_ms: 0,
+        terminal_ms: 0,
         react: [],
         events: [],
         listeners: [],
@@ -256,6 +257,7 @@ describe("the recent entries", () => {
         opening: true,
         dark: false,
         render_ms: 210,
+        terminal_ms: 40,
         react: [{ name: "PlaneView", ms: 210, self_ms: 210, commits: 1 }],
         events: [{ name: "chat-events", n: 4 }],
         listeners: [{ name: "chat-events", n: 4 }],

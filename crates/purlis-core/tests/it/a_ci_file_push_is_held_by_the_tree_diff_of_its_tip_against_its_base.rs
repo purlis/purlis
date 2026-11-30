@@ -627,7 +627,7 @@ fn a_401_on_the_second_sign_in_ends_the_ask_without_a_retry_and_marks_it_refused
 }
 
 #[test]
-fn a_forge_refusal_that_is_not_the_second_sign_ins_keeps_the_ask_waiting() {
+fn a_forge_refusal_that_is_not_the_second_sign_ins_ends_the_ask_failed_with_its_reason() {
     purlis_core::unsteered!();
     let clone = Clone::new();
     let tip = evil_workflow(&clone, "feature");
@@ -643,7 +643,15 @@ fn a_forge_refusal_that_is_not_the_second_sign_ins_keeps_the_ask_waiting() {
     let (_, digest) = held.shown(id).unwrap();
     press(&held, &world, id, &digest).unwrap();
     let refused = press(&held, &world, id, &digest).unwrap_err();
-    assert!(matches!(refused, NotDone::Forge(_)), "{refused:?}");
+    // An approved push is pinned to its base and tip, so it is never offered once more: it ends,
+    // and says why (#7691).
+    assert!(matches!(refused, NotDone::PushFailed(_)), "{refused:?}");
+    assert!(
+        refused
+            .to_string()
+            .starts_with("failed: Update is not a fast forward"),
+        "{refused}"
+    );
     assert_eq!(second.refusals(), 0);
-    assert!(held.shown(id).is_some(), "the ask waits again");
+    assert!(held.shown(id).is_none(), "the ask has ended");
 }
