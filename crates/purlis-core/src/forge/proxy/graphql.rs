@@ -89,6 +89,8 @@ enum Val {
     Str(String),
     List(Vec<Val>),
     Obj(Vec<(String, Val)>),
+    /// `null`, given or written.
+    Null,
     Other,
 }
 
@@ -97,6 +99,7 @@ fn from_json(json: &Json) -> Val {
         Json::String(s) => Val::Str(s.clone()),
         Json::Array(items) => Val::List(items.iter().map(from_json).collect()),
         Json::Object(map) => Val::Obj(map.iter().map(|(k, v)| (k.clone(), from_json(v))).collect()),
+        Json::Null => Val::Null,
         _ => Val::Other,
     }
 }
@@ -130,6 +133,7 @@ impl Vars<'_> {
                     .map(|(k, v)| Ok((k.clone(), self.resolve(v)?)))
                     .collect::<Result<_, ()>>()?,
             ),
+            Value::Null => Val::Null,
             _ => Val::Other,
         })
     }
@@ -998,7 +1002,9 @@ impl<'d> Context<'_, 'd> {
                 let val = vars
                     .resolve(value)
                     .map_err(|()| Refusal::GraphqlOtherRepo)?;
-                if commands::is_label_id_key(name) || has_label_id_key(&val) {
+                if (commands::is_label_id_key(name) && !names_nothing(&val))
+                    || has_label_id_key(&val)
+                {
                     return Err(Refusal::LabelById);
                 }
                 collect_ids("", &val, &mut ids);
@@ -1062,7 +1068,10 @@ impl<'d> Context<'_, 'd> {
                     }
                 }
             }
+            let (milestones, ids): (Vec<_>, Vec<_>) =
+                ids.into_iter().partition(|(key, _)| key == MILESTONE_KEY);
             self.check_scoped(&ids)?;
+            self.check_milestones(&milestones, &ids)?;
             if field.name == "updatePullRequestBranch" {
                 self.check_update_branch_head(&field.arguments, vars)?;
             }
@@ -1120,6 +1129,34 @@ impl<'d> Context<'_, 'd> {
             match head {
                 Some((r, head)) if (self.owns)(r, &head, write) => {}
                 _ => return Err(Refusal::ProtectedPullHead),
+            }
+        }
+        Ok(())
+    }
+
+    /// **A milestone is carried only in the repo the mutation writes** (#8360): every `milestoneId`
+    /// must be one the forge places in the one repo all the mutation's other ids are in (already
+    /// tied to the chat's by [`Self::check_scoped`]). One it cannot place, one of another repo,
+    /// and a mutation whose other ids are in more than one repo are
+    /// [`Refusal::MilestoneNotCarried`], whose advice names the REST way by the milestone's number.
+    fn check_milestones(
+        &self,
+        milestones: &[(String, String)],
+        others: &[(String, String)],
+    ) -> Result<(), Refusal> {
+        if milestones.is_empty() {
+            return Ok(());
+        }
+        let mut written = others
+            .iter()
+            .filter_map(|(key, value)| repo_of_id(self.repos, key, value, self.objects));
+        let repo = written.next().ok_or(Refusal::MilestoneNotCarried)?;
+        if written.any(|other| other != repo) {
+            return Err(Refusal::MilestoneNotCarried);
+        }
+        for (key, value) in milestones {
+            if repo_of_id(self.repos, key, value, self.objects).as_deref() != Some(repo.as_str()) {
+                return Err(Refusal::MilestoneNotCarried);
             }
         }
         Ok(())
@@ -1307,12 +1344,27 @@ fn names_an_id(key: &str) -> bool {
 fn has_label_id_key(val: &Val) -> bool {
     match val {
         Val::List(items) => items.iter().any(has_label_id_key),
-        Val::Obj(fields) => fields
-            .iter()
-            .any(|(k, v)| commands::is_label_id_key(k) || has_label_id_key(v)),
+        Val::Obj(fields) => fields.iter().any(|(k, v)| {
+            (commands::is_label_id_key(k) && !names_nothing(v)) || has_label_id_key(v)
+        }),
         _ => false,
     }
 }
+
+/// Whether a value names nothing: `null`, or a list of values that each name nothing (`[]`).
+/// `gh issue create` sends `labelIds: null` beside any other metadata, a milestone alone included
+/// (#8360): it names no label, so it is no label named by id. A number, a string or an object is
+/// something, since the forge reads an `ID` from a number too.
+fn names_nothing(val: &Val) -> bool {
+    match val {
+        Val::Null => true,
+        Val::List(items) => items.iter().all(names_nothing),
+        _ => false,
+    }
+}
+
+/// The key a milestone is named by in a mutation's input, on both forges.
+const MILESTONE_KEY: &str = "milestoneId";
 
 /// `val` without an `updateMethod` that is one of the two enum values the forge takes. Any other
 /// value under that key stays, and is read as text like the rest.
@@ -1353,7 +1405,7 @@ fn strings(val: &Val) -> Vec<String> {
         Val::Str(s) => vec![s.clone()],
         Val::List(items) => items.iter().flat_map(strings).collect(),
         Val::Obj(fields) => fields.iter().flat_map(|(_, v)| strings(v)).collect(),
-        Val::Other => Vec::new(),
+        Val::Null | Val::Other => Vec::new(),
     }
 }
 

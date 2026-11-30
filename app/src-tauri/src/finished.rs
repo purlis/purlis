@@ -391,6 +391,7 @@ pub(crate) fn listed_for(
                     .as_ref()
                     .and_then(|tree| tree.branch.clone()),
                 branch_stands: None,
+                notes_waiting: None,
                 long: false,
                 last_note: None,
                 noted_secs: None,
@@ -448,6 +449,7 @@ fn orphaned_for(
             .as_ref()
             .and_then(|tree| tree.branch.clone()),
         branch_stands: None,
+        notes_waiting: None,
         finished: false,
         long: false,
         last_note: None,

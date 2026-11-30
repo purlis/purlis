@@ -241,6 +241,8 @@ async function inTheEmptyPane(name: string, patienceMs: number): Promise<HTMLEle
 const TABS = '[data-strip="Tabs"]';
 /** What marks a tab, on the strip and on its panes (`paneHeld.ts`'s `TAB`). */
 const DROP_TAB = "data-drop-tab";
+/** What marks a pane's frame with its pane (`paneHeld.ts`'s `PANE`). */
+const DROP_PANE = "data-drop-pane";
 /** A placement mode target (`paneDrag.tsx`): its pane's key, then its place. */
 const PLACE_TARGET = "data-place-target";
 
@@ -505,11 +507,21 @@ export type Plan =
   /**
    * **Moves the pane of `session`, in the tab in front, to the right of tab `tab`'s pane**, as a
    * person does with placement mode (#4764): ⌘⇧M, a press on that tab, and its pane's right-hand
-   * target. For getting two shells into one tab, not timing it: `split` asks for a harness,
-   * which the benchmark's plane declares none of, and so opens no pane (run 46358494406).
+   * target. For getting shells into one tab, not timing it: `split` asks for a harness, which
+   * the benchmark's plane declares none of, and so opens no pane (run 46358494406).
    * `patienceMs`, 10 s unless said, is how long each step waits for the window to answer.
    */
-  | { kind: "move beside"; session: number; tab: string; patienceMs?: number }
+  | {
+      kind: "move beside";
+      session: number;
+      tab: string;
+      /** The session whose pane, of that tab's several, it goes beside (#8367): the tab's first
+       *  pane that will take it unless said. */
+      beside?: number;
+      /** Which side of that pane: `right` unless said. */
+      place?: "right" | "bottom";
+      patienceMs?: number;
+    }
   /** Split the pane in front, and measure until the new pane has painted. Only in a plane with a
    *  harness: in the benchmark's, Split right asks for one and opens nothing. */
   | {
@@ -815,12 +827,24 @@ async function work(plan: Plan): Promise<unknown> {
       pressTheTab();
       // Pressed again while it has not come forward: placement mode listens for the press from
       // an effect, which a window under load may not have run by the first one.
+      const place = plan.place ?? "right";
+      // A target is keyed by its pane (`paneDrag.tsx`'s `targetKey`): `tab:pane:place`.
+      const targets = () => {
+        if (plan.beside === undefined) return `[${PLACE_TARGET}$=":${place}"]`;
+        const frame = onScreen().get(plan.beside)?.terminal.element?.closest(`[${DROP_PANE}]`);
+        const key = `${frame?.getAttribute(DROP_TAB)}:${frame?.getAttribute(DROP_PANE)}`;
+        return frame == null ? undefined : `[${PLACE_TARGET}="${key}:${place}"]`;
+      };
       let pressedAt = performance.now();
       const right = await until(
         () => {
-          const found = [
-            ...document.querySelectorAll<HTMLButtonElement>(`[${PLACE_TARGET}$=":right"]`),
-          ].find((one) => !one.disabled && one.getAttribute("aria-disabled") !== "true");
+          const these = targets();
+          const found =
+            these === undefined
+              ? undefined
+              : [...document.querySelectorAll<HTMLButtonElement>(these)].find(
+                  (one) => !one.disabled && one.getAttribute("aria-disabled") !== "true",
+                );
           if (found === undefined && performance.now() - pressedAt > 250) {
             pressTheTab();
             pressedAt = performance.now();
@@ -828,7 +852,10 @@ async function work(plan: Plan): Promise<unknown> {
           return found;
         },
         patience,
-        () => `tab ${plan.tab}'s pane offered no place to its right for session ${plan.session}`,
+        () =>
+          plan.beside === undefined
+            ? `tab ${plan.tab}'s pane offered no place ${place === "right" ? "to its right" : "below it"} for session ${plan.session}`
+            : `tab ${plan.tab} offered no place ${place === "right" ? "right of" : "below"} session ${plan.beside}'s pane for session ${plan.session}`,
       );
       right.click();
       await until(

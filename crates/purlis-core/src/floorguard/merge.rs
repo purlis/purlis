@@ -1415,9 +1415,16 @@ fn shell_filled_api_reason_of(own: &[String], source: &[String], cmd: &str) -> O
                 Some(c) if !word.contains(['$', '`']) && !brace_expansion(word) => format!(
                     "The argument `{word}` has a `{c}` that the shell reads as a pattern, and the word could come out as a flag. {GLOB_WAY_OUT}"
                 ),
-                _ => format!(
-                    "The argument `{word}` is filled in by the shell, which may split it into words or begin a flag, such as the method. {FILLED_IN_WAY_OUT}"
-                ),
+                _ => {
+                    let way_out = quoted_field(argv.get(i - 1).map(String::as_str), word)
+                        .map_or_else(
+                            || FILLED_IN_WAY_OUT.to_owned(),
+                            |quoted| format!("Quote the field whole, {quoted}, so it stays one argument that cannot add a flag or a method, or write the value out."),
+                        );
+                    format!(
+                        "The argument `{word}` is filled in by the shell, which may split it into words or begin a flag, such as the method. {way_out}"
+                    )
+                }
             };
             return Some(format!("{UNREADABLE} {cause}"));
         }
@@ -1428,6 +1435,43 @@ fn shell_filled_api_reason_of(own: &[String], source: &[String], cmd: &str) -> O
 /// What a refusal of an argument that is only a pattern says to do (#7423).
 const GLOB_WAY_OUT: &str = "Quote the whole word, or start it with literal text that is no flag \
      (`repos/o/r/pulls?state=open`), so the shell leaves it one word that cannot begin a flag.";
+
+/// The quoted form of a field whose value the shell fills in, `` `-f "milestone=$m"` ``, for a
+/// refusal to name (#8361): `word` is the field's own word, `before` the word before it. `None`
+/// where `word` is no `-f`/`-F`/`--field`/`--raw-field` field, or its name is not written out,
+/// since quoting does not make a shell-filled name readable.
+///
+/// Unquoted, `milestone=$m` is split by the shell: `m='1 -X DELETE'` adds a method, and gh reads
+/// its last `-X`. Double-quoted after a literal `key=` start, it is one argument whatever `m`
+/// holds, which [`filled_in`] already lets through. So the unquoted form stays held, and this is
+/// only its way out.
+fn quoted_field(before: Option<&str>, word: &str) -> Option<String> {
+    const FLAGS: [&str; 4] = ["-f", "-F", "--field", "--raw-field"];
+    let (flag, field) = match before.filter(|b| FLAGS.contains(b)) {
+        Some(flag) => (flag, word),
+        None => FLAGS.iter().find_map(|flag| {
+            let rest = word.strip_prefix(flag)?;
+            // `-fkey=…`, `-f=key=…` and `--field=key=…`; a long flag only with its `=`.
+            let rest = match rest.strip_prefix('=') {
+                Some(after) => after,
+                None if !flag.starts_with("--") => rest,
+                None => return None,
+            };
+            Some((*flag, rest))
+        })?,
+    };
+    let (key, _) = field.split_once('=')?;
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '[' | ']' | '.');
+    let quoted = format!("\"{field}\"");
+    // Named only where the quoted form is one this reader lets through: not for a backtick,
+    // a `$@` or a `${…}` with an operator, which stay held quoted too.
+    (!key.is_empty()
+        && !key.starts_with('-')
+        && key.chars().all(plain)
+        && !field.contains(['"', '\\'])
+        && !filled_in(&quoted, None))
+    .then(|| format!("`{flag} {quoted}`"))
+}
 
 /// What a refusal of a shell-filled `gh api` argument says to do.
 const FILLED_IN_WAY_OUT: &str = "Write the endpoint out, or put the shell-filled part in one \
