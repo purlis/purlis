@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796074902121,
+  "lastUpdate": 1796075407719,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -63378,6 +63378,48 @@ window.BENCHMARK_DATA = {
             "value": 102.50560150000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.185, 101.683, 102.506, 102.559, 102.857 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "9418f1940b01882ec8fead55c56fc193c1d966fa",
+          "message": "Runners: a gone runner nothing was listening for still names it on its tasks (#4528) (#8464)\n\n* Runners: a gone runner nothing was listening for still names it on its tasks\n\nA launch that finds a task's recorded runner (chatsOnPools.runner) no longer kept ends it with\nits runner, in #4420's words, so its asking chat reads why and Reopen is refused. A host a branch\nfetch lets go of as its draining runner leaves the list tells the chats lost on it first, and\nends its link with its runner.\n\nCloses #4528.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PDECVXGXAZ0ZM6MKB5YTX6\nPurlis-Persona: steward\n\n* Runners: a host that stayed on a runner gone from the list ends its live chats with it\n\nA test with a live stays_on link, which fails if runner_is_gone ends that link plainly again, and\nthe let-go host's test now pins that a lost chat is told once while its host is still held.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PDECVXGXAZ0ZM6MKB5YTX6\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T20:03:35Z",
+          "tree_id": "423b608edec66cf59fa635c030d8405e864823cb",
+          "url": "https://github.com/purlis/purlis/commit/9418f1940b01882ec8fead55c56fc193c1d966fa"
+        },
+        "date": 1796075398219,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.415993,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.407, 0.416, 0.416, 0.434, 0.449 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.665709,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.461, 16.589, 16.666, 16.792, 16.822 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.89076449999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.235, 101.751, 101.891, 102.042, 102.814 ms"
           }
         ]
       }
