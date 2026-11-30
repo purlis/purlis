@@ -29,7 +29,7 @@ use crate::worktree::{self, Located, standing};
 use super::reading::{Broker, Candidate, Reading, plain};
 use super::{
     Asked, BranchFate, BranchKept, FailWhy, Failure, Folder, ItsBranch, LastCommit, Mark,
-    PruneKept, RemovedLine, Step, Why,
+    PruneKept, RemovedLine, RemovedWhy, Step,
 };
 
 /// **What removing a workspace's finished folders came to.**
@@ -223,22 +223,22 @@ fn remove_one(
 
 /// Why a folder whose commits stand as `commits` was removed, as its line says it. The
 /// request's forge and the base it merged into are A2.2's to fill.
-fn why_of(commits: finished::Commits) -> Why {
+fn why_of(commits: finished::Commits) -> RemovedWhy {
     use finished::Commits;
     match commits {
-        Commits::OnBase => Why::OnBase,
-        Commits::Carried => Why::Carried,
-        Commits::InHistory => Why::InHistory,
-        Commits::NoBranch => Why::NoBranch,
-        Commits::InMergedRequest(number) => Why::PrMerged {
+        Commits::OnBase => RemovedWhy::OnBase,
+        Commits::Carried => RemovedWhy::Carried,
+        Commits::InHistory => RemovedWhy::InHistory,
+        Commits::NoBranch => RemovedWhy::NoBranch,
+        Commits::InMergedRequest(number) => RemovedWhy::PrMerged {
             number,
             forge: String::new(),
         },
-        Commits::InRequestMergedElsewhere(number) => Why::MergedElsewhere {
+        Commits::InRequestMergedElsewhere(number) => RemovedWhy::MergedElsewhere {
             number,
             into: String::new(),
         },
-        Commits::InClosedRequestOnOrigin(number) => Why::ClosedPushed { number },
+        Commits::InClosedRequestOnOrigin(number) => RemovedWhy::ClosedPushed { number },
     }
 }
 
