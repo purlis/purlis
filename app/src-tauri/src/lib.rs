@@ -3783,6 +3783,13 @@ fn commands() -> Builder<tauri::Wry> {
         .constant("POOL_PIN_CHANGED", dockerpools::POOL_PIN_CHANGED)
         // The event the engine's downloads changed on (#2207).
         .constant("ENGINE_DOWNLOAD", enginedownload::ENGINE_DOWNLOAD)
+        // Every step of the step contract, by its name in the log (#7865): what the window's
+        // plain words for a step (`stepWords.ts`) are held to.
+        .constant(
+            "STEP_NAMES",
+            purlis_session_protocol::steps::Name::ALL
+                .map(purlis_session_protocol::steps::Name::as_str),
+        )
         // What `theme_specimen` answers while the painter draws another specimen (#2331): the
         // window asks again later, matching it whole.
         .constant("SPECIMEN_BUSY", specimen::BUSY)

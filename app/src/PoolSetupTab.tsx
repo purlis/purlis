@@ -31,7 +31,8 @@ import { NOTHING_CHOSEN, PoolStep, type Chosen } from "./poolsetup/PoolStep";
 import { SignInsStep } from "./poolsetup/SignInsStep";
 import { tookWords } from "./poolsetup/took";
 import { ForgetPoolDialog, machineAnswers } from "./poolsetup/ForgetPool";
-import { PoolStatusBar, type Where } from "./poolsetup/PoolStatusBar";
+import { barStateOf, PoolStatusBar, type Where } from "./poolsetup/PoolStatusBar";
+import { WithStanding } from "./poolsetup/standing";
 import { poolStateOf, type WithPoolState } from "./poolsetup/poolState";
 import { TryStep } from "./poolsetup/TryStep";
 import {
@@ -564,42 +565,55 @@ function PoolSetupGuide({
         };
   return (
     <>
-      {status && shownPool && (
-        <PoolStatusBar
-          pool={shownPool}
-          where={where}
-          status={status}
-          // The forward's own retry, and doctor's own checks: not a read of what is kept (#7191).
-          onTryNow={() => rereadThrough(commands.poolSetupTryNow)}
-          onCheckPool={() => rereadThrough(commands.poolSetupCheckAgain)}
-          onCheckKey={() => setShowing("connect")}
-          onRemake={() => setShowing("pool")}
-          onForget={() => setForgetting(true)}
-        />
-      )}
-      {forgetting && status && shownPool && (
-        <ForgetPoolDialog
-          pool={shownPool}
-          where={where.kind === "cluster" ? where.context : where.host}
-          canRemove={
-            madePool === shownPool && where.kind === "machine" && machineAnswers(status.state)
-          }
-          onCancel={() => setForgetting(false)}
-          onForget={() => {
-            setForgetting(false);
-            // The refusal Pool setup keeps is forgotten here; a pool on Docker, in whatever
-            // state, is forgotten without contacting its machine; a cluster's pool is Settings'.
-            if (status.state === "refused")
-              void commands.poolSetupForgetRefused().then(() => reread());
-            else if (where.kind === "machine") void forgetPool(shownPool).then(() => reread());
-            else onOpenPools?.();
-          }}
-          onRemove={() => {
-            setForgetting(false);
-            void removePool(shownPool).then(() => reread());
-          }}
-        />
-      )}
+      {/* **One bar** (#7191, #7865): the kept link's state where it says one, else Pool setup's. */}
+      <WithStanding pool={shownPool}>
+        {(standing) => {
+          const state = barStateOf(standing, status);
+          if (state === undefined || !shownPool) return null;
+          return (
+            <>
+              <PoolStatusBar
+                pool={shownPool}
+                where={where}
+                status={status}
+                standing={standing}
+                // The forward's own retry, and doctor's own checks: not a read of what is kept
+                // (#7191).
+                onTryNow={() => rereadThrough(commands.poolSetupTryNow)}
+                onCheckPool={() => rereadThrough(commands.poolSetupCheckAgain)}
+                onCheckKey={() => setShowing("connect")}
+                onRemake={() => setShowing("pool")}
+                onForget={() => setForgetting(true)}
+              />
+              {forgetting && (
+                <ForgetPoolDialog
+                  pool={shownPool}
+                  where={where.kind === "cluster" ? where.context : where.host}
+                  canRemove={
+                    madePool === shownPool && where.kind === "machine" && machineAnswers(state)
+                  }
+                  onCancel={() => setForgetting(false)}
+                  onForget={() => {
+                    setForgetting(false);
+                    // The refusal Pool setup keeps is forgotten here; a pool on Docker, in
+                    // whatever state, is forgotten without contacting its machine; a cluster's
+                    // pool is Settings'.
+                    if (status?.state === "refused")
+                      void commands.poolSetupForgetRefused().then(() => reread());
+                    else if (where.kind === "machine")
+                      void forgetPool(shownPool).then(() => reread());
+                    else onOpenPools?.();
+                  }}
+                  onRemove={() => {
+                    setForgetting(false);
+                    void removePool(shownPool).then(() => reread());
+                  }}
+                />
+              )}
+            </>
+          );
+        }}
+      </WithStanding>
       <div className="pool-setup">
         <StepList
           aria-label="Steps of Pool setup"
