@@ -163,8 +163,8 @@ async function away(how: How, minutes: number): Promise<Away> {
   // summary of a time away measures it by. Through the mount they also move with the wall clock,
   // since Testing Library's `waitFor` polls on it; from the leaving on they move only as the test
   // moves them, by the same steps in both cases, so a slow runner counts what a quick one does.
-  // The timers a mount starts on its own (a project's 15 s "still loading", the ✋'s 5 min
-  // reminder) are on this clock too: each runs out where the test moves the clock past it, in
+  // The timers a mount starts on its own (the ✋'s 5 min reminder; a project's 15 s "still
+  // loading", until the project says it is back) are on this clock too: each runs out where the test moves the clock past it, in
   // every run alike, and never because a runner was slow.
   vi.useFakeTimers({
     shouldAdvanceTime: true,
