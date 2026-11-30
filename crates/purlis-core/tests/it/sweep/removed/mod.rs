@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 
 use purlis_core::sweep::removed::Removed;
-use purlis_core::sweep::{BranchFate, LastCommit, RemovedLine, Trigger, Why};
+use purlis_core::sweep::{BranchFate, LastCommit, RemovedLine, RemovedWhy, Trigger};
 
 mod a_month_file_is_deleted_whole_once_its_month_ended_thirty_days_ago;
 mod a_reader_joins_later_lines_to_one_entry;
@@ -59,7 +59,7 @@ pub fn line_at(at: &str, n: u128) -> RemovedLine {
             at: "2026-11-28T18:00:00Z".to_owned(),
         },
         checkout_bytes: 1_400_000_000,
-        why: Why::PrMerged {
+        why: RemovedWhy::PrMerged {
             number: 8015,
             forge: "github".to_owned(),
         },

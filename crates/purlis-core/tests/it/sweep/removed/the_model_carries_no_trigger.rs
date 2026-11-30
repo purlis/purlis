@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **The model carries no trigger** (R-159): no field named `trigger` in `ReposModel`,
-//! `RemovedEntry` or the model's change event, wherever in purlis-core each is declared. The
+//! `RemovedEntry` or the model's change event, wherever in purlis-core each is declared, nor in
+//! the reader's `sweep::removed::Entry` they are built from. (The change event's payload is the
+//! app's, `repos-model-changed`, and carries the model's own types.) The
 //! trigger is in the Removed line only, never on screen or in the model.
 
 use std::path::{Path, PathBuf};

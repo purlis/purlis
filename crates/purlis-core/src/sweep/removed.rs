@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 use purlis_same_user::PrivateDirectory;
 use serde::{Deserialize, Serialize};
 
-use super::{BranchFate, LastCommit, RemovedLine, STORE_V, Why};
+use super::{BranchFate, LastCommit, RemovedLine, RemovedWhy, STORE_V};
 
 /// The folder of `<state>` Removed is kept in, one folder per workspace below it.
 pub const DIR: &str = "removed-folders";
@@ -63,7 +63,7 @@ pub enum Clocks {
 /// line gave, the branch a later `branch_for` line corrected, and when a `restored` line says it
 /// was restored. It carries no trigger: that is in the record only (R-159).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RemovedEntry {
+pub struct Entry {
     /// The mark's id.
     pub id: ulid::Ulid,
     pub ts: String,
@@ -74,14 +74,14 @@ pub struct RemovedEntry {
     pub base: String,
     pub last_commit: LastCommit,
     pub checkout_bytes: u64,
-    pub why: Why,
+    pub why: RemovedWhy,
     pub branch: BranchFate,
     pub bytes_freed: Option<u64>,
     /// When it was restored, for the view only.
     pub restored: Option<String>,
 }
 
-impl RemovedEntry {
+impl Entry {
     /// The hidden ref Restore and expiry use: [`hidden_ref`] of the id, whatever the line held.
     pub fn hidden_ref(&self) -> String {
         hidden_ref(self.id)
@@ -111,7 +111,7 @@ impl RemovedEntry {
 pub struct Read {
     /// One entry per removal within the last [`super::Limits::keep_for`], by its mark, newest
     /// first.
-    pub entries: Vec<RemovedEntry>,
+    pub entries: Vec<Entry>,
     /// The lines that could not be read: whole lines that do not parse, and torn tails.
     pub unreadable: usize,
     /// The month files that could not be read at all, each with why: none of their lines is in
@@ -521,7 +521,7 @@ fn month_files(dir: &PrivateDirectory) -> io::Result<Vec<(String, Month)>> {
 fn read_dir(dir: &PrivateDirectory) -> io::Result<Read> {
     use std::io::Read as _;
 
-    let mut entries: Vec<RemovedEntry> = Vec::new();
+    let mut entries: Vec<Entry> = Vec::new();
     let mut seen: HashSet<ulid::Ulid> = HashSet::new();
     let mut freed: HashMap<ulid::Ulid, u64> = HashMap::new();
     let mut branch: HashMap<ulid::Ulid, BranchFate> = HashMap::new();
@@ -563,7 +563,7 @@ fn read_dir(dir: &PrivateDirectory) -> io::Result<Read> {
             match serde_json::from_str::<Written>(text) {
                 Ok(Written::Removal(line)) => {
                     if seen.insert(line.id) {
-                        entries.push(RemovedEntry::of(*line));
+                        entries.push(Entry::of(*line));
                     }
                 }
                 Ok(Written::Freed(line)) => {
