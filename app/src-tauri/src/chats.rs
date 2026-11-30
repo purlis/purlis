@@ -933,6 +933,9 @@ pub struct Chats {
     open: Mutex<HashMap<u32, Running>>,
     /// The open chats whose program has ended, their tabs still open (#4202).
     ended: Mutex<std::collections::HashSet<u32>>,
+    /// **The chats a launch put back ended with their runner** (#8471), open with no program
+    /// the session host runs, until one is started again or closed.
+    without_their_runner: Mutex<std::collections::HashSet<u32>>,
     front: Mutex<Option<u32>>,
     /// Chats a launch could not start, and why. They are kept because the record has to
     /// keep them: a workspace directory that has moved, or a harness mid-reinstall, must
@@ -1900,6 +1903,7 @@ impl Chats {
             shipped: crate::Shipped::default(),
             open: Mutex::new(HashMap::new()),
             ended: Mutex::new(std::collections::HashSet::new()),
+            without_their_runner: Mutex::new(std::collections::HashSet::new()),
             front: Mutex::new(None),
             would_not_start: Mutex::new(Vec::new()),
             coming: Mutex::new(Vec::new()),
@@ -6671,6 +6675,7 @@ impl Chats {
         lock(&self.told).remove(&session);
         lock(&self.starting_as).remove(&session);
         lock(&self.ended).remove(&session);
+        lock(&self.without_their_runner).remove(&session);
         // Its record holds it from here: its close answers for its runner.
         if let Some(start) = &mut own_start {
             start.made = false;
@@ -6835,6 +6840,7 @@ impl Chats {
         lock(&self.starting_at).remove(&session);
         lock(&self.untaken).remove(&session);
         lock(&self.ended).remove(&session);
+        lock(&self.without_their_runner).remove(&session);
         let gone = lock(&self.open).remove(&session);
         if let Some(id) = gone.as_ref().and_then(|one| one.chat.identity.id.as_ref()) {
             lock(&self.one_jobs).remove(id);
@@ -8325,14 +8331,17 @@ impl Chats {
 
     /// **The sessions held open**: every one the session host runs, and every chat open here
     /// that its mark holds hibernated (SC-4e, #7634), whose program the host let go of as it
-    /// hibernated, or never started at a launch. Without the second a hibernated chat would
-    /// leave the strip at the window's next read, and the record at its next write. Asked
-    /// before `open` is held by the caller.
+    /// hibernated, or never started at a launch, or that a launch put back ended with its runner
+    /// (#8471). Without the second a hibernated chat would leave the strip at the window's next
+    /// read, and the record at its next write. Asked before `open` is held by the caller.
     fn held_open(&self) -> Vec<u32> {
         let mut held = self.sessions.running();
+        let without_their_runner = lock(&self.without_their_runner).clone();
         let mut asleep: Vec<u32> = lock(&self.open)
             .iter()
-            .filter(|(_, running)| running.chat.hibernated.is_some())
+            .filter(|(number, running)| {
+                running.chat.hibernated.is_some() || without_their_runner.contains(number)
+            })
             .map(|(number, _)| *number)
             .filter(|number| !held.contains(number))
             .collect();
@@ -9111,7 +9120,7 @@ impl Chats {
         size: Size,
         told: &dyn Fn(&Chat) -> Option<String>,
     ) -> Vec<Open> {
-        self.begin_put_back(record, told);
+        self.begin_put_back(record, told, &|_| false);
         self.finish_put_back(size)
     }
 
@@ -9120,7 +9129,18 @@ impl Chats {
     /// window can draw its tab ([`Self::restoring_now`]), and every record written holds it
     /// as it was recorded, so a quit before its start loses nothing.
     /// [`Self::finish_put_back`] starts them.
-    pub(crate) fn begin_put_back(&self, record: &Record, told: &dyn Fn(&Chat) -> Option<String>) {
+    ///
+    /// **A chat that comes back ended with its runner** (#8471): `ended` says it of a chat whose
+    /// pool's runner went while nothing was listening, and whose conversation went with it
+    /// (`AtLaunch::ended_with_its_runner`). Each is put back open with no program, as a
+    /// hibernated chat is, and never started: there is nothing to resume. Answers them, each
+    /// under the number it was put back as, for the caller to say each ended with its runner.
+    pub(crate) fn begin_put_back(
+        &self,
+        record: &Record,
+        told: &dyn Fn(&Chat) -> Option<String>,
+        ended: &dyn Fn(&Chat) -> bool,
+    ) -> Vec<Chat> {
         // Before a single chat starts, so that a number the record spent on a chat it no
         // longer holds — one the operator closed before quitting — is not dealt again to a
         // chat that would then read its workspace pointer and take its lock
@@ -9263,7 +9283,21 @@ impl Chats {
         for one in asleep {
             self.put_back_asleep(one);
         }
+        // **A chat that comes back ended with its runner is given no start either** (#8471):
+        // open under its number with no program, which its session host is told, so its End or
+        // close asks nothing there.
+        let (without_its_runner, coming): (Vec<Coming>, Vec<Coming>) =
+            coming.into_iter().partition(|one| ended(&one.chat));
+        let put_back = without_its_runner
+            .iter()
+            .map(|one| one.chat.clone())
+            .collect();
+        lock(&self.without_their_runner).extend(without_its_runner.iter().map(|one| one.number));
+        for one in without_its_runner {
+            self.put_back_asleep(one);
+        }
         lock(&self.coming).extend(coming);
+        put_back
     }
 
     /// **Whether `chat`, as a launch reads it, comes back hibernated** (SC-4e, #7634): its record

@@ -1780,3 +1780,47 @@ fn a_task_still_running_is_brought_back_whatever_its_runner_record_says() {
     assert!(launch.not_resumed.is_empty());
     assert_eq!(launch.back, record);
 }
+
+// ---- a plain chat whose runner went while nothing was listening (#8471) -----------------------
+
+/// **A plain chat whose pool's runner went while its project was not held comes back ended with
+/// its runner** (#8471): its conversation went with that runner, so it is put back unstarted, to
+/// be shown as ended with it, and is no task to end or report for.
+#[test]
+fn a_launch_that_finds_a_plain_chats_runner_gone_brings_it_back_ended_with_its_runner() {
+    let (_d, root) = project();
+    let record = recorded(vec![the_steward()]);
+
+    let launch = at_launch_where(&root, &record, &[], &|_| false, &|chat| {
+        chat.number == Some(STEWARD)
+    });
+
+    assert_eq!(launch.back, record, "it comes back");
+    assert!(launch.not_resumed.is_empty(), "it is no task to end");
+    assert!(
+        launch.ended_with_its_runner(&the_steward()),
+        "it comes back ended with its runner"
+    );
+}
+
+/// **A plain chat whose runner is still kept, or that the session host still runs, comes back as
+/// before** (#8471): started on its conversation, or reattached.
+#[test]
+fn a_plain_chat_whose_runner_is_kept_or_still_runs_it_comes_back_as_before() {
+    let (_d, root) = project();
+    let record = recorded(vec![the_steward()]);
+
+    let kept = at_launch_where(&root, &record, &[], &|_| false, &|_| false);
+    let still_run = at_launch_where(
+        &root,
+        &record,
+        &[],
+        &|chat| chat.number == Some(STEWARD),
+        &|_| true,
+    );
+
+    for launch in [kept, still_run] {
+        assert_eq!(launch.back, record);
+        assert!(!launch.ended_with_its_runner(&the_steward()));
+    }
+}

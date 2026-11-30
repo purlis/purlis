@@ -11975,7 +11975,7 @@ fn a_skill_run_of_a_runner_chat_still_coming_back_is_logged_from_its_record_4219
             ..a_resumable_chat_in(plane.path())
         },
     );
-    chats.begin_put_back(&record, &|_| None);
+    chats.begin_put_back(&record, &|_| None, &|_| false);
     let started = |chat: &str, run: &str| Relayed {
         chat: chat.to_owned(),
         run: run.to_owned(),
