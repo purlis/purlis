@@ -12,7 +12,7 @@ fn on_a_cluster(cluster: ClusterFacts) -> Facts {
         elsewhere: None,
         connect: None,
         pool: None,
-        identity: Identity::None,
+        identity: Identity::signed_out_of_github(),
         repos: true,
         cluster,
     }
@@ -86,7 +86,7 @@ fn a_cluster_has_the_seven_steps_of_the_ruling_in_order() {
             "Install",
             "Pool",
             "Sign-ins",
-            "Agent identity",
+            "Forge sign-in",
             "Try it"
         ]
     );

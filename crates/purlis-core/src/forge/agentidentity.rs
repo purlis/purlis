@@ -656,6 +656,20 @@ pub struct HostFound {
 /// out: it is shown to the person.
 #[must_use]
 pub fn hosts_of_the_project(root: &Path) -> Vec<HostFound> {
+    found_in(root, super::host_of)
+}
+
+/// **The servers the project's clones have remotes on** (#8244): as [`hosts_of_the_project`], but
+/// each named as forge accounts are kept (`forge::server_of`): `host:port` for an HTTPS remote that
+/// names a port, which is another server than the host's default (#1850), else the host alone.
+#[must_use]
+pub fn servers_of_the_project(root: &Path) -> Vec<HostFound> {
+    found_in(root, super::server_of)
+}
+
+/// Each remote of the project's clones once, sorted: its forge where purlis knows one, else what
+/// `named` reads from its URL.
+fn found_in(root: &Path, named: fn(&str) -> String) -> Vec<HostFound> {
     let known = super::known(root);
     let mut hosts: Vec<HostFound> = remote_lines(root)
         .iter()
@@ -668,7 +682,7 @@ pub fn hosts_of_the_project(root: &Path) -> Vec<HostFound> {
                         host: forge.host,
                         kind: Some(forge.kind),
                     }),
-                    None => Some(super::host_of(url))
+                    None => Some(named(url))
                         .filter(|host| super::host_ok(host))
                         .map(|host| HostFound { host, kind: None }),
                 })

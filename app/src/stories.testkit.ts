@@ -342,6 +342,93 @@ export function expectFocusInSight(): void {
   );
 }
 
+/**
+ * **A menu or a tooltip is drawn whole** (R-392, #8117): its box has a size, and at each of its
+ * four corners and its centre what is drawn is the surface itself, so nothing clips it (a Panel
+ * isolated with `overflow: hidden`, say) and nothing is drawn over it. A tooltip under the
+ * keyboard takes no pointer (`tooltip.css`), and nothing that takes none is found at a point,
+ * so it takes one while it is measured. `step` names where in the story; `over`, the parts that
+ * might be drawn over it (a sticky line, a bar), each probed where it crosses the surface.
+ *
+ * **Call it once the surface has settled** (`untilSettled`), never inside `waitFor`: a tooltip's
+ * pointer is set and put back on its element, and `waitFor` runs its check again on every
+ * change in the document, so a check that fails would run for ever and the story never end.
+ */
+export function expectDrawnWhole(
+  surface: HTMLElement,
+  step: string,
+  over: readonly Element[] = [],
+): void {
+  const box = surface.getBoundingClientRect();
+  if (box.width === 0 || box.height === 0) throw new Error(`${step}: it is not drawn`);
+  // A rounded corner's point is taken inside its curve: a corner of radius r leaves r(1 - 1/√2)
+  // of its square outside the shape, and a point there is the page behind it.
+  const drawn = getComputedStyle(surface);
+  // A corner is read as the length it is drawn at; one a stylesheet writes as an expression the
+  // browser does not resolve here (`min(8px, 50%)`, the Purlis themes' `--radius-lg`) is taken
+  // at the most it can be, half the box's shorter side.
+  const most = Math.min(box.width, box.height) / 2;
+  const inset = (radius: string) => {
+    const px = /^\d+(\.\d+)?px$/.test(radius.trim()) ? parseFloat(radius) : most;
+    return Math.ceil(Math.min(px, most) * 0.3) + 2;
+  };
+  const [tl, tr, bl, br] = [
+    drawn.borderTopLeftRadius,
+    drawn.borderTopRightRadius,
+    drawn.borderBottomLeftRadius,
+    drawn.borderBottomRightRadius,
+  ].map(inset);
+  const points: [string, number, number][] = [
+    ["its top left corner", box.left + tl, box.top + tl],
+    ["its top right corner", box.right - tr, box.top + tr],
+    ["its bottom left corner", box.left + bl, box.bottom - bl],
+    ["its bottom right corner", box.right - br, box.bottom - br],
+    ["its centre", (box.left + box.right) / 2, (box.top + box.bottom) / 2],
+    // Where a part that might be drawn over it (`over`) crosses it, the middle of that crossing.
+    ...over.flatMap((part): [string, number, number][] => {
+      const at = part.getBoundingClientRect();
+      const left = Math.max(at.left, box.left);
+      const right = Math.min(at.right, box.right);
+      const top = Math.max(at.top, box.top);
+      const bottom = Math.min(at.bottom, box.bottom);
+      return left < right && top < bottom
+        ? [[`where ${describe(part)} crosses it`, (left + right) / 2, (top + bottom) / 2]]
+        : [];
+    }),
+  ];
+  // Only a surface that takes no pointer is changed while it is measured.
+  const takesNone = getComputedStyle(surface).pointerEvents === "none";
+  const was = surface.style.pointerEvents;
+  if (takesNone) surface.style.pointerEvents = "auto";
+  // Under a modal, React Aria makes the rest of the window inert, and an inert element is never
+  // found at a point: a part drawn over a dialog would go unseen. While measured, nothing is.
+  const inert = [...document.querySelectorAll<HTMLElement>("[inert]")];
+  for (const element of inert) element.inert = false;
+  try {
+    const cut = points.flatMap(([where, x, y]) => {
+      const there = document.elementFromPoint(x, y);
+      return there !== null && (there === surface || surface.contains(there))
+        ? []
+        : [
+            `${where} is ${there === null ? "outside the window" : `under ${describe(there)}`}` +
+              // What is drawn there, top first, so a failure says what lies over what.
+              ` (at ${Math.round(x)},${Math.round(y)}: ${document
+                .elementsFromPoint(x, y)
+                .slice(0, 3)
+                .map(describe)
+                .join(" over ")})`,
+          ];
+    });
+    if (cut.length > 0)
+      throw new Error(
+        `${step}: ${cut.join("; ")} (${boxSaid(box)}, corners ${drawn.borderRadius})`,
+      );
+  } finally {
+    for (const element of inert) element.inert = true;
+    if (takesNone) surface.style.pointerEvents = was;
+  }
+}
+
 /** A box, rounded, as `x,y wxh`. */
 function boxSaid(box: DOMRect): string {
   const r = Math.round;

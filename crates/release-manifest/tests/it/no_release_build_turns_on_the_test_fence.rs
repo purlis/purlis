@@ -1,13 +1,17 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! No build `release.yml` makes turns on the test fence (#1517).
+//! No build `release.yml` makes turns on the test fence (#1517), nor a feature that is not a
+//! test's and still never ships: the app's Web Inspector (FS-W9, #7899).
 //!
 //! The fence is purlis-core's `fenced` feature (`src/fence.rs`): a build that carries it dies
 //! rather than act on a project outside the tree its run was given, and it also relaxes which
 //! folders a provider's program may be run from, because every test fixture lives in a temp
 //! folder. Both are right for a test and wrong for anything a person installs. The app's `e2e`
-//! feature carries the fence too, and `test-support` opens a seam only tests may call.
+//! feature carries the fence too, and `test-support` opens a seam only tests may call. Tauri's
+//! `devtools` opens Safari's Web Inspector on the window, through a private API on macOS: the
+//! app's `inspect` turns it on for a build measured on the operator's machine, and nothing
+//! anyone is given carries it, whether through `inspect` or by asking `tauri` for it directly.
 //!
 //! Cargo turns a feature on in three ways, and each is held here:
 //! - a build command names it (`--features`, `-F`, `--all-features`), in the workflow or in the
@@ -22,8 +26,12 @@ use std::path::PathBuf;
 
 use workflow::{release_jobs, run_lines};
 
-/// The features that make a build a test build.
-const TEST_ONLY: [&str; 3] = ["fenced", "e2e", "test-support"];
+/// The features no shipped build carries: those that make a build a test build, and the Web
+/// Inspector, which is not a test's but is only for a build measured on the operator's machine
+/// (FS-W9, #7899): the app's `inspect`, and Tauri's own `devtools` it turns on, which uses a
+/// private API on macOS. Matched by name in any package, so `tauri/devtools` asked for straight
+/// from Tauri is caught as surely as `inspect` is.
+const NEVER_SHIPPED: [&str; 5] = ["fenced", "e2e", "test-support", "inspect", "devtools"];
 
 fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -122,7 +130,7 @@ fn members() -> Vec<String> {
         .collect()
 }
 
-/// What in one crate's manifest turns a test-only feature on for a plain build.
+/// What in one crate's manifest turns a feature that never ships on for a plain build.
 fn what_turns_the_fence_on(member: &str, text: &str) -> Vec<String> {
     let mut problems = Vec::new();
     let mut section = String::new();
@@ -132,7 +140,7 @@ fn what_turns_the_fence_on(member: &str, text: &str) -> Vec<String> {
             section = line.to_owned();
             continue;
         }
-        let names_one = TEST_ONLY
+        let names_one = NEVER_SHIPPED
             .iter()
             .any(|f| line.contains(&format!("\"{f}\"")) || line.contains(&format!("/{f}\"")));
         // `[dependencies]`, `[build-dependencies]` and each `[target.….dependencies]`.
@@ -204,6 +212,11 @@ fn the_readers_see_a_fence_turned_on() {
     let tests_only =
         "[dev-dependencies]\npurlis-core = { workspace = true, features = [\"fenced\"] }\n";
     assert!(what_turns_the_fence_on("x", tests_only).is_empty());
+    // Tauri's Web Inspector, asked for straight from Tauri or through a default feature.
+    let inspector = "[dependencies]\ntauri = { version = \"2\", features = [\"devtools\"] }\n";
+    assert_eq!(what_turns_the_fence_on("x", inspector).len(), 1);
+    let inspector_by_default = "[features]\ndefault = [\"x\", \"tauri/devtools\"]\n";
+    assert_eq!(what_turns_the_fence_on("x", inspector_by_default).len(), 1);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -240,8 +253,9 @@ fn metadata() -> serde_json::Value {
     serde_json::from_slice(&out.stdout).expect("cargo metadata prints JSON")
 }
 
-/// Every `(package, feature)` a plain build of `shipped` turns on among the workspace's own
-/// packages, from `cargo metadata --no-deps`'s JSON.
+/// Every `(package, feature)` a plain build of `shipped` turns on, from `cargo metadata
+/// --no-deps`'s JSON: followed through the workspace's own packages, and, for a package outside
+/// it (Tauri), the features the workspace asks of it, which that JSON does not follow further.
 fn resolved(
     meta: &serde_json::Value,
     shipped: &[&str],
@@ -315,10 +329,12 @@ fn resolved(
                 }
             }
             Turn::Feature(name, feature) => {
-                let Some(pkg) = find(&name) else { continue };
+                // Recorded before the package is looked for: a feature asked of a package outside
+                // the workspace, such as `tauri/devtools`, is one a build turns on too.
                 if !on.insert((name.clone(), feature.clone())) {
                     continue;
                 }
+                let Some(pkg) = find(&name) else { continue };
                 let Some(list) = pkg["features"][&feature].as_array() else {
                     // No such feature: an optional dependency's implicit one, or nothing.
                     todo.push(Turn::Dep(name.clone(), feature));
@@ -349,16 +365,16 @@ fn resolved(
     on
 }
 
-/// The test-only features among `on`.
-fn test_only(on: &std::collections::BTreeSet<(String, String)>) -> Vec<String> {
+/// The features among `on` that never ship.
+fn never_shipped(on: &std::collections::BTreeSet<(String, String)>) -> Vec<String> {
     on.iter()
-        .filter(|(_, f)| TEST_ONLY.contains(&f.as_str()))
+        .filter(|(_, f)| NEVER_SHIPPED.contains(&f.as_str()))
         .map(|(p, f)| format!("{p}/{f}"))
         .collect()
 }
 
 #[test]
-fn the_features_a_release_build_resolves_hold_no_test_feature() {
+fn the_features_a_release_build_resolves_hold_none_that_never_ships() {
     let meta = metadata();
     let on = resolved(&meta, &SHIPPED);
     for shipped in SHIPPED {
@@ -369,8 +385,10 @@ fn the_features_a_release_build_resolves_hold_no_test_feature() {
     }
     // A reader that never reached purlis-core would pass for the wrong reason.
     assert!(on.iter().any(|(p, _)| p == "purlis-core"), "{on:?}");
-    let found = test_only(&on);
+    let found = never_shipped(&on);
     assert!(found.is_empty(), "a release build turns on {found:?}");
+    // Tauri's own features are read too, or `tauri/devtools` would pass unseen.
+    assert!(on.iter().any(|(p, _)| p == "tauri"), "{on:?}");
 }
 
 #[test]
@@ -386,7 +404,7 @@ fn the_resolver_follows_a_feature_through_a_default_a_dependency_and_the_workspa
         "features": {"default": ["x"], "x": ["purlis-core/fenced"]}
     }]});
     assert_eq!(
-        test_only(&resolved(&via_default, &["purlis-app"])),
+        never_shipped(&resolved(&via_default, &["purlis-app"])),
         ["purlis-core/fenced"]
     );
     // `[workspace.dependencies]` asking for it reaches the member's dependency entry.
@@ -396,7 +414,7 @@ fn the_resolver_follows_a_feature_through_a_default_a_dependency_and_the_workspa
         "features": {}
     }]});
     assert_eq!(
-        test_only(&resolved(&via_workspace, &["purlis-cli"])),
+        never_shipped(&resolved(&via_workspace, &["purlis-cli"])),
         ["purlis-core/test-support"]
     );
     // Through another member.
@@ -410,7 +428,7 @@ fn the_resolver_follows_a_feature_through_a_default_a_dependency_and_the_workspa
         "features": {}
     }]});
     assert_eq!(
-        test_only(&resolved(&via_member, &["purlis-cli"])),
+        never_shipped(&resolved(&via_member, &["purlis-cli"])),
         ["purlis-core/fenced"]
     );
     // A dev-dependency is not built by `cargo build`.
@@ -419,7 +437,38 @@ fn the_resolver_follows_a_feature_through_a_default_a_dependency_and_the_workspa
         "dependencies": [{"name": "purlis-core", "kind": "dev", "optional": false, "uses_default_features": true, "features": ["fenced"], "rename": null}],
         "features": {}
     }]});
-    assert!(test_only(&resolved(&dev_only, &["purlis-cli"])).is_empty());
+    assert!(never_shipped(&resolved(&dev_only, &["purlis-cli"])).is_empty());
+    // Tauri's Web Inspector, a package outside the workspace, asked for straight from Tauri or
+    // through a default feature.
+    let tauri = |features: serde_json::Value| serde_json::json!({"name": "tauri", "kind": null, "optional": false, "uses_default_features": true, "features": features, "rename": null});
+    let inspector = serde_json::json!({"packages": [{
+        "name": "purlis-app",
+        "dependencies": [tauri(serde_json::json!(["devtools"]))],
+        "features": {}
+    }]});
+    assert_eq!(
+        never_shipped(&resolved(&inspector, &["purlis-app"])),
+        ["tauri/devtools"]
+    );
+    let inspector_by_default = serde_json::json!({"packages": [{
+        "name": "purlis-app",
+        "dependencies": [tauri(serde_json::json!([]))],
+        "features": {"default": ["x"], "x": ["tauri/devtools"]}
+    }]});
+    assert_eq!(
+        never_shipped(&resolved(&inspector_by_default, &["purlis-app"])),
+        ["tauri/devtools"]
+    );
+    // The app's own `inspect`, named as a default.
+    let inspect_by_default = serde_json::json!({"packages": [{
+        "name": "purlis-app",
+        "dependencies": [tauri(serde_json::json!([]))],
+        "features": {"default": ["inspect"], "inspect": ["tauri/devtools"]}
+    }]});
+    assert_eq!(
+        never_shipped(&resolved(&inspect_by_default, &["purlis-app"])),
+        ["purlis-app/inspect", "tauri/devtools"]
+    );
 }
 
 #[test]

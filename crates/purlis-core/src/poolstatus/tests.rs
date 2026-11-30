@@ -132,6 +132,7 @@ fn a_standing_read_off_the_wire_shows_no_host_user_path_or_key() {
                 },
             ],
             rtt_ms: None,
+            last_found: Some(leak.to_owned()),
         };
 
         let shown = sent.checked().expect("its pool's name is a pool's");
@@ -160,4 +161,30 @@ fn a_pool_named_like_a_host_or_a_path_is_no_pool() {
         };
         assert_eq!(sent.checked(), None, "{leak:?}");
     }
+}
+
+#[test]
+fn a_pool_says_what_its_last_check_found_in_a_word_of_its_own() {
+    let found = |word: &str| Standing {
+        last_found: Some(word.to_owned()),
+        ..Standing::of("lab", None).expect("a pool's name")
+    };
+
+    let no_answer = found("no-answer").checked().expect("a pool's name");
+    let passed = found("passed").checked().expect("a pool's name");
+    let unheard = found("build.example.com").checked().expect("a pool's name");
+
+    assert!(
+        no_answer
+            .lines()
+            .contains(&"Last check found: no-answer".to_owned()),
+        "{:?}",
+        no_answer.lines()
+    );
+    assert!(
+        passed.lines().contains(&"Last check: passed".to_owned()),
+        "{:?}",
+        passed.lines()
+    );
+    assert_eq!(unheard.last_found, None);
 }

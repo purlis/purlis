@@ -1074,8 +1074,10 @@ export const commands = {
 	/**
 	 *  **The person's press** of a held act, as the window: the first press asks once more, the second
 	 *  (naming the nonce the first returned) performs, with the person's own sign-in, exactly the act
-	 *  the row showed (`digest`). Where the forge refuses, the ask waits again and the refusal is
-	 *  said.
+	 *  the row showed (`digest`). Where it fails, the failure is said: a push the forge refused for
+	 *  good, or whose outcome is not known, ends the ask and its chat is told; one that may work if
+	 *  pressed again (a timeout, a server error, a rate limit, a missing CI-file sign-in, a commit
+	 *  that could not be fetched to check it) waits again.
 	 */
 	pressHeldAct: (plane: PlaneId, ask: number, digest: string, nonce: string | null) => typedError<HeldPress, string>(__TAURI_INVOKE("press_held_act", { plane, ask, digest, nonce })),
 	/**  **Don't**, on a held act: the ask is put away and nothing is done. */
@@ -2420,45 +2422,18 @@ export const commands = {
 	 */
 	signingRemoveEverywhere: () => typedError<SigningDone[], string>(__TAURI_INVOKE("signing_remove_everywhere")),
 	/**
-	 *  **What the Agent identity tab draws**, read fresh. Each row proves itself against GitHub, so
-	 *  it shows what it acts as now.
+	 *  **What the Agent identity tab draws**, read fresh: the project file's lines and the names of the
+	 *  keys an unfinished App left. Since One login it only inspects and removes (#8244): no App's key
+	 *  is used to get a token, and GitHub is not asked.
 	 */
 	agentIdentities: (plane: PlaneId) => typedError<IdentitiesShown, string>(__TAURI_INVOKE("agent_identities", { plane })),
 	/**
-	 *  **Makes the App on GitHub**: the page opened in the person's browser, its one redirect taken,
-	 *  the key stored, and the page for choosing its repos opened. `owner` is the account's name, an
-	 *  organisation's, or with `personal` the person's own. Answers the client id.
-	 */
-	agentIdentityCreate: (plane: PlaneId, attempt: string, owner: string, personal: boolean, workflows: boolean) => typedError<string, string>(__TAURI_INVOKE("agent_identity_create", { plane, attempt, owner, personal, workflows })),
-	/**  Stop making the App: the listener closes at once, and nothing is kept. */
-	agentIdentityCreateCancel: (attempt: string) => __TAURI_INVOKE<void>("agent_identity_create_cancel", { attempt }),
-	/**
-	 *  **Opens GitHub's page again** for the try under way. The page's address never reaches the
-	 *  window.
-	 */
-	agentIdentityReopen: () => typedError<null, string>(__TAURI_INVOKE("agent_identity_reopen")),
-	/**
-	 *  **Finishes making the App from the address the browser ended on**: for when GitHub
-	 *  made the App and its redirect never reached the listener, or reached it unmatched. The person
-	 *  pasted the address themselves, so its code is taken without the `state`, and is still held to
-	 *  what was asked: the owner named, the permissions, no events. A try still waiting on GitHub is
-	 *  stopped once the address reads, and not before. Then as [`agent_identity_create`].
-	 */
-	agentIdentityCreateFromAddress: (plane: PlaneId, address: string, owner: string, personal: boolean, workflows: boolean) => typedError<string, string>(__TAURI_INVOKE("agent_identity_create_from_address", { plane, address, owner, personal, workflows })),
-	/**  **How an App stands on GitHub**, asked as the tab waits for it to be installed. Changes nothing. */
-	agentIdentityStand: (plane: PlaneId, app: string) => typedError<IdentityStand, string>(__TAURI_INVOKE("agent_identity_stand", { plane, app })),
-	/**  **The exact lines Finish adds** (Q11), from the one source Finish writes from. */
-	agentIdentityLines: (app: string, personas: string[]) => typedError<string, string>(__TAURI_INVOKE("agent_identity_lines", { app, personas })),
-	/**
-	 *  **Finish** (Q11, Q17): proves a real token first, so a failed proof writes nothing, then adds
-	 *  the lines, then allows them on this machine. A persona with anything else waiting for an Allow
-	 *  isn't allowed here, nor is the default persona, whose Allow reaches every chat that names no
-	 *  persona: only these lines were shown, so those stay the person's own Allow.
-	 */
-	agentIdentityFinish: (plane: PlaneId, app: string, personas: string[], shown: string) => typedError<IdentityFinished, string>(__TAURI_INVOKE("agent_identity_finish", { plane, app, personas, shown })),
-	/**
 	 *  **Removes an identity at once** (Q13): key, tool lines and live tokens, of what this flow
 	 *  made. What remains on GitHub's side is the App itself, and the answer names its page.
+	 * 
+	 *  That page is the one thing it asks GitHub (ADR 0128, amended 2026-11-30): [`core::stand`] signs
+	 *  the App's JWT with its kept key and reads who the App is and where it is installed. It mints
+	 *  no installation token, so nothing here can act on a repo.
 	 */
 	agentIdentityRemove: (plane: PlaneId, app: string) => typedError<IdentityRemoved, string>(__TAURI_INVOKE("agent_identity_remove", { plane, app })),
 	/**
@@ -4582,6 +4557,12 @@ export const commands = {
 	 */
 	poolSetupTryNow: (plane: PlaneId) => typedError<PoolSetupShown, string>(__TAURI_INVOKE("pool_setup_try_now", { plane })),
 	/**
+	 *  **Where pool `pool`'s link stands now** (#7865 part 1), for the status bar's strip: what
+	 *  `purlis pool status` says, read from the links this window keeps. It reaches no machine, so the
+	 *  tab may ask it each second.
+	 */
+	poolSetupStanding: (pool: string) => typedError<PoolSetupStanding, string>(__TAURI_INVOKE("pool_setup_standing", { pool })),
+	/**
 	 *  **Forget the pool an add refused** (#7191), from the status bar: no pool was made, so the
 	 *  refusal Pool setup keeps is all there is to forget. Nothing on any machine is touched.
 	 */
@@ -4793,8 +4774,8 @@ export const commands = {
 	poolSetupTryCancel: (pool: string) => __TAURI_INVOKE<void>("pool_setup_try_cancel", { pool }),
 	/**
 	 *  **How each pool this machine keeps stands in the chat picker of `plane`** (#4484): read from
-	 *  what this machine keeps and the plane's personas, with nothing asked of Docker or a runner.
-	 *  It changes nothing.
+	 *  what this machine keeps and its forge accounts (#8244), with nothing asked of Docker, a runner
+	 *  or the keychain. A plane that isn't open is refused. It changes nothing.
 	 */
 	poolSetupInThePicker: (plane: PlaneId) => typedError<PoolInPicker[], string>(__TAURI_INVOKE("pool_setup_in_the_picker", { plane })),
 	/**
@@ -6384,6 +6365,8 @@ export const SKILL_RUNS_PANEL = "runs" as const;
 export const SKILL_STUDIO_IN = "skills.studio:" as const;
 
 export const SPECIMEN_BUSY = "purlis is drawing another theme specimen, and draws one at a time: ask again in a moment" as const;
+
+export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done"] as const;
 
 export const TASK_SCREENS_KEPT_FOR_DAYS = 30 as const;
 
@@ -11970,17 +11953,6 @@ export type HowFailed =
 export type IdentitiesShown = {
 	rows: IdentityRow[],
 	pending: IdentityPending[],
-	owners: IdentityOwner[],
-	personas: string[],
-};
-
-/**  What Finish did. */
-export type IdentityFinished = {
-	row: IdentityRow,
-	/**  What it read as proof. */
-	read: string | null,
-	/**  Personas with an Allow of their own still to give: Finish allows only what it showed. */
-	to_allow: string[],
 };
 
 /**  Where one of a vault's identity variables is read from now (#237). */
@@ -11992,18 +11964,9 @@ export type IdentityHeld =
 /**  Nowhere: the vault cannot be read. */
 "unset";
 
-/**  An owner the App can be made under. */
-export type IdentityOwner = {
-	name: string,
-	/**  The person's own account, as their forge sign-in says. */
-	personal: boolean,
-};
-
-/**  An App whose key is kept and whose lines Finish hasn't written. */
+/**  An App whose key is kept and whose lines were never written: made, and its setup never finished. */
 export type IdentityPending = {
 	app: string,
-	stand: IdentityStand | null,
-	trouble: string | null,
 };
 
 /**  What a removal left, for the row to say. */
@@ -12013,34 +11976,16 @@ export type IdentityRemoved = {
 };
 
 /**
- *  One App's row (Q6, Q17): what it acts as, on how many repos, and for whom. A forge host has
- *  one, or one per owner where a project's repos are under several.
+ *  One App's row (Q6): which App, and for whom. A forge host has one, or one per owner where a
+ *  project's repos are under several.
  */
 export type IdentityRow = {
 	host: string,
 	/**  The App's public client id. */
 	app: string,
 	personas: string[],
-	/**  What it acts as, where GitHub could say. */
-	acts_as: string | null,
-	repos: number | null,
-	/**  The App's page on GitHub, where it is deleted. */
-	settings_page: string | null,
-	/**  Why GitHub couldn't say. The row stays, and can still be removed. */
-	trouble: string | null,
 	/**  A line this flow didn't write: shown, never read with, and removed in the project file. */
 	by_hand: boolean,
-};
-
-/**  An App as GitHub says it is, before Finish. */
-export type IdentityStand = {
-	acts_as: string,
-	owner: string,
-	installed: boolean,
-	/**  Whether it may change CI workflows too. */
-	workflows: boolean,
-	install_page: string,
-	settings_page: string,
 };
 
 /**  One save setting as the project has it: its value, and the file that decided it. */
@@ -12229,6 +12174,12 @@ export type Kept =
 "cut" | 
 /**  None of it: the record holds no brief. */
 "missing";
+
+/**
+ *  Why purlis's last look kept a task's folder ([`purlis_core::dispatchrecord::Kept`],
+ *  mirrored for the bindings). The window says each in its words.
+ */
+export type KeptBecause = "chat_open" | "uncommitted" | "ahead" | "unasked" | "closed_not_on_origin" | "ignored" | "linked_into" | "own_git_state" | "other_branch" | "unread";
 
 /**
  *  One **Keep blocked** a person answered here (#1700): what the Inbox's look back lists beside
@@ -15621,6 +15572,16 @@ export type PoolSetupFailed = {
 	step: string | null,
 };
 
+/**
+ *  **A forge host to sign in to** (#8244): its kind (`github`, `gitlab`), its host, and whether it
+ *  has a browser sign-in; where it has none, the window signs in with a token.
+ */
+export type PoolSetupForge = {
+	kind: string,
+	host: string,
+	browser: boolean,
+};
+
 /**  A host key, as Connect shows it (#6266). */
 export type PoolSetupKey = {
 	algorithm: string,
@@ -15782,6 +15743,30 @@ export type PoolSetupSizes = {
 	profiles: PoolSetupProfileSize[],
 };
 
+/**
+ *  **Where a pool's link stands, as the status bar's strip reads it** (#7865): the core's
+ *  [`purlis_core::poolstatus::Standing`], in words of its fixed sets and numbers alone.
+ */
+export type PoolSetupStanding = {
+	/**
+	 *  `linked`, `connecting`, `unreachable`, `refused`, `host-key-changed`, `key-changed`,
+	 *  `runner-gone` or `not-linked`.
+	 */
+	state: string,
+	/**  Why the last try failed, as its step line says it. */
+	cause: string | null,
+	/**  The tries since the link was last up that failed. */
+	attempt: number,
+	/**  How long until the next try, where one is due. */
+	next_try_in_ms: number | null,
+	/**  The last link's steps, `link_dial` last. */
+	last_link: PoolSetupStepTime[],
+	/**  The round trip the link's last answered ping measured. */
+	rtt_ms: number | null,
+	/**  What the window's last check of the pool's machine found: a cause word, or `passed`. */
+	last_found: string | null,
+};
+
 /**  One step as it stands. */
 export type PoolSetupStep = {
 	id: string,
@@ -15814,6 +15799,17 @@ export type PoolSetupStep = {
 	undo: PoolSetupSee | null,
 	/**  What Set up Docker on another machine, or Connect again, opens Connect with (#6268). */
 	prefill: PoolSetupPrefill | null,
+	/**  The forge host Forge sign-in signs in to (#8244), where the person is signed out there. */
+	forge: PoolSetupForge | null,
+};
+
+/**  One step of a pool's last link, and how long it took. */
+export type PoolSetupStepTime = {
+	/**  The step's name, as the step contract says it (`link_dial`). */
+	step: string,
+	/**  `done`, `refused`, `cancelled` or `gave_up`. */
+	outcome: string,
+	ms: number,
 };
 
 /**  The TLS files named for a `tcp://` machine, as Connect's Options show them (#6267). */
@@ -15834,12 +15830,6 @@ export type PoolSetupTried = {
 	failed: PoolSetupFailed | null,
 	/**  The person cancelled it (#4976): nothing was kept, and its chat is closed. */
 	cancelled: boolean,
-	/**
-	 *  What Try it proved of the agent's identity itself (#4490), for the identity's line: a
-	 *  read-only token GitHub made for the App, read with and revoked. None where the identity
-	 *  step's own line stands: no App of Agent identity's, no repo, or a step not done.
-	 */
-	identity: PoolSetupCheck | null,
 	/**
 	 *  **The link's round trip** (#6272, ADR 0123 §6), measured once a chat started on a pool on
 	 *  another machine: `about` is `link`. None for a pool on this machine.
@@ -17709,6 +17699,11 @@ export type RowWorktree = {
 	 *  still stands in it.
 	 */
 	discard: boolean,
+	/**
+	 *  Why purlis's last look kept its folder, as its record says (#8021, D26.7). Empty once
+	 *  it is taken away, and where no look kept it.
+	 */
+	kept: KeptBecause[],
 };
 
 /**  **A rule an offer made**, as the window tells it once the ask's answer went through. */
@@ -20654,7 +20649,8 @@ export type SlowMoment =
  *  while `hot` chats were working, with the tab in front (`front`) and whether a view of a
  *  chat was opening, and what the window's thread did in that frame (felt speed round 4,
  *  H9; #7891): `render_ms`, what React's renders of the measured regions took of the gap,
- *  and the top five of each, the regions whose renders took longest by their own time
+ *  `terminal_ms`, what the terminals took to parse what they were written (#7899), and the
+ *  top five of each, the regions whose renders took longest by their own time
  *  (`react`), the core's events handled, each once (`events`), the calls of their listeners
  *  (`listeners`), the answers handled (`answers`) and what happened that costs a frame
  *  (`marks`), by name and count.
@@ -20662,7 +20658,7 @@ export type SlowMoment =
  *  locked screen, a display asleep, or a window covered whole that WebKit did not report as
  *  hidden).
  */
-{ kind: "stall"; ms: number; at: number | null; window: string; hot: number; front: string | null; opening: boolean; dark: boolean; render_ms: number; react: StallRendered[]; events: StallCounted[]; listeners: StallCounted[]; answers: StallCounted[]; marks: StallCounted[] } | 
+{ kind: "stall"; ms: number; at: number | null; window: string; hot: number; front: string | null; opening: boolean; dark: boolean; render_ms: number; terminal_ms: number; react: StallRendered[]; events: StallCounted[]; listeners: StallCounted[]; answers: StallCounted[]; marks: StallCounted[] } | 
 /**
  *  The core's main thread ran a ping `ms` after it was asked to at `at`, busy with the
  *  command `running` when the wait was noticed (`crate::mainwatch`). The core writes it; the
@@ -21700,14 +21696,12 @@ export type TaskFile = {
 	also: string[],
 };
 
-/**  What a merge did. */
+/**
+ *  What a merge did: the branch it merged. What becomes of the task's folder is not known yet:
+ *  its tidy runs after the merge has answered (#8021), and its record says.
+ */
 export type TaskMerged = {
 	branch: string,
-	/**
-	 *  Whether the task's folder was taken away now that its branch is merged: it held
-	 *  nothing else. One holding an ignored file of the task's stays, with Discard.
-	 */
-	folder_removed: boolean,
 };
 
 /**  A question a task is paused on, as the window shows it to be answered (#1496). */

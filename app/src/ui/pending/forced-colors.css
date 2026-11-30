@@ -1,0 +1,10 @@
+/* Copyright 2026 Purlis */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/* **The pending family in forced colours** (R-448, #3387): its mark is drawn in the words'
+   system colour, as its words are, and still turns (reduced motion is the motion tokens'). */
+@media (forced-colors: active) {
+  [data-scope="pending"][data-part="mark"] {
+    color: CanvasText;
+  }
+}

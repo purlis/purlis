@@ -11,8 +11,9 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
+use purlis_core::askoutcome::{Answer, Outcome};
 use purlis_core::forge::Kind;
 use purlis_core::heldact::{
     Asked, BaseObjects, FetchingTrees, HeldActs, NotDone, PushCheck, Quarantine, Refused,
@@ -281,6 +282,12 @@ fn a_press_that_could_not_check_leaves_the_ask_waiting_and_pressing_again_reads_
     let forge = Fake::github();
     forge.with(|f| f.default = Some((base("main"), s.read.clone())));
     let (second, rec, held) = (Second::there(), Rec::acme(), HeldActs::default());
+    // What the chat is told of each ending (#7691).
+    let told: Arc<Mutex<Vec<Answer>>> = Arc::default();
+    let keep = told.clone();
+    held.tell_endings_to(Arc::new(move |_, outcome| {
+        keep.lock().unwrap().push(outcome.answer);
+    }));
     let requested = Requested::CiPush {
         repo: repo("acme/app"),
         branch: base("work"),
@@ -307,18 +314,50 @@ fn a_press_that_could_not_check_leaves_the_ask_waiting_and_pressing_again_reads_
         id,
         &digest,
     );
-    let Err(NotDone::Refused(why @ Refused::CannotCheck(_))) = &pressed else {
+    let Err(waits @ NotDone::Waits(Refused::CannotCheck(_))) = &pressed else {
         panic!("could not check: {pressed:?}")
     };
-    assert!(!why.to_string().contains("fatal"), "{why}");
+    let said = waits.to_string();
+    assert!(!said.contains("fatal"), "{said}");
+    // Its own words: never that the ask is withdrawn, since it waits (#7691).
+    assert!(!said.contains("withdrawn"), "{said}");
+    assert!(said.contains("the ask waits: press it again"), "{said}");
     assert!(held.shown(id).is_some(), "the ask waits for a press again");
+    assert!(
+        told.lock().unwrap().is_empty(),
+        "nothing ended, so the chat is told nothing"
+    );
     assert!(forge.log().is_empty(), "{:?}", forge.log());
     // Pressed again once the forge answers, the push is read against main now: the branch is
     // behind it, which is the real verdict, and nothing is sent.
     let (_, digest) = held.shown(id).unwrap();
     let pressed = press(&held, &world(&forge, &fetching, &second, &rec), id, &digest);
-    let Err(NotDone::Refused(Refused::Behind(_))) = &pressed else {
+    let Err(NotDone::Refused(Refused::Behind(named))) = &pressed else {
         panic!("read against main now: {pressed:?}")
     };
+    assert_eq!(named, "main");
     assert!(forge.log().is_empty(), "{:?}", forge.log());
+    // The ask is withdrawn, and the chat is told its branch is behind main, with the remedy.
+    assert!(held.shown(id).is_none());
+    let told = told.lock().unwrap();
+    assert_eq!(
+        told.as_slice(),
+        [Answer::Behind {
+            base: "main".to_owned()
+        }]
+    );
+    let line = Outcome {
+        about: purlis_core::askoutcome::About::HeldAct {
+            ask: id,
+            act: "CI-file push".to_owned(),
+            repo: "acme/app".to_owned(),
+            named: "work".to_owned(),
+        },
+        answer: told[0].clone(),
+    }
+    .line();
+    assert!(
+        line.contains("run `purlis worktree update --merge`, then push again"),
+        "{line}"
+    );
 }

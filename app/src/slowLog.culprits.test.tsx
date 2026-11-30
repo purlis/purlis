@@ -8,7 +8,17 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { commands, type SlowMoment } from "./bindings";
 import { timed } from "./answerWatch";
 import { listen } from "./here";
-import { Measured, marked, useMarkedOnChange, useMarkedOnMount, watchForStalls } from "./slowLog";
+import {
+  Measured,
+  STALL_MS,
+  STAMP,
+  marked,
+  timedTerminalWrites,
+  useMarkedOnChange,
+  useMarkedOnMount,
+  watchForStalls,
+} from "./slowLog";
+import * as reader from "../../tools/stall-causes.mjs";
 
 /**
  * **A stall names what the window's thread was doing in it** (felt speed round 4, H9; #7891), so
@@ -29,6 +39,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 /** Holds the thread for `ms` of real time, as a slow component does. */
@@ -333,6 +344,226 @@ describe("a stall's events and answers", () => {
     window.stop();
 
     expect(stall().answers.map((one) => one.name)).toEqual(["a", "b", "c", "d", "e"]);
+  });
+});
+
+describe("a stall's terminals", () => {
+  const bytes = new Uint8Array([0x41]);
+
+  // The thread's clock is the test's own, so what is counted is exact: `spend` is a task's work.
+  // It only goes forward, past every moment the real clock has given this module, as what it
+  // last named.
+  let clock = performance.now() + 1_000_000;
+  const spend = (ms: number) => {
+    clock += ms;
+  };
+  beforeEach(() => {
+    clock += 10_000;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** Runs every task asked for so far, and those they ask for in turn, in the order asked. */
+  async function runTasks(): Promise<void> {
+    for (let round = 0; round < 5; round++) await vi.runOnlyPendingTimersAsync();
+  }
+
+  /**
+   * A terminal as xterm is one: what it is written is parsed in a task of its own, a timer asked
+   * for as it is written, the write's callback called the moment it is parsed. `before`, when
+   * given, is a task the webview runs ahead of the parse, after the terminal's own start timer.
+   */
+  function aTerminal(parseMs: number, before?: () => void) {
+    return timedTerminalWrites((_bytes, parsed) => {
+      if (before) setTimeout(before);
+      setTimeout(() => {
+        spend(parseMs);
+        parsed?.();
+      });
+    });
+  }
+
+  it("say how long they took to parse what they were written in that frame", async () => {
+    const window = frames();
+    window.at(clock);
+    aTerminal(120)(bytes);
+    aTerminal(100)(bytes);
+    await runTasks();
+    window.at(clock);
+    window.stop();
+
+    expect(stall().terminal_ms).toBe(220);
+  });
+
+  it("do not count what the frame did after it wrote to them, before they began to parse: its drawing", async () => {
+    const window = frames();
+    window.at(clock);
+    aTerminal(100)(bytes);
+    spend(250);
+    await runTasks();
+    window.at(clock);
+    window.stop();
+
+    expect(stall().terminal_ms).toBe(100);
+  });
+
+  it("do not count a task this log does not name, run between two terminals' tasks", async () => {
+    const window = frames();
+    window.at(clock);
+    aTerminal(100)(bytes);
+    setTimeout(() => spend(250));
+    aTerminal(100)(bytes);
+    await runTasks();
+    window.at(clock);
+    window.stop();
+
+    expect(stall().terminal_ms).toBe(200);
+  });
+
+  it("do not count a listener's work run between their start and their parse", async () => {
+    mockIPC(() => null, { shouldMockEvents: true });
+    const stop = await listen("plane-changed", () => spend(250));
+    const window = frames();
+    window.at(clock);
+    aTerminal(100, () => void emit("plane-changed", {}))(bytes);
+    await runTasks();
+    window.at(clock);
+    window.stop();
+    stop();
+    clearMocks();
+
+    expect(stall().terminal_ms).toBe(100);
+  });
+
+  it("count a write parsed at once, as xterm parses the first after a key is typed", () => {
+    const window = frames();
+    window.at(clock);
+    timedTerminalWrites((_bytes, parsed) => {
+      spend(220);
+      parsed?.();
+    })(bytes);
+    window.at(clock);
+    window.stop();
+
+    expect(stall().terminal_ms).toBe(220);
+  });
+
+  it("do not count what a write's own callback does once it is parsed, in its terminal or the next", async () => {
+    const window = frames();
+    window.at(clock);
+    aTerminal(50)(bytes, () => spend(250));
+    aTerminal(50)(bytes);
+    await runTasks();
+    window.at(clock);
+    window.stop();
+
+    expect(stall().terminal_ms).toBe(100);
+  });
+
+  it("time a second write parsed in the same task from the first's end", async () => {
+    const window = frames();
+    window.at(clock);
+    // As xterm does: one timer for the first write, the second parsed in its task after it.
+    const queue: (() => void)[] = [];
+    const terminal = timedTerminalWrites((_bytes, parsed) => {
+      if (queue.length === 0)
+        setTimeout(() => {
+          for (const one of queue.splice(0)) one();
+        });
+      queue.push(() => {
+        spend(60);
+        parsed?.();
+      });
+    });
+    terminal(bytes, () => spend(100));
+    terminal(bytes);
+    await runTasks();
+    window.at(clock);
+    window.stop();
+
+    expect(stall().terminal_ms).toBe(120);
+  });
+
+  it("time a terminal written again in a later frame from its own task's start", async () => {
+    const window = frames();
+    const terminal = aTerminal(100);
+    window.at(clock);
+    terminal(bytes);
+    await runTasks();
+    window.at(clock);
+    setTimeout(() => spend(250));
+    terminal(bytes);
+    await runTasks();
+    window.at(clock);
+    window.stop();
+
+    expect(stall().terminal_ms).toBe(100);
+  });
+
+  it("do not count a parse they go on with after a frame is drawn, whose start nothing says", async () => {
+    const window = frames();
+    window.at(clock);
+    timedTerminalWrites((_bytes, parsed) => {
+      setTimeout(() => {
+        spend(10);
+        parsed?.();
+      });
+      // xterm goes on with what it was written in a later task, after a frame, when it is more
+      // than it parses in one.
+      setTimeout(() => {
+        spend(10);
+        parsed?.();
+      }, 150);
+    })(bytes);
+    await vi.advanceTimersByTimeAsync(50);
+    spend(50);
+    window.at(clock);
+    spend(250);
+    await runTasks();
+    window.at(clock);
+    window.stop();
+
+    expect(stall().terminal_ms).toBe(0);
+  });
+
+  it("count nothing in a frame that wrote nothing to them, and still call each write's callback", async () => {
+    const window = frames();
+    let told = 0;
+    window.at(clock);
+    aTerminal(10)(bytes, () => (told += 1));
+    await runTasks();
+    window.at(clock);
+    spend(250);
+    window.at(clock);
+    window.stop();
+
+    expect(told).toBe(1);
+    expect(stall().terminal_ms).toBe(0);
+  });
+});
+
+describe("a stall's stamp", () => {
+  it("is labelled, and a stall measured, as the reader of a capture reads them", () => {
+    // `tools/stall-causes.mjs` finds each stall in a timeline by this label, and counts a stall
+    // from the same threshold: the two copies never drift apart.
+    expect([STAMP, STALL_MS]).toEqual([reader.STAMP, reader.STALL_MS]);
+  });
+
+  it("is put in a timeline of the webview with the stall's time, once for each stall and for nothing else", () => {
+    // Node's console has no `timeStamp`: the webview's has, while its timeline is recorded.
+    const stamped = vi.fn();
+    vi.stubGlobal("console", { ...console, timeStamp: stamped });
+    const window = frames();
+    window.at(1_000);
+    window.at(1_016);
+    window.at(1_300);
+    window.at(1_316);
+    window.stop();
+
+    expect(stamped.mock.calls).toEqual([[`purlis stall ${stall().at}`]]);
   });
 });
 

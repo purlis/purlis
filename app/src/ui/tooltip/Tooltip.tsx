@@ -619,7 +619,9 @@ export function AnchoredTooltip({
   anchor: RefObject<Element | null>;
   /** Its element, which what it describes names (a row's, `ui/list/RowTip.tsx`). */
   tooltipRef?: Ref<HTMLDivElement>;
-  side?: "end" | "start";
+  /** Beside its anchor, at its end or its start; or `bottom`, under it (over it at the window's
+   *  foot), for an anchor across a row a tooltip must never cover (`tipToPointer`, R-339). */
+  side?: "end" | "start" | "bottom";
   /** The pointer is on it, or has left it (WCAG 1.4.13, hoverable): its drawer keeps it then. */
   onPointerEnter?: () => void;
   /** Where the pointer went is the event's `relatedTarget` (a row's own tooltip, back to it). */
@@ -627,7 +629,8 @@ export function AnchoredTooltip({
   children: Tip;
 }) {
   const shown = useProjectShown();
-  const [own, room] = useRoom(anchor, side, shown);
+  const beside = side !== "bottom";
+  const [own, room] = useRoom(anchor, beside ? side : "end", shown && beside);
   if (!shown) return null;
   return (
     // Open for as long as it is drawn: whoever draws it takes it down.
@@ -636,7 +639,7 @@ export function AnchoredTooltip({
         ref={mergeRefs(own, tooltipRef)}
         triggerRef={anchor}
         isOpen
-        placement={placementOf(room?.side ?? side)}
+        placement={beside ? placementOf(room?.side ?? side) : "bottom"}
         offset={TOOLTIP_OFFSET}
         style={heldWidth(room)}
         data-scope="tooltip"

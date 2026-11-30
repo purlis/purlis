@@ -335,6 +335,7 @@ mod tests {
             piece: "talk-01".to_owned(),
             branch: Some("task/talk-01".to_owned()),
             removed: None,
+            kept: Vec::new(),
         });
         dispatchrecord::open(&root, asked, at("2026-10-07T12:00:00Z")).unwrap();
 

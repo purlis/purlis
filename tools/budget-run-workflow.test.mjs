@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { ROWS } from "./budget-series.mjs";
 import { jobLines } from "./workflow-jobs.mjs";
 
 const text = readFileSync(new URL("../.github/workflows/budget-run.yml", import.meta.url), "utf8");
@@ -103,9 +104,9 @@ test("the Mac job's checkout is the light one, without the story baselines", () 
 });
 
 test("it measures L2 with the window bench, in both renderer arms, on the stand-in harness's build", () => {
-  const bench = named("L2, a tab switch, in both renderer arms");
+  const bench = named("L2, a tab or pane switch, in both renderer arms");
   assert.match(bench, /node tools\/bench\.mjs --skip-build --only window --arms dom,webgl/);
-  assert.match(bench, /--specs burst\.bench\.ts --grep "tab switch"/);
+  assert.match(bench, /--specs burst\.bench\.ts --grep "tab switch\|pane switch"/);
   assert.match(bench, /--target-dir target\/dev-release/);
   const build = named("Build the app, the stand-in harness and the CLI for the window bench");
   assert.match(build, /--features e2e/);
@@ -114,11 +115,90 @@ test("it measures L2 with the window bench, in both renderer arms, on the stand-
   assert.match(named("The results as macos-max series points"), /node tools\/budget-series\.mjs/);
 });
 
+/**
+ * **The tests the bench step's `--grep` picks out, and that each stands alone** (#7737). The step
+ * runs one spec file with `--mochaOpts.grep`, so only the matching tests run, and a test that
+ * leaned on a tab, a pane or a value an earlier test of its file left would find nothing there.
+ * Each test opens what it measures, and this holds the file to the shape that keeps that true:
+ * the grep picks at least one test, every test starts with the window emptied by the hook after
+ * the one before (`afterEach(closeEverything)`), no hook opens anything (only `before(ready)`,
+ * that hook and the `after` that records), and the describe keeps no `let` for one test to hand
+ * the next. Run 46326204284 failed in the test's own first `openTab`, not over a sibling's
+ * state: what that was is `app/src/bench.nextPane.test.ts`.
+ */
+test("the bench step's --grep picks tests that stand alone in their spec file", () => {
+  const bench = named("L2, a tab or pane switch, in both renderer arms");
+  const spec = bench.match(/--specs (\S+)/)?.[1];
+  const grep = bench.match(/--grep "([^"]+)"/)?.[1];
+  assert.ok(spec && grep, "the bench step names one spec file and a --grep");
+  const source = readFileSync(
+    new URL(`../app/e2e/bench/${spec}`, import.meta.url),
+    "utf8",
+  );
+  const describe = source.match(/^describe\("([^"]+)"/m)?.[1];
+  assert.ok(describe, `${spec} has one describe, by a plain name`);
+
+  // Mocha matches the grep against a test's full title: its describe's, a space, then its own.
+  const titles = [...source.matchAll(/^\s*it\("([^"]+)"/gm)].map(
+    (m) => `${describe} ${m[1]}`,
+  );
+  const picked = titles.filter((title) => new RegExp(grep).test(title));
+  assert.ok(
+    picked.length > 0,
+    `--grep "${grep}" picks no test of ${spec}: ${titles.join("; ")}`,
+  );
+
+  const hooks = [
+    ...source.matchAll(/^\s*(before|beforeEach|after|afterEach)\((.*)$/gm),
+  ].map((m) => `${m[1]}(${m[2]}`);
+  assert.deepEqual(
+    hooks.filter((hook) => !/^after\(\(\) => record\(/.test(hook)),
+    ["before(ready);", "afterEach(closeEverything);"],
+    `${spec}'s hooks open nothing a test could lean on, and empty the window after each test`,
+  );
+  const inDescribe = source.slice(source.indexOf("describe("));
+  assert.doesNotMatch(
+    inDescribe,
+    /^ {2}let /m,
+    `${spec}'s describe keeps no state between tests`,
+  );
+});
+
+/**
+ * **Every case the series step asks for is recorded by a test the `--grep` picks** (#8012). The
+ * series step fails a run that misses one (#8283), so a row added to `budget-series.mjs`'s `ROWS`
+ * without its test in the grep would turn every budget run red, and a test dropped from the grep
+ * would too: this says which, before the Mac does.
+ */
+test("the bench step's --grep picks a test that records each case the series step asks for", () => {
+  const bench = named("L2, a tab or pane switch, in both renderer arms");
+  const spec = bench.match(/--specs (\S+)/)?.[1];
+  const grep = new RegExp(bench.match(/--grep "([^"]+)"/)?.[1]);
+  const source = readFileSync(new URL(`../app/e2e/bench/${spec}`, import.meta.url), "utf8");
+  const describe = source.match(/^describe\("([^"]+)"/m)?.[1];
+  // Each test's body runs from its `it(` to the next one's, or to the end of the file.
+  const starts = [...source.matchAll(/^\s*it\("([^"]+)"/gm)];
+  const recorded = starts
+    .filter((m) => grep.test(`${describe} ${m[1]}`))
+    .flatMap((m) => {
+      const next = starts.find((n) => n.index > m.index);
+      const body = source.slice(m.index, next?.index);
+      return [...body.matchAll(/results\["([^"]+)"\]/g)].map((r) => r[1]);
+    });
+  for (const row of ROWS) {
+    assert.equal(`${row.spec}.bench.ts`, spec, `${row.row} ${row.case} is measured by the bench step's spec`);
+    assert.ok(
+      recorded.includes(row.case),
+      `${row.row} ${row.case}: no test that --grep "${grep.source}" picks records it (${recorded.join("; ")})`,
+    );
+  }
+});
+
 test("a run that measured nothing, or not every row asked for, fails the job (run 46263494936)", () => {
   // The bench keeps a failed spec in its results and exits 0: the series step is the one that
   // knows which rows and arms were asked for, so it is the one that fails.
   const series = named("The results as macos-max series points");
-  const arms = /--arms (\S+)/.exec(named("L2, a tab switch, in both renderer arms"))[1];
+  const arms = /--arms (\S+)/.exec(named("L2, a tab or pane switch, in both renderer arms"))[1];
   assert.match(series, new RegExp(`node tools/budget-series\\.mjs[^]*--arms ${arms} `));
   assert.match(series, /set -euo pipefail/);
   assert.doesNotMatch(series, /budget-series\.mjs[^\n]*(\|\| true|; true)/);

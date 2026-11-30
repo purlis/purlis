@@ -117,6 +117,7 @@ fn a_finished_dispatch_s_row_says_its_outcome_its_cost_and_its_session_record() 
                 piece: "fix".to_owned(),
                 branch: Some("fix/rollout".to_owned()),
                 removed: None,
+                kept: Vec::new(),
             }),
             ..a_record().place
         },
@@ -283,6 +284,39 @@ fn a_wait_is_counted_when_it_begins_and_not_at_every_report_made_during_it() {
 }
 
 #[test]
+fn a_kept_row_says_why_its_last_tidy_kept_it_and_a_removed_one_says_nothing_kept() {
+    use purlis_core::dispatchrecord::{Kept, Removed};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let given = |removed: Option<Removed>| Record {
+        ended: Some("2026-10-07T14:05:00+00:00".to_owned()),
+        place: Place {
+            workspace: Some("alpha".to_owned()),
+            folder: Some("workspaces/alpha/.worktrees/svc/fix-00000000".to_owned()),
+            worktree: Some(Worktree {
+                repo: "svc".to_owned(),
+                piece: "fix-00000000".to_owned(),
+                branch: Some("fix-00000000".to_owned()),
+                removed,
+                kept: vec![Kept::Uncommitted, Kept::ChatOpen, Kept::Unknown],
+            }),
+        },
+        ..a_record()
+    };
+    std::fs::create_dir_all(root.join("workspaces/alpha/.worktrees/svc/fix-00000000")).unwrap();
+
+    let kept = worktree_row(root, &given(None)).unwrap();
+    // A word this build does not know is not said.
+    assert_eq!(
+        kept.kept,
+        vec![KeptBecause::Uncommitted, KeptBecause::ChatOpen]
+    );
+    let merged = worktree_row(root, &given(Some(Removed::Merged))).unwrap();
+    assert_eq!(merged.kept, Vec::<KeptBecause>::new());
+}
+
+#[test]
 fn a_row_lists_the_worktree_its_dispatch_was_given_and_offers_discard_only_while_it_is_kept() {
     use purlis_core::dispatchrecord::Removed;
 
@@ -298,6 +332,7 @@ fn a_row_lists_the_worktree_its_dispatch_was_given_and_offers_discard_only_while
                 piece: piece.to_owned(),
                 branch: Some(piece.to_owned()),
                 removed,
+                kept: Vec::new(),
             }),
         },
         ..a_record()
