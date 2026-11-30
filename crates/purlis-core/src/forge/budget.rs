@@ -77,8 +77,17 @@ pub trait Time: Send + Sync {
     /// Milliseconds on a clock that never goes back, from a start of the clock's own.
     fn monotonic(&self) -> u64;
     /// Blocks until [`Time::monotonic`] has reached `at`. Nothing else ends the wait: a thread
-    /// that must stop sooner waits on its own condition with a timeout until `at`.
+    /// that must stop sooner waits through [`Time::wait_until_or`].
     fn wait_until(&self, at: u64);
+    /// **[`Time::wait_until`], or until stopped**: blocks until [`Time::monotonic`] has reached
+    /// `at`, or `stopped` answers true. `stopped` is asked when the wait begins and after each
+    /// [`Time::wake`] on this clock, so a wake that finds it false waits on; a clock may ask it
+    /// more often (the system clock asks at each pass of its wait), so it must be cheap and
+    /// change nothing. Answers whether the time came: `false` for a stop.
+    fn wait_until_or(&self, at: u64, stopped: &dyn Fn() -> bool) -> bool;
+    /// Has every [`Time::wait_until_or`] on this clock ask its `stopped` again: called after
+    /// what `stopped` reads has changed, as a stop or a new due.
+    fn wake(&self);
 }
 
 /// The system's clock. Its readings and its waits are the only real time the effort reads:
@@ -126,6 +135,10 @@ impl Time for SystemClock {
     }
 
     fn wait_until(&self, at: u64) {
+        self.wait_until_or(at, &|| false);
+    }
+
+    fn wait_until_or(&self, at: u64, stopped: &dyn Fn() -> bool) -> bool {
         let (lock, woken) = &self.waiting;
         let mut guard = lock
             .lock()
@@ -133,13 +146,25 @@ impl Time for SystemClock {
         loop {
             let left = at.saturating_sub(self.monotonic());
             if left == 0 {
-                return;
+                return true;
+            }
+            // Asked under the lock `wake` takes, so a wake between this and the wait is heard.
+            if stopped() {
+                return false;
             }
             guard = woken
                 .wait_timeout(guard, std::time::Duration::from_millis(left))
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .0;
         }
+    }
+
+    fn wake(&self) {
+        let (lock, woken) = &self.waiting;
+        let _held = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        woken.notify_all();
     }
 }
 
@@ -166,6 +191,10 @@ struct Readings {
     wall: u64,
     monotonic: u64,
     waits_begun: usize,
+    /// How many times [`Time::wake`] was called.
+    wakes: usize,
+    /// The time each wait under way waits for.
+    waiting: Vec<u64>,
 }
 
 #[cfg(any(test, feature = "e2e-clock"))]
@@ -178,6 +207,8 @@ impl VirtualClock {
                 wall,
                 monotonic,
                 waits_begun: 0,
+                wakes: 0,
+                waiting: Vec::new(),
             }),
             moved: std::sync::Condvar::new(),
         }
@@ -219,6 +250,12 @@ impl VirtualClock {
         self.readings().waits_begun
     }
 
+    /// The time each wait under way on this clock waits for, in the order they began: for a
+    /// test that a thread waits for its next due and no earlier.
+    pub fn waiting_for(&self) -> Vec<u64> {
+        self.readings().waiting.clone()
+    }
+
     /// Blocks until `n` waits have begun on this clock.
     pub fn until_waiting(&self, n: usize) {
         let mut readings = self.readings();
@@ -242,18 +279,44 @@ impl Time for VirtualClock {
     }
 
     fn wait_until(&self, at: u64) {
+        self.wait_until_or(at, &|| false);
+    }
+
+    fn wait_until_or(&self, at: u64, stopped: &dyn Fn() -> bool) -> bool {
         let mut readings = self.readings();
         if readings.monotonic >= at {
-            return;
+            return true;
+        }
+        if stopped() {
+            return false;
         }
         readings.waits_begun += 1;
+        readings.waiting.push(at);
+        let mut asked = readings.wakes;
         self.moved.notify_all();
+        let mut came = true;
         while readings.monotonic < at {
+            // Asked again only for a wake, never for a move of the clock alone.
+            if readings.wakes != asked {
+                asked = readings.wakes;
+                if stopped() {
+                    came = false;
+                    break;
+                }
+            }
             readings = self
                 .moved
                 .wait(readings)
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
+        if let Some(this) = readings.waiting.iter().position(|&waits| waits == at) {
+            readings.waiting.remove(this);
+        }
+        came
+    }
+
+    fn wake(&self) {
+        self.moving(|r| r.wakes = r.wakes.wrapping_add(1));
     }
 }
 
@@ -772,6 +835,91 @@ mod tests {
         assert!(clock.monotonic() >= at);
         // Milliseconds since the epoch: past 2001 read in milliseconds, which seconds never are.
         assert!(clock.wall() > 1_000_000_000_000, "{}", clock.wall());
+    }
+
+    /// A thread waiting on `clock` until `at` or until `stop` is set, which sends what the wait
+    /// answered and the monotonic reading it ended at.
+    fn waiting_until_or(
+        clock: &Arc<VirtualClock>,
+        at: u64,
+        stop: &Arc<std::sync::atomic::AtomicBool>,
+    ) -> (
+        std::thread::JoinHandle<()>,
+        std::sync::mpsc::Receiver<(bool, u64)>,
+    ) {
+        let (ended, heard) = std::sync::mpsc::channel();
+        let (clock, stop) = (Arc::clone(clock), Arc::clone(stop));
+        let waiter = std::thread::spawn(move || {
+            let came = clock.wait_until_or(at, &|| stop.load(std::sync::atomic::Ordering::SeqCst));
+            ended
+                .send((came, clock.monotonic()))
+                .expect("the test listens");
+        });
+        (waiter, heard)
+    }
+
+    #[test]
+    fn a_stop_ends_a_wait_before_its_time() {
+        let clock = Arc::new(VirtualClock::new(1_000_000, 0));
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (waiter, heard) = waiting_until_or(&clock, 60_000, &stop);
+        clock.until_waiting(1);
+        clock.advance(1_000);
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        clock.wake();
+        // Stopped, not timed: its time had not come.
+        assert_eq!(heard.recv(), Ok((false, 1_000)));
+        waiter.join().expect("the waiter");
+    }
+
+    #[test]
+    fn a_wake_with_no_stop_does_not_end_a_wait_early() {
+        let clock = Arc::new(VirtualClock::new(1_000_000, 0));
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (waiter, heard) = waiting_until_or(&clock, 60_000, &stop);
+        clock.until_waiting(1);
+        assert_eq!(clock.waiting_for(), [60_000]);
+        clock.wake();
+        clock.advance(59_999);
+        clock.wake();
+        assert_eq!(heard.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
+        clock.advance(1);
+        // Ended by its time: had a wake ended it, it would have read an earlier time.
+        assert_eq!(heard.recv(), Ok((true, 60_000)));
+        waiter.join().expect("the waiter");
+        assert_eq!(clock.waits_begun(), 1, "one wait, however often woken");
+        assert!(clock.waiting_for().is_empty(), "the wait is over");
+    }
+
+    #[test]
+    fn a_wait_already_stopped_or_already_due_returns_at_once() {
+        let clock = VirtualClock::new(0, 5_000);
+        assert!(clock.wait_until_or(5_000, &|| true), "its time came first");
+        assert!(!clock.wait_until_or(9_000, &|| true));
+        assert_eq!(clock.waits_begun(), 0);
+        let real = SystemClock::new();
+        assert!(!real.wait_until_or(real.monotonic() + 60_000, &|| true));
+    }
+
+    #[test]
+    fn the_system_clock_s_wait_is_ended_by_a_stop_and_a_wake() {
+        let clock = Arc::new(SystemClock::new());
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (ended, heard) = std::sync::mpsc::channel();
+        let waiter = {
+            let (clock, stop) = (Arc::clone(&clock), Arc::clone(&stop));
+            std::thread::spawn(move || {
+                let at = clock.monotonic() + 600_000;
+                let came =
+                    clock.wait_until_or(at, &|| stop.load(std::sync::atomic::Ordering::SeqCst));
+                ended.send(came).expect("the test listens");
+            })
+        };
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        clock.wake();
+        // Ten minutes away, so only the stop ends it inside the test's run.
+        assert_eq!(heard.recv(), Ok(false));
+        waiter.join().expect("the waiter");
     }
 
     fn account(kind: Kind) -> Account {

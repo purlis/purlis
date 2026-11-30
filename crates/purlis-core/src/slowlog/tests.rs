@@ -679,3 +679,202 @@ fn an_opening_written_before_its_start_was_kept_reads_as_a_new_chats() {
         }
     );
 }
+/// A stall as the window writes one in a busy frame: each of its lists at its top five.
+fn busy_stall(at: u64) -> Slow {
+    let counted = |what: &str| {
+        (0..5)
+            .map(|n| Counted {
+                name: format!("{what}-{n}"),
+                n: 40 + n,
+            })
+            .collect::<Vec<_>>()
+    };
+    Slow::Stall {
+        ms: 340,
+        at,
+        window: "plane-2".into(),
+        hot: 28,
+        front: Some("steward 3".into()),
+        opening: false,
+        dark: false,
+        render_ms: 230,
+        terminal_ms: 90,
+        react: (0..5)
+            .map(|n| Rendered {
+                name: format!("chat pane (focused) {n}"),
+                ms: 120,
+                self_ms: 20,
+                commits: 3,
+            })
+            .collect(),
+        events: counted("terminal-output"),
+        listeners: counted("plane-changed"),
+        answers: counted("alertsEverywhere"),
+        marks: counted("pane-mount"),
+    }
+}
+
+/// **A log at every kind's cap**, as one on a busy machine is after a few hours: each kind's
+/// newest up to its cap, the summaries each at [`answers::MOST_COMMANDS`] commands.
+fn a_full_log(file: &Path) {
+    let mut text = String::new();
+    let mut push = |slow: Slow| {
+        text.push_str(&line(&slow));
+        text.push('\n');
+    };
+    for n in 0..1_000_u64 {
+        push(busy_stall(n));
+        push(Slow::Answer {
+            command: "plane_sidebar".into(),
+            ms: 1_250,
+            at: n,
+            hot: 28,
+            phases: vec![],
+        });
+        push(Slow::AnswerSpan {
+            command: "sandbox_state".into(),
+            class: "git".into(),
+            queued_ms: 0,
+            work_ms: 872,
+            at: n,
+        });
+    }
+    for n in 0..300_u64 {
+        push(Slow::CoreStall {
+            ms: 250,
+            at: n,
+            running: Some("chat_order > waiting on a lock at app/src-tauri/src/planes.rs:1".into()),
+        });
+        push(Slow::CoreCommand {
+            command: "send_input".into(),
+            ms: 140,
+            at: n,
+        });
+        push(Slow::Visibility {
+            at: n,
+            window: "main".into(),
+            visible: n % 2 == 0,
+        });
+    }
+    for n in 0..100_u32 {
+        push(opening(n));
+    }
+    for n in 0..200_u64 {
+        push(Slow::AnswerSummary {
+            at: n,
+            since: n,
+            commands: (0..answers::MOST_COMMANDS)
+                .map(|c| Spread {
+                    command: format!("command_number_{c}"),
+                    class: "window".into(),
+                    n: 1_234,
+                    p50_ms: 12,
+                    p99_ms: 480,
+                })
+                .collect(),
+        });
+    }
+    std::fs::write(file, text).unwrap();
+}
+
+/// **A record in a full log reads it once and writes it whole once in half a cap** (#8319).
+/// Until then each record read the whole log and, with any kind at its cap, wrote it again whole:
+/// 72 ms of a record's 125 ms in a full log of 2.3 MB, measured below, and the window waited.
+#[test]
+fn a_record_in_a_full_log_is_appended_reading_it_once_and_cutting_it_once_in_half_a_cap() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(FILE);
+    a_full_log(&file);
+    let cap = Kind::Stall.keeping().cap;
+    let mut log = Log::at(file.clone());
+
+    for n in 0..cap as u64 {
+        log.append(&busy_stall(10_000 + n)).unwrap();
+    }
+
+    assert_eq!(log.reads, 1, "the log is read once, to count it");
+    // At its cap already, it passes half its cap again once in a cap's more.
+    assert_eq!(
+        log.cuts, 1,
+        "the log is written whole once in half a cap of stalls"
+    );
+}
+
+#[test]
+fn between_cuts_a_kind_holds_at_most_half_its_cap_again_and_a_read_gives_its_newest_up_to_its_cap()
+{
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(FILE);
+    let cap = Kind::Opening.keeping().cap;
+    let mut log = Log::at(file.clone());
+
+    for n in 0..3 * cap as u32 + 7 {
+        log.append(&opening(n)).unwrap();
+        let held = std::fs::read_to_string(&file).unwrap().lines().count();
+        assert!(held <= Log::cut_at(cap), "{held} openings after {n}");
+    }
+
+    let read = recent_in(&file);
+    assert_eq!(read.len(), cap);
+    assert_eq!(read.first(), Some(&opening(2 * cap as u32 + 7)));
+    assert_eq!(read.last(), Some(&opening(3 * cap as u32 + 6)));
+}
+
+#[test]
+fn a_log_whose_last_line_was_cut_short_gets_its_own_line_back_before_the_writers_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(FILE);
+    std::fs::write(&file, format!("{}\n{{\"kind\":\"answ", line(&answer(1)))).unwrap();
+    let mut log = Log::at(file.clone());
+
+    log.append(&answer(2)).unwrap();
+    log.append(&answer(3)).unwrap();
+
+    assert_eq!(recent_in(&file), vec![answer(1), answer(2), answer(3)]);
+}
+
+/// **Where one record's time goes in a full log** (#8319): evidence, never a gate (#7889's
+/// rules); run with `--release -- --nocapture` to read it. The parts of a cut, and a record's
+/// whole by the writer, which only appends.
+#[test]
+fn where_a_records_time_goes_in_a_full_log() {
+    use std::io::Write as _;
+    use std::time::Instant;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(FILE);
+    a_full_log(&file);
+    let size = std::fs::metadata(&file).unwrap().len();
+
+    let began = Instant::now();
+    let was = std::fs::read_to_string(&file).unwrap();
+    let read = began.elapsed();
+    let began = Instant::now();
+    let each = counted(was.lines());
+    let counted = began.elapsed();
+    let began = Instant::now();
+    let keep = kept(was.lines());
+    let cut = began.elapsed();
+    let mut log = Log::at(file.clone());
+    log.append(&busy_stall(9_999)).unwrap();
+    let mut whole = Vec::new();
+    for n in 0..200 {
+        let began = Instant::now();
+        log.append(&busy_stall(10_000 + n)).unwrap();
+        whole.push(began.elapsed());
+    }
+    whole.sort();
+    let began = Instant::now();
+    log.cut().unwrap();
+    let rewritten = began.elapsed();
+    writeln!(
+        std::io::stderr(),
+        "{size} bytes, {} lines ({} kinds): read {read:?}, kinds parsed {counted:?}, cut \
+         {cut:?} to {} lines, written whole {rewritten:?}; an append p50 {:?} max {:?}",
+        was.lines().count(),
+        each.len(),
+        keep.len(),
+        whole[whole.len() / 2],
+        whole[whole.len() - 1],
+    )
+    .unwrap();
+}

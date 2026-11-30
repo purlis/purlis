@@ -210,7 +210,7 @@ pub fn writer_unstarted() -> Option<&'static str> {
 /// writes none until its next answer.
 pub fn at_exit() {
     if let Some(summary) = take_summary()
-        && let Err(err) = super::record(&summary)
+        && let Err(err) = super::record_now(&summary)
     {
         tracing::debug!("the last answer summary was not written: {err}");
     }

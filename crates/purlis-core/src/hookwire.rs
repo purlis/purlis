@@ -2166,6 +2166,11 @@ pub struct DispatchAsk {
     /// pool's runner that asks for anything is held for the person as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runs_on: Option<String>,
+    /// **Its start token** (#8264, [`crate::dispatchstart::token`]): the same for the same
+    /// dispatch from the same chat, so an ask the app did not answer in time is asked again and
+    /// the task starts once. `None` from a command older than it, which is started as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
 }
 
 /// What a task's report says beside its text, as `purlis dispatch report` hands it over

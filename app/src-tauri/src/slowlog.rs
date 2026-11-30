@@ -496,8 +496,8 @@ impl From<Slow> for SlowMoment {
     }
 }
 
-/// **Writes one slow moment to the log**, on a blocking thread: a file is not the window's to
-/// wait for, least of all while it is slow.
+/// **Hands one slow moment to the log's writer thread**, which writes it: a file is not the
+/// window's to wait for, least of all while it is slow (#8319).
 #[tauri::command]
 #[specta::specta]
 pub async fn record_slow(moment: SlowMoment) -> Result<(), String> {

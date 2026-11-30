@@ -25,7 +25,7 @@ fn a_line(trigger: Trigger) -> RemovedLine {
             at: "2026-11-28T18:00:00Z".to_owned(),
         },
         checkout_bytes: 1_400_000_000,
-        why: Why::PrMerged {
+        why: RemovedWhy::PrMerged {
             number: 8015,
             forge: "github".to_owned(),
         },
@@ -597,6 +597,27 @@ fn no_limit_literal_outside_limits() {
                 file.display()
             );
         }
+    }
+}
+
+/// The files whose strings state no number of their own: each number a sentence there says is
+/// one of [`Limits`]' (C69, R-280).
+const LIMIT_FREE: [&str; 1] = ["src/reposmodel.rs"];
+
+#[test]
+fn no_reposmodel_string_holds_a_limit_literal() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for file in LIMIT_FREE {
+        let source = std::fs::read_to_string(root.join(file)).expect("a limit-free file");
+        let found: Vec<String> = numbers_in(&code_only(&source))
+            .into_iter()
+            .map(|(line, n)| format!("{file}:{line}: {n}"))
+            .collect();
+        assert!(
+            found.is_empty(),
+            "a number in the Repos view's model; take it from sweep::Limits (C69):\n{}",
+            found.join("\n")
+        );
     }
 }
 
