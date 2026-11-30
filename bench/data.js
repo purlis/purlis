@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796027733459,
+  "lastUpdate": 1796032504263,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -62538,6 +62538,48 @@ window.BENCHMARK_DATA = {
             "value": 101.5934285,
             "unit": "ms",
             "extra": "median of 5 runs: 100.991, 101.312, 101.593, 101.961, 101.998 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "98939d1d7885a991782c26e53c943e1733737c13",
+          "message": "K0: phase 0's checkpoint and gate, the composed play over L1-L4 (#8126) (#8345)\n\n* K0 (#8126): the composed play over L1-L4, and phase 0's copy lint test\n\nThe play a_confirm_list_of_chosen_cut_names_opens_above_the_sticky_line_and_gives_focus_back\nin ui/list/ChosenToConfirm.stories.tsx, and phase_0_s_window_strings_pass_the_copy_lint in\ncopy.test.ts. CutWords.stories' word-cut checks move to cutAtWords.testkit.ts so both stories\nhold names to one copy.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N48CCQXTZZF7QCJE7H5BG9\nPurlis-Persona: steward\n\n* K0: the composed play finds a folder by its place, as titles repeat\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N48CCQXTZZF7QCJE7H5BG9\nPurlis-Persona: steward\n\n* K0: the composed play's rows give way as L2's sidebar rows do\n\nA row's name is handed the room giveWay leaves it beside its size, with the dense row's\ninset read from the tokens (denseRowInset, now in cutAtWords.testkit), not a guessed 56 px.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N48CCQXTZZF7QCJE7H5BG9\nPurlis-Persona: steward\n\n* K0: the composed play's picture is the confirm list over the list\n\nTaken with pictureNow while the dialog is up, as ConfirmList's stories do; the line that says\nhow it closed stands under the Panel, never over its rows.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N48CCQXTZZF7QCJE7H5BG9\nPurlis-Persona: steward\n\n* K0: the composed play's baselines, drawn by #8345's own stories run 46365369266\n\n24 pictures, Chromium and WebKit in every cell, pulled with tools/story-baselines-pull.mjs and\nreviewed: the confirm list of four chosen folders over the stuck purlis line, each name cut at a\nword.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N48CCQXTZZF7QCJE7H5BG9\nPurlis-Persona: steward\n\n* MUTATION (reverted next): L1's ⌘/⇧-click capture is gone, to see K0's composed play red\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N48CCQXTZZF7QCJE7H5BG9\nPurlis-Persona: steward\n\n* Revert the L1 mutation (seen red: run 46369987175)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N48CCQXTZZF7QCJE7H5BG9\nPurlis-Persona: steward\n\n* MUTATION (reverted next): L2's word cut cuts by characters, to see K0's composed play red\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N48CCQXTZZF7QCJE7H5BG9\nPurlis-Persona: steward\n\n* Revert the L2 mutation (seen red: run 46372338056)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N48CCQXTZZF7QCJE7H5BG9\nPurlis-Persona: steward\n\n* MUTATION (reverted next): L3's group line does not stick, to see K0's composed play red\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N48CCQXTZZF7QCJE7H5BG9\nPurlis-Persona: steward\n\n* Revert the L3 mutation (seen red: run 46375130660)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N48CCQXTZZF7QCJE7H5BG9\nPurlis-Persona: steward\n\n* MUTATION (reverted next): L4's ConfirmList leaves the first chosen folder out, to see K0's composed play red\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N48CCQXTZZF7QCJE7H5BG9\nPurlis-Persona: steward\n\n* Revert the L4 mutation (seen red: run 46378513486)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N48CCQXTZZF7QCJE7H5BG9\nPurlis-Persona: steward\n\n* K0 review: the copy table is the code's words, and the play reads onAMac\n\nphase_0_s_window_strings_pass_the_copy_lint builds each Window copy row from confirmWords (sizes\nto one decimal, D26.3) and holds it to the table's words, so a reworded string is red; P2's\nnotice is read in taskBranchActs.tsx. Its comment says it refuses debt in phase 0's files. The\ncomposed play takes its toggle key from onAMac, as the list does.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8N48CCQXTZZF7QCJE7H5BG9\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T09:14:49Z",
+          "tree_id": "57f5db614b7472d0a0e7b606fd2c050cf886004e",
+          "url": "https://github.com/purlis/purlis/commit/98939d1d7885a991782c26e53c943e1733737c13"
+        },
+        "date": 1796032497440,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5484155,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.529, 0.531, 0.548, 0.553, 0.559 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.333781,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.180, 16.323, 16.334, 16.339, 16.353 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.8069385,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.128, 101.339, 101.807, 102.222, 102.467 ms"
           }
         ]
       }
