@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796001020903,
+  "lastUpdate": 1796004624273,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -61824,6 +61824,48 @@ window.BENCHMARK_DATA = {
             "value": 102.161889,
             "unit": "ms",
             "extra": "median of 5 runs: 100.400, 100.771, 102.162, 102.477, 102.553 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a0c2db98673314d8691bace0b761915f337cd89a",
+          "message": "Main fix: the counts settle the open's prerequisites read before counting (#8087) (#8337)\n\nThe prerequisites watch's first evaluation, started by the project's open\non a thread of its own (ADR 0130 §2), reads a committed off's history and\nkeeps it by the folder (#7901). Beside the count, whichever of it and the\nfirst sandbox_state ask read first started git, so the team-off cold count\nwas 3 or 0 by which won: red on main in the e2e job, both tries, once\neach way. app_holding now waits for that evaluation, of the root the plane\nholds, and sandbox_state's team-off cold ceiling is 0; the history's three\nstarts stay counted in ALLOWED_LEVELS, where no app opened the project.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MWK2DT1Y776QVFXN6PWMAY\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T01:17:41Z",
+          "tree_id": "42a22da754d6207066b50efe14a7c27f9941ac3a",
+          "url": "https://github.com/purlis/purlis/commit/a0c2db98673314d8691bace0b761915f337cd89a"
+        },
+        "date": 1796004615210,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5511305,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.543, 0.551, 0.551, 0.560, 0.576 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4421135,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.167, 16.200, 16.442, 16.568, 16.639 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.43088399999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.414, 101.430, 101.431, 102.368, 102.564 ms"
           }
         ]
       }
