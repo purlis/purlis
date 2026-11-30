@@ -635,3 +635,78 @@ fn the_version_check_reads_any_other_v_as_newer_and_follows_no_link() {
         assert_eq!(answer.expect("the stores read"), newer, "{lines:?}");
     }
 }
+
+#[test]
+fn each_commits_kind_deletes_or_keeps_its_branch() {
+    use crate::finished::Commits;
+    // Design §3.1's mapping under `DeleteReached` (R-063, D9.1): a branch goes only where its
+    // commits reached its own base.
+    let table: [(Commits, ItsBranch); 7] = [
+        (
+            Commits::OnBase,
+            ItsBranch::Deleted("it is on its base".to_owned()),
+        ),
+        (
+            Commits::Carried,
+            ItsBranch::Deleted("it is carried by a squash merge".to_owned()),
+        ),
+        (
+            Commits::InMergedRequest(7),
+            ItsBranch::Deleted("its commits are in pull request 7, which merged".to_owned()),
+        ),
+        (
+            Commits::InRequestMergedElsewhere(7),
+            ItsBranch::Kept(BranchKept::MergedElsewhere(7)),
+        ),
+        (Commits::InHistory, ItsBranch::Kept(BranchKept::InHistory)),
+        (
+            Commits::InClosedRequestOnOrigin(12),
+            ItsBranch::Kept(BranchKept::ClosedUnmerged(12)),
+        ),
+        (Commits::NoBranch, ItsBranch::None),
+    ];
+    for (commits, fate) in table {
+        assert_eq!(
+            its_branch(commits, BranchPolicy::DeleteReached),
+            fate,
+            "{commits:?}"
+        );
+        // Kept all, every branch is kept, as asked; a folder on no branch still has none.
+        let kept = match commits {
+            Commits::NoBranch => ItsBranch::None,
+            _ => ItsBranch::Kept(BranchKept::Asked),
+        };
+        assert_eq!(
+            its_branch(commits, BranchPolicy::KeepAll),
+            kept,
+            "{commits:?}"
+        );
+    }
+    // Each kept reason has its spelling and its words.
+    let said: Vec<(&str, String)> = [
+        BranchKept::Asked,
+        BranchKept::InHistory,
+        BranchKept::ClosedUnmerged(12),
+        BranchKept::MergedElsewhere(7),
+    ]
+    .iter()
+    .map(|kept| (kept.spelled(), kept.why()))
+    .collect();
+    assert_eq!(
+        said,
+        [
+            ("asked", "its branches were asked to be kept".to_owned()),
+            ("in_history", "its base has changed it since".to_owned()),
+            (
+                "closed_unmerged",
+                "its pull request 12 closed without merging, so its commits have not reached \
+                 its base"
+                    .to_owned()
+            ),
+            (
+                "merged_elsewhere",
+                "its pull request 7 merged into another base than its own".to_owned()
+            ),
+        ]
+    );
+}

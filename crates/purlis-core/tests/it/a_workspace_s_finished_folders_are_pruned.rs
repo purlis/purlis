@@ -488,6 +488,7 @@ fn merged_at(head: &str) -> impl Fn(&str, &str) -> Request + Sync + '_ {
                 number: 7,
                 head: head.to_owned(),
                 head_ref: "refs/pull/7/head".to_owned(),
+                base: Some("main".to_owned()),
             }
         } else {
             Request::None
@@ -644,6 +645,7 @@ fn a_task_folder_inside_a_merged_head_is_finished_for_its_removal() {
                 number: 7,
                 head: head.clone(),
                 head_ref: "refs/pull/7/head".to_owned(),
+                base: Some("main".to_owned()),
             }
         } else {
             Request::None
@@ -716,6 +718,7 @@ fn the_explorer_s_remove_takes_a_task_folder_inside_a_merged_requests_head() {
                 number: 7,
                 head: head.clone(),
                 head_ref: "refs/pull/7/head".to_owned(),
+                base: Some("main".to_owned()),
             }
         } else {
             Request::None
@@ -1050,4 +1053,180 @@ fn offline_a_plain_removal_says_the_forge_could_not_be_asked() {
         ),
         "{said}"
     );
+}
+
+/// A bare repository beside the clone, made its `origin`, and its path.
+fn an_origin(f: &support::Fixture) -> PathBuf {
+    let origin = f.plane.join("origin.git");
+    git(
+        &f.plane,
+        &["init", "-q", "--bare", "-b", "main", "origin.git"],
+    );
+    git(
+        &f.clone,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    git(&f.clone, &["push", "-q", "origin", "main"]);
+    origin
+}
+
+/// A lane with one commit of its own, pushed to origin, whose request #12 closed without
+/// merging there: its head, and the lane's folder.
+fn a_closed_lane(f: &support::Fixture, name: &str) -> (PathBuf, String) {
+    let lane = plain(f, name);
+    f.commit(&lane, &format!("{name}-only"));
+    let head = sha(&lane, "HEAD");
+    git(&f.clone, &["push", "-q", "origin", name]);
+    (lane, head)
+}
+
+#[test]
+fn a_closed_request_s_branch_is_kept_on_both_prune_paths() {
+    purlis_core::unsteered!();
+    // R-064, D9.1: a request closed without merging has not reached its base, though its head
+    // is on origin. Its folder goes; its branch stays, on the removal path and the gone path.
+    let f = support::plane_with_clone("api");
+    let origin = an_origin(&f);
+    let (lane, head) = a_closed_lane(&f, "lane");
+    let (left, left_head) = a_closed_lane(&f, "left");
+    gone_by_hand(&f, &left);
+    git(&origin, &["update-ref", "refs/pull/12/head", &head]);
+    git(&origin, &["update-ref", "refs/pull/13/head", &left_head]);
+    let forge = move |_: &str, branch: &str| match branch {
+        "lane" => Request::Closed {
+            number: 12,
+            head: head.clone(),
+            head_ref: "refs/pull/12/head".to_owned(),
+        },
+        "left" => Request::Closed {
+            number: 13,
+            head: left_head.clone(),
+            head_ref: "refs/pull/13/head".to_owned(),
+        },
+        _ => Request::None,
+    };
+
+    let (code, said) = pruned_asking(&f, true, &forge);
+    assert_eq!(code, 0, "{said}");
+    assert!(
+        said.contains(
+            "Would remove api · lane, keeping its branch (its pull request 12 closed without \
+             merging, so its commits have not reached its base)"
+        ),
+        "{said}"
+    );
+    assert!(
+        said.contains(
+            "Kept branch left of api: its pull request 13 closed without merging, so its \
+             commits have not reached its base"
+        ),
+        "{said}"
+    );
+
+    let (code, said) = pruned_asking(&f, false, &forge);
+    assert_eq!(code, 0, "{said}");
+    assert!(!lane.exists(), "{said}");
+    assert!(has_branch(&f.clone, "lane"), "{said}");
+    assert!(has_branch(&f.clone, "left"), "{said}");
+    assert!(
+        said.contains(
+            "Kept branch lane: its pull request 12 closed without merging, so its commits have \
+             not reached its base"
+        ),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_request_merged_into_another_base_keeps_its_branch() {
+    purlis_core::unsteered!();
+    // R-065: merged, but into `release` while `main` is the recorded base. The folder is
+    // finished; the branch is kept.
+    let f = support::plane_with_clone("api");
+    let (lane, head) = a_lane_inside_a_merged_head(&f);
+    let forge = move |_: &str, branch: &str| match branch {
+        "lane" => Request::Merged {
+            number: 7,
+            head: head.clone(),
+            head_ref: "refs/pull/7/head".to_owned(),
+            base: Some("release".to_owned()),
+        },
+        _ => Request::None,
+    };
+
+    let (code, said) = pruned_asking(&f, true, &forge);
+    assert_eq!(code, 0, "{said}");
+    assert!(
+        said.contains(
+            "Would remove api · lane, keeping its branch (its pull request 7 merged into another \
+             base than its own)"
+        ),
+        "{said}"
+    );
+
+    let (code, said) = pruned_asking(&f, false, &forge);
+    assert_eq!(code, 0, "{said}");
+    assert!(!lane.exists(), "{said}");
+    assert!(has_branch(&f.clone, "lane"), "{said}");
+}
+
+#[test]
+fn a_request_merged_into_a_base_the_forge_does_not_name_keeps_its_branch() {
+    purlis_core::unsteered!();
+    // R-065, failing closed: which base it merged into cannot be told.
+    let f = support::plane_with_clone("api");
+    let (lane, head) = a_lane_inside_a_merged_head(&f);
+    let forge = move |_: &str, branch: &str| match branch {
+        "lane" => Request::Merged {
+            number: 7,
+            head: head.clone(),
+            head_ref: "refs/pull/7/head".to_owned(),
+            base: None,
+        },
+        _ => Request::None,
+    };
+
+    let (code, said) = pruned_asking(&f, false, &forge);
+
+    assert_eq!(code, 0, "{said}");
+    assert!(!lane.exists(), "{said}");
+    assert!(has_branch(&f.clone, "lane"), "{said}");
+}
+
+#[test]
+fn an_on_base_branch_outside_the_clone_s_head_is_deleted() {
+    purlis_core::unsteered!();
+    // R-066: `git branch -d` asked the clone's HEAD (`main`), not the recorded base
+    // (`release`), so a branch on its base was kept.
+    let f = support::plane_with_clone("api");
+    git(&f.clone, &["branch", "release"]);
+    let code = purlis_core::piececmd::add(
+        &f.plane,
+        &f.ws,
+        &f.repo,
+        "lane",
+        None,
+        Some("release"),
+        None,
+        None,
+        &Who::here(None, None, None),
+        jiff::Timestamp::now(),
+        &mut |_| {},
+    );
+    assert_eq!(code, 0);
+    let lane = f.workspace().join(".worktrees").join(&f.repo).join("lane");
+    f.commit(&lane, "on release");
+    git(&f.clone, &["branch", "-f", "release", "lane"]);
+
+    let (code, said) = pruned(&f, false, false);
+
+    assert_eq!(code, 0, "{said}");
+    assert!(!lane.exists(), "{said}");
+    assert!(!has_branch(&f.clone, "lane"), "{said}");
+    // By the removal itself, not left for the pass over branches whose folder is gone.
+    assert!(
+        said.contains("Removed api · lane\nDeleted branch lane\n"),
+        "{said}"
+    );
+    assert!(!said.contains("Kept branch lane"), "{said}");
 }

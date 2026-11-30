@@ -775,6 +775,7 @@ fn a_task_folder_inside_a_merged_requests_head_is_taken_away_and_its_branch_kept
                 number: 7,
                 head: head.clone(),
                 head_ref: "refs/pull/7/head".to_owned(),
+                base: Some("main".to_owned()),
             }
         } else {
             Request::None
