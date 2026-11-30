@@ -29,7 +29,9 @@
 //! diagnostic log; `$PURLIS_LOG_DIR` moves it), one JSON object a line, oldest first. Each
 //! [`Kind`] of line has a threshold and a cap of its own ([`Kind::keeping`]): a moment under its
 //! kind's threshold is not written, and only the newest of each kind up to its cap are kept, so
-//! a kind that comes often never cuts into the hours another covers (#7891). Machine, device-bound, transient (ADR 0069; `docs/plane-format.md`):
+//! a kind that comes often never cuts into the hours another covers (#7891). A line is only
+//! appended, by one writer thread, and the file is cut back to the caps once a kind passes its
+//! cap by half again ([`Log`], #8319). Machine, device-bound, transient (ADR 0069; `docs/plane-format.md`):
 //! never in a plane, never sent, and nothing is lost but a record when it is deleted. Not the
 //! audit and not telemetry (O1, ADR 0075): nothing reads it but a person, through [`recent`].
 //!
@@ -40,7 +42,8 @@ use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::mpsc::{self, SyncSender, TrySendError};
+use std::sync::{Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -316,56 +319,175 @@ fn path_in(dir: Option<PathBuf>) -> Option<PathBuf> {
     dir.map(|dir| dir.join(FILE))
 }
 
-/// Appends `slow` to the log on this machine ([`path`]).
+/// **Hands `slow` to the log's one writer thread** ([`path`]), and returns without waiting for
+/// it: a record costs the asker a queue's send, never the file (#8319). Lost, with an error, when
+/// there is no home directory to keep it under or the writer is [`QUEUED`] lines behind.
+///
+/// What is lost: a line still queued when the process ends. [`record_now`] writes on the
+/// asker's thread, for a line written as the app quits.
 pub fn record(slow: &Slow) -> io::Result<()> {
+    static WRITER: OnceLock<Result<SyncSender<Slow>, String>> = OnceLock::new();
+    let writer = WRITER.get_or_init(|| {
+        let file = path().ok_or("no home directory to keep it under")?;
+        let (send, written) = mpsc::sync_channel::<Slow>(QUEUED);
+        std::thread::Builder::new()
+            .name("slow log writer".into())
+            .spawn(move || {
+                let mut log = Log::at(file);
+                for slow in written {
+                    if let Err(err) = log.append(&slow) {
+                        tracing::debug!("the slow-answer log was not written: {err}");
+                    }
+                }
+            })
+            .map_err(|err| format!("its writer did not start: {err}"))?;
+        Ok(send)
+    });
+    let send = writer
+        .as_ref()
+        .map_err(|why| io::Error::other(why.clone()))?;
+    send.try_send(slow.clone()).map_err(|err| match err {
+        TrySendError::Full(_) => io::Error::other("its writer is behind, so the line is let go"),
+        TrySendError::Disconnected(_) => io::Error::other("its writer has ended"),
+    })
+}
+
+/// How many lines [`record`] holds for the writer before it lets one go: far more than a stall
+/// writes at once, so only a writer stuck on its disk loses a line.
+pub const QUEUED: usize = 1_024;
+
+/// **Appends `slow` to the log on this machine now**, on this thread: for a line written as the
+/// app quits, which the writer thread may not get to. Everything else uses [`record`].
+pub fn record_now(slow: &Slow) -> io::Result<()> {
     let file = path().ok_or_else(|| io::Error::other("no home directory to keep it under"))?;
     record_in(&file, slow)
 }
 
-/// One writer at a time in this process, so a cut never loses a line appended while it was
-/// being made.
+/// One writer of a file at a time in this process, so a cut never loses a line appended while
+/// it was being made. Held for an append, and for the reads of a count or a cut beside it.
 static WRITING: Mutex<()> = Mutex::new(());
 
-/// Appends `slow` to the log at `file`, making it and its folder when they are not there, when
-/// it took its kind's threshold or longer, and keeps only the newest of each kind up to its cap
-/// ([`Kind::keeping`]).
-///
-/// Appended while every kind is under its cap; once one would pass it, written again whole
-/// ([`kept`]), through a file beside it that takes its place, so a reader never finds half a
-/// log. At most two megabytes or so (the 200 answer summaries near one of them, each held to
-/// [`answers::MOST_COMMANDS`] commands), and only on a slow moment.
+/// Appends `slow` to the log at `file`, once ([`Log::append`]): it reads the log to count it
+/// first, as the writer thread does once.
 pub fn record_in(file: &Path, slow: &Slow) -> io::Result<()> {
-    if !slow.worth_keeping() {
-        return Ok(());
+    Log::at(file.to_owned()).append(slow)
+}
+
+/// **The log at one path, as its writer holds it** (#8319): how many lines of each kind it
+/// holds, read once, so each line after is only appended and the log is never read for it.
+///
+/// Once a kind holds half its cap again over its cap ([`Log::cut_at`]), the log is written again
+/// with the newest of each kind up to its cap ([`kept`]), through a file beside it that takes its
+/// place, so a reader never finds half a log. On the writer thread, and once in half a cap of a
+/// kind's lines; [`recent_in`] cuts as it reads, so what a person reads is the same either way.
+pub(crate) struct Log {
+    file: PathBuf,
+    held: Option<Held>,
+    /// How many times it read the log to count it, and how many times it wrote it whole.
+    pub(crate) reads: usize,
+    pub(crate) cuts: usize,
+}
+
+/// What a [`Log`] knows of its file.
+struct Held {
+    each: HashMap<Kind, usize>,
+    /// The file's last line was cut short, so the next one starts a line of its own first.
+    cut_short: bool,
+}
+
+impl Log {
+    pub(crate) fn at(file: PathBuf) -> Log {
+        Log {
+            file,
+            held: None,
+            reads: 0,
+            cuts: 0,
+        }
     }
-    let _one = WRITING.lock().unwrap_or_else(|held| held.into_inner());
-    let line = serde_json::to_string(slow).map_err(io::Error::other)?;
-    let dir = file.parent().unwrap_or(Path::new("."));
-    std::fs::create_dir_all(dir)?;
-    let was = match std::fs::read_to_string(file) {
-        Ok(was) => was,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => String::new(),
-        Err(err) => return Err(err),
-    };
-    let mut each = HashMap::<Kind, usize>::new();
-    for kind in was.lines().filter_map(kind_of).chain([slow.kind()]) {
+
+    /// How many lines of a kind with cap `cap` the log holds before it is cut back to `cap`.
+    pub(crate) const fn cut_at(cap: usize) -> usize {
+        cap + cap / 2
+    }
+
+    /// Appends `slow`, making the log and its folder when they are not there, when it took its
+    /// kind's threshold or longer, and cuts the log once its kind is past [`Log::cut_at`].
+    pub(crate) fn append(&mut self, slow: &Slow) -> io::Result<()> {
+        if !slow.worth_keeping() {
+            return Ok(());
+        }
+        let line = serde_json::to_string(slow).map_err(io::Error::other)?;
+        let _one = WRITING.lock().unwrap_or_else(|held| held.into_inner());
+        let held = match self.held.take() {
+            Some(held) => held,
+            None => self.read()?,
+        };
+        let mut log = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.file)?;
+        let start = if held.cut_short { "\n" } else { "" };
+        log.write_all(format!("{start}{line}\n").as_bytes())?;
+        let mut each = held.each;
+        let kind = slow.kind();
+        let n = each.entry(kind).or_default();
+        *n += 1;
+        if *n > Log::cut_at(kind.keeping().cap) {
+            self.held = Some(self.cut()?);
+        } else {
+            self.held = Some(Held {
+                each,
+                cut_short: false,
+            });
+        }
+        Ok(())
+    }
+
+    /// The log's lines counted by kind, from the file: none when it is not there.
+    fn read(&mut self) -> io::Result<Held> {
+        self.reads += 1;
+        std::fs::create_dir_all(self.dir())?;
+        let was = match std::fs::read_to_string(&self.file) {
+            Ok(was) => was,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => String::new(),
+            Err(err) => return Err(err),
+        };
+        Ok(Held {
+            each: counted(was.lines()),
+            cut_short: !was.is_empty() && !was.ends_with('\n'),
+        })
+    }
+
+    /// Writes the log again with the newest of each kind up to its cap, and counts what it kept.
+    fn cut(&mut self) -> io::Result<Held> {
+        self.cuts += 1;
+        let was = std::fs::read_to_string(&self.file)?;
+        let kept = kept(was.lines());
+        let mut next = io::BufWriter::new(tempfile::NamedTempFile::new_in(self.dir())?);
+        for one in &kept {
+            next.write_all(one.as_bytes())?;
+            next.write_all(b"\n")?;
+        }
+        let next = next.into_inner().map_err(io::IntoInnerError::into_error)?;
+        next.persist(&self.file).map_err(|err| err.error)?;
+        Ok(Held {
+            each: counted(kept),
+            cut_short: false,
+        })
+    }
+
+    fn dir(&self) -> &Path {
+        self.file.parent().unwrap_or(Path::new("."))
+    }
+}
+
+/// How many of `lines` are of each kind this build knows.
+fn counted<'a>(lines: impl IntoIterator<Item = &'a str>) -> HashMap<Kind, usize> {
+    let mut each = HashMap::new();
+    for kind in lines.into_iter().filter_map(kind_of) {
         *each.entry(kind).or_default() += 1;
     }
-    if each.iter().all(|(kind, n)| *n <= kind.keeping().cap) {
-        let mut log = OpenOptions::new().create(true).append(true).open(file)?;
-        // A log whose last line was cut short gets its own line back first.
-        if !was.is_empty() && !was.ends_with('\n') {
-            log.write_all(b"\n")?;
-        }
-        return log.write_all(format!("{line}\n").as_bytes());
-    }
-    let mut next = tempfile::NamedTempFile::new_in(dir)?;
-    for one in kept(was.lines().chain([line.as_str()])) {
-        next.write_all(one.as_bytes())?;
-        next.write_all(b"\n")?;
-    }
-    next.persist(file).map_err(|err| err.error)?;
-    Ok(())
+    each
 }
 
 /// The kind `line` is written as, or `None` for a line that is not an entry this build knows.
@@ -406,13 +528,15 @@ pub fn recent() -> Vec<Slow> {
     path().map(|file| recent_in(&file)).unwrap_or_default()
 }
 
-/// The entries of the log at `file`, newest last. A line that is not an entry, one cut short by
-/// a process that ended mid-write, is passed over.
+/// The entries of the log at `file`, newest last: the newest of each kind up to its cap, as the
+/// log holds them once it is cut ([`Log`]). A line that is not an entry, one cut short by a
+/// process that ended mid-write, is passed over.
 pub fn recent_in(file: &Path) -> Vec<Slow> {
     let Ok(text) = std::fs::read_to_string(file) else {
         return Vec::new();
     };
-    text.lines()
+    kept(text.lines())
+        .into_iter()
         .filter_map(|line| serde_json::from_str(line).ok())
         .collect()
 }

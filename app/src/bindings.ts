@@ -6193,8 +6193,8 @@ export const commands = {
 	cold: number | null,
 } | null, string>(__TAURI_INVOKE("chat_usage", { plane, session })),
 	/**
-	 *  **Writes one slow moment to the log**, on a blocking thread: a file is not the window's to
-	 *  wait for, least of all while it is slow.
+	 *  **Hands one slow moment to the log's writer thread**, which writes it: a file is not the
+	 *  window's to wait for, least of all while it is slow (#8319).
 	 */
 	recordSlow: (moment: SlowMoment) => typedError<null, string>(__TAURI_INVOKE("record_slow", { moment })),
 	/**
