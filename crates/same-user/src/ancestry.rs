@@ -12,13 +12,21 @@
 //! (the operator's ruling D-1407-8, 2026-10-07; see [`Parents`] and `AGENTS.md`). Which
 //! sockets a process holds is still a tool by its absolute path with no environment on macOS
 //! (`/usr/sbin/lsof`). Every doubt answers no.
+//!
+//! **On Windows** a parent and a start come from one Toolhelp snapshot and `GetProcessTimes`,
+//! through the audited `win_ffi` module (D27.4). What reads a unix socket's holder is unix's.
 
 use std::io;
+#[cfg(unix)]
 use std::os::fd::AsFd;
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::{Command, Output};
 
-use crate::{NotThisUser, Uid, admit_peer, peer_process_of};
+use crate::NotThisUser;
+#[cfg(unix)]
+use crate::{Uid, admit_peer, peer_process_of};
 
 /// The most generations a walk climbs. A real chain is a handful; a table that loops, or a tree
 /// deeper than this, is not one to vouch for.
@@ -57,7 +65,18 @@ impl Parents {
         {
             pidinfo::parent(pid)
         }
-        #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
+        // Windows: from a Toolhelp snapshot, and only while the parent it names was created
+        // before `pid` was: a parent's number outlives it there and can be another process's.
+        #[cfg(windows)]
+        {
+            crate::windows::parent_of(pid)
+        }
+        #[cfg(not(any(
+            target_os = "linux",
+            target_os = "android",
+            target_os = "macos",
+            windows
+        )))]
         {
             let _ = pid;
             None
@@ -81,7 +100,17 @@ impl Parents {
         {
             pidinfo::started(pid)
         }
-        #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
+        // Windows: its creation time, in 100 ns ticks since 1601 (`GetProcessTimes`).
+        #[cfg(windows)]
+        {
+            crate::windows::created(pid).map(|ticks| ticks.to_string())
+        }
+        #[cfg(not(any(
+            target_os = "linux",
+            target_os = "android",
+            target_os = "macos",
+            windows
+        )))]
         {
             let _ = pid;
             None
@@ -117,7 +146,16 @@ impl Parents {
                 .and_then(|rate| u64::try_from(rate).ok())?;
             time_of_day(boot, ticks, per_second)
         }
-        #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
+        #[cfg(windows)]
+        {
+            crate::windows::created(pid).and_then(crate::windows::time_of_filetime)
+        }
+        #[cfg(not(any(
+            target_os = "linux",
+            target_os = "android",
+            target_os = "macos",
+            windows
+        )))]
         {
             let _ = pid;
             None
@@ -132,6 +170,9 @@ impl Parents {
     ///   effective uid.
     /// - **macOS:** `pbsi_uid` from `PROC_PIDT_SHORTBSDINFO`, the reading [`Self::of`] takes.
     /// - **Any other unix:** `None`.
+    ///
+    /// On Windows a user is a SID, so there it is [`Parents::owner`]'s `Uid`.
+    #[cfg(unix)]
     pub fn owner(pid: u32) -> Option<u32> {
         #[cfg(any(target_os = "linux", target_os = "android"))]
         {
@@ -149,6 +190,12 @@ impl Parents {
             let _ = pid;
             None
         }
+    }
+
+    /// The user `pid` runs as, where it is known: its token's user (Windows).
+    #[cfg(windows)]
+    pub fn owner(pid: u32) -> Option<crate::Uid> {
+        crate::windows::user_of(pid).ok()
     }
 
     /// `start`'s ancestors, its parent first, up to and without pid 1 (`init`, `launchd`), which
@@ -301,10 +348,24 @@ pub fn walk(start: u32, ancestor: u32, parent: impl Fn(u32) -> Option<u32>) -> b
 
 /// The session process `pid` is in: the pid of its session's leader, from the kernel
 /// (`getsid`).
+///
+/// **Windows has no such session** (its session is a logon's, shared by every process of it),
+/// so there this is always an error, and [`inside_a_chat`] refuses: what holds a chat's
+/// processes together on Windows is for the host's port to decide (T5.2b).
 pub fn session_of(pid: u32) -> io::Result<u32> {
-    let pid = i32::try_from(pid).map_err(|_| io::Error::other("not a pid"))?;
-    let sid = nix::unistd::getsid(Some(nix::unistd::Pid::from_raw(pid)))?;
-    u32::try_from(sid.as_raw()).map_err(|_| io::Error::other("not a session id"))
+    #[cfg(unix)]
+    {
+        let pid = i32::try_from(pid).map_err(|_| io::Error::other("not a pid"))?;
+        let sid = nix::unistd::getsid(Some(nix::unistd::Pid::from_raw(pid)))?;
+        u32::try_from(sid.as_raw()).map_err(|_| io::Error::other("not a session id"))
+    }
+    #[cfg(windows)]
+    {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!("process {pid} has no session leader on Windows"),
+        ))
+    }
 }
 
 /// Which of `chats` (each chat's program, by pid) process `peer` runs inside, or `None` when it
@@ -435,6 +496,7 @@ pub enum NotOurHost {
 ///
 /// No secret is needed, and none would hold: whatever this process knows, its siblings started
 /// from the same environment know too. This process itself never counts: a hook only connects.
+#[cfg(unix)]
 pub fn admit_host(
     socket: &impl AsFd,
     path: &Path,
@@ -511,6 +573,7 @@ pub fn judge(pid: u32, ancestors: &[u32], holds_the_socket: bool) -> Result<(), 
 ///
 /// Every doubt is `None`: what a caller adds from a holder only widens a check it makes from
 /// other readings, so a holder missed leaves that check as it was.
+#[cfg(unix)]
 pub fn socket_holder(
     path: &Path,
     run: impl FnOnce(&mut Command) -> io::Result<Output>,
@@ -531,6 +594,7 @@ pub fn socket_holder(
 
 /// Whether process `pid` holds a unix socket bound at `path` now. Paths are compared once both
 /// are resolved, so `/tmp` and `/private/tmp`, or a link to the socket, name the same one.
+#[cfg(unix)]
 pub fn holds_a_socket_at(
     pid: u32,
     path: &Path,
@@ -573,6 +637,7 @@ pub fn holds_a_socket_at(
 /// ([`lsof_spelling`]): a newline as `\n`, a byte past ASCII as `\xNN`. So a name is the
 /// socket's when it resolves to `target` as printed, or when it is the escaped spelling of
 /// `path` or of `target` exactly. Nothing shorter or near is taken for it.
+#[cfg(unix)]
 pub fn lsof_lists(text: &str, path: &Path, target: &Path) -> bool {
     let spelled = [lsof_spelling(path), lsof_spelling(target)];
     lsof_names(text)
@@ -584,6 +649,7 @@ pub fn lsof_lists(text: &str, path: &Path, target: &Path) -> bool {
 /// printable ASCII byte as it is, a backspace, form feed, newline, carriage return and tab as
 /// `\b`, `\f`, `\n`, `\r`, `\t`, every other control byte as `^` and the letter 0x40 above
 /// it, `0xff` as `^?`, and every other byte as `\x` and its two hex digits.
+#[cfg(unix)]
 pub fn lsof_spelling(path: &Path) -> String {
     let mut spelled = String::new();
     for byte in path.as_os_str().as_encoded_bytes() {
@@ -607,6 +673,7 @@ pub fn lsof_spelling(path: &Path) -> String {
 
 /// `lsof` asked for the unix sockets of process `pid` alone, by its full path, with no
 /// environment.
+#[cfg(unix)]
 pub fn lsof_command(pid: u32) -> Command {
     let mut lsof = Command::new("/usr/sbin/lsof");
     lsof.args(["-nP", "-a", "-p", &pid.to_string(), "-U", "-F", "n"])
@@ -629,6 +696,7 @@ pub fn lsof_command(pid: u32) -> Command {
 ///   ([`lsof_executables_command`]): the vnode the kernel exec'd. Inside Seatbelt `lsof` lists
 ///   nothing for a process this one did not start.
 /// - **Any other unix:** `None` for each.
+#[cfg(unix)]
 pub fn executables_of(
     pids: &[u32],
     run: impl FnOnce(&mut Command) -> io::Result<Output>,
@@ -679,6 +747,7 @@ pub fn executables_of(
 /// - **macOS:** `lsof`'s unix sockets for each, one run for them all. `lsof` exits 1, saying
 ///   nothing on its error output, when a process it was asked for holds no unix socket; any
 ///   other exit, or one that says something there, is an error.
+#[cfg(unix)]
 pub fn sockets_held_by(
     pids: &[u32],
     run: impl FnOnce(&mut Command) -> io::Result<Output>,
@@ -748,6 +817,7 @@ pub fn sockets_held_by(
 
 /// Whether `lsof -w`'s run `out` is a listing: it exited 0, or 1 with nothing on its error
 /// output, which is how it says a process it was asked for has no file it selects.
+#[cfg(unix)]
 pub fn lsof_listed(out: &Output) -> bool {
     out.status.success() || (out.status.code() == Some(1) && out.stderr.is_empty())
 }
@@ -765,6 +835,7 @@ fn bound_sockets(table: &str) -> Vec<(u64, String)> {
 }
 
 /// `pids`, comma separated, as `lsof -p` takes a list.
+#[cfg(unix)]
 fn joined(pids: &[u32]) -> String {
     pids.iter()
         .map(u32::to_string)
@@ -773,6 +844,7 @@ fn joined(pids: &[u32]) -> String {
 }
 
 /// `exe` without the ` (deleted)` Linux writes after a program replaced since it started.
+#[cfg(unix)]
 pub fn undeleted(exe: PathBuf) -> PathBuf {
     match exe.to_str().and_then(|it| it.strip_suffix(" (deleted)")) {
         Some(kept) => PathBuf::from(kept),
@@ -782,6 +854,7 @@ pub fn undeleted(exe: PathBuf) -> PathBuf {
 
 /// `lsof` asked for the programs processes `pids` run: their `txt` entries alone, each under
 /// its process, by `lsof`'s full path, with no environment.
+#[cfg(unix)]
 pub fn lsof_executables_command(pids: &[u32]) -> Command {
     let mut lsof = Command::new("/usr/sbin/lsof");
     lsof.args(["-nP", "-a", "-p", &joined(pids), "-d", "txt", "-F", "pn"])
@@ -793,6 +866,7 @@ pub fn lsof_executables_command(pids: &[u32]) -> Command {
 
 /// `lsof -F pn`'s output `text` by process: each `p<pid>` line, and the names it printed after
 /// it that are paths, in the order printed. A process's first `txt` name is its program.
+#[cfg(unix)]
 pub fn lsof_by_process(text: &str) -> Vec<(u32, Vec<String>)> {
     let mut by: Vec<(u32, Vec<String>)> = Vec::new();
     for line in text.lines() {
@@ -812,6 +886,7 @@ pub fn lsof_by_process(text: &str) -> Vec<(u32, Vec<String>)> {
 
 /// The names `lsof -F n` printed (`n<name>` lines) that are paths: a socket bound at a path,
 /// listening or accepted from it. A connected client's is `->0x…`, never a path.
+#[cfg(unix)]
 pub fn lsof_names(text: &str) -> Vec<String> {
     text.lines()
         .filter_map(|line| line.strip_prefix('n'))
@@ -826,6 +901,7 @@ pub fn lsof_names(text: &str) -> Vec<String> {
 /// **A path is read whole, as the kernel wrote it** (#1146): everything after the one space
 /// that follows the inode, its own spaces kept, and a path with a newline in it, which the
 /// kernel writes raw, runs on into the lines after it until the next line that opens an entry.
+#[cfg(unix)]
 pub fn listening_at(table: &str, target: &Path) -> Vec<u64> {
     let mut entries: Vec<(u64, u64, String)> = Vec::new();
     for line in table.lines().skip(1) {
@@ -849,6 +925,7 @@ pub fn listening_at(table: &str, target: &Path) -> Vec<u64> {
 /// One line of `/proc/net/unix` that opens an entry, as its flags, inode and path (empty for a
 /// socket bound at none): `Num: RefCount Protocol Flags Type St Inode[ Path]`, where `Num` is
 /// hex and ends in a colon and the six fields after it are numbers.
+#[cfg(unix)]
 fn entry_of(line: &str) -> Option<(u64, u64, String)> {
     let mut rest = line;
     let mut fields = Vec::with_capacity(7);
@@ -875,6 +952,7 @@ fn entry_of(line: &str) -> Option<(u64, u64, String)> {
 }
 
 /// The inode of a `/proc/<pid>/fd` link that is a socket: `socket:[<inode>]`.
+#[cfg(unix)]
 fn socket_inode(link: &Path) -> Option<u64> {
     link.to_str()?
         .strip_prefix("socket:[")?
@@ -885,9 +963,10 @@ fn socket_inode(link: &Path) -> Option<u64> {
 
 /// Whether `name`, a path a socket was bound at, resolves to `target`. A path that no longer
 /// resolves names nothing.
+#[cfg(unix)]
 fn resolves_to(name: &str, target: &Path) -> bool {
     !name.is_empty() && std::fs::canonicalize(PathBuf::from(name)).is_ok_and(|at| at == target)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;

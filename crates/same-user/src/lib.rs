@@ -27,28 +27,48 @@
 //! equal without being the same user, so a peer or an owner that is either is refused, never
 //! matched ([`Uid::is_unmapped`]).
 //!
-//! Windows is not ported yet (ADR 0068, *Later decisions*), and nothing here is built there.
+//! **On Windows** (#8278) a user is a SID, `0700` and `0600` are a protected DACL that grants
+//! this user alone, and the peer is a named pipe's client: [`Uid`], [`PrivateDirectory`],
+//! [`read_private_file`], [`peer_of`], [`peer_process_of`] and [`Parents`] keep the same
+//! guarantees there, through the one audited module of Win32 calls (`win_ffi`, D27.4; ADR 0031
+//! as amended 2026-11-30). What reads a unix socket's holder ([`admit_host`], [`socket_holder`]
+//! and the `lsof` and `/proc` readings), and the account's home and name, are unix's alone.
 
-#![cfg(unix)]
-
+#[cfg(unix)]
 use std::fs::File;
-use std::io::{self, Read};
+use std::io;
+#[cfg(unix)]
+use std::io::Read;
+#[cfg(unix)]
 use std::os::fd::AsFd;
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 mod ancestry;
 pub use ancestry::{
-    MOST_GENERATIONS, NotOurHost, Parents, admit_host, boot_time_in, executables_of,
-    holds_a_socket_at, inside_a_chat, judge, listening_at, lsof_by_process, lsof_command,
-    lsof_executables_command, lsof_listed, lsof_names, session_of, socket_holder, sockets_held_by,
-    stat_parent, time_of_day, undeleted, walk,
+    MOST_GENERATIONS, NotOurHost, Parents, boot_time_in, inside_a_chat, judge, session_of,
+    stat_parent, time_of_day, walk,
+};
+#[cfg(unix)]
+pub use ancestry::{
+    admit_host, executables_of, holds_a_socket_at, listening_at, lsof_by_process, lsof_command,
+    lsof_executables_command, lsof_listed, lsof_names, socket_holder, sockets_held_by, undeleted,
 };
 
+#[cfg(windows)]
+mod win_ffi;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::{PrivateDirectory, Uid, peer_of, peer_process_of};
+
 /// A user id.
+#[cfg(unix)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Uid(u32);
 
+#[cfg(unix)]
 impl Uid {
     /// The default overflow uid: what a uid outside a user namespace's map reads as unless the
     /// host set another (Linux's default `/proc/sys/kernel/overflowuid`, and `nobody` on most
@@ -97,11 +117,13 @@ impl Uid {
 
 /// The overflow uid `/proc/sys/kernel/overflowuid` holds, from its text, or [`Uid::OVERFLOW`]
 /// when there is no text or it is not a uid.
+#[cfg(unix)]
 fn overflow_from(text: Option<&str>) -> Uid {
     text.and_then(|t| t.trim().parse::<u32>().ok())
         .map_or(Uid::OVERFLOW, Uid)
 }
 
+#[cfg(unix)]
 impl std::fmt::Display for Uid {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.0.fmt(f)
@@ -112,6 +134,7 @@ impl std::fmt::Display for Uid {
 /// environment says: a process can be started with any `$HOME`, and a caller that must find
 /// this user's own files whatever its environment was given asks here. `None` where the
 /// database has no entry for this uid, or no home in it.
+#[cfg(unix)]
 pub fn account_home() -> Option<std::path::PathBuf> {
     nix::unistd::User::from_uid(nix::unistd::getuid())
         .ok()
@@ -122,6 +145,7 @@ pub fn account_home() -> Option<std::path::PathBuf> {
 
 /// This account's login name, as the user database records it (`getpwuid`), never as `$USER`
 /// says. `None` where the database has no entry for this uid.
+#[cfg(unix)]
 pub fn account_name() -> Option<String> {
     nix::unistd::User::from_uid(nix::unistd::getuid())
         .ok()
@@ -131,6 +155,7 @@ pub fn account_name() -> Option<String> {
 }
 
 /// The uid of the process at the other end of the unix socket `socket`.
+#[cfg(unix)]
 pub fn peer_of(socket: &impl AsFd) -> io::Result<Uid> {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     let uid = nix::sys::socket::getsockopt(socket, nix::sys::socket::sockopt::PeerCredentials)
@@ -143,6 +168,7 @@ pub fn peer_of(socket: &impl AsFd) -> io::Result<Uid> {
 /// The process at the other end of the unix socket `socket`: its uid, and its pid as the kernel
 /// recorded it for the socket (`SO_PEERCRED` on Linux; `LOCAL_PEERCRED` and `LOCAL_PEERPID` on
 /// macOS). For a connection a client made, that is the process that is listening.
+#[cfg(unix)]
 pub fn peer_process_of(socket: &impl AsFd) -> io::Result<(Uid, u32)> {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     let peer = nix::sys::socket::getsockopt(socket, nix::sys::socket::sockopt::PeerCredentials)
@@ -185,20 +211,37 @@ pub enum NotThisUser {
 /// `Ok` when the peer `identified` as is `owner`, and otherwise why not. A peer that could not
 /// be identified is refused, and so is an unmapped uid on either end.
 pub fn admit_peer(identified: io::Result<Uid>, owner: Uid) -> Result<(), NotThisUser> {
-    admit_peer_on(identified, owner, Uid::overflow())
+    #[cfg(unix)]
+    {
+        admit_peer_on(identified, owner, Uid::overflow())
+    }
+    #[cfg(windows)]
+    {
+        admit(identified, owner, Uid::is_unmapped)
+    }
 }
 
 /// [`admit_peer`] on a host whose overflow uid is `overflow`.
+#[cfg(unix)]
 fn admit_peer_on(
     identified: io::Result<Uid>,
     owner: Uid,
     overflow: Uid,
 ) -> Result<(), NotThisUser> {
+    admit(identified, owner, |uid| uid.is_unmapped_on(overflow))
+}
+
+/// The one decision [`admit_peer`] makes on every platform, given what is unmapped there.
+fn admit(
+    identified: io::Result<Uid>,
+    owner: Uid,
+    unmapped: impl Fn(Uid) -> bool,
+) -> Result<(), NotThisUser> {
     let peer = identified.map_err(NotThisUser::Unidentified)?;
-    if owner.is_unmapped_on(overflow) {
+    if unmapped(owner) {
         return Err(NotThisUser::Unmapped { uid: owner });
     }
-    if peer.is_unmapped_on(overflow) {
+    if unmapped(peer) {
         return Err(NotThisUser::Unmapped { uid: peer });
     }
     if peer != owner {
@@ -216,6 +259,9 @@ fn admit_peer_on(
 /// must already be this user's (a runtime directory, the machine store, or a directory the
 /// caller has made private), or what is written into it must go through the checked
 /// descriptor ([`PrivateDirectory`]). Its parents are created when missing.
+///
+/// On Windows, `0700` is a protected DACL that grants this user alone, and the check is made on
+/// one handle opened with `FILE_FLAG_OPEN_REPARSE_POINT` ([`PrivateDirectory`]).
 pub fn private_directory(dir: &Path) -> io::Result<()> {
     PrivateDirectory::open(dir).map(drop)
 }
@@ -227,12 +273,14 @@ pub fn private_directory(dir: &Path) -> io::Result<()> {
 /// made and renamed relative to the descriptor (`openat`, `renameat`), never by path, so a
 /// directory put in its place after the check, by whoever can write to its parent, is never
 /// written to.
+#[cfg(unix)]
 #[derive(Debug)]
 pub struct PrivateDirectory {
     opened: File,
     path: std::path::PathBuf,
 }
 
+#[cfg(unix)]
 impl PrivateDirectory {
     /// `dir`, made this user's alone as [`private_directory`] makes it, and held open.
     pub fn open(dir: &Path) -> io::Result<PrivateDirectory> {
@@ -352,10 +400,21 @@ pub const A_PRIVATE_FILE_IS_AT_MOST: u64 = 64 * 1024;
 
 /// The whole of `path`, read only when it is a regular file, not a link, owned by this user,
 /// that nobody else may read or write, and no longer than [`A_PRIVATE_FILE_IS_AT_MOST`].
+///
+/// On Windows: owned by this user's SID, with a DACL that lets nobody else in, never a reparse
+/// point.
 pub fn read_private_file(path: &Path) -> io::Result<String> {
-    read_private_file_of(path, Uid::effective())
+    #[cfg(unix)]
+    {
+        read_private_file_of(path, Uid::effective())
+    }
+    #[cfg(windows)]
+    {
+        windows::read_private_file_of(path, Uid::effective())
+    }
 }
 
+#[cfg(unix)]
 fn read_private_file_of(path: &Path, owner: Uid) -> io::Result<String> {
     let mut opened = File::options()
         .read(true)
@@ -389,6 +448,7 @@ fn read_private_file_of(path: &Path, owner: Uid) -> io::Result<String> {
     Ok(text)
 }
 
+#[cfg(unix)]
 fn owned_by(path: &Path, found: &std::fs::Metadata, owner: Uid) -> io::Result<()> {
     let by = Uid(found.uid());
     if owner.is_unmapped() || by.is_unmapped() {
@@ -405,6 +465,7 @@ fn owned_by(path: &Path, found: &std::fs::Metadata, owner: Uid) -> io::Result<()
 
 /// `O_NOFOLLOW` on a link fails with `ELOOP` on Linux and macOS, which reads better as what it
 /// means.
+#[cfg(unix)]
 fn refused_open(path: &Path, what: &str, err: io::Error) -> io::Error {
     if err.raw_os_error() == Some(nix::libc::ELOOP) {
         not_private(path, &format!("is a link, not {what}"))
@@ -420,7 +481,7 @@ fn not_private(path: &Path, why: &str) -> io::Error {
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

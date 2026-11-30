@@ -1,9 +1,9 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **Five `unsafe` blocks in the whole workspace, each one the operator allowed by name.**
+//! **Six audited `unsafe` places in the whole workspace, each one the operator allowed by name.**
 //!
-//! `unsafe_code` is `deny` rather than `forbid` for exactly five functions:
+//! `unsafe_code` is `deny` rather than `forbid` for exactly five functions and one module:
 //!
 //! 1. `purlis_core::executor::inherit_nothing_else`, the `pre_exec` that closes every
 //!    descriptor an extension's program would otherwise inherit (the operator, 2026-09-23:
@@ -22,11 +22,17 @@
 //!    `make_crash_event` that attaches the native crash handler (the operator's ruling of
 //!    2026-11-10, #5691: own minidumper-child's glue, at the cost of one commented `unsafe`
 //!    call; ADR 0083 as amended that day).
+//! 6. `purlis_same_user`'s `win_ffi`, the Windows-only module of Win32 security and process
+//!    calls: a token's SID, a file's owner and DACL, a process's parent and creation time, a
+//!    named pipe's client (the operator's ruling D27.4, 2026-11-30, #8278; ADR 0031 as amended
+//!    that day). The module is allowed whole, by its one inner `allow`, because each call sits in
+//!    a small safe function of its own; every block in it carries a `SAFETY` comment just above
+//!    it, and it writes no `unsafe fn`, `impl`, `trait` or `extern`.
 //!
-//! `deny` can be allowed anywhere, so this is what stops a sixth allow from arriving unnoticed:
+//! `deny` can be allowed anywhere, so this is what stops a seventh allow from arriving unnoticed:
 //! it reads every Rust file in the workspace and fails on any `unsafe` block, function, impl,
-//! trait or extern, and any mention of the lint, outside those five functions. A sixth block
-//! is a new ruling, not an edit to [`AUDITED`].
+//! trait or extern, and any mention of the lint, outside those five functions and that module. A
+//! seventh is a new ruling, not an edit to [`AUDITED`] or [`AUDITED_MODULE`].
 
 use std::path::{Path, PathBuf};
 
@@ -70,6 +76,23 @@ const AUDITED: [Audited; 5] = [
     },
 ];
 
+/// The one module the operator allowed whole: its file, and how many audited blocks it holds,
+/// so a block added to it is a change this file says too.
+struct AuditedModule {
+    file: &'static str,
+    /// Where it is declared, and the line just above the declaration, which keeps it Windows'.
+    declared_in: &'static str,
+    declaration: [&'static str; 2],
+    blocks: usize,
+}
+
+const AUDITED_MODULE: AuditedModule = AuditedModule {
+    file: "crates/same-user/src/win_ffi.rs",
+    declared_in: "crates/same-user/src/lib.rs",
+    declaration: ["#[cfg(windows)]", "mod win_ffi;"],
+    blocks: 18,
+};
+
 /// What counts as writing `unsafe` code, or allowing it, on a line that is not a comment.
 fn is_unsafe(line: &str) -> bool {
     let code = line.trim_start();
@@ -107,8 +130,89 @@ pub(crate) fn rust_files(dir: &Path, into: &mut Vec<PathBuf>) {
     }
 }
 
+/// What is wrong with the audited module's `text`, line by line: its allow must be its first
+/// code, an inner `#![allow(` with `unsafe_code,` on the line after it, and nothing else in it
+/// may allow the lint; every other line that writes `unsafe` is a block (`unsafe {`), with a
+/// `// SAFETY:` comment among the comment lines just above the statement it opens, and no
+/// `unsafe fn`, `impl`, `trait` or `extern`.
+fn module_faults(text: &str) -> (Vec<String>, usize) {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut faults = Vec::new();
+    let mut blocks = 0;
+    let first_code = lines
+        .iter()
+        .position(|line| {
+            let code = line.trim();
+            !code.is_empty() && !code.starts_with("//")
+        })
+        .unwrap_or(0);
+    for (n, line) in lines.iter().enumerate() {
+        if !is_unsafe(line) {
+            continue;
+        }
+        let code = line.trim();
+        if code.contains("unsafe_code") || code.contains("unsafe_op_in_unsafe_fn") {
+            let is_the_allow = code == "unsafe_code,"
+                && n == first_code + 1
+                && lines[first_code].trim() == "#![allow(";
+            if !is_the_allow {
+                faults.push(format!(
+                    "{}: {code}: the lint is allowed once, at the top",
+                    n + 1
+                ));
+            }
+            continue;
+        }
+        if !code.contains("unsafe {") {
+            faults.push(format!("{}: {code}: only blocks are allowed here", n + 1));
+            continue;
+        }
+        blocks += 1;
+        // The comment lines just above the statement this block is in: up past the lines of
+        // the statement itself (those that do not end one), to the comment.
+        let mut at = n;
+        while at > 0 && !lines[at - 1].trim().starts_with("//") {
+            let above = lines[at - 1].trim();
+            if above.ends_with(';')
+                || above.ends_with('}')
+                || above.ends_with('{')
+                || above.is_empty()
+            {
+                break;
+            }
+            at -= 1;
+        }
+        let documented = lines[..at]
+            .iter()
+            .rev()
+            .take_while(|above| above.trim().starts_with("//"))
+            .any(|above| above.trim().starts_with("// SAFETY:"));
+        if !documented {
+            faults.push(format!(
+                "{}: {code}: no `// SAFETY:` comment just above it",
+                n + 1
+            ));
+        }
+    }
+    (faults, blocks)
+}
+
 #[test]
-fn unsafe_code_appears_only_in_the_five_audited_functions() {
+fn the_audited_module_s_rules_refuse_a_block_without_its_reason_and_a_second_allow() {
+    let good = "//! Head.\n\n#![allow(\n    unsafe_code,\n    reason = \"r\"\n)]\n\nfn a() {\n    // SAFETY: why.\n    let x = unsafe { f() };\n}\n";
+    assert_eq!(module_faults(good), (Vec::new(), 1));
+    let undocumented = good.replace("    // SAFETY: why.\n", "    // Something else.\n");
+    assert_eq!(module_faults(&undocumented).0.len(), 1, "{undocumented}");
+    let a_function = format!("{good}unsafe fn g() {{}}\n");
+    assert_eq!(module_faults(&a_function).0.len(), 1);
+    let a_second_allow = format!("{good}#[allow(unsafe_code)]\nfn h() {{}}\n");
+    assert_eq!(module_faults(&a_second_allow).0.len(), 1);
+    let allowed_late = good.replace("//! Head.\n\n", "//! Head.\n\nuse x;\n");
+    assert_eq!(module_faults(&allowed_late).0.len(), 1, "{allowed_late}");
+}
+
+#[test]
+fn unsafe_code_appears_only_in_the_five_audited_functions_and_the_one_module() {
     purlis_core::unsteered!();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = Vec::new();
@@ -120,6 +224,8 @@ fn unsafe_code_appears_only_in_the_five_audited_functions() {
     let mut found = Vec::new();
     let mut allowed: [Vec<(usize, String)>; 5] = Default::default();
     let mut named: [Vec<usize>; 5] = Default::default();
+    let mut module: Vec<String> = Vec::new();
+    let mut declared = 0;
     for file in &files {
         if file.file_name() == Some(this) {
             continue;
@@ -131,6 +237,17 @@ fn unsafe_code_appears_only_in_the_five_audited_functions() {
             .to_string_lossy()
             .replace('\\', "/");
         let at = at.trim_start_matches("./").to_owned();
+        if at.ends_with(AUDITED_MODULE.file) {
+            module.push(text.clone());
+            continue;
+        }
+        if at.ends_with(AUDITED_MODULE.declared_in) {
+            let lines: Vec<&str> = text.lines().map(str::trim).collect();
+            declared += lines
+                .windows(2)
+                .filter(|pair| *pair == AUDITED_MODULE.declaration)
+                .count();
+        }
         let audited = AUDITED
             .iter()
             .position(|audited| at.ends_with(audited.file));
@@ -151,8 +268,28 @@ fn unsafe_code_appears_only_in_the_five_audited_functions() {
 
     assert!(
         found.is_empty(),
-        "unsafe code outside the five audited blocks (see the workspace Cargo.toml):\n{}",
+        "unsafe code outside the six audited places (see the workspace Cargo.toml):\n{}",
         found.join("\n")
+    );
+    let file = AUDITED_MODULE.file;
+    let [text] = &module[..] else {
+        panic!("the audited module {file} is found {} times", module.len());
+    };
+    let (faults, blocks) = module_faults(text);
+    assert!(
+        faults.is_empty(),
+        "{file} breaks its audit:\n{}",
+        faults.join("\n")
+    );
+    assert_eq!(
+        blocks, AUDITED_MODULE.blocks,
+        "{file} holds {blocks} unsafe blocks, and its audit names {}: a block added or taken away is said here too",
+        AUDITED_MODULE.blocks
+    );
+    assert_eq!(
+        declared, 1,
+        "{file} is declared `#[cfg(windows)] mod win_ffi;` in {} once, and is Windows' alone",
+        AUDITED_MODULE.declared_in
     );
     for (which, audited) in AUDITED.iter().enumerate() {
         let (file, function) = (audited.file, audited.function);

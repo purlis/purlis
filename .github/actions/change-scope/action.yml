@@ -43,6 +43,9 @@ outputs:
   browser-engine:
     description: Whether a pull request needs the browser engine's macOS job.
     value: ${{ steps.scope.outputs.browser-engine }}
+  same-user-windows:
+    description: Whether a pull request needs purlis-same-user's Windows job.
+    value: ${{ steps.scope.outputs.same-user-windows }}
   confinement:
     description: Whether a pull request needs the studio confinement's macOS job.
     value: ${{ steps.scope.outputs.confinement }}
