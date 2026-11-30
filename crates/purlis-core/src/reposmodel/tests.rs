@@ -809,6 +809,8 @@ fn every_folder_state_and_busy_variant_serializes_as_its_snapshot() {
         kind: RowKind::Detached,
         id: row_id(RowKind::Detached, "web", None, Some("probe-1a2b")).unwrap_or_default(),
         branch: None,
+        piece: Some("probe-1a2b".to_owned()),
+        path: Some("/plane/.worktrees/web/probe-1a2b".to_owned()),
         title: Some("Probe the cache".to_owned()),
         reasons: vec![Reason {
             kind: ReasonKind::Uncommitted,
@@ -960,7 +962,9 @@ fn the_repos_model_serializes_as_its_snapshot() {
     assert_eq!(ws.repos.len(), 2);
     let rows: usize = ws.repos.iter().map(|r| r.folders.len()).sum();
     assert_eq!(rows, 168);
-    // Every eighteenth row is not read yet: ten of them, left out of the totals.
-    assert_eq!(ws.totals.folders, 158);
+    // Each repo's first row and every seventeenth after it is not read yet: eight of the 120
+    // and three of the 48, left out of the totals.
+    assert_eq!(every_folder_state().len(), 17);
+    assert_eq!(ws.totals.folders, 157);
     assert_snapshot("model.json", &model);
 }

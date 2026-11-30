@@ -560,8 +560,16 @@ pub struct Reading {
 impl From<Result<Removal, Kept>> for Reading {
     /// The sweep's answer for one folder (`Swept`'s `proposed` or `kept`) as a reading.
     fn from(answer: Result<Removal, Kept>) -> Self {
-        let _ = answer;
-        Self::default()
+        match answer {
+            Ok(removal) => Self {
+                finished: Some(removal),
+                kept: Vec::new(),
+            },
+            Err(kept) => Self {
+                finished: None,
+                kept: vec![kept],
+            },
+        }
     }
 }
 
@@ -576,8 +584,41 @@ pub struct Marked {
 
 /// **The one state a folder is in** (design §2.2, R-030): the first rule that matches wins, in
 /// the order 0, 1a, 1, 1b, 2, 3, 4, 5, 6.
+///
+/// Phase 1 answers three states: `NotRead`, `Finished` and `Unfinished`. Rules 1a, 1, 1b, 3, 4
+/// and 5 are phase 2's F1 (map #7990): until F1 turns them on, a marked or gone folder is never
+/// Finished, and every other folder that is not finished is Unfinished.
 pub fn state(facts: &Facts) -> FolderState {
-    let _ = facts;
+    // Rule 0: its first reading has not ended (C94).
+    let Some(reading) = &facts.reading else {
+        return FolderState::NotRead;
+    };
+    // Rules 1a, 1 and 1b sit above rule 2, so an open removal or a gone registration is never
+    // Finished: the sweep never takes a gone registration (C3).
+    if facts.mark.is_some() || facts.gone {
+        return FolderState::Unfinished;
+    }
+    // Rule 2: its commits reached its base and nothing but a holder keeps it. A held finished
+    // folder is Finished(Held), never due (C93); its needs-you facts are dropped (C46).
+    if let Some(removal) = &reading.finished {
+        let mut holder = None;
+        let mut kept_otherwise = false;
+        for kept in &reading.kept {
+            match kept {
+                Kept::Held(by) => {
+                    holder.get_or_insert(by);
+                }
+                _ => kept_otherwise = true,
+            }
+        }
+        if !kept_otherwise {
+            return FolderState::Finished(match holder {
+                Some(by) => Removal::Held { by: by.clone() },
+                None => removal.clone(),
+            });
+        }
+    }
+    // Rule 6: everything else.
     FolderState::Unfinished
 }
 
@@ -590,8 +631,15 @@ pub fn row_id(
     branch: Option<&str>,
     piece: Option<&str>,
 ) -> Option<String> {
-    let _ = (kind, repo, branch, piece);
-    None
+    // The repo's length goes first, so no repo and branch can spell another's.
+    let keyed = |by: &str, key: &str| format!("{by} {}:{repo}/{key}", repo.len());
+    match kind {
+        RowKind::Branch | RowKind::BranchOnly => branch.map(|branch| keyed("branch", branch)),
+        RowKind::Detached => match branch {
+            Some(_) => None,
+            None => piece.map(|piece| keyed("detached", piece)),
+        },
+    }
 }
 
 /// **How far a workspace's first readings have got** (R-291): a fold over the readings the
@@ -615,8 +663,11 @@ impl FirstReadings {
     }
 
     /// `folder`'s first reading ended at `at`.
+    /// A folder it was not given is not counted, and a second reading of one counts once.
     pub fn ended(&mut self, folder: &Folder, at: Timestamp) {
-        let _ = (folder, at);
+        if self.of.contains(folder) && self.ended.insert(folder.clone()) {
+            self.last = self.last.max(at);
+        }
     }
 
     /// Whether `folder`'s first reading has ended.
@@ -626,15 +677,59 @@ impl FirstReadings {
 
     /// `Reading { done, of }` until every first reading has ended, then `Read { at }`.
     pub fn state(&self) -> ReadState {
-        ReadState::Reading { done: 0, of: 0 }
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        if self.ended.len() < self.of.len() {
+            ReadState::Reading {
+                done: count(self.ended.len()),
+                of: count(self.of.len()),
+            }
+        } else {
+            ReadState::Read { at: self.last }
+        }
     }
 }
 
 /// **What `rows` add up to** (C94): each read row counted once, in its state's count; a row
 /// not read yet adds nothing.
+///
+/// Phase 1 counts the rows and the unmeasured ones; the sizes and what can go are phase 2's
+/// M1 (map #7990). A finished row that would go now (`Due` or `Proposed`) counts in
+/// `finished_can_go`, a held one in `finished_held`, and a set-aside one in `set_aside`; each
+/// is in `finished` too. A removing row is in no count.
 pub fn tally<'a>(rows: impl IntoIterator<Item = &'a FolderRow>) -> (Counts, Totals) {
-    let _ = rows.into_iter();
-    (Counts::default(), Totals::default())
+    let mut counts = Counts::default();
+    let mut totals = Totals::default();
+    for row in rows {
+        let count = match &row.state {
+            FolderState::NotRead => continue,
+            // Drawn in the group it was in, which its state no longer says: in no count, and
+            // F1 places it (design §2.2, rule 1).
+            FolderState::Removing { .. } => {
+                totals.folders += 1;
+                continue;
+            }
+            FolderState::NeedsYou(_) => &mut counts.needs_you,
+            FolderState::Working => &mut counts.working,
+            FolderState::Unfinished => &mut counts.unfinished,
+            FolderState::Dormant { .. } => &mut counts.dormant,
+            FolderState::Gone => &mut counts.gone,
+            FolderState::Finished(removal) => {
+                match removal {
+                    Removal::Due | Removal::Proposed(_) => counts.finished_can_go += 1,
+                    Removal::Held { .. } => counts.finished_held += 1,
+                    Removal::SetAside { .. } => counts.set_aside += 1,
+                    _ => {}
+                }
+                &mut counts.finished
+            }
+        };
+        *count += 1;
+        totals.folders += 1;
+        if !matches!(row.size, Size::Known { .. }) {
+            totals.unmeasured += 1;
+        }
+    }
+    (counts, totals)
 }
 
 #[cfg(test)]
