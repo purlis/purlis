@@ -49,7 +49,10 @@ fn every_trigger_round_trips_through_the_removed_line() {
     ];
     for (trigger, spelled) in every {
         let written = serde_json::to_value(a_line(trigger)).expect("a line writes");
-        assert_eq!(written["trigger"], spelled, "{trigger:?} is spelled {spelled}");
+        assert_eq!(
+            written["trigger"], spelled,
+            "{trigger:?} is spelled {spelled}"
+        );
         match trigger {
             Trigger::PrMergeSeen(number) => assert_eq!(written["trigger_request"], number),
             _ => assert!(
@@ -68,10 +71,7 @@ fn every_trigger_round_trips_through_the_removed_line() {
         "an unknown spelling is an error, never a default"
     );
     let mut no_number = serde_json::to_value(a_line(Trigger::PrMergeSeen(8015))).unwrap();
-    no_number
-        .as_object_mut()
-        .unwrap()
-        .remove("trigger_request");
+    no_number.as_object_mut().unwrap().remove("trigger_request");
     assert!(
         serde_json::from_value::<RemovedLine>(no_number).is_err(),
         "a merge seen with no request is refused, never read as some other request"
@@ -117,8 +117,14 @@ fn a_swept_lists_each_kept_folder_with_its_reason() {
     let held = folder("smart-ide", "purlis", "held");
     let dirty = folder("smart-ide", "purlis", "dirty");
     let readings = vec![
-        (finished.clone(), Ok(Removal::Proposed(Because::NotChosenYet))),
-        (held.clone(), Err(Kept::Held("an open chat holds it".to_owned()))),
+        (
+            finished.clone(),
+            Ok(Removal::Proposed(Because::NotChosenYet)),
+        ),
+        (
+            held.clone(),
+            Err(Kept::Held("an open chat holds it".to_owned())),
+        ),
         (
             dirty.clone(),
             Err(Kept::Not(NotFinished::Uncommitted(vec!["a.md".to_owned()]))),
@@ -152,7 +158,8 @@ fn the_counting_records_fake_sees_every_call_and_writes_nothing() {
         folder: folder("smart-ide", "purlis", "fix-a"),
     };
     seam.step(&mark, Step::Marked).expect("a counted step");
-    seam.removed(&a_line(Trigger::Prune)).expect("a counted line");
+    seam.removed(&a_line(Trigger::Prune))
+        .expect("a counted line");
     assert!(seam.open_marks("smart-ide").is_empty());
     assert!(seam.lock_mark(&mark).is_none());
     assert_eq!(
@@ -195,11 +202,15 @@ fn prune_by_a_chat_is_judged_by_a_chat_and_by_the_person_by_the_person() {
         brokered,
         stands_in,
     };
-    let by_a_chat = |judged: piececlaim::Judged<'_>| {
-        matches!(judged, piececlaim::Judged::ByAChat(Some(l)) if l.is_empty())
-    };
-    assert!(by_a_chat(asker(&chat, false, Some(&own)).judged()), "a chat's prune");
-    assert!(by_a_chat(asker(&person, true, None).judged()), "a brokered prune");
+    let by_a_chat = |judged: piececlaim::Judged<'_>| matches!(judged, piececlaim::Judged::ByAChat(Some(l)) if l.is_empty());
+    assert!(
+        by_a_chat(asker(&chat, false, Some(&own)).judged()),
+        "a chat's prune"
+    );
+    assert!(
+        by_a_chat(asker(&person, true, None).judged()),
+        "a brokered prune"
+    );
     assert!(matches!(
         asker(&person, false, None).judged(),
         piececlaim::Judged::ByThePerson
@@ -257,7 +268,10 @@ fn each_of_prunes_kept_reasons_maps_onto_one_kept_variant() {
         Kept::from(PruneKept::TaskNotEnded("Fix it".to_owned())).why(),
         "its task 'Fix it' has not ended"
     );
-    assert_eq!(Kept::from(PruneKept::StandsIn).why(), "this chat stands in it");
+    assert_eq!(
+        Kept::from(PruneKept::StandsIn).why(),
+        "this chat stands in it"
+    );
     assert_eq!(
         Kept::from(PruneKept::NotFinished(NotFinished::LinkedInto(vec![
             "purlis · b".to_owned()
@@ -299,7 +313,11 @@ fn limits_default_holds_every_number_the_design_fixes() {
             readers: 8,
         }
     );
-    assert_eq!(limits.floor + limits.hysteresis, 20 * GB, "the resume point");
+    assert_eq!(
+        limits.floor + limits.hysteresis,
+        20 * GB,
+        "the resume point"
+    );
 }
 
 /// `source` with its comments and its string literals blanked, lines kept.

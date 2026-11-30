@@ -891,9 +891,17 @@ fn a_planted_sleep_in_a_sweep_test_fails_the_lint() {
         );
         let with = format!("{source}{plant}");
         let found = calls_in(&with);
-        let line = source.lines().count() + plant.lines().position(|l| l.contains(call.rsplit("::").next().unwrap())).unwrap() + 1;
+        let line = source.lines().count()
+            + plant
+                .lines()
+                .position(|l| l.contains(call.rsplit("::").next().unwrap()))
+                .unwrap()
+            + 1;
         assert_eq!(
-            found.iter().map(|c| (c.line, c.call.as_str())).collect::<Vec<_>>(),
+            found
+                .iter()
+                .map(|c| (c.line, c.call.as_str()))
+                .collect::<Vec<_>>(),
             [(line, call)],
             "the planted call in {at} is found, by its line"
         );

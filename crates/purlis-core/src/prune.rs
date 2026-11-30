@@ -23,8 +23,7 @@ use crate::counts::counted;
 use crate::dispatchplace::{self, InFolder};
 use crate::finished::{self, Commits, Folder};
 use crate::hookwire::alive;
-use crate::piececlaim::{self, Live};
-use crate::pieces::Who;
+use crate::piececlaim;
 use crate::repocmd::Say;
 use crate::worktree::{self, Located, standing};
 
@@ -41,19 +40,8 @@ pub struct Asked<'a> {
     pub forge: finished::Forge<'a>,
 }
 
-/// Who asks, as an open chat's hold on a folder is judged.
-#[derive(Debug, Clone, Copy)]
-pub struct Asker<'a> {
-    pub who: &'a Who,
-    /// The chats the app has open; `None` where no app said, and every held folder is kept.
-    pub live: Option<&'a [Live]>,
-    /// For a chat's prune the app runs: each folder's git is run in the checked clone and
-    /// folder, as a chat's removal is ([`crate::gitbroker::in_a_checked_folder`]).
-    pub brokered: bool,
-    /// The branch folder the asking chat stands in, which is never pruned for it: removing it
-    /// would take the chat's folder from under it.
-    pub stands_in: Option<&'a Folder>,
-}
+/// Who asks, as an open chat's hold on a folder is judged: the sweep's, which prune shares.
+pub use crate::sweep::Asker;
 
 /// A folder that may go, and how its commits stand.
 struct Candidate {
@@ -430,11 +418,7 @@ fn remove_one(
         repo: repo.to_owned(),
         piece: piece.to_owned(),
     };
-    let judged = if asker.brokered || asker.who.chat.is_some() {
-        piececlaim::Judged::ByAChat(asker.live)
-    } else {
-        piececlaim::Judged::ByThePerson
-    };
+    let judged = asker.judged();
     let delete = !asked.keep_branches;
     let named = one.folder.named();
     let run = || -> (u8, Vec<Say>) {

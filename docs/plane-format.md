@@ -430,6 +430,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`<data>/app-state/<clone key>/skill-tries/<id>/`](#dataapp-stateclone-keyskill-triesid)
   - [`/tmp/purlis-g-<random>/`](#tmppurlis-g-random)
   - [`<data>/app-state/<clone key>/skill-levels/<chat id>.json`](#dataapp-stateclone-keyskill-levelschat-idjson)
+  - [`<data>/app-state/<clone key>/removed-folders/<ws>/<yyyy-mm>.jsonl`](#dataapp-stateclone-keyremoved-folderswsyyyy-mmjsonl)
   - [Environment variables that move or key this state](#environment-variables-that-move-or-key-this-state)
   - [What the tmux frame and the status line read that a **hook** wrote](#what-the-tmux-frame-and-the-status-line-read-that-a-hook-wrote)
 - [Appendix: what this survey found in the code](#appendix-what-this-survey-found-in-the-code)
@@ -9940,6 +9941,21 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
 - **Removed by:** the app, each time it writes its record of open chats
   ([`app/reopen.json`](#appreopenjson)), for a chat not on it, two minutes after it was written,
   moving what it could have made to `unaccepted.json` first (`skills::levels::sweep`).
+- **Git:** outside every project, in the data home.
+
+### `<data>/app-state/<clone key>/removed-folders/<ws>/<yyyy-mm>.jsonl`
+- **Format:** JSON Lines, append-only, one file a month per workspace: one line per branch folder
+  the sweep removed (map #7990, design §3.6). **Nothing writes it yet**: the line's shape is fixed
+  in code as `sweep::RemovedLine`, and phase 2's R1 writes and reads the files. A line carries
+  `v`, `id` (the removal's mark, a ULID), `ts`, `repo`, `title`, `branch_name`, `piece`, `base`,
+  `last_commit` (`sha`, `subject`, `at`), `checkout_bytes`, `why` (with its `kind`), `trigger`,
+  `branch` (`kept`, `deleted` or `gone`) and `bytes_freed`. `trigger` is always one of eight words:
+  `pr_merge_seen`, `chat_closed`, `project_opened`, `timer`, `you`, `prune`, `first_sweep` or
+  `setting_changed`. A `pr_merge_seen` line also carries `trigger_request`, the number of the pull
+  request seen merged; no other line has it (D26.10). A line whose `trigger` is another word, or a
+  `pr_merge_seen` line without its `trigger_request`, does not parse.
+- **Status:** **internal**, not yet written.
+- **Tier:** Machine, device-bound — this machine's own; nothing rebuilds it.
 - **Git:** outside every project, in the data home.
 
 ### `<socket folder>/fp-<random>.sock` and the chat's forge-proxy authority certificate
