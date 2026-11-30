@@ -348,7 +348,9 @@ fn github_push_forge(branch_exists: bool) -> (Box<dyn HeldForge>, Seen, Arc<Mute
             }
             ("POST", "repos/acme/app/git/blobs") => Some((201, json!({"sha": "b1"}))),
             ("POST", "repos/acme/app/git/trees") => Some((201, json!({"sha": "t1"}))),
-            ("POST", "repos/acme/app/git/commits") => Some((201, json!({"sha": "c1"}))),
+            ("POST", "repos/acme/app/git/commits") => {
+                Some((201, json!({"sha": sha('c').as_str()})))
+            }
             ("PATCH", p) if branch_exists && p == "repos/acme/app/git/refs/heads/ci" => {
                 Some((200, json!({})))
             }
@@ -449,7 +451,9 @@ fn github_refuses_a_branch_that_moved_and_says_the_forges_words() {
             ("GET", p) if p.contains("git/commits/") => Some((200, json!({"tree": {"sha": "t0"}}))),
             ("POST", "repos/acme/app/git/blobs") => Some((201, json!({"sha": "b1"}))),
             ("POST", "repos/acme/app/git/trees") => Some((201, json!({"sha": "t1"}))),
-            ("POST", "repos/acme/app/git/commits") => Some((201, json!({"sha": "c1"}))),
+            ("POST", "repos/acme/app/git/commits") => {
+                Some((201, json!({"sha": sha('c').as_str()})))
+            }
             ("PATCH", _) => Some((422, json!({"message": "Update is not a fast forward"}))),
             _ => None,
         },
@@ -644,7 +648,7 @@ fn gitlab_push_forge(parent_of_commit: char) -> (Box<dyn HeldForge>, Seen) {
             }
             ("POST", "projects/acme%2Fapp/repository/commits") => Some((
                 201,
-                json!({"id": "new", "parent_ids": [sha(parent_of_commit).as_str()]}),
+                json!({"id": sha('e').as_str(), "parent_ids": [sha(parent_of_commit).as_str()]}),
             )),
             _ => None,
         },
@@ -802,7 +806,9 @@ fn github_parents_a_new_branch_on_the_shown_base_though_the_default_branch_moved
             }
             ("POST", "repos/acme/app/git/blobs") => Some((201, json!({"sha": "b1"}))),
             ("POST", "repos/acme/app/git/trees") => Some((201, json!({"sha": "t1"}))),
-            ("POST", "repos/acme/app/git/commits") => Some((201, json!({"sha": "c1"}))),
+            ("POST", "repos/acme/app/git/commits") => {
+                Some((201, json!({"sha": sha('c').as_str()})))
+            }
             ("POST", "repos/acme/app/git/refs") => Some((201, json!({}))),
             _ => None,
         },
@@ -866,9 +872,10 @@ fn gitlab_starts_a_new_branch_at_the_shown_base_though_the_default_branch_moved(
             ("GET", "projects/acme%2Fapp/repository/branches/main") => {
                 Some((200, json!({"commit": {"id": sha('5').as_str()}})))
             }
-            ("POST", "projects/acme%2Fapp/repository/commits") => {
-                Some((201, json!({"id": "new", "parent_ids": [sha('1').as_str()]})))
-            }
+            ("POST", "projects/acme%2Fapp/repository/commits") => Some((
+                201,
+                json!({"id": sha('e').as_str(), "parent_ids": [sha('1').as_str()]}),
+            )),
             _ => None,
         },
         vec![TipChange {
@@ -1007,11 +1014,12 @@ fn answers_every_push(
         ("GET", p) if p.contains("/git/commits/") => Some((200, json!({"tree": {"sha": "t0"}}))),
         ("POST", p) if p.ends_with("git/blobs") => Some((201, json!({"sha": "b1"}))),
         ("POST", p) if p.ends_with("git/trees") => Some((201, json!({"sha": "t1"}))),
-        ("POST", p) if p.ends_with("git/commits") => Some((201, json!({"sha": "c1"}))),
+        ("POST", p) if p.ends_with("git/commits") => Some((201, json!({"sha": sha('c').as_str()}))),
         ("POST", p) if p.ends_with("git/refs") => Some((201, json!({}))),
-        ("POST", p) if p.ends_with("repository/commits") => {
-            Some((201, json!({"id": "new", "parent_ids": [base.as_str()]})))
-        }
+        ("POST", p) if p.ends_with("repository/commits") => Some((
+            201,
+            json!({"id": sha('e').as_str(), "parent_ids": [base.as_str()]}),
+        )),
         _ => None,
     }
 }
@@ -1141,7 +1149,7 @@ fn github_push_answers(method: &str, path: &str, _: &Call) -> Option<(u16, Value
         }
         ("POST", "repos/acme/app/git/blobs") => Some((201, json!({"sha": "b1"}))),
         ("POST", "repos/acme/app/git/trees") => Some((201, json!({"sha": "t1"}))),
-        ("POST", "repos/acme/app/git/commits") => Some((201, json!({"sha": "c1"}))),
+        ("POST", "repos/acme/app/git/commits") => Some((201, json!({"sha": sha('c').as_str()}))),
         ("PATCH", "repos/acme/app/git/refs/heads/ci") => Some((200, json!({}))),
         _ => None,
     }

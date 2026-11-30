@@ -768,6 +768,28 @@ impl ForgeProxy {
         }
     }
 
+    /// **The person's approved CI-file push made `created` on the forge** for `chat` (#8273): a
+    /// push this route checked and let through as the chat's, then held for the person, whom the
+    /// app pushed it as. It is recorded as [`Self::confirm_push`] records a push the forge
+    /// confirmed, so the chat moves the branch from the published commit on, and the chat that
+    /// dispatched it updates its pull request from there. Nothing where the chat's run has ended.
+    pub fn confirm_held_push(&self, chat: &ChatId, created: &[CreatedBranch]) {
+        let policy = self
+            .policies
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(chat)
+            .cloned();
+        if let Some(policy) = policy {
+            policy.confirm_created(created);
+            if let Some(sink) = &self.created
+                && !created.is_empty()
+            {
+                sink(created);
+            }
+        }
+    }
+
     /// A chat ends: its sentinel stops working at once, and its policy goes, with any renewal it
     /// was told to wait for. Its audit stays.
     pub fn retire(&self, chat: &ChatId) {

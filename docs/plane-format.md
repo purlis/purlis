@@ -432,6 +432,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`<data>/app-state/<clone key>/skill-levels/<chat id>.json`](#dataapp-stateclone-keyskill-levelschat-idjson)
   - [`<data>/app-state/<clone key>/removed-folders/<ws>/<yyyy-mm>.jsonl`](#dataapp-stateclone-keyremoved-folderswsyyyy-mmjsonl)
   - [`<data>/app-state/<clone key>/folders-seen.json`, `sweep-consent.json` and `clock.json`](#dataapp-stateclone-keyfolders-seenjson-sweep-consentjson-and-clockjson)
+  - [`<data>/app-state/<clone key>/sweeper.lock`](#dataapp-stateclone-keysweeperlock)
   - [Environment variables that move or key this state](#environment-variables-that-move-or-key-this-state)
   - [What the tmux frame and the status line read that a **hook** wrote](#what-the-tmux-frame-and-the-status-line-read-that-a-hook-wrote)
 - [Appendix: what this survey found in the code](#appendix-what-this-survey-found-in-the-code)
@@ -10017,6 +10018,19 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   its entries go with their folders at the daily full sweep; `sweep-consent.json` and
   `clock.json` are never expired.
 - **Written by:** `sweep::small::write`, from the sweeper.
+- **Git:** outside every project, in the data home.
+
+### `<data>/app-state/<clone key>/sweeper.lock`
+- **Format:** an empty file, `0600`, opened through no link, whose `flock` the project's sweeper
+  holds for as long as the app holds the project (map #7990, design §3.2, V2.3): one sweeper per
+  project on this machine. It is taken with a try that never waits (`File::try_lock`). An app
+  that finds it held by another (`WouldBlock`) neither sweeps, proposes nor removes, and tries
+  it again at each timer tick; any other failure to take it reads as purlis not being able to
+  write its own records, never as another window.
+- **Status:** **internal**. Nothing is removed by its holder before phase 2.
+- **Tier:** Machine, device-bound, transient — a lock that holds nothing and is never read;
+  losing it loses nothing.
+- **Written by:** the sweeper (`purlis_core::sweep::sweeper`), on its own thread.
 - **Git:** outside every project, in the data home.
 
 ### `<socket folder>/fp-<random>.sock` and the chat's forge-proxy authority certificate

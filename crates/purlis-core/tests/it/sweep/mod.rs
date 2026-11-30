@@ -33,10 +33,12 @@ mod five_triggers_during_a_run_yield_one_follow_up_with_the_joined_scope_and_the
 mod one_fresh_trigger_does_not_make_a_cache_only_sweep_ask_the_forge;
 mod prune_dry_run_prints_from_swept;
 mod removed;
+mod sweeper;
 mod the_follow_up_names_the_trigger_due_first;
 mod the_open_read_starts_at_most_k_processes_per_folder;
 mod the_open_sweep_asks_the_forge_nothing;
 mod the_schedule_answers_each_trigger_on_a_virtual_clock;
+mod while_who_is_open_is_unknown_every_folder_is_held;
 
 /// A second clone, `repo` in workspace `ws` of `f`'s plane, one commit on `main`.
 pub fn another_clone(f: &support::Fixture, ws: &str, repo: &str) -> PathBuf {

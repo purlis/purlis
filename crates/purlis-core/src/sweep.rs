@@ -680,6 +680,15 @@ pub mod said {
     /// [`super::Because::NewerVersion`] in the window (UI.8; drawn from phase 2's F2).
     pub const NEWER_VERSION: &str = "A newer purlis is managing this project's folders. \
                                      Update purlis to remove folders here again.";
+
+    /// [`super::Because::AnotherWindowSweeps`] (design §7.1's *Proposed, other window* row).
+    pub const ANOTHER_WINDOW_SWEEPS: &str =
+        "Another purlis window removes finished folders for this project.";
+
+    /// [`super::Because::StateUnwritable`] (design §3.8), with why.
+    pub fn state_unwritable(why: &str) -> String {
+        format!("purlis could not write its own records: {why}.")
+    }
 }
 
 /// **A run**: reads every folder of `asked.scope` and answers what it proposes and keeps
@@ -866,6 +875,7 @@ pub mod removed;
 mod schedule;
 #[cfg(unix)]
 pub mod small;
+pub mod sweeper;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use memory::Memory;

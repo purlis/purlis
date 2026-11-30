@@ -2475,6 +2475,9 @@ pub struct OpenChats {
     /// Whether an open chat has no id, so that no claim could be matched to it: every folder is
     /// then kept.
     pub unnamed: bool,
+    /// Whether who is open is not known yet: whoever runs the chats has not answered, or its
+    /// answer could not be read (R-069, D0.17). Read as `unnamed` is: every folder is then kept.
+    pub unknown: bool,
 }
 
 impl OpenChats {
@@ -2484,6 +2487,7 @@ impl OpenChats {
             live: Some(Vec::new()),
             stand_at: Vec::new(),
             unnamed: false,
+            unknown: false,
         }
     }
 
@@ -2496,6 +2500,7 @@ impl OpenChats {
             piece: tree.piece.clone(),
         };
         self.unnamed
+            || self.unknown
             || self.stand_at.iter().any(|cwd| tree.holds(root, cwd))
             || crate::piececlaim::held_open(root, &at, None, self.live.as_deref()).is_some()
     }
@@ -2659,6 +2664,7 @@ pub fn tidy_at_open(
         ),
         stand_at: at_open.stand_at.clone(),
         unnamed: at_open.live.iter().any(|chat| chat.id.is_none()),
+        unknown: false,
     };
     tidy_all(
         root,
