@@ -927,6 +927,11 @@ pub fn awaiting_read_as(
 ) -> Option<Awaiting> {
     plane.in_force(locks)?;
     let declared = declared(root);
+    // Nothing declared, nothing awaited: the ground a socket is judged on resolves every denial
+    // twice, and the sandbox's state asks on every plane change (#8323).
+    if declared.sockets.is_empty() && declared.services.is_empty() {
+        return None;
+    }
     let ground = SocketGround::read_as(root, machine, &[], plane, locks);
     // Allowed already only where policy leaves the scope it was kept at open (#1927): one
     // held by policy reaches no chat, so it waits again and is asked about.
