@@ -3031,3 +3031,19 @@ fn a_failed_reader_line_printing_a_credential_refusal_is_no_block() {
     let error = format!("Exit code 1\nopen {GH_HOSTS}: operation not permitted");
     assert!(detect_with_targets(&failed("cat old.log; false", &error), &place()).is_empty());
 }
+
+/// #8356: a plain `git fetch` or `git merge` in a branch folder is refused on its record's
+/// `FETCH_HEAD` or `ORIG_HEAD`, and the way out names the merge the app makes for the chat,
+/// which rewrites no commit, so a pull request's branch the person pushed is brought up to date
+/// with a plain push after it.
+#[test]
+fn a_refused_fetch_or_merge_in_a_branch_folder_names_the_app_s_merge() {
+    for name in ["FETCH_HEAD", "ORIG_HEAD"] {
+        let path = format!("/Users/dev/plane/workspaces/alpha/repo/.git/worktrees/repo-fix/{name}");
+        let way = way_out(Path::new(&path), Path::new(ROOT)).expect(name);
+        assert!(
+            way.contains("`purlis worktree update --merge`"),
+            "{name}: {way}"
+        );
+    }
+}

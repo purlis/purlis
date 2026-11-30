@@ -59,7 +59,7 @@
 
 use std::cell::RefCell;
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
@@ -392,6 +392,36 @@ pub struct Step {
     /// Whether this step still runs, shared with every [`Context`] made inside it, so a context
     /// kept past its step names it no more.
     running: OnceLock<Arc<AtomicBool>>,
+    /// Its place among the steps under way for a Start ([`under_way_for`]), while it runs.
+    under_way: Option<u64>,
+}
+
+/// **A step under way for a Start** (#7865): what the window says while a chat starts.
+struct UnderWay {
+    serial: u64,
+    start: ForStart,
+    name: &'static str,
+}
+
+/// The steps under way for a Start, in the order they began: held in this process alone, and only
+/// while each runs.
+static UNDER_WAY: Mutex<Vec<UnderWay>> = Mutex::new(Vec::new());
+static SERIAL: AtomicU64 = AtomicU64::new(0);
+
+fn steps_under_way() -> std::sync::MutexGuard<'static, Vec<UnderWay>> {
+    UNDER_WAY
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// **The step under way for the Start `id`**: the one begun last of those still running, while
+/// the Start runs. `None` before its first step, after its last and once it is cancelled.
+pub fn under_way_for(id: &StartId) -> Option<&'static str> {
+    steps_under_way()
+        .iter()
+        .rev()
+        .find(|one| one.start.id == *id && one.start.running().is_some())
+        .map(|one| one.name)
 }
 
 /// One step a [`Context`] is inside, and whether it still runs.
@@ -610,6 +640,16 @@ fn start(name: &'static str, pool: Option<String>, debug: bool) -> Step {
             (parent, times)
         })
     };
+    let start = if debug { None } else { start_now() };
+    let under_way = start.as_ref().map(|start| {
+        let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
+        steps_under_way().push(UnderWay {
+            serial,
+            start: start.clone(),
+            name,
+        });
+        serial
+    });
     Step {
         name,
         started: Instant::now(),
@@ -618,11 +658,12 @@ fn start(name: &'static str, pool: Option<String>, debug: bool) -> Step {
         parent,
         cause: None,
         attempt: None,
-        start: if debug { None } else { start_now() },
+        start,
         debug,
         outcome: Outcome::Refused,
         times,
         running: OnceLock::new(),
+        under_way,
     }
 }
 
@@ -740,6 +781,9 @@ impl Drop for Step {
     fn drop(&mut self) {
         if let Some(running) = self.running.get() {
             running.store(false, Ordering::Release);
+        }
+        if let Some(serial) = self.under_way {
+            steps_under_way().retain(|one| one.serial != serial);
         }
         if self.outcome == Outcome::Quiet {
             return;

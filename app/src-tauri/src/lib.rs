@@ -275,6 +275,7 @@ mod smartclose;
 mod specimen;
 mod staleclones;
 mod startkept;
+mod startstep;
 mod starttiming;
 mod statecache;
 mod stopping;
@@ -2180,7 +2181,13 @@ async fn start_chat(
     let held = planes.held(&plane)?;
     let config = planes.config().map(std::path::Path::to_path_buf);
     let cancel = hostedsessions::a_cancellable_start(held.root());
+    let named = boxes
+        .start
+        .as_deref()
+        .and_then(purlis_session_protocol::steps::StartId::parse);
     let start = move || -> Result<Started, poolprofiles::LimitRefused> {
+        // The Start the window named, from its first step (#7865).
+        let _start_named = named.map(purlis_session_protocol::steps::starting);
         // The person's new chat, a pool's or a runner's too, waits while a prerequisite of the
         // project is open, until they answer or press Cancel (ADR 0130 §5): before a branch is
         // cut for it or it is readied, so an Accept that releases it is what it is readied under.
@@ -2265,6 +2272,12 @@ struct Boxes {
     /// It never writes a setting.
     #[specta(optional)]
     runs_on: Option<RunsOnPick>,
+    /// The id of this Start, minted by the window as the person pressed Start (session protocol
+    /// 1.98, #7865): every step the start makes names it, and the dialog asks for its step by it
+    /// (`start_chat_step`). One that has not a Start id's shape is none, and one is minted.
+    #[serde(default)]
+    #[specta(optional)]
+    start: Option<String>,
 }
 
 /// The Runs on row's choice for one start (#4536): `pool` names a pool this machine keeps, and

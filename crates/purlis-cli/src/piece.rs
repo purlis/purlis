@@ -66,8 +66,10 @@ pub enum WorktreeCommand {
         paths: Vec<String>,
     },
     /// Bring the branch folder you stand in up to its base: fetch, bring the base up to its
-    /// remote, and rebase onto it. Standing in a workspace's clone, bring the clone's branch up
-    /// to the remote branch it follows: fetch, then fast-forward or rebase. At the project root,
+    /// remote, and rebase onto it; in a chat, a branch already on its remote with commits the
+    /// base lacks has the base merged in instead, so nothing pushed is rewritten. Standing in a workspace's
+    /// clone, bring the clone's branch up to the remote branch it follows: fetch, then
+    /// fast-forward or rebase. At the project root,
     /// run the window's Update, which moves the project whole or not at all. Stops on a conflict
     /// and names the files: resolve them, then `--continue`, or `--abort` to put the branch
     /// back. Refused with uncommitted changes, or where it would overwrite a file on disk that
@@ -119,9 +121,11 @@ pub enum WorktreeCommand {
         #[arg(short = 'w', long = "workspace")]
         workspace: Option<String>,
     },
-    /// Declare the piece you are standing in finished. Run from inside it.
+    /// Declare the piece you are standing in finished. Run from inside it. In a chat the app
+    /// declares it, and only for the chat that holds the folder, or where none does.
     Done,
-    /// Declare the piece you are standing in given up, and why. Run from inside it.
+    /// Declare the piece you are standing in given up, and why. Run from inside it. In a chat
+    /// the app declares it, as it does `done`.
     Abandon {
         /// Why you stopped (required) — what whoever picks this up reads first. Taken as
         /// optional only so that a missing one is refused in a sentence, with exit 1.
@@ -320,18 +324,32 @@ pub fn run(here: &Here, command: WorktreeCommand) -> Result<u8, CliError> {
             piececmd::adopt(&root, &ws, &repo, &piece, &mut say)
         }
         WorktreeCommand::Done => {
-            piececmd::declare(&root, &here.cwd, Declaration::Done, &who, now, &mut say)
+            let work = |at: &purlis_core::worktree::Located| GitWork::WorktreeDone {
+                repo: at.repo.clone(),
+                piece: at.piece.clone(),
+            };
+            declared_by_the_app(here, work, &mut say).unwrap_or_else(|| {
+                piececmd::declare(&root, &here.cwd, Declaration::Done, &who, now, &mut say)
+            })
         }
-        WorktreeCommand::Abandon { reason } => piececmd::declare(
-            &root,
-            &here.cwd,
-            Declaration::Abandoned {
-                reason: reason.as_deref().unwrap_or_default(),
-            },
-            &who,
-            now,
-            &mut say,
-        ),
+        WorktreeCommand::Abandon { reason } => {
+            let reason = reason.unwrap_or_default();
+            let work = |at: &purlis_core::worktree::Located| GitWork::WorktreeAbandon {
+                repo: at.repo.clone(),
+                piece: at.piece.clone(),
+                reason: reason.clone(),
+            };
+            declared_by_the_app(here, work, &mut say).unwrap_or_else(|| {
+                piececmd::declare(
+                    &root,
+                    &here.cwd,
+                    Declaration::Abandoned { reason: &reason },
+                    &who,
+                    now,
+                    &mut say,
+                )
+            })
+        }
         WorktreeCommand::List { repo, workspace } => piececmd::list(
             &root,
             &here.active_workspace(workspace.as_deref())?,
@@ -591,6 +609,13 @@ const NOT_IN_A_FOLDER: &str = "not inside a branch folder or a workspace's clone
      project root: run `purlis worktree update` from the one to bring up to date (`purlis \
      worktree list` shows the branch folders)";
 
+/// What the `worktree_update` tool says where the chat started in no folder it updates (#8356):
+/// the tool runs where the chat started, so a folder the chat moved into since is named.
+const NOT_IN_A_FOLDER_FOR_THE_TOOL: &str = "this chat started outside any branch folder or \
+     workspace clone, and not at the project root, and this tool runs where the chat started: \
+     name the branch folder with repo and piece (`purlis worktree list` shows them), or run \
+     `purlis worktree update` inside it";
+
 /// What `update` says of a step the project root does not take: its update moves the project
 /// whole or puts it back, so nothing is left to go on with, and it has no base.
 const AT_THE_ROOT: &str = "at the project root, `purlis worktree update` takes no `--base`, \
@@ -663,11 +688,23 @@ fn update(
 /// to the app that started it, and answered with what it said. **Never run here**: the MCP
 /// server runs outside the chat's sandbox, where the app's judging of the move would not be,
 /// so with no app to take it nothing runs.
+///
+/// `folder` names a branch folder of the chat's workspace by its repo and piece (#8356): the
+/// server stands where the chat started, so a chat that moved into a folder it cut from the
+/// workspace names it, and the app judges it as it judges the chat's own update there.
 pub fn update_by_the_app(
     here: &Here,
+    folder: Option<(String, String)>,
     step: &purlis_core::hookwire::UpdateStep,
 ) -> Result<String, String> {
-    let updated = Updated::of(here).ok_or_else(|| NOT_IN_A_FOLDER.to_owned())?;
+    let updated = match folder {
+        Some((repo, piece)) => Updated::Piece(purlis_core::worktree::Located {
+            workspace: here.active_workspace(None)?,
+            repo,
+            piece,
+        }),
+        None => Updated::of(here).ok_or_else(|| NOT_IN_A_FOLDER_FOR_THE_TOOL.to_owned())?,
+    };
     if matches!(updated, Updated::Root) && !root_takes(step) {
         return Err(AT_THE_ROOT.to_owned());
     }
@@ -762,6 +799,25 @@ fn no_app_to_tell(
         return Ok(());
     }
     purlis_core::piececlaim::take(root, at, who, None, act, jiff::Timestamp::now())
+}
+
+/// **`done` and `abandon` in a chat the app started** (#8357): the declaration is handed to the
+/// app, which writes the piece log a sandboxed chat may not, held to the folder's claim. `None`
+/// where this stands in no branch folder, or no app took it, so it runs here as it always has.
+fn declared_by_the_app(
+    here: &Here,
+    work: impl FnOnce(&purlis_core::worktree::Located) -> GitWork,
+    say: &mut dyn FnMut(purlis_core::repocmd::Say),
+) -> Option<u8> {
+    let at = purlis_core::worktree::locate(here.plane.root(), &here.cwd)?;
+    crate::gitask::told(
+        crate::gitask::forwarded(
+            &at.workspace,
+            work(&at),
+            crate::gitask::A_WORKTREE_TAKES_AT_MOST,
+        ),
+        say,
+    )
 }
 
 /// The piece `at` names, in the project at `root`.

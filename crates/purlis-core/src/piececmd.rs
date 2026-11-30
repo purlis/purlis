@@ -99,6 +99,48 @@ pub fn add(
     now: Timestamp,
     say: &mut dyn FnMut(Say),
 ) -> u8 {
+    add_cut(
+        plane, ws, repo, piece, branch, base, vet, hosts, who, now, false, say,
+    )
+}
+
+/// [`add`], as the app cuts for a chat once it has fetched the clone's remote (#8356): a cut
+/// that succeeds took a branch name no remote had, so its claim says the chat originated it
+/// ([`pieces::record_originated`]).
+#[allow(clippy::too_many_arguments)]
+pub fn add_for_a_chat(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    branch: Option<&str>,
+    base: Option<&str>,
+    vet: Option<worktree::Vet<'_>>,
+    hosts: Option<&[String]>,
+    who: &Who,
+    now: Timestamp,
+    say: &mut dyn FnMut(Say),
+) -> u8 {
+    add_cut(
+        plane, ws, repo, piece, branch, base, vet, hosts, who, now, true, say,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_cut(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    branch: Option<&str>,
+    base: Option<&str>,
+    vet: Option<worktree::Vet<'_>>,
+    hosts: Option<&[String]>,
+    who: &Who,
+    now: Timestamp,
+    originated: bool,
+    say: &mut dyn FnMut(Say),
+) -> u8 {
     say(Say::Info(format!("workspace: {ws}").into()));
     // A cut is vetted only for a sandboxed chat (qw387), whose sandbox does not reach the new
     // folder: it is told so, and not told to enter it (#5770).
@@ -138,7 +180,12 @@ pub fn add(
     };
     // The worktree is the claim; this records who took it. Best-effort: a claim git granted
     // is not undone by a log that could not be written — but it is said.
-    if pieces::record(plane, ws, Event::Claimed, repo, piece, None, who, now).is_none() {
+    let claimed = if originated {
+        pieces::record_originated(plane, ws, repo, piece, who, now)
+    } else {
+        pieces::record(plane, ws, Event::Claimed, repo, piece, None, who, now)
+    };
+    if claimed.is_none() {
         say(Say::Warn(
             format!(
                 "the piece log could not be written, so this claim is not recorded: {}",
@@ -246,6 +293,19 @@ pub fn declare(
         ));
         return 1;
     };
+    declare_at(plane, &here, what, who, now, say)
+}
+
+/// [`declare`], for the branch folder `here` names: what the app runs for a chat that may not
+/// write the piece log itself (#8357), once the folder's claim lets it.
+pub fn declare_at(
+    plane: &Path,
+    here: &worktree::Located,
+    what: Declaration<'_>,
+    who: &Who,
+    now: Timestamp,
+    say: &mut dyn FnMut(Say),
+) -> u8 {
     let (ws, repo, piece) = (&here.workspace, &here.repo, &here.piece);
     match pieces::declare(plane, ws, repo, piece, what, who, now) {
         Ok(declared) => {

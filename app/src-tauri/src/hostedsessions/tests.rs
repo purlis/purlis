@@ -4818,3 +4818,42 @@ fn a_start_outside_any_start_names_none() {
     ));
     assert_eq!(asked.start, None);
 }
+
+/// The outcome the start's step ends on, for `answer`.
+fn start_step_said(answer: Result<Answer, session::Refusal>) -> &'static str {
+    use purlis_session_protocol::steps::{Name, Times, begin};
+    let times = Times::default();
+    let _ = start_step_ends(begin(Name::StartProgramCall).timed(&times), answer);
+    let taken = times.taken();
+    assert_eq!(taken.len(), 1, "{taken:?}");
+    taken[0].outcome
+}
+
+fn refused_as(code: &str) -> Result<Answer, session::Refusal> {
+    Err(session::Refusal {
+        code: code.into(),
+        why: "said".into(),
+    })
+}
+
+/// **A start its host's relay had no answer to ends `gave_up`, never `refused`** (#3833, in line
+/// with #7236): the relay sent it on, so the runner may have started it, and a start that worked
+/// is never logged as refused. A runner's own refusal, `not_started` among them, stays `refused`.
+#[test]
+fn a_start_the_relay_had_no_answer_to_ends_as_given_up_and_a_refused_one_as_refused() {
+    assert_eq!(
+        start_step_said(refused_as(session::NOT_ANSWERED)),
+        "gave_up"
+    );
+    assert_eq!(start_step_said(refused_as(session::NOT_STARTED)), "refused");
+    assert_eq!(start_step_said(Ok(Answer::Done)), "done");
+}
+
+/// **A start refused as not answered may have run** (#3833): it is not among the refusals that
+/// say nothing started, so its runner counts as one a chat may have run on without the sandbox
+/// (D-2050-27) and its start stays asked to run (#4781). `not_started` keeps its one meaning.
+#[test]
+fn a_start_refused_as_not_answered_may_have_run_and_one_refused_not_started_did_not() {
+    assert!(!says_nothing_started(session::NOT_ANSWERED));
+    assert!(says_nothing_started(session::NOT_STARTED));
+}

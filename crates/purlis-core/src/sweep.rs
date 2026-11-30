@@ -706,7 +706,7 @@ pub const STORE_V: u64 = 1;
 /// **Whether any store under `folders` is a newer purlis's**: a whole line of a `.jsonl` file
 /// below one of them with a `"v"` that is not [`STORE_V`], whatever it is (a number above it,
 /// a string, a fraction). Links are not followed. A folder that is not there holds none;
-/// a line that does not parse says nothing of its version (each store has its own rule for
+/// a line that does not parse, or is not UTF-8, says nothing of its version (each store has its own rule for
 /// it); a file that cannot be read is an error.
 pub fn newer_version_in(folders: &[&std::path::Path]) -> io::Result<bool> {
     fn newer_in(at: &std::path::Path) -> io::Result<bool> {
@@ -732,12 +732,13 @@ pub fn newer_version_in(folders: &[&std::path::Path]) -> io::Result<bool> {
             if path.extension().is_none_or(|e| e != "jsonl") {
                 continue;
             }
-            let text = std::fs::read_to_string(&path)?;
-            // A line counts only with its newline: a torn tail says nothing.
-            let newer = text
-                .split_inclusive('\n')
-                .filter_map(|line| line.strip_suffix('\n'))
-                .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            let bytes = std::fs::read(&path)?;
+            // A line counts only with its newline: a torn tail says nothing, and nor does a
+            // line that is not UTF-8.
+            let newer = bytes
+                .split_inclusive(|b| *b == b'\n')
+                .filter_map(|line| line.strip_suffix(b"\n"))
+                .filter_map(|line| serde_json::from_slice::<serde_json::Value>(line).ok())
                 .any(|line| line.get("v").is_some_and(|v| v.as_u64() != Some(STORE_V)));
             if newer {
                 return Ok(true);
@@ -950,11 +951,19 @@ impl Default for Limits {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+mod memory;
 mod reading;
+#[cfg(unix)]
+pub mod removed;
 mod removing;
 mod schedule;
+#[cfg(unix)]
+pub mod small;
 pub mod sweeper;
 
+#[cfg(any(test, feature = "test-support"))]
+pub use memory::Memory;
 pub use schedule::{Freshness, Pending, Schedule, Timestamp};
 
 #[cfg(test)]

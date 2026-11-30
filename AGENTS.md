@@ -48,7 +48,7 @@ amending the same record do not conflict (`tools/adr-amendments.mjs` holds it).
   and push them with your next change. It fetches through `gh api`, so it works from a sandboxed
   chat. **A chat never puts the `update-baselines` label on**: the label is for people, and its
   commit leaves the other checks waiting for approval (`docs/component-stories.md`, #7879).
-- **No `unsafe`, with five audited exceptions** (`unsafe_code = "deny"` workspace-wide), each
+- **No `unsafe`, with six audited exceptions** (`unsafe_code = "deny"` workspace-wide), each
   by the operator's ruling:
   1. `purlis_core::executor::inherit_nothing_else`: the `pre_exec` hook that closes every
      descriptor above 2 in an extension's program, because nothing but code run between `fork`
@@ -69,10 +69,17 @@ amending the same record do not conflict (`tools/adr-amendments.mjs` holds it).
      `make_crash_event`, which alone attaches the native crash handler, now that purlis owns the
      glue `minidumper-child` held. Ruling of 2026-11-10 (#5691, ADR 0083 as amended that day):
      *"go"*, to one small, commented `unsafe` call.
+  6. `purlis_same_user`'s `win_ffi`: the Windows-only module of Win32 security and process
+     calls (a token's SID, a file's owner and DACL, a process's parent and creation time), each
+     in a small safe function, that make "this user's alone" hold on Windows. Ruling D27.4,
+     2026-11-30 (#8278, ADR 0031 as amended that day): a sixth audited module, in
+     `purlis-same-user`, Windows-only. It also holds G1's one call for a file's NTFS change time
+     (`GetFileInformationByHandleEx`, ruling D27.1, #8346), so that is no seventh place.
 
-  Each has a `// SAFETY:` comment (clippy's `undocumented_unsafe_blocks` is denied), and
-  `crates/purlis-core/tests/it/five_unsafe_blocks.rs` names all five and fails if `unsafe` or an
-  allow of the lint appears anywhere else. A sixth block is a new ruling, not an edit.
+  Each block has a `// SAFETY:` comment (clippy's `undocumented_unsafe_blocks` is denied), and
+  `crates/purlis-core/tests/it/six_unsafe_blocks.rs` names all six and fails if `unsafe` or an
+  allow of the lint appears anywhere else, or a block appears in `win_ffi` without its count
+  there changing. A seventh is a new ruling, not an edit.
 - **UI is built from the component families in `app/src/ui`, never hand-rolled markup** (ADR
   0104): each wraps its React Aria primitive once, and lint refuses a control drawn by hand. Before
   any UI work, follow [`docs/building-ui.md`](docs/building-ui.md): the families, parts, stories
