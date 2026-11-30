@@ -84,8 +84,8 @@ export function withoutLoad(
  *
  * "Still loading…" after {@link STILL_LOADING_AFTER} with no answer: slow is not failed, and is
  * said apart from it (round 2). "Still restoring: N of M chats back" once a Retry has joined the
- * restore under way, with how far it had got when it did (#8409). "N of M chats back" when only some of its chats came back: the
- * project is ready, and not failed (round 2).
+ * restore under way, with how far it had got when it did (#8409). "N of M chats back" when only
+ * some of its chats came back: the project is ready, and not failed (round 2).
  */
 export function loadSaid(load: ProjectLoad | undefined, now: number): string | undefined {
   if (load === undefined) return undefined;

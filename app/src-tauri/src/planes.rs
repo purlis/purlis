@@ -577,15 +577,19 @@ fn lock_put_back(held: &Held) -> MutexGuard<'_, PutBack> {
 
 /// How far `held`'s put back still going has got, of the `wanted` its record held (#8409): every
 /// chat still to start, or found not to, is not back yet.
-fn still_restoring(held: &Held, wanted: u32) -> StillRestoring {
+///
+/// **Nothing while it knows of no chat to put back**: before its record's chats are registered,
+/// while a Retry reads its record again, or for a record with none. The row then says it is
+/// loading, never "Still restoring: 0 of 0 chats back".
+fn still_restoring(held: &Held, wanted: u32) -> Option<StillRestoring> {
     let chats = held.chats();
     let left = chats.still_coming() + chats.would_not_start().len();
     let left = u32::try_from(left).unwrap_or(u32::MAX);
     let wanted = wanted.max(left);
-    StillRestoring {
+    (wanted > 0).then_some(StillRestoring {
         back: wanted - left,
         wanted,
-    }
+    })
 }
 
 /// A project's reopen between its two halves ([`Held::begin_reopen`], [`Held::finish_reopen`]).
@@ -5323,7 +5327,7 @@ impl Planes {
             if let PutBack::Going { wanted } = *put_back {
                 drop(put_back);
                 return Ok(RetriedProject {
-                    restoring: Some(still_restoring(&held, wanted)),
+                    restoring: still_restoring(&held, wanted),
                     ..nothing()
                 });
             }

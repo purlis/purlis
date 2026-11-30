@@ -398,6 +398,35 @@ describe("retrying a project from its row (#5324)", () => {
     await waitFor(() => expect(rows()).toEqual(["one"]));
   });
 
+  it.each([
+    ["failed", { kind: "failed", error: "The record could not be read." }],
+    ["N of M", { kind: "ready", back: 1, wanted: 2 }],
+  ] as const)(
+    "loads afresh on a press of a %s row: it says Loading…, with no Retry for 15 s (#8409)",
+    async (_, outcome) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const { retried, ready } = core(["one"], 0, ["one"]);
+
+      render(<App />);
+
+      await waitFor(() => expect(rows()).toEqual(["one…"]));
+      ready("one", outcome);
+      await waitFor(() => expect(retryOf("one")).toBeInTheDocument());
+
+      fireEvent.click(retryOf("one") as HTMLElement);
+
+      // Nothing was loading, so the press joins nothing: its row starts loading afresh.
+      await waitFor(() => expect(retried).toEqual([at("one")]));
+      await waitFor(() => expect(row("one")).toHaveAccessibleDescription(/\. Loading…$/));
+      expect(retryOf("one")).toBeNull();
+      await act(async () => vi.advanceTimersByTime(15_000));
+      await waitFor(() => expect(row("one")).toHaveAccessibleDescription(/Still loading…$/));
+      expect(retryOf("one")).toBeInTheDocument();
+      ready("one", { kind: "ready", back: 2, wanted: 2 });
+      await waitFor(() => expect(rows()).toEqual(["one"]));
+    },
+  );
+
   it("brings back the missing chats on N of M: they are listed, and the row says nothing more", async () => {
     const CHAT = {
       session: 2,

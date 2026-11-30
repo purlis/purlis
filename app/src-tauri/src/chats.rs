@@ -9565,12 +9565,26 @@ impl Chats {
     /// **Starts one chat through the gate a launch's chats start through** (#8409): a Retry's
     /// start waits its turn among every project's, and holds its place until its line is
     /// composed (`crate::restoring::hand_back_here`), as a launch's start does.
-    pub(crate) fn through_the_gate<T>(&self, start: impl FnOnce() -> T) -> T {
+    ///
+    /// Ranked heavy and hidden, the least a launch's start in its project ranks: a Retry is
+    /// no reason for its chat to go before a quick shell's start or before the chat in front of
+    /// a launch still going, which the person is waiting to see. It is not looked up which it
+    /// is, because a Retry's chats are the ones that did not start, not the launch's coming.
+    ///
+    /// A quit that began while it waited starts nothing, as a launch's hand does: the chat
+    /// stays among the ones waiting, in the record the quit writes.
+    pub(crate) fn through_the_gate<T>(
+        &self,
+        start: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
         let place = self.gate.enter(&self.project, &|| crate::restoring::Rank {
             heavy: true,
             behind: crate::restoring::is_behind(&self.project),
             hidden: true,
         });
+        if self.ending.load(Ordering::SeqCst) {
+            return Err(LETTING_GO.to_owned());
+        }
         crate::restoring::hold_here(place);
         let started = start();
         crate::restoring::done_here();
