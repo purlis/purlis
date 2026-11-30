@@ -255,6 +255,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "plane_pin",
             "plane_pins",
             "plane_sidebar",
+            "pool_setup_standing",
             "project_harness_declarations",
             "project_read_only",
             "sandbox_kept_blocked",
