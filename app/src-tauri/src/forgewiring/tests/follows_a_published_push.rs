@@ -114,7 +114,9 @@ impl Approved {
                 "-p",
                 self.base.as_str(),
                 "-m",
-                "the CI change",
+                // A message of the forge's own, so the commit it makes is never the tip itself,
+                // even where both are made in the same second with the same identity (as on CI).
+                "the CI change, as the forge made it",
             ],
         )
         .unwrap();
