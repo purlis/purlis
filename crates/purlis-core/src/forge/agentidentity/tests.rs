@@ -638,6 +638,26 @@ fn an_app_not_installed_yet_is_said_so_and_mints_nothing() {
     assert!(refused.contains("isn't installed"), "{refused}");
 }
 
+/// What removal asks to name the App's page (#8313): who it is and where it is installed, and no
+/// access token, even for an App installed somewhere.
+#[test]
+fn the_stand_of_an_installed_app_asks_for_no_access_token() {
+    let jwt = Api::say(vec![
+        the_app(),
+        (
+            "app/installations?per_page=100",
+            serde_json::json!([{ "id": 7 }]),
+        ),
+    ]);
+    let stood = stand_over(&jwt).unwrap();
+    assert_eq!(stood.installations, [7]);
+    assert_eq!(
+        *jwt.asked.lock().unwrap(),
+        ["app", "app/installations?per_page=100"],
+        "no POST to app/installations/7/access_tokens"
+    );
+}
+
 #[test]
 fn finish_proves_a_real_token_reads_with_it_and_revokes_it() {
     let jwt = Api::say(vec![
