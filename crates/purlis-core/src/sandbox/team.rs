@@ -539,7 +539,12 @@ fn written_commit(history: &History<'_>, id: gix::ObjectId) -> Option<WrittenCom
 /// **An arrival's first parent `id`, read as written** ([`written_commit`]). In a shallow
 /// repository it may be below where the history stops: missing there is the clone's shape, not an
 /// unanswered ask, so the read is kept (#8100). The `shallow` file is in the stamp, so a deepen
-/// that brings the parent reads it again.
+/// that brings the parent reads it again. **Not every arrival of the parent moves the stamp**: a
+/// fetch of another ref that forks from it (`git fetch origin other:refs/remotes/origin/other`)
+/// can bring it with the `shallow` file and `HEAD` unchanged, and where purlis's fetched upstream
+/// is unchanged too, the `Local` kept without it stays until any part of the stamp changes or the
+/// app restarts. That is safe: a parent read missing only ever calls the off `Local`, never names
+/// the upstream's commit.
 fn written_parent(history: &History<'_>, id: gix::ObjectId) -> Option<WrittenCommit> {
     written_commit_as(history, id, !history.shallow)
 }

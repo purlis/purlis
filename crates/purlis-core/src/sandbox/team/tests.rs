@@ -1029,3 +1029,55 @@ fn a_shallow_clone_with_the_off_at_head_is_kept() {
     assert_eq!(again, first);
     assert_eq!(started, 0, "read again unchanged");
 }
+
+/// #8100 (review): **outside a shallow repository, the arrival's first parent missing is
+/// unanswered**: only a shallow clone's history stops above it, so here it is an object that may
+/// arrive later with no stamp moving, and what was read without it is not kept.
+#[test]
+fn a_missing_first_parent_of_the_arrival_is_unanswered_where_the_clone_is_not_shallow() {
+    let root = project("[sandbox]\nmode = \"on\"\n", "Bob");
+    commit(root.path(), OFF, "Ada Lovelace");
+    let sha = head(root.path());
+    fetched(root.path(), &sha);
+    let history = History::of(root.path());
+    assert_eq!(
+        written_arrival(&history, &sha).as_deref(),
+        Some("Ada Lovelace")
+    );
+    assert!(history.answered());
+    std::fs::remove_file(loose(root.path(), &id_of(root.path(), "HEAD~1"))).unwrap();
+    assert!(!root.path().join(".git/shallow").exists(), "not shallow");
+    let history = History::of(root.path());
+    assert!(!history.shallow);
+    assert_eq!(written_arrival(&history, &sha), None);
+    assert!(!history.answered(), "the first parent is missing");
+}
+
+/// #8100 (review): **in a shallow repository, the arrival's first parent present but its tree
+/// missing is still unanswered**: only the parent itself below where the history stops is the
+/// clone's shape.
+#[test]
+fn a_shallow_clone_s_first_parent_present_with_its_tree_missing_is_unanswered() {
+    let root = project("[sandbox]\nmode = \"on\"\n", "Bob");
+    commit(root.path(), OFF, "Ada Lovelace");
+    let sha = head(root.path());
+    let parent = id_of(root.path(), "HEAD~1");
+    fetched(root.path(), &sha);
+    std::fs::write(root.path().join(".git/shallow"), format!("{parent}\n")).unwrap();
+    let history = History::of(root.path());
+    assert!(history.shallow, "the stamp says shallow");
+    assert_eq!(
+        written_arrival(&history, &sha).as_deref(),
+        Some("Ada Lovelace")
+    );
+    assert!(history.answered());
+    std::fs::remove_file(loose(
+        root.path(),
+        &tree_of(root.path(), &parent).to_string(),
+    ))
+    .unwrap();
+    let history = History::of(root.path());
+    assert!(history.shallow);
+    assert_eq!(written_arrival(&history, &sha), None);
+    assert!(!history.answered(), "the parent's tree is missing");
+}
