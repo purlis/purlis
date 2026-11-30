@@ -201,6 +201,7 @@ mod loginasks;
 #[cfg(unix)]
 mod loginitems;
 mod mcpfailed;
+mod measure;
 mod memories;
 pub mod nativecrash;
 mod nativewindow;
