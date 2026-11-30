@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796007757186,
+  "lastUpdate": 1796008985373,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -96,6 +96,54 @@ window.BENCHMARK_DATA = {
             "value": 39.5,
             "unit": "ms",
             "extra": "median of 10 switches: 41, 41, 41, 40, 39, 39, 41, 38, 39, 38 ms; worst 41 ms; commit c3273bcba0f552aa7ac2fb96a3e694c38e261a65, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "36d7c48b81745ee33a8b1ec3f6b2218db2d66794",
+          "message": "The sign-in check runs holding Claude Code's state-file lock, so it leaves none (#8057) (#8336)\n\n* The sign-in check runs holding Claude Code's state-file lock, so it leaves none (#8057)\n\nClaude Code 2.1.332's auth status saves its first-run marks under its own\nlock and exits with the lock often still there; the next chat or keep\non the profile waited up to 10 s for it to turn stale. purlis now runs\nthe check holding that lock (its flock, then the mkdir folder, as\nkeeps do), so the check makes none, and lets go of only its own.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MV2WFJRDD8N6S5M526JW9Q\nPurlis-Persona: steward\n\n* Changelog fragment for #8057\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MV2WFJRDD8N6S5M526JW9Q\nPurlis-Persona: steward\n\n* Review fixes for #8057: the check through the keep path, one stand-in, patience tied to the stale mark\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MV2WFJRDD8N6S5M526JW9Q\nPurlis-Persona: steward\n\n* The auth status stand-in, shared by the lock tests (#8057)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MV2WFJRDD8N6S5M526JW9Q\nPurlis-Persona: steward\n\n* Review of #8336: a locked check ends short of the stale mark, the stand-in lives under tests/, signed out leaves no lock\n\n- A check holding the state file's lock is given PATIENCE_UNDER_LOCK (8 s),\n  asserted to end more than 1 s before the 10 s stale mark (Look::status_within).\n- stand_in moves to claude_wrap/tests/stand_in.rs and takes the exit code.\n- a_check_that_says_signed_out_under_the_lock_leaves_no_lock.\n- The changelog says what was measured.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MV2WFJRDD8N6S5M526JW9Q\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T01:56:19Z",
+          "tree_id": "9c0cb2de3f185d3356dfc9e3c239299a40389edf",
+          "url": "https://github.com/purlis/purlis/commit/36d7c48b81745ee33a8b1ec3f6b2218db2d66794"
+        },
+        "date": 1796008974349,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 45, 42, 41, 41, 44, 45, 41, 43, 43 ms; worst 48 ms; commit 36d7c48b81745ee33a8b1ec3f6b2218db2d66794, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 44, 45, 44, 42, 43, 44, 43, 44, 43 ms; worst 55 ms; commit 36d7c48b81745ee33a8b1ec3f6b2218db2d66794, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 41, 40, 39, 41, 39, 40, 39, 39, 44 ms; worst 45 ms; commit 36d7c48b81745ee33a8b1ec3f6b2218db2d66794, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 42, 40, 36, 41, 38, 39, 40, 38, 41 ms; worst 42 ms; commit 36d7c48b81745ee33a8b1ec3f6b2218db2d66794, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
