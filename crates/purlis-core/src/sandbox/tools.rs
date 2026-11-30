@@ -4517,6 +4517,47 @@ pub fn guard_forges(
     Some(into)
 }
 
+/// **`resolved`, with a shim of `gh` that says `said`** (#8359): a chat with no forge route has
+/// an empty `gh` config ([`crate::forgelock::env`]), so the real `gh` would tell it to log in,
+/// which a chat can never do. Its `gh` says why it has no route and the person's fix instead
+/// ([`crate::forgelock::NoRoute::said`]), and exits 1. A `gh` tool of the chat's own keeps its
+/// shim, and a chat whose route is composed has the guard taken out ([`without_guard`]).
+pub fn guard_gh(
+    resolved: Option<Resolved>,
+    root: &Path,
+    persona: &str,
+    said: &str,
+) -> Option<Resolved> {
+    let own = resolved.as_ref().is_some_and(|one| {
+        one.ready.iter().any(|ready| ready.tool.name == "gh")
+            || one.refusing.iter().any(|(tool, _)| tool == "gh")
+    });
+    if own {
+        return resolved;
+    }
+    let mut into = resolved.unwrap_or_else(|| Resolved {
+        persona: persona.to_owned(),
+        folder: folder(root, persona),
+        ready: Vec::new(),
+        left: Vec::new(),
+        absent: Vec::new(),
+        unallowed: Vec::new(),
+        refusing: Vec::new(),
+        guards: Vec::new(),
+        only_refuses: true,
+    });
+    into.guards.retain(|(name, _)| name != "gh");
+    into.guards.push(("gh".to_owned(), said.to_owned()));
+    into.folder = refusals_folder(
+        &folder(root, persona),
+        &into.refusing,
+        &into.unallowed,
+        &into.guards,
+        &into.ready,
+    );
+    Some(into)
+}
+
 /// **`resolved` without the guard of `name`** ([`guard_forges`]), for a chat whose forge route
 /// runs that program for real (ADR 0128): the shim would sit first on its `PATH` and keep the
 /// program from ever reaching the route. The shims' folder is named again by what is left in it:

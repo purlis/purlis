@@ -369,7 +369,40 @@ fn a_chat_with_ports_off_still_reaches_its_own_socket_and_no_other_runs() {
 #[test]
 fn an_unwired_chat_with_a_persona_is_still_guarded_from_a_bare_glab() {
     let it = started_as(Harness::Codex, Os::MacOs, Some("dev"));
+    #[cfg(feature = "forge-wiring")]
+    assert_eq!(guarded(&it.applied), ["glab", "gh"]);
+    #[cfg(not(feature = "forge-wiring"))]
     assert_eq!(guarded(&it.applied), ["glab"]);
+}
+
+/// **A chat started with no forge route has a `gh` that says why and the fix** (#8359): its `gh`
+/// config is the lock's empty folder, so the real `gh` would tell it to log in, which a chat can
+/// never do. Here the config home has no account, so it names the sign-in.
+#[cfg(feature = "forge-wiring")]
+#[test]
+fn an_unwired_chat_s_gh_names_why_it_has_no_route_and_the_fix() {
+    let it = started_as(Harness::Codex, Os::MacOs, Some("dev"));
+    let tools = it.applied.tools.as_ref().expect("the guards");
+    let (_, said) = tools
+        .guards
+        .iter()
+        .find(|(name, _)| name == "gh")
+        .expect("gh is guarded");
+    assert_eq!(*said, crate::forgelock::NoRoute::NotSignedIn.said());
+    let shim = tools::guard_shim("dev", "gh", said);
+    let dir = tempfile::tempdir().expect("a folder");
+    let program = dir.path().join("gh");
+    std::fs::write(&program, shim).expect("the shim");
+    let out = std::process::Command::new("/bin/sh")
+        .arg(&program)
+        .arg("status")
+        .output()
+        .expect("the shim runs");
+    let told = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{told}");
+    assert!(told.contains("sign in under Settings › You › Accounts"), "{told}");
+    assert!(told.contains("then start the chat again"), "{told}");
+    assert!(!told.contains("login"), "{told}");
 }
 
 /// What holds a confinement a test builds, which has nothing to withdraw.
@@ -532,7 +565,8 @@ fn a_chat_with_a_route_and_no_confinement_keeps_the_guard_and_has_no_sentinel() 
     );
     let armed = armed.expect("the guard is armed");
     let names: Vec<&str> = armed.guards.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(names, ["glab"]);
+    // No route is composed, so `gh` keeps the guard that says why (#8359).
+    assert_eq!(names, ["glab", "gh"]);
     if tools::purlis_binary().is_some() {
         assert!(guard_shim_on_path(&line), "{:?}", line.env);
     }
@@ -543,7 +577,50 @@ fn a_chat_with_a_route_and_no_confinement_keeps_the_guard_and_has_no_sentinel() 
 fn a_wired_chat_with_no_gitlab_host_keeps_the_guard() {
     use crate::forgewire::ForgeKind::GitHub;
     let (_, armed, _it) = started_line(&[("github.com", GitHub)], true);
-    assert_eq!(armed.expect("the guard is armed").guards.len(), 1);
+    let armed = armed.expect("the guard is armed");
+    let names: Vec<&str> = armed.guards.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["glab"]);
+}
+
+/// **A wired chat's `gh` is the route's** (#8359): the guard a chat with no route gets is taken
+/// out, and its line carries no cause, so nothing says it has no route.
+#[cfg(feature = "forge-wiring")]
+#[test]
+fn a_wired_chat_has_no_gh_guard_and_no_cause_on_its_line() {
+    use crate::forgewire::ForgeKind::GitHub;
+    let (line, armed, it) = started_line(&[("github.com", GitHub)], true);
+    assert!(
+        guarded(&it.applied).contains(&"gh".to_owned()),
+        "guarded before the wiring"
+    );
+    assert!(armed.is_none_or(|tools| tools.guards.iter().all(|(name, _)| name != "gh")));
+    assert!(
+        line.env
+            .iter()
+            .all(|(key, _)| key != crate::forgelock::NO_ROUTE_VAR),
+        "{:?}",
+        line.env
+    );
+}
+
+/// **A chat with no route carries why on its line** (#8359), for purlis's own refusals in it,
+/// which cannot read the config home.
+#[cfg(feature = "forge-wiring")]
+#[test]
+fn a_chat_with_no_route_carries_why_on_its_line() {
+    use crate::forgewire::ForgeKind::GitHub;
+    let (line, _, _it) = started_line(&[("github.com", GitHub)], false);
+    let said = line
+        .env
+        .iter()
+        .find(|(key, _)| key == crate::forgelock::NO_ROUTE_VAR)
+        .map(|(_, said)| said.clone());
+    assert_eq!(
+        said,
+        Some(crate::forgelock::NoRoute::NotSignedIn.said()),
+        "{:?}",
+        line.env
+    );
 }
 
 /// **A wired GitLab chat drops the guard of a tool its persona declares** (ADR 0128): the

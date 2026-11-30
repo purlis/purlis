@@ -1334,6 +1334,31 @@ fn a_sandboxed_chat_with_no_forge_route_is_refused_naming_the_step_that_gives_it
     assert!(routes.is_empty(), "a forge was asked: {said}");
 }
 
+/// #8359: a sandboxed chat whose start said why it has no route is refused naming that cause and
+/// its fix, on one line, and nothing is pushed or asked.
+#[test]
+fn a_sandboxed_chat_with_no_forge_route_is_refused_naming_why_its_start_read() {
+    let world = World::new("schema = 1\n");
+    world.clone("widget");
+    world.change(&[("widget", &[])]);
+    let cause = crate::forgelock::NoRoute::Untrusted(4).said();
+    let env = vec![
+        (crate::hookwire::SANDBOXED_ENV.to_owned(), "1".to_owned()),
+        (
+            crate::forgelock::NO_ROUTE_VAR.to_owned(),
+            format!("{cause}\nsecond line"),
+        ),
+    ];
+    let (code, said, _, routes) = world.push_in(&env, json!([]));
+    assert_eq!(code, REFUSED, "{said}");
+    assert!(said.contains("4 clones of this project are not trusted"), "{said}");
+    assert!(said.contains("press Trust these clones"), "{said}");
+    assert!(said.contains("nothing was pushed"), "{said}");
+    assert!(!said.contains("\nsecond line"), "one line: {said:?}");
+    assert_eq!(world.remote_has("widget", BRANCH), None, "{said}");
+    assert!(routes.is_empty(), "a forge was asked: {said}");
+}
+
 /// Outside a chat, as from the person's own terminal, the push is what it was: no route.
 #[test]
 fn outside_a_chat_a_push_takes_no_route() {

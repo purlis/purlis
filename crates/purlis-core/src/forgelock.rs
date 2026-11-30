@@ -241,6 +241,108 @@ pub fn arm(
     out
 }
 
+/// **The variable a chat started with no forge route carries** (#8359): why it has none and what
+/// the person does about it ([`NoRoute::said`]), read by purlis's own refusals in the chat (a
+/// chat cannot read the config home the cause is read from). Purlis's words alone.
+pub const NO_ROUTE_VAR: &str = "PURLIS_FORGE_NONE";
+
+/// **Why a chat was started with no forge route** (#8359), as the records read at its start: what
+/// its `gh` and purlis's own refusals say in place of a login a chat can never make.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoRoute {
+    /// No account is signed in to a forge in purlis.
+    NotSignedIn,
+    /// This many clones of the project are not trusted (Trust these clones).
+    Untrusted(usize),
+    /// This many trusted clones are not confirmed with the forge (Settings › You › Accounts).
+    Unconfirmed(usize),
+    /// None of the above: the sign-in and every clone read as fine.
+    Unknown,
+}
+
+impl NoRoute {
+    /// The cause of `signed_in`, `untrusted` and `unconfirmed`, the first that holds in that order:
+    /// with no sign-in no trust helps, and an untrusted clone is never confirmed.
+    pub fn of(signed_in: bool, untrusted: usize, unconfirmed: usize) -> Self {
+        if !signed_in {
+            Self::NotSignedIn
+        } else if untrusted > 0 {
+            Self::Untrusted(untrusted)
+        } else if unconfirmed > 0 {
+            Self::Unconfirmed(unconfirmed)
+        } else {
+            Self::Unknown
+        }
+    }
+
+    /// What a chat's `gh` says ([`crate::sandbox::tools::guard_gh`]): that the chat has no forge
+    /// access and cannot sign in itself, then [`Self::remedy`].
+    pub fn said(self) -> String {
+        format!(
+            "This chat was started with no forge access, and a chat cannot sign in to the forge \
+             itself. {}",
+            self.remedy()
+        )
+    }
+
+    /// The cause, the person's fix, and that the chat starts again after it: what every refusal
+    /// of a chat with no route ends with ([`NO_ROUTE_VAR`]). Never a login to make.
+    pub fn remedy(self) -> String {
+        let clones = |n: usize| crate::counts::counted(n, "clone", "clones");
+        let (cause, fix) = match self {
+            Self::NotSignedIn => (
+                "no forge account is signed in to purlis".to_owned(),
+                "sign in under Settings › You › Accounts",
+            ),
+            Self::Untrusted(n) => (
+                format!(
+                    "{} of this project {} not trusted",
+                    clones(n),
+                    if n == 1 { "is" } else { "are" }
+                ),
+                "press Trust these clones in the window's Asks",
+            ),
+            Self::Unconfirmed(n) => (
+                format!(
+                    "{} of this project {} trusted but not confirmed with the forge",
+                    clones(n),
+                    if n == 1 { "is" } else { "are" }
+                ),
+                "confirm them under Settings › You › Accounts",
+            ),
+            Self::Unknown => (
+                "no forge route could be made for it".to_owned(),
+                "check the sign-in under Settings › You › Accounts and run purlis doctor",
+            ),
+        };
+        let mut cause = cause;
+        if let Some(first) = cause.get_mut(..1) {
+            first.make_ascii_uppercase();
+        }
+        format!("{cause}. To fix it, {fix}, then start the chat again.")
+    }
+}
+
+/// **Why a chat of the project at `root` starts with no forge route** ([`NoRoute`]), from the
+/// records in the config home at `config_root`: its signed-in accounts and its clones' trust.
+/// Read by the host, never in a chat (the config home is denied to it).
+pub fn no_route_in(root: &Path, config_root: &Path) -> NoRoute {
+    use crate::forge::accounts;
+    use crate::forge::gitcredential::vouch;
+    // The accounts file alone, never the keychain: this is read at every chat's start, and a
+    // sign-out marks the account signed out in the file.
+    let signed_in = accounts::listed(config_root)
+        .unwrap_or_default()
+        .iter()
+        .any(|account| account.state == accounts::State::SignedIn);
+    let untrusted = vouch::unvouched_clones(root, config_root)
+        .iter()
+        .filter(|clone| clone.place.is_some())
+        .count();
+    let unconfirmed = vouch::unconfirmed_clones(root, config_root).len();
+    NoRoute::of(signed_in, untrusted, unconfirmed)
+}
+
 /// The folder in `scratch` the lock's files are written in.
 const FOLDER: &str = "forge-lock";
 
