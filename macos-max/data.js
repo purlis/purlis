@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796124061864,
+  "lastUpdate": 1796125805813,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -3358,6 +3358,78 @@ window.BENCHMARK_DATA = {
             "value": 42.5,
             "unit": "ms",
             "extra": "median of 10 switches: 40, 45, 43, 41, 43, 41, 45, 42, 45, 42 ms; worst 45 ms; commit 18809740f60d6c3bf78eaa3393c9958b008a5ea3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d473c2c4e2978cd676959a4763be4c3aab319662",
+          "message": "Runners: one window's notes never push out another's in the desktop host's cap (#8492) (#8528)\n\n* Runners: one window's notes never push out another's in the desktop host's cap (#8492)\n\nPast MOST_NOTES_KEPT the host lets go of the oldest note of the window\nholding the most, the noting window's own when it holds as many as any,\nso a window past its share takes room only from itself. ADR 0068\namended (D-8492-1, D-8492-2).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8REQB9ZZB1X6CMXCEGMTB9V\nPurlis-Persona: steward\n\n* Runners: ADR 0068 amendment and changelog fragment for #8492\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8REQB9ZZB1X6CMXCEGMTB9V\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T10:25:27Z",
+          "tree_id": "bfbbcb6ec2fd216b44a37f790e8d6f0eb0474c7b",
+          "url": "https://github.com/purlis/purlis/commit/d473c2c4e2978cd676959a4763be4c3aab319662"
+        },
+        "date": 1796125796442,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 42, 39, 41, 40, 41, 43, 39, 46 ms; worst 46 ms; commit d473c2c4e2978cd676959a4763be4c3aab319662, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 45, 45, 42, 44, 43, 43, 44, 44, 44 ms; worst 55 ms; commit d473c2c4e2978cd676959a4763be4c3aab319662, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 50, 46, 52, 65, 53, 45, 50, 51, 51 ms; worst 65 ms; commit d473c2c4e2978cd676959a4763be4c3aab319662, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 48.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 48, 49, 48, 51, 58, 48, 51, 50, 48 ms; worst 58 ms; commit d473c2c4e2978cd676959a4763be4c3aab319662, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 39, 38, 42, 41, 43, 39, 39, 41, 41 ms; worst 47 ms; commit d473c2c4e2978cd676959a4763be4c3aab319662, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 38, 39, 36, 39, 37, 40, 39, 35, 52 ms; worst 52 ms; commit d473c2c4e2978cd676959a4763be4c3aab319662, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 38, 40, 43, 42, 44, 46, 44, 42, 44 ms; worst 46 ms; commit d473c2c4e2978cd676959a4763be4c3aab319662, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 41, 38, 43, 40, 42, 40, 44, 40, 43 ms; worst 44 ms; commit d473c2c4e2978cd676959a4763be4c3aab319662, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
