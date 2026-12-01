@@ -94,6 +94,7 @@ fn starting(
                     open: Arc::clone(&open),
                     isolation: crate::gitbroker::isolation(),
                     state,
+                    measure: None,
                 });
                 match &wrap {
                     Some(wrap) => wrap(real),
@@ -101,6 +102,7 @@ fn starting(
                 }
             }),
             limits: purlis_core::sweep::Limits::default(),
+            measure: None,
         };
         // Only a test hands it a scope; the app's counts in none.
         #[cfg(test)]

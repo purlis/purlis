@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 
 pub mod du;
 pub mod queue;
+pub mod worker;
 pub mod sizes;
 pub mod volume;
 

@@ -93,6 +93,15 @@ impl Sizes {
         Sizes { dir, folders }
     }
 
+    /// **Sizes kept in memory alone**, for a worker that keeps no file: [`Sizes::save`] is
+    /// never asked of it.
+    pub fn none() -> Sizes {
+        Sizes {
+            dir: PathBuf::new(),
+            folders: BTreeMap::new(),
+        }
+    }
+
     /// `folder`'s figures, where it has been measured.
     pub fn get(&self, folder: &Folder) -> Option<&FolderSizes> {
         self.folders.get(folder)
