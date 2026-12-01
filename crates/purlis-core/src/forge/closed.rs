@@ -9,8 +9,8 @@
 //! reply with [`read`]: [`super::backend::Requests::recently_closed`] is the two together.
 //!
 //! - **GitHub**: `GET repos/{o}/{r}/pulls?state=closed&sort=updated&direction=desc&per_page=100`.
-//!   A request is the repo's own when its head repository's owner is the base's; a deleted fork
-//!   has no head repository, and is not.
+//!   A request is the repo's own when its head repository is the base's; a fork's is not, even in
+//!   the same organisation, and a deleted fork has no head repository.
 //! - **GitLab**: `GET projects/{p}/merge_requests?state=all&order_by=updated_at&sort=desc&per_page=100`,
 //!   as `by_head` asks every state, kept here to merged and closed. A request is the project's
 //!   own when its source project is its target, as `by_head` reads it. Given a time, the request
@@ -117,16 +117,17 @@ fn github(entry: &Value, doing: &str) -> Result<Closed, ForgeError> {
         "head branch",
         doing,
     )?;
-    let base_owner = named(
-        entry["base"]["repo"]["owner"]["login"].as_str(),
+    let base = named(
+        entry["base"]["repo"]["full_name"].as_str(),
         entry,
-        "base repository owner",
+        "base repository",
         doing,
     )?;
-    // A deleted fork's head repository is null: it names no owner, and is not the repo's own.
-    let own = entry["head"]["repo"]["owner"]["login"]
+    // The branch is the repo's own only when its repository is the base's: a fork's is not, in
+    // the same organisation or another, and a deleted fork's head repository is null.
+    let own = entry["head"]["repo"]["full_name"]
         .as_str()
-        .is_some_and(|owner| owner.eq_ignore_ascii_case(base_owner));
+        .is_some_and(|head| head.eq_ignore_ascii_case(base));
     Ok(Closed {
         number,
         head_ref: head_ref.to_string(),
