@@ -118,7 +118,6 @@ fn after_accept_a_lifted_running_chats_record_has_no_chain_policy_and_nothing_el
     let world = a_world(&host);
     let held = &world.held;
     let before = held.chats().handed_from(world.task).expect("dispatched");
-    let orphan_before = held.chats().handed_from(world.orphan).expect("dispatched");
     assert_eq!(held.chats().chain_floor(world.task), Some(strict()));
     held.chats().accepted();
     let after = held
@@ -221,25 +220,64 @@ fn before_the_press_no_chat_is_answered_pressed() {
     }
 }
 
+/// The project's `[policy]` turns `vaults` off, as the app answers this test's thread alone; put
+/// away as it goes.
+struct VaultsOff;
+
+fn vaults_off_here() -> VaultsOff {
+    let resolved = purlis_core::enforcement::Resolved::of(
+        &purlis_core::enforcement::Settings::from_text(Some("[policy]\nvaults = \"off\"\n")),
+        &purlis_core::sandbox::policy::Locks::none(),
+    );
+    purlis_core::enforcement::answered_on_this_thread(Some(resolved));
+    VaultsOff
+}
+
+impl Drop for VaultsOff {
+    fn drop(&mut self) {
+        purlis_core::enforcement::answered_on_this_thread(None);
+    }
+}
+
 #[test]
 fn a_lifted_chats_brokered_commit_and_vault_check_run_what_its_hook_runs() {
+    use purlis_core::enforcement::{Family, Mode, Resolved};
     let host = Pretend::default();
     let world = a_world(&host);
     let held = &world.held;
-    held.chats().accepted();
-    let Answer::Policy { spelled, .. } = policy_answer(held, world.task) else {
-        panic!("a policy answer");
+    let _off = vaults_off_here();
+    // What each chat's hook is answered for `vaults`, and what its vault check runs.
+    let hook_vaults = |chat: u32| {
+        let Answer::Policy { spelled, .. } = policy_answer(held, chat) else {
+            panic!("a policy answer");
+        };
+        Resolved::parse(&spelled).mode(Family::Vaults)
     };
-    let hook = purlis_core::enforcement::Resolved::parse(&spelled);
-    let in_force = purlis_core::enforcement::in_force(held.root());
-    // The vault check's context, and what its brokered commit is judged under.
-    let vault = crate::pooltools::desktop_ctx(held, world.task);
-    assert_eq!(vault.policy, None);
-    assert_eq!(in_force.clone().for_chat(vault.policy.as_deref()), hook);
+    let vault_check_off = |chat: u32| {
+        purlis_core::secrets::brokered::vaults_off(&crate::pooltools::desktop_ctx(held, chat))
+    };
+    // Before the press the task's strict chain enforces vaults, in its hook and its check alike.
+    assert_eq!(hook_vaults(world.task), Mode::Enforce);
+    assert!(!vault_check_off(world.task));
+    held.chats().accepted();
+    assert_eq!(hook_vaults(world.task), Mode::Off);
+    assert!(
+        vault_check_off(world.task),
+        "the vault check runs what its hook runs"
+    );
+    // Its brokered commit and its vault route are judged with the same, lifted, chain.
+    let commit = crate::gitbroker::asker(held, world.task).expect("open");
+    assert_eq!(commit.policy, None);
+    assert_eq!(
+        purlis_core::enforcement::in_force(held.root())
+            .for_chat(commit.policy.as_deref())
+            .mode(Family::Vaults),
+        hook_vaults(world.task)
+    );
     assert_eq!(crate::vaultroute::chain_policy(held, world.task), None);
-    // The orphan's keep its chain, as its hook does.
-    let orphan = crate::pooltools::desktop_ctx(held, world.orphan);
-    assert_eq!(orphan.policy, Some(strict()));
+    // The orphan keeps its chain in both.
+    assert_eq!(hook_vaults(world.orphan), Mode::Enforce);
+    assert!(!vault_check_off(world.orphan));
 }
 
 #[test]
@@ -263,31 +301,33 @@ fn after_an_app_restart_a_lifted_chat_keeps_its_cleared_record_and_is_answered_n
     let world = a_world(&host);
     world.held.chats().accepted();
     let task_id = world.held.chats().id_of(world.task).expect("its id");
-    // What a relaunch reads: the project's own record on disk, cleared by the press alone.
-    let record = purlis_core::reopen::read_or_refusal(world.held.root()).expect("its record");
-    let task = record
-        .chats
-        .iter()
-        .find(|one| one.identity.id.as_deref() == Some(task_id.as_str()))
-        .expect("recorded");
-    assert_eq!(purlis_core::reopen::chain_floor(task.from.as_ref()), None);
-    let orphan_id = world.held.chats().id_of(world.orphan).expect("its id");
-    let orphan = record
-        .chats
-        .iter()
-        .find(|one| one.identity.id.as_deref() == Some(orphan_id.as_str()))
-        .expect("recorded");
+    // What a relaunch reads: the record the app writes, cleared by the press alone.
     assert_eq!(
-        purlis_core::reopen::chain_floor(orphan.from.as_ref()),
-        Some(strict().as_str())
+        on_disk(&world.held, world.task).expect("its from").policy,
+        None
+    );
+    assert_eq!(
+        on_disk(&world.held, world.orphan).expect("its from").policy,
+        Some(strict())
     );
     // A new app holds no press: the hook's answer and the route of every chat it holds say none,
     // so each running chat's start floors it again until it restarts.
+    let World {
+        plane,
+        planes,
+        held,
+        parent,
+        task,
+        orphan,
+    } = world;
+    drop(held);
+    drop(planes);
+    let world = (parent, task, orphan);
     let again = planes_on(&host);
-    let id = again.open(&world.plane.root);
+    let id = again.open(&plane.root);
     let held = again.held(&id).expect("held again");
     assert!(!(held.chats().route_floors(&task_id, None).pressed)());
-    for chat in [world.parent, world.task, world.orphan] {
+    for chat in [world.0, world.1, world.2] {
         assert!(!held.chats().pressed_since_started(chat), "chat {chat}");
     }
 }
