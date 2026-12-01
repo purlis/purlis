@@ -94,7 +94,10 @@ fn with_no_data_home_the_sweep_proposes_and_remove_keeps_the_branch() {
         has_branch(&h.clone, "four") && has_branch(&h.clone, "five"),
         "every branch kept: {said:?}"
     );
-    assert!(!said.iter().any(|l| l.contains("Deleted branch")), "{said:?}");
+    assert!(
+        !said.iter().any(|l| l.contains("Deleted branch")),
+        "{said:?}"
+    );
 
     // A data home with no state made yet for this project: made, and recorded.
     let g = support::plane_with_clone("api");

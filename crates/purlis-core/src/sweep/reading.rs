@@ -254,7 +254,9 @@ pub(crate) fn run_through(
                     format!("Kept {}: {}", plain(folder).named(), why.why()).into(),
                 ));
             }
-            if !keep_branches {
+            // A run that records nothing keeps every branch, its gone-folder pass too
+            // (R-061, R-135).
+            if !keep_branches && asked.records.unrecorded().is_none() {
                 let dry_run = matches!(act, AfterReading::Propose);
                 super::removing::gone_branches(plane, ws, &repos, asked, now, dry_run, say);
             }

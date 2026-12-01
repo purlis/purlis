@@ -38,13 +38,13 @@ fn a_terminal_remove_writes_its_mark_before_it_acts() {
 
     // A mark that cannot be written refuses the Remove.
     std::fs::write(state.join("removing/open"), "not a folder").unwrap();
-    assert!(purlis_core::prune::mark_removal(&f.plane, &folder, false, now).is_err());
+    assert!(purlis_core::prune::mark_removal(&f.plane, &folder, false, false, now).is_err());
     std::fs::remove_file(state.join("removing/open")).unwrap();
 
     // One that can be is written and held, and its end recorded.
     let records = StateRecords::at(&state);
     for went in [false, true] {
-        let marking = purlis_core::prune::mark_removal(&f.plane, &folder, false, now)
+        let marking = purlis_core::prune::mark_removal(&f.plane, &folder, false, false, now)
             .unwrap()
             .expect("recorded");
         let id = marking.id();

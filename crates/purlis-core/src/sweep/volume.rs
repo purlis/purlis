@@ -15,7 +15,7 @@ use std::sync::Mutex;
 
 use purlis_same_user::PrivateDirectory;
 
-use super::intent::{Disk, Volume};
+use super::intent::{RealDisk, Volume};
 
 /// How many times each sync was made.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -95,18 +95,18 @@ impl FullVolume {
 impl Volume for FullVolume {
     fn append(&self, file: &File, bytes: &[u8]) -> io::Result<()> {
         let (room, whole) = self.take(bytes.len());
-        Disk.append(file, &bytes[..room])?;
+        RealDisk.append(file, &bytes[..room])?;
         if whole { Ok(()) } else { Err(Self::full()) }
     }
 
     fn sync_data(&self, file: &File) -> io::Result<()> {
         self.held().syncs.data += 1;
-        Disk.sync_data(file)
+        RealDisk.sync_data(file)
     }
 
     fn sync_dir(&self, dir: &PrivateDirectory) -> io::Result<()> {
         self.held().syncs.dirs += 1;
-        Disk.sync_dir(dir)
+        RealDisk.sync_dir(dir)
     }
 
     fn put(&self, dir: &PrivateDirectory, name: &str, bytes: &[u8]) -> io::Result<()> {
@@ -119,7 +119,7 @@ impl Volume for FullVolume {
             }
             return Err(Self::full());
         }
-        Disk.put(dir, name, bytes)
+        RealDisk.put(dir, name, bytes)
     }
 
     fn remove(&self, dir: &PrivateDirectory, name: &str) -> io::Result<()> {
@@ -127,7 +127,7 @@ impl Volume for FullVolume {
             return Err(Self::full());
         }
         let size = std::fs::symlink_metadata(dir.path().join(name)).map(|m| m.len());
-        Disk.remove(dir, name)?;
+        RealDisk.remove(dir, name)?;
         if let (Ok(size), Some(free)) = (size, self.held().free.as_mut()) {
             *free += size;
         }

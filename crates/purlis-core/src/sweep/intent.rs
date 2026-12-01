@@ -69,9 +69,9 @@ pub trait Volume: Send + Sync {
 
 /// **The disk itself.**
 #[derive(Debug, Clone, Copy, Default)]
-pub struct Disk;
+pub struct RealDisk;
 
-impl Volume for Disk {
+impl Volume for RealDisk {
     fn append(&self, mut file: &File, bytes: &[u8]) -> io::Result<()> {
         use std::io::Write as _;
         file.write_all(bytes)
@@ -183,7 +183,7 @@ impl std::fmt::Debug for StateRecords {
 impl StateRecords {
     /// The records in `state`, on the disk, with the reserve [`super::Limits::reserve`] names.
     pub fn at(state: &Path) -> Self {
-        Self::on(state, Arc::new(Disk), super::Limits::default().reserve)
+        Self::on(state, Arc::new(RealDisk), super::Limits::default().reserve)
     }
 
     /// The records in `state`, written through `volume`, with a reserve of `reserve` bytes.
@@ -217,8 +217,8 @@ impl StateRecords {
     /// where it is not there. `Err` where either cannot be: `ENOSPC` is a full disk, and no new
     /// mark is taken; anything else is a state that cannot be written.
     pub fn ready(&self) -> io::Result<()> {
+        self.removing(true)?;
         let state = PrivateDirectory::open(&self.state)?;
-        state.open_dir(DIR, true)?;
         match state.open_file(RESERVE) {
             Ok(file) if file.metadata()?.len() >= self.reserve => Ok(()),
             Ok(_) => self.volume.put(&state, RESERVE, &vec![0; self.size()?]),
@@ -245,9 +245,18 @@ impl StateRecords {
     /// `<state>/removing`, held: made where `make`, `None` where it is not there and not made.
     fn removing(&self, make: bool) -> io::Result<Option<PrivateDirectory>> {
         if make {
-            return PrivateDirectory::open(&self.state)?
-                .open_dir(DIR, true)
-                .map(Some);
+            let state = PrivateDirectory::open(&self.state)?;
+            let fresh = match state.open_dir(DIR, false) {
+                Ok(_) => false,
+                Err(why) if why.kind() == io::ErrorKind::NotFound => true,
+                Err(why) => return Err(why),
+            };
+            let removing = state.open_dir(DIR, true)?;
+            // A folder just made survives a crash only once its parent is synced.
+            if fresh {
+                self.volume.sync_dir(&state)?;
+            }
+            return Ok(Some(removing));
         }
         match PrivateDirectory::open_existing(&self.state).and_then(|s| s.open_dir(DIR, false)) {
             Ok(dir) => Ok(Some(dir)),
@@ -416,6 +425,23 @@ impl StateRecords {
         let holds = self.marker_of(folder)?;
         let mine = holds.as_deref().map(str::trim) == Some(id.to_string().as_str());
         if wants && !mine {
+            // Another mark's marker stands while that mark is open (or cannot be read): it
+            // is never taken over.
+            if let Some(other) = holds
+                .as_deref()
+                .and_then(|text| text.trim().parse::<ulid::Ulid>().ok())
+            {
+                let open = match self.read(other)? {
+                    Some(MarkFile::Lines(lines)) => {
+                        marks_its_folder(&lines, |place| self.gone(place)).is_some()
+                    }
+                    Some(MarkFile::Unreadable(_)) => true,
+                    None => false,
+                };
+                if open {
+                    return Ok(());
+                }
+            }
             return self.spending_reserve(|| {
                 let dir = self
                     .marker_dir(folder, true)?
@@ -616,6 +642,14 @@ pub fn parse(bytes: &[u8]) -> MarkFile {
             Err(_) => return MarkFile::Unreadable(named_in(&whole)),
         }
     }
+    // A mark begins with `marked` or `clearing`: one that begins with anything else names no
+    // folder of its own, and is read as unreadable, never passed by.
+    let begins = lines
+        .first()
+        .is_none_or(|first| matches!(first.step.kind(), StepKind::Marked | StepKind::Clearing));
+    if !begins {
+        return MarkFile::Unreadable(None);
+    }
     MarkFile::Lines(lines)
 }
 
@@ -641,19 +675,33 @@ fn named_in(lines: &[&[u8]]) -> Option<Folder> {
 /// mark is left too, and named among the set aside. A write that fails for a full disk is left
 /// for the next run, and sets nothing aside.
 pub fn recover(records: &StateRecords, ts: &str) -> io::Result<Recovered> {
+    recover_between(records, ts, &mut |_| {})
+}
+
+/// [`recover`], with `between` called for each mark after it is listed and before its lock is
+/// tried: the seam a test writes through, as another process would, in that gap.
+pub fn recover_between(
+    records: &StateRecords,
+    ts: &str,
+    between: &mut dyn FnMut(ulid::Ulid),
+) -> io::Result<Recovered> {
     let mut recovered = Recovered::default();
     let mut known: Vec<ulid::Ulid> = Vec::new();
-    for (id, read) in records.marks()? {
+    for (id, _) in records.marks()? {
         known.push(id);
-        let lines = match read {
-            MarkFile::Unreadable(_) => {
+        between(id);
+        let Some(_held) = records.lock(id)? else {
+            continue;
+        };
+        // What was listed may have moved before the lock was had: the mark is read again
+        // under it, and decided from that alone.
+        let lines = match records.read(id)? {
+            Some(MarkFile::Lines(lines)) => lines,
+            Some(MarkFile::Unreadable(_)) => {
                 recovered.set_aside.push(id.to_string());
                 continue;
             }
-            MarkFile::Lines(lines) => lines,
-        };
-        let Some(_held) = records.lock(id)? else {
-            continue;
+            None => continue,
         };
         let settles = match lines.as_slice() {
             [only] if only.step.kind() == StepKind::Marked => folder_of(&lines),

@@ -109,14 +109,17 @@ fn the_open_marker_exists_only_for_an_open_removal_mark() {
         .unwrap();
     assert!(!marker(&s.state, &c.folder).exists(), "a clearing's mark");
 
-    // One mark's end never takes away another's marker of the same folder.
+    // Two open marks of one folder: the second never takes over the first's marker, and the
+    // first's end takes away only its own; recovery then gives the second its marker.
     let older = Mark {
         id: ulid::Ulid::from_parts(1_795_943_000_000, 1),
         folder: folder("fix-twice"),
     };
     let newer = mark("fix-twice", 2);
+    let read = || std::fs::read_to_string(marker(&s.state, &newer.folder)).unwrap();
     s.records.step(&older, marked(&older, 1)).unwrap();
     s.records.step(&newer, marked(&newer, 1)).unwrap();
+    assert_eq!(read(), older.id.to_string(), "not taken over");
     s.records
         .step(
             &older,
@@ -126,8 +129,16 @@ fn the_open_marker_exists_only_for_an_open_removal_mark() {
             },
         )
         .unwrap();
-    assert_eq!(
-        std::fs::read_to_string(marker(&s.state, &newer.folder)).unwrap(),
-        newer.id.to_string()
+    assert!(!marker(&s.state, &newer.folder).exists());
+    let held = s.records.lock_mark(&newer).unwrap().expect("free");
+    purlis_core::sweep::intent::recover(&s.records, TS).unwrap();
+    assert!(
+        !marker(&s.state, &newer.folder).exists(),
+        "held elsewhere: left"
     );
+    drop(held);
+    // Its lock free, recovery settles it, since it never moved: released, and no marker.
+    let recovered = purlis_core::sweep::intent::recover(&s.records, TS).unwrap();
+    assert_eq!(recovered.settled, [newer.id.to_string()]);
+    assert!(!marker(&s.state, &newer.folder).exists());
 }

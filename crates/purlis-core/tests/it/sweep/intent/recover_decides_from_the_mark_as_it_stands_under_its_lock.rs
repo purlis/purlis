@@ -39,5 +39,8 @@ fn recover_decides_from_the_mark_as_it_stands_under_its_lock() {
         ),
         other => panic!("{other:?}"),
     }
-    assert!(!marker(&s.state, &m.folder).exists(), "no marker for an ended mark");
+    assert!(
+        !marker(&s.state, &m.folder).exists(),
+        "no marker for an ended mark"
+    );
 }

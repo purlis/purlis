@@ -411,17 +411,32 @@ pub fn run(here: &Here, command: WorktreeCommand) -> Result<u8, CliError> {
                     return Ok(code);
                 }
             }
-            // No app took it. The person's terminal records its removal first (B-11): a state
-            // that cannot be written refuses it before git is run, so a chat that hides its
-            // identity gains nothing by looking like the terminal.
-            if who.chat.is_none()
-                && let Err(why) = purlis_core::prune::records_for(&root, false, false, now)
-            {
-                say(purlis_core::repocmd::Say::Fail(
-                    purlis_core::prune::refused_for_records(&why).into(),
-                ));
-                return Ok(1);
-            }
+            // No app took it. The person's terminal marks its removal first (B-11): the mark's
+            // lock is taken and `marked` written before git is run, so a state that will not
+            // take it refuses the removal, and a chat that hides its identity, and so looks like
+            // the terminal, gains nothing by it. Its end is recorded once the removal is done.
+            let marking = match (&ws, who.chat.is_none()) {
+                (Ok(ws), true) => match purlis_core::prune::mark_removal(
+                    &root,
+                    &purlis_core::sweep::Folder {
+                        ws: ws.clone(),
+                        repo: repo.clone(),
+                        piece: piece.clone(),
+                    },
+                    delete_branch,
+                    false,
+                    now,
+                ) {
+                    Ok(marking) => marking,
+                    Err(why) => {
+                        say(purlis_core::repocmd::Say::Fail(
+                            purlis_core::prune::refused_for_records(&why).into(),
+                        ));
+                        return Ok(1);
+                    }
+                },
+                _ => None,
+            };
             // Never from a chat the app started under the sandbox (#1408, D-qw322-1), refused
             // before git is run, wherever the chat stands.
             let target = ws
@@ -432,6 +447,9 @@ pub fn run(here: &Here, command: WorktreeCommand) -> Result<u8, CliError> {
                 say(purlis_core::repocmd::Say::Fail(
                     crate::brokered::no_piece_removal_in_a_sandbox(&repo, &piece).into(),
                 ));
+                if let Some(marking) = marking {
+                    let _ = marking.ended(false, now);
+                }
                 return Ok(1);
             }
             // One live writer per branch folder (#3901): a chat with no app to say whether a
@@ -449,36 +467,47 @@ pub fn run(here: &Here, command: WorktreeCommand) -> Result<u8, CliError> {
                 purlis_core::piececlaim::Judged::ByThePerson
             };
             let a_chat = matches!(judged, purlis_core::piececlaim::Judged::ByAChat(_));
-            match purlis_core::piececlaim::removing(&root, &at, &who, judged, now, || {
-                // A chat's removal keeps what git ignores there (#3879); the person's own
-                // terminal removes as git does.
-                if a_chat && let Some(why) = piececmd::ignored_would_go(&root, &ws, &repo, &piece) {
-                    say(purlis_core::repocmd::Say::Fail(why.into()));
-                    return 1;
-                }
-                piececmd::remove(
-                    &root,
-                    &ws,
-                    &repo,
-                    &piece,
-                    force,
-                    delete_branch,
-                    purlis_core::finished::Forge::asking(
-                        &purlis_core::finished::merged::of_the_plane(
-                            &root,
-                            &ws,
-                            &purlis_core::forge::Caller::command(),
+            let code =
+                match purlis_core::piececlaim::removing(&root, &at, &who, judged, now, || {
+                    // A chat's removal keeps what git ignores there (#3879); the person's own
+                    // terminal removes as git does.
+                    if a_chat
+                        && let Some(why) = piececmd::ignored_would_go(&root, &ws, &repo, &piece)
+                    {
+                        say(purlis_core::repocmd::Say::Fail(why.into()));
+                        return 1;
+                    }
+                    piececmd::remove(
+                        &root,
+                        &ws,
+                        &repo,
+                        &piece,
+                        force,
+                        delete_branch,
+                        purlis_core::finished::Forge::asking(
+                            &purlis_core::finished::merged::of_the_plane(
+                                &root,
+                                &ws,
+                                &purlis_core::forge::Caller::command(),
+                            ),
                         ),
-                    ),
-                    &mut say,
-                )
-            }) {
-                Ok(code) => code,
-                Err(why) => {
-                    say(purlis_core::repocmd::Say::Fail(why.into()));
-                    1
-                }
+                        &mut say,
+                    )
+                }) {
+                    Ok(code) => code,
+                    Err(why) => {
+                        say(purlis_core::repocmd::Say::Fail(why.into()));
+                        1
+                    }
+                };
+            if let Some(marking) = marking
+                && let Err(why) = marking.ended(code == 0, now)
+            {
+                say(purlis_core::repocmd::Say::Warn(
+                    format!("the end of this removal was not recorded: {why}").into(),
+                ));
             }
+            code
         }
         WorktreeCommand::Prune {
             repo,

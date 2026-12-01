@@ -219,9 +219,23 @@ fn floor_profile(p: &Project) -> String {
         .expect("a profile")
 }
 
-/// `command` run inside `profile`, or `None` where this process cannot apply one.
+/// `command` run inside `profile`, or `None` where this process cannot apply one. Its
+/// environment is set inside the sandbox by `/usr/bin/env -i`, since the Linux wrap starts only
+/// with the environment it builds itself.
 fn inside(profile: &str, command: &mut Command) -> Option<Output> {
-    if cfg!(target_os = "macos") {
+    let mut words: Vec<std::ffi::OsString> = vec!["-i".into()];
+    for (key, value) in command.get_envs() {
+        if let Some(value) = value {
+            let mut word = key.to_owned();
+            word.push("=");
+            word.push(value);
+            words.push(word);
+        }
+    }
+    words.push(command.get_program().to_owned());
+    words.extend(command.get_args().map(ToOwned::to_owned));
+    let cwd = command.get_current_dir().map(Path::to_path_buf);
+    let out = if cfg!(target_os = "macos") {
         let can = Command::new("/usr/bin/sandbox-exec")
             .args(["-p", "(version 1)(allow default)", "/usr/bin/true"])
             .status()
@@ -234,39 +248,35 @@ fn inside(profile: &str, command: &mut Command) -> Option<Output> {
             eprintln!("skipped: this process is sandboxed, so it cannot apply a profile");
             return None;
         }
-        let program = command.get_program().to_owned();
-        let args: Vec<_> = command.get_args().map(ToOwned::to_owned).collect();
         let mut wrapped = Command::new("/usr/bin/sandbox-exec");
-        wrapped.args(["-p", profile]).arg(program).args(args);
-        if let Some(cwd) = command.get_current_dir() {
+        wrapped
+            .args(["-p", profile, "/usr/bin/env"])
+            .args(&words)
+            .env_clear();
+        if let Some(cwd) = &cwd {
             wrapped.current_dir(cwd);
         }
-        wrapped.env_clear();
-        for (key, value) in command.get_envs() {
-            if let Some(value) = value {
-                wrapped.env(key, value);
-            }
-        }
-        Some(wrapped.output().expect("sandbox-exec runs"))
+        wrapped.output().expect("sandbox-exec runs")
     } else {
-        let program = command.get_program().to_string_lossy().into_owned();
-        let args: Vec<String> = command
-            .get_args()
-            .map(|a| a.to_string_lossy().into_owned())
-            .collect();
-        let words = purlis_linux_sandbox::line(profile, program, args);
+        let line = purlis_linux_sandbox::line(
+            profile,
+            "/usr/bin/env".to_owned(),
+            words
+                .iter()
+                .map(|w| w.to_string_lossy().into_owned())
+                .collect(),
+        );
         let mut wrapped = support::purlis();
-        wrapped.args(words).env_clear();
-        for (key, value) in command.get_envs() {
-            if let Some(value) = value {
-                wrapped.env(key, value);
-            }
-        }
-        if let Some(cwd) = command.get_current_dir() {
+        wrapped
+            .args(line)
+            .env_clear()
+            .envs(purlis_linux_sandbox::carried::carried(std::env::vars_os()));
+        if let Some(cwd) = &cwd {
             wrapped.current_dir(cwd);
         }
-        Some(wrapped.output().expect("the wrap runs"))
-    }
+        wrapped.output().expect("the wrap runs")
+    };
+    Some(out)
 }
 
 #[test]

@@ -4,7 +4,7 @@
 //! **A torn tail is dropped, and the next line starts fresh** (R-101): a mark file ending
 //! mid-line reads without its tail; the next append writes `\n` before its line, so it never
 //! welds onto the tail; every append is followed by `sync_data`, and the folder is synced once,
-//! after the file's first line.
+//! after the file's first line (and `removing/`'s parent once, when `removing/` is made).
 
 use purlis_core::sweep::intent::MarkFile;
 use purlis_core::sweep::{Records, Step, StepKind, Syncs};
@@ -17,7 +17,11 @@ fn a_torn_tail_is_dropped_and_the_next_line_starts_fresh() {
     let (s, volume) = state();
     let m = mark("fix-a", 1);
     s.records.step(&m, marked(&m, 1)).unwrap();
-    assert_eq!(volume.syncs(), Syncs { data: 1, dirs: 1 }, "the first line");
+    assert_eq!(
+        volume.syncs(),
+        Syncs { data: 1, dirs: 2 },
+        "the first line: its file's folder, and `removing/` itself, just made, in its parent"
+    );
 
     // A torn tail: half a line, no newline.
     let file = s.records.file_of(m.id);
@@ -51,7 +55,7 @@ fn a_torn_tail_is_dropped_and_the_next_line_starts_fresh() {
     ));
     assert_eq!(
         volume.syncs(),
-        Syncs { data: 2, dirs: 1 },
+        Syncs { data: 2, dirs: 2 },
         "sync_data per append, and the folder once"
     );
 
@@ -65,7 +69,23 @@ fn a_torn_tail_is_dropped_and_the_next_line_starts_fresh() {
     assert!(!text.contains("\n\n"), "{text}");
     assert_eq!(text.lines().count(), 2);
     assert_eq!(kinds_of(&s, n.id), [StepKind::Marked, StepKind::Removed]);
-    assert_eq!(volume.syncs(), Syncs { data: 4, dirs: 2 });
+    assert_eq!(volume.syncs(), Syncs { data: 4, dirs: 3 });
+
+    // A mark whose first line is not `marked` or `clearing` names no folder of its own: it is
+    // unreadable, never passed by.
+    let o = mark("fix-c", 3);
+    std::fs::write(
+        s.records.file_of(o.id),
+        format!(
+            "{{\"v\":1,\"mark\":\"{}\",\"step\":\"removed\",\"ts\":\"{TS}\"}}\n",
+            o.id
+        ),
+    )
+    .unwrap();
+    assert!(matches!(
+        s.records.read(o.id).unwrap(),
+        Some(MarkFile::Unreadable(None))
+    ));
 }
 
 fn kinds_of(s: &super::State, id: ulid::Ulid) -> Vec<StepKind> {
