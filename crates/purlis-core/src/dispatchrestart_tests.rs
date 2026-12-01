@@ -1894,8 +1894,76 @@ fn a_launch_that_finds_a_plain_chats_runner_left_behind_does_not_start_it_again(
         })
     });
 
-    assert_eq!(launch.back, record, "it comes back");
-    assert!(launch.ended_with_its_runner(&the_steward()), "unstarted");
+    assert_eq!(launch.back.chats.len(), 1, "it comes back");
+    let back = &launch.back.chats[0];
+    assert!(launch.ended_with_its_runner(back), "unstarted");
+    // Marked with where its conversation is, so it is said to be left behind, and not gone, at
+    // this launch and every one after (#8509).
+    assert_eq!(back.left_behind_in.as_deref(), Some(HOME_LEFT));
+    assert_eq!(
+        Chat {
+            left_behind_in: None,
+            ..back.clone()
+        },
+        the_steward(),
+        "nothing else of it changes"
+    );
+}
+
+/// **A plain chat a launch put back left behind stays so at every launch after** (#8509): its
+/// record holds the home, though nothing says where its runner is by then.
+#[test]
+fn a_plain_chat_marked_left_behind_comes_back_left_behind_at_the_next_launch() {
+    let (_d, root) = project();
+    let marked = Chat {
+        ended_with_its_runner: true,
+        left_behind_in: Some(HOME_LEFT.to_owned()),
+        ..the_steward()
+    };
+    let record = recorded(vec![marked.clone()]);
+
+    let launch = at_launch_where(&root, &record, &[], &|_| false, &|_| None);
+
+    assert_eq!(launch.back, record, "it comes back, mark and home and all");
+    assert!(launch.ended_with_its_runner(&marked));
+}
+
+/// **A chat the session host still runs carries no left-behind mark** (#8509, review): it is
+/// reattached hot, so its pane is its terminal, not where its conversation was left.
+#[test]
+fn a_plain_chat_the_host_still_runs_comes_back_without_a_left_behind_mark() {
+    let (_d, root) = project();
+    let marked = Chat {
+        ended_with_its_runner: true,
+        left_behind_in: Some(HOME_LEFT.to_owned()),
+        ..the_steward()
+    };
+    let record = recorded(vec![marked.clone()]);
+
+    let launch = at_launch_where(
+        &root,
+        &record,
+        &[],
+        &|chat| chat.number == Some(STEWARD),
+        &|_| None,
+    );
+
+    assert!(!launch.ended_with_its_runner(&marked), "it is reattached");
+    assert_eq!(launch.back.chats[0].left_behind_in, None);
+}
+
+/// **A plain chat whose runner went is marked with no home** (#8509's guard): it is gone, not
+/// left behind.
+#[test]
+fn a_plain_chat_whose_runner_went_is_marked_with_no_home() {
+    let (_d, root) = project();
+    let record = recorded(vec![the_steward()]);
+
+    let launch = at_launch_where(&root, &record, &[], &|_| false, &|_| {
+        Some(Whereabouts::Gone)
+    });
+
+    assert_eq!(launch.back.chats[0].left_behind_in, None);
 }
 
 /// **A plain chat whose runner is still kept, or that the session host still runs, comes back as

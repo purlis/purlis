@@ -1277,6 +1277,9 @@ pub(crate) mod pretend {
         /// The sessions whose program ended with their pool forgotten on this machine
         /// ([`Pretend::program_ends_with_its_pool_forgotten`]).
         lost_with_pool_forgotten: Mutex<Vec<u32>>,
+        /// The sessions whose program ended with their runner left behind on another engine,
+        /// with its home volume ([`Pretend::program_ends_left_behind`]).
+        lost_left_behind: Mutex<Vec<(u32, String)>>,
         /// The sessions reconnecting while the link to their runner is down
         /// ([`Pretend::link_down`], #2496).
         reconnecting: Mutex<Vec<u32>>,
@@ -1792,6 +1795,13 @@ pub(crate) mod pretend {
             self.program_ends_with_its_host(id);
         }
 
+        /// Session `id`'s program ends with its pool's runner left behind on another Docker
+        /// engine, its home the volume `home` (#8473).
+        pub fn program_ends_left_behind(&self, id: u32, home: &str) {
+            lock(&self.seen.lost_left_behind).push((id, home.to_owned()));
+            self.program_ends_with_its_host(id);
+        }
+
         /// Session `id`'s program ends with its pool forgotten on this machine (#7187).
         pub fn program_ends_with_its_pool_forgotten(&self, id: u32) {
             lock(&self.seen.lost_with_pool_forgotten).push(id);
@@ -2185,6 +2195,12 @@ pub(crate) mod pretend {
         }
         fn lost_with_its_pool_forgotten(&self, id: u32) -> bool {
             lock(&self.seen.lost_with_pool_forgotten).contains(&id)
+        }
+        fn lost_left_behind(&self, id: u32) -> Option<String> {
+            lock(&self.seen.lost_left_behind)
+                .iter()
+                .find(|(one, _)| *one == id)
+                .map(|(_, home)| home.clone())
         }
         fn reconnecting(&self) -> Vec<u32> {
             lock(&self.seen.reconnecting).clone()

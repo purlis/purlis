@@ -430,6 +430,8 @@ export const commands = {
 	 */
 	mendable: boolean,
 } | null, string>(__TAURI_INVOKE("project_read_only", { plane })),
+	/**  **The Repos view's model of the project, as known** (R-308, class `Model`). */
+	reposModel: (plane: PlaneId) => typedError<ReposModel, string>(__TAURI_INVOKE("repos_model", { plane })),
 	/**  The project's harness declarations, read-only, for Settings (#1389). */
 	projectHarnessDeclarations: (plane: PlaneId) => typedError<ProjectHarnesses, string>(__TAURI_INVOKE("project_harness_declarations", { plane })),
 	/**  **Open file** on a harness declaration in Settings (#1389): the file in your editor. */
@@ -13168,7 +13170,12 @@ export type MergeShown = {
 };
 
 /**  **How the merge watch stands** (design §4.3). */
-export type MergeWatchState = { kind: "ok"; read_at: string } | { kind: "failing"; since: string; why: string };
+export type MergeWatchState = 
+/**
+ *  No merge watch has run: the window shows it as not read. Phase 1 answers this until
+ *  phase 2's C2 starts the watch (D28.11).
+ */
+{ kind: "not_yet" } | { kind: "ok"; read_at: string } | { kind: "failing"; since: string; why: string };
 
 /**  What a merge did, for the window to report. */
 export type Merged = {
@@ -17591,6 +17598,11 @@ export type ReposModel = {
 	merge_watch: MergeWatchState,
 	/**  One counter per plane, stepping by one with each event (design §7.2). */
 	generation: number,
+	/**
+	 *  [`crate::sweep::view_is_mounted`], carried so the window reads it from the model and
+	 *  keeps no constant of its own (R-625, D24.4).
+	 */
+	view_is_mounted: boolean,
 };
 
 /**  A row's pull request, from the RequestCache (design §4.3). */
@@ -22557,7 +22569,18 @@ export type Unresumable =
  *  A launch put it back ended with its runner (#8471): it has no program, so its pane has
  *  no screen to show.
  */
-"runner_gone_before_this_launch";
+"runner_gone_before_this_launch" | 
+/**
+ *  Its pool's runner was left behind on another Docker engine while it was open (#8473,
+ *  #8509): its conversation is still in that runner's home there, which purlis never links
+ *  to again. Its pane keeps what it showed.
+ */
+"runner_left_behind" | 
+/**
+ *  A launch put it back with its runner left behind (#8509): it has no program, so its pane
+ *  has no screen to show, and says where its conversation is.
+ */
+"runner_left_behind_before_this_launch";
 
 /**  Why a chat's tokens are a dash: true in every case that leads to it. */
 export type Unsaid = 

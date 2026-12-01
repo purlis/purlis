@@ -952,6 +952,7 @@ fn the_fixture_model() -> ReposModel {
         }),
         merge_watch: MergeWatchState::Ok { read_at: at(0) },
         generation: 7,
+        view_is_mounted: false,
     }
 }
 
