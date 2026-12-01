@@ -1699,6 +1699,46 @@ fn a_chat_of_a_forgotten_pool_ends_as_pool_forgotten_and_not_with_its_runner() {
     );
 }
 
+/// **Forgetting a pool is not its runner going** (#7187): a chat lost on it, whether its link's end
+/// was recorded before the forget's look at gone runners or ended earlier with its host, is not
+/// said to have ended with its runner, and is told nothing more. Which comes first was a race
+/// (#8488's merge group): the link's end is heard on another thread.
+#[test]
+fn a_chat_lost_on_a_forgotten_pool_is_never_said_lost_with_its_runner() {
+    let root = tempfile::tempdir().unwrap();
+    let window = Arc::new(Connection::default());
+    let chats = HostedSessions::on_a_runner(window.to_a_pool(OLD), root.path());
+    let told: Arc<Mutex<Vec<u32>>> = Arc::default();
+    {
+        let told = Arc::clone(&told);
+        chats.when_one_ends(Arc::new(move |id, _| lock(&told).push(id)));
+    }
+    for (id, pool_forgotten) in [(1, true), (2, false)] {
+        lock(&chats.lost).insert(
+            id,
+            LostChat {
+                with_the_runner: false,
+                pool_forgotten,
+                left_behind_in: None,
+                on: Some(OLD.to_owned()),
+            },
+        );
+    }
+
+    window.pool_removed(OLD, true);
+
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(
+        !chats.lost_with_its_runner(1),
+        "its end said Pool forgotten"
+    );
+    assert!(
+        !chats.lost_with_its_runner(2),
+        "it ended earlier, with its host"
+    );
+    assert!(lock(&told).is_empty(), "nothing more is told");
+}
+
 /// A host that answers a program's start only after `after`, and counts what it closes.
 #[derive(Clone)]
 struct SlowToStart<H> {
