@@ -22,6 +22,7 @@ import {
   tabInto,
   untilFocused,
   untilFocusWithin,
+  untilSettled,
 } from "./stories.testkit";
 import { panelRoot } from "./ui/panel/Panel";
 
@@ -366,6 +367,7 @@ export const HeldAcrossTheGapToTheCard: Story = {
         await drawn();
         await expect(list).toHaveAttribute("data-holding");
         await expect(rowsIn(canvasElement)).toBe(2);
+        await untilSettled(card);
         const from = (row as HTMLElement).getBoundingClientRect();
         const to = card.getBoundingClientRect();
         await expect(to.left - from.right).toBeGreaterThan(1);
