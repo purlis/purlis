@@ -1229,6 +1229,7 @@ fn a_put_back_that_ends_every_browser(
     );
     assert_eq!(placed(&kept), [], "nothing is taken back");
     sessions.browsers_put_back(&kept);
+    sessions.let_go_has_run();
 }
 
 /// The ids of the links `window` holds the project at `root` on to `named`'s runner.
@@ -1300,6 +1301,7 @@ fn a_moved_off_pool_whose_browser_the_put_back_took_back_keeps_its_link() {
 
         let left = sessions.browsers_left();
         sessions.browsers_put_back(&left);
+        sessions.let_go_has_run();
 
         assert_eq!(
             link_ids(&window, reached, &root),

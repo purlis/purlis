@@ -12,9 +12,11 @@ even when the put back ended that browser. It no longer does.
    - **A host a restart asked through, of the pool's runner or a draining one.** It is held with
      the browsers it left until the put back answers. It is then let go of, as one that left
      nothing is, unless a browser was taken back from it.
-   - **The pool's own host, where the put back made it.** The put back makes one to settle a chat
-     kept there (#4590), or to take back one that ran there. It is let go of, and forgotten, unless
-     a browser was taken back from it. A later start or fetch there makes a host again.
+   - **A pool's own host the put back made to look for a chat kept there, or to settle it**
+     (#4590). It is let go of, and forgotten, where it is still the pool's, unless a browser was
+     taken back from it. A later start or fetch there makes a host again. No other host of the pool
+     is the put back's to let go of: a chat's fresh runner goes with that chat's end (#4569), and a
+     host a start or a move made is theirs.
 
    An end that failed lets the runner go all the same: nothing tries it again over that link, and
    the next restart, which finds the browser still there, asks again. A put back with no browser
@@ -27,14 +29,19 @@ even when the put back ended that browser. It no longer does.
    - A host asked of a draining runner reaches it as `<pool>/<runner>`.
 
    So a link is kept while a chat of the pool is held on a host that reaches its runner under that
-   name. Two cases keep every link of the pool: a chat whose host is not found, and a record of the
-   pool that the put back neither took back nor settled. A chat that stayed on a draining runner
-   therefore keeps that runner's link, and the pool's runner now is let go of.
+   name. Every link of the pool is kept in three cases: a chat whose host is not found, a record of
+   the pool that the put back neither took back nor settled, and a move under way to the pool. A
+   chat that stayed on a draining runner therefore keeps that runner's link, and the pool's runner
+   now is let go of.
 
-   Nothing starts or fetches between the check and the let-go:
-   - The check and the let-go run under the pool's lock, which a start holds while it makes the
-     pool's host and records the chat as the pool's.
-   - They also run under the fetch lock, waiting for a fetch that is running.
+   Nothing starts, moves or fetches between the check and the let-go:
+   - The check and the let-go run under the fetch lock, waiting for a fetch that is running, and
+     then under the pool's lock.
+   - A start on a pool makes the pool's host and records its chat as the pool's under that pool's
+     lock. A move makes its host and counts itself as under way under that lock too.
+
+   The let-go runs on a thread of its own, because it can wait for a fetch: opening a project never
+   waits on one.
 
    *D-8533-2, decided in implementation.*
 

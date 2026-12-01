@@ -1347,6 +1347,8 @@ pub(crate) mod pretend {
         says_nothing_left: std::sync::atomic::AtomicBool,
         /// How many times the way to this runner was let go of.
         let_go: Mutex<usize>,
+        /// How many times the project's link to it was let go of (#8533).
+        links_let_go: Mutex<usize>,
         /// Each move asked of it (#2048): `ahead`, `in` or `out`, the pool and the workspace.
         moved: Mutex<Vec<(&'static str, String, String)>>,
         fetching: AtomicU32,
@@ -1476,6 +1478,11 @@ pub(crate) mod pretend {
         /// How many times the way to this runner was let go of.
         pub fn let_go(&self) -> usize {
             *lock(&self.seen.let_go)
+        }
+
+        /// How many times the project's link to this runner was let go of (#8533).
+        pub fn links_let_go(&self) -> usize {
+            *lock(&self.seen.links_let_go)
         }
 
         /// The most fetches back that ran at once.
@@ -1988,6 +1995,9 @@ pub(crate) mod pretend {
         }
         fn let_go_of_runner(&self) {
             *lock(&self.seen.let_go) += 1;
+        }
+        fn let_go_of_its_link(&self) {
+            *lock(&self.seen.links_let_go) += 1;
         }
         fn fetch_back(&self, workspace: &str, pool: &str) -> Vec<String> {
             let now = self.seen.fetching.fetch_add(1, Ordering::SeqCst) + 1;
