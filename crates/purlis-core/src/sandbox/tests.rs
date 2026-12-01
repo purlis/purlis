@@ -3908,12 +3908,18 @@ fn each_branch_folders_git_is_still_pinned_by_its_own_path_in_the_sandbox() {
     }
 }
 
-/// The clone's own `.git` is no branch folder's: it keeps its exact pair, so a chat standing in
-/// the clone still writes its own git (the tests above).
+/// A pin that is no branch folder's `.git` keeps its exact pair: the clone's git folder is
+/// pinned at its `config`, which the glob does not reach.
 #[test]
 fn a_clones_git_keeps_its_own_edit_rules_beside_the_branch_folders_glob() {
     let (_plane, workspace, settings) = settings_with_branch_folders(3);
-    assert!(claude_holds(&settings, &workspace.join("repo/.git")));
+    let config = workspace.join("repo/.git/config");
+    for rule in [
+        format!("Edit(/{})", config.display()),
+        format!("Edit(/{}/**)", config.display()),
+    ] {
+        assert!(settings.deny.contains(&rule), "{rule} is not written");
+    }
 }
 
 #[test]

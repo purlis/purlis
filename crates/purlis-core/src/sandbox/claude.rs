@@ -939,16 +939,11 @@ pub(crate) fn uncased(glob: &str) -> String {
     out
 }
 
-/// The names [`names_of`] writes a rule on `path` under: as written, as the kernel names it,
-/// the link itself where its last part is one, and as spelled through each link on the way to
-/// it. Claude Code pins every folder above a denied path as it is spelled, so the spellings
-/// through each link are what keep each link above it, and the folder that link is in, where
-/// they are: replaced by a link pointing elsewhere, the path would no longer lead to what is
-/// denied.
 /// For a branch folder's git folder, `<…>/.worktrees/<repo>/<piece>/.git` as one of
 /// [`names_for`]'s spellings, its `.worktrees` folder and the name `.git` is spelled by there;
 /// `None` for any other path. A spelling that matches either case (`.[gG][iI][tT]`) is read as
-/// the name it matches.
+/// the name it matches; [`names_for`] writes none today, and a pin spelled with a pattern
+/// character refuses the chat's start before this runs.
 fn worktrees_folder_of(name: &Path) -> Option<(std::path::PathBuf, String)> {
     let plain = |part: &std::ffi::OsStr| -> Option<String> {
         let part = part.to_str()?;
@@ -974,6 +969,12 @@ fn worktrees_folder_of(name: &Path) -> Option<(std::path::PathBuf, String)> {
         .and_then(|(folder, git)| Some((folder, git?)))
 }
 
+/// The names [`names_of`] writes a rule on `path` under: as written, as the kernel names it,
+/// the link itself where its last part is one, and as spelled through each link on the way to
+/// it. Claude Code pins every folder above a denied path as it is spelled, so the spellings
+/// through each link are what keep each link above it, and the folder that link is in, where
+/// they are: replaced by a link pointing elsewhere, the path would no longer lead to what is
+/// denied.
 fn names_for(path: &Path) -> Vec<std::path::PathBuf> {
     let mut names = vec![path.to_path_buf()];
     for name in super::seatbelt::held_names(path)
