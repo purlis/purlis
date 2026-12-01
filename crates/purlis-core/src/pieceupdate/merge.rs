@@ -29,7 +29,7 @@ use std::time::Duration;
 
 use super::{
     Brought, Here, MOVED, NewBase, Piece, Reach, brought_up, commit_of, first_line, is_ancestor,
-    note, rerecord, stage_resolved, stopped_in, unstopped_and_clean, untracked_kept,
+    note, rerecord, stage_the_resolution, stopped_in, unstopped_and_clean, untracked_kept,
 };
 use crate::gitstate::{self, Operation};
 use crate::repocmd::Say;
@@ -259,7 +259,7 @@ pub(super) fn merged(
     }
     let left = gitstate::unmerged(&here.folder);
     if left.is_empty() {
-        committed(here, &note)?;
+        committed(here, &note, None)?;
         return Ok(finished(here, &note, brought, say));
     }
     let mut stopped = format!(
@@ -360,10 +360,10 @@ fn each_of(here: &Here, args: &[&str], paths: &[&String]) -> Result<(), String> 
     Ok(())
 }
 
-/// The stopped merge committed, as what is staged and nothing else, with the message purlis wrote
-/// and no text from git's own notes of the conflict.
-fn committed(here: &Here, note: &Note) -> Result<(), String> {
-    let message = note.message();
+/// The stopped merge committed, as what is staged and nothing else, with `message` where one is
+/// given (#8364), else the message purlis wrote, and no text from git's own notes of the conflict.
+fn committed(here: &Here, note: &Note, message: Option<&str>) -> Result<(), String> {
+    let message = message.map_or_else(|| note.message(), str::to_owned);
     let mut args: Vec<&str> = MERGE.to_vec();
     args.extend([
         "commit",
@@ -426,7 +426,8 @@ fn finished(here: &Here, note: &Note, brought: &Brought, say: &mut dyn FnMut(Say
     0
 }
 
-/// `--continue`: the files git named staged, once resolved, and the merge committed.
+/// `--continue`: the whole resolution staged ([`stage_the_resolution`]), and the merge committed
+/// with `message` where one is given.
 pub(super) fn go_on(
     here: &Here,
     message: Option<&str>,
@@ -439,11 +440,8 @@ pub(super) fn go_on(
              terminal"
         )
     })?;
-    let files = gitstate::unmerged(&here.folder);
-    if !files.is_empty() {
-        stage_resolved(here, &files)?;
-    }
-    committed(here, &note)?;
+    stage_the_resolution(here, &gitstate::unmerged(&here.folder))?;
+    committed(here, &note, message)?;
     signed(here, &note, say);
     Note::remove(&here.notes);
     NewBase::recorded(here, &note.branch, say);

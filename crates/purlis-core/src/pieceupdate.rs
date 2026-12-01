@@ -1210,7 +1210,17 @@ fn untracked_kept(here: &Here, head_id: &str, onto_id: &str) -> Result<(), Strin
 /// A line of a file that git left a conflict in, as git writes the first marker.
 const MARKER: &[u8] = b"<<<<<<< ";
 
+/// `--continue`: the stopped rebase or merge goes on with its whole resolution staged
+/// ([`stage_the_resolution`]), and the files git does not track, left out, are named (#8364).
 fn go_on(here: &Here, message: Option<&str>, say: &mut dyn FnMut(Say)) -> Result<u8, String> {
+    let went = going_on(here, message, say)?;
+    if went == 0 {
+        untracked_named(here, say);
+    }
+    Ok(went)
+}
+
+fn going_on(here: &Here, message: Option<&str>, say: &mut dyn FnMut(Say)) -> Result<u8, String> {
     let label = &here.label;
     if merge::is_stopped(here) {
         return merge::go_on(here, message, say);
@@ -1228,11 +1238,14 @@ fn go_on(here: &Here, message: Option<&str>, say: &mut dyn FnMut(Say)) -> Result
              your own terminal"
         )
     })?;
-    before_git(here, &record, Resume::GoOn)?;
-    let files = stopped.unmerged;
-    if !files.is_empty() {
-        stage_resolved(here, &files)?;
+    if message.is_some() {
+        return Err(format!(
+            "a rebase is stopped in {label}, and a rebase keeps each commit's own message: a \
+             message is for a stopped merge. Run `purlis worktree update --continue` without one"
+        ));
     }
+    before_git(here, &record, Resume::GoOn)?;
+    stage_the_resolution(here, &stopped.unmerged)?;
     // What the rebase replays onto, read before git finishes it and takes its notes away: the
     // commits after it are the ones it made, and the ones the app signs (#5480).
     let onto = Range::read(&here.notes).map(|range| range.onto);
@@ -1258,9 +1271,76 @@ fn go_on(here: &Here, message: Option<&str>, say: &mut dyn FnMut(Say)) -> Result
     Ok(0)
 }
 
-/// The files git named as conflicted, staged once each is resolved, as a save stages a file, or
-/// why not: those refused are left as they were, in conflict.
-fn stage_resolved(here: &Here, files: &[String]) -> Result<(), String> {
+/// **The whole resolution of a stopped rebase or merge staged** (#8364): the files git named as
+/// conflicted, once resolved, then every other tracked change in the folder, which a chat makes
+/// to adapt what the merge broke. Each is looked at and staged as [`stage_resolved`] does. Files
+/// git does not track are left out.
+pub(super) fn stage_the_resolution(here: &Here, conflicted: &[String]) -> Result<(), String> {
+    if !conflicted.is_empty() {
+        stage_resolved(here, conflicted, ondisk::PutBack::Conflicted(conflicted))?;
+    }
+    let others = tracked_changes(here)?;
+    if !others.is_empty() {
+        stage_resolved(here, &others, ondisk::PutBack::AsHead)?;
+    }
+    Ok(())
+}
+
+/// The tracked files whose copy in the folder is not what is staged: changed or deleted.
+/// Submodules are left as they are.
+fn tracked_changes(here: &Here) -> Result<Vec<String>, String> {
+    names_git_lists(here, &["diff-files", "--name-only", "-z", "--ignore-submodules"])
+}
+
+/// The files in the folder git does not track and does not ignore.
+fn untracked(here: &Here) -> Result<Vec<String>, String> {
+    names_git_lists(here, &["ls-files", "--others", "--exclude-standard", "-z"])
+}
+
+/// The paths `args` lists, NUL-separated, in the folder.
+fn names_git_lists(here: &Here, args: &[&str]) -> Result<Vec<String>, String> {
+    let listed = git::run(&here.folder, args, git::READ).map_err(|e| e.to_string())?;
+    if !listed.ok() {
+        return Err(format!(
+            "git could not list the changes in {}, so nothing was committed: {}",
+            here.label,
+            first_line(&listed.err).trim_end_matches('.')
+        ));
+    }
+    Ok(listed
+        .out
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+/// What a `--continue` that went through says of the files git does not track: left out of
+/// what it committed, by name (#8364).
+fn untracked_named(here: &Here, say: &mut dyn FnMut(Say)) {
+    let Ok(left) = untracked(here) else {
+        return;
+    };
+    if left.is_empty() {
+        return;
+    }
+    say(Say::Info(
+        format!(
+            "left out, as git does not track {}: {}. `purlis worktree commit <path>` commits one",
+            if left.len() == 1 { "it" } else { "them" },
+            left.join(", ")
+        )
+        .into(),
+    ));
+}
+
+/// The files `files` staged once each is resolved, as a save stages a file, or why not: those
+/// refused are put back as `put_back` says, the conflicted ones in conflict.
+fn stage_resolved(
+    here: &Here,
+    files: &[String],
+    put_back: ondisk::PutBack<'_>,
+) -> Result<(), String> {
     // Each resolved file is staged as the bytes looked at for a marker, read through its
     // one open descriptor, so nothing is read again by its name.
     // As a save: a resolved file with a second name is refused through its descriptor, so
@@ -1272,14 +1352,14 @@ fn stage_resolved(here: &Here, files: &[String]) -> Result<(), String> {
             first_line(&said)
         )
     })?;
-    if let Some(refusal) = ondisk::refused_unstaged(&held, ondisk::PutBack::Conflicted(files)) {
+    if let Some(refusal) = ondisk::refused_unstaged(&held, put_back) {
         return Err(not_the_file(&refusal));
     }
     // Staged: where the index cannot be refreshed, whether each is the file on disk cannot
     // be asked, and every one goes back in conflict.
     if let Err(said) = ondisk::refresh(&here.folder, false)
         && let Some(refusal) =
-            ondisk::refused_into(&here.folder, &Err(said), ondisk::PutBack::Conflicted(files))
+            ondisk::refused_into(&here.folder, &Err(said), put_back)
     {
         return Err(not_the_file(&refusal));
     }
@@ -1294,7 +1374,7 @@ fn stage_resolved(here: &Here, files: &[String]) -> Result<(), String> {
             .collect()
     });
     if let Some(refusal) =
-        ondisk::refused_into(&here.folder, &found, ondisk::PutBack::Conflicted(files))
+        ondisk::refused_into(&here.folder, &found, put_back)
     {
         return Err(not_the_file(&refusal));
     }

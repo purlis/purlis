@@ -54,7 +54,8 @@ pub struct Fresh {
 /// and the clone's branch of the same name that is recorded in its place.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Named {
-    /// The branch of the clone, recorded as the piece's base.
+    /// What is recorded as the piece's base: the clone's branch, or, where the clone has no
+    /// branch of that name, the remote-tracking branch as it was named (`origin/x`, #8365).
     pub branch: String,
     /// The remote and the remote-tracking branch (`refs/remotes/origin/main`) the base named,
     /// where it named one rather than a branch of the clone.
@@ -63,7 +64,8 @@ pub struct Named {
 
 /// What `base` names in the clone at `clone`: its own branch of that name where it has one,
 /// else a remote-tracking branch (`origin/main`) whose remote it has, recorded as the clone's
-/// branch of the same name. Refused where it names neither.
+/// branch of the same name, or as itself where the clone has no such branch (#8365). Refused
+/// where it names neither.
 pub fn named(clone: &Path, base: &str) -> Result<Named, Refusal> {
     name::branch_name_ok(base)?;
     if commit_of(clone, &name::as_ref(base))?.is_some() {
@@ -98,15 +100,15 @@ pub fn named(clone: &Path, base: &str) -> Result<Named, Refusal> {
         )));
     }
     name::branch_name_ok(branch)?;
-    if commit_of(clone, &name::as_ref(branch))?.is_none() {
-        return Err(not_there(format!(
-            "the clone has no branch {branch} to record as the piece's base in its place, so \
-             nothing was cut from it or moved onto it. Name a branch of the clone (`git \
-             branch` lists them)"
-        )));
-    }
+    // A branch pushed from elsewhere is often only a remote-tracking branch here, and a chat may
+    // not make the clone's branch (#8365): the remote-tracking branch is then recorded itself.
+    let recorded = if commit_of(clone, &name::as_ref(branch))?.is_some() {
+        branch
+    } else {
+        base
+    };
     Ok(Named {
-        branch: branch.to_owned(),
+        branch: recorded.to_owned(),
         tracking: Some((remote.to_owned(), tracking)),
     })
 }
@@ -140,7 +142,8 @@ pub fn bring_up_named(clone: &Path, base: &Named) -> Result<Fresh, Refusal> {
     let local_ref = name::as_ref(&base.branch);
     let local = commit_of(clone, &local_ref)?;
     let theirs = commit_of(clone, tracking)?;
-    if upstream_of(clone, &base.branch, &local_ref)?.as_deref() == Some(tracking.as_str()) {
+    if local.is_some()
+        && upstream_of(clone, &base.branch, &local_ref)?.as_deref() == Some(tracking.as_str()) {
         let fresh = bring_up_branch(clone, &base.branch)?;
         if fresh.moved_to.is_some() || fresh.instead.is_some() || local == theirs {
             return Ok(fresh);
