@@ -505,28 +505,14 @@ async fn ran(client: &Client, views: &mut Acceptor, command: &str, until: &str) 
         })
         .await
         .expect("the chat starts on the runner");
-    eprintln!("[DEBUG-8488] {:?} test: started", std::time::SystemTime::now());
-    let attached = client
+    client
         .attach_view(&chat, ViewKind::Terminal)
         .await
         .expect("the runner opens its view");
-    eprintln!("[DEBUG-8488] {:?} test: attached {attached:?}", std::time::SystemTime::now());
-    let Ok(stream) = tokio::time::timeout(PATIENCE, views.accept()).await else {
-        eprintln!("[DEBUG-8488] {:?} test: no view", std::time::SystemTime::now());
-        let ctx = std::env::var("CLUSTER_POOL_TEST_CONTEXT").unwrap_or_default();
-        let _ = std::process::Command::new("sh")
-            .arg("-c")
-            .arg(format!(
-                "ns=$(kubectl --context {ctx} get pods -A --field-selector metadata.name=ada-idle \
-                 -o jsonpath='{{.items[0].metadata.namespace}}'); echo \"[DEBUG-8488] pod ns $ns\"; \
-                 kubectl --context {ctx} get pods -n \"$ns\" -o wide; \
-                 kubectl --context {ctx} logs -n \"$ns\" pod/ada-idle --all-containers --prefix --timestamps --tail=400; \
-                 kubectl --context {ctx} describe pod -n \"$ns\" ada-idle | tail -30"
-            ))
-            .status();
-        panic!("a view within the test's patience: Elapsed");
-    };
-    let stream = stream.expect("a view");
+    let stream = tokio::time::timeout(PATIENCE, views.accept())
+        .await
+        .expect("a view within the test's patience")
+        .expect("a view");
     let Opened::View(mut reader) = Viewer::default().accept_any(stream).await.unwrap() else {
         panic!("a code stream, where a view was meant");
     };
@@ -782,7 +768,6 @@ fn an_idle_kept_runner_is_suspended_and_its_desktop_runs_it_again() {
             .subscribe(Default::default())
             .await
             .expect("a link opens while its runner comes back");
-        eprintln!("[DEBUG-8488] {:?} test: holding", std::time::SystemTime::now());
         tokio::time::timeout(Duration::from_secs(300), window.hold_project(PROJECT, ""))
             .await
             .expect("the hold waited, and no longer than its time")

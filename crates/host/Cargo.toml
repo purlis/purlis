@@ -57,7 +57,8 @@ bytes = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 # `test-util`: a link renewed ahead of its limit, an hour on, in the runtime's virtual time.
-tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "test-util", "time"] }
+# `rt-multi-thread`: a view's stream and its end read on two workers at once (#8488).
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
 
 # Every integration test as a module of one binary (#3613, #3752): each `tests/*.rs` was a binary
 # of its own that linked the whole graph, 32 of them. `tests/it/main.rs` fails on a `.rs` left

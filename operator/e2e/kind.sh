@@ -266,18 +266,8 @@ step "a chat runs on a cluster runner, through the link"
 cargo build --manifest-path "$repo/Cargo.toml" --locked -p purlis-cli
 CLUSTER_POOL_TEST_PURLIS=$repo/target/debug/purlis \
 CLUSTER_POOL_TEST_IMAGE=$runner CLUSTER_POOL_TEST_CONTEXT=$context \
-  true
-# [DEBUG-8488] the idle test, again and again, then stop.
-fails=0
-for i in 1 2 3 4 5; do
-  echo "[DEBUG-8488] round $i"
-  CLUSTER_POOL_TEST_PURLIS=$repo/target/debug/purlis CLUSTER_POOL_TEST_IMAGE=$runner CLUSTER_POOL_TEST_CONTEXT=$context \
-    cargo test --manifest-path "$repo/Cargo.toml" --locked -p purlis-core \
-    --test it -- a_chat_runs_on_a_cluster_runner_through_kubectl_exec:: --ignored --test-threads=1 --nocapture \
-    || fails=$((fails + 1))
-done
-echo "[DEBUG-8488] $fails of 5 failed"
-exit 0
+  "$repo/tools/tests-ran.sh" -- cargo test --manifest-path "$repo/Cargo.toml" --locked -p purlis-core \
+  --test it -- a_chat_runs_on_a_cluster_runner_through_kubectl_exec:: --ignored --test-threads=1 --nocapture
 
 # **No step for "a whole chat on a Pool that mints, with its desktop away"** (ADR 0128 D9): with the
 # one login a runner takes no mint port, so that route is gone from every build that carries the
