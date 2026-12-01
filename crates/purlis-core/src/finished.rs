@@ -27,10 +27,13 @@ pub use merged::{Forge, Forges, Found, Request, RequestCache};
 /// How a finished folder's commits stand against its base.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Commits {
-    /// Every commit of its branch is on its base: `git branch -d` deletes the branch.
+    /// Every commit of its branch is on its base, as proved against the recorded base: the
+    /// branch goes by the one delete function at the judged tip
+    /// ([`standing::drop_carried`], D10.4).
     OnBase,
     /// Its branch landed by its files, as a squash merge leaves it
-    /// ([`standing::Landed::Carried`]): only `git branch -D` deletes it.
+    /// ([`standing::Landed::Carried`]): its branch goes by the one delete function at the
+    /// judged tip, though git's own `branch -d` never finds it merged.
     Carried,
     /// One commit already on its base makes its whole change, though later commits may have
     /// changed those files since ([`standing::change_in_history`]). Its branch is kept.
@@ -38,35 +41,43 @@ pub enum Commits {
     /// On no branch, at a commit its base has.
     NoBranch,
     /// Neither on its base nor carried, but its tip is inside the head of a request that
-    /// merged, by its number ([`merged::holding`], #5439): its commits are part of what merged.
-    /// Only `git branch -D` deletes it.
+    /// merged into the base recorded for it, by its number ([`merged::holding`], #5439): its
+    /// commits are part of what merged, and its branch goes by the one delete function.
     InMergedRequest(u64),
     /// Neither on its base nor carried, but its tip is inside the head of a request that
+    /// merged into another base than the one recorded for it, or into one the forge did not
+    /// name, by its number (R-065): the folder is finished, and its branch is kept.
+    InRequestMergedElsewhere(u64),
+    /// Neither on its base nor carried, but its tip is inside the head of a request that
     /// closed without merging, by its number, and that head is on a branch of origin
-    /// ([`merged::holding`], #4500). Only `git branch -D` deletes it.
+    /// ([`merged::holding`], #4500). The folder is finished; its branch is kept, as its commits
+    /// have not reached its base (D9.1).
     InClosedRequestOnOrigin(u64),
 }
 
 impl Commits {
     /// Whether git's own guard sees nothing lost with its folder (#5476): on its base, or on
     /// no branch at a commit its base has. Any other finished folder goes past that guard, its
-    /// branch kept, as `git branch -d` would refuse it.
+    /// branch kept, as git's own guard would refuse it.
     pub fn git_sees_it_safe(self) -> bool {
         matches!(self, Self::OnBase | Self::NoBranch)
     }
 
-    /// Why deleting a branch that stands so loses nothing, as a clause: "it is on its base".
-    pub fn why_its_branch_goes(self) -> String {
+    /// **Why deleting a branch that stands so loses nothing**, as a clause: "it is on its
+    /// base". `None` for a branch whose commits have not reached its own base, which stays
+    /// (D9.1): one only in history, inside a request closed without merging, or inside one
+    /// merged into another base; and for no branch at all.
+    pub fn why_its_branch_goes(self) -> Option<String> {
         match self {
-            Self::Carried => "it is carried by a squash merge".to_owned(),
-            Self::InMergedRequest(number) => {
-                format!("its commits are in pull request {number}, which merged")
-            }
-            Self::InClosedRequestOnOrigin(number) => format!(
-                "its commits are in pull request {number}, which closed without merging, and \
-                 on origin"
-            ),
-            Self::OnBase | Self::InHistory | Self::NoBranch => "it is on its base".to_owned(),
+            Self::OnBase => Some("it is on its base".to_owned()),
+            Self::Carried => Some("it is carried by a squash merge".to_owned()),
+            Self::InMergedRequest(number) => Some(format!(
+                "its commits are in pull request {number}, which merged"
+            )),
+            Self::InRequestMergedElsewhere(_)
+            | Self::InClosedRequestOnOrigin(_)
+            | Self::InHistory
+            | Self::NoBranch => None,
         }
     }
 }
@@ -138,6 +149,7 @@ impl NotFinished {
 pub fn by_its_request(found: Result<Found, String>) -> Result<Commits, NotFinished> {
     match found {
         Ok(Found::Merged(number)) => Ok(Commits::InMergedRequest(number)),
+        Ok(Found::MergedElsewhere(number)) => Ok(Commits::InRequestMergedElsewhere(number)),
         Ok(Found::ClosedOnOrigin(number)) => Ok(Commits::InClosedRequestOnOrigin(number)),
         Ok(Found::ClosedNotOnOrigin(number)) => Err(NotFinished::ClosedNotOnOrigin(number)),
         Ok(Found::Nothing) => Err(NotFinished::Ahead),

@@ -506,6 +506,18 @@ pub trait SessionHost: Send + Sync {
         false
     }
 
+    /// **The draining runner this host's chats stayed on, as `<pool>/<runner>`** (#8506), by the
+    /// runner its link reached: what a browser left there is named by, since its link holds the
+    /// pool's name. None where it stays on none, or its host named no runner.
+    fn stayed_on(&self) -> Option<String> {
+        None
+    }
+
+    /// **Lets go of the link this host holds the project on** (#8507), held only for a restart to
+    /// ask what was left there: a runner nothing of the window's runs on now is left to suspend.
+    /// Nothing, where it holds none apart from the window's other uses of it.
+    fn let_go_of_its_link(&self) {}
+
     /// **Fetches the branches of `workspace`'s clones back from the runner of `pool`** (#2046),
     /// where this host runs the project's chats there: each clone's `refs/remotes/<pool>/*`.
     /// Answers what could not be fetched, in sentences. Nothing, where chats run elsewhere.
