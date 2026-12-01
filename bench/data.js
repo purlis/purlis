@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796124395107,
+  "lastUpdate": 1796124594283,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -64470,6 +64470,48 @@ window.BENCHMARK_DATA = {
             "value": 102.2291625,
             "unit": "ms",
             "extra": "median of 5 runs: 101.231, 101.238, 102.229, 102.745, 103.314 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d473c2c4e2978cd676959a4763be4c3aab319662",
+          "message": "Runners: one window's notes never push out another's in the desktop host's cap (#8492) (#8528)\n\n* Runners: one window's notes never push out another's in the desktop host's cap (#8492)\n\nPast MOST_NOTES_KEPT the host lets go of the oldest note of the window\nholding the most, the noting window's own when it holds as many as any,\nso a window past its share takes room only from itself. ADR 0068\namended (D-8492-1, D-8492-2).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8REQB9ZZB1X6CMXCEGMTB9V\nPurlis-Persona: steward\n\n* Runners: ADR 0068 amendment and changelog fragment for #8492\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8REQB9ZZB1X6CMXCEGMTB9V\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T10:25:27Z",
+          "tree_id": "bfbbcb6ec2fd216b44a37f790e8d6f0eb0474c7b",
+          "url": "https://github.com/purlis/purlis/commit/d473c2c4e2978cd676959a4763be4c3aab319662"
+        },
+        "date": 1796124584377,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6874985,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.675, 0.685, 0.687, 0.691, 0.692 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.578059,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.446, 16.576, 16.578, 16.650, 16.656 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.9409165,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.244, 101.918, 101.941, 102.008, 102.368 ms"
           }
         ]
       }
