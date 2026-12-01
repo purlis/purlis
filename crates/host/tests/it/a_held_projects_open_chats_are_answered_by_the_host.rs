@@ -103,11 +103,39 @@ async fn each_chat_no_client_has_closed_is_answered_with_its_id_number_and_folde
         .await
         .unwrap();
 
-    starts(&window, PROJECT, 1, Some("01J9CHAT0000000000000000001"), Some("/p/one")).await;
+    starts(
+        &window,
+        PROJECT,
+        1,
+        Some("01J9CHAT0000000000000000001"),
+        Some("/p/one"),
+    )
+    .await;
     starts(&window, PROJECT, 2, None, None).await;
-    starts(&window, PROJECT, 3, Some("01J9CHAT0000000000000000003"), Some("/p/three")).await;
-    let closed = starts(&window, PROJECT, 4, Some("01J9CHAT0000000000000000004"), Some("/p/four")).await;
-    starts(&window, OTHER, 5, Some("01J9CHAT0000000000000000005"), Some("/o/five")).await;
+    starts(
+        &window,
+        PROJECT,
+        3,
+        Some("01J9CHAT0000000000000000003"),
+        Some("/p/three"),
+    )
+    .await;
+    let closed = starts(
+        &window,
+        PROJECT,
+        4,
+        Some("01J9CHAT0000000000000000004"),
+        Some("/p/four"),
+    )
+    .await;
+    starts(
+        &window,
+        OTHER,
+        5,
+        Some("01J9CHAT0000000000000000005"),
+        Some("/o/five"),
+    )
+    .await;
     runs.ran()[2].1.ends(Exit::Code(0));
     window.close(&closed).await.expect("it closes");
 

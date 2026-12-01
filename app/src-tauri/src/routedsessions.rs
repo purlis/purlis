@@ -1145,7 +1145,10 @@ impl SessionHost for RoutedSessions {
             Box::new(move |answer| {
                 let done = {
                     let mut joined = lock(&joined);
-                    joined.answer = match (std::mem::replace(&mut joined.answer, Ok(OpenChats::nobody())), answer) {
+                    joined.answer = match (
+                        std::mem::replace(&mut joined.answer, Ok(OpenChats::nobody())),
+                        answer,
+                    ) {
                         (Err(why), _) | (Ok(_), Err(why)) => Err(why),
                         (Ok(so_far), Ok(more)) => Ok(both(so_far, more)),
                     };

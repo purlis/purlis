@@ -148,8 +148,7 @@ impl WhoIsOpen for HostSide {
         let Some(sessions) = self.sessions.upgrade() else {
             return not_known();
         };
-        self.ask
-            .open_chats(|said| sessions.ask_who_is_open(said))
+        self.ask.open_chats(|said| sessions.ask_who_is_open(said))
     }
 }
 
