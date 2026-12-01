@@ -15,6 +15,7 @@ use purlis_core::sweep::ListedFolder;
 use purlis_core::sweep::sweeper::{Listing, Seen};
 
 use crate::planes::{PlaneId, Planes};
+use crate::reposevents::Viewers;
 
 /// **The model, assembled from what the sweeper has seen** (design §7.1): each workspace it
 /// reads, each repo its listing names, and a row per listed folder in its state. Nothing here
@@ -27,7 +28,7 @@ use crate::planes::{PlaneId, Planes};
 /// - **Phase 1 fills no more** (design §13 V2): sizes are not measured, and the totals' sizes,
 ///   `Disk`, `RepoHead`, Removed and the notices are their empty values until phase 2's M1, D2,
 ///   D3, F3 and C3. Nothing watches merges before C2, so `merge_watch` is `NotYet` (D28.11).
-///   `generation` is V2.5's, which steps it with each event.
+///   `generation` is the last event's, which [`answer`] sets.
 ///
 /// [`FolderState::NotRead`]: purlis_core::reposmodel::FolderState::NotRead
 pub(crate) fn assembled(seen: Option<&Seen>) -> ReposModel {
@@ -153,16 +154,37 @@ fn row(seen: &Seen, listed: &ListedFolder) -> Option<FolderRow> {
     })
 }
 
-/// **The Repos view's model of the project, as known** (R-308, class `Model`).
+/// **The Repos view's model of the project, as known** (R-308, class `Model`). The asking
+/// window holds the view open from here on (R-305): it is sent the Repos view's event until it
+/// is gone.
 #[tauri::command]
 #[specta::specta]
 pub async fn repos_model(
     planes: tauri::State<'_, Planes>,
+    viewers: tauri::State<'_, Viewers>,
+    window: tauri::Window,
+    plane: PlaneId,
+) -> Result<ReposModel, String> {
+    answer(&planes, &viewers, window.label(), plane).await
+}
+
+/// [`repos_model`], asked by the window labelled `window`.
+pub(crate) async fn answer(
+    planes: &Planes,
+    viewers: &Viewers,
+    window: &str,
     plane: PlaneId,
 ) -> Result<ReposModel, String> {
     let held = planes.held(&plane)?;
+    viewers.holds(window, &plane);
     crate::answer("repos_model", "reading the branch folders", move || {
-        Ok(assembled(held.sweeper_seen().as_ref()))
+        // The generation first: the model read after it is as new as that event or newer, so
+        // a window patching from this answer misses nothing (R-304).
+        let generation = held.repos_generation();
+        Ok(ReposModel {
+            generation,
+            ..assembled(held.sweeper_seen().as_ref())
+        })
     })
     .await
 }

@@ -229,16 +229,33 @@ pub(crate) fn sweeping(
 
 /// The app on Tauri's mock runtime, holding what `planes` holds.
 pub(crate) fn an_app(planes: Planes) -> tauri::App<MockRuntime> {
-    mock_builder()
-        .manage(planes)
+    let app = mock_builder()
         .build(tauri_context!(test = true))
-        .expect("the app builds")
+        .expect("the app builds");
+    app.manage(planes);
+    app.manage(crate::reposevents::Viewers::default());
+    app.manage(crate::planes::Showing::default());
+    app
 }
 
-/// `repos_model`, asked as the window asks it, driven to its answer on this thread.
+/// `repos_model`, asked as the main window asks it, driven to its answer on this thread.
 pub(crate) fn asked(app: &tauri::App<MockRuntime>, plane: &PlaneId) -> ReposModel {
-    tauri::async_runtime::block_on(super::repos_model(app.state(), plane.clone()))
-        .expect("an answer")
+    asked_by(app, crate::windows::MAIN, plane)
+}
+
+/// `repos_model`, asked as the window labelled `window` asks it.
+pub(crate) fn asked_by(
+    app: &tauri::App<MockRuntime>,
+    window: &str,
+    plane: &PlaneId,
+) -> ReposModel {
+    tauri::async_runtime::block_on(super::answer(
+        &app.state::<Planes>(),
+        &app.state::<crate::reposevents::Viewers>(),
+        window,
+        plane.clone(),
+    ))
+    .expect("an answer")
 }
 
 /// Each row of `alpha`, as `(repo, piece, state)`.

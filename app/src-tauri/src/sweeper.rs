@@ -30,13 +30,15 @@ pub(crate) type Wraps = Arc<dyn Fn(Box<dyn Steps>) -> Box<dyn Steps> + Send + Sy
 
 /// **The app's**: every project's sweeper on the one system clock this makes, reading who is
 /// open from the window.
-pub(crate) fn every_held_project() -> Starts {
+/// Each project's Repos view's model follows to the window through `sends` (V2.5).
+pub(crate) fn every_held_project(sends: crate::reposevents::Sends) -> Starts {
     starting(
         Arc::new(purlis_core::forge::budget::SystemClock::new()),
         None,
         None,
         None,
         None,
+        Some(sends),
     )
 }
 
@@ -49,7 +51,20 @@ pub(crate) fn counted(
     state: std::path::PathBuf,
     open: Option<Arc<dyn WhoIsOpen>>,
 ) -> Starts {
-    starting(time, Some(counts), open, Some(state), None)
+    starting(time, Some(counts), open, Some(state), None, None)
+}
+
+/// **[`counted`], its Repos view's model following through `sends`** (V2.5), on the same clock
+/// and counting in the same scope.
+#[cfg(test)]
+pub(crate) fn counted_telling(
+    time: Arc<dyn Time>,
+    counts: purlis_core::forklock::counting::Carried,
+    state: std::path::PathBuf,
+    open: Option<Arc<dyn WhoIsOpen>>,
+    sends: crate::reposevents::Sends,
+) -> Starts {
+    starting(time, Some(counts), open, Some(state), None, Some(sends))
 }
 
 /// **[`counted`], its real steps wrapped by `wrap`**: a test that holds a run part way, as a
@@ -62,7 +77,7 @@ pub(crate) fn counted_wrapping(
     open: Option<Arc<dyn WhoIsOpen>>,
     wrap: Wraps,
 ) -> Starts {
-    starting(time, Some(counts), open, Some(state), Some(wrap))
+    starting(time, Some(counts), open, Some(state), Some(wrap), None)
 }
 
 fn starting(
@@ -71,8 +86,38 @@ fn starting(
     open: Option<Arc<dyn WhoIsOpen>>,
     state: Option<std::path::PathBuf>,
     wrap: Option<Wraps>,
+    sends: Option<crate::reposevents::Sends>,
 ) -> Starts {
     Arc::new(move |held: &Arc<Held>| {
+        // Its Repos view's model follows, on the same clock (V2.5): assembled from what this
+        // sweeper hears, each time its steps tell what they heard.
+        if let Some(sends) = &sends {
+            let reads: crate::reposevents::Reads = {
+                let held = Arc::downgrade(held);
+                Box::new(move || {
+                    crate::reposmodel::assembled(
+                        held.upgrade()
+                            .and_then(|held| held.sweeper_seen())
+                            .as_ref(),
+                    )
+                })
+            };
+            match crate::reposevents::Emitter::start(
+                held.plane_id().clone(),
+                Arc::clone(&time),
+                purlis_core::sweep::Limits::default(),
+                reads,
+                Arc::clone(sends),
+                counts.clone().unwrap_or_default(),
+            ) {
+                Ok(events) => held.follow_repos_model(events),
+                Err(why) => tracing::warn!(
+                    "purlis: a project's Repos view events did not start ({why}); the view is \
+                     read only when asked"
+                ),
+            }
+        }
+        let told = Arc::downgrade(held);
         let open = open
             .clone()
             .unwrap_or_else(|| Arc::new(Window(Arc::downgrade(held))) as Arc<dyn WhoIsOpen>);
@@ -95,10 +140,15 @@ fn starting(
                     isolation: crate::gitbroker::isolation(),
                     state,
                 });
-                match &wrap {
+                let inner = match &wrap {
                     Some(wrap) => wrap(real),
                     None => real,
-                }
+                };
+                // Outermost, so the model is told only once the sweeper has kept what was heard.
+                Box::new(Telling {
+                    inner,
+                    held: told.clone(),
+                }) as Box<dyn Steps>
             }),
             limits: purlis_core::sweep::Limits::default(),
         };
@@ -119,6 +169,39 @@ fn starting(
             })
             .ok()
     })
+}
+
+/// **The steps, telling the project's Repos view's model each thing they hear** (R-301): a
+/// listing, a workspace's answers. The sweeper keeps it first, and the emitter assembles from
+/// what it kept.
+struct Telling {
+    inner: Box<dyn Steps>,
+    held: Weak<Held>,
+}
+
+impl Steps for Telling {
+    fn recover(&self, limiter: &purlis_core::sweep::sweeper::Limiter) {
+        self.inner.recover(limiter);
+    }
+
+    fn sweep(
+        &self,
+        pending: &purlis_core::sweep::Pending,
+        limiter: &purlis_core::sweep::sweeper::Limiter,
+        stopped: &(dyn Fn() -> bool + Sync),
+        heard: &(dyn Fn(purlis_core::sweep::Heard) + Sync),
+    ) -> purlis_core::sweep::Swept {
+        self.inner.sweep(pending, limiter, stopped, &|one| {
+            heard(one);
+            if let Some(held) = self.held.upgrade() {
+                held.repos_model_moved();
+            }
+        })
+    }
+
+    fn measure(&self, limiter: &purlis_core::sweep::sweeper::Limiter) {
+        self.inner.measure(limiter);
+    }
 }
 
 /// **Who is open, as the window knows it** (R-069's window side): the chats it holds, read as a

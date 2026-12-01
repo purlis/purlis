@@ -1,0 +1,280 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **The Repos view's event follows its model** (V2.5, design §7.2): one emitter per held project keeps the
+//! model it last sent, and when it is told something may have changed, it assembles the model
+//! again, asks core's [`changes`] what moved, and sends one numbered event, or none for
+//! nothing. No cause has code of its own beyond telling it (R-301).
+//!
+//! - **Coalesced** (R-306): an event goes out `Limits::coalesce` after the first change since
+//!   the last one, and `Limits::coalesce_measuring` while a measure pass runs, so a burst of 50
+//!   changes is one event. The wait is the shared clock's [`Time::wait_until_or`], never a
+//!   timeout: no file here sleeps or reads the real clock (R-606).
+//! - **Ordered** (R-304): `generation` is one counter per plane, stepping by one per event, and
+//!   `repos_model` answers the last one sent.
+//! - **Only to who holds the view** (R-305): [`Viewers`] records each window that asked
+//!   `repos_model`; the one emit site, [`crate::windows::emit_repos_model_changed`], sends to
+//!   those of the plane's window set alone, and to none when no window holds the plane.
+//! - **No process per event** (T6): assembling reads what the sweeper heard, and nothing else.
+//!
+//! [`changes`]: purlis_core::reposmodel::changed::changes
+
+use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+
+use purlis_core::forge::budget::Time;
+use purlis_core::forklock::counting::Carried;
+use purlis_core::reposmodel::ReposModel;
+use purlis_core::reposmodel::changed::{ReposModelChanged, changes};
+use purlis_core::sweep::Limits;
+
+use crate::planes::PlaneId;
+
+/// Where an event goes: the app's is [`crate::windows::emit_repos_model_changed`].
+pub(crate) type Sends = Arc<dyn Fn(&PlaneId, &ReposModelChanged) + Send + Sync>;
+
+/// How the emitter reads the model as it is now.
+pub(crate) type Reads = Box<dyn Fn() -> ReposModel + Send>;
+
+/// **Which windows hold the Repos view open**, by plane (R-305): a window that asked
+/// `repos_model` since it was last let go of. Managed by the app; a window destroyed is
+/// forgotten.
+#[derive(Default)]
+pub struct Viewers {
+    held: Mutex<HashMap<PlaneId, BTreeSet<String>>>,
+}
+
+impl Viewers {
+    fn held(&self) -> MutexGuard<'_, HashMap<PlaneId, BTreeSet<String>>> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `window` holds `plane`'s view open: it asked for the whole model.
+    pub fn holds(&self, window: &str, plane: &PlaneId) {
+        self.held()
+            .entry(plane.clone())
+            .or_default()
+            .insert(window.to_owned());
+    }
+
+    /// Whether `window` holds `plane`'s view open.
+    pub fn is_holding(&self, window: &str, plane: &PlaneId) -> bool {
+        self.held()
+            .get(plane)
+            .is_some_and(|windows| windows.contains(window))
+    }
+
+    /// `window` is gone: it holds no view.
+    pub fn forget(&self, window: &str) {
+        self.held().retain(|_, windows| {
+            windows.remove(window);
+            !windows.is_empty()
+        });
+    }
+}
+
+/// What the emitter's thread and its owner share.
+#[derive(Default)]
+struct Shared {
+    state: Mutex<State>,
+    moved: Condvar,
+    generation: AtomicU64,
+}
+
+#[derive(Default)]
+struct State {
+    /// When the first change since the last event was told, on the clock's monotonic reading.
+    changed_at: Option<u64>,
+    measuring: bool,
+    stopped: bool,
+    /// The thread waits for a change, with none told.
+    idle: bool,
+    /// The time the thread waits for on the clock, while it waits out a window.
+    waiting_until: Option<u64>,
+    /// How many times it was told something may have changed.
+    told: usize,
+}
+
+/// **One project's emitter**: its thread, stopped and joined when dropped.
+pub(crate) struct Emitter {
+    shared: Arc<Shared>,
+    time: Arc<dyn Time>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Emitter {
+    /// Starts the thread for `plane`, reading the model through `reads` and sending through
+    /// `sends`, its work counted in `counts` (D25.3: a test's scope; the app hands an empty one).
+    pub(crate) fn start(
+        plane: PlaneId,
+        time: Arc<dyn Time>,
+        limits: Limits,
+        reads: Reads,
+        sends: Sends,
+        counts: Carried,
+    ) -> std::io::Result<Emitter> {
+        let shared = Arc::new(Shared::default());
+        let thread = {
+            let (shared, time) = (Arc::clone(&shared), Arc::clone(&time));
+            std::thread::Builder::new()
+                .name("purlis-repos-events".into())
+                .spawn(move || emitting(&plane, &*time, &limits, &reads, &sends, &counts, &shared))?
+        };
+        Ok(Emitter {
+            shared,
+            time,
+            thread: Some(thread),
+        })
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        lock(&self.shared.state)
+    }
+
+    /// **Something may have changed**: an event follows within the coalescing window, if the
+    /// model did change.
+    pub(crate) fn changed(&self) {
+        let now = self.time.monotonic();
+        let mut state = self.state();
+        state.told += 1;
+        state.changed_at.get_or_insert(now);
+        self.shared.moved.notify_all();
+    }
+
+    /// Whether a measure pass runs: one event a second while it does (R-306). Phase 2's D2 sets
+    /// it.
+    pub(crate) fn measuring(&self, on: bool) {
+        self.state().measuring = on;
+    }
+
+    /// The generation of the last event sent; 0 before the first.
+    pub(crate) fn generation(&self) -> u64 {
+        self.shared.generation.load(Ordering::SeqCst)
+    }
+
+    /// Tells the thread to stop, without waiting for it.
+    pub(crate) fn stop(&self) {
+        self.state().stopped = true;
+        self.shared.moved.notify_all();
+        self.time.wake();
+    }
+
+    /// Waits until it has been told `n` times that something may have changed.
+    #[cfg(test)]
+    pub(crate) fn until_told(&self, n: usize) {
+        let guard = self.state();
+        let _told = self
+            .shared
+            .moved
+            .wait_while(guard, |state| state.told < n)
+            .unwrap_or_else(PoisonError::into_inner);
+    }
+
+    /// Waits until the thread has done all it can at `now` on its clock: it waits for a change,
+    /// or waits out a window that ends after `now`.
+    #[cfg(test)]
+    pub(crate) fn until_caught_up(&self, now: u64) {
+        let guard = self.state();
+        let _caught_up = self
+            .shared
+            .moved
+            .wait_while(guard, |state| {
+                let waiting = state.idle && state.changed_at.is_none();
+                let windowed = state.waiting_until.is_some_and(|until| until > now);
+                !state.stopped && !waiting && !windowed
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+    }
+
+    /// Waits until every change told has been sent or found to be nothing.
+    #[cfg(test)]
+    pub(crate) fn until_idle(&self) {
+        let guard = self.state();
+        let _idle = self
+            .shared
+            .moved
+            .wait_while(guard, |state| {
+                !state.stopped && !(state.idle && state.changed_at.is_none())
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+    }
+}
+
+impl Drop for Emitter {
+    fn drop(&mut self) {
+        self.stop();
+        if let Some(thread) = self.thread.take()
+            && thread.thread().id() != std::thread::current().id()
+        {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
+    held.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// **The thread**: waits for a change, lets the window pass, and sends what moved.
+fn emitting(
+    plane: &PlaneId,
+    time: &dyn Time,
+    limits: &Limits,
+    reads: &Reads,
+    sends: &Sends,
+    counts: &Carried,
+    shared: &Shared,
+) {
+    let stopped = || lock(&shared.state).stopped;
+    let mut last: Option<ReposModel> = None;
+    loop {
+        // Until something may have changed: a stop, or a change told. No clock is read here.
+        let (since, measuring) = {
+            let mut state = lock(&shared.state);
+            state.idle = true;
+            shared.moved.notify_all();
+            state = shared
+                .moved
+                .wait_while(state, |state| !state.stopped && state.changed_at.is_none())
+                .unwrap_or_else(PoisonError::into_inner);
+            state.idle = false;
+            if state.stopped {
+                return;
+            }
+            (state.changed_at.unwrap_or_default(), state.measuring)
+        };
+        // One event per window: the first change since the last event opens it (R-306).
+        let window = if measuring {
+            limits.coalesce_measuring
+        } else {
+            limits.coalesce
+        };
+        let until = since.saturating_add(u64::try_from(window.as_millis()).unwrap_or(u64::MAX));
+        {
+            let mut state = lock(&shared.state);
+            state.waiting_until = Some(until);
+            shared.moved.notify_all();
+        }
+        let came = time.wait_until_or(until, &stopped);
+        {
+            let mut state = lock(&shared.state);
+            state.waiting_until = None;
+            if !came || state.stopped {
+                return;
+            }
+            // Taken before the model is read: a change told while it is is the next window's.
+            state.changed_at = None;
+        }
+        counts.enter(|| {
+            let now = reads();
+            if let Some(moved) = changes(last.as_ref(), &now) {
+                let _ = (moved, plane, sends);
+                last = Some(now);
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests;

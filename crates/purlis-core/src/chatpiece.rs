@@ -235,15 +235,26 @@ fn taken_back_unless_recorded(
     added: Result<worktree::Added, Refusal>,
 ) -> Result<Cut, Refusal> {
     match added {
-        Ok(added) => Ok(Cut {
-            workspace: ws.to_string(),
-            repo: repo.to_string(),
-            piece: piece.to_string(),
-            path: added.path,
-            branch: added.branch,
-            base: added.base,
-            notes: added.warnings,
-        }),
+        Ok(added) => {
+            // A cut makes a folder: whoever holds the project reads it (R-046, D28.15).
+            crate::foldermoved::moved(
+                plane,
+                &crate::sweep::Folder {
+                    ws: ws.to_string(),
+                    repo: repo.to_string(),
+                    piece: piece.to_string(),
+                },
+            );
+            Ok(Cut {
+                workspace: ws.to_string(),
+                repo: repo.to_string(),
+                piece: piece.to_string(),
+                path: added.path,
+                branch: added.branch,
+                base: added.base,
+                notes: added.warnings,
+            })
+        }
         // git made the folder and the branch, and only the record of where it came from is
         // missing (GL-1 review S1). Nothing has used it, so it goes back rather than being
         // left for the operator to find; the refusal still says what happened.

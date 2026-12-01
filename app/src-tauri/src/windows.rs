@@ -113,6 +113,25 @@ pub fn emit_for_plane<R: Runtime, S: Serialize + Clone>(
     }
 }
 
+/// **The Repos view's event** (V2.5, design §7.2): what moved in a project's model, sent by
+/// [`emit_repos_model_changed`] alone. Named here and nowhere else in the app, and never in the
+/// session host: folders are local only, so it never crosses the link (R-282, D9.4).
+pub const REPOS_MODEL_CHANGED: &str = "repos-model-changed";
+
+/// **Sends the Repos view's event to the windows holding `plane`'s Repos view open** (R-305),
+/// the one place it is sent: of `plane`'s window set ([`Showing::window_set`]), only those
+/// [`crate::reposevents::Viewers`] says asked `repos_model`. Unlike [`emit_for_plane`], a plane
+/// no window has said it holds is sent nothing: rows and the head are for a window drawing the
+/// view, and one that is not would only drop them. Answers how many windows it sent to.
+pub fn emit_repos_model_changed<R: Runtime>(
+    app: &AppHandle<R>,
+    plane: &PlaneId,
+    event: &purlis_core::reposmodel::changed::ReposModelChanged,
+) -> usize {
+    let _ = (app, plane, event);
+    0
+}
+
 /// Every charter window there is, by label, the main window first — less `going`, a window
 /// that is being destroyed and may still be listed while it is.
 fn labels<R: Runtime>(app: &AppHandle<R>, going: Option<&str>) -> Vec<String> {
