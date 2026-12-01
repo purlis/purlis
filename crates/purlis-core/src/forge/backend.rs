@@ -31,8 +31,8 @@ use serde_json::Value;
 use super::checks::{Annotation, Checks, FailedCheck};
 use super::cli::Cli;
 use super::pr::{
-    AutoMerge, Changes, Gate, HeadAt, Image, MergeAs, MergedAt, Opened, Pinned, Pr, Ready, Request,
-    Review, State,
+    AutoMerge, Changes, Closed, Gate, HeadAt, Image, MergeAs, MergedAt, Opened, Pinned, Polled, Pr,
+    Ready, Request, Review, State,
 };
 use super::transport::{Call, NoAnswer, Reply, Transport};
 use super::{Forge, ForgeError, Kind, Raised};
@@ -793,6 +793,18 @@ pub trait Requests {
     /// base or its state (ADR 0060).
     fn set_body(&self, caller: &Caller, path: &str, pr: &Pr, body: &str) -> Result<(), ForgeError>;
 
+    /// **The requests into the repo at `path` that closed lately**, newest update first: one
+    /// page of the forge's closed list, which tells purlis of a merge without asking per branch
+    /// (R-211, R-212; design §4.1). A `304` is [`Polled::Unchanged`]. A read that fails, or an
+    /// answer that cannot be read, is an error and never an empty list. It has no default: a
+    /// forge with no closed list answers `Ok(Polled::Unchanged)`, and its folders rely on the
+    /// startup resolution and the person's acts (ledger C-17).
+    fn recently_closed(
+        &self,
+        caller: &Caller,
+        path: &str,
+    ) -> Result<Polled<Vec<Closed>>, ForgeError>;
+
     /// The newest request whose head is `branch`, in any state (ADR 0060).
     fn by_head(
         &self,
@@ -1439,6 +1451,23 @@ impl Asker {
         transport.send(&self.forge, call)
     }
 
+    /// Send `call` and hand back the forge's reply as it came, its status and headers with it,
+    /// for a caller that reads more than the JSON: a transport that could not answer is an error.
+    pub(super) fn sent(
+        &self,
+        caller: &Caller,
+        call: &Call,
+        doing: &str,
+    ) -> Result<Reply, ForgeError> {
+        match self.send(caller, call) {
+            Ok(answer) => Ok(answer),
+            Err(NoAnswer::Timeout(why)) => Err(ForgeError::transport(format!("{doing}: {why}"))),
+            Err(no @ (NoAnswer::Missing(_) | NoAnswer::Refused(_) | NoAnswer::HeldBack { .. })) => {
+                Err(no.error(no.said().to_string()))
+            }
+        }
+    }
+
     /// Send `call` and read its answer as JSON. Any failure is an error in the forge's own
     /// words; nothing here reads a failure as "none".
     pub(super) fn ask(
@@ -1448,15 +1477,7 @@ impl Asker {
         doing: &str,
     ) -> Result<Value, ForgeError> {
         let kind = self.kind();
-        let answer = match self.send(caller, call) {
-            Ok(answer) => answer,
-            Err(NoAnswer::Timeout(why)) => {
-                return Err(ForgeError::transport(format!("{doing}: {why}")));
-            }
-            Err(no @ (NoAnswer::Missing(_) | NoAnswer::Refused(_) | NoAnswer::HeldBack { .. })) => {
-                return Err(no.error(no.said().to_string()));
-            }
-        };
+        let answer = self.sent(caller, call, doing)?;
         if !answer.ok() {
             return Err(ForgeError::of(
                 answer.failure(),
