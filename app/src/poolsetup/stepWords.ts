@@ -47,6 +47,11 @@ export function stepSaid(step: string, pool: string): string {
  * **How much of a step's send has gone** (#3070): a large first send to a runner says how far it
  * has got, so a send that takes minutes is seen moving. A send of a MiB or less says nothing.
  * Only one whose every byte has gone says so: the MiB are rounded, the bytes are not.
+ *
+ * **No finer unit for a small send** (#8498): a send of 2 MiB or less is gone in about a second
+ * over every link measured (0.1 s a MiB in-process, 0.5 s through `docker exec` on CI), so a KiB
+ * count would flash and vanish. One that stops moving is ended within half a minute and said
+ * stalled with the KiB it got to (`code::Unread::Stalled`).
  */
 export function sentSaid(sent: SentSoFar | null): string | undefined {
   if (sent === null || sent.of_mib < 2) return undefined;
