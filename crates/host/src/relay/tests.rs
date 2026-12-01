@@ -315,12 +315,13 @@ async fn still_waits<T>(waiting: &mut tokio::task::JoinHandle<T>) -> bool {
 }
 
 /// #8488: a view's end waits while a stream of the link is on its way to the window's link, and
-/// goes the moment it settles: the window reads the view's last screen before it hears it ended.
+/// goes the moment it settles: the relay hands on the view's last screen before its end.
 #[tokio::test(start_paused = true)]
 async fn a_views_end_waits_while_a_stream_of_its_link_settles() {
     let joining = Joining::default();
     let (unparked, early) = joining.joined(1, 7);
     assert!(unparked.is_none() && early.is_none());
+    its_stream_came(&joining, 1);
     let settling = joining.settling(&mut joining.lock());
 
     let mut ending = tokio::spawn({
@@ -415,6 +416,7 @@ async fn an_end_said_before_its_attachs_answer_is_told_after_it() {
         "not the window's yet"
     );
     let (_, early) = joining.joined(1, 7);
+    its_stream_came(&joining, 1);
 
     assert_eq!(early, Some(ViewEnd::ProgramEnded), "kept for its answer");
     assert_eq!(
@@ -489,6 +491,54 @@ async fn the_ends_said_on_a_link_that_ended_are_each_told() {
         told,
         vec![(10, ViewEnd::ProgramEnded), (20, ViewEnd::Closed)]
     );
+}
+
+/// D-8488-5: the other host opens a view's stream before it answers the attach and says the view
+/// ended, but the link carries each stream on a queue of its own, so the answer and the end can
+/// both come before the stream: the end waits for it to come, and then for its last byte.
+#[tokio::test(start_paused = true)]
+async fn an_answered_views_end_waits_for_its_stream_to_come() {
+    let joining = Joining::default();
+    let _ = joining.joined(1, 7);
+
+    let mut ending = tokio::spawn({
+        let joining = joining.clone();
+        async move { joining.ours_once_settled(1, ViewEnd::ProgramEnded).await }
+    });
+
+    tokio::time::sleep(PARKED_FOR / 2).await;
+    assert!(still_waits(&mut ending).await, "no end before its stream");
+    let mut comes = joining.settling(&mut joining.lock());
+    comes.is_of(&mut joining.lock(), 1);
+    assert!(still_waits(&mut ending).await, "nor before its last byte");
+    drop(comes);
+    assert_eq!(
+        at_once(ending).await.unwrap(),
+        Some(7),
+        "told once it settles"
+    );
+}
+
+/// D-8488-5: once the link accepts no more streams, an end waits for none still to come.
+#[tokio::test(start_paused = true)]
+async fn an_end_waits_for_no_stream_once_its_link_accepts_none() {
+    let joining = Joining::default();
+    let _ = joining.joined(1, 7);
+
+    let mut ending = tokio::spawn({
+        let joining = joining.clone();
+        async move { joining.ours_once_settled(1, ViewEnd::ProgramEnded).await }
+    });
+
+    assert!(still_waits(&mut ending).await, "its stream may still come");
+    joining.streams_ended();
+    assert_eq!(at_once(ending).await.unwrap(), Some(7));
+}
+
+/// The stream of the other host's view `theirs` came and has sent the client its last byte.
+fn its_stream_came(joining: &Joining, theirs: u32) {
+    let settled = joining.flowing(&mut joining.lock(), theirs);
+    drop(settled);
 }
 
 const PATIENCE: Duration = Duration::from_secs(5);
