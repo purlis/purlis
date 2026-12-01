@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796137919360,
+  "lastUpdate": 1796140397731,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -64680,6 +64680,48 @@ window.BENCHMARK_DATA = {
             "value": 100.742795,
             "unit": "ms",
             "extra": "median of 5 runs: 99.861, 100.629, 100.743, 101.078, 101.558 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a072a67fa151ff3dd78b11a73f1f35efb445137f",
+          "message": "Repos view F1.1: finished::read reads a folder's own state, holder and lock once; a held finished folder is Finished(Held) (#8143) (#8544)\n\n* F1.1 red: one reading of a folder, own state, held, locked and rule 2's sub-statuses (#8143)\n\nTests named by the ticket, red against compile-only stubs: finished::read/Ask/Read\n(read still = own), NotFinished::OwnState, Piece.locked, Live.title, finished::held\n(answers None), reposmodel Facts' young/other_disk/failures, Removal::goes_now (true).\n\nMoves phase 1's held contract on purpose (D28.6, D28.14): a finished folder an open chat\nholds is the sweep's Removal::Held { by: <chat title> }; Kept::Held now keeps a folder.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYE5EWVJY43EQEFJ7VGWV\nPurlis-Persona: steward\n\n* F1.1 red: the new test files and the held stub (#8143)\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYE5EWVJY43EQEFJ7VGWV\nPurlis-Persona: steward\n\n* F1.1: finished::read reads a folder's own state, holder and lock once (#8143)\n\n- finished::read(.., Ask) -> Read { commits, others }; own is read(.., WhenNothingElseKeeps)\n  folded, its order of reasons unchanged. Under Ask::Always a dirty folder whose request\n  merged reads InMergedRequest with Uncommitted beside it (R-024).\n- read keeps a folder for git state of its own, NotFinished::OwnState, from the own_state\n  at_risk already reads (no new git process); tidy, Remove and prune all keep it (R-025).\n- finished::held: the one reading over OpenChats (unknown, unnamed, a stand, a live claim);\n  tidy's OpenChats::holds and the sweep both read it. piececlaim::claim_hold names the holding\n  chat; Live gains title, filled by the app, said cleaned and cut at 80 characters (D28.14) (R-026).\n- worktree::Piece.locked from the porcelain listing; the sweep keeps a locked folder with\n  Kept::Locked (R-028).\n- The sweep (not prune) lists a finished folder an open chat holds as Removal::Held { by: its\n  title }, never a candidate; a hold no chat is named for stays Kept::Held (D28.6, D28.14).\n- reposmodel::state: rule 1a, and rule 2's sub-status from its facts (young, other_disk,\n  failures, the sweep's Held); Removal::goes_now() is false for Held, restored\n  NotWorkedIn/Young and SetAside (R-035, R-036).\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYE5EWVJY43EQEFJ7VGWV\nPurlis-Persona: steward\n\n* F1.1: changelog fragment (#8143)\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYE5EWVJY43EQEFJ7VGWV\nPurlis-Persona: steward\n\n* F1.1 review fixes: a stand names no chat, the title cut keeps to 80, goes_now's doc (#8143)\n\n- held: a chat holding by its claim is named by its own title; a chat that only stands in the\n  folder is \"a chat\", since a stand carries no identity.\n- The cut title keeps one of its 80 characters for the ellipsis.\n- goes_now's doc says what it answers (restored Young too, set-aside), and the fragment names\n  only the own state purlis reads.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYE5EWVJY43EQEFJ7VGWV\nPurlis-Persona: steward\n\n* F1.1: the CLI's test Live names no title (#8143)\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYE5EWVJY43EQEFJ7VGWV\nPurlis-Persona: steward\n\n* F1.1: a chat standing in the folder it claims is still said to stand in it (#8143)\n\nprune keeps its words for the usual case, a stand together with a live claim (\"an open chat\nstands in it\"); the listing names the chat by its claim's title. A stand alone is \"a chat\".\nrun_through's prune branch for held folders was dead (judge keeps them under prune) and goes.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYE5EWVJY43EQEFJ7VGWV\nPurlis-Persona: steward\n\n* F1.1: the app's Facts take phase 3's facts as their defaults (#8143)\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYE5EWVJY43EQEFJ7VGWV\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T14:46:06Z",
+          "tree_id": "0ac90bc96e18f9a08cf5feec61e4541c6fec3769",
+          "url": "https://github.com/purlis/purlis/commit/a072a67fa151ff3dd78b11a73f1f35efb445137f"
+        },
+        "date": 1796140389543,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.71053,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.701, 0.706, 0.711, 0.712, 0.723 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5152485,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.486, 16.507, 16.515, 16.543, 16.612 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.1939135,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.389, 101.906, 102.194, 102.608, 103.104 ms"
           }
         ]
       }
