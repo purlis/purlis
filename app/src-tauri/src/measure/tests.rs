@@ -194,14 +194,14 @@ fn a_move_the_branch_watch_hears_marks_its_folder_in_its_projects_worker() {
     idle(&|| worker.swept(&[(lane_folder.clone(), vec!["target/".to_owned()])].into(), &[]));
     assert_eq!(walks.0.load(Ordering::SeqCst), 1, "the launch pass");
 
-    idle(&|| {
-        super::branches_moved(&[crate::branchwatch::WatchedBranch {
-            plane: crate::planes::PlaneId::saved_in_the_host(&plane),
-            workspace: "alpha".to_owned(),
-            repo: "api".to_owned(),
-            piece: Some("lane".to_owned()),
-        }]);
-    });
+    super::branches_moved(&[crate::branchwatch::WatchedBranch {
+        plane: crate::planes::PlaneId::saved_in_the_host(&plane),
+        workspace: "alpha".to_owned(),
+        repo: "api".to_owned(),
+        piece: Some("lane".to_owned()),
+    }]);
+    // A tell after it: the worker takes what it is told in order, so it has had the move.
+    idle(&|| worker.set_view_open(true));
     assert_eq!(clock.waiting_for(), [30_000], "the folder is due after its quiet");
     idle(&|| clock.advance(30_000));
 
