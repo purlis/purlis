@@ -435,6 +435,8 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`<data>/app-state/<clone key>/removed-folders/<ws>/<yyyy-mm>.jsonl`](#dataapp-stateclone-keyremoved-folderswsyyyy-mmjsonl)
   - [`<data>/app-state/<clone key>/folders-seen.json`, `sweep-consent.json` and `clock.json`](#dataapp-stateclone-keyfolders-seenjson-sweep-consentjson-and-clockjson)
   - [`<data>/app-state/<clone key>/sweeper.lock`](#dataapp-stateclone-keysweeperlock)
+  - [`<data>/app-state/<clone key>/removing/`](#dataapp-stateclone-keyremoving)
+  - [`<data>/app-state/<clone key>/reserve`](#dataapp-stateclone-keyreserve)
   - [Environment variables that move or key this state](#environment-variables-that-move-or-key-this-state)
   - [What the tmux frame and the status line read that a **hook** wrote](#what-the-tmux-frame-and-the-status-line-read-that-a-hook-wrote)
 - [Appendix: what this survey found in the code](#appendix-what-this-survey-found-in-the-code)
@@ -10122,6 +10124,58 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
 - **Tier:** Machine, device-bound, transient — a lock that holds nothing and is never read;
   losing it loses nothing.
 - **Written by:** the sweeper (`purlis_core::sweep::sweeper`), on its own thread.
+- **Git:** outside every project, in the data home.
+
+### `<data>/app-state/<clone key>/removing/`
+- **Format:** the intent record of each removal (map #7990, design §3.4, A2.1 #8140), three kinds
+  of file:
+  - `<mark>.jsonl`, one per mark, named by its ULID: JSON Lines, append-only and never
+    rewritten. Each line is `{"v":1,"mark":<id>,"step":<kind>, …}`, its shape
+    `sweep::IntentLine`; the kinds are `marked` (everything the Removed line needs: `ts`, `ws`,
+    `repo`, `piece`, `branch`, `judged_tip`, `base`, `fate`, `last_commit`, `checkout_bytes`,
+    `why`, `trigger` with `trigger_request` for a merge seen, `title`, `by`, `writer.pid`),
+    `moved`, `branch`, `removed`, `deleted`, `released`, `set_aside`, `in_place`, `deleting`,
+    `emptied`, `forward_failed`, `delete_asked`, `clearing`, `clearing_entry` and `cleared`.
+    Every append reads the last byte first and writes `\n` before its line where the file does
+    not end in one, is followed by `sync_data`, and the file's first line also syncs the folder;
+    a write cut short is taken back to the length before it. A line counts only with its
+    newline: a torn tail is dropped. A whole line that does not parse makes the mark unreadable:
+    its folder is set aside as `Unreadable` and nothing automatic touches it. A line of another
+    `v` makes the version check answer that a newer purlis manages the project.
+  - `<mark>.lock`, an empty file whose `flock` whichever process acts on the mark holds for as
+    long as it acts. Liveness is this lock alone: `writer.pid` is for `purlis doctor` only, and no
+    clock is read.
+  - `open/<ws>/<repo>/<piece>`, the open marker, holding the mark's id: there only while a removal
+    mark is open (its first step `marked`, no `removed`, its last step, a `forward_failed` aside,
+    not `released` or `deleted`, and not `set_aside` at a place that is gone). A chat's check of a
+    folder is one `stat` of it (`sweep::intent::being_removed`). `recover` rebuilds `open/` from the
+    mark files, adding or removing a marker only for a mark whose lock it can take, and settles a
+    mark left at `marked` with `released`.
+- **Private:** the folders are `0700` and the files `0600`, this user's alone, opened through
+  their folder's held descriptor and never through a link (`purlis_same_user::PrivateDirectory`).
+  A chat's sandbox reads app state and never writes it. Unix only (D27.2).
+- **Status:** **internal**. Written by `purlis worktree prune`, at the person's terminal and
+  brokered by the app, which runs recovery's first jobs before it removes (A2.1). The sweeper
+  reads it and writes no mark before phase 3. The steps between `marked` and `removed`, the trash
+  and recovery's full table are A2.2's to A4.2's.
+- **Tier:** Machine, device-bound, transient — this machine's removals while they run, and their
+  record until they expire; nothing rebuilds a mark file, and `open/` is rebuilt from them.
+- **Written by:** `sweep::intent::StateRecords` (`Records::step`, `lock_mark`) and
+  `sweep::intent::recover`: only the person's processes.
+- **Removed by:** nothing yet: expiry of whole mark files that ended more than 30 days ago,
+  with their `<mark>.lock`, is R1.2's.
+- **Git:** outside every project, in the data home.
+
+### `<data>/app-state/<clone key>/reserve`
+- **Format:** a file of 1 MB of zeros (`sweep::Limits::reserve`), `0600`, made at a mark's first
+  line where it is not there (design §3.4, *A full disk*). A write of the intent record or Removed
+  that fails for `ENOSPC` deletes it and is tried once more; one that still fails stops the mark
+  where it is, for recovery. No new mark is taken until it is made again. Its twin,
+  `<project>/<state folder>/reserve`, comes with the project's trash place (A3b).
+- **Status:** **internal**.
+- **Tier:** Machine, device-bound, transient — room kept back on this disk; losing it loses
+  nothing, and it is made again.
+- **Written by:** `sweep::intent::StateRecords::ready`.
 - **Git:** outside every project, in the data home.
 
 ### `<socket folder>/fp-<random>.sock` and the chat's forge-proxy authority certificate

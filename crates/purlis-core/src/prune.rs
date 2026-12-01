@@ -26,7 +26,7 @@ use crate::repocmd::Say;
 use crate::worktree;
 
 /// What a prune was asked.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct Asked<'a> {
     pub ws: &'a str,
     /// Only this repo's folders; every repo's where `None`. Links are read across them all.
@@ -36,6 +36,188 @@ pub struct Asked<'a> {
     /// The forge a branch neither on its base nor carried is asked of: its tip may be inside a
     /// merged request's head (#5439).
     pub forge: finished::Forge<'a>,
+    /// The intent record and Removed, or why nothing is recorded ([`records_for`]).
+    pub records: &'a dyn crate::sweep::Records,
+}
+
+/// **The records a prune writes** (R-061, R-135, B-11, R-107), for the project at `root`, at
+/// `now`: the terminal's, and the app's brokered one.
+///
+/// - With no data home at all (`appstate::kept_here` false), nothing is recorded, for a chat
+///   and the person alike, and a dry run proposes with that reason.
+/// - A chat's that no app brokered (`a_chat`) records nothing: the app is not open to broker it.
+/// - Otherwise the project's app state is made where it is not yet ([`crate::appstate::made`], as
+///   today; a state folder not made yet is never read as no data home), the reserve is made, and
+///   recovery's first jobs run ([`crate::sweep::intent::recover`]): `open/` rebuilt and a mark
+///   left at `marked` released, each only under its lock. A dry run writes nothing, so it only
+///   reads.
+///
+/// `Err` with why where the state cannot be made, written or recovered: the prune is refused,
+/// `StateUnwritable`, and never falls to the unrecorded path. A full disk is not that: the
+/// records are answered, and each mark the run tries fails as `DiskFull` (R-134).
+pub fn records_for(
+    root: &Path,
+    a_chat: bool,
+    dry_run: bool,
+    now: Timestamp,
+) -> Result<Box<dyn crate::sweep::Records>, String> {
+    use crate::sweep::{NotRecorded, Unrecorded};
+    if !crate::appstate::kept_here(root) {
+        return Ok(Box::new(NotRecorded(Unrecorded::NoDataHome)));
+    }
+    if dry_run {
+        #[cfg(unix)]
+        if let Some(state) = crate::appstate::dir(root) {
+            return Ok(Box::new(crate::sweep::intent::StateRecords::at(&state)));
+        }
+        return Ok(Box::new(crate::sweep::Counting::default()));
+    }
+    if a_chat {
+        return Ok(Box::new(NotRecorded(Unrecorded::NoApp)));
+    }
+    #[cfg(unix)]
+    {
+        let state = crate::appstate::made(root)?;
+        let records =
+            crate::sweep::intent::StateRecords::at(&state).with_project(&crate::names::state(root));
+        let full = |why: &std::io::Error| why.kind() == std::io::ErrorKind::StorageFull;
+        match records.ready() {
+            Err(why) if !full(&why) => return Err(why.to_string()),
+            _ => {}
+        }
+        crate::sweep::intent::recover(&records, &now.to_string()).map_err(|why| why.to_string())?;
+        Ok(Box::new(records))
+    }
+    // Windows records no removal yet (D27.2): it removes as A1 did.
+    #[cfg(not(unix))]
+    {
+        let _ = now;
+        Ok(Box::new(crate::sweep::Counting::default()))
+    }
+}
+
+/// **A removal the terminal's `purlis worktree remove` marks** (B-11): its mark held and
+/// `marked` written before it acts; [`Marking::ended`] records how it ended, and lets go.
+pub struct Marking {
+    records: Box<dyn crate::sweep::Records>,
+    mark: crate::sweep::Mark,
+    held: crate::filelock::Held,
+}
+
+impl Marking {
+    /// The mark's id.
+    pub fn id(&self) -> ulid::Ulid {
+        self.mark.id
+    }
+
+    /// Records how the removal ended, at `now`: `removed` where it `went`, `released` where it
+    /// did not, its folder in place; then lets go of the mark. An end that cannot be written is
+    /// an error, and the mark is left for recovery.
+    pub fn ended(self, went: bool, now: Timestamp) -> std::io::Result<()> {
+        let ts = now.to_string();
+        let step = if went {
+            crate::sweep::Step::Removed { ts }
+        } else {
+            crate::sweep::Step::Released {
+                ts,
+                why: "the removal did not go".to_owned(),
+            }
+        };
+        let written = self.records.step(&self.mark, step);
+        drop(self.held);
+        written
+    }
+}
+
+/// **Marks the terminal's removal of `folder`** before it acts (B-11): the records
+/// [`records_for`] picks, the mark's lock taken, and `marked` written with the folder's branch,
+/// tip and recorded base, as the person's own removal (`you`), its branch's fate `deleted`
+/// where the removal `deletes_branch`. `Ok(None)` where nothing is
+/// recorded (no data home, or a chat's with no app); `Err` with why where the mark cannot be
+/// held or written, and the removal is refused, its folder and branch in place.
+pub fn mark_removal(
+    root: &Path,
+    folder: &crate::sweep::Folder,
+    deletes_branch: bool,
+    a_chat: bool,
+    now: Timestamp,
+) -> Result<Option<Marking>, String> {
+    use crate::sweep::{BranchFate, LastCommit, Mark, Marked, RemovedWhy, Step, Trigger, Writer};
+    let records = records_for(root, a_chat, false, now)?;
+    if records.unrecorded().is_some() {
+        return Ok(None);
+    }
+    let (ws, repo, piece) = (&folder.ws, &folder.repo, &folder.piece);
+    let branch = worktree::list(root, ws, repo)
+        .ok()
+        .and_then(|pieces| pieces.into_iter().find(|p| p.piece == *piece))
+        .and_then(|p| p.branch)
+        .unwrap_or_default();
+    let tip = if branch.is_empty() {
+        String::new()
+    } else {
+        worktree::standing::tip(root, ws, repo, &branch).unwrap_or_default()
+    };
+    let base = if branch.is_empty() {
+        String::new()
+    } else {
+        worktree::clone_dir(root, ws, repo)
+            .ok()
+            .and_then(|clone| worktree::recorded_base(&clone, &branch))
+            .unwrap_or_default()
+    };
+    let mark = Mark {
+        id: crate::sweep::mark_id_at(now).map_err(|why| why.to_string())?,
+        folder: folder.clone(),
+    };
+    let held = records
+        .lock_mark(&mark)
+        .map_err(|why| why.to_string())?
+        .ok_or_else(|| "another process holds the new mark's lock".to_owned())?;
+    let marked = Marked {
+        ts: now.to_string(),
+        ws: ws.clone(),
+        repo: repo.clone(),
+        piece: piece.clone(),
+        branch,
+        judged_tip: tip.clone(),
+        base,
+        fate: if deletes_branch {
+            BranchFate::Deleted
+        } else {
+            BranchFate::Kept
+        },
+        last_commit: LastCommit {
+            sha: tip,
+            subject: String::new(),
+            at: String::new(),
+        },
+        checkout_bytes: 0,
+        why: RemovedWhy::YouRemoved,
+        trigger: Trigger::You,
+        title: None,
+        by: "you".to_owned(),
+        writer: Writer {
+            pid: std::process::id(),
+        },
+    };
+    records
+        .step(&mark, Step::Marked(Box::new(marked)))
+        .map_err(|why| why.to_string())?;
+    Ok(Some(Marking {
+        records,
+        mark,
+        held,
+    }))
+}
+
+/// What a prune or remove refused for its records says: [`crate::sweep::said::state_unwritable`],
+/// and that nothing was removed.
+pub fn refused_for_records(why: &str) -> String {
+    format!(
+        "{} Nothing was removed.",
+        crate::sweep::said::state_unwritable(why)
+    )
 }
 
 /// Who asks, as an open chat's hold on a folder is judged: the sweep's, which prune shares.
@@ -86,7 +268,6 @@ pub fn prune(
     let ask = |_: &str, repo: &str, branch: &str| asked.forge.ask(repo, branch);
     let isolation = worktree::git::isolation().unwrap_or_default();
     let limits = crate::sweep::Limits::default();
-    let records = crate::sweep::Counting::default();
     let swept = crate::sweep::run(
         plane,
         &crate::sweep::Asked {
@@ -108,7 +289,7 @@ pub fn prune(
             who: asker.who,
             isolation: &isolation,
             forge: finished::Forges::asking(&ask),
-            records: &records,
+            records: asked.records,
             limits: &limits,
             trigger: crate::sweep::Trigger::Prune,
         },
