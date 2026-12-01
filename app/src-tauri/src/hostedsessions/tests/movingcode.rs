@@ -580,3 +580,101 @@ fn a_send_whose_link_drops_mid_send_ends_its_step_refused_as_ended() {
     assert!(line.contains("refused"), "{line}");
     assert!(line.contains("cause: ended"), "{line}");
 }
+
+/// What a runner takes, counted: a send cut short must leave it at none.
+#[derive(Clone, Default)]
+struct CountsTakes(Arc<std::sync::atomic::AtomicUsize>);
+
+impl purlis_host::Code for CountsTakes {
+    fn take(
+        &self,
+        _project: &Path,
+        _repo: &str,
+        _bundle: Option<&Path>,
+        refs: &[CodeRef],
+        _checkout: Option<&str>,
+    ) -> Result<Vec<CodeRef>, Refusal> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok(refs.to_vec())
+    }
+
+    fn give(
+        &self,
+        _project: &Path,
+        _repo: &str,
+        _have: &[String],
+        _into: &Path,
+    ) -> Result<(Vec<CodeRef>, bool), Refusal> {
+        Ok((Vec::new(), false))
+    }
+}
+
+/// **The person's Cancel during a start's send ends the send at once** (#8496): its stream is
+/// let go of, the runner takes nothing of what came short (1.103's `held.bytes`), and the
+/// `code_send` line ends `cancelled`.
+#[test]
+fn a_cancel_during_a_starts_send_ends_it_at_once_and_the_runner_takes_nothing() {
+    use purlis_session_protocol::steps::{self, StartId};
+    let logged = Logged::default();
+    let (runtime, _logs_here) = logging_to(&logged);
+    let home = tempfile::tempdir().unwrap();
+    let takes = CountsTakes::default();
+    let link = a_link_moving_code_with(&runtime, home.path(), takes.clone());
+    let bundle = home.path().join("large.bundle");
+    // Large enough that it is still going when the Cancel comes, whatever the build: 256 MiB
+    // went whole in 0.6 s, debug, in-process. Within the 1 GiB a send may carry.
+    let bytes: u64 = 1000 << 20;
+    std::fs::File::create(&bundle)
+        .unwrap()
+        .set_len(bytes)
+        .unwrap();
+    let start = StartId::mint();
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // The person presses Cancel once the send is under way.
+    let pressed = Arc::new(Mutex::new(None));
+    let presses = std::thread::spawn({
+        let (start, cancel, pressed) = (start.clone(), Arc::clone(&cancel), Arc::clone(&pressed));
+        move || {
+            until("the send gets going", || {
+                steps::now_for(&start)
+                    .and_then(|now| now.moved)
+                    .is_some_and(|(moved, _)| moved > 1 << 20)
+            });
+            *pressed.lock().unwrap() = Some(Instant::now());
+            cancel.store(true, Ordering::SeqCst);
+        }
+    });
+
+    let starting = steps::starting(start.clone());
+    let cancelled = cancelled_by(cancel, || {
+        link.send_code(PROJECT, REPO, Vec::new(), None, Some(&bundle))
+    });
+    let ended = Instant::now();
+    drop(starting);
+    presses.join().unwrap();
+
+    let pressed = pressed.lock().unwrap().expect("Cancel was pressed");
+    let cancelled = cancelled.unwrap_err();
+    assert!(cancelled.cancelled, "{cancelled:?}");
+    assert!(
+        ended.duration_since(pressed) < Duration::from_secs(2),
+        "the send ran on {:?} after Cancel",
+        ended.duration_since(pressed)
+    );
+    let line = code_send_line(&logged);
+    assert!(line.contains("cancelled"), "{line}");
+    // The host reads the stream let go of as its end, short of the length it was told, and is
+    // done with the send once the scratch it read it into is gone.
+    let projects = std::fs::canonicalize(home.path()).unwrap().join("projects");
+    until("the runner is done with the send", || {
+        std::fs::read_dir(&projects)
+            .unwrap()
+            .flatten()
+            .all(|one| !one.file_name().to_string_lossy().starts_with(".code-"))
+    });
+    assert_eq!(
+        takes.0.load(Ordering::SeqCst),
+        0,
+        "the runner took a short bundle"
+    );
+}

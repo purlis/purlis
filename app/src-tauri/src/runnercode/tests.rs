@@ -1498,6 +1498,7 @@ fn only_a_refused_send_is_made_again_whole_and_a_second_refusal_keeps_the_first(
         why: why.to_owned(),
         refused: true,
         cause: None,
+        cancelled: false,
     };
 
     let mut tries = Vec::new();

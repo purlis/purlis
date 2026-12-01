@@ -220,6 +220,15 @@ const UNTIL_THE_HOST_SAYS: Duration = Duration::from_secs(24 * 60 * 60);
 /// What a start the person cancelled says: never shown, since its dialog has closed.
 pub(crate) const START_CANCELLED: &str = "the person cancelled this start";
 
+/// **The person's Cancel ended a transfer of a start** (#8496): said as [`START_CANCELLED`].
+pub(crate) struct Cancelled;
+
+impl From<Cancelled> for String {
+    fn from(Cancelled: Cancelled) -> Self {
+        START_CANCELLED.to_owned()
+    }
+}
+
 /// The code of a start that was cancelled, which is the window's own, never a host's.
 const CANCELLED: &str = "cancelled";
 
@@ -1227,6 +1236,8 @@ pub(crate) struct NotSent {
     /// nothing of it moved for its stall bound (#3070), `ended` where the link it went over
     /// ended under it (#8495).
     pub(crate) cause: Option<purlis_session_protocol::steps::Cause>,
+    /// The person cancelled the start it was for (#8496): its step's line says `cancelled`.
+    pub(crate) cancelled: bool,
 }
 
 impl From<String> for NotSent {
@@ -1235,6 +1246,7 @@ impl From<String> for NotSent {
             why,
             refused: false,
             cause: None,
+            cancelled: false,
         }
     }
 }
@@ -1251,6 +1263,15 @@ impl std::fmt::Display for NotSent {
     }
 }
 
+impl From<Cancelled> for NotSent {
+    fn from(cancelled: Cancelled) -> Self {
+        NotSent {
+            cancelled: true,
+            ..NotSent::from(String::from(cancelled))
+        }
+    }
+}
+
 /// [`code_refused`], kept as a refusal where the host refused it: a host before [`MOVES_CODE`]
 /// does not know the command, which no send made again mends.
 fn code_not_sent(why: session::CallError) -> NotSent {
@@ -1263,6 +1284,7 @@ fn code_not_sent(why: session::CallError) -> NotSent {
         why: code_refused(why),
         refused,
         cause: ended.then_some(purlis_session_protocol::steps::Cause::Ended),
+        cancelled: false,
     }
 }
 
@@ -2487,6 +2509,11 @@ impl HostLink {
     ) -> Result<T, NotSent> {
         step.moving(&held.moved, held.bytes);
         let sent = self.write_on_a_stream(file, held, ask);
+        // The person's Cancel, not a refusal of the send (#8496).
+        if sent.as_ref().is_err_and(|not_sent| not_sent.cancelled) {
+            step.cancelled();
+            return sent;
+        }
         if let Err(NotSent {
             cause: Some(cause), ..
         }) = &sent
@@ -3034,23 +3061,37 @@ impl HostLink {
     /// Run one transfer on the link's runtime and wait for it, at most `within`, the host's
     /// bound on it, and the time to hear its answer; the stream it waited for is let go of
     /// whatever the outcome.
-    fn transfer<T: Send + 'static, E: From<String> + Send + 'static>(
+    ///
+    /// **The person's Cancel of the start it is for ends it at once** (#8496): the transfer is
+    /// stopped and its stream let go of, which the host reads as the stream's end, so a send cut
+    /// short of the length it named is never taken (1.103's `CodeHeld.bytes`).
+    fn transfer<T: Send + 'static, E: From<String> + From<Cancelled> + Send + 'static>(
         &self,
         transfer: u64,
         within: Duration,
         moving: impl std::future::Future<Output = Result<T, E>> + Send + 'static,
     ) -> Result<T, E> {
         let (moved, outcome) = std::sync::mpsc::channel();
-        self.runtime.spawn(async move {
+        let moving = self.runtime.spawn(async move {
             let _ = moved.send(moving.await);
         });
-        let outcome = outcome
-            .recv_timeout(within + ANSWER_WITHIN)
-            .unwrap_or_else(|_| {
-                Err(E::from(
-                    "the host did not finish moving the code in time".to_owned(),
-                ))
-            });
+        let until = Instant::now() + within + ANSWER_WITHIN;
+        let out_of_time = || E::from("the host did not finish moving the code in time".to_owned());
+        let outcome = loop {
+            let left = until.saturating_duration_since(Instant::now());
+            match outcome.recv_timeout(left.min(LOOKS_FOR_A_CANCEL_EVERY)) {
+                Ok(outcome) => break outcome,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break Err(out_of_time()),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if was_cancelled() => {
+                    moving.abort();
+                    break Err(E::from(Cancelled));
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if left.is_zero() => {
+                    break Err(out_of_time());
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            }
+        };
         lock(&self.shared.transfers).remove(&transfer);
         outcome
     }

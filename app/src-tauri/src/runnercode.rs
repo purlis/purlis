@@ -150,6 +150,7 @@ pub(crate) fn send(
                 why: why.to_string(),
                 refused: host.refused,
                 cause: host.cause,
+                cancelled: host.cancelled,
             },
             None => NotSent::from(why.to_string()),
         })
