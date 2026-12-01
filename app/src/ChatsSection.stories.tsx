@@ -326,7 +326,7 @@ export const HeldAcrossTheGapToTheCard: Story = {
   play: async ({ canvasElement }) => {
     // [DEBUG-8557] the story's path, repeated, counting the runs where the pointer in the gap
     // (off the list) leaves no wait running, with a trace of what the page heard in those runs.
-    const DEBUG_8557_RUNS = 40;
+    const DEBUG_8557_RUNS = 8;
     let debug8557Bad = 0;
     let debug8557Over = 0;
     const where = (t: EventTarget | null) => {
@@ -398,7 +398,7 @@ export const HeldAcrossTheGapToTheCard: Story = {
         await waitFor(() => expect(aCardIsUp()).toBe(false), { timeout: 2000 });
         depart();
         await waitFor(() => expect(rowsIn(canvasElement)).toBe(2), { timeout: 2000 });
-        await new Promise((r) => setTimeout(r, 400));
+        await new Promise((r) => setTimeout(r, 350));
       }
     } finally {
       for (const k of kinds) window.removeEventListener(k, hear, true);
@@ -411,6 +411,12 @@ export const HeldAcrossTheGapToTheCard: Story = {
     await expect(debug8557Bad).toBe(0);
   },
 };
+
+// [DEBUG-8557] the same path again, so each cell runs it 40 times inside the test's timeout
+export const Debug8557A: Story = { ...HeldAcrossTheGapToTheCard };
+export const Debug8557B: Story = { ...HeldAcrossTheGapToTheCard };
+export const Debug8557C: Story = { ...HeldAcrossTheGapToTheCard };
+export const Debug8557D: Story = { ...HeldAcrossTheGapToTheCard };
 
 /** The two rows drawn with what is said under each: chat 1 at its task limit, with a dispatch
  *  waiting on memory, and chat 2, which has no tab, with a restart it asked for refused. */
