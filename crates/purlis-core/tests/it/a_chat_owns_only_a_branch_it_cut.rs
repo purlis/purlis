@@ -134,6 +134,7 @@ fn taking_a_free_folder_on_an_existing_branch_makes_it_no_ones_own() {
         id: CHAT.to_owned(),
         chat: Some(7),
         back: true,
+        title: None,
     }];
     piececlaim::take(
         &f.plane,

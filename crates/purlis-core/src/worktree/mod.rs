@@ -41,12 +41,41 @@ fn base_key(branch: &str) -> String {
 /// The branch `branch` was cut from, as the clone at `clone` recorded it: one value, a name
 /// purlis would hand git, and not a detached commit. `None` otherwise.
 pub fn recorded_base(clone: &Path, branch: &str) -> Option<String> {
-    let recorded = git::run(
+    match recorded_base_of(clone, branch) {
+        RecordedBase::Base(base) => Some(base),
+        RecordedBase::None | RecordedBase::Unread => None,
+    }
+}
+
+/// **What the clone records of the branch `branch` was cut from**, where telling "none" from
+/// "cannot be read" decides whether the branch may be deleted (D9.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecordedBase {
+    /// git says no base is recorded: its `config` answers 1 and nothing else.
+    None,
+    /// One base, a name purlis would hand git.
+    Base(String),
+    /// git did not answer, or the record holds two values, a detached commit or a name purlis
+    /// would not hand git: nothing can be said the branch reached.
+    Unread,
+}
+
+/// [`RecordedBase`] of `branch` in the clone at `clone`.
+pub fn recorded_base_of(clone: &Path, branch: &str) -> RecordedBase {
+    let Ok(recorded) = git::run(
         clone,
         &["config", "--get-all", &base_key(branch)],
         git::READ,
-    )
-    .ok()?;
+    ) else {
+        return RecordedBase::Unread;
+    };
+    if recorded.code == Some(1) && recorded.out.trim().is_empty() && recorded.err.trim().is_empty()
+    {
+        return RecordedBase::None;
+    }
+    if !recorded.ok() {
+        return RecordedBase::Unread;
+    }
     let values: Vec<&str> = recorded
         .out
         .lines()
@@ -55,9 +84,9 @@ pub fn recorded_base(clone: &Path, branch: &str) -> Option<String> {
         .collect();
     match values.as_slice() {
         [base] if !base.starts_with(DETACHED_PREFIX) && name::branch_name_ok(base).is_ok() => {
-            Some((*base).to_owned())
+            RecordedBase::Base((*base).to_owned())
         }
-        _ => None,
+        _ => RecordedBase::Unread,
     }
 }
 
@@ -1357,6 +1386,24 @@ fn remove_present(
         }
     }
 
+    // Read before the folder goes, so a commit made after it keeps the branch (#8048).
+    let tip = branch.as_deref().filter(|_| delete_branch).and_then(|b| {
+        git::run(
+            clone,
+            &[
+                "rev-parse",
+                "--verify",
+                "-q",
+                &format!("{}^{{commit}}", name::as_ref(b)),
+            ],
+            git::READ,
+        )
+        .ok()
+        .filter(git::Run::ok)
+        .map(|run| run.out.trim().to_owned())
+        .filter(|sha| !sha.is_empty())
+    });
+
     let mut argv = vec!["worktree", "remove"];
     if force {
         argv.push("--force");
@@ -1373,11 +1420,15 @@ fn remove_present(
         });
     }
 
+    // By the one delete function (design §3.1): forced, at the tip it was at; else only where
+    // that tip reached its recorded base, its upstream or the clone's HEAD, as `-d` asked.
     let mut branch_deleted = false;
-    if let (true, Some(b)) = (delete_branch, &branch) {
-        let flag = if force { "-D" } else { "-d" };
-        branch_deleted =
-            git::run(clone, &["branch", flag, "--", b], git::READ).is_ok_and(|seen| seen.ok());
+    if let (Some(b), Some(tip)) = (&branch, &tip)
+        && (force || standing::reached(clone, b, tip))
+        && let Some(id) = standing::removal_id()
+    {
+        branch_deleted = standing::drop_in_clone(clone, b, tip, id, &mut standing::patiently())
+            == standing::Dropped::Deleted;
     }
     Ok(Removed {
         branch,
@@ -1525,6 +1576,9 @@ pub struct Piece {
     pub path: PathBuf,
     pub branch: Option<String>,
     pub prunable: Option<String>,
+    /// git's lock on its registration (`git worktree lock`), with the reason it gives, empty
+    /// where it gives none; `None` where it is not locked (C45).
+    pub locked: Option<String>,
     /// Whether charter's harness layer is in this tree.
     ///
     /// Since M1.x a worktree charter cuts is wired as it is cut, so `false` is no longer the
@@ -1589,6 +1643,7 @@ pub fn list(plane: &Path, ws: &str, repo: &str) -> Result<Vec<Piece>, Refusal> {
             path: row.path,
             branch: row.branch,
             prunable: row.prunable,
+            locked: row.locked,
             wired,
         });
     }

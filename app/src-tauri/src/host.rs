@@ -506,6 +506,18 @@ pub trait SessionHost: Send + Sync {
         false
     }
 
+    /// **The draining runner this host's chats stayed on, as `<pool>/<runner>`** (#8506), by the
+    /// runner its link reached: what a browser left there is named by, since its link holds the
+    /// pool's name. None where it stays on none, or its host named no runner.
+    fn stayed_on(&self) -> Option<String> {
+        None
+    }
+
+    /// **Lets go of the link this host holds the project on** (#8507), held only for a restart to
+    /// ask what was left there: a runner nothing of the window's runs on now is left to suspend.
+    /// Nothing, where it holds none apart from the window's other uses of it.
+    fn let_go_of_its_link(&self) {}
+
     /// **Fetches the branches of `workspace`'s clones back from the runner of `pool`** (#2046),
     /// where this host runs the project's chats there: each clone's `refs/remotes/<pool>/*`.
     /// Answers what could not be fetched, in sentences. Nothing, where chats run elsewhere.
@@ -799,6 +811,22 @@ pub trait SessionHost: Send + Sync {
     fn lost_with_its_pool_forgotten(&self, id: u32) -> bool {
         let _ = id;
         false
+    }
+
+    /// **The home volume of the runner session `id`'s program ended with, where purlis left that
+    /// runner behind on another Docker engine** (#8473): the conversation is still in it, though
+    /// purlis never links to that runner again. None otherwise, and where chats run in the
+    /// window's own process.
+    fn lost_left_behind(&self, id: u32) -> Option<String> {
+        let _ = id;
+        None
+    }
+
+    /// **Chat `id` started on another host of its project** (#8473): it runs there, so it is lost
+    /// with this host's end no more, and nothing this host hears of a runner going is its. Nothing,
+    /// where chats run in the window's own process.
+    fn started_elsewhere(&self, id: u32) {
+        let _ = id;
     }
 
     /// The sessions that are running, in the order they were opened.
@@ -1242,6 +1270,9 @@ pub(crate) mod pretend {
         /// The sessions whose program ended with their pool forgotten on this machine
         /// ([`Pretend::program_ends_with_its_pool_forgotten`]).
         lost_with_pool_forgotten: Mutex<Vec<u32>>,
+        /// The sessions whose program ended with their runner left behind on another engine,
+        /// with its home volume ([`Pretend::program_ends_left_behind`]).
+        lost_left_behind: Mutex<Vec<(u32, String)>>,
         /// The sessions reconnecting while the link to their runner is down
         /// ([`Pretend::link_down`], #2496).
         reconnecting: Mutex<Vec<u32>>,
@@ -1750,6 +1781,13 @@ pub(crate) mod pretend {
             self.program_ends_with_its_host(id);
         }
 
+        /// Session `id`'s program ends with its pool's runner left behind on another Docker
+        /// engine, its home the volume `home` (#8473).
+        pub fn program_ends_left_behind(&self, id: u32, home: &str) {
+            lock(&self.seen.lost_left_behind).push((id, home.to_owned()));
+            self.program_ends_with_its_host(id);
+        }
+
         /// Session `id`'s program ends with its pool forgotten on this machine (#7187).
         pub fn program_ends_with_its_pool_forgotten(&self, id: u32) {
             lock(&self.seen.lost_with_pool_forgotten).push(id);
@@ -2140,6 +2178,12 @@ pub(crate) mod pretend {
         }
         fn lost_with_its_pool_forgotten(&self, id: u32) -> bool {
             lock(&self.seen.lost_with_pool_forgotten).contains(&id)
+        }
+        fn lost_left_behind(&self, id: u32) -> Option<String> {
+            lock(&self.seen.lost_left_behind)
+                .iter()
+                .find(|(one, _)| *one == id)
+                .map(|(_, home)| home.clone())
         }
         fn reconnecting(&self) -> Vec<u32> {
             lock(&self.seen.reconnecting).clone()

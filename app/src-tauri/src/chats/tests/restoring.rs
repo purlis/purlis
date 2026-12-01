@@ -532,6 +532,94 @@ fn a_launch_takes_its_shells_before_its_harnesses() {
     assert_eq!(*super::lock(&chats.taken), [3, 4, 1, 2]);
 }
 
+/// Longer than an opening the slow log keeps ([`purlis_core::opening::SLOW_MS`]).
+const A_SLOW_START: Duration = Duration::from_millis(1_100);
+
+/// Chats on `host` whose openings go to the slow log at `log`.
+fn chats_logging_to(host: &Pretend, log: &std::path::Path) -> (Chats, tempfile::TempDir) {
+    let (chats, project) = chats_on(host, 4);
+    let chats = Chats {
+        slow_log: Some(log.to_path_buf()),
+        ..chats
+    };
+    (chats, project)
+}
+
+/// The openings the slow log at `log` holds, oldest first.
+fn openings_in(log: &std::path::Path) -> Vec<purlis_core::slowlog::Slow> {
+    std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("a line of the slow log"))
+        .collect()
+}
+
+/// **A slow put-back leaves a trace** (#8408): a relaunch that took minutes wrote nothing to
+/// the slow log, and its app log filed the forge route's time under the sandbox's proxy.
+#[cfg(feature = "forge-wiring")]
+#[test]
+fn a_slow_put_back_writes_an_opening_with_its_route_apart_from_its_proxy() {
+    let host = Pretend::default();
+    host.takes(A_SLOW_START);
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join(purlis_core::slowlog::FILE);
+    let (chats, _project) = chats_logging_to(&host, &log);
+
+    chats.begin_put_back(&a_record_of(1, 1), &|_| None, &|_| false);
+    // One chat is started on this thread, so its start line is this thread's.
+    assert_eq!(chats.finish_put_back(SIZE).len(), 1, "it started");
+
+    let openings = openings_in(&log);
+    let [
+        purlis_core::slowlog::Slow::Opening {
+            ms, phases, start, ..
+        },
+    ] = openings.as_slice()
+    else {
+        panic!("one opening, and nothing else: {openings:?}");
+    };
+    assert_eq!(*start, purlis_core::slowlog::Start::PutBack);
+    assert!(*ms >= purlis_core::opening::SLOW_MS, "{ms} ms");
+    assert!(
+        phases.iter().any(|phase| phase.name == "route"),
+        "{phases:?}"
+    );
+    let line = crate::starttiming::said().expect("a start line");
+    assert!(line.starts_with("purlis: start of chat 1:"), "{line}");
+    let route = line.find("route +").unwrap_or_else(|| panic!("{line}"));
+    let proxy = line.find("proxy +").unwrap_or_else(|| panic!("{line}"));
+    assert!(
+        route < proxy,
+        "the route is started before the proxy: {line}"
+    );
+}
+
+/// **Retry now's start leaves the same trace** (#8408), named as Retry's.
+#[test]
+fn a_slow_retry_writes_an_opening_named_as_a_retry() {
+    let host = Pretend::default();
+    host.refuses_number(1, "no pseudo-terminal");
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join(purlis_core::slowlog::FILE);
+    let (chats, _project) = chats_logging_to(&host, &log);
+    chats.begin_put_back(&a_record_of(1, 1), &|_| None, &|_| false);
+    assert!(chats.finish_put_back(SIZE).is_empty(), "it did not start");
+    let waiting = chats.would_not_start();
+
+    host.stops_refusing(1);
+    host.takes(A_SLOW_START);
+    chats.retry(&waiting[0].id, SIZE).expect("it starts now");
+
+    let starts: Vec<_> = openings_in(&log)
+        .into_iter()
+        .map(|opening| match opening {
+            purlis_core::slowlog::Slow::Opening { start, .. } => start,
+            other => panic!("not an opening: {other:?}"),
+        })
+        .collect();
+    assert_eq!(starts, [purlis_core::slowlog::Start::Retry]);
+}
+
 /// **A chat that comes back ended with its runner is put back open and never started** (#8471):
 /// its tab is drawn under its number, its session host is told it has no program, so End and
 /// close ask nothing there, and the launch starts every other chat.
@@ -696,4 +784,68 @@ fn a_chat_lost_with_its_host_alone_is_not_said_unresumable() {
         !matches!(&restarted, Err(why) if why.contains("runner") || why.contains("pool")),
         "{restarted:?}"
     );
+}
+
+/// **A chat whose runner was left behind while open is never started on its conversation
+/// again** (#8509, #8473): its conversation is in that runner's home on another engine, which
+/// purlis never links to again. The window is told, to offer no Restart chat, and the core
+/// refuses one asked all the same, in words of its own.
+#[test]
+fn a_chat_left_behind_while_open_is_refused_a_restart() {
+    let host = Pretend::default();
+    let (chats, _project) = three_started(&host);
+    let started = host.asked().len();
+
+    host.program_ends_left_behind(2, "purlis-runner-builds-home");
+
+    assert_eq!(
+        chats.unresumable(2),
+        Some(crate::chats::Unresumable::RunnerLeftBehind)
+    );
+    chats.ask_restart(2).expect("asked all the same");
+    let refused = chats.restart(2, SIZE).expect_err("nothing resumes it");
+    assert!(refused.contains("left behind"), "{refused}");
+    assert!(
+        !refused.contains("no longer keeps"),
+        "not said gone: {refused}"
+    );
+    assert_eq!(host.asked().len(), started, "nothing started for it");
+}
+
+/// **A chat a launch put back with its runner left behind is said so to the window** (#8509): it
+/// has no program, so no screen, and its restart is refused as left behind, not gone.
+#[test]
+fn a_chat_put_back_left_behind_is_said_so_and_refused_a_restart() {
+    let host = Pretend::default();
+    let (chats, _project) = chats_on(&host, 2);
+    let mut record = a_record_of(3, 1);
+    record.chats[1].resume = Some(purlis_core::harness::SessionId::new("conv-2").unwrap());
+    record.chats[1].left_behind_in = Some("purlis-runner-builds-home".to_owned());
+    chats.begin_put_back(&record, &|_| None, &|chat| chat.number == Some(2));
+    chats.finish_put_back(SIZE);
+
+    assert_eq!(
+        chats.unresumable(2),
+        Some(crate::chats::Unresumable::RunnerLeftBehindBeforeThisLaunch)
+    );
+    chats.ask_restart(2).expect("asked all the same");
+    let refused = chats.restart(2, SIZE).expect_err("nothing resumes it");
+    assert!(refused.contains("left behind"), "{refused}");
+    assert_eq!(host.asked().len(), 2, "nothing started for it");
+}
+
+/// **A home on a chat's record says nothing without the ended mark beside it** (#8509, review): a
+/// chat the launch started is no chat left behind, whatever its record still names.
+#[test]
+fn a_home_without_the_ended_mark_is_no_chat_left_behind() {
+    let host = Pretend::default();
+    let (chats, _project) = chats_on(&host, 2);
+    let mut record = a_record_of(3, 1);
+    record.chats[1].resume = Some(purlis_core::harness::SessionId::new("conv-2").unwrap());
+    record.chats[1].left_behind_in = Some("purlis-runner-builds-home".to_owned());
+    // Nothing says chat 2 ended with its runner: it is started, as every other chat is.
+    chats.begin_put_back(&record, &|_| None, &|_| false);
+    chats.finish_put_back(SIZE);
+
+    assert_eq!(chats.unresumable(2), None);
 }

@@ -62,6 +62,8 @@ function core(
   chats: {
     waiting?: unknown[];
     afterRetry?: { open: unknown[]; started: { id: string; session: number }[] };
+    /** How far the restore a Retry joins has got, where one is still going (#8409). */
+    restoring?: { back: number; wanted: number };
   } = {},
 ) {
   const asked: string[] = [];
@@ -98,7 +100,11 @@ function core(
     if (cmd === "retry_project") {
       retried.push(given.plane as string);
       retriedYet = true;
-      return { ask: null, started: chats.afterRetry?.started ?? [] };
+      return {
+        ask: null,
+        started: chats.afterRetry?.started ?? [],
+        restoring: chats.restoring ?? null,
+      };
     }
     if (cmd === "plane_sidebar")
       return { root: plane, workspaces: [], personas: [], persona: null, unfiled: [] };
@@ -360,13 +366,66 @@ describe("retrying a project from its row (#5324)", () => {
 
     fireEvent.click(retryOf("one") as HTMLElement);
 
-    // Loading afresh: it says so, and offers no second press for another 15 s.
+    // The press joins the load under way (#8409): it is not loading afresh, so its row still
+    // says it is still loading.
     await waitFor(() => expect(retried).toEqual([at("one")]));
-    await waitFor(() => expect(row("one")).toHaveAccessibleDescription(/Loading…$/));
-    expect(retryOf("one")).toBeNull();
+    expect(row("one")).toHaveAccessibleDescription(/Still loading…$/);
     ready("one");
     await waitFor(() => expect(rows()).toEqual(["one"]));
   });
+
+  it("joins a restore still going: keeps its still-loading time and says how far it has got", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { retried, ready } = core(["one"], 0, ["one"], { restoring: { back: 3, wanted: 12 } });
+
+    render(<App />);
+
+    await waitFor(() => expect(rows()).toEqual(["one…"]));
+    await act(async () => vi.advanceTimersByTime(15_000));
+    await waitFor(() => expect(row("one")).toHaveAccessibleDescription(/Still loading…$/));
+
+    fireEvent.click(retryOf("one") as HTMLElement);
+
+    // The press joins the restore under way (#8409): the row is not loading afresh, and says
+    // how many of its chats are back so far.
+    await waitFor(() => expect(retried).toEqual([at("one")]));
+    await waitFor(() =>
+      expect(row("one")).toHaveAccessibleDescription(/Still restoring: 3 of 12 chats back$/),
+    );
+    expect(row("one")).not.toHaveAccessibleDescription(/(^|, )Loading…$/);
+    expect(retryOf("one")).toBeInTheDocument();
+    ready("one", { kind: "ready", back: 12, wanted: 12 });
+    await waitFor(() => expect(rows()).toEqual(["one"]));
+  });
+
+  it.each([
+    ["failed", { kind: "failed", error: "The record could not be read." }],
+    ["N of M", { kind: "ready", back: 1, wanted: 2 }],
+  ] as const)(
+    "loads afresh on a press of a %s row: it says Loading…, with no Retry for 15 s (#8409)",
+    async (_, outcome) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const { retried, ready } = core(["one"], 0, ["one"]);
+
+      render(<App />);
+
+      await waitFor(() => expect(rows()).toEqual(["one…"]));
+      ready("one", outcome);
+      await waitFor(() => expect(retryOf("one")).toBeInTheDocument());
+
+      fireEvent.click(retryOf("one") as HTMLElement);
+
+      // Nothing was loading, so the press joins nothing: its row starts loading afresh.
+      await waitFor(() => expect(retried).toEqual([at("one")]));
+      await waitFor(() => expect(row("one")).toHaveAccessibleDescription(/\. Loading…$/));
+      expect(retryOf("one")).toBeNull();
+      await act(async () => vi.advanceTimersByTime(15_000));
+      await waitFor(() => expect(row("one")).toHaveAccessibleDescription(/Still loading…$/));
+      expect(retryOf("one")).toBeInTheDocument();
+      ready("one", { kind: "ready", back: 2, wanted: 2 });
+      await waitFor(() => expect(rows()).toEqual(["one"]));
+    },
+  );
 
   it("brings back the missing chats on N of M: they are listed, and the row says nothing more", async () => {
     const CHAT = {

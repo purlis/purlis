@@ -79,6 +79,7 @@ mod finishedturns;
 // A block's Tell the chat… (T1-33, Q267): purlis's own line, typed through T1-36's way in.
 mod blockways;
 mod heldacts;
+mod heldlost;
 mod layout;
 mod mergeholds;
 mod pane_links;
@@ -201,6 +202,7 @@ mod loginasks;
 #[cfg(unix)]
 mod loginitems;
 mod mcpfailed;
+mod measure;
 mod memories;
 pub mod nativecrash;
 mod nativewindow;
@@ -245,6 +247,7 @@ mod removalasks;
 mod repolist;
 mod reportconsent;
 mod reportdrafts;
+mod reposmodel;
 mod restored;
 mod restoring;
 #[cfg(unix)]
@@ -2201,7 +2204,7 @@ async fn start_chat(
         prerequisites::hold_start(&held, &purlis_core::sandbox::Made::Window, &cancel)?;
         // Timed by phase, and written to the slow log where it took a second or more (H12).
         let hot = held.chats().open_count();
-        purlis_core::opening::recording(hot, move || {
+        purlis_core::opening::recording(hot, purlis_core::slowlog::Start::New, move || {
             let named = label.clone();
             let show_footer = boxes.show_footer;
             let runs_on = boxes.runs_on.map(RunsOnPick::choice).transpose()?;

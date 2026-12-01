@@ -64,8 +64,8 @@ use crate::handoffguard::{self, Caller};
 use crate::harness::Harness;
 use crate::{
     branchgit, cloneupdate, commitguard, consentspelling, credguard, floorguard, guardcaps,
-    leakguard, planeroot, projectgit, proseguard, pyjson, rootupdate, rulespelling, shellseg,
-    shellwrap,
+    leakguard, planeroot, projectgit, proseguard, pyjson, refguard, rootupdate, rulespelling,
+    shellseg, shellwrap,
 };
 
 /// What to do when a guard is WRONG about your case (charter#370, reversed by Q308) —
@@ -279,6 +279,8 @@ arms! {
     ProjectGit => "A9",
     /// A9b: `git add` or `git commit` in a branch folder.
     BranchGit => "A9b",
+    /// A9c: a chat's git that writes or deletes under `refs/purlis/` ([`refguard`]).
+    HiddenRefs => "A9c",
     /// A10: a dispatch, handoff or commit with a rider.
     Rider => "A10",
 }
@@ -306,6 +308,8 @@ impl Arm {
             Arm::RootUpdate | Arm::CloneUpdate | Arm::ProjectGit | Arm::BranchGit => {
                 Family::Sandbox
             }
+            // The refs purlis keeps in a clone's git, which only purlis writes (R-165).
+            Arm::HiddenRefs => Family::GuardsGit,
             // What a forge publishes, and the prose it publishes.
             Arm::ReleaseFloor | Arm::ForgeSubstitution => Family::GuardsRelease,
             // A commit that skips the scan, and the text purlis's own commands write into the
@@ -1004,6 +1008,20 @@ fn arms(call: &Call<'_>, plane: Option<&Plane<'_>>, gate: &Gate<'_>) -> Option<V
         && let Some(refused) = gate.refuses(Verdict::new(
             Arm::BranchGit,
             branchgit::REASON,
+            Some(sub),
+            why,
+        ))
+    {
+        return Some(refused);
+    }
+    // A9c: a chat's git that writes or deletes under `refs/purlis/`, where purlis keeps a
+    // removed branch's commits for Restore (R-165). UNGATED: a chat's git reaches a clone
+    // outside any plane's guard as well. purlis's own, so no recorded answer moves.
+    if gate.runs(Arm::HiddenRefs)
+        && let Some((sub, why)) = refguard::refusal(cmd)
+        && let Some(refused) = gate.refuses(Verdict::new(
+            Arm::HiddenRefs,
+            refguard::REASON,
             Some(sub),
             why,
         ))
@@ -2058,5 +2076,19 @@ mod tests {
             out.contains("under [policy]"),
             "the override note rides along"
         );
+    }
+
+    #[test]
+    fn a_chat_s_write_under_refs_purlis_is_refused_in_a_plane_and_out_of_one() {
+        // R-165: the Bash guard is where a chat's own git is read before it runs; the broker
+        // takes no ask that names a ref.
+        let fix = Fixture::new();
+        for in_a_plane in [true, false] {
+            let refused = verdict_of("git update-ref -d refs/purlis/removed/x", &fix, in_a_plane)
+                .expect("refused");
+            assert_eq!(refused.reason, crate::refguard::REASON);
+            assert_eq!(refused.arm, Some(Arm::HiddenRefs));
+        }
+        assert!(verdict_of("git for-each-ref refs/purlis/removed/", &fix, true).is_none());
     }
 }

@@ -678,3 +678,319 @@ fn a_cancel_during_a_starts_send_ends_it_at_once_and_the_runner_takes_nothing() 
         "the runner took a short bundle"
     );
 }
+
+/// **A fetch whose runner never opens its stream ends as stalled, named a fetch** (#8497): the
+/// runner opens a fetch's stream before it bundles, so a stream not open within the stall bound
+/// is a link gone quiet, never a large repository.
+#[test]
+fn a_fetch_whose_stream_never_opens_ends_stalled_long_before_its_time() {
+    let runtime = runtime();
+    let home = tempfile::tempdir().unwrap();
+    let link = a_link_moving_code(&runtime, home.path());
+    let into = home.path().join("given.bundle");
+
+    let started = Instant::now();
+    let stalled = link
+        .read_from_a_stream(
+            &into,
+            Duration::from_millis(300),
+            move |_client, _transfer| {
+                Box::pin(std::future::pending::<Result<(), session::CallError>>())
+            },
+        )
+        .unwrap_err();
+
+    assert!(started.elapsed() < PATIENCE, "{:?}", started.elapsed());
+    assert!(
+        stalled.contains("fetch from the runner stalled"),
+        "{stalled}"
+    );
+    assert!(stalled.contains("did not open"), "{stalled}");
+    assert!(!stalled.contains("send"), "{stalled}");
+}
+
+/// What a runner gives: 4 KiB of a bundle it is still writing, then nothing for two seconds, its
+/// stream held open: a fetch that stalls after its first byte.
+#[cfg(unix)]
+#[derive(Clone)]
+struct GivesThenStalls;
+
+#[cfg(unix)]
+impl purlis_host::Code for GivesThenStalls {
+    fn take(
+        &self,
+        _project: &Path,
+        _repo: &str,
+        _bundle: Option<&Path>,
+        refs: &[CodeRef],
+        _checkout: Option<&str>,
+    ) -> Result<Vec<CodeRef>, Refusal> {
+        Ok(refs.to_vec())
+    }
+
+    fn give(
+        &self,
+        _project: &Path,
+        _repo: &str,
+        _have: &[String],
+        into: &Path,
+    ) -> Result<(Vec<CodeRef>, bool), Refusal> {
+        // A pipe in place of the bundle: the host reads what is written into it, then waits.
+        let made =
+            purlis_core::forklock::status(std::process::Command::new("mkfifo").arg(into)).unwrap();
+        assert!(made.success());
+        let into = into.to_path_buf();
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let mut pipe = std::fs::OpenOptions::new().write(true).open(into).unwrap();
+            pipe.write_all(&[b'x'; 4096]).unwrap();
+            pipe.flush().unwrap();
+            std::thread::sleep(Duration::from_secs(2));
+        });
+        Ok((Vec::new(), true))
+    }
+}
+
+/// **A fetch that stalls after its first byte ends as stalled, named a fetch** (#8497): long
+/// before its ten minutes, half a minute (here, its test's bound) after the last byte came.
+#[cfg(unix)]
+#[test]
+fn a_fetch_that_stalls_after_its_first_byte_ends_stalled_long_before_its_time() {
+    let runtime = runtime();
+    let home = tempfile::tempdir().unwrap();
+    let link = a_link_moving_code_with(&runtime, home.path(), GivesThenStalls);
+    let into = home.path().join("given.bundle");
+
+    let started = Instant::now();
+    let stalled = link
+        .read_from_a_stream(
+            &into,
+            Duration::from_millis(300),
+            move |client, transfer| {
+                Box::pin(async move { client.give_code(PROJECT, REPO, transfer, Vec::new()).await })
+            },
+        )
+        .unwrap_err();
+
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(
+        stalled.contains("fetch from the runner stalled"),
+        "{stalled}"
+    );
+    assert!(stalled.contains("after 4 KiB"), "{stalled}");
+}
+
+/// A code stream that takes every byte written on it, and whose shut finishes only after
+/// `shuts_after`: the link holds its end a while, as one whose frames are queued up does.
+struct ShutsSlowly {
+    took: Vec<u8>,
+    shuts_after: std::pin::Pin<Box<tokio::time::Sleep>>,
+    shut: bool,
+}
+
+impl ShutsSlowly {
+    fn after(shuts_after: Duration) -> ShutsSlowly {
+        ShutsSlowly {
+            took: Vec::new(),
+            shuts_after: Box::pin(tokio::time::sleep(shuts_after)),
+            shut: false,
+        }
+    }
+}
+
+impl tokio::io::AsyncWrite for ShutsSlowly {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        bytes: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        self.took.extend_from_slice(bytes);
+        std::task::Poll::Ready(Ok(bytes.len()))
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::ready!(std::future::Future::poll(self.shuts_after.as_mut(), cx));
+        self.shut = true;
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+/// **A send whose every byte went but whose stream is slow to shut is shut, never said stalled**
+/// (#8501): the host reads a send to its end, so a shut given up on would leave it waiting for
+/// ever. The shut is waited for, bounded by the send's whole time, not by the stall bound.
+#[tokio::test(start_paused = true)]
+async fn a_send_whose_last_bytes_went_but_whose_shut_is_slow_is_shut_and_not_said_stalled() {
+    let home = tempfile::tempdir().unwrap();
+    let bundle = home.path().join("a.bundle");
+    std::fs::write(&bundle, vec![b'x'; 64 * 1024]).unwrap();
+    let stalls_after = purlis_session_protocol::code::STALLS_AFTER;
+    let mut stream = ShutsSlowly::after(stalls_after * 3);
+
+    let written = write_the_bundle(
+        &mut stream,
+        Some(bundle),
+        1 << 20,
+        stalls_after,
+        &purlis_session_protocol::code::Moved::default(),
+    )
+    .await;
+
+    assert!(written.is_ok(), "{written:?}");
+    assert_eq!(stream.took.len(), 64 * 1024);
+    assert!(
+        stream.shut,
+        "the stream was never shut, so the host never reads its end"
+    );
+}
+
+/// A code stream that takes nothing.
+struct TakesNothing;
+
+impl tokio::io::AsyncWrite for TakesNothing {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        _: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::task::Poll::Pending
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Pending
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Pending
+    }
+}
+
+/// **A send whose bytes stop going is still said stalled** (#3070, #8501).
+#[tokio::test(start_paused = true)]
+async fn a_send_whose_bytes_stop_going_is_still_said_stalled() {
+    let home = tempfile::tempdir().unwrap();
+    let bundle = home.path().join("a.bundle");
+    std::fs::write(&bundle, vec![b'x'; 64 * 1024]).unwrap();
+
+    let stalled = write_the_bundle(
+        &mut TakesNothing,
+        Some(bundle),
+        1 << 20,
+        purlis_session_protocol::code::STALLS_AFTER,
+        &purlis_session_protocol::code::Moved::default(),
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(
+        stalled.cause,
+        Some(purlis_session_protocol::steps::Cause::Stalled),
+        "{stalled:?}"
+    );
+}
+
+/// **A send that finishes as Cancel comes keeps its outcome** (#8512): the runner took it whole,
+/// so it is never said cancelled. Its transfer is mid-way through its last step, which no abort
+/// stops, when the Cancel is seen; its outcome lands just after.
+#[test]
+fn a_transfer_that_finishes_as_cancel_comes_keeps_its_outcome() {
+    let runtime = runtime();
+    let home = tempfile::tempdir().unwrap();
+    let link = a_link_moving_code(&runtime, home.path());
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(true));
+
+    let kept = cancelled_by(cancel, || {
+        link.transfer::<_, String>(link.next_transfer(), Duration::from_secs(600), async {
+            // One poll that ends past the first look for a Cancel: an abort waits it out.
+            std::thread::sleep(LOOKS_FOR_A_CANCEL_EVERY * 3);
+            Ok("taken whole")
+        })
+    });
+
+    assert_eq!(kept, Ok("taken whole"));
+}
+
+/// **A fetch obeys the person's Cancel of the start it is for** (#8512): it goes through the
+/// same transfer as a send, so it ends at once, said cancelled, while its runner still bundles.
+#[test]
+fn a_cancel_during_a_fetch_ends_it_at_once() {
+    let runtime = runtime();
+    let home = tempfile::tempdir().unwrap();
+    let link = a_link_moving_code_with(&runtime, home.path(), HoldsTheStream);
+    let into = home.path().join("given.bundle");
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let pressed = Arc::new(Mutex::new(None));
+    let presses = std::thread::spawn({
+        let (cancel, pressed) = (Arc::clone(&cancel), Arc::clone(&pressed));
+        move || {
+            std::thread::sleep(Duration::from_millis(300));
+            *pressed.lock().unwrap() = Some(Instant::now());
+            cancel.store(true, Ordering::SeqCst);
+        }
+    });
+
+    let cancelled = cancelled_by(cancel, || link.fetch_code(PROJECT, REPO, Vec::new(), &into));
+    let ended = Instant::now();
+    presses.join().unwrap();
+
+    assert_eq!(cancelled.unwrap_err(), String::from(Cancelled));
+    let pressed = pressed.lock().unwrap().expect("Cancel was pressed");
+    // The runner bundles for 3 s: the fetch ended long before it would have.
+    assert!(
+        ended.duration_since(pressed) < Duration::from_secs(1),
+        "the fetch ran on {:?} after Cancel",
+        ended.duration_since(pressed)
+    );
+}
+
+/// Set once what holds it is let go of.
+struct LetGo(Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for LetGo {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// **A transfer out of its time is stopped, never left waiting** (#8512's review): a fetch whose
+/// runner never sends its first byte would otherwise sit at that read for ever, holding its stream.
+#[test]
+fn a_transfer_out_of_its_time_is_stopped() {
+    let runtime = runtime();
+    let home = tempfile::tempdir().unwrap();
+    let link = a_link_moving_code(&runtime, home.path());
+    let let_go = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let held = LetGo(Arc::clone(&let_go));
+
+    let late = link.transfer_until::<(), String>(
+        link.next_transfer(),
+        Instant::now() + Duration::from_millis(200),
+        async move {
+            let _held = held;
+            std::future::pending::<()>().await;
+            Ok(())
+        },
+    );
+
+    assert!(late.unwrap_err().contains("in time"));
+    until("the transfer is stopped", || let_go.load(Ordering::SeqCst));
+}

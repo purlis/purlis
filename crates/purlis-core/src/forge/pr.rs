@@ -475,6 +475,9 @@ pub struct Request {
     /// The commit the request's branch is at, as the forge says. Checks are read at exactly
     /// this commit and at no other.
     pub head: String,
+    /// The branch it asks to merge into, or merged into: GitHub's `base.ref`, GitLab's
+    /// `target_branch` (R-065). `None` where the forge did not name one.
+    pub base: Option<String>,
 }
 
 /// GitHub's methods in charter's order of preference: `(setting, GraphQL enum)`. Rebase keeps
