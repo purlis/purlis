@@ -75,10 +75,24 @@ pub(crate) struct Begun {
 pub(crate) fn begin(held: &Held, record: &Record) -> Begun {
     let records = dispatchrecord::list(held.root());
     // A task the session host still runs from before this window is reattached, at work, and
-    // never ended for what it could be resumed by (#2006).
-    let launch = dispatchrestart::at_launch_beside(held.root(), record, &records, &|chat| {
-        held.chats().left_running(chat)
-    });
+    // never ended for what it could be resumed by (#2006). One whose pool's runner went while
+    // its project was not held ends with that runner (#4528): its conversation went with it.
+    let pools_in = held.chats().pools_in();
+    let runner_gone = |chat: &Chat| {
+        pools_in
+            .as_deref()
+            .zip(chat.number)
+            .is_some_and(|(config, number)| {
+                purlis_core::pools::chat_s_runner_gone(config, held.root(), number)
+            })
+    };
+    let launch = dispatchrestart::at_launch_where(
+        held.root(),
+        record,
+        &records,
+        &|chat| held.chats().left_running(chat),
+        &runner_gone,
+    );
     for chat in &launch.not_resumed {
         tracing::info!(
             "purlis: task chat '{}' could not be told to carry on; it has ended, and the chat \
@@ -92,7 +106,7 @@ pub(crate) fn begin(held: &Held, record: &Record) -> Begun {
         &launch.not_resumed,
         "that could not carry on at a launch",
     );
-    let coming = coming_back(held, &launch.back);
+    let coming = coming_back(held, &launch);
     let kept = launch
         .back
         .chats
@@ -105,8 +119,14 @@ pub(crate) fn begin(held: &Held, record: &Record) -> Begun {
     // their Try to start again. Registered once the rest are, so a record written meanwhile
     // holds every chat.
     let (starting, waiting) = held_for_the_person(held, &launch);
-    held.chats()
-        .begin_put_back(&starting, &|chat| launch.told(chat));
+    let ended_with_their_runners =
+        held.chats()
+            .begin_put_back(&starting, &|chat| launch.told(chat), &|chat| {
+                launch.ended_with_its_runner(chat)
+            });
+    for chat in &ended_with_their_runners {
+        ended_with_its_runner(held, chat);
+    }
     for one in waiting {
         held.chats().keep_waiting(one);
     }
@@ -116,6 +136,41 @@ pub(crate) fn begin(held: &Held, record: &Record) -> Begun {
         coming,
         kept,
     }
+}
+
+/// **Chat `chat`, put back unstarted, ended with its runner** (#8471): its pool's runner went
+/// while its project was not held, and its conversation with it. Said as the window says a chat
+/// whose program ended with a runner gone for good (#4350): its run ended, and its pane says it
+/// ended with its runner, with no Resume.
+fn ended_with_its_runner(held: &Held, chat: &Chat) {
+    let Some(session) = chat.number else {
+        return;
+    };
+    tracing::info!(
+        "purlis: chat '{}' is put back ended: its pool's runner is gone, and its conversation \
+         went with it",
+        chat.label.as_deref().unwrap_or(&chat.name)
+    );
+    {
+        let board = held.hooks().shared_board();
+        let mut board = crate::hooks::held_board(&board);
+        board.opened_as(
+            session,
+            chat.harness(),
+            chat.resume.as_ref().map(ToString::to_string),
+            chat.graded,
+        );
+        board.exited(session, None);
+    }
+    held.lost_with_the_host().note(
+        session,
+        crate::hostlost::LostRun {
+            left_in: crate::hostlost::LeftIn::Failed,
+            resumable: false,
+            with_the_runner: true,
+            pool_forgotten: false,
+        },
+    );
 }
 
 /// **What a launch starts, and the tasks it holds for the person**: `launch`'s record without
@@ -275,10 +330,17 @@ pub(crate) fn finish(
     opened
 }
 
-/// The reports kept for chats `record` brings back, taken from their workspaces before any of
-/// those chats starts: handed to each once it has ([`after_put_back`]).
-fn coming_back(held: &Held, record: &Record) -> AskerComing {
-    let chats: Vec<Known> = record.chats.iter().map(Known::of).collect();
+/// The reports kept for chats `launch` brings back, taken from their workspaces before any of
+/// those chats starts: handed to each once it has ([`after_put_back`]). One that comes back
+/// ended with its runner starts nothing (#8471), so what is kept for it stays where it is.
+fn coming_back(held: &Held, launch: &AtLaunch) -> AskerComing {
+    let chats: Vec<Known> = launch
+        .back
+        .chats
+        .iter()
+        .filter(|chat| !launch.ended_with_its_runner(chat))
+        .map(Known::of)
+        .collect();
     AskerComing::take(held, move |dispatch| {
         chats.iter().any(|chat| chat.asked(dispatch))
     })
@@ -314,12 +376,7 @@ fn after_put_back(held: &Held, launch: &AtLaunch, coming: AskerComing, settles: 
     let deciding = held.chats().deciding();
     let mut told = Vec::new();
     for chat in &launch.not_resumed {
-        let why = if chat.resume.is_none() {
-            NotBack::NoConversation
-        } else {
-            NotBack::NoProfile
-        };
-        told.extend(end_it(held, chat, why, now));
+        told.extend(end_it(held, chat, launch.why_not_back(chat), now));
     }
     if settles {
         let waiting: Vec<String> = held

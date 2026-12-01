@@ -247,12 +247,16 @@ jobs:
           cp target/debug/purlis "$RUNNER_TEMP/runner/purlis"
           cp -R app/src-tauri/plugin "$RUNNER_TEMP/runner/plugin"
           runner-image/build-here.sh "$RUNNER_TEMP/runner" purlis-runner:e2e
+      # The operator's image of this commit, its CA bundle copied out of the runner base
+      # `runner-image/base.json` pins, so Ubuntu's archive is not asked here either
+      # (`operator/build-here.sh`, ADR 0078 as amended 2026-11-30).
       - name: The operator's image
         run: |
+          set -euo pipefail
           cargo build --locked --manifest-path operator/Cargo.toml
           mkdir -p "$RUNNER_TEMP/operator"
           cp operator/target/debug/purlis-cluster-operator "$RUNNER_TEMP/operator/"
-          docker build -t purlis-cluster-operator:e2e -f operator/Dockerfile "$RUNNER_TEMP/operator"
+          operator/build-here.sh "$RUNNER_TEMP/operator" purlis-cluster-operator:e2e
       - name: A Pool and a Claim on kind, with the pinned agent-sandbox
         run: operator/e2e/kind.sh purlis-runner:e2e purlis-cluster-operator:e2e
 

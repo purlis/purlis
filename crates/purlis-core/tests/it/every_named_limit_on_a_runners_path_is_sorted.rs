@@ -62,8 +62,8 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     (
         "app/src-tauri/src/hostedsessions.rs",
         "ANSWER_WITHIN",
-        Internal,
-        "the wait on this machine's own host: a pool's follows answerWait",
+        PoolLimit,
+        "the wait on this machine's own host: answerWait's default (poollimits::ANSWER_WAIT, #4470)",
     ),
     (
         "app/src-tauri/src/hostedsessions.rs",
@@ -151,12 +151,6 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     ),
     (
         "app/src-tauri/src/runnerlinks.rs",
-        "ANSWER_WITHIN",
-        Internal,
-        "what a link waits with no pool's limit to hand (#4275's leftovers)",
-    ),
-    (
-        "app/src-tauri/src/runnerlinks.rs",
         "CHECK_WITHIN",
         Internal,
         "how long the check before a link to a Docker runner is waited for",
@@ -169,12 +163,6 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     ),
     (
         "app/src-tauri/src/runnerlinks.rs",
-        "SIGN_IN_STARTS_WITHIN",
-        Internal,
-        "derived: the first link's wait and one answer",
-    ),
-    (
-        "app/src-tauri/src/runnerlinks.rs",
         "KEPT_WITHIN",
         Internal,
         "purlis's own tuning",
@@ -184,6 +172,13 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "A_SIGN_IN_ENDS_WITHIN",
         Internal,
         "how long ending a sign-in over the link waits for the runner to say it ended",
+    ),
+    (
+        "app/src-tauri/src/runnerlinks.rs",
+        "HEARD_AFTER",
+        Internal,
+        "purlis's own tuning: a margin past a sign-in's own deadlines, so the thread that asked \
+         hears its verdict (the pool's answer wait among them) and not a LATE of its own (#8494)",
     ),
     (
         "app/src-tauri/src/runnerlinks.rs",
@@ -232,6 +227,13 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "PARKED_FOR",
         Internal,
         "how purlis waits or looks",
+    ),
+    (
+        "crates/host/src/relay.rs",
+        "MOST_NOTES_KEPT",
+        Internal,
+        "purlis's own tuning: a backstop on the notes this machine's own window sends (#3380); \
+         nothing a runner or a peer says reaches it, so it guards no boundary",
     ),
     (
         "crates/purlis-core/src/boundedrun.rs",
@@ -796,6 +798,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "LEN",
         Internal,
         "what the format or a tool holds",
+    ),
+    (
+        "crates/session-protocol/src/code.rs",
+        "STALLS_AFTER",
+        Internal,
+        "how purlis waits or looks",
     ),
     (
         "crates/session-protocol/src/link.rs",

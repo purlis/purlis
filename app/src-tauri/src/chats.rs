@@ -833,6 +833,8 @@ struct Coming {
     why: Why,
     /// What the launch tells it as it starts (#1513).
     told: Option<String>,
+    /// Whether it comes back ended with its runner, and is never started (#8471).
+    runner_gone: bool,
     /// Whether its start is under way, so no second one takes it.
     starting: bool,
     /// The workspace its folder is in, read once as it is registered: where the window files
@@ -844,6 +846,23 @@ thread_local! {
     /// Whether this thread is starting a launch's chats: their record is written once, when
     /// the last has been tried, and not once per chat ([`Chats::finish_put_back`]).
     static PUTTING_BACK_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// **Why a chat may never be started on its conversation again** (#8486, #8471, #4350): its
+/// conversation is somewhere purlis no longer reaches. The window offers it no Restart chat, and
+/// [`Chats::again_on_its_conversation`] refuses one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum Unresumable {
+    /// Its pool's runner went for good while it was open, and its conversation with that
+    /// runner's home. Its pane keeps what it showed.
+    RunnerGone,
+    /// Its pool was forgotten on this machine while it was open (#7187): the runner may be
+    /// there still, though purlis no longer reaches it from here.
+    PoolForgotten,
+    /// A launch put it back ended with its runner (#8471): it has no program, so its pane has
+    /// no screen to show.
+    RunnerGoneBeforeThisLaunch,
 }
 
 /// Every chat the app has open, and which of them is in front.
@@ -4628,6 +4647,27 @@ impl Chats {
             .get(&session)
             .map(|one| one.chat.clone())
             .ok_or_else(|| format!("purlis did not restart chat {session}: it is not open."))?;
+        // **A chat whose conversation went with its runner is never started on it again**
+        // (#8471, #8486): put back so at a launch, or ended so while open. Nor one whose pool was
+        // forgotten here, whose runner purlis no longer reaches. A start would pick nothing up.
+        // Every start again on it comes here: a restart, one without the sandbox or for the
+        // project's settings, a move's, and a wake.
+        match self.unresumable(session) {
+            Some(Unresumable::RunnerGone | Unresumable::RunnerGoneBeforeThisLaunch) => {
+                return Err(format!(
+                    "purlis did not restart chat {session}: its conversation was on its pool's \
+                     runner, which this machine no longer keeps. Start a new chat to go on."
+                ));
+            }
+            Some(Unresumable::PoolForgotten) => {
+                return Err(format!(
+                    "purlis did not restart chat {session}: its pool was forgotten on this \
+                     machine, so purlis no longer reaches the runner its conversation is on. \
+                     Start a new chat to go on."
+                ));
+            }
+            None => {}
+        }
         Ok(Chat {
             number: Some(session),
             ..was
@@ -8351,14 +8391,16 @@ impl Chats {
 
     /// **The sessions held open**: every one the session host runs, and every chat open here
     /// that its mark holds hibernated (SC-4e, #7634), whose program the host let go of as it
-    /// hibernated, or never started at a launch. Without the second a hibernated chat would
-    /// leave the strip at the window's next read, and the record at its next write. Asked
-    /// before `open` is held by the caller.
+    /// hibernated, or never started at a launch, or that its mark holds ended with its runner
+    /// (#8471). Without the second and the third such a chat would leave the strip at the window's
+    /// next read, and the record at its next write. Asked before `open` is held by the caller.
     fn held_open(&self) -> Vec<u32> {
         let mut held = self.sessions.running();
         let mut asleep: Vec<u32> = lock(&self.open)
             .iter()
-            .filter(|(_, running)| running.chat.hibernated.is_some())
+            .filter(|(_, running)| {
+                running.chat.hibernated.is_some() || running.chat.ended_with_its_runner
+            })
             .map(|(number, _)| *number)
             .filter(|number| !held.contains(number))
             .collect();
@@ -9137,7 +9179,7 @@ impl Chats {
         size: Size,
         told: &dyn Fn(&Chat) -> Option<String>,
     ) -> Vec<Open> {
-        self.begin_put_back(record, told);
+        self.begin_put_back(record, told, &|_| false);
         self.finish_put_back(size)
     }
 
@@ -9146,7 +9188,18 @@ impl Chats {
     /// window can draw its tab ([`Self::restoring_now`]), and every record written holds it
     /// as it was recorded, so a quit before its start loses nothing.
     /// [`Self::finish_put_back`] starts them.
-    pub(crate) fn begin_put_back(&self, record: &Record, told: &dyn Fn(&Chat) -> Option<String>) {
+    ///
+    /// **A chat that comes back ended with its runner** (#8471): `runner_gone` says it of a chat whose
+    /// pool's runner went while nothing was listening, and whose conversation went with it
+    /// (`AtLaunch::ended_with_its_runner`). Each is put back open with no program, as a
+    /// hibernated chat is, and never started: there is nothing to resume. Answers them, each
+    /// under the number it was put back as, for the caller to say each ended with its runner.
+    pub(crate) fn begin_put_back(
+        &self,
+        record: &Record,
+        told: &dyn Fn(&Chat) -> Option<String>,
+        runner_gone: &dyn Fn(&Chat) -> bool,
+    ) -> Vec<Chat> {
         // Before a single chat starts, so that a number the record spent on a chat it no
         // longer holds — one the operator closed before quitting — is not dealt again to a
         // chat that would then read its workspace pointer and take its lock
@@ -9178,14 +9231,19 @@ impl Chats {
         // one per id, the newest open (`record`), which is right only for a retry or a fresh
         // start under way, and two running under one id would lose one at the next write.
         let mut seen = std::collections::HashSet::new();
-        let chats: Vec<(Chat, Why)> = record
+        //
+        // Whether each comes back ended with its runner is asked of it as it was recorded, before
+        // it is given an id or a number of its own here (#8471).
+        let chats: Vec<(Chat, Why, bool)> = record
             .chats
             .iter()
             // A grade's chat is never started again: its grade ended with the run it was in
             // (SK-16). Its throwaway piece goes once no chat stands in it.
             .filter(|chat| !chat.graded)
             .map(|chat| match &chat.identity.id {
-                Some(id) if seen.insert(id.clone()) => (chat.clone(), Why::Relaunch),
+                Some(id) if seen.insert(id.clone()) => {
+                    (chat.clone(), Why::Relaunch, runner_gone(chat))
+                }
                 _ => (
                     Chat {
                         identity: purlis_core::reopen::Identity {
@@ -9196,12 +9254,13 @@ impl Chats {
                         ..chat.clone()
                     },
                     Why::Upgrade,
+                    runner_gone(chat),
                 ),
             })
             .collect();
         let most = self.most_at_once;
         let (starting, too_many) = chats.split_at(chats.len().min(most));
-        for (chat, _) in too_many {
+        for (chat, _, _) in too_many {
             lock(&self.would_not_start).push(Waiting {
                 chat: chat.clone(),
                 why: format!("more than {most} chats were recorded"),
@@ -9217,7 +9276,7 @@ impl Chats {
             self.sessions.running().into_iter().collect();
         let coming: Vec<Coming> = starting
             .iter()
-            .map(|(chat, why)| {
+            .map(|(chat, why, runner_gone)| {
                 let number = match chat.number {
                     Some(number) if taken.insert(number) => number,
                     _ => {
@@ -9234,6 +9293,7 @@ impl Chats {
                     },
                     number,
                     why: *why,
+                    runner_gone: *runner_gone,
                     starting: false,
                     workspace: workspace_at_start(Some(&self.project), chat.cwd.as_deref()),
                 }
@@ -9289,7 +9349,29 @@ impl Chats {
         for one in asleep {
             self.put_back_asleep(one);
         }
+        // **A chat that comes back ended with its runner is given no start either** (#8471):
+        // open under its number with no program, which its session host is told, so its End or
+        // close asks nothing there.
+        let (without_its_runner, coming): (Vec<Coming>, Vec<Coming>) =
+            coming.into_iter().partition(|one| one.runner_gone);
+        // Its record is marked so (#8471): the next launch's settle takes the record of it on its
+        // pool out, and the mark is what then says it ended, launch after launch.
+        let without_its_runner: Vec<Coming> = without_its_runner
+            .into_iter()
+            .map(|mut one| {
+                one.chat.ended_with_its_runner = true;
+                one
+            })
+            .collect();
+        let put_back = without_its_runner
+            .iter()
+            .map(|one| one.chat.clone())
+            .collect();
+        for one in without_its_runner {
+            self.put_back_asleep(one);
+        }
         lock(&self.coming).extend(coming);
+        put_back
     }
 
     /// **Whether `chat`, as a launch reads it, comes back hibernated** (SC-4e, #7634): its record
@@ -9374,6 +9456,21 @@ impl Chats {
         marked
     }
 
+    /// **Why chat `session` may never be started on its conversation again**, where it may
+    /// not ([`Unresumable`]): none for every other chat, and for one not open.
+    pub fn unresumable(&self, session: u32) -> Option<Unresumable> {
+        let marked = lock(&self.open)
+            .get(&session)
+            .map(|one| one.chat.ended_with_its_runner)?;
+        if self.sessions.lost_with_its_runner(session) {
+            Some(Unresumable::RunnerGone)
+        } else if self.sessions.lost_with_its_pool_forgotten(session) {
+            Some(Unresumable::PoolForgotten)
+        } else {
+            marked.then_some(Unresumable::RunnerGoneBeforeThisLaunch)
+        }
+    }
+
     /// **Marks open chat `session` hibernated, or takes its mark back** (SC-4e, #7634), in the
     /// record of open chats, which is handed to its writer now: the durable carrier of the
     /// state, which a restart reads. Its caller makes sure it is on disk where that matters.
@@ -9404,7 +9501,7 @@ impl Chats {
     /// **The browsers the session host still runs, or ran, in this project from before this
     /// window** (#2025), each once: what the project's put back takes back with their chats, or
     /// ends.
-    pub(crate) fn browsers_left(&self) -> Vec<purlis_session_protocol::session::HeldProgram> {
+    pub(crate) fn browsers_left(&self) -> Vec<crate::host::LeftBrowser> {
         self.sessions.browsers_left()
     }
 

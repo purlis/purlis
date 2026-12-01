@@ -91,6 +91,10 @@ function tokenPx(token: string): number {
  * **What a dense list's row takes from its list's width around its parts**, in px: the list
  * body's own padding (`--space-2`) and the dense row's (`--space-3`) at each end, and the row's
  * gap between parts (`--space-3`), read from the tokens `list.css` draws them with.
+ *
+ * Each call puts a probe in the page and asks for its style: read it once for a list and hand it
+ * to the rows, never in each row of a long one, where WebKit spends seconds on the style work
+ * every time the list is drawn (#8468).
  */
 export function denseRowInset(): { inset: number; gap: number } {
   const body = tokenPx("--space-2");
