@@ -558,6 +558,8 @@ pub struct Facts {
     pub other_disk: bool,
     /// Its failed removals, where any (design §3.9). Their mover is phase 3's B4.
     pub failures: Option<Failures>,
+    /// A pull request of its branch is open (design §2.1): rule 6's cause for commits ahead.
+    pub open_request: bool,
 }
 
 /// **How new a folder is** (design §3.3; D10.1, D14.3, C40).
@@ -617,6 +619,8 @@ pub struct Marked {
     pub by_you: bool,
     /// Where purlis set it aside, and why, before `removed` (rule 1a).
     pub set_aside: Option<SetAsideNote>,
+    /// The set-aside entry's path is no longer there (J-7).
+    pub path_gone: bool,
 }
 
 /// **The one state a folder is in** (design §2.2, R-030): the first rule that matches wins, in
@@ -656,6 +660,11 @@ pub fn state(facts: &Facts) -> FolderState {
     }
     // Rule 6: everything else.
     FolderState::Unfinished
+}
+
+/// Stub: the kinds of reasons a folder is as [`state`] puts it.
+pub fn reasons(_facts: &Facts) -> Vec<ReasonKind> {
+    Vec::new()
 }
 
 /// **How a finished folder stands** (design §2.2's sub-status), from its facts and the sweep's

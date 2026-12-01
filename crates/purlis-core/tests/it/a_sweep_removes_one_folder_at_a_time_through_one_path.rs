@@ -17,9 +17,10 @@ use purlis_core::filelock::Held;
 use purlis_core::finished::Forges;
 use purlis_core::pieces::Who;
 use purlis_core::repocmd::Say;
+use purlis_core::reposmodel::{self, FolderState};
 use purlis_core::sweep::{
-    self, Asked, Asker, BranchPolicy, Judge, Limits, Mark, Mode, RemovedLine, Scope, Step, Swept,
-    Trigger,
+    self, Asked, Asker, BranchPolicy, Heard, Judge, Limits, Mark, Mode, RemovedLine, Scope, Step,
+    Swept, Trigger,
 };
 use purlis_core::worktree::git::Isolated;
 
@@ -93,6 +94,17 @@ impl sweep::Records for Steps {
 /// `sweep::run` over every folder of the fixture's workspace in `mode`, by the person, with no
 /// chat open; what it answered and said.
 fn swept(f: &support::Fixture, mode: Mode, records: &dyn sweep::Records) -> (Swept, Vec<String>) {
+    let (swept, said, _) = swept_heard(f, mode, records);
+    (swept, said)
+}
+
+/// [`swept`], with what the run told as it went: the listing and the answers the app's rows
+/// are drawn from.
+fn swept_heard(
+    f: &support::Fixture,
+    mode: Mode,
+    records: &dyn sweep::Records,
+) -> (Swept, Vec<String>, Vec<Heard>) {
     let who = Who::here(None, None, None);
     let isolation = Isolated::default();
     let limits = Limits::default();
@@ -109,7 +121,8 @@ fn swept(f: &support::Fixture, mode: Mode, records: &dyn sweep::Records) -> (Swe
         _ => Trigger::You,
     };
     let mut said = Vec::new();
-    let swept = sweep::run(
+    let mut heard = Vec::new();
+    let swept = sweep::run_heard(
         &f.plane,
         &Asked {
             scope: Scope::Every {
@@ -133,8 +146,9 @@ fn swept(f: &support::Fixture, mode: Mode, records: &dyn sweep::Records) -> (Swe
         },
         at(),
         &mut |line: Say| said.push(spoken(&line)),
+        &mut |told| heard.push(told),
     );
-    (swept, said)
+    (swept, said, heard)
 }
 
 fn prune(dry_run: bool) -> Mode {
@@ -177,6 +191,61 @@ fn only_prune_clears_a_gone_folder_and_its_branch() {
         assert_eq!(has_branch(&f.clone, "done"), !removes, "{said}");
         let went: Vec<&str> = answered.removed.iter().map(|l| l.piece.as_str()).collect();
         assert!(went.contains(&"done") == removes, "{said}");
+    }
+}
+
+#[test]
+fn no_sweep_takes_a_gone_registration() {
+    purlis_core::unsteered!();
+    // R-034: a gone registration whose branch is on its base would read finished, but rule 1b
+    // reads it Gone first, and no run but prune's (C3, R-058) takes it: not Propose, not the
+    // person's own, not Auto. Its row, drawn from what the run told, reads Gone.
+    for mode in [
+        Mode::Propose,
+        Mode::You {
+            judge: Judge::Finished,
+        },
+        Mode::Auto,
+    ] {
+        let f = support::plane_with_clone("api");
+        let gone = plain(&f, "gone");
+        gone_by_hand(&gone);
+        let said = format!("{mode:?}");
+
+        let (answered, _, heard) = swept_heard(&f, mode, &sweep::Counting::default());
+
+        let said = format!("{said}\n{answered:?}");
+        assert!(registered(&f, "gone"), "{said}");
+        assert!(has_branch(&f.clone, "gone"), "{said}");
+        assert!(
+            answered.removed.iter().all(|line| line.piece != "gone"),
+            "{said}"
+        );
+        let listed = heard
+            .iter()
+            .find_map(|told| match told {
+                Heard::Listed { folders, .. } => {
+                    folders.iter().find(|one| one.folder.piece == "gone")
+                }
+                Heard::Read { .. } => None,
+            })
+            .expect("the gone registration is listed");
+        let answer = heard
+            .iter()
+            .find_map(|told| match told {
+                Heard::Read { answers, .. } => answers
+                    .iter()
+                    .find(|(folder, _)| folder.piece == "gone")
+                    .map(|(_, answer)| answer.clone()),
+                Heard::Listed { .. } => None,
+            })
+            .expect("the gone registration is read");
+        let facts = reposmodel::Facts {
+            reading: Some(reposmodel::Reading::from(answer)),
+            gone: listed.gone,
+            ..reposmodel::Facts::default()
+        };
+        assert_eq!(reposmodel::state(&facts), FolderState::Gone, "{said}");
     }
 }
 
