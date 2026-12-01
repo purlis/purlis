@@ -8631,9 +8631,19 @@ fn a_claude_code_chat_denies_a_path_in_each_repository_s_git_folder() {
             // As a plain path, never a glob: Claude Code pins every folder above a denied path,
             // so the git folder and the folders that hold it stay where they are.
             for name in [pin.clone(), super::real(&pin)] {
-                let name = name.display().to_string();
-                assert!(deny_write.contains(&name), "{level:?}: {name} not denied");
-                for rule in [format!("Edit(/{name})"), format!("Edit(/{name}/**)")] {
+                let shown = name.display().to_string();
+                assert!(deny_write.contains(&shown), "{level:?}: {shown} not denied");
+                // The Edit tool's rules need no pin: a branch folder's `.git` is held for it by
+                // its `.worktrees` folder's one glob (#8532), any other pin by its own pair.
+                let held = match name.parent().and_then(Path::parent).and_then(Path::parent) {
+                    Some(worktrees)
+                        if name.ends_with(".git") && worktrees.ends_with(".worktrees") =>
+                    {
+                        format!("{}/*/*/.git", worktrees.display())
+                    }
+                    _ => shown,
+                };
+                for rule in [format!("Edit(/{held})"), format!("Edit(/{held}/**)")] {
                     assert!(settings.deny.contains(&rule), "{level:?}: {rule}");
                 }
             }
