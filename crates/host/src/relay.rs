@@ -1131,9 +1131,7 @@ struct Upstream {
     client: Client,
     /// How many of the client's commands are in flight on this link.
     calls: watch::Sender<usize>,
-    joins: Arc<Mutex<Joins>>,
-    /// Told each time a stream of this link settles ([`Settling`]).
-    settled: Arc<Notify>,
+    joining: Joining,
     /// The link has ended: what the other host pushed on it has all been handed on.
     ended: Arc<Notify>,
     tasks: Vec<AbortHandle>,
@@ -1159,71 +1157,80 @@ struct Joins {
     /// ([`Settling`]).
     unsettled: usize,
     /// By the other host's number: the end it told of a view before its attach was answered,
-    /// told once it is (#8488).
-    ended_early: HashMap<u32, ViewEnd>,
+    /// told once it is (#8488), and when it was kept. One kept for [`PARKED_FOR`] is let go of,
+    /// as a parked stream is: its attach was never answered on this link.
+    ended_early: HashMap<u32, (ViewEnd, tokio::time::Instant)>,
+}
+
+/// **What joins one link's view streams to the client's link**: which client view each is
+/// ([`Joins`]), and the word each time a stream of it settles ([`Settling`]).
+#[derive(Clone, Default)]
+struct Joining {
+    joins: Arc<Mutex<Joins>>,
+    settled: Arc<Notify>,
+}
+
+impl Joining {
+    fn lock(&self) -> MutexGuard<'_, Joins> {
+        lock(&self.joins)
+    }
+
+    /// One more stream settling, counted in `joins`, which is this one's, locked.
+    fn settling(&self, joins: &mut Joins) -> Settling {
+        joins.unsettled += 1;
+        Settling(self.clone())
+    }
+
+    /// **The other host's view `theirs` on this link ended for good**, as it said: told to the
+    /// client once every stream of the link accepted before it is parked or open on the client's
+    /// link (#8488), so its last screen is not lost. Which view a stream is of is read from it
+    /// after it is accepted, so the end waits for all of them, for [`PARKED_FOR`] at the most,
+    /// after which it is told all the same: a stream that never settles holds no end for ever.
+    /// One whose attach is not answered yet is kept until it is ([`Upstream::joined`]): the other
+    /// host may say a view ended before its answer to the attach is read.
+    fn end_after_its_streams(&self, theirs: u32, why: ViewEnd, client: Arc<ClientLink>) {
+        let joining = self.clone();
+        tokio::spawn(async move {
+            let by = tokio::time::Instant::now() + PARKED_FOR;
+            let ours = loop {
+                let notified = joining.settled.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                {
+                    let mut joins = joining.lock();
+                    let now = tokio::time::Instant::now();
+                    if joins.unsettled == 0 || now >= by {
+                        let ours = joins.of.remove(&theirs);
+                        if ours.is_none() {
+                            joins
+                                .ended_early
+                                .retain(|_, (_, kept)| now.duration_since(*kept) < PARKED_FOR);
+                            joins.ended_early.insert(theirs, (why, now));
+                        }
+                        break ours;
+                    }
+                }
+                let _ = tokio::time::timeout_at(by, notified).await;
+            };
+            if let Some(ours) = ours {
+                client.view_ended(ours, why).await;
+            }
+        });
+    }
 }
 
 /// **A view's stream on its way to the client's link** (#8488): accepted, or taken from where it
 /// was parked, and not yet open on the client's link. The other host closes a view's stream
 /// before it says the view ended, but the relay reads the two apart, so the end waits until no
-/// stream is still settling ([`ends_after_its_streams`]): the client is never told a view ended
-/// before its last screen, and its stream is never let go of for a view forgotten meanwhile.
-/// Counted in [`Joins::unsettled`] from its making, under the lock of `joins`, until it is let go.
-struct Settling {
-    joins: Arc<Mutex<Joins>>,
-    settled: Arc<Notify>,
-}
-
-impl Settling {
-    /// One more stream settling, counted in `counted`, the locked `joins`.
-    fn counted(counted: &mut Joins, joins: &Arc<Mutex<Joins>>, settled: &Arc<Notify>) -> Settling {
-        counted.unsettled += 1;
-        Settling {
-            joins: Arc::clone(joins),
-            settled: Arc::clone(settled),
-        }
-    }
-}
+/// stream is still settling ([`Joining::end_after_its_streams`]): the client is never told a view
+/// ended before its last screen, and its stream is never let go of for a view forgotten
+/// meanwhile. Counted in [`Joins::unsettled`] from its making until it is let go of.
+struct Settling(Joining);
 
 impl Drop for Settling {
     fn drop(&mut self) {
-        lock(&self.joins).unsettled -= 1;
-        self.settled.notify_waiters();
-    }
-}
-
-/// **The other host's view `theirs` on one link ended for good**, as it said, told to the client
-/// once every stream of the link accepted before it is parked or open on the client's link
-/// (#8488), so its last screen is not lost: for [`PARKED_FOR`] at the most, after which it is
-/// told all the same, so a stream that never settles holds no end for ever. One whose attach is
-/// not answered yet is kept until it is ([`Upstream::joined`]): the other host may say a view
-/// ended before its answer to the attach is read.
-async fn ends_after_its_streams(
-    theirs: u32,
-    why: ViewEnd,
-    client: Arc<ClientLink>,
-    joins: Arc<Mutex<Joins>>,
-    settled: Arc<Notify>,
-) {
-    let by = tokio::time::Instant::now() + PARKED_FOR;
-    let ours = loop {
-        let notified = settled.notified();
-        tokio::pin!(notified);
-        notified.as_mut().enable();
-        {
-            let mut joins = lock(&joins);
-            if joins.unsettled == 0 || tokio::time::Instant::now() >= by {
-                let ours = joins.of.remove(&theirs);
-                if ours.is_none() {
-                    joins.ended_early.insert(theirs, why);
-                }
-                break ours;
-            }
-        }
-        let _ = tokio::time::timeout_at(by, notified).await;
-    };
-    if let Some(ours) = ours {
-        client.view_ended(ours, why).await;
+        self.0.lock().unsettled -= 1;
+        self.0.settled.notify_waiters();
     }
 }
 
@@ -1231,19 +1238,13 @@ impl Upstream {
     fn on(link: Link, client: &Arc<ClientLink>) -> Arc<Upstream> {
         Arc::new_cyclic(|upstream: &Weak<Upstream>| {
             let (to_the_other_host, views, events) = Client::new(link);
-            let joins: Arc<Mutex<Joins>> = Arc::default();
-            let settled = Arc::new(Notify::new());
+            let joining = Joining::default();
             let ended = Arc::new(Notify::new());
             // The views the other host says ended, handed to what joins the views' streams.
             let (view_ends, ends) = mpsc::unbounded_channel();
-            let joining = tokio::spawn(join_views(
-                views,
-                ends,
-                Arc::clone(client),
-                Arc::clone(&joins),
-                Arc::clone(&settled),
-            ))
-            .abort_handle();
+            let joining_views =
+                tokio::spawn(join_views(views, ends, Arc::clone(client), joining.clone()))
+                    .abort_handle();
             let pushing = tokio::spawn({
                 let (client, ended, upstream) =
                     (Arc::clone(client), Arc::clone(&ended), upstream.clone());
@@ -1256,10 +1257,9 @@ impl Upstream {
             Upstream {
                 client: to_the_other_host,
                 calls: watch::channel(0).0,
-                joins,
-                settled,
+                joining,
                 ended,
-                tasks: vec![joining, pushing],
+                tasks: vec![joining_views, pushing],
             }
         })
     }
@@ -1346,14 +1346,11 @@ impl Upstream {
     /// opened for it, if it came first.
     fn joined(&self, theirs: u32, ours: u32, client: &Arc<ClientLink>) {
         let (parked, ended_early) = {
-            let mut joins = lock(&self.joins);
+            let mut joins = self.joining.lock();
             joins.of.insert(theirs, ours);
             let parked = joins.parked.remove(&theirs);
             // Settling from the moment it is no longer parked, so an end told meanwhile waits.
-            let parked = parked.map(|parked| {
-                let settling = Settling::counted(&mut joins, &self.joins, &self.settled);
-                (parked, settling)
-            });
+            let parked = parked.map(|parked| (parked, self.joining.settling(&mut joins)));
             (parked, joins.ended_early.remove(&theirs))
         };
         if let Some(((_, stream, snapshot), settling)) = parked {
@@ -1361,20 +1358,15 @@ impl Upstream {
             tokio::spawn(async move { client.join(stream, ours, snapshot, settling).await });
         }
         // Said to have ended before this answer was read: told now, after its stream.
-        if let Some(why) = ended_early {
-            tokio::spawn(ends_after_its_streams(
-                theirs,
-                why,
-                Arc::clone(client),
-                Arc::clone(&self.joins),
-                Arc::clone(&self.settled),
-            ));
+        if let Some((why, _)) = ended_early {
+            self.joining
+                .end_after_its_streams(theirs, why, Arc::clone(client));
         }
     }
 
     /// The other host's number on this link for the client's view `ours`, let go of.
     fn let_go(&self, ours: u32) -> Option<u32> {
-        let mut joins = lock(&self.joins);
+        let mut joins = self.joining.lock();
         let theirs = joins
             .of
             .iter()
@@ -1626,45 +1618,38 @@ fn words(why: &CallError) -> String {
 ///
 /// **A view the other host says ended is ended here, after its streams** (#8488): the other host
 /// opened every stream of the view before it said so, so each is taken first (`biased`), and the
-/// end waits for them to settle ([`ends_after_its_streams`]).
+/// end waits for them to settle ([`Joining::end_after_its_streams`]). Once the link ends no more
+/// streams come, and the ends it said are still each told.
 async fn join_views(
     mut views: Acceptor,
     mut ends: mpsc::UnboundedReceiver<(u32, ViewEnd)>,
     client: Arc<ClientLink>,
-    joins: Arc<Mutex<Joins>>,
-    settled: Arc<Notify>,
+    joining: Joining,
 ) {
+    let mut accepting = true;
     loop {
         tokio::select! {
             biased;
-            accepted = views.accept() => {
-                let Ok(from) = accepted else {
-                    return;
-                };
-                let settling = Settling::counted(&mut lock(&joins), &joins, &settled);
-                tokio::spawn(join_one(from, settling, Arc::clone(&client), Arc::clone(&joins)));
-            }
-            Some((theirs, why)) = ends.recv() => {
-                tokio::spawn(ends_after_its_streams(
-                    theirs,
-                    why,
-                    Arc::clone(&client),
-                    Arc::clone(&joins),
-                    Arc::clone(&settled),
-                ));
-            }
+            accepted = views.accept(), if accepting => match accepted {
+                Ok(from) => {
+                    let settling = joining.settling(&mut joining.lock());
+                    tokio::spawn(join_one(from, settling, Arc::clone(&client), joining.clone()));
+                }
+                Err(_) => accepting = false,
+            },
+            end = ends.recv() => match end {
+                Some((theirs, why)) => {
+                    joining.end_after_its_streams(theirs, why, Arc::clone(&client));
+                }
+                None => return,
+            },
         }
     }
 }
 
 /// Joins `from`, one stream the other host opened, settling until it is parked or open on the
 /// client's link.
-async fn join_one(
-    mut from: Stream,
-    settling: Settling,
-    client: Arc<ClientLink>,
-    joins: Arc<Mutex<Joins>>,
-) {
+async fn join_one(mut from: Stream, settling: Settling, client: Arc<ClientLink>, joining: Joining) {
     // A code stream (1.34, #2046) is joined as it comes, under its own header: the
     // transfer it names is the client's own number, which the command carried.
     let Ok(kind) = from.read_u8().await else {
@@ -1686,7 +1671,7 @@ async fn join_one(
     let theirs = header.view.0;
     // Its attach is answered already, or it waits for that, for so long.
     let parked = {
-        let mut joined = lock(&joins);
+        let mut joined = joining.lock();
         match joined.of.get(&theirs).copied() {
             Some(ours) => Ok((ours, from)),
             None => {
@@ -1702,7 +1687,7 @@ async fn join_one(
             // Parked: settled, and taken up again, settling, if its attach is answered.
             drop(settling);
             tokio::time::sleep(PARKED_FOR).await;
-            let mut joins = lock(&joins);
+            let mut joins = joining.lock();
             if joins
                 .parked
                 .get(&theirs)
