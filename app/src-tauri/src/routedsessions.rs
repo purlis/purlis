@@ -114,6 +114,41 @@ struct Joined {
     answer: Result<OpenChats, HostUnknown>,
 }
 
+/// **One [`Said`](purlis_core::sweep::sweeper::Said) for each of `hosts` hosts**, joined into
+/// `said`: told once every one has said, with the chats of all of them.
+fn joined(
+    hosts: usize,
+    said: purlis_core::sweep::sweeper::Said,
+) -> impl Fn() -> purlis_core::sweep::sweeper::Said {
+    let joined = Arc::new(Mutex::new(Joined {
+        left: hosts,
+        said: Some(said),
+        answer: Ok(OpenChats::nobody()),
+    }));
+    move || -> purlis_core::sweep::sweeper::Said {
+        let joined = Arc::clone(&joined);
+        Box::new(move |answer| {
+            let done = {
+                let mut joined = lock(&joined);
+                joined.answer = match (
+                    std::mem::replace(&mut joined.answer, Ok(OpenChats::nobody())),
+                    answer,
+                ) {
+                    (Err(why), _) | (Ok(_), Err(why)) => Err(why),
+                    (Ok(so_far), Ok(more)) => Ok(both(so_far, more)),
+                };
+                joined.left -= 1;
+                (joined.left == 0)
+                    .then(|| joined.said.take().map(|said| (said, joined.answer.clone())))
+                    .flatten()
+            };
+            if let Some((said, answer)) = done {
+                said(answer);
+            }
+        })
+    }
+}
+
 /// Who is open in two hosts: the chats of both, and not known where either does not know.
 fn both(one: OpenChats, other: OpenChats) -> OpenChats {
     OpenChats {
@@ -1135,33 +1170,7 @@ impl SessionHost for RoutedSessions {
     /// first cause told.
     fn ask_who_is_open(&self, said: purlis_core::sweep::sweeper::Said) {
         let pools = self.pools();
-        let joined = Arc::new(Mutex::new(Joined {
-            left: pools.len() + 1,
-            said: Some(said),
-            answer: Ok(OpenChats::nobody()),
-        }));
-        let one = move || -> purlis_core::sweep::sweeper::Said {
-            let joined = Arc::clone(&joined);
-            Box::new(move |answer| {
-                let done = {
-                    let mut joined = lock(&joined);
-                    joined.answer = match (
-                        std::mem::replace(&mut joined.answer, Ok(OpenChats::nobody())),
-                        answer,
-                    ) {
-                        (Err(why), _) | (Ok(_), Err(why)) => Err(why),
-                        (Ok(so_far), Ok(more)) => Ok(both(so_far, more)),
-                    };
-                    joined.left -= 1;
-                    (joined.left == 0)
-                        .then(|| joined.said.take().map(|said| (said, joined.answer.clone())))
-                        .flatten()
-                };
-                if let Some((said, answer)) = done {
-                    said(answer);
-                }
-            })
-        };
+        let one = joined(pools.len() + 1, said);
         for pool in pools {
             pool.ask_who_is_open(one());
         }
