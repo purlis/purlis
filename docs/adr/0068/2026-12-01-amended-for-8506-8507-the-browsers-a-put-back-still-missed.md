@@ -24,8 +24,12 @@ open.
    chat came back on: only where its runner runs now, read without waking it, with each of its
    draining runners that runs, all at once with the rest. It is asked through a host of its own,
    so no chat starts there and none it runs is closed: only its browsers are handed to the put
-   back, and a chat kept there is settled as before (#4590). A pool that left nothing is let go of
-   once the put back has read it, so its runner may suspend; one that left a browser keeps the
-   link that browser goes on over. A name let go of, past the 256 roots kept or as the project is
+   back, and a chat kept there is settled as before (#4590). What each such runner left is read
+   as it is asked, so one not reached adds its own wait alone, and a runner that left nothing, the
+   pool's or a draining one, is let go of then, so it may suspend. One that left a browser keeps
+   the link that browser goes on over, for as long as the window runs, even where the put back
+   then ends the browser rather than take it back: which it does is decided after routing has
+   handed it over, by what the window opens again, and the next restart, finding nothing there,
+   lets the runner go. A name let go of, past the 256 roots kept or as the project is
    forgotten (#2738), leaves its pool unasked, as it leaves its chats untaken. *D-8507-1, decided
    in implementation.*

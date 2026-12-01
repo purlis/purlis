@@ -1110,23 +1110,30 @@ fn a_restart_asks_no_pool_the_project_was_never_linked_to() {
 #[test]
 fn a_pool_no_workspace_runs_on_that_left_nothing_keeps_no_link_open() {
     let runtime = a_runtime();
-    let pool = Pool::on(&runtime);
-    let (_dir, root) = a_project();
-    // Linked to under the window's name for the project there, and nothing started.
-    pool.connection
-        .to_a_pool("builds")
-        .of_project(&root, Duration::from_secs(5))
-        .expect("the pool's runner is reached");
-    let window = pool.window_restarts(&runtime);
-    let sessions = moved_off(&pool, &window, &root);
-    sessions.close_what_was_not_reattached();
+    for drains in [false, true] {
+        let pool = Pool::on(&runtime);
+        let (_dir, root) = a_project();
+        // Linked to under the window's name for the project there, and nothing started.
+        pool.connection
+            .to_a_pool("builds")
+            .of_project(&root, Duration::from_secs(5))
+            .expect("the pool's runner is reached");
+        if drains {
+            pool.follows();
+        }
+        let window = pool.window_restarts(&runtime);
+        let sessions = moved_off(&pool, &window, &root);
+        sessions.close_what_was_not_reattached();
 
-    assert_eq!(placed(&sessions.browsers_left()), []);
-    assert_eq!(
-        window.to_a_pool("builds").links_of(&root).len(),
-        0,
-        "no link to the pool's runner is kept open"
-    );
+        assert_eq!(placed(&sessions.browsers_left()), []);
+        for named in ["builds", "builds/builds"] {
+            assert_eq!(
+                window.to_a_pool(named).links_of(&root).len(),
+                0,
+                "no link to {named} is kept open, its runner draining {drains}"
+            );
+        }
+    }
 }
 
 /// **A restart never wakes a pool's runner that does not run now** (#8485, #2051): one no chat came

@@ -131,9 +131,9 @@ struct Shared {
     /// Each draining runner a window's restart asked for its chats (#4271), by `<pool>/<runner>`:
     /// in `left` too only once it gave one back.
     asked: Mutex<BTreeMap<String, NumberedHost>>,
-    /// Each pool no workspace runs on now that a window's restart asked for the browsers it left
-    /// there (#8507), by its name, until the put back has read them.
-    moved_off: Mutex<BTreeMap<String, NumberedHost>>,
+    /// What each pool no workspace runs on now, and each of its draining runners, left of the
+    /// window's browsers as a restart asked them (#8507), until the put back takes it.
+    moved_off: Mutex<Vec<crate::host::LeftBrowser>>,
     /// The chats that stayed on a draining runner, and how they are found in `left`.
     stayed: Mutex<HashMap<u32, u64>>,
     /// **The chats that stayed on a host a fetch let go of as its runner went** (#8472), and that
@@ -572,8 +572,12 @@ impl RoutedSessions {
                     std::thread::scope(|each| {
                         for runner in (self.draining_of)(pool).into_iter().flatten() {
                             each.spawn(move || {
-                                if let Some((_, host)) = self.asking(pool, &runner) {
-                                    host.hold_here();
+                                if is_routed {
+                                    if let Some((_, host)) = self.asking(pool, &runner) {
+                                        host.hold_here();
+                                    }
+                                } else {
+                                    self.ask_a_draining_runner_moved_off(pool, &runner);
                                 }
                             });
                         }
@@ -607,14 +611,40 @@ impl RoutedSessions {
             return;
         }
         match made_for(&self.shared, &self.to_a_pool, pool, pool) {
-            Ok((made, host)) => {
-                host.hold_here();
-                lock(&self.shared.moved_off).insert(pool.to_owned(), (made, host));
-            }
+            Ok((_, host)) => self.read_what_was_left(pool, None, host.as_ref()),
             Err(why) => {
                 tracing::warn!("purlis: pool {pool}'s runner was not asked what it left: {why}");
             }
         }
+    }
+
+    /// [`Self::ask_a_pool_moved_off`], of its draining `runner`, `<pool>/<runner>`: asked as any
+    /// draining runner is, and read and let go of as the pool's runner is.
+    fn ask_a_draining_runner_moved_off(&self, pool: &str, runner: &str) {
+        if let Some((_, host)) = self.asking(pool, runner) {
+            lock(&self.shared.asked).remove(runner);
+            self.read_what_was_left(pool, Some(runner), host.as_ref());
+        }
+    }
+
+    /// **The browsers `host` left on a pool no workspace runs on now are kept for the put back**
+    /// (#8507), read as it is asked, so a runner not reached adds its own wait alone. A host that
+    /// left none is let go of now, so its runner may suspend; one that left a browser keeps the
+    /// link that browser goes on over.
+    fn read_what_was_left(&self, pool: &str, runner: Option<&str>, host: &dyn SessionHost) {
+        let left: Vec<_> = host
+            .browsers_left()
+            .into_iter()
+            .map(|browser| crate::host::LeftBrowser {
+                pool: Some(pool.to_owned()),
+                runner: runner.map(str::to_owned),
+                ..browser
+            })
+            .collect();
+        if left.is_empty() {
+            host.let_go_of_its_link();
+        }
+        lock(&self.shared.moved_off).extend(left);
     }
 
     /// **Chat `number` is held on the host `made`, of the draining `runner`** (#4271), as a chat
@@ -1922,16 +1952,8 @@ impl SessionHost for RoutedSessions {
                 left.extend(named(pool, Some(&runner), &host));
             }
         }
-        // A pool no workspace runs on now that left nothing is let go of, so its runner may
-        // suspend (#8507). One that left a browser keeps the link it goes on over.
-        let moved_off = std::mem::take(&mut *lock(&self.shared.moved_off));
-        for (pool, (_, host)) in moved_off {
-            let browsers = named(&pool, None, &host);
-            if browsers.is_empty() {
-                host.let_go_of_its_link();
-            }
-            left.extend(browsers);
-        }
+        // Each pool no workspace runs on now, as a restart read it (#8507).
+        left.extend(std::mem::take(&mut *lock(&self.shared.moved_off)));
         left
     }
 }
