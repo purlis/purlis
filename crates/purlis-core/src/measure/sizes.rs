@@ -39,7 +39,8 @@ const V: u32 = 1;
 pub struct FolderSizes {
     /// The whole folder.
     pub total: Option<u64>,
-    /// Its build outputs, every kind ([`super::Measured::build_outputs_kb`]).
+    /// Its build outputs purlis may clear ([`super::Measured::can_go_kb`]): what "can go" and
+    /// the model's `Size::Known` read, so `.claude/.cc-writes` is never in it.
     pub build_outputs: Option<u64>,
     /// When it was measured, in ms since the epoch on the injected clock.
     pub measured_at: u64,

@@ -182,7 +182,7 @@ impl Measured {
     pub fn sizes(&self, measured_at: u64) -> sizes::FolderSizes {
         sizes::FolderSizes {
             total: self.total_kb.map(|kb| kb.saturating_mul(1024)),
-            build_outputs: self.build_outputs_kb().map(|kb| kb.saturating_mul(1024)),
+            build_outputs: self.can_go_kb().map(|kb| kb.saturating_mul(1024)),
             measured_at,
             dirty: false,
         }
