@@ -62,7 +62,7 @@ fn the_open_read_starts_at_most_k_processes_per_folder() {
 /// git's lock, a task still running in it, or a holder not known keeps it before
 /// `finished::own`, and the open read still reads its one `status --ignored` for the measure.
 /// Measured on this fixture by the run of 2026-12-01 (D2, #8162): 11, the 8 such a folder
-/// started before and the reading's 3 (the clone's check, its config, the one ).
+/// started before and the reading's 3 (the clone's check, its config, the one `status`).
 const K_KEPT_EARLY: usize = 11;
 
 /// The folders of each early-kept kind.

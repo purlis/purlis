@@ -109,6 +109,10 @@ pub struct Built {
     pub volume: Arc<dyn Volume>,
     pub shown: Arc<Shown>,
     pub limits: Limits,
+    /// **Told that sizes moved** (R-540, design §7.2): at most once per
+    /// [`Limits::coalesce_measuring`] on the injected clock, however many folders a pass
+    /// measures. The app's `repos-model-changed` emitter (V2.5) is its caller's.
+    pub changed: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 /// What the thread is told, in order.
