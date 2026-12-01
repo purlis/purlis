@@ -79,9 +79,9 @@ fn held_is_true_for_a_claim_a_stand_an_unnamed_chat_and_unknown_openness() {
     assert!(
         matches!(
             held(&root, &at(), Some(&folder), &standing, None),
-            Some(Holder::Chat { .. })
+            Some(Holder::Chat { ref by, .. }) if by == "a chat"
         ),
-        "a stand"
+        "a stand, which names no chat: a stand carries no chat's identity"
     );
     assert!(
         matches!(
@@ -142,7 +142,7 @@ fn a_holding_chat_s_hostile_title_is_said_as_one_short_plain_line() {
         "{by:?}"
     );
     assert!(
-        by.chars().count() <= 81,
+        by.chars().count() <= 80,
         "{} chars: {by:?}",
         by.chars().count()
     );

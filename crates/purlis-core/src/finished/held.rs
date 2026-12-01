@@ -53,10 +53,14 @@ pub(crate) fn held(
         ));
     }
     let claim = piececlaim::claim_hold(plane, at, me, open.live.as_deref());
-    let named = |claim: &Option<Hold>| match claim {
-        Some(Hold::Chat { number, title, .. }) => Some(said(title.as_deref(), *number)),
-        _ => None,
-    };
+    // A chat open here holds it by its claim: named by its own title. A stand carries no
+    // chat's identity, so a chat that only stands in it is "a chat", never the claim's holder.
+    if let Some(Hold::Chat { why, number, title }) = claim {
+        return Some(Holder::Chat {
+            by: said(title.as_deref(), number),
+            why,
+        });
+    }
     let real = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
     if let Some(path) = path {
         let folder = real(path);
@@ -66,19 +70,12 @@ pub(crate) fn held(
             .any(|cwd| real(cwd).starts_with(&folder))
         {
             return Some(Holder::Chat {
-                by: named(&claim).unwrap_or_else(|| "a chat".to_owned()),
+                by: "a chat".to_owned(),
                 why: "an open chat stands in it".to_owned(),
             });
         }
     }
-    match claim {
-        None => None,
-        Some(Hold::NotKnown(why)) => Some(Holder::NotKnown(why)),
-        Some(Hold::Chat { why, number, title }) => Some(Holder::Chat {
-            by: said(title.as_deref(), number),
-            why,
-        }),
-    }
+    claim.map(Hold::why).map(Holder::NotKnown)
 }
 
 /// **A holding chat, as it is said**: its title as one plain line, with nothing a reader would
@@ -105,12 +102,16 @@ fn said(title: Option<&str>, number: Option<u32>) -> String {
             None => "a chat".to_owned(),
         };
     }
+    let whole = words.join(" ");
+    if whole.chars().count() <= A_TITLE_SAYS_AT_MOST {
+        return whole;
+    }
+    // Cut: one character of the most is the ellipsis's.
+    let room = A_TITLE_SAYS_AT_MOST - 1;
     let mut out = String::new();
-    let mut cut = false;
     for word in &words {
         let more = usize::from(!out.is_empty()) + word.chars().count();
-        if out.chars().count() + more > A_TITLE_SAYS_AT_MOST {
-            cut = true;
+        if out.chars().count() + more > room {
             break;
         }
         if !out.is_empty() {
@@ -120,12 +121,9 @@ fn said(title: Option<&str>, number: Option<u32>) -> String {
     }
     if out.is_empty() {
         // One word longer than the whole: cut inside it, as nothing else can be said.
-        out = words[0].chars().take(A_TITLE_SAYS_AT_MOST).collect();
-        cut = true;
+        out = words[0].chars().take(room).collect();
     }
-    if cut {
-        out.push('…');
-    }
+    out.push('…');
     out
 }
 

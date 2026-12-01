@@ -459,7 +459,9 @@ pub enum Removal {
 impl Removal {
     /// **Whether a finished folder that stands so may go now** (R-036; D2.6, C93): what
     /// `can_go_finished` and Remove N's list read, and nothing else. False for a held one, a
-    /// restored one nobody has worked in since, and a set-aside one.
+    /// restored one still in its grace (`NotWorkedIn` or `Young` with `restored`, design §2.2:
+    /// until a chat, a task or a commit in it after the Restore), and a set-aside one, which
+    /// only Finish removing takes (design §2.3).
     pub fn goes_now(&self) -> bool {
         !matches!(
             self,
