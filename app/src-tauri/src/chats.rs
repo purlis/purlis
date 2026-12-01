@@ -9459,7 +9459,7 @@ impl Chats {
             Some(Unresumable::PoolForgotten)
         } else if self.sessions.lost_left_behind(session).is_some() {
             Some(Unresumable::RunnerLeftBehind)
-        } else if left_behind {
+        } else if marked && left_behind {
             Some(Unresumable::RunnerLeftBehindBeforeThisLaunch)
         } else {
             marked.then_some(Unresumable::RunnerGoneBeforeThisLaunch)

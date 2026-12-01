@@ -1928,6 +1928,30 @@ fn a_plain_chat_marked_left_behind_comes_back_left_behind_at_the_next_launch() {
     assert!(launch.ended_with_its_runner(&marked));
 }
 
+/// **A chat the session host still runs carries no left-behind mark** (#8509, review): it is
+/// reattached hot, so its pane is its terminal, not where its conversation was left.
+#[test]
+fn a_plain_chat_the_host_still_runs_comes_back_without_a_left_behind_mark() {
+    let (_d, root) = project();
+    let marked = Chat {
+        ended_with_its_runner: true,
+        left_behind_in: Some(HOME_LEFT.to_owned()),
+        ..the_steward()
+    };
+    let record = recorded(vec![marked.clone()]);
+
+    let launch = at_launch_where(
+        &root,
+        &record,
+        &[],
+        &|chat| chat.number == Some(STEWARD),
+        &|_| None,
+    );
+
+    assert!(!launch.ended_with_its_runner(&marked), "it is reattached");
+    assert_eq!(launch.back.chats[0].left_behind_in, None);
+}
+
 /// **A plain chat whose runner went is marked with no home** (#8509's guard): it is gone, not
 /// left behind.
 #[test]

@@ -326,7 +326,7 @@ pub fn at_launch_where(
             None
         };
         let gone = off.is_some();
-        // Where a plain chat's runner was left behind, its home (#8509).
+        // Where a plain chat put back unstarted had its runner left behind, its home (#8509).
         let mut left_behind_in = None;
         let standing = match stands {
             Vouched::No | Vouched::Persons => {
@@ -340,6 +340,7 @@ pub fn at_launch_where(
                 if let Some(number) = chat.number.filter(|_| !left_running(chat)) {
                     if chat.ended_with_its_runner {
                         back_without_its_runner.push(number);
+                        left_behind_in.clone_from(&chat.left_behind_in);
                     } else if let Some(off) =
                         runner_of(chat).filter(|now| *now != Whereabouts::Kept)
                     {
@@ -381,8 +382,10 @@ pub fn at_launch_where(
         if let Some(standing) = standing {
             restored.push(UnderItsAsker::of(record, chat, standing));
         }
+        // The mark goes only with a chat put back unstarted: one the session host still runs is
+        // reattached hot, its pane its terminal (#8509).
         back.push(Chat {
-            left_behind_in: left_behind_in.or_else(|| chat.left_behind_in.clone()),
+            left_behind_in,
             ..chat.clone()
         });
     }
