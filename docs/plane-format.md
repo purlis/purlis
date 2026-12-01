@@ -435,6 +435,8 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`<data>/app-state/<clone key>/removed-folders/<ws>/<yyyy-mm>.jsonl`](#dataapp-stateclone-keyremoved-folderswsyyyy-mmjsonl)
   - [`<data>/app-state/<clone key>/folders-seen.json`, `sweep-consent.json` and `clock.json`](#dataapp-stateclone-keyfolders-seenjson-sweep-consentjson-and-clockjson)
   - [`<data>/app-state/<clone key>/sweeper.lock`](#dataapp-stateclone-keysweeperlock)
+  - [`<data>/app-state/<clone key>/removing/`](#dataapp-stateclone-keyremoving)
+  - [`<data>/app-state/<clone key>/reserve`](#dataapp-stateclone-keyreserve)
   - [Environment variables that move or key this state](#environment-variables-that-move-or-key-this-state)
   - [What the tmux frame and the status line read that a **hook** wrote](#what-the-tmux-frame-and-the-status-line-read-that-a-hook-wrote)
 - [Appendix: what this survey found in the code](#appendix-what-this-survey-found-in-the-code)
@@ -7440,7 +7442,7 @@ down rather than read off the code.
 | `chats[].kept_tmp` | string | default absent (none kept) | the chat's own temporary folder, kept across a quit for its wake line (#5827, spec #5743): the folder its confinement made (#5675), where Claude Code writes its background shells' and monitors' output, **moved aside on the same disk as the quit ends a chat that has work of its own** (`own_work` or `own_pieces`), to `<its name>-kept` beside it ([`purlis_core::ownwork::kept`](../crates/purlis-core/src/ownwork/kept.rs)), so what drops the folder as the chat ends, in the window or in the session host, removes nothing of it; each piece's `output` in it is written pointing into the kept folder. **Removed** once the chat's next run ends (the next quit), or the chat is closed for good, unless another open chat carries it (a restart starts before the chat it replaces ends). Only a folder named `charter-chat-…-kept` that is a folder and not a link is ever removed, as this path is read off disk. The kept folder itself is in the system's temporary folder, not in the plane, and is rebuildable as nothing: what it held was the chat's own scratch. **Not a format change**, for `pinned`'s reason. Clone state, as the record is |
 | `chats[].hibernated` | object | default absent (hot) | **whether the chat is hibernated, by what and since when** (SC-4e, #7634, spec #1391 *Durable hibernation (Q5)*; ADR 0076 as amended 2026-11-25): `{"cause": "idle" \| "operator" \| "host-crash", "at": <secs>}`, `at` in seconds since 1970 on the app's clock ([`purlis_core::reopen::Hibernation`](../crates/purlis-core/src/reopen.rs)). **The durable carrier of the state**: written with the hibernate act's intent, before the chat's program ends, and removed where the act aborts, as the chat wakes or as it closes; written with `host-crash` for a chat of this machine the session host's end left at a turn's end on a harness that resumes by id (#2278), unless it is a task still owing its report or has a task of its own open, which reopen as before (#1513). A chat that quit hibernated (`quit`, `grace`) is not marked: it follows SC-20 (spec ruling 3). **Read at a launch**: a chat that holds it is given no `reopen`, visible or not, and comes back hibernated, with Resume, its kept screen where one was kept (none for `host-crash`), and wakes only by the person or a parent's tell. **Unless its program is still alive** under a session host that survived (a crash between the mark and the program's end): the mark is stale, cleared, and the chat is reattached hot. A chat comes back hibernated only where that host answered that its program is gone: one that cannot say yet, and a chat on a pool or a runner (only this machine's chats hibernate, #7877), is put back hot. Also what the open's sweep keeps a hibernated chat's kept screen by (`hibernatedscreens::on_open`). **Not a format change**, for `pinned`'s reason: its absence reads as not hibernated, which every record written before it says. A value that does not read whole, or names another cause, reads as absent. Clone state, as the record is |
 | `chats[].ended_with_its_runner` | bool | default `false` | **whether a launch put the chat back ended with its pool's runner** (#8471): a plain chat whose runner went while its project was not held, its conversation with it ([`purlis_core::reopen::Chat::ended_with_its_runner`](../crates/purlis-core/src/reopen.rs)). Written as that launch puts it back open with no program, and read at every launch after, since that launch's settle takes the record of it on its pool (`chatsOnPools`) out: a chat that holds it is given no start and comes back ended with its runner, with no Resume, and a restart of it is refused, unless the session host still runs its program. Removed only with the chat; a Reopen of its closed record starts it without it. **Not a format change**, for `pinned`'s reason: its absence reads as not ended, which every record written before it says. Clone state, as the record is |
-| `chats[].left_behind_in` | string | absent | **the home volume of the chat's pool's runner, where a launch put the chat back with that runner left behind on another Docker engine** (#8509, #8473; [`purlis_core::reopen::Chat::left_behind_in`](../crates/purlis-core/src/reopen.rs)): its conversation is still in that volume there, though purlis never links to that runner again (`runners-left.json`). Written as that launch puts it back open with no program, beside `ended_with_its_runner`, and never kept on a chat the session host still runs, and read at every launch after, so its pane's Notice says **Runner left behind** and names the volume, rather than **Ended with its runner**, and the pane says the same where its terminal would be; a restart of it is refused in words of their own. Removed only with the chat; a Reopen of its closed record starts it without it. **Not a format change**, for `pinned`'s reason: its absence reads as no runner left behind, which every record written before it says. Clone state, as the record is |
+| `chats[].left_behind_in` | string | absent | **the home volume of the chat's pool's runner, where a launch put the chat back with that runner left behind on another Docker engine** (#8509, #8473; [`purlis_core::reopen::Chat::left_behind_in`](../crates/purlis-core/src/reopen.rs)): its conversation is still in that volume there, though purlis never links to that runner again (`runners-left.json`). Written as that launch puts it back open with no program, beside `ended_with_its_runner`, and never kept on a chat the session host still runs, and read at every launch after, against `runners-left.json` (#8531): where that list is read and no runner left behind has that volume any more, as after `purlis pool left-behind --remove`, the launch drops the home and the chat reads as ended with its runner, its conversation gone. While it is still listed, or the list can't be read, its pane's Notice says **Runner left behind** and names the volume, rather than **Ended with its runner**, and the pane says the same where its terminal would be; a restart of it is refused in words of their own. Removed only with the chat; a Reopen of its closed record starts it without it. **Not a format change**, for `pinned`'s reason: its absence reads as no runner left behind, which every record written before it says. Clone state, as the record is |
 | `clone` | object | absent | the clone and the device that wrote this record (V43, amending [ADR 0066](adr/0066-a-chat-is-a-ulid-a-run-is-a-stretch-of-its-conversation-and-a-device-is-random.md)): `{"key": "<16 hex>", "root": "<path>", "device": "<ULID>"}`. The app stamps it onto every record it writes. Absent in a record written before V43, which adopts the clone it is opened in and keeps its ids. Held on the way in: a `key` that is not 16 lowercase hex characters or a `root` that is not absolute reads as the whole key absent |
 | `clone.key` | str | required in `clone` | the clone-key ([ADR 0079](adr/0079-search-runs-on-derived-sqlite-indexes-one-per-project-clone-and-one-per-machine.md) §8): the first 16 hex characters of the SHA-256 of the clone's canonical root path, over the path's bytes. **A launch on another device than `clone.device` reads nothing: the project was copied** (below). **A launch on the same device whose key differs looks for another clone holding these chats**: it reads the `reopen.json` at `root`, then at every project the machine store's recents remember opening (D-V43x), skipping any that is gone or is this very directory (same device and inode, so a firmlink, a bind mount or a hand-edited `root` naming this directory is the same clone). If one holds any of these chats' ids, the project was **copied**, and every chat is given a new `id` and `device` (and no `run`, until it starts) before any starts. Otherwise it was **moved**: the ids are kept and `clone` is rewritten. A copy whose original is unreachable **and** not among the projects this machine remembers reads as a move and keeps its ids, which V43 accepts |
 | `clone.root` | str | required in `clone` | the clone's canonical root when it wrote this, because a key cannot be followed back to a directory. Written only as the exact path: a clone whose root is not UTF-8 writes no `clone` at all, and every launch of it reads as a record from before V43 |
@@ -10122,6 +10124,58 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
 - **Tier:** Machine, device-bound, transient — a lock that holds nothing and is never read;
   losing it loses nothing.
 - **Written by:** the sweeper (`purlis_core::sweep::sweeper`), on its own thread.
+- **Git:** outside every project, in the data home.
+
+### `<data>/app-state/<clone key>/removing/`
+- **Format:** the intent record of each removal (map #7990, design §3.4, A2.1 #8140), three kinds
+  of file:
+  - `<mark>.jsonl`, one per mark, named by its ULID: JSON Lines, append-only and never
+    rewritten. Each line is `{"v":1,"mark":<id>,"step":<kind>, …}`, its shape
+    `sweep::IntentLine`; the kinds are `marked` (everything the Removed line needs: `ts`, `ws`,
+    `repo`, `piece`, `branch`, `judged_tip`, `base`, `fate`, `last_commit`, `checkout_bytes`,
+    `why`, `trigger` with `trigger_request` for a merge seen, `title`, `by`, `writer.pid`),
+    `moved`, `branch`, `removed`, `deleted`, `released`, `set_aside`, `in_place`, `deleting`,
+    `emptied`, `forward_failed`, `delete_asked`, `clearing`, `clearing_entry` and `cleared`.
+    Every append reads the last byte first and writes `\n` before its line where the file does
+    not end in one, is followed by `sync_data`, and the file's first line also syncs the folder;
+    a write cut short is taken back to the length before it. A line counts only with its
+    newline: a torn tail is dropped. A whole line that does not parse makes the mark unreadable:
+    its folder is set aside as `Unreadable` and nothing automatic touches it. A line of another
+    `v` makes the version check answer that a newer purlis manages the project.
+  - `<mark>.lock`, an empty file whose `flock` whichever process acts on the mark holds for as
+    long as it acts. Liveness is this lock alone: `writer.pid` is for `purlis doctor` only, and no
+    clock is read.
+  - `open/<ws>/<repo>/<piece>`, the open marker, holding the mark's id: there only while a removal
+    mark is open (its first step `marked`, no `removed`, its last step, a `forward_failed` aside,
+    not `released` or `deleted`, and not `set_aside` at a place that is gone). A chat's check of a
+    folder is one `stat` of it (`sweep::intent::being_removed`). `recover` rebuilds `open/` from the
+    mark files, adding or removing a marker only for a mark whose lock it can take, and settles a
+    mark left at `marked` with `released`.
+- **Private:** the folders are `0700` and the files `0600`, this user's alone, opened through
+  their folder's held descriptor and never through a link (`purlis_same_user::PrivateDirectory`).
+  A chat's sandbox reads app state and never writes it. Unix only (D27.2).
+- **Status:** **internal**. Written by `purlis worktree prune`, at the person's terminal and
+  brokered by the app, which runs recovery's first jobs before it removes (A2.1). The sweeper
+  reads it and writes no mark before phase 3. The steps between `marked` and `removed`, the trash
+  and recovery's full table are A2.2's to A4.2's.
+- **Tier:** Machine, device-bound, transient — this machine's removals while they run, and their
+  record until they expire; nothing rebuilds a mark file, and `open/` is rebuilt from them.
+- **Written by:** `sweep::intent::StateRecords` (`Records::step`, `lock_mark`) and
+  `sweep::intent::recover`: only the person's processes.
+- **Removed by:** nothing yet: expiry of whole mark files that ended more than 30 days ago,
+  with their `<mark>.lock`, is R1.2's.
+- **Git:** outside every project, in the data home.
+
+### `<data>/app-state/<clone key>/reserve`
+- **Format:** a file of 1 MB of zeros (`sweep::Limits::reserve`), `0600`, made at a mark's first
+  line where it is not there (design §3.4, *A full disk*). A write of the intent record or Removed
+  that fails for `ENOSPC` deletes it and is tried once more; one that still fails stops the mark
+  where it is, for recovery. No new mark is taken until it is made again. Its twin,
+  `<project>/<state folder>/reserve`, comes with the project's trash place (A3b).
+- **Status:** **internal**.
+- **Tier:** Machine, device-bound, transient — room kept back on this disk; losing it loses
+  nothing, and it is made again.
+- **Written by:** `sweep::intent::StateRecords::ready`.
 - **Git:** outside every project, in the data home.
 
 ### `<socket folder>/fp-<random>.sock` and the chat's forge-proxy authority certificate

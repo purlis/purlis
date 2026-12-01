@@ -527,6 +527,41 @@ impl PrivateDirectory {
         Ok(file)
     }
 
+    /// The names in this directory, `.` and `..` aside, listed through the held descriptor, so
+    /// a directory put in its place by path is never the one listed. What each name is, is the
+    /// caller's to check as it opens it ([`PrivateDirectory::open_file`],
+    /// [`PrivateDirectory::open_dir`]), which follow no link. A name that is not UTF-8 is
+    /// passed by.
+    pub fn names(&self) -> io::Result<Vec<String>> {
+        use nix::fcntl::OFlag;
+        use nix::sys::stat::Mode;
+        let mut dir = nix::dir::Dir::openat(
+            &self.opened,
+            ".",
+            OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(io::Error::from)?;
+        let mut names = Vec::new();
+        for entry in dir.iter() {
+            let entry = entry.map_err(io::Error::from)?;
+            if let Ok(name) = entry.file_name().to_str()
+                && name != "."
+                && name != ".."
+            {
+                names.push(name.to_owned());
+            }
+        }
+        names.sort();
+        Ok(names)
+    }
+
+    /// Syncs the directory itself (`fsync` of the held descriptor), so a file made in it
+    /// survives a crash by its name.
+    pub fn sync(&self) -> io::Result<()> {
+        nix::unistd::fsync(&self.opened).map_err(io::Error::from)
+    }
+
     /// The path the directory was opened by, for what is said of it.
     pub fn path(&self) -> &Path {
         &self.path

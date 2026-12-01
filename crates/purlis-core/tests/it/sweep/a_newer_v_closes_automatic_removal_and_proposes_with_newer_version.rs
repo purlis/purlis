@@ -36,6 +36,12 @@ impl Records for Stores {
     fn newer_version(&self) -> std::io::Result<bool> {
         sweep::newer_version_in(&[&self.removed, &self.removing])
     }
+    fn unreadable_marks(&self, _: &str) -> std::io::Result<Vec<sweep::UnreadableMark>> {
+        Ok(Vec::new())
+    }
+    fn unrecorded(&self) -> Option<sweep::Unrecorded> {
+        None
+    }
 }
 
 fn because_of_each(v_removed: u32, v_removing: u32) -> Vec<Removal> {

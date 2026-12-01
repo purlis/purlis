@@ -290,12 +290,15 @@ pub fn at_launch(
 /// be resumed by: its conversation went with that runner, and it ends with it
 /// ([`NotBack::WithItsRunner`]). One whose runner was left behind on another engine ends so too
 /// ([`NotBack::LeftBehind`]): its conversation is there, where purlis never links again.
+/// `still_left_behind` says whether a home volume is still a runner's left behind: a plain chat
+/// marked with one that is not, removed since, comes back ended with its runner (#8531).
 pub fn at_launch_where(
     root: &Path,
     record: &reopen::Record,
     running: &[dispatchrecord::Record],
     left_running: &dyn Fn(&Chat) -> bool,
     runner_of: &dyn Fn(&Chat) -> Option<Whereabouts>,
+    still_left_behind: &dyn Fn(&str) -> bool,
 ) -> AtLaunch {
     let mut carry_on = Vec::new();
     let mut listed = Vec::new();
@@ -340,7 +343,13 @@ pub fn at_launch_where(
                 if let Some(number) = chat.number.filter(|_| !left_running(chat)) {
                     if chat.ended_with_its_runner {
                         back_without_its_runner.push(number);
-                        left_behind_in.clone_from(&chat.left_behind_in);
+                        // Its mark is judged again against the runners left behind: a home
+                        // removed since (`purlis pool left-behind --remove`) took its
+                        // conversation, so it ended with its runner (#8531).
+                        left_behind_in = chat
+                            .left_behind_in
+                            .clone()
+                            .filter(|home| still_left_behind(home));
                     } else if let Some(off) =
                         runner_of(chat).filter(|now| *now != Whereabouts::Kept)
                     {
@@ -422,7 +431,7 @@ pub fn at_launch_beside(
     running: &[dispatchrecord::Record],
     left_running: &dyn Fn(&Chat) -> bool,
 ) -> AtLaunch {
-    at_launch_where(root, record, running, left_running, &|_| None)
+    at_launch_where(root, record, running, left_running, &|_| None, &|_| true)
 }
 
 /// One task the launch restored, as the news of the chat that asked it is made from it.

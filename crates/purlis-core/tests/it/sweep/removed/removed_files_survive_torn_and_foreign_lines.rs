@@ -1,13 +1,17 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **`removed_files_survive_torn_and_foreign_lines`** (R-526, Removed's cases; the intent
-//! record's are A2.1's): a torn tail is skipped and counted; an append after it ends on its own
-//! line; a garbage line is skipped and counted; an append beside an `expire` of the previous month
-//! lands whole; and a `v:2` line is read by v1 under the `v` rule: the version check says the
-//! store is a newer purlis's, and the reader neither fails nor counts it.
+//! **`removed_files_survive_torn_and_foreign_lines`** (R-526): Removed's cases, then the intent
+//! record's (A2.1). Removed: a torn tail is skipped and counted; an append after it ends on its
+//! own line; a garbage line is skipped and counted; an append beside an `expire` of the previous
+//! month lands whole; and a `v:2` line is read by v1 under the `v` rule: the version check says
+//! the store is a newer purlis's, and the reader neither fails nor counts it. The intent record:
+//! a torn tail in `removing/<mark>.jsonl` is dropped; an append after it lands on a line of its
+//! own; and a garbage whole line makes the mark unreadable.
 
+use purlis_core::sweep::intent::{MarkFile, StateRecords};
 use purlis_core::sweep::removed::{self, Clocks};
+use purlis_core::sweep::{Records, Step, StepKind};
 
 use super::{WS, keep_for, line_at, month_file, store, time};
 
@@ -104,5 +108,70 @@ fn removed_files_survive_torn_and_foreign_lines() {
         read.entries.iter().map(|e| e.id).collect::<Vec<_>>(),
         [two.id, one.id],
         "a newer line that reads as one of this version's is shown"
+    );
+
+    // The intent record.
+    let dir = tempfile::tempdir().unwrap();
+    let records = StateRecords::at(&std::fs::canonicalize(dir.path()).unwrap().join("state"));
+    let m = super::super::intent::mark("fix-a", 1);
+    records
+        .step(&m, super::super::intent::marked(&m, 1))
+        .unwrap();
+    let file = records.file_of(m.id);
+    let whole = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, format!("{whole}{{\"v\":1,\"ma")).unwrap();
+    let kinds = |records: &StateRecords| match records.read(m.id).unwrap() {
+        Some(MarkFile::Lines(lines)) => lines.iter().map(|l| l.step.kind()).collect::<Vec<_>>(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        kinds(&records),
+        [StepKind::Marked],
+        "the torn tail is dropped"
+    );
+    let n = super::super::intent::mark("fix-b", 2);
+    records
+        .step(&n, super::super::intent::marked(&n, 1))
+        .unwrap();
+    std::fs::write(
+        records.file_of(n.id),
+        format!(
+            "{}{{\"v\":1,\"ma",
+            std::fs::read_to_string(records.file_of(n.id)).unwrap()
+        ),
+    )
+    .unwrap();
+    // Written, and the writer told the mark now cannot be read (the old tail is a whole line).
+    assert!(
+        records
+            .step(
+                &n,
+                Step::Removed {
+                    ts: "2026-11-29T10:00:00Z".to_owned(),
+                },
+            )
+            .is_err()
+    );
+    let text = std::fs::read_to_string(records.file_of(n.id)).unwrap();
+    assert!(text.ends_with("\"step\":\"removed\",\"ts\":\"2026-11-29T10:00:00Z\"}\n"));
+    assert!(
+        text.lines()
+            .any(|l| l.ends_with("\"ts\":\"2026-11-29T10:00:00Z\"}") && l.starts_with('{')),
+        "the append is a line of its own: {text}"
+    );
+    std::fs::write(&file, format!("{whole}garbage\n")).unwrap();
+    assert!(
+        matches!(
+            records.read(m.id).unwrap(),
+            Some(MarkFile::Unreadable(Some(_)))
+        ),
+        "a garbage line makes the mark unreadable"
+    );
+    assert_eq!(
+        records
+            .unreadable_marks(super::super::intent::WS)
+            .unwrap()
+            .len(),
+        2
     );
 }

@@ -1174,8 +1174,8 @@ impl Requests for GitHub {
             // The queue merges by its own rule and writes its own message.
             let how = MergeAs {
                 squash: false,
-                title: String::new(),
-                message: String::new(),
+                title: None,
+                message: None,
             };
             return Ok(match self.enqueue_at(caller, path, pr, head_sha, &how) {
                 Ok(()) => Ready::Queued(format!(
@@ -1254,7 +1254,8 @@ impl Requests for GitHub {
     }
 
     /// REST's merge, with `sha`: GitHub answers 409 and merges nothing when the head is no
-    /// longer that commit. The subject and body are charter's, so the trailer is on the commit.
+    /// longer that commit. A subject or body `how` gives is sent (charter's, so the trailer is on
+    /// the commit); one it leaves `None` is not, and GitHub writes the repo's default.
     fn merge_at(
         &self,
         caller: &Caller,
@@ -1271,16 +1272,15 @@ impl Requests for GitHub {
             pr.number
         );
         let method = if how.squash { "squash" } else { "merge" };
-        let call = Call::write(
-            Method::Put,
-            api,
-            vec![
-                Field::text("merge_method", method),
-                Field::text("commit_title", &how.title),
-                Field::text("commit_message", &how.message),
-                Field::text("sha", head_sha),
-            ],
-        );
+        let mut fields = vec![Field::text("merge_method", method)];
+        if let Some(title) = &how.title {
+            fields.push(Field::text("commit_title", title));
+        }
+        if let Some(message) = &how.message {
+            fields.push(Field::text("commit_message", message));
+        }
+        fields.push(Field::text("sha", head_sha));
+        let call = Call::write(Method::Put, api, fields);
         let doing = format!("merging pull request #{} of {path} ({method})", pr.number);
         let answer = self.0.ask(caller, &call, &doing)?;
         if answer["merged"] != Value::Bool(true) {
