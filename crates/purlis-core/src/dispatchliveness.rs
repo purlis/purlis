@@ -51,6 +51,10 @@ pub enum Restart {
     StartedAgain,
     /// Its dispatch still runs, and this app cannot reach it: no program of it runs here.
     Orphaned,
+    /// **Its dispatch was let through and its chat never started** (#8371): its record was
+    /// written before its worktree was cut, and nothing started on it. Not a restart's doing,
+    /// so never said to be one. Reached by its record's number, which a cancel takes.
+    NotStarted,
     /// This run of the app started it: there was no restart in between. A word a newer app
     /// says that this one does not know reads as this one (last, as serde asks).
     #[default]
@@ -115,12 +119,27 @@ impl Liveness {
         }
     }
 
+    /// A task whose chat never started (#8371), reached by its record alone.
+    pub fn not_started() -> Self {
+        Self {
+            restart: Restart::NotStarted,
+            ..Self::orphaned()
+        }
+    }
+
+    /// No program of it runs here and none will: orphaned by a restart, or its chat never
+    /// started.
     pub fn is_orphaned(&self) -> bool {
-        self.restart == Restart::Orphaned
+        matches!(self.restart, Restart::Orphaned | Restart::NotStarted)
     }
 
     /// The liveness in one clause, as a list row and a refusal say it.
     pub fn said(&self) -> String {
+        if self.restart == Restart::NotStarted {
+            return "its chat never started: no program of it runs under this app, and \
+                    cancelling it ends its dispatch and frees its folder"
+                .to_owned();
+        }
         if self.is_orphaned() {
             return format!(
                 "{ORPHANED_BY_RESTART}: purlis can no longer reach it, and no program of it \
@@ -147,7 +166,7 @@ impl Liveness {
             Restart::KeptRunning => said.push("it kept running across purlis's restart".into()),
             Restart::StartedAgain => said
                 .push("purlis's restart ended it and started it again on its conversation".into()),
-            Restart::Orphaned | Restart::StartedHere => {}
+            Restart::Orphaned | Restart::NotStarted | Restart::StartedHere => {}
         }
         said.join(", ")
     }

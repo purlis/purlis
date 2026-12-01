@@ -20,6 +20,8 @@
 //!   it, which is how the app holding a project's hook socket is found (#1542).
 //! - [`inside_a_chat`]: whether a process runs inside a chat (its program, its session, or
 //!   below it), for `charterd`'s refusal of a person's scope to a chat's processes (FD-27).
+//! - [`volume::uuid_of`]: the UUID of the volume a folder is on, which a clone's key names in
+//!   place of `st_dev`, which a reboot deals out again (#8359).
 //!
 //! **An unmapped uid is nobody's.** Inside a user namespace, a uid the namespace does not map
 //! reads as the overflow uid (`/proc/sys/kernel/overflowuid` on Linux, 65534 by default),
@@ -47,6 +49,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsE
 use std::path::Path;
 
 mod ancestry;
+pub mod volume;
 pub use ancestry::{
     MOST_GENERATIONS, NotOurHost, Parents, boot_time_in, inside_a_chat, judge, session_of,
     stat_parent, time_of_day, walk,
@@ -522,6 +525,41 @@ impl PrivateDirectory {
         }
         owned_by(&self.path.join(name), &found, Uid::effective())?;
         Ok(file)
+    }
+
+    /// The names in this directory, `.` and `..` aside, listed through the held descriptor, so
+    /// a directory put in its place by path is never the one listed. What each name is, is the
+    /// caller's to check as it opens it ([`PrivateDirectory::open_file`],
+    /// [`PrivateDirectory::open_dir`]), which follow no link. A name that is not UTF-8 is
+    /// passed by.
+    pub fn names(&self) -> io::Result<Vec<String>> {
+        use nix::fcntl::OFlag;
+        use nix::sys::stat::Mode;
+        let mut dir = nix::dir::Dir::openat(
+            &self.opened,
+            ".",
+            OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(io::Error::from)?;
+        let mut names = Vec::new();
+        for entry in dir.iter() {
+            let entry = entry.map_err(io::Error::from)?;
+            if let Ok(name) = entry.file_name().to_str()
+                && name != "."
+                && name != ".."
+            {
+                names.push(name.to_owned());
+            }
+        }
+        names.sort();
+        Ok(names)
+    }
+
+    /// Syncs the directory itself (`fsync` of the held descriptor), so a file made in it
+    /// survives a crash by its name.
+    pub fn sync(&self) -> io::Result<()> {
+        nix::unistd::fsync(&self.opened).map_err(io::Error::from)
     }
 
     /// The path the directory was opened by, for what is said of it.

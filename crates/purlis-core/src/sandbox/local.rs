@@ -60,6 +60,10 @@ thread_local! {
     /// The config home a test stands in for the person's, so no test reads or writes theirs.
     pub(crate) static TEST_CONFIG_HOME: std::cell::RefCell<Option<PathBuf>> =
         const { std::cell::RefCell::new(None) };
+    /// A test on this thread reads no volume's UUID, as on a volume that has none or where the
+    /// read fails ([`purlis_same_user::volume::uuid_of`]).
+    pub(crate) static TEST_NO_VOLUME_UUID: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
 }
 
 /// **A config home of the test's own**, for as long as this value lives (#3507): for a test that
@@ -124,46 +128,151 @@ pub(crate) fn config_home() -> Option<PathBuf> {
     }
 }
 
-/// **The clone's key here**: its real path, and, where it is a repository, the identity of its
-/// `.git` (device and inode), so a different repository cloned into the same folder later is
-/// another key, and takes nothing allowed for the one before.
+/// **The clone's key here**: its real path, and the identity of the folder and, where it is a
+/// repository, of its `.git` (each its volume and inode), so a different repository cloned into
+/// the same folder later is another key, and takes nothing allowed for the one before.
+///
+/// **The volume is named by its UUID where it has one** (#8359): macOS deals `st_dev` out as
+/// volumes mount, so after a reboot the same clone had another key and every record kept for it
+/// read as missing (its trust, its confirmed repos, its grants). **A volume whose UUID cannot be
+/// read** ([`purlis_same_user::volume::uuid_of`]) **keeps the key it had before #8359**, its
+/// `st_dev` beside each inode, so it is no weaker than it was, and takes no record kept under
+/// another device number. On a volume with a UUID, records kept under the older key move to this
+/// one once ([`crate::rekey`]).
 pub fn clone_key(root: &Path) -> String {
     let real = super::real(root);
     key_of(&real, &real)
 }
 
-/// The identity of `folder` itself (device and inode), so a folder made again at the same path
-/// is another one.
-fn identity_of(folder: &Path) -> String {
+/// **The clone's key now, and the keys it had before #8359** ([`legacy_keys_of`]), from one look
+/// at its folder and its `.git`. The older ones never hold the key now.
+///
+/// **`None` where the folder is not there or its volume's UUID cannot be read** (round 3 of
+/// #8442): such a clone's key holds `st_dev` as it did before #8359, so a record under another
+/// device number is another volume's and is never this clone's, and nothing is known yet of what
+/// a later look, once the UUID reads, would move.
+pub fn clone_keys(root: &Path) -> Option<(String, Vec<String>)> {
+    let real = super::real(root);
+    let (folder, git) = (seen(&real)?, seen(&real.join(".git")));
+    folder.volume.as_ref()?;
+    let now = key_from(&real, Some(&folder), git.as_ref());
+    let older = legacy_keys_of(&real, &folder, git.as_ref())
+        .into_iter()
+        .filter(|key| *key != now)
+        .collect();
+    Some((now, older))
+}
+
+/// One folder as a key names it: its device number, its inode and its volume's UUID, all read by
+/// one look at it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Seen {
+    pub(crate) dev: u64,
+    pub(crate) ino: u64,
+    pub(crate) volume: Option<String>,
+}
+
+impl Seen {
+    /// The identity a key holds: the volume's UUID and the inode, or, on a volume with none,
+    /// `st_dev` and the inode, as every key was before #8359.
+    fn identity(&self) -> String {
+        match &self.volume {
+            Some(volume) => format!("{volume}:{}", self.ino),
+            None => format!("{}:{}", self.dev, self.ino),
+        }
+    }
+}
+
+/// `folder` as a key names it ([`Seen`]), or `None` where it is not there to look at.
+fn seen(folder: &Path) -> Option<Seen> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        if let Ok(meta) = std::fs::symlink_metadata(folder) {
-            return format!("{}:{}", meta.dev(), meta.ino());
-        }
+        let meta = std::fs::symlink_metadata(folder).ok()?;
+        Some(Seen {
+            dev: meta.dev(),
+            ino: meta.ino(),
+            volume: volume_of(folder, meta.dev()),
+        })
     }
-    let _ = folder;
-    String::new()
+    #[cfg(not(unix))]
+    {
+        let _ = folder;
+        None
+    }
+}
+
+/// The UUID of the volume `folder` is on ([`purlis_same_user::volume::uuid_of`]), `dev` its
+/// `st_dev`.
+#[cfg(unix)]
+fn volume_of(folder: &Path, dev: u64) -> Option<String> {
+    #[cfg(test)]
+    if TEST_NO_VOLUME_UUID.with(std::cell::Cell::get) {
+        return None;
+    }
+    purlis_same_user::volume::uuid_of(folder, dev)
 }
 
 /// [`clone_key`] for a clone whose real path was `spelled`, its `.git` now in `at`.
 fn key_of(spelled: &Path, at: &Path) -> String {
+    key_from(spelled, seen(at).as_ref(), seen(&at.join(".git")).as_ref())
+}
+
+/// The key of `spelled` whose folder and `.git` are as seen (a folder not there, an empty
+/// identity, as before #8359; no `.git`, none).
+pub(crate) fn key_from(spelled: &Path, folder: Option<&Seen>, git: Option<&Seen>) -> String {
+    let git = git.map(Seen::identity);
+    key_with(
+        spelled,
+        &folder.map(Seen::identity).unwrap_or_default(),
+        git.as_deref(),
+    )
+}
+
+/// The key of `spelled` whose folder is `folder` and whose `.git` is `git` (each an identity as
+/// [`Seen`] or [`legacy_keys_of`] writes it; no `.git`, none).
+pub(crate) fn key_with(spelled: &Path, folder: &str, git: Option<&str>) -> String {
     use sha2::Digest;
     let mut hash = sha2::Sha256::new();
     hash.update(spelled.as_os_str().as_encoded_bytes());
     // The folder itself, which a rename keeps and a folder made again does not.
-    hash.update(format!("\0{}", identity_of(at)).as_bytes());
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if let Ok(git) = std::fs::symlink_metadata(at.join(".git")) {
-            hash.update(format!("\0{}:{}", git.dev(), git.ino()).as_bytes());
-        }
+    hash.update(format!("\0{folder}").as_bytes());
+    if let Some(git) = git {
+        hash.update(format!("\0{git}").as_bytes());
     }
     let mut key = crate::extension::hex(&hash.finalize());
     key.truncate(16);
     key
 }
+
+/// **The keys the clone at `real` had before #8359**, under each device number it could have had:
+/// its real path and the inodes of its folder and `.git` as they are now, with `st_dev` in place
+/// of the volume. On macOS a device number is `0x01000000` plus the order the volume mounted in,
+/// so the first [`LEGACY_DEVICES`] of those are tried, and the one it has now; elsewhere, only the
+/// one it has now. The one it has now is first. A key here is the clone's own only where its path
+/// and both inodes are this clone's: a record under any other key never matches.
+fn legacy_keys_of(real: &Path, folder: &Seen, git: Option<&Seen>) -> Vec<String> {
+    let now = folder.dev;
+    let mut devices = vec![now];
+    if cfg!(target_os = "macos") {
+        devices.extend(
+            (0..LEGACY_DEVICES)
+                .map(|n| 0x0100_0000 + n)
+                .filter(|dev| *dev != now),
+        );
+    }
+    devices
+        .into_iter()
+        .map(|dev| {
+            let git = git.map(|git| format!("{dev}:{}", git.ino));
+            key_with(real, &format!("{dev}:{}", folder.ino), git.as_deref())
+        })
+        .collect()
+}
+
+/// How many of macOS's device numbers [`clone_keys`] tries: volumes mounted since boot, which
+/// on a desktop are a few dozen at most.
+pub const LEGACY_DEVICES: u64 = 512;
 
 /// **This machine's file follows a project moved** from `old` (its real path then) to `new`
 /// ([`crate::localproject`]): a rename keeps the `.git`, so the file it was kept under is found
