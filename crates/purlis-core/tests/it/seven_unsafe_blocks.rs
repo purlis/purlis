@@ -1,9 +1,9 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **Six audited `unsafe` places in the whole workspace, each one the operator allowed by name.**
+//! **Seven audited `unsafe` places in the whole workspace, each one the operator allowed by name.**
 //!
-//! `unsafe_code` is `deny` rather than `forbid` for exactly five functions and one module:
+//! `unsafe_code` is `deny` rather than `forbid` for exactly six functions and one module:
 //!
 //! 1. `purlis_core::executor::inherit_nothing_else`, the `pre_exec` that closes every
 //!    descriptor an extension's program would otherwise inherit (the operator, 2026-09-23:
@@ -29,11 +29,16 @@
 //!    module so it is no seventh place. The module is allowed whole, by its one inner `allow`, because each call sits in
 //!    a small safe function of its own; every block in it carries a `SAFETY` comment just above
 //!    it, and it writes no `unsafe fn`, `impl`, `trait` or `extern`.
+//! 7. `purlis_same_user`'s `volume::apple::call`, the one `getattrlist(ATTR_VOL_UUID)` call that
+//!    names the volume a clone is on, which a clone's key holds in place of `st_dev`, which a
+//!    reboot deals out again (the operator's rulings of 2026-11-30 and 2026-12-01, #8359: a
+//!    single call behind a small safe wrapper, as for `proc_pidinfo`, made the seventh place once
+//!    `win_ffi` had landed as the sixth).
 //!
-//! `deny` can be allowed anywhere, so this is what stops a seventh allow from arriving unnoticed:
+//! `deny` can be allowed anywhere, so this is what stops an eighth allow from arriving unnoticed:
 //! it reads every Rust file in the workspace and fails on any `unsafe` block, function, impl,
-//! trait or extern, and any mention of the lint, outside those five functions and that module. A
-//! seventh is a new ruling, not an edit to [`AUDITED`] or [`AUDITED_MODULE`].
+//! trait or extern, and any mention of the lint, outside those six functions and that module. An
+//! eighth is a new ruling, not an edit to [`AUDITED`] or [`AUDITED_MODULE`].
 
 use std::path::{Path, PathBuf};
 
@@ -45,8 +50,8 @@ struct Audited {
     lines: [&'static str; 2],
 }
 
-/// The five, each named. Each is the allow on its function and that function's one block.
-const AUDITED: [Audited; 5] = [
+/// The six, each named. Each is the allow on its function and that function's one block.
+const AUDITED: [Audited; 6] = [
     Audited {
         file: "crates/purlis-core/src/executor.rs",
         function: "fn inherit_nothing_else(",
@@ -74,6 +79,11 @@ const AUDITED: [Audited; 5] = [
         file: "crates/crash-handler/src/attach.rs",
         function: "fn on_crash(",
         lines: ["unsafe_code,", "unsafe {"],
+    },
+    Audited {
+        file: "crates/same-user/src/volume.rs",
+        function: "fn call(",
+        lines: ["unsafe_code,", "let got = unsafe {"],
     },
 ];
 
@@ -243,7 +253,7 @@ fn the_audited_module_is_reached_only_by_its_one_declaration() {
 }
 
 #[test]
-fn unsafe_code_appears_only_in_the_five_audited_functions_and_the_one_module() {
+fn unsafe_code_appears_only_in_the_six_audited_functions_and_the_one_module() {
     purlis_core::unsteered!();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = Vec::new();
@@ -253,8 +263,8 @@ fn unsafe_code_appears_only_in_the_five_audited_functions_and_the_one_module() {
 
     let this = Path::new(file!()).file_name().expect("this file's name");
     let mut found = Vec::new();
-    let mut allowed: [Vec<(usize, String)>; 5] = Default::default();
-    let mut named: [Vec<usize>; 5] = Default::default();
+    let mut allowed: [Vec<(usize, String)>; 6] = Default::default();
+    let mut named: [Vec<usize>; 6] = Default::default();
     let mut module: Vec<String> = Vec::new();
     let mut declared = 0;
     for file in &files {
@@ -315,7 +325,7 @@ fn unsafe_code_appears_only_in_the_five_audited_functions_and_the_one_module() {
 
     assert!(
         found.is_empty(),
-        "unsafe code outside the six audited places (see the workspace Cargo.toml):\n{}",
+        "unsafe code outside the seven audited places (see the workspace Cargo.toml):\n{}",
         found.join("\n")
     );
     let file = AUDITED_MODULE.file;

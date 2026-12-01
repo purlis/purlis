@@ -48,7 +48,7 @@ amending the same record do not conflict (`tools/adr-amendments.mjs` holds it).
   and push them with your next change. It fetches through `gh api`, so it works from a sandboxed
   chat. **A chat never puts the `update-baselines` label on**: the label is for people, and its
   commit leaves the other checks waiting for approval (`docs/component-stories.md`, #7879).
-- **No `unsafe`, with six audited exceptions** (`unsafe_code = "deny"` workspace-wide), each
+- **No `unsafe`, with seven audited exceptions** (`unsafe_code = "deny"` workspace-wide), each
   by the operator's ruling:
   1. `purlis_core::executor::inherit_nothing_else`: the `pre_exec` hook that closes every
      descriptor above 2 in an extension's program, because nothing but code run between `fork`
@@ -75,11 +75,16 @@ amending the same record do not conflict (`tools/adr-amendments.mjs` holds it).
      2026-11-30 (#8278, ADR 0031 as amended that day): a sixth audited module, in
      `purlis-same-user`, Windows-only. It also holds G1's one call for a file's NTFS change time
      (`GetFileInformationByHandleEx`, ruling D27.1, #8346), so that is no seventh place.
+  7. `purlis_same_user`'s `volume::apple::call`: the one `getattrlist(ATTR_VOL_UUID)` call,
+     behind a safe wrapper, that names the volume a clone is on, which a clone's key holds in
+     place of `st_dev`, which macOS deals out again at each mount. Rulings of 2026-11-30 and
+     2026-12-01 (#8359): a single audited call behind a small safe wrapper, as for
+     `proc_pidinfo`, made the seventh place once `win_ffi` had landed as the sixth.
 
   Each block has a `// SAFETY:` comment (clippy's `undocumented_unsafe_blocks` is denied), and
-  `crates/purlis-core/tests/it/six_unsafe_blocks.rs` names all six and fails if `unsafe` or an
+  `crates/purlis-core/tests/it/seven_unsafe_blocks.rs` names all seven and fails if `unsafe` or an
   allow of the lint appears anywhere else, or a block appears in `win_ffi` without its count
-  there changing. A seventh is a new ruling, not an edit.
+  there changing. An eighth is a new ruling, not an edit.
 - **UI is built from the component families in `app/src/ui`, never hand-rolled markup** (ADR
   0104): each wraps its React Aria primitive once, and lint refuses a control drawn by hand. Before
   any UI work, follow [`docs/building-ui.md`](docs/building-ui.md): the families, parts, stories

@@ -18,8 +18,8 @@ use purlis_core::finished::Forges;
 use purlis_core::pieces::Who;
 use purlis_core::repocmd::Say;
 use purlis_core::sweep::{
-    self, Asked, Asker, BranchPolicy, Judge, Limits, Mark, Mode, RemovedLine, Scope, Step, Swept,
-    Trigger,
+    self, Asked, Asker, BranchPolicy, Judge, Limits, Mark, Mode, RemovedLine, Scope, Step,
+    StepKind, Swept, Trigger,
 };
 use purlis_core::worktree::git::Isolated;
 
@@ -66,14 +66,14 @@ fn registered(f: &support::Fixture, piece: &str) -> bool {
 
 /// A `Records` that keeps each step it is told, in order, and writes nothing.
 #[derive(Default)]
-struct Steps(Mutex<Vec<(Step, String)>>);
+struct Steps(Mutex<Vec<(StepKind, String)>>);
 
 impl sweep::Records for Steps {
     fn step(&self, mark: &Mark, step: Step) -> std::io::Result<()> {
         self.0
             .lock()
             .unwrap()
-            .push((step, mark.folder.piece.clone()));
+            .push((step.kind(), mark.folder.piece.clone()));
         Ok(())
     }
     fn removed(&self, _: &RemovedLine) -> std::io::Result<()> {
@@ -83,10 +83,17 @@ impl sweep::Records for Steps {
         Ok(Vec::new())
     }
     fn lock_mark(&self, _: &Mark) -> std::io::Result<Option<Held>> {
-        Ok(None)
+        // A lock of its own, so the removal may go on.
+        tempfile::tempfile().map(|file| Some(Held::locked(file)))
     }
     fn newer_version(&self) -> std::io::Result<bool> {
         Ok(false)
+    }
+    fn unreadable_marks(&self, _: &str) -> std::io::Result<Vec<sweep::UnreadableMark>> {
+        Ok(Vec::new())
+    }
+    fn unrecorded(&self) -> Option<sweep::Unrecorded> {
+        None
     }
 }
 
@@ -168,7 +175,7 @@ fn only_prune_clears_a_gone_folder_and_its_branch() {
         let done = plain(&f, "done");
         let said = format!("{mode:?}");
 
-        let (answered, words) = swept(&f, mode, &sweep::Counting::default());
+        let (answered, words) = swept(&f, mode, &sweep::Memory::new().unwrap());
 
         let said = format!("{said}\n{}\n{answered:?}", words.join("\n"));
         assert_eq!(registered(&f, "gone"), !clears, "{said}");
@@ -217,8 +224,8 @@ fn removals_run_one_at_a_time_in_link_order() {
     // Each removal is a start and an end with nothing of another between.
     assert_eq!(steps.len(), 6, "{steps:?}");
     for pair in steps.chunks(2) {
-        assert_eq!(pair[0].0, Step::Marked, "{steps:?}");
-        assert_eq!(pair[1].0, Step::Removed, "{steps:?}");
+        assert_eq!(pair[0].0, StepKind::Marked, "{steps:?}");
+        assert_eq!(pair[1].0, StepKind::Removed, "{steps:?}");
         assert_eq!(pair[0].1, pair[1].1, "{steps:?}");
     }
     let order: Vec<&str> = steps.iter().step_by(2).map(|(_, p)| p.as_str()).collect();
@@ -249,7 +256,18 @@ fn a_removal_whose_start_cannot_be_recorded_removes_nothing() {
     assert!(done.is_dir(), "{said:?}");
     assert!(has_branch(&f.clone, "done"));
     assert!(answered.removed.is_empty(), "{answered:?}");
-    assert_eq!(answered.failed.len(), 1, "{answered:?}");
+    // A state that cannot be written refuses the removal before anything moves (B-11).
+    assert!(
+        matches!(
+            answered.proposed.as_slice(),
+            [(
+                _,
+                sweep::Removal::Proposed(sweep::Because::StateUnwritable(_))
+            )]
+        ),
+        "{answered:?}"
+    );
+    // A full disk fails it as `DiskFull` instead: `a_full_disk_stops_a_removal_where_recovery_finds_it`.
 }
 
 /// Two planes alike: a finished folder, one ahead of its base, and a branch whose folder is
@@ -283,6 +301,7 @@ fn pruned(f: &support::Fixture, dry_run: bool) -> (u8, Vec<String>) {
             dry_run,
             keep_branches: false,
             forge: purlis_core::finished::Forge::none(),
+            records: &sweep::Memory::new().unwrap(),
         },
         &purlis_core::prune::Asker {
             who: &Who::here(None, None, None),
@@ -305,7 +324,7 @@ fn prune_prints_what_the_sweep_returned() {
     for dry_run in [true, false] {
         let (by_sweep, by_prune) = (a_plane_to_prune(), a_plane_to_prune());
 
-        let (answered, said) = swept(&by_sweep, prune(dry_run), &sweep::Counting::default());
+        let (answered, said) = swept(&by_sweep, prune(dry_run), &sweep::Memory::new().unwrap());
         let (code, printed) = pruned(&by_prune, dry_run);
 
         let summary = if dry_run {
@@ -386,7 +405,7 @@ fn a_chat_s_prune_is_run_by_the_app_s_broker() {
             keep_branches: true,
             repo: Some(f.repo.clone()),
         },
-        &sweep::Counting::default(),
+        &sweep::Memory::new().unwrap(),
     );
 
     assert_eq!(code, 0, "{printed:?}");

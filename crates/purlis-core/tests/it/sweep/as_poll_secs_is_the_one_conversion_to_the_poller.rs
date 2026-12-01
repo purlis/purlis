@@ -31,7 +31,7 @@ fn as_poll_secs_is_the_one_conversion_to_the_poller() {
     );
 
     let mut files = vec![root.join("src/sweep.rs")];
-    super::super::six_unsafe_blocks::rust_files(&root.join("src/sweep"), &mut files);
+    super::super::seven_unsafe_blocks::rust_files(&root.join("src/sweep"), &mut files);
     assert!(
         files.len() > 2,
         "the positive control: the sweep's files are read"

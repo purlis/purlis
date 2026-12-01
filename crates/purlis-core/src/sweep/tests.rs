@@ -172,7 +172,13 @@ fn the_counting_records_fake_sees_every_call_and_writes_nothing() {
         id: ulid::Ulid::from_parts(1, 2),
         folder: folder("smart-ide", "purlis", "fix-a"),
     };
-    seam.step(&mark, Step::Marked).expect("a counted step");
+    seam.step(
+        &mark,
+        Step::Removed {
+            ts: "2026-11-29T09:12:03Z".to_owned(),
+        },
+    )
+    .expect("a counted step");
     seam.removed(&a_line(Trigger::Prune))
         .expect("a counted line");
     assert!(seam.open_marks("smart-ide").expect("read").is_empty());
@@ -388,6 +394,7 @@ fn limits_default_holds_every_number_the_design_fixes() {
             working_tree_reread: 10 * minute,
             readers: 8,
             host_answer_within: Duration::from_secs(2),
+            reserve: 1024 * 1024,
         }
     );
     assert_eq!(

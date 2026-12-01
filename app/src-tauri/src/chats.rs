@@ -7858,6 +7858,52 @@ impl Chats {
         lock(&self.starting_as).insert(session, persona.map(str::to_owned));
     }
 
+    /// **The tasks chat `asker` dispatched whose start is still under way** (#8371), lowest
+    /// number first, each with the name its slot was reserved under, its persona, and whether
+    /// the person asked for it: what a dispatch of the same name is refused for
+    /// ([`Self::deciding_over`]), so its list lists them and a cancel takes their numbers too.
+    pub fn starting_tasks_of(&self, asker: u32) -> Vec<StartingTask> {
+        let open = lock(&self.open);
+        let mut starting: Vec<StartingTask> = lock(&self.reserved)
+            .iter()
+            .filter(|(number, _)| !open.contains_key(number))
+            .filter_map(|(number, chat)| {
+                let from = task_of(asker, *number, chat)?;
+                Some(StartingTask {
+                    number: *number,
+                    name: purlis_core::reopen::shown_name(chat, None),
+                    persona: chat.persona.clone(),
+                    by_person: from.by_person,
+                })
+            })
+            .collect();
+        starting.sort_by_key(|task| task.number);
+        starting
+    }
+
+    /// **The chat numbers held now** (#8371): every one open or still starting, and of those
+    /// the ones still starting (reserved, and not open yet).
+    pub fn numbers_held(
+        &self,
+    ) -> (
+        std::collections::HashSet<u32>,
+        std::collections::HashSet<u32>,
+    ) {
+        let open = lock(&self.open);
+        let reserved = lock(&self.reserved);
+        let starting: std::collections::HashSet<u32> = reserved
+            .keys()
+            .filter(|number| !open.contains_key(number))
+            .copied()
+            .collect();
+        let held = open
+            .keys()
+            .copied()
+            .chain(starting.iter().copied())
+            .collect();
+        (held, starting)
+    }
+
     /// Holds a slot for the persona chat that is about to start as `number`, recorded as
     /// `starting`: from now it counts toward its asking chat's tasks and its lineage, as the
     /// open chat it is about to be. Made under [`Self::deciding`], in the same hold as the
@@ -9532,6 +9578,12 @@ impl Chats {
         self.sessions.browsers_left()
     }
 
+    /// **The put back took back `kept` of [`Self::browsers_left`], and ended the rest** (#8533):
+    /// a link held only for what it ended is let go of.
+    pub(crate) fn browsers_put_back(&self, kept: &[crate::host::LeftBrowser]) {
+        self.sessions.browsers_put_back(kept);
+    }
+
     /// The second half of putting a record back: **starts** what
     /// [`Self::begin_put_back`] registered, a few at a time, the chat in front first, and
     /// answers once every one has been tried, with the ones that started.
@@ -11021,6 +11073,18 @@ fn ran_as_started(
         Some(applied) => RunSandbox::By(applied.backend_word().unwrap_or("proxy").to_owned()),
         None => RunSandbox::Off,
     }
+}
+
+/// **A task whose start is under way** (#8371), as [`Chats::starting_tasks_of`] lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartingTask {
+    /// The number its start was dealt.
+    pub number: u32,
+    /// The name its slot was reserved under.
+    pub name: String,
+    pub persona: Option<String>,
+    /// The person asked for it from the asking chat's tab (#1438): the chat owns nothing of it.
+    pub by_person: bool,
 }
 
 /// **Whether chat `number`, recorded as `chat`, is a task of chat `asker`**, and its lineage

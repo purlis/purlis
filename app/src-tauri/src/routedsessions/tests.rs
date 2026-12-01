@@ -1803,3 +1803,86 @@ fn who_is_open_in_every_host_is_told_once_each_has_said() {
     pool(Ok(OpenChats::nobody()));
     assert_eq!(heard.try_recv(), Ok(Ok(OpenChats::nobody())));
 }
+
+/// The end of a put back that took no browser back (#8533), once its let-go has run.
+fn a_put_back_that_took_nothing_back(window: &RoutedSessions) {
+    window.close_what_was_not_reattached();
+    window.browsers_put_back(&[]);
+    window.let_go_has_run();
+}
+
+/// **The host the put back made to settle a chat kept on a pool no workspace runs on now is let
+/// go of** (#8533, #4590): nothing of the window's runs there once the chat is closed.
+#[test]
+fn a_host_the_put_back_made_to_settle_a_moved_off_pools_chat_is_let_go_of() {
+    let machine = AMachine::new();
+    let kept = machine.a_chat_left_on_builds();
+    machine.moves_app_to(None);
+    let window = machine.window();
+
+    a_put_back_that_took_nothing_back(&window);
+
+    assert!(!machine.kept().contains(&kept), "the chat is settled");
+    assert_eq!(machine.builds.links_let_go(), 1);
+}
+
+/// **A host of a pool no workspace runs on now that the put back did not make to settle a chat
+/// is left alone** (#8533): a move or a start made it, and what it does is its own.
+#[test]
+fn a_host_of_a_moved_off_pool_the_put_back_did_not_make_is_left_alone() {
+    let machine = AMachine::new();
+    machine.moves_app_to(None);
+    let window = machine.window();
+    window
+        .move_in("builds", &[])
+        .expect("a move is asked of the pool");
+
+    a_put_back_that_took_nothing_back(&window);
+
+    assert_eq!(machine.builds.links_let_go(), 0);
+}
+
+/// **A chat's fresh runner is never let go of by the put back** (#8533, #4569): no workspace runs
+/// on it, and no chat may be held there now, but its own end lets it go, once its work came back.
+#[test]
+fn a_chats_fresh_runner_is_left_alone_by_the_put_back() {
+    let (world, fresh) = a_world_with_a_fresh_runner();
+    assert!(
+        !world.sessions.left_running_on(7, FRESH),
+        "asked, it has no chat there"
+    );
+    assert!(lock(&world.sessions.shared.pools).contains_key(FRESH));
+
+    a_put_back_that_took_nothing_back(&world.sessions);
+
+    assert_eq!(fresh.links_let_go(), 0);
+}
+
+/// **The end of a put back never waits on a fetch** (#8533): its let-go waits for the fetch on a
+/// thread of its own, and runs once the fetch is over. Opening the project goes on meanwhile.
+#[test]
+fn the_end_of_a_put_back_never_waits_on_a_fetch() {
+    let machine = AMachine::new();
+    machine.a_chat_left_on_builds();
+    machine.moves_app_to(None);
+    let window = Arc::new(machine.window());
+    let fetch = lock(&window.shared.fetching);
+
+    let (ended, put_back_ended) = std::sync::mpsc::channel();
+    std::thread::spawn({
+        let window = Arc::clone(&window);
+        move || {
+            window.close_what_was_not_reattached();
+            window.browsers_put_back(&[]);
+            ended.send(()).expect("the test waits");
+        }
+    });
+    put_back_ended
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the put back ends while the fetch runs");
+    assert_eq!(machine.builds.links_let_go(), 0, "not while the fetch runs");
+
+    drop(fetch);
+    window.let_go_has_run();
+    assert_eq!(machine.builds.links_let_go(), 1);
+}

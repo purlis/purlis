@@ -1,0 +1,786 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **The intent record, the mark's lock and the open marker** (A2.1, design §3.4): the real
+//! [`Records`], [`StateRecords`], over `<state>/removing/`.
+//!
+//! - **One append-only file per mark** (R-101), `<state>/removing/<mark>.jsonl`, never
+//!   rewritten. Each append reads the file's last byte first and writes `\n` before its line
+//!   where the file does not end in one, then `sync_data`; the first also syncs the folder. A
+//!   line counts only with its newline: a torn tail is dropped. An append the disk cuts short
+//!   is taken back to the length the file had, so no half line is left.
+//! - **A whole line that does not parse makes the mark unreadable** (R-102): its folder is set
+//!   aside as `Unreadable`, and nothing automatic touches it ([`Records::unreadable_marks`]).
+//! - **The open marker** (R-106) `<state>/removing/open/<ws>/<repo>/<piece>` holds the mark's
+//!   id while a removal mark is open, by [`marks_its_folder`]'s rule; a chat's check is one
+//!   `stat` ([`being_removed`]).
+//! - **The mark's lock** (R-108) `<state>/removing/<mark>.lock`, an `flock` held by whichever
+//!   process acts on the mark. Liveness is that lock alone: no pid and no clock is read.
+//! - **[`recover`]'s first two jobs** (R-107, R-515): it rebuilds `open/` from the mark files,
+//!   touching a marker only for a mark whose lock it can take, and it settles a mark left at
+//!   `marked`, ending it `released`.
+//! - **A full disk** (R-134): one reserve, `<state>/reserve`, of [`super::Limits::reserve`]
+//!   bytes, made at a mark's first line. A write that fails for `ENOSPC` deletes the reserve and
+//!   is tried once more; one that still fails stops the mark where it is, for recovery. No new
+//!   mark is taken until the reserve is made again.
+//! - **Private, and no link followed**: every folder is this user's alone and `0700`, every
+//!   file `0600`, opened through its folder's held descriptor ([`PrivateDirectory`]).
+//!
+//! Every write goes through a [`Volume`], so a test sees each sync and plays a full disk. No
+//! file here sleeps or reads the clock: a line's time is the one its writer was handed.
+
+use std::fs::File;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use purlis_same_user::PrivateDirectory;
+
+use super::{
+    Folder, IntentLine, Mark, Place, PlaceRoot, Records, Recovered, RemovedLine, STORE_V, Step,
+    StepKind, UnreadableMark, Unrecorded,
+};
+use crate::filelock::Held;
+
+/// The folder of `<state>` the intent records are in.
+pub const DIR: &str = "removing";
+
+/// The folder of [`DIR`] the open markers are in.
+pub const OPEN: &str = "open";
+
+/// The reserve's file in `<state>`.
+pub const RESERVE: &str = "reserve";
+
+/// **Where the store's writes go** (R-101, R-134): the disk, or a test's fake that counts each
+/// sync and plays a disk with no room left.
+pub trait Volume: Send + Sync {
+    /// Appends `bytes` to `file`, opened to append. On a full disk it may write part of them
+    /// before it fails.
+    fn append(&self, file: &File, bytes: &[u8]) -> io::Result<()>;
+    /// `file.sync_data()`.
+    fn sync_data(&self, file: &File) -> io::Result<()>;
+    /// Syncs the folder `dir` itself.
+    fn sync_dir(&self, dir: &PrivateDirectory) -> io::Result<()>;
+    /// Makes `bytes` the file `name` in `dir`, whole, replacing any.
+    fn put(&self, dir: &PrivateDirectory, name: &str, bytes: &[u8]) -> io::Result<()>;
+    /// Removes the file `name` from `dir`.
+    fn remove(&self, dir: &PrivateDirectory, name: &str) -> io::Result<()>;
+}
+
+/// **The disk itself.**
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RealDisk;
+
+impl Volume for RealDisk {
+    fn append(&self, mut file: &File, bytes: &[u8]) -> io::Result<()> {
+        use std::io::Write as _;
+        file.write_all(bytes)
+    }
+
+    fn sync_data(&self, file: &File) -> io::Result<()> {
+        file.sync_data()
+    }
+
+    fn sync_dir(&self, dir: &PrivateDirectory) -> io::Result<()> {
+        dir.sync()
+    }
+
+    fn put(&self, dir: &PrivateDirectory, name: &str, bytes: &[u8]) -> io::Result<()> {
+        dir.replace_file(name, bytes)
+    }
+
+    fn remove(&self, dir: &PrivateDirectory, name: &str) -> io::Result<()> {
+        dir.remove_file(name)
+    }
+}
+
+/// **A mark's file, as read.**
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MarkFile {
+    /// Every whole line, in order; a torn tail is dropped.
+    Lines(Vec<IntentLine>),
+    /// A whole line does not parse (R-102): the folder it names, where its first line names
+    /// one.
+    Unreadable(Option<Folder>),
+}
+
+/// **Whether a mark's lines keep an open marker, and for which folder** (R-106): a removal
+/// mark (its first step `marked`) with no `removed`, whose last step (a `forward_failed`
+/// aside) is not `released` or `deleted`, and that is not set aside at a place that is gone.
+/// A clearing's mark makes none, and nor does a mark set aside after `removed`. `gone` says
+/// whether a set-aside place is gone; one it cannot tell is not gone, so the marker stays.
+pub fn marks_its_folder(lines: &[IntentLine], gone: impl Fn(&Place) -> bool) -> Option<Folder> {
+    let Some(Step::Marked(marked)) = lines.first().map(|line| &line.step) else {
+        return None;
+    };
+    if lines
+        .iter()
+        .any(|line| line.step.kind() == StepKind::Removed)
+    {
+        return None;
+    }
+    match &last_step(lines)?.step {
+        Step::Released { .. } | Step::Deleted { .. } => None,
+        Step::SetAside { at, .. } if gone(at) => None,
+        _ => Some(marked.folder()),
+    }
+}
+
+/// A mark's last line that is a step: `forward_failed` is a count on the mark, not a step.
+fn last_step(lines: &[IntentLine]) -> Option<&IntentLine> {
+    lines
+        .iter()
+        .rev()
+        .find(|line| line.step.kind() != StepKind::ForwardFailed)
+}
+
+/// **Whether a chat finds `folder` being removed** (R-106, D7.9): one `stat` of its open
+/// marker under `state`, through `stat`, never following a link. Anything there is a marker;
+/// a `stat` that fails but for "not there" is an error, and the caller holds.
+pub fn being_removed_with(
+    state: &Path,
+    folder: &Folder,
+    stat: &dyn Fn(&Path) -> io::Result<std::fs::Metadata>,
+) -> io::Result<bool> {
+    let marker = state
+        .join(DIR)
+        .join(OPEN)
+        .join(&folder.ws)
+        .join(&folder.repo)
+        .join(&folder.piece);
+    match stat(&marker) {
+        Ok(_) => Ok(true),
+        Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(why) => Err(why),
+    }
+}
+
+/// [`being_removed_with`] on the disk: one `lstat`.
+pub fn being_removed(state: &Path, folder: &Folder) -> io::Result<bool> {
+    being_removed_with(state, folder, &|path| std::fs::symlink_metadata(path))
+}
+
+/// **The intent records of one `<state>`** (see the module), and the real [`Records`].
+#[derive(Clone)]
+pub struct StateRecords {
+    state: PathBuf,
+    /// The project's own state folder, which a [`PlaceRoot::Project`] place is relative to.
+    project: Option<PathBuf>,
+    volume: Arc<dyn Volume>,
+    reserve: u64,
+}
+
+impl std::fmt::Debug for StateRecords {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StateRecords")
+            .field("state", &self.state)
+            .field("project", &self.project)
+            .field("reserve", &self.reserve)
+            .finish_non_exhaustive()
+    }
+}
+
+impl StateRecords {
+    /// The records in `state`, on the disk, with the reserve [`super::Limits::reserve`] names.
+    pub fn at(state: &Path) -> Self {
+        Self::on(state, Arc::new(RealDisk), super::Limits::default().reserve)
+    }
+
+    /// The records in `state`, written through `volume`, with a reserve of `reserve` bytes.
+    pub fn on(state: &Path, volume: Arc<dyn Volume>, reserve: u64) -> Self {
+        Self {
+            state: state.to_path_buf(),
+            project: None,
+            volume,
+            reserve,
+        }
+    }
+
+    /// The same records, with the project's own state folder `project`, which a set-aside
+    /// entry's [`PlaceRoot::Project`] place is read against.
+    pub fn with_project(mut self, project: &Path) -> Self {
+        self.project = Some(project.to_path_buf());
+        self
+    }
+
+    /// `<state>`.
+    pub fn state(&self) -> &Path {
+        &self.state
+    }
+
+    /// `<state>/removing/<mark>.jsonl`.
+    pub fn file_of(&self, id: ulid::Ulid) -> PathBuf {
+        self.state.join(DIR).join(mark_file(id))
+    }
+
+    /// **Ready to take a mark** (R-134, B-11): `<state>/removing` made, and the reserve made
+    /// where it is not there. `Err` where either cannot be: `ENOSPC` is a full disk, and no new
+    /// mark is taken; anything else is a state that cannot be written.
+    pub fn ready(&self) -> io::Result<()> {
+        self.removing(true)?;
+        let state = PrivateDirectory::open(&self.state)?;
+        match state.open_file(RESERVE) {
+            Ok(file) if file.metadata()?.len() >= self.reserve => Ok(()),
+            Ok(_) => self.volume.put(&state, RESERVE, &vec![0; self.size()?]),
+            Err(why) if why.kind() == io::ErrorKind::NotFound => {
+                self.volume.put(&state, RESERVE, &vec![0; self.size()?])
+            }
+            Err(why) => Err(why),
+        }
+    }
+
+    /// Whether the reserve is there.
+    pub fn has_reserve(&self) -> io::Result<bool> {
+        match std::fs::symlink_metadata(self.state.join(RESERVE)) {
+            Ok(meta) => Ok(meta.is_file()),
+            Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(why) => Err(why),
+        }
+    }
+
+    fn size(&self) -> io::Result<usize> {
+        usize::try_from(self.reserve).map_err(io::Error::other)
+    }
+
+    /// `<state>/removing`, held: made where `make`, `None` where it is not there and not made.
+    fn removing(&self, make: bool) -> io::Result<Option<PrivateDirectory>> {
+        if make {
+            let state = PrivateDirectory::open(&self.state)?;
+            let fresh = match state.open_dir(DIR, false) {
+                Ok(_) => false,
+                Err(why) if why.kind() == io::ErrorKind::NotFound => true,
+                Err(why) => return Err(why),
+            };
+            let removing = state.open_dir(DIR, true)?;
+            // A folder just made survives a crash only once its parent is synced.
+            if fresh {
+                self.volume.sync_dir(&state)?;
+            }
+            return Ok(Some(removing));
+        }
+        // Read as Removed is read: `removing/` itself must be this user's alone and no link;
+        // `<state>` is the app state's, and is judged where it is made.
+        match PrivateDirectory::open_existing(&self.state.join(DIR)) {
+            Ok(dir) => Ok(Some(dir)),
+            Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(why) => Err(why),
+        }
+    }
+
+    /// **`write`, and on a full disk the reserve spent and `write` tried once more** (R-134).
+    fn spending_reserve(&self, write: impl Fn() -> io::Result<()>) -> io::Result<()> {
+        match write() {
+            Err(why) if why.kind() == io::ErrorKind::StorageFull => {
+                let state = PrivateDirectory::open(&self.state)?;
+                match self.volume.remove(&state, RESERVE) {
+                    Ok(()) => {}
+                    // Spent already: the write stops the mark where it is.
+                    Err(gone) if gone.kind() == io::ErrorKind::NotFound => return Err(why),
+                    Err(also) => {
+                        return Err(io::Error::new(
+                            why.kind(),
+                            format!("{why}, and the reserve could not be deleted: {also}"),
+                        ));
+                    }
+                }
+                tracing::warn!(
+                    "purlis: the disk is full, so the removal's reserve was spent to finish it"
+                );
+                write()
+            }
+            other => other,
+        }
+    }
+
+    /// **Appends `line` to its mark's file** under the newline rule (R-101): synced, the
+    /// folder synced after the first line, and a write cut short taken back.
+    fn append(&self, line: &IntentLine) -> io::Result<()> {
+        use std::os::unix::fs::FileExt as _;
+
+        let mut text = serde_json::to_vec(line).map_err(io::Error::other)?;
+        text.push(b'\n');
+        let dir = self
+            .removing(true)?
+            .ok_or_else(|| io::Error::other("the intent record's folder was not made"))?;
+        let name = mark_file(line.mark);
+        let file = dir.append_file(&name)?;
+        let len = file.metadata()?.len();
+        let mut bytes = Vec::with_capacity(text.len() + 1);
+        if len > 0 {
+            let mut last = [0u8];
+            file.read_exact_at(&mut last, len - 1)?;
+            if last != *b"\n" {
+                bytes.push(b'\n');
+            }
+        }
+        bytes.extend_from_slice(&text);
+        let written = self
+            .volume
+            .append(&file, &bytes)
+            .and_then(|()| self.volume.sync_data(&file));
+        if let Err(why) = written {
+            return match file.set_len(len) {
+                Ok(()) => Err(why),
+                Err(also) => Err(io::Error::new(
+                    why.kind(),
+                    format!("{why}, and the part written could not be taken back: {also}"),
+                )),
+            };
+        }
+        if len == 0 {
+            self.volume.sync_dir(&dir)?;
+        }
+        Ok(())
+    }
+
+    /// **Mark `id`'s file, read** (R-101, R-102): `None` where there is none.
+    pub fn read(&self, id: ulid::Ulid) -> io::Result<Option<MarkFile>> {
+        let Some(dir) = self.removing(false)? else {
+            return Ok(None);
+        };
+        read_mark(&dir, &mark_file(id))
+    }
+
+    /// Every mark file of `<state>`, read, by its id: a file that is not a mark's is passed
+    /// by, and a link is never followed.
+    pub fn marks(&self) -> io::Result<Vec<(ulid::Ulid, MarkFile)>> {
+        let Some(dir) = self.removing(false)? else {
+            return Ok(Vec::new());
+        };
+        let mut found = Vec::new();
+        // Listed through the held folder; each mark file is opened through it, never through a
+        // link, and one that is a link or not a file is an error (the caller holds).
+        for name in dir.names()? {
+            let Some(id) = name
+                .strip_suffix(".jsonl")
+                .and_then(|stem| stem.parse::<ulid::Ulid>().ok())
+            else {
+                continue;
+            };
+            if let Some(read) = read_mark(&dir, &mark_file(id))? {
+                found.push((id, read));
+            }
+        }
+        found.sort_by_key(|(id, _)| *id);
+        Ok(found)
+    }
+
+    /// Whether a set-aside place is gone; one that cannot be told is not.
+    fn gone(&self, place: &Place) -> bool {
+        let root = match place.at {
+            PlaceRoot::State => Some(self.state.as_path()),
+            PlaceRoot::Project => self.project.as_deref(),
+        };
+        let Some(root) = root else {
+            return false;
+        };
+        // Only a plain path below its root is read: one that climbs out, or is absolute, is
+        // never taken for gone.
+        let below = std::path::Path::new(&place.path)
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)));
+        if !below {
+            return false;
+        }
+        matches!(
+            std::fs::symlink_metadata(root.join(&place.path)),
+            Err(why) if why.kind() == io::ErrorKind::NotFound
+        )
+    }
+
+    /// The marker's folder `<state>/removing/open/<ws>/<repo>`, held: made where `make`.
+    fn marker_dir(&self, folder: &Folder, make: bool) -> io::Result<Option<PrivateDirectory>> {
+        let Some(removing) = self.removing(make)? else {
+            return Ok(None);
+        };
+        let mut dir = removing;
+        for name in [OPEN, folder.ws.as_str(), folder.repo.as_str()] {
+            dir = match dir.open_dir(name, make) {
+                Ok(dir) => dir,
+                Err(why) if !make && why.kind() == io::ErrorKind::NotFound => return Ok(None),
+                Err(why) => return Err(why),
+            };
+        }
+        Ok(Some(dir))
+    }
+
+    /// The mark id `folder`'s marker holds; `None` where there is none.
+    fn marker_of(&self, folder: &Folder) -> io::Result<Option<String>> {
+        use std::io::Read as _;
+        let Some(dir) = self.marker_dir(folder, false)? else {
+            return Ok(None);
+        };
+        let mut text = String::new();
+        match dir
+            .open_file(&folder.piece)
+            .and_then(|mut file| file.read_to_string(&mut text))
+        {
+            Ok(_) => Ok(Some(text)),
+            Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(why) => Err(why),
+        }
+    }
+
+    /// **The marker of mark `id` made as its lines say** (R-106): made for `folder` where
+    /// `wants`, and where not, removed if it is this mark's (another mark's is never touched).
+    fn set_marker(&self, id: ulid::Ulid, folder: &Folder, wants: bool) -> io::Result<()> {
+        let holds = self.marker_of(folder)?;
+        let mine = holds.as_deref().map(str::trim) == Some(id.to_string().as_str());
+        if wants && !mine {
+            // Another mark's marker stands while that mark is open (or cannot be read): it
+            // is never taken over.
+            if let Some(other) = holds
+                .as_deref()
+                .and_then(|text| text.trim().parse::<ulid::Ulid>().ok())
+            {
+                let open = match self.read(other)? {
+                    Some(MarkFile::Lines(lines)) => {
+                        marks_its_folder(&lines, |place| self.gone(place)).is_some()
+                    }
+                    Some(MarkFile::Unreadable(_)) => true,
+                    None => false,
+                };
+                if open {
+                    return Ok(());
+                }
+            }
+            return self.spending_reserve(|| {
+                let dir = self
+                    .marker_dir(folder, true)?
+                    .ok_or_else(|| io::Error::other("the open marker's folder was not made"))?;
+                self.volume
+                    .put(&dir, &folder.piece, id.to_string().as_bytes())
+            });
+        }
+        if !wants
+            && mine
+            && let Some(dir) = self.marker_dir(folder, false)?
+        {
+            return match self.volume.remove(&dir, &folder.piece) {
+                Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(()),
+                other => other,
+            };
+        }
+        Ok(())
+    }
+
+    /// The marker of mark `id` made as `lines` say.
+    fn mark_as(&self, id: ulid::Ulid, lines: &[IntentLine]) -> io::Result<()> {
+        let folder = match lines.first().map(|line| &line.step) {
+            Some(Step::Marked(marked)) => marked.folder(),
+            _ => return Ok(()),
+        };
+        let wants = marks_its_folder(lines, |place| self.gone(place)).is_some();
+        self.set_marker(id, &folder, wants)
+    }
+
+    /// Mark `id`'s lock, tried: `None` where another holds it.
+    fn lock(&self, id: ulid::Ulid) -> io::Result<Option<Held>> {
+        let dir = self
+            .removing(true)?
+            .ok_or_else(|| io::Error::other("the intent record's folder was not made"))?;
+        let file = dir.append_file(&format!("{id}.lock"))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(Held::locked(file))),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+            Err(std::fs::TryLockError::Error(why)) => Err(why),
+        }
+    }
+}
+
+impl Records for StateRecords {
+    /// One line appended (R-101): a mark's first line takes the reserve first, so no new mark
+    /// is taken on a disk with no room for it (R-134). Then its open marker is made or removed
+    /// as its lines now say (R-106).
+    fn step(&self, mark: &Mark, step: Step) -> io::Result<()> {
+        let first = matches!(step.kind(), StepKind::Marked | StepKind::Clearing);
+        if first {
+            self.ready()?;
+        }
+        let line = IntentLine {
+            v: STORE_V,
+            mark: mark.id,
+            step,
+        };
+        self.spending_reserve(|| self.append(&line))?;
+        match self.read(mark.id)? {
+            Some(MarkFile::Lines(lines)) => self.mark_as(mark.id, &lines),
+            // The line is written, and a torn tail before it now reads as a whole line that
+            // does not parse: the mark is unreadable, its marker stays as it is, and the
+            // caller holds (D26.11).
+            Some(MarkFile::Unreadable(_)) => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("the intent record of {} cannot be read", mark.id),
+            )),
+            None => Err(io::Error::other(format!(
+                "the intent record of {} is not there after its append",
+                mark.id
+            ))),
+        }
+    }
+
+    /// The Removed line, in the workspace its mark's `marked` names (B-3): a mark that cannot
+    /// be read writes none.
+    fn removed(&self, line: &RemovedLine) -> io::Result<()> {
+        let ws = match self.read(line.id)? {
+            Some(MarkFile::Lines(lines)) => match lines.first().map(|l| &l.step) {
+                Some(Step::Marked(marked)) => marked.ws.clone(),
+                _ => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("the mark {} begins with no marked line", line.id),
+                    ));
+                }
+            },
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("the mark {} cannot be read", line.id),
+                ));
+            }
+        };
+        let removed = super::removed::Removed::at(&self.state);
+        self.spending_reserve(|| removed.append(&ws, line))
+    }
+
+    /// The readable marks of `ws` that have not ended: their last step (a `forward_failed`
+    /// aside) is not `released`, `deleted` or `cleared`.
+    fn open_marks(&self, ws: &str) -> io::Result<Vec<Mark>> {
+        let mut open = Vec::new();
+        for (id, read) in self.marks()? {
+            let MarkFile::Lines(lines) = read else {
+                continue;
+            };
+            let Some(folder) = folder_of(&lines) else {
+                continue;
+            };
+            let ended = last_step(&lines).is_some_and(|line| {
+                matches!(
+                    line.step.kind(),
+                    StepKind::Released | StepKind::Deleted | StepKind::Cleared
+                )
+            });
+            if folder.ws == ws && !ended {
+                open.push(Mark { id, folder });
+            }
+        }
+        Ok(open)
+    }
+
+    fn unreadable_marks(&self, ws: &str) -> io::Result<Vec<UnreadableMark>> {
+        Ok(self
+            .marks()?
+            .into_iter()
+            .filter_map(|(id, read)| match read {
+                MarkFile::Unreadable(folder) => Some(UnreadableMark { id, folder }),
+                MarkFile::Lines(_) => None,
+            })
+            .filter(|mark| mark.folder.as_ref().is_none_or(|f| f.ws == ws))
+            .collect())
+    }
+
+    fn lock_mark(&self, mark: &Mark) -> io::Result<Option<Held>> {
+        self.lock(mark.id)
+    }
+
+    fn newer_version(&self) -> io::Result<bool> {
+        let folders = super::sweeper::RECORDS.map(|name| self.state.join(name));
+        super::newer_version_in(&folders.iter().map(PathBuf::as_path).collect::<Vec<_>>())
+    }
+
+    fn unrecorded(&self) -> Option<Unrecorded> {
+        None
+    }
+}
+
+/// The folder a mark's lines name: its `marked`'s or its `clearing`'s.
+fn folder_of(lines: &[IntentLine]) -> Option<Folder> {
+    match &lines.first()?.step {
+        Step::Marked(marked) => Some(marked.folder()),
+        Step::Clearing {
+            ws, repo, piece, ..
+        } => Some(Folder {
+            ws: ws.clone(),
+            repo: repo.clone(),
+            piece: piece.clone(),
+        }),
+        _ => None,
+    }
+}
+
+fn mark_file(id: ulid::Ulid) -> String {
+    format!("{id}.jsonl")
+}
+
+/// The mark file `name` in `dir`, read: `None` where it is not there.
+fn read_mark(dir: &PrivateDirectory, name: &str) -> io::Result<Option<MarkFile>> {
+    use std::io::Read as _;
+    let mut bytes = Vec::new();
+    match dir
+        .open_file(name)
+        .and_then(|mut file| file.read_to_end(&mut bytes))
+    {
+        Ok(_) => {}
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(why) => return Err(why),
+    }
+    Ok(Some(parse(&bytes)))
+}
+
+/// **A mark file's bytes, read** (R-101, R-102): the lines before the last newline, each
+/// parsed; what follows it is a torn tail, dropped. One whole line that does not parse makes
+/// the whole mark unreadable.
+pub fn parse(bytes: &[u8]) -> MarkFile {
+    let mut whole: Vec<&[u8]> = bytes.split(|b| *b == b'\n').collect();
+    // What follows the last newline: nothing, or a torn tail.
+    whole.pop();
+    let mut lines = Vec::new();
+    for line in &whole {
+        if line.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        match serde_json::from_slice::<IntentLine>(line) {
+            Ok(read) => lines.push(read),
+            Err(_) => return MarkFile::Unreadable(named_in(&whole)),
+        }
+    }
+    // A mark begins with `marked` or `clearing`: one that begins with anything else names no
+    // folder of its own, and is read as unreadable, never passed by.
+    let begins = lines
+        .first()
+        .is_none_or(|first| matches!(first.step.kind(), StepKind::Marked | StepKind::Clearing));
+    if !begins {
+        return MarkFile::Unreadable(None);
+    }
+    MarkFile::Lines(lines)
+}
+
+/// The folder an unreadable mark's first whole line names, read loosely: its `ws`, `repo`
+/// and `piece`, where it has all three as strings.
+fn named_in(lines: &[&[u8]]) -> Option<Folder> {
+    let first = lines
+        .iter()
+        .find(|line| !line.iter().all(u8::is_ascii_whitespace))?;
+    let value: serde_json::Value = serde_json::from_slice(first).ok()?;
+    let field = |name: &str| value.get(name)?.as_str().map(str::to_owned);
+    Some(Folder {
+        ws: field("ws")?,
+        repo: field("repo")?,
+        piece: field("piece")?,
+    })
+}
+
+/// **`recover`'s first two jobs** (R-107, R-515), at `ts`: for each mark whose lock it can
+/// take, the open marker made or removed as its lines say, and a mark left at `marked`
+/// settled with `released`; a marker whose mark is gone, and whose lock it can take, removed.
+/// A mark whose lock another holds is left as it is, whatever its writer's pid. An unreadable
+/// mark is left too, and named among the set aside. A write that fails for a full disk is left
+/// for the next run, and sets nothing aside.
+pub fn recover(records: &StateRecords, ts: &str) -> io::Result<Recovered> {
+    recover_between(records, ts, &mut |_| {})
+}
+
+/// [`recover`], with `between` called for each mark after it is listed and before its lock is
+/// tried: the seam a test writes through, as another process would, in that gap.
+pub fn recover_between(
+    records: &StateRecords,
+    ts: &str,
+    between: &mut dyn FnMut(ulid::Ulid),
+) -> io::Result<Recovered> {
+    let mut recovered = Recovered::default();
+    let mut known: Vec<ulid::Ulid> = Vec::new();
+    for (id, _) in records.marks()? {
+        known.push(id);
+        between(id);
+        let Some(_held) = records.lock(id)? else {
+            continue;
+        };
+        // What was listed may have moved before the lock was had: the mark is read again
+        // under it, and decided from that alone.
+        let lines = match records.read(id)? {
+            Some(MarkFile::Lines(lines)) => lines,
+            Some(MarkFile::Unreadable(_)) => {
+                recovered.set_aside.push(id.to_string());
+                continue;
+            }
+            None => continue,
+        };
+        let settles = match lines.as_slice() {
+            [only] if only.step.kind() == StepKind::Marked => folder_of(&lines),
+            _ => None,
+        };
+        let done = if let Some(folder) = settles {
+            let mark = Mark { id, folder };
+            records
+                .step(
+                    &mark,
+                    Step::Released {
+                        ts: ts.to_owned(),
+                        why: "purlis stopped before it moved the folder".to_owned(),
+                    },
+                )
+                .map(|()| recovered.settled.push(id.to_string()))
+        } else {
+            records.mark_as(id, &lines)
+        };
+        match done {
+            Ok(()) => {}
+            Err(why) if why.kind() == io::ErrorKind::StorageFull => {
+                tracing::warn!("purlis: mark {id} is left for the next run: {why}");
+            }
+            Err(why) => return Err(why),
+        }
+    }
+    for (folder, id) in markers(records)? {
+        if known.contains(&id) {
+            continue;
+        }
+        // A marker whose mark file is gone: removed only by whoever can take its lock.
+        let Some(_held) = records.lock(id)? else {
+            continue;
+        };
+        match records.set_marker(id, &folder, false) {
+            Ok(()) => {}
+            Err(why) if why.kind() == io::ErrorKind::StorageFull => {
+                tracing::warn!("purlis: a marker of {id} is left for the next run: {why}");
+            }
+            Err(why) => return Err(why),
+        }
+    }
+    Ok(recovered)
+}
+
+/// Every open marker under `<state>/removing/open`, with the id it holds; one that does not
+/// hold an id is passed by. Each folder is listed and opened through its parent's held
+/// descriptor, never through a link.
+fn markers(records: &StateRecords) -> io::Result<Vec<(Folder, ulid::Ulid)>> {
+    let Some(removing) = records.removing(false)? else {
+        return Ok(Vec::new());
+    };
+    let open = match removing.open_dir(OPEN, false) {
+        Ok(open) => open,
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(why) => return Err(why),
+    };
+    let mut found = Vec::new();
+    for ws in open.names()? {
+        let at_ws = open.open_dir(&ws, false)?;
+        for repo in at_ws.names()? {
+            let at_repo = at_ws.open_dir(&repo, false)?;
+            for piece in at_repo.names()? {
+                let folder = Folder {
+                    ws: ws.clone(),
+                    repo: repo.clone(),
+                    piece,
+                };
+                if let Some(id) = records
+                    .marker_of(&folder)?
+                    .and_then(|text| text.trim().parse::<ulid::Ulid>().ok())
+                {
+                    found.push((folder, id));
+                }
+            }
+        }
+    }
+    Ok(found)
+}
