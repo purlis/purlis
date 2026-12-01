@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796123274640,
+  "lastUpdate": 1796123431632,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -64344,6 +64344,48 @@ window.BENCHMARK_DATA = {
             "value": 101.89918800000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.302, 100.889, 101.899, 101.930, 102.454 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "18809740f60d6c3bf78eaa3393c9958b008a5ea3",
+          "message": "Runners: a restart takes back or ends the browsers on a runner that began to drain during the put back, and on a pool no workspace runs on (#8506, #8507) (#8524)\n\n* A browser on a runner that began to drain during the put back is taken back or ended there (#8506)\n\nA host routing moved off a runner that began to drain as a chat started\nduring the put back holds its link under the pool's name, so its browsers\nwere reached by neither name and only warned about. Its browsers are now\nnamed by the runner that link reached (<pool>/<runner>), and the window's\nbrowsers take one back, or end it, over a link already open to that runner\nunder either name before dialling one the relay would refuse (#4271).\nTests drive the drain through runners.json, with #8518's restarted() helper.\nADR 0068 amended (D-8506-1); changelog fragment added.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QX4XX28PM20ANSY6R98E3Y\nPurlis-Persona: steward\n\n* A restart asks a pool no workspace runs on any more for the browsers it left (#8507)\n\nA pool none of the project's workspaces runs on now is named by no setting,\nso a restart never asked it, and a browser the window left there ran on with\nno row or tab. Which pools to ask is read from the names the window keeps for\nthe project's links (window-names.json, windownames::kept): only a link under\nthat name takes back what was started there, so no new record is kept. Each\nis asked only where its runner runs now, read without waking it, its\ndraining runners too, through a host of its own: no chat starts there and\nnone is closed. One that left nothing is let go of, so its runner may\nsuspend. ADR 0068 amended (D-8507-1); plane-format names the new reader;\nchangelog fragment added.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QX4XX28PM20ANSY6R98E3Y\nPurlis-Persona: steward\n\n* Review of #8506: no browser driven over a link opened before the host started again\n\nThe window's browsers took the first link open to a draining runner before\ndialling, and a pool connection forgets links opened over an earlier window\nlink only as it dials, so after the window's host started again a browser\nthere was driven or ended over a link that led nowhere. Links are now read\nthrough links_open, which forgets those first. A chat's fresh runner, which\nnever drains, is no longer looked for among the pool's links.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QX4XX28PM20ANSY6R98E3Y\nPurlis-Persona: steward\n\n* Review of #8507: a moved-off pool's runners are read as asked, and each that left nothing let go of\n\nThe draining runners of a pool no workspace runs on were asked and their\nlinks kept for the window's life though they left nothing, and a moved-off\npool's browsers were read again after the ask, one pool after another, a\nsecond wait for a runner not reached. Each such runner, the pool's or a\ndraining one, now has what it left read as it is asked, in parallel, and is\nlet go of then where it left nothing. ADR 0068's D-8507-1 records that one\nthat left a browser keeps its link while the window runs, even where the\nput back ends it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8QX4XX28PM20ANSY6R98E3Y\nPurlis-Persona: steward\n\n* Review of #8506: the routing's own-method list names stayed_on\n\nstayed_on is asked by the routing of each host it left on a draining runner,\nnever of the routing itself, so the guard that every SessionHost method is\nsaid by the routing or named as a host's own names it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8QX4XX28PM20ANSY6R98E3Y\nPurlis-Persona: steward\n\n* Review of #8507: the routing's own-method list names let_go_of_its_link\n\nlet_go_of_its_link is asked by the routing of a host it made to ask a pool\nno workspace runs on now, never of the routing itself.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8QX4XX28PM20ANSY6R98E3Y\nPurlis-Persona: steward\n\n* Review of #8507: a moved-off pool's draining runner a chat came back on keeps its link\n\nA kept chat whose record names a pool no workspace runs on now, found on its\ndraining runner, is held on the host routing asks that runner through. The\nrestart's ask then read that host's browsers and, finding none, let go of\nits link, the one the chat runs over: it was ended and dialled again. A host\na chat came back on is now only held there, its link kept, and its browsers\nread with the rest of the hosts left on a draining runner.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8QX4XX28PM20ANSY6R98E3Y\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T09:58:38Z",
+          "tree_id": "3b9c1b73c2f4833432997632d4fcc44d43816e36",
+          "url": "https://github.com/purlis/purlis/commit/18809740f60d6c3bf78eaa3393c9958b008a5ea3"
+        },
+        "date": 1796123422450,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6977500000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.696, 0.697, 0.698, 0.707, 0.708 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5844405,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.455, 16.501, 16.584, 16.617, 16.637 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.1163865,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.105, 101.457, 102.116, 102.188, 103.323 ms"
           }
         ]
       }
