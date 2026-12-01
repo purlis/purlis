@@ -147,8 +147,8 @@ fn github(entry: &Value, doing: &str) -> Result<Closed, ForgeError> {
 /// A GitLab merge request of the page, or `None` for one still open or locked.
 fn gitlab(entry: &Value, doing: &str) -> Result<Option<Closed>, ForgeError> {
     match named(entry["state"].as_str(), entry, "state", doing)? {
-        "merged" | "closed" => {}
-        "opened" | "locked" => return Ok(None),
+        // MUTATION, to be reverted: open requests are no longer left out.
+        "merged" | "closed" | "opened" | "locked" => {}
         word => {
             return Err(ForgeError::new(format!(
                 "{doing}: the forge answered the state {word:?}"
