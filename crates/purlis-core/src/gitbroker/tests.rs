@@ -561,7 +561,13 @@ fn a_repos_own_include_or_credential_helper_is_refused_by_name() {
         let refused = git::isolated(&git::Isolated::default(), || runs_a_program(&repo))
             .map(|_| ())
             .expect_err("refused");
-        assert!(refused.contains(&format!("`{key}`")), "{refused}");
+        // A helper is named by its whole line (#8538).
+        let named = if key == "credential.helper" {
+            format!("`{key} = {value}`")
+        } else {
+            format!("`{key}`")
+        };
+        assert!(refused.contains(&named), "{refused}");
         crate::testgit::run(&repo, &["config", "--local", "--unset", key]);
     }
     // The helper purlis's own git policy writes into every clone it makes is not refused.
@@ -1199,4 +1205,214 @@ fn a_chats_save_in_a_project_that_signs_every_save_is_committed_unsigned_and_say
     assert_eq!(last_subject(&root), "from a chat");
     let commit = crate::testgit::run(&root, &["cat-file", "commit", "HEAD"]).out;
     assert!(!commit.contains("\ngpgsig "), "{commit}");
+}
+
+// ---- a clone's own credential helper (#8538) ----------------------------------------------
+
+/// A helper that leaves `ran` behind when git runs it, and answers nothing.
+#[cfg(unix)]
+fn a_helper_leaving(dir: &Path, ran: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let helper = dir.join("helper.sh");
+    std::fs::write(&helper, format!("#!/bin/sh\ntouch '{}'\n", ran.display())).unwrap();
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    helper
+}
+
+/// A clone with purlis's own helper, an extra helper that leaves `ran` behind, the absolute-path
+/// spelling `glab auth setup-git` writes, and a helper kept for one URL.
+#[cfg(unix)]
+fn a_clone_with_extra_helpers(root: &Path) -> (PathBuf, PathBuf) {
+    let (repo, _) = a_repo_asking_for_a_filter(root);
+    let ran = root.join("helper-ran");
+    let helper = a_helper_leaving(root, &ran);
+    for (key, value) in [
+        ("credential.helper", "!gh auth git-credential".to_owned()),
+        ("credential.helper", format!("!{}", helper.display())),
+        (
+            "credential.helper",
+            "!/opt/homebrew/bin/glab auth git-credential".to_owned(),
+        ),
+        (
+            "credential.https://example.invalid.helper",
+            format!("!{}", helper.display()),
+        ),
+    ] {
+        crate::testgit::run(&repo, &["config", "--local", "--add", key, &value]);
+    }
+    (repo, ran)
+}
+
+/// What git asks a clone's helpers for `example.invalid` under the isolation this thread holds.
+fn credential_asked(repo: &Path) {
+    let _ = git::run_with_input(
+        repo,
+        &["credential", "fill"],
+        b"protocol=https\nhost=example.invalid\n\n".to_vec(),
+        git::READ,
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_clone_with_extra_helpers_is_checked_for_a_local_operation_and_none_of_them_runs() {
+    let (_dir, root) = tree();
+    let (repo, ran) = a_clone_with_extra_helpers(&root);
+    // The helper does run where nothing resets it: what the reset below is proved against.
+    git::isolated(&git::Isolated::default(), || credential_asked(&repo));
+    assert!(
+        ran.exists(),
+        "the test's helper never runs, so it proves nothing"
+    );
+    std::fs::remove_file(&ran).unwrap();
+
+    let found = in_a_checked_clone_for(
+        &root,
+        "alpha",
+        "widget",
+        &git::Isolated::default(),
+        Reaches::Local,
+        || credential_asked(&repo),
+    );
+
+    assert_eq!(found, Ok(()));
+    assert!(
+        !ran.exists(),
+        "a clone's own helper ran for a local operation"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_helper_that_is_not_the_policys_is_refused_for_a_network_operation_naming_its_line() {
+    let (_dir, root) = tree();
+    let (repo, ran) = a_clone_with_extra_helpers(&root);
+    let helper = root.join("helper.sh");
+
+    let refused = git::isolated(&git::Isolated::default(), || {
+        checked_repo_for(&repo, Reaches::Network { root: Some(&root) })
+    })
+    .map(|_| ())
+    .expect_err("refused");
+
+    // The exact line, where it comes from, and how to list them all.
+    assert!(
+        refused.contains(&format!("`credential.helper = !{}`", helper.display())),
+        "{refused}"
+    );
+    assert!(
+        refused.contains(&format!("(file:{}/.git/config)", repo.display())),
+        "{refused}"
+    );
+    assert!(
+        refused.contains("git config --show-origin --get-all credential.helper"),
+        "{refused}"
+    );
+    assert!(refused.contains("only that line"), "{refused}");
+    assert!(!refused.contains("remove the key"), "{refused}");
+    assert!(!ran.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_real_forge_cli_by_its_absolute_path_is_the_policys_helper_and_nothing_else_is() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(dir.path()).unwrap();
+    let bin = base.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let gh = bin.join("gh");
+    std::fs::write(&gh, "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let glab = bin.join("glab");
+    std::fs::write(&glab, "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&glab, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let found = |cli: &str| Some(bin.join(cli));
+    let helper = |path: &Path| format!("!{} auth git-credential", path.display());
+
+    // The binary the policy would run, as `glab auth setup-git` and purlis itself spell it.
+    for value in [
+        helper(&gh),
+        helper(&glab),
+        format!("!'{}' auth git-credential", gh.display()),
+    ] {
+        assert!(is_the_real_cli_helper(&value, &found, &[]), "{value}");
+    }
+    // The bare spellings stay the policy's, as they always were.
+    assert!(is_the_policys_helper(
+        "credential.helper",
+        "!gh auth git-credential",
+        None
+    ));
+
+    // Anywhere a chat can write, never: the very same binary refused.
+    assert!(!is_the_real_cli_helper(
+        &helper(&gh),
+        &found,
+        std::slice::from_ref(&base)
+    ));
+    // Not the binary the policy would use: another gh, or none found.
+    let elsewhere = base.join("other");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let other_gh = elsewhere.join("gh");
+    std::fs::copy(&gh, &other_gh).unwrap();
+    assert!(!is_the_real_cli_helper(&helper(&other_gh), &found, &[]));
+    assert!(!is_the_real_cli_helper(&helper(&gh), &|_: &str| None, &[]));
+    // A file its owner may still change is not taken.
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(!is_the_real_cli_helper(&helper(&gh), &found, &[]));
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // Anything but the exact helper line: a relative path, another verb, more words, another
+    // program named like one.
+    for value in [
+        "!bin/gh auth git-credential".to_owned(),
+        format!("!{} auth status", gh.display()),
+        format!("!{} auth git-credential --x", gh.display()),
+        format!("!{} auth git-credential; touch x", gh.display()),
+        format!("{} auth git-credential", gh.display()),
+        format!("!{}/../bin/gh auth git-credential", bin.display()),
+    ] {
+        assert!(!is_the_real_cli_helper(&value, &found, &[]), "{value}");
+    }
+    let sh = bin.join("sh");
+    std::fs::copy(&gh, &sh).unwrap();
+    assert!(!is_the_real_cli_helper(
+        &helper(&sh),
+        &|_: &str| Some(sh.clone()),
+        &[]
+    ));
+}
+
+#[test]
+fn only_a_branch_folders_rebase_or_merge_gone_on_or_put_back_reaches_this_machine_alone() {
+    use crate::hookwire::UpdateStep;
+    let root = Path::new("/project");
+    let update = |step| GitWork::WorktreeUpdate {
+        repo: "widget".to_owned(),
+        piece: "p1".to_owned(),
+        step,
+    };
+    for step in [UpdateStep::Continue, UpdateStep::Abort] {
+        assert_eq!(reaches_for(root, &update(step)), Reaches::Local);
+    }
+    let network = Reaches::Network { root: Some(root) };
+    for work in [
+        update(UpdateStep::Start { base: None }),
+        update(UpdateStep::Merge {
+            base: None,
+            take_base_baselines: false,
+        }),
+        update(UpdateStep::FetchOnly),
+        GitWork::WorktreePush {
+            repo: "widget".to_owned(),
+            piece: "p1".to_owned(),
+            lease: false,
+        },
+        GitWork::CloneUpdate {
+            repo: "widget".to_owned(),
+            step: UpdateStep::Continue,
+        },
+    ] {
+        assert_eq!(reaches_for(root, &work), network, "{work:?}");
+    }
 }
