@@ -167,26 +167,31 @@ pub async fn repos_model(
     window: tauri::Window,
     plane: PlaneId,
 ) -> Result<ReposModel, String> {
-    answer(&planes, &viewers, window.label(), plane).await
+    let read = asked(&planes, &viewers, window.label(), &plane)?;
+    crate::answer("repos_model", READING, read).await
 }
 
-/// [`repos_model`], asked by the window labelled `window`.
-pub(crate) async fn answer(
+/// What [`repos_model`]'s door says it is doing.
+pub(crate) const READING: &str = "reading the branch folders";
+
+/// **What [`repos_model`] reads off the window's thread**, asked by the window labelled
+/// `window`, which holds the view open from here on: the model, and the generation of the last
+/// event sent, read together.
+pub(crate) fn asked(
     planes: &Planes,
     viewers: &Viewers,
     window: &str,
-    plane: PlaneId,
-) -> Result<ReposModel, String> {
-    let held = planes.held(&plane)?;
-    viewers.holds(window, &plane);
-    crate::answer("repos_model", "reading the branch folders", move || {
+    plane: &PlaneId,
+) -> Result<impl FnOnce() -> Result<ReposModel, String> + Send + 'static, String> {
+    let held = planes.held(plane)?;
+    viewers.holds(window, plane);
+    Ok(move || {
         let (generation, model) = held.repos_answered(|| assembled(held.sweeper_seen().as_ref()));
         Ok(ReposModel {
             generation,
             ..model
         })
     })
-    .await
 }
 
 #[cfg(test)]
