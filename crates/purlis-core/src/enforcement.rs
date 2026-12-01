@@ -994,7 +994,20 @@ pub fn committed_files(root: &Path, files: &[&[&'static str]]) -> Vec<Committed>
             return every(Committed::NoHead { repository: false });
         }
         // `--verify --quiet` exits 1 with nothing said where there is no commit yet.
+        // A `HEAD` that names something (a missing object, say) is a commit git could not read,
+        // never a repository with none yet.
         Ok(run) if run.code == Some(1) && run.err.trim().is_empty() => {
+            let names_something = matches!(
+                run_as_written(root, &["rev-parse", "--verify", "--quiet", "HEAD"], GIT_WAIT),
+                Ok(head) if head.ok()
+            );
+            if names_something {
+                return every(Committed::Unread {
+                    file: None,
+                    why: "git could not read the project's last commit: HEAD names no commit"
+                        .to_owned(),
+                });
+            }
             return every(Committed::NoHead { repository: true });
         }
         _ => {
@@ -1131,11 +1144,23 @@ fn tree_entries(mut tree: &[u8], format: ObjectFormat) -> Option<Entries<'_>> {
 /// git names them (`rev-parse --show-prefix`, which spells a decomposed name as the tree does);
 /// the error is the sentence for a Notice where git could not, or where `root` is in the git
 /// directory, which has no entry in any tree.
+///
+/// **The top is purlis's own** ([`crate::worktree::link`]), never the repository's
+/// configuration: git is asked with its work tree pinned there, as
+/// [`crate::worktree::git::run_as_written`] pins it, so `core.worktree` moves nothing. Each
+/// folder on the way must be a real folder, no symbolic link, and the last the plane's own, so no
+/// link makes another folder's file the plane's.
 fn folders_to(root: &Path) -> Result<Vec<String>, String> {
+    use crate::worktree::link::{self, Check, Link};
     let bad = || "git could not say where the plane is in its repository".to_owned();
+    let top = match link::of(root, Check::Whole) {
+        Ok(Link::Clone { top } | Link::Linked { top, .. }) => top,
+        _ => return Err(bad()),
+    };
+    let pinned = format!("--work-tree={}", top.display());
     let run = crate::worktree::git::run(
         root,
-        &["rev-parse", "--is-inside-git-dir", "--show-prefix"],
+        &[&pinned, "rev-parse", "--is-inside-git-dir", "--show-prefix"],
         GIT_WAIT,
     )
     .map_err(|_| bad())?;
@@ -1153,16 +1178,18 @@ fn folders_to(root: &Path) -> Result<Vec<String>, String> {
         .filter(|folder| !folder.is_empty())
         .map(str::to_owned)
         .collect();
-    // git's answer is checked against the top purlis finds itself ([`crate::worktree::link`]):
-    // the folders must lead from it to the plane's own folder, so no repository configuration
-    // (`core.worktree`, say) makes another folder's file the plane's.
-    use crate::worktree::link::{self, Check, Link};
-    let top = match link::of(root, Check::Whole) {
-        Ok(Link::Clone { top } | Link::Linked { top, .. }) => top,
-        _ => return Err(bad()),
-    };
-    let named = folders.iter().fold(top, |at, folder| at.join(folder));
-    match (std::fs::canonicalize(named), std::fs::canonicalize(root)) {
+    let mut at = top;
+    for folder in &folders {
+        if matches!(folder.as_str(), "." | "..") {
+            return Err(bad());
+        }
+        at.push(folder);
+        match std::fs::symlink_metadata(&at) {
+            Ok(meta) if meta.file_type().is_dir() => {}
+            _ => return Err(bad()),
+        }
+    }
+    match (std::fs::canonicalize(&at), std::fs::canonicalize(root)) {
         (Ok(named), Ok(here)) if named == here => Ok(folders),
         _ => Err(bad()),
     }

@@ -1584,8 +1584,8 @@ fn a_head_whose_commit_is_missing_is_strict_not_a_project_that_says_nothing() {
 #[test]
 fn a_work_tree_the_config_moves_never_makes_another_folders_file_the_planes() {
     // `core.worktree` names the plane's folder as the top, so git, asked in it, says it is at
-    // the top, and its `charter.toml` would be the top's (looser) one. The plane's folder is
-    // found below the top `.git` stands in, so the read does not complete: strict.
+    // the top, and its `charter.toml` would be the top's (looser) one. The top is where `.git`
+    // stands, whatever the configuration says, so the plane's own file is read.
     let _home = OwnConfigHome::new();
     let top = plane("[policy]\ntemplate = \"open\"\n", None);
     let below = top.path().join("below");
@@ -1604,7 +1604,85 @@ fn a_work_tree_the_config_moves_never_makes_another_folders_file_the_planes() {
         &["config", "core.worktree", below.to_str().expect("utf-8")],
     );
     assert!(moved.status.success(), "{moved:?}");
-    assert!(manifest_at_head(&below).is_err());
+    assert_eq!(
+        manifest_at_head(&below),
+        Ok(Some("[policy]\ntemplate = \"strict\"\n".to_owned()))
+    );
+}
+
+/// Commits all of `top`, a new repository.
+fn committed_repository(top: &Path) {
+    for args in [&["init", "-q"][..], &["add", "."], &COMMIT] {
+        let ran = git_in(top, args);
+        assert!(ran.status.success(), "{args:?}: {ran:?}");
+    }
+}
+
+#[test]
+fn a_link_beside_a_moved_work_tree_never_makes_another_folders_file_the_planes() {
+    // `core.worktree` names `a`, and `b` at the top is a link to `a/b`, the plane's folder: git
+    // asked in the plane under that configuration says `b/`, which also leads to the plane's
+    // folder, through the link. The committed `b/charter.toml` is not the plane's file.
+    let _home = OwnConfigHome::new();
+    let top = plane("", None);
+    let open = "[policy]\ntemplate = \"open\"\n";
+    let strict = "[policy]\ntemplate = \"strict\"\n";
+    let plane_folder = top.path().join("a").join("b");
+    std::fs::create_dir_all(&plane_folder).expect("a/b");
+    std::fs::write(plane_folder.join("charter.toml"), strict).expect("the plane's file");
+    std::fs::create_dir(top.path().join("b")).expect("b");
+    std::fs::write(top.path().join("b").join("charter.toml"), open).expect("another file");
+    committed_repository(top.path());
+    std::fs::remove_dir_all(top.path().join("b")).expect("b gone");
+    std::os::unix::fs::symlink(Path::new("a").join("b"), top.path().join("b")).expect("the link");
+    let a = top.path().join("a");
+    let moved = git_in(
+        top.path(),
+        &["config", "core.worktree", a.to_str().expect("utf-8")],
+    );
+    assert!(moved.status.success(), "{moved:?}");
+    assert_eq!(manifest_at_head(&plane_folder), Ok(Some(strict.to_owned())));
+}
+
+#[test]
+fn a_work_tree_moved_above_the_top_never_reads_the_planes_files_as_absent() {
+    // `core.worktree` names the folder above the top, and a link in the top names the top
+    // itself: git asked at the top says `<top's name>/`, which the tree has no folder for, so
+    // every file would read as one the project does not have.
+    let _home = OwnConfigHome::new();
+    let holder = tempfile::tempdir().expect("a folder");
+    let top = holder.path().join("project");
+    std::fs::create_dir(&top).expect("the top");
+    let strict = "[policy]\ntemplate = \"strict\"\n";
+    std::fs::write(top.join("charter.toml"), strict).expect("the plane's file");
+    committed_repository(&top);
+    std::os::unix::fs::symlink(".", top.join("project")).expect("the link");
+    let moved = git_in(
+        &top,
+        &[
+            "config",
+            "core.worktree",
+            holder.path().to_str().expect("utf-8"),
+        ],
+    );
+    assert!(moved.status.success(), "{moved:?}");
+    assert_eq!(manifest_at_head(&top), Ok(Some(strict.to_owned())));
+}
+
+#[test]
+fn a_head_that_names_a_missing_object_is_unread_not_a_repository_with_no_commit() {
+    let _home = OwnConfigHome::new();
+    let root = a_committed_plane("[policy]\ntemplate = \"open\"\n");
+    let branch = git_in(root.path(), &["symbolic-ref", "HEAD"]);
+    let branch = String::from_utf8(branch.stdout).expect("utf-8");
+    std::fs::write(
+        root.path().join(".git").join(branch.trim()),
+        "1234567890123456789012345678901234567890\n",
+    )
+    .expect("a dangling HEAD");
+    let names: Vec<&'static str> = crate::names::PLANE_MANIFEST.spellings().collect();
+    let read = committed_text(root.path(), &names);
+    assert!(matches!(read, Committed::Unread { .. }), "{read:?}");
 }
 
 #[test]
