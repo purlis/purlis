@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796101685947,
+  "lastUpdate": 1796102755820,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -63966,6 +63966,48 @@ window.BENCHMARK_DATA = {
             "value": 101.54998649999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.992, 101.074, 101.550, 101.935, 102.065 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "5b96d0feb3d10d56bcc454248d5160571df27903",
+          "message": "A chat ended with its runner offers no Resume or Restart, and a put-back one says so in its pane (#8486) (#8515)\n\n* A chat ended with its runner offers no Resume or Restart, and a put-back one says so in its pane (#8486)\n\nThe ended band, the pane's menu and the palette read the catalogue's Restart chat row, which\nwas offered for every chat but a shell. The core now tells the window, on the chat's row, why\na chat may never be started on its conversation again (Unresumable: its runner went while it\nwas open, its pool was forgotten, or a launch put it back ended with its runner), and the row\nis not offered. The core refuses a restart for all three, at runtime as at a launch.\n\nA chat put back ended with its runner has no program, so its pane draws how it ended in\nHostLostNotice's words in place of a terminal that said 'session N is not running'.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QPWHY3S5JJQZSK3MTTW1EY\nPurlis-Persona: steward\n\n* Start fresh stays offered for a chat ended with its runner; a narrow-pane story; a put-back band test (#8486)\n\nStart fresh starts a new conversation, which the core allows, so its row reads whether the chat\nhas a conversation at all (conversational), not whether it can be restarted on it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QPWHY3S5JJQZSK3MTTW1EY\nPurlis-Persona: steward\n\n* Baselines for the chat ended with its runner stories, drawn by #8515's stories run (#8486)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QPWHY3S5JJQZSK3MTTW1EY\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T04:47:12Z",
+          "tree_id": "42fc700bcee89a7f51538d8056fa458b6d29a5c5",
+          "url": "https://github.com/purlis/purlis/commit/5b96d0feb3d10d56bcc454248d5160571df27903"
+        },
+        "date": 1796102749073,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.552643,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.543, 0.550, 0.553, 0.568, 0.583 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.391074,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.142, 16.169, 16.391, 16.421, 16.459 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.16303500000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.062, 100.274, 101.163, 101.199, 102.547 ms"
           }
         ]
       }
