@@ -47,7 +47,9 @@ fn read_uuid(_path: &Path, _dev: u64) -> Option<String> {
     None
 }
 
-/// `bytes` as a UUID is written: lower-case hex, hyphenated 8-4-4-4-12.
+/// `bytes` as a UUID is written: lower-case hex, hyphenated 8-4-4-4-12. Only macOS reads a UUID
+/// as raw bytes; Linux reads it already written, from `/dev/disk/by-uuid`.
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn hyphenated(bytes: &[u8; 16]) -> String {
     let mut out = String::with_capacity(36);
     for (i, byte) in bytes.iter().enumerate() {
