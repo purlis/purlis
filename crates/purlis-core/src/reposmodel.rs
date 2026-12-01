@@ -495,8 +495,28 @@ impl Size {
     /// relaunch (`stale`), `NotMeasured`; else `Known`, `stale` until it is measured again. The
     /// build outputs are those purlis may clear ([`crate::measure::Kind::clears`]).
     pub fn of(kept: Option<&crate::measure::sizes::FolderSizes>, stale: bool) -> Size {
-        let _ = (kept, stale);
-        Size::NotMeasured
+        let Some(kept) = kept else {
+            return Size::NotMeasured;
+        };
+        let (Some(total), Some(build_outputs)) = (kept.total, kept.build_outputs) else {
+            return if stale {
+                Size::NotMeasured
+            } else {
+                Size::Failed
+            };
+        };
+        let measured_at = i64::try_from(kept.measured_at)
+            .ok()
+            .and_then(|ms| Timestamp::from_millisecond(ms).ok())
+            .unwrap_or(Timestamp::UNIX_EPOCH);
+        // Bytes cross as `f64` (design §7.1): exact to 2^53, some 9 PB.
+        #[expect(clippy::cast_precision_loss, reason = "bytes are f64 in the bindings")]
+        Size::Known {
+            total: total as f64,
+            build_outputs: build_outputs as f64,
+            measured_at,
+            stale,
+        }
     }
 
     /// Whether this size is one a figure waits on: not measured yet, or failed. A row with no
@@ -778,17 +798,32 @@ impl FirstReadings {
 /// **What `rows` add up to** (C94): each read row counted once, in its state's count; a row
 /// not read yet adds nothing.
 ///
-/// Phase 1 counts the rows and the unmeasured ones; the sizes and what can go are phase 2's
-/// M1 (map #7990). A finished row that would go now (`Due` or `Proposed`) counts in
-/// `finished_can_go`, a held one in `finished_held`, and a set-aside one in `set_aside`; each
-/// is in `finished` too. A removing row is in no count.
+/// A finished row that would go now (`Due` or `Proposed`) counts in `finished_can_go`, a held
+/// one in `finished_held`, and a set-aside one in `set_aside`; each is in `finished` too. A
+/// removing row is in no count.
+///
+/// **The sizes** (D2, design §7.1, C36). `unmeasured` counts the read rows whose size is
+/// [`Size::unmeasured`]: a row with no folder has nothing to measure. `can_go` is
+/// `can_go_finished + can_go_build_outputs`:
+/// - `can_go_finished`, the measured size of every Finished folder whose
+///   [`Removal::goes_now`] is true, so a held or restored folder not worked in since is out;
+/// - `can_go_build_outputs`, the build outputs ([`Kind::Harness`] never among them) of every
+///   other read folder that is there, is not being removed, and that no chat is mid-turn in,
+///   as `mid_turn` says.
+///
+/// Each is `None` while any row it needs is unmeasured, and `bytes` while any read row is.
+/// `dormant` and its figures are phase 4's E1 and E2.
+///
+/// [`Kind::Harness`]: crate::measure::Kind::Harness
 pub fn tally<'a>(
     rows: impl IntoIterator<Item = &'a FolderRow>,
     mid_turn: &dyn Fn(&FolderRow) -> bool,
 ) -> (Counts, Totals) {
-    let _ = mid_turn;
     let mut counts = Counts::default();
     let mut totals = Totals::default();
+    let mut bytes = Some(0.0);
+    let mut finished = Some(0.0);
+    let mut outputs = Some(0.0);
     for row in rows {
         let count = match &row.state {
             FolderState::NotRead => continue,
@@ -802,8 +837,8 @@ pub fn tally<'a>(
                     Removal::Due | Removal::Proposed(_) => counts.finished_can_go += 1,
                     Removal::Held { .. } => counts.finished_held += 1,
                     Removal::SetAside { .. } => counts.set_aside += 1,
-                    // Left out of what can go now: not worked in, young, on another disk,
-                    // retrying or failed (design §2.2); M1 decides each against `can_go`.
+                    // Left out of Remove N: not worked in, young, on another disk, retrying or
+                    // failed (design §2.2). `can_go_finished` reads `goes_now` alone.
                     Removal::NotWorkedIn { .. }
                     | Removal::Young { .. }
                     | Removal::OtherDisk
@@ -820,11 +855,38 @@ pub fn tally<'a>(
             *count += 1;
         }
         totals.folders += 1;
-        if !matches!(row.size, Size::Known { .. }) {
+        let figures = match &row.size {
+            Size::NoFolder => continue,
+            Size::NotMeasured | Size::Failed => None,
+            Size::Known {
+                total,
+                build_outputs,
+                ..
+            } => Some((*total, *build_outputs)),
+        };
+        if figures.is_none() {
             totals.unmeasured += 1;
         }
+        bytes = add(bytes, figures.map(|(total, _)| total));
+        match &row.state {
+            FolderState::Finished(removal) if removal.goes_now() => {
+                finished = add(finished, figures.map(|(total, _)| total));
+            }
+            FolderState::Removing { .. } => {}
+            _ if mid_turn(row) => {}
+            _ => outputs = add(outputs, figures.map(|(_, outputs)| outputs)),
+        }
     }
+    totals.bytes = bytes;
+    totals.can_go_finished = finished;
+    totals.can_go_build_outputs = outputs;
+    totals.can_go = add(finished, outputs);
     (counts, totals)
+}
+
+/// `sum` and `one`, unknown while either is.
+fn add(sum: Option<f64>, one: Option<f64>) -> Option<f64> {
+    Some(sum? + one?)
 }
 
 #[cfg(test)]
