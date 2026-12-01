@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796163734365,
+  "lastUpdate": 1796165498922,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -4292,6 +4292,78 @@ window.BENCHMARK_DATA = {
             "value": 42.5,
             "unit": "ms",
             "extra": "median of 10 switches: 38, 45, 43, 41, 44, 42, 40, 44, 44, 41 ms; worst 45 ms; commit d53c997e7353ccd40ac35e40096deab105995707, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "8eb20d429a276c6fd4fe6936b32cd99eb262c2fb",
+          "message": "A2.1: each removal has its own append-only record, open marker and lock; a full disk stops it where recovery finds it (#8140) (#8552)\n\n* A2.1 tests: the intent record, its lock and marker, a full disk, no data home and an unwritable state (#8140)\n\nOne test per R-ID of A2.1 (R-101, R-102, R-103, R-106, R-107, R-108, R-515, R-134/R-550,\nR-135, R-061/R-156, B-11, B-3) and R-526's intent-record cases. A1's prune and sweep tests move\nonto the Memory fake, whose mark locks are real, and onto the typed Step.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RFHMVR3MPFZ825E4974D3C\nPurlis-Persona: steward\n\n* A2.1: each removal has its own append-only record, open marker and lock; a full disk stops it where recovery finds it (#8140)\n\n- sweep::intent::StateRecords, the real Records: <state>/removing/<mark>.jsonl under the\n  newline rule (sync_data per append, the folder synced after the first line, a write cut short\n  taken back); a whole line that does not parse makes the mark unreadable and sets its folder\n  aside; open/<ws>/<repo>/<piece> markers by R-106's rule; <mark>.lock flocks; one 1 MB reserve\n  spent on ENOSPC, and no new mark until it is back. Private, and no link followed.\n- sweep::intent::recover: rebuilds open/ and settles a mark left at marked, only under its lock.\n- Step carries what each line holds (IntentLine on disk); StepKind names a step; Marked builds the\n  Removed line alone.\n- Records gains unreadable_marks and unrecorded; NotRecorded (no app, no data home) takes\n  today's path with every branch kept and says it cannot be restored.\n- prune::records_for: the terminal's and the brokered prune record their removals; a state that\n  cannot be written refuses the prune and worktree remove with StateUnwritable (B-11).\n- Limits.reserve; PrivateDirectory::sync; plane-format tier lines for removing/ and reserve.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RFHMVR3MPFZ825E4974D3C\nPurlis-Persona: steward\n\n* A2.1: the intent record's store and the Volume fake, and the changelog fragment (#8140)\n\nThe new files the previous commit named but did not carry: sweep::intent (StateRecords,\nrecover, being_removed) and sweep::volume (FullVolume, test-support only).\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RFHMVR3MPFZ825E4974D3C\nPurlis-Persona: steward\n\n* A2.1 tests: each fail-closed case reaches its own path\n\nThe unreadable-record case reads a mark file this user may not read, and the unwritable-state\ncase takes the reserve's place with a folder in a private <state>, so neither is refused\nearlier for another reason; both were seen to survive a mutation before this.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RFHMVR3MPFZ825E4974D3C\nPurlis-Persona: steward\n\n* A2.1 tests: the CLI's binary is fenced to its test's own folder\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RFHMVR3MPFZ825E4974D3C\nPurlis-Persona: steward\n\n* A2.1: review fixes: prune recovers first, a full disk is DiskFull, every unreadable case holds\n\nFrom the spec and standards reviews of the branch:\n- records_for runs recover before a prune removes (R-107), so a crash's mark is released and its\n  marker goes; a full disk at the reserve fails each mark as DiskFull instead of refusing the\n  prune as StateUnwritable (R-134); no data home is checked before a chat, so a chat with none\n  says so (R-061), and a dry run proposes with that reason (R-135).\n- A mark that becomes unreadable at an append, and one that names no folder, hold (D26.11).\n- The mark files and the open markers are listed through their held folders, never through a\n  link (PrivateDirectory::names); a set-aside place that climbs out of its root is never read;\n  a marker's id is read without its trailing newline.\n- NoApp proposes as NotChosenYet, not as no data home; the Windows test build keeps the unix-only\n  intent tests out; one helper says a refusal for records; the writers named in plane-format.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RFHMVR3MPFZ825E4974D3C\nPurlis-Persona: steward\n\n* A2.1 tests, from the review of #8552: recovery reads a mark again under its lock, the terminal's Remove marks before it acts, an unrecorded prune keeps every branch\n\nEach seen red: recovery released a mark that had ended with removed between its listing and\nits lock; a Remove's marking wrote no marked; a prune over records that record nothing deleted\nthe branches of the folders it had just removed in its gone-folder pass.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RFHMVR3MPFZ825E4974D3C\nPurlis-Persona: steward\n\n* A2.1: recovery reads a mark again under its lock; the terminal's Remove marks before it acts; review and CI fixes\n\nFrom the review of #8552:\n- recover re-reads each mark once it holds its lock and decides from that, so a removal that\n  ended between the listing and the lock gets no released after its removed, and no marker.\n- prune::mark_removal: the terminal's purlis worktree remove takes the mark's lock and writes\n  marked before git runs, and records removed or released after; a state that will not take\n  the mark refuses it (B-11), where the old check wrote nothing once the state was made.\n- A second open mark never takes over the first's marker; a mark that does not begin with\n  marked or clearing reads as unreadable; removing/ just made is synced in its parent.\nFrom CI:\n- An unrecorded prune's gone-folder pass deleted the branches it had just kept: skipped there.\n- The Volume on the disk is RealDisk: Disk is the read model's (R-280).\n- The hidden-identity test sets its environment inside the sandbox with env -i, as the Linux\n  wrap starts only with the environment it builds.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RFHMVR3MPFZ825E4974D3C\nPurlis-Persona: steward\n\n* A2.1: main's one_reading_of_a_folder prunes over the Memory fake\n\nprune::Asked names its records since A2.1; F1.1's test, new on main, gains them.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RFHMVR3MPFZ825E4974D3C\nPurlis-Persona: steward\n\n* A2.1: the intent record is read as Removed is; a hidden identity is refused either way\n\n- The read path opens <state>/removing itself as this user's alone, as Removed's reader opens\n  its folder, so a <state> others may reach (the app's sweeper test makes one) is not read as\n  an intent record that cannot be read; the write path still makes <state> private.\n- Under Linux's wrap purlis sees the sandbox hold a process with no chat identity and refuses it\n  as a chat with no app before its record is tried: the hidden-identity test takes that\n  refusal as well as StateUnwritable, and still asserts nothing moved.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RFHMVR3MPFZ825E4974D3C\nPurlis-Persona: steward\n\n* A2.1 tests: a hidden identity's Remove may be refused as a sandboxed chat's, too\n\nLinux's wrap is seen holding the process, so worktree remove refuses it with the sandbox's own\nsentence before its record is tried; nothing moves, which is what the test holds.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RFHMVR3MPFZ825E4974D3C\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T21:18:54Z",
+          "tree_id": "33b3badbf23cafece1e69ad7904b030c72f8de48",
+          "url": "https://github.com/purlis/purlis/commit/8eb20d429a276c6fd4fe6936b32cd99eb262c2fb"
+        },
+        "date": 1796165490328,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 43, 45, 40, 40, 41, 43, 42, 42, 43 ms; worst 49 ms; commit 8eb20d429a276c6fd4fe6936b32cd99eb262c2fb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 45, 43, 45, 43, 43, 43, 41, 47, 43 ms; worst 55 ms; commit 8eb20d429a276c6fd4fe6936b32cd99eb262c2fb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 51, 50, 50, 55, 50, 57, 52, 52, 50 ms; worst 57 ms; commit 8eb20d429a276c6fd4fe6936b32cd99eb262c2fb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 50, 47, 48, 65, 51, 63, 52, 45, 51 ms; worst 65 ms; commit 8eb20d429a276c6fd4fe6936b32cd99eb262c2fb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 59, 43, 43, 42, 41, 40, 42, 41, 42, 47 ms; worst 59 ms; commit 8eb20d429a276c6fd4fe6936b32cd99eb262c2fb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 39, 38, 35, 38, 37, 39, 39, 38, 39 ms; worst 39 ms; commit 8eb20d429a276c6fd4fe6936b32cd99eb262c2fb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 40, 43, 43, 40, 44, 43, 43, 41, 43 ms; worst 44 ms; commit 8eb20d429a276c6fd4fe6936b32cd99eb262c2fb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 40, 43, 41, 44, 41, 40, 42, 44, 42 ms; worst 44 ms; commit 8eb20d429a276c6fd4fe6936b32cd99eb262c2fb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
