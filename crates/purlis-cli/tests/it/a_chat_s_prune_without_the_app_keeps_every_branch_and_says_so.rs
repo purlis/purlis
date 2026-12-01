@@ -298,11 +298,13 @@ fn a_chat_that_hides_its_identity_gains_nothing() {
         let text = said(&out);
         assert!(!out.status.success(), "{args:?}: {text}");
         // Refused before anything moves: by its record, which the sandbox will not let it
-        // write (StateUnwritable), or earlier still where purlis sees the sandbox hold it and
-        // answers as for a chat with no app (Linux's wrap). Either way it gains nothing.
+        // write (StateUnwritable); or earlier still, where purlis sees the sandbox hold it,
+        // as a chat with no app, or as a sandboxed chat's removal (Linux's wrap). It gains
+        // nothing whichever refuses it.
         assert!(
             text.contains("purlis could not write its own records: ")
-                || text.contains(purlis_core::hookwire::reach::NO_APP_ANSWERED),
+                || text.contains(purlis_core::hookwire::reach::NO_APP_ANSWERED)
+                || text.contains("a sandboxed chat does not remove"),
             "{args:?}: {text}"
         );
         assert!(one.is_dir(), "{args:?}: nothing removed");
