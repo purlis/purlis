@@ -2651,10 +2651,18 @@ pub enum Answer {
     /// Waiting** ([`crate::enforcement::Resolved::unaccepted`], ADR 0130 §7), by their keys: a
     /// refusal by one names the unaccepted policy as its cause. Absent from an older app, which
     /// leaves every refusal its own words.
+    ///
+    /// **`pressed`: whether the person pressed Accept for this project since the asking chat
+    /// started**, by the app's record of both ([`crate::enforcement::Presses`]; ADR 0125 as
+    /// amended 2026-11-26): only then does the hook run this answer without its start's floor
+    /// ([`crate::enforcement::in_force`]). Absent from an older app, which reads as no press, so
+    /// the floor holds.
     Policy {
         spelled: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         unaccepted: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pressed: bool,
     },
     /// **The commits a remote's branches and tags are at** ([`Ask::RemoteRefs`], #7302), full
     /// object ids as `ls-remote` names them.

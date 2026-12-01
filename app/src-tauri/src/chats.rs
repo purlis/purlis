@@ -1167,6 +1167,10 @@ pub struct Chats {
     /// (#1472): no chat starts in a folder that is going, and none goes while one starts there.
     /// **In memory only.**
     going: crate::goingaway::Going,
+    /// **Which running chats the person's Accept reached** (#7729; ADR 0125 as amended
+    /// 2026-11-26): what the hook's answer ([`Self::pressed_since_started`]) and each chat's forge
+    /// route read. **In memory only**: an app restart puts every start's floor back.
+    presses: Arc<purlis_core::enforcement::Presses>,
     /// The chats a start is giving a runner of their own to now, by id (#4569).
     fresh_starting: Arc<Mutex<std::collections::HashSet<String>>>,
     /// The chats whose fresh runner's work is on its way back now, by id (#4569).
@@ -1980,6 +1984,7 @@ impl Chats {
             attendance: Mutex::new(HashMap::new()),
             own_work: Mutex::new(HashMap::new()),
             going: crate::goingaway::Going::default(),
+            presses: Arc::default(),
             fresh_starting: Arc::default(),
             fresh_ending: Arc::default(),
             fresh_asked_again: Arc::default(),
@@ -5515,6 +5520,11 @@ impl Chats {
                     .as_deref()
                     .is_some_and(|id| self.own_runner_of(id).is_some())
         };
+        // **A chat started afresh starts under the policy as it is now** (#7729): no press has
+        // reached it yet. One reattached is the run it was, and keeps what reached it.
+        if !reattaching && let Some(id) = identity.id.as_deref() {
+            self.started_afresh(id);
+        }
         // Timed as a phase of its own (#8408): a slow forge read is never the sandbox's.
         #[cfg(feature = "forge-wiring")]
         let route = purlis_core::opening::phase("route", || {
@@ -5527,7 +5537,7 @@ impl Chats {
                 .zip(identity.run.as_deref())
                 .and_then(|(chat_id, run)| {
                     // The merge stance is never looser than the chain that dispatched this chat.
-                    let chain = chat.from.as_ref().and_then(|from| from.policy.as_deref());
+                    let chain = purlis_core::reopen::chain_floor(chat.from.as_ref());
                     let project = &self.project;
                     match &chat.from {
                         _ if reattaching => {
@@ -6400,7 +6410,7 @@ impl Chats {
             // Never looser than the chain that dispatched it (Q308a, Q308b).
             Some(
                 &purlis_core::enforcement::at_start(&self.project)
-                    .for_chat(chat.from.as_ref().and_then(|from| from.policy.as_deref()))
+                    .for_chat(purlis_core::reopen::chain_floor(chat.from.as_ref()))
                     .spelled(),
             ),
         );
@@ -7514,6 +7524,86 @@ impl Chats {
     /// The handoff `session` was opened by, where one opened it.
     pub fn handed_from(&self, session: u32) -> Option<purlis_core::reopen::HandedFrom> {
         lock(&self.open).get(&session)?.chat.from.clone()
+    }
+
+    /// **Chat `session`'s chain floor** (#7729): the strictest `[policy]` along the chain that
+    /// dispatched it, by this app's record ([`purlis_core::reopen::chain_floor`]); none for a chat
+    /// nobody dispatched, one whose chain the person's Accept lifted ([`Self::accepted`]), or one
+    /// not open. **Every judgement made for an open chat takes this**, so they lift together.
+    pub fn chain_floor(&self, session: u32) -> Option<String> {
+        let open = lock(&self.open);
+        purlis_core::reopen::chain_floor(open.get(&session)?.chat.from.as_ref()).map(str::to_owned)
+    }
+
+    /// **Whether the person pressed Accept for this project since chat `session` started**, by
+    /// this app's record of both ([`purlis_core::enforcement::Presses`]): what the hook's answer
+    /// says. False for a chat not open, or with no stable id.
+    pub fn pressed_since_started(&self, session: u32) -> bool {
+        self.presses.since_started(self.id_of(session).as_deref())
+    }
+
+    /// **What chat `id`'s forge route reads on each ask** (#7729), from the record the hook's
+    /// answer is made from: its chain floor, `chain` as [`Self::chain_floor`] gave it when the
+    /// route was made and none once the person's press lifted it, which alone clears that record
+    /// ([`Self::accepted`]); and whether a press reached it since it started.
+    pub(crate) fn route_floors(
+        &self,
+        id: &str,
+        chain: Option<&str>,
+    ) -> purlis_core::forge::mergestance::ChatFloors {
+        let (for_chain, for_press) = (self.presses.clone(), self.presses.clone());
+        let (chain_of, press_of, made_with) =
+            (id.to_owned(), id.to_owned(), chain.map(str::to_owned));
+        purlis_core::forge::mergestance::ChatFloors {
+            chain: Box::new(move || {
+                if for_chain.chain_lifted(&chain_of) {
+                    None
+                } else {
+                    made_with.clone()
+                }
+            }),
+            pressed: Box::new(move || for_press.since_started(Some(&press_of))),
+        }
+    }
+
+    /// **The person pressed Accept for this project** (#7729, R6 and R10): every chat open here
+    /// now follows the accepted policy from its next step, and **the chain record of each whose
+    /// every chat above is found, by its stable id, among this project's open chats is cleared**
+    /// ([`purlis_core::reopen::chain_lifted_by_a_press`]), and written down, so its restart starts
+    /// under the accepted policy too. The only thing a press writes, and only a press calls this.
+    /// A chain through a chat that closed, or another project's, keeps its floor and its record.
+    pub fn accepted(&self) {
+        let lifted = {
+            let mut open = lock(&self.open);
+            let by_id: HashMap<String, Option<purlis_core::reopen::HandedFrom>> = open
+                .values()
+                .filter_map(|one| Some((one.chat.identity.id.clone()?, one.chat.from.clone())))
+                .collect();
+            let mut lifted = Vec::new();
+            for one in open.values_mut() {
+                if let Some(from) = one.chat.from.as_mut()
+                    && from.policy.is_some()
+                    && purlis_core::reopen::chain_lifted_by_a_press(from, &by_id)
+                    && let Some(id) = one.chat.identity.id.as_deref()
+                {
+                    from.policy = None;
+                    lifted.push(id.to_owned());
+                }
+            }
+            self.presses.pressed(
+                by_id.keys().map(String::as_str),
+                lifted.iter().map(String::as_str),
+            );
+            lifted
+        };
+        if !lifted.is_empty() {
+            self.write_it_down();
+        }
+    }
+
+    /// **Chat `id` starts afresh**, not reattached: no press reached what it starts under.
+    pub(crate) fn started_afresh(&self, id: &str) {
+        self.presses.started(id);
     }
 
     /// Records what `session` owes the chat that handed it off, and writes the record so it
@@ -8633,11 +8723,8 @@ impl Chats {
                 ends_seen: None,
                 chat_id: running.chat.identity.id.clone(),
                 // Never looser than the chain that dispatched it (the review of #7113).
-                policy: running
-                    .chat
-                    .from
-                    .as_ref()
-                    .and_then(|from| from.policy.clone()),
+                policy: purlis_core::reopen::chain_floor(running.chat.from.as_ref())
+                    .map(str::to_owned),
             },
             unconfined,
         ))

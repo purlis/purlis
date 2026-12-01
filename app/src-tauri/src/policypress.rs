@@ -381,9 +381,12 @@ pub async fn accept_project_policy(
     let held = planes.held(&plane)?;
     let (root, kept) = (held.root().to_path_buf(), held.prerequisites());
     crate::answer("accept_project_policy", READING_POLICY, move || {
-        pressed(&root, &kept, &shown, || {
+        let state = pressed(&root, &kept, &shown, || {
             every_other_list(&app.state::<Planes>(), &plane)
-        })
+        })?;
+        // The press reaches this project's running chats from their next step (#7729).
+        held.chats().accepted();
+        Ok(state)
     })
     .await
 }
@@ -434,9 +437,12 @@ pub async fn accept_project_policy_with_new_key(
         "accept_project_policy_with_new_key",
         READING_POLICY,
         move || {
-            new_key_pressed(&root, &kept, &shown, || {
+            let state = new_key_pressed(&root, &kept, &shown, || {
                 every_other_list(&app.state::<Planes>(), &plane)
-            })
+            })?;
+            // The press reaches this project's running chats from their next step (#7729).
+            held.chats().accepted();
+            Ok(state)
         },
     )
     .await

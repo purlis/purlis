@@ -1889,15 +1889,13 @@ pub(crate) fn workspace_of(root: &std::path::Path, cwd: &std::path::Path) -> Opt
 /// the policy in force, never looser than its chain (Q308a, Q308b), and which families of it an
 /// unaccepted policy alone enforces, which the hook's refusals name as their cause (ADR 0130 §7).
 fn policy_answer(held: &Held, chat: u32) -> Answer {
-    let policy = purlis_core::enforcement::in_force(held.root()).for_chat(
-        held.chats()
-            .handed_from(chat)
-            .and_then(|from| from.policy)
-            .as_deref(),
-    );
+    let policy = purlis_core::enforcement::in_force(held.root())
+        .for_chat(held.chats().chain_floor(chat).as_deref());
     Answer::Policy {
         spelled: policy.spelled(),
         unaccepted: policy.unaccepted_keys(),
+        // Only the person's press since this chat started lifts its start's floor (#7729).
+        pressed: held.chats().pressed_since_started(chat),
     }
 }
 

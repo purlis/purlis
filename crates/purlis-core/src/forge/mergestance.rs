@@ -30,8 +30,9 @@
 //! or this process is not the app, **for the chat** ([`crate::enforcement::Resolved::for_chat`]:
 //! never looser than the chain that dispatched it) and **never looser than the chat started**
 //! ([`crate::enforcement::at_start`]): the answer the chat's own hook gets. A dispatched chat whose
-//! asker ran under `enforce` is held here as it is there, whatever its project now says. Nothing
-//! here parses a file.
+//! asker ran under `enforce` is held here as it is there, whatever its project now says. **Once the
+//! person presses Accept**, a chat running then is held to neither its start nor a chain the press
+//! lifted, as its hook is not ([`ChatFloors`], #7729). Nothing here parses a file.
 //!
 //! **What this never loosens**: the route still serves only a recorded repo of the chat's own run,
 //! still checks its sentinel, and still refuses an administration, tag, release, ruleset or branch
@@ -82,17 +83,44 @@ pub struct PolicyMergeStance {
     unaccepted: Box<dyn Fn() -> bool + Send + Sync>,
 }
 
+/// **What the route reads of its chat on each ask** (#7729): from the same records the app makes
+/// the chat's hook's answer with, so the two never disagree.
+pub struct ChatFloors {
+    /// **The chat's chain floor now**: the strictest policy along the chain that dispatched it,
+    /// none for a chat nobody dispatched or whose chain the person's press lifted (the app's
+    /// `chain_floor`, [`crate::reopen::chain_floor`]).
+    pub chain: Box<dyn Fn() -> Option<String> + Send + Sync>,
+    /// **Whether the person pressed Accept for this project since the chat started**
+    /// ([`enforcement::Presses`]): only then does its start no longer floor the route.
+    pub pressed: Box<dyn Fn() -> bool + Send + Sync>,
+}
+
+impl ChatFloors {
+    /// The floors of a chat whose chain is `chain` for the route's life, which no press reaches:
+    /// a route made with no record of its chat to read.
+    pub fn fixed(chain: Option<&str>) -> Self {
+        let chain = chain.map(str::to_owned);
+        Self {
+            chain: Box::new(move || chain.clone()),
+            pressed: Box::new(|| false),
+        }
+    }
+}
+
 /// How `guards.merge` runs for a chat on the route: `live`, no looser than the chat's `chain`
-/// ([`enforcement::Resolved::for_chat`], what the hook's answer is made with), and no looser than
-/// what the chat `started` under (the stricter-of-start rule of the hook's environment); and
-/// `enforce` unless the project's opt-in is both committed and accepted
+/// ([`enforcement::Resolved::for_chat`], what the hook's answer is made with), and, **unless the
+/// person pressed Accept since the chat started** (`pressed`), no looser than what the chat
+/// `started` under (the stricter-of-start rule of the hook's environment, [`enforcement::in_force`]);
+/// and `enforce` unless the project's opt-in is both committed and accepted
 /// ([`enforcement::Resolved::merges_opted_in`]), in the chat's start as well as now.
 fn merge_mode(
     live: &enforcement::Resolved,
     chain: Option<&str>,
     started: &enforcement::Resolved,
+    pressed: bool,
 ) -> Mode {
-    let run = live.clone().for_chat(chain).stricter(started);
+    let run = live.clone().for_chat(chain);
+    let run = if pressed { run } else { run.stricter(started) };
     if !run.merges_opted_in() {
         return Mode::Enforce;
     }
@@ -116,34 +144,43 @@ fn merges_unaccepted(
     if run.merges_opted_in() {
         run.mode(Family::GuardsMerge) == Mode::Enforce && run.unaccepted(Family::GuardsMerge)
     } else {
-        merge_mode(committed, chain, committed) != Mode::Enforce
+        merge_mode(committed, chain, committed, false) != Mode::Enforce
     }
 }
 
 impl PolicyMergeStance {
-    /// The stance of the chat whose dispatch chain's strictest policy is `chain`
-    /// ([`crate::reopen::HandedFrom::policy`], `None` for a chat nobody dispatched), in the project
-    /// at `root`; a log line goes to that project's enforcement log.
+    /// The stance of the chat whose dispatch chain's strictest policy is `chain` for the route's
+    /// life ([`ChatFloors::fixed`]), in the project at `root`.
+    pub fn of(root: &Path, chain: Option<&str>) -> Self {
+        Self::for_chat(root, ChatFloors::fixed(chain))
+    }
+
+    /// The stance of the chat whose `floors` the route reads on each ask, in the project at
+    /// `root`; a log line goes to that project's enforcement log.
     ///
     /// **It answers what the chat's hook does**, so the two never disagree: the project's policy
-    /// as the app holds it now, made no looser than the chain ([`enforcement::Resolved::for_chat`],
-    /// the call the hook's answer is made with), and then the stricter of that and what the chat
-    /// **started** under ([`enforcement::at_start`], taken here, when the route is made, which is
-    /// what the hook has in its environment). So a tightening reaches an open chat's route at
-    /// once, and a loosening press reaches it with the chat's next start, as it does the hook.
-    pub fn of(root: &Path, chain: Option<&str>) -> Self {
+    /// as the app holds it now, made no looser than the chat's chain floor as the app's record
+    /// holds it now ([`ChatFloors::chain`], the call the hook's answer is made with), and then the
+    /// stricter of that and what the chat **started** under ([`enforcement::at_start`], taken here,
+    /// when the route is made, with the chain it had then: what the hook has in its environment),
+    /// **unless the person pressed Accept for this project since the chat started**
+    /// ([`ChatFloors::pressed`]), when the hook too runs its answer without that floor. So a
+    /// tightening reaches an open chat's route at once, and a loosening the person pressed from
+    /// its next ask, as it does the hook.
+    pub fn for_chat(root: &Path, floors: ChatFloors) -> Self {
         let for_mode: PathBuf = root.to_path_buf();
         let for_log = for_mode.clone();
         let for_unaccepted = for_mode.clone();
-        let chain = chain.map(str::to_owned);
-        let unaccepted_chain = chain.clone();
-        let started = enforcement::at_start(root).for_chat(chain.as_deref());
+        let started = enforcement::at_start(root).for_chat((floors.chain)().as_deref());
+        let floors = std::sync::Arc::new(floors);
+        let unaccepted_floors = floors.clone();
         Self {
             mode: Box::new(move || {
                 merge_mode(
                     &enforcement::in_force(&for_mode),
-                    chain.as_deref(),
+                    (floors.chain)().as_deref(),
                     &started,
+                    (floors.pressed)(),
                 )
             }),
             record: Box::new(move |chat, said| {
@@ -159,7 +196,7 @@ impl PolicyMergeStance {
                 merges_unaccepted(
                     &enforcement::in_force(&for_unaccepted),
                     &enforcement::committed(&for_unaccepted),
-                    unaccepted_chain.as_deref(),
+                    (unaccepted_floors.chain)().as_deref(),
                 )
             }),
         }
@@ -254,7 +291,7 @@ mod tests {
     /// says `text`, now and at its start.
     fn route_mode(text: &str) -> Mode {
         let live = resolved(text);
-        merge_mode(&live, None, &live)
+        merge_mode(&live, None, &live, false)
     }
 
     #[test]
@@ -294,8 +331,8 @@ mod tests {
     fn a_dispatched_chat_under_an_enforcing_asker_is_held_where_the_project_says_log() {
         let log = resolved("[policy]\nguards.merge = \"log\"\n");
         let asker = enforcement::Resolved::strict().spelled();
-        assert_eq!(merge_mode(&log, None, &log), Mode::Log);
-        assert_eq!(merge_mode(&log, Some(&asker), &log), Mode::Enforce);
+        assert_eq!(merge_mode(&log, None, &log, false), Mode::Log);
+        assert_eq!(merge_mode(&log, Some(&asker), &log, false), Mode::Enforce);
     }
 
     #[test]
@@ -303,9 +340,9 @@ mod tests {
         let enforce = resolved("[policy]\nguards.merge = \"enforce\"\n");
         let log = resolved("[policy]\nguards.merge = \"log\"\n");
         // Started under enforce; the project now says log: still held, as the hook holds it.
-        assert_eq!(merge_mode(&log, None, &enforce), Mode::Enforce);
+        assert_eq!(merge_mode(&log, None, &enforce, false), Mode::Enforce);
         // Started under log; the project now enforces: held at once.
-        assert_eq!(merge_mode(&enforce, None, &log), Mode::Enforce);
+        assert_eq!(merge_mode(&enforce, None, &log, false), Mode::Enforce);
     }
 
     #[test]
@@ -368,6 +405,63 @@ template = \"watch\"\n",
         assert_eq!(PolicyMergeStance::of(root.path(), None).mode(), Mode::Log);
         assert_eq!(before.mode(), Mode::Enforce);
         assert!(enforcement::waiting(root.path()).is_empty());
+    }
+
+    /// What a chat's hook runs for `guards.merge`, as a process that is not the app, given the
+    /// app's answer for it now (`pressed`: whether it says the person pressed since the chat
+    /// started) and what the chat started under (its `PURLIS_POLICY`).
+    fn hook_runs(root: &Path, started: &enforcement::Resolved, pressed: bool) -> Mode {
+        let answer = enforcement::in_force(root).with_pressed(pressed);
+        enforcement::set_in_the_app_for_this_test(false);
+        enforcement::answered_by_the_app(Some(answer));
+        enforcement::set_started_for_this_test(Some(&started.spelled()));
+        let runs = enforcement::in_force(root).mode(Family::GuardsMerge);
+        enforcement::set_started_for_this_test(None);
+        enforcement::set_in_the_app_for_this_test(true);
+        runs
+    }
+
+    #[test]
+    fn within_one_run_of_the_app_the_route_runs_what_the_hook_runs_before_and_after_a_press() {
+        // Accepted as `enforce`, and the chat started then; the project now says `log`.
+        let (root, _home) = app_plane("[policy]\nguards.merge = \"enforce\"\n");
+        press(root.path());
+        let started = enforcement::at_start(root.path());
+        let presses = std::sync::Arc::new(enforcement::Presses::default());
+        let reads = presses.clone();
+        let stance = PolicyMergeStance::for_chat(
+            root.path(),
+            ChatFloors {
+                chain: Box::new(|| None),
+                pressed: Box::new(move || reads.since_started(Some("chat-1"))),
+            },
+        );
+        commit(root.path(), "[policy]\nguards.merge = \"log\"\n");
+        // Before the press both keep the start's floor.
+        assert_eq!(stance.mode(), Mode::Enforce);
+        assert_eq!(hook_runs(root.path(), &started, false), Mode::Enforce);
+        press(root.path());
+        // Committed and accepted, but no press reached this chat yet: both still floored.
+        assert_eq!(stance.mode(), Mode::Enforce);
+        assert_eq!(hook_runs(root.path(), &started, false), Mode::Enforce);
+        presses.pressed(["chat-1"], []);
+        assert_eq!(stance.mode(), Mode::Log);
+        assert_eq!(hook_runs(root.path(), &started, true), Mode::Log);
+    }
+
+    #[test]
+    fn a_route_made_after_an_app_restart_reads_no_press_and_keeps_the_floor_it_was_made_with() {
+        let enforce = resolved("[policy]\nguards.merge = \"enforce\"\n");
+        let log = resolved("[policy]\nguards.merge = \"log\"\n");
+        // A new app's record holds no press: the start floors the route.
+        let presses = enforcement::Presses::default();
+        assert_eq!(
+            merge_mode(&log, None, &enforce, presses.since_started(Some("chat-1"))),
+            Mode::Enforce
+        );
+        // A chain the press did not lift keeps flooring it, pressed or not.
+        let strict = enforcement::Resolved::strict().spelled();
+        assert_eq!(merge_mode(&log, Some(&strict), &log, true), Mode::Enforce);
     }
 
     #[test]
