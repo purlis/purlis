@@ -144,6 +144,12 @@ pub enum DispatchRef {
     NotOwned,
     /// GitLab: a pipeline trigger is not carried. Whether it should be is a separate question.
     GitLab,
+    /// The workflow is named by its numeric id, which purlis cannot match to the project's list
+    /// without asking the forge which file it is.
+    ById,
+    /// The workflow is not on the project's list of workflows a chat may start in this repo
+    /// (`[forge.dispatchable_workflows]`, as this person accepted it).
+    NotListed,
 }
 
 impl Refusal {
@@ -197,6 +203,12 @@ impl DispatchRef {
             }
             Self::NotOwned => {
                 "a chat dispatches a workflow only on a branch this chat owns: one it pushed, at the tip it pushed (push first; if the branch moved since, push again), or one the person pushed for it, held in this chat's own branch folder at that very commit. Another chat's branch, or nobody's, is the person's to run"
+            }
+            Self::ById => {
+                "a chat names the workflow it dispatches by its file name, never its numeric id: `gh workflow run ci.yml --ref BRANCH`, or `gh api -X POST repos/OWNER/REPO/actions/workflows/ci.yml/dispatches -f ref=BRANCH`"
+            }
+            Self::NotListed => {
+                "this workflow is not on the project's list of workflows a chat may start; the person adds it in settings"
             }
             Self::GitLab => {
                 "purlis carries GitHub's workflow dispatch only. GitLab's pipeline trigger is not carried from a chat; whether it should be is a separate question for the person"
@@ -1187,6 +1199,14 @@ impl ChatPolicy {
                 &|r, h, w| self.owns_head(r, h, w),
                 merging,
             )?;
+            let mut parsed = parsed;
+            // A dispatch's `ref` is sent as `refs/heads/<branch>`, the branch that was checked
+            // (#8381, N1).
+            if class == Class::WorkflowDispatch
+                && let Some(b) = parsed.as_mut()
+            {
+                rest::canonical_dispatch_ref(b)?;
+            }
             let mut answer = allowed(repo, class, Surface::Api, segments, &target);
             if let Some(b) = parsed {
                 answer.canonical_media = Some(b.media);

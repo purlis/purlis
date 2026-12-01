@@ -12,10 +12,16 @@ shards (#7335) and that marked the pull request ready only to get them to run.
 
 ## Decision
 
-The person's ruling of 2026-12-01. The route carries GitHub's `workflow_dispatch` from a chat
-**only when the body's `ref` is a branch the chat owns**, decided as update-branch decides a
-pull request's head (#7526, #8356):
+The person's rulings of 2026-12-01. The route carries GitHub's `workflow_dispatch` from a chat
+**only for a workflow the project lists, and only when the body's `ref` is a branch the chat
+owns**, decided as update-branch decides a pull request's head (#7526, #8356):
 
+- **the workflow is on the project's list** for this repo (`[workflow_dispatch]` in the committed
+  settings file, below), named in the path by its file name (`ci.yml`). A numeric workflow id is
+  refused (`DispatchRef::ById`): purlis cannot tell which file it names without asking the forge.
+  A name with a `/`, an encoded `/` (`%2F`, or `%252F` once decoded), a `\` or a `..` is
+  malformed. A workflow not on the list is refused (`DispatchRef::NotListed`): *this workflow is
+  not on the project's list of workflows a chat may start; the person adds it in settings*;
 - the branch is the recorded repo's own (no `owner:branch`, never a fork's);
 - it is not the default branch nor a protected one (`AllowedRepo::protects`);
 - the forge says what its tip is now (`ObjectRepo::branch_tip`), and that tip is the one the
@@ -24,10 +30,41 @@ pull request's head (#7526, #8356):
   (the held-head rule, `HeldHeads`). A tip the forge cannot say refuses.
 
 `ref` is a branch name or `refs/heads/<branch>`. A tag (`refs/tags/…`), any other `refs/…`, and a
-name that reads as a commit SHA (7 to 40 hex digits) are refused. The body is a JSON object of
-`ref` and, optionally, `inputs`, which pass through unchanged; any other key is malformed, and no
-query is carried. Each refusal is `Refusal::WorkflowDispatch(DispatchRef)`, whose advice names
-why: no `ref`, not a branch, the default branch, a protected branch, a fork, not owned.
+name that reads as a commit SHA (7 to 40 hex digits) are refused. **The forge is always sent
+`refs/heads/<branch>`**, never the bare name, so a branch named `heads/main` or `tags/v1`, or a tag
+with the same name as the branch, cannot make GitHub run anything but the branch that was checked.
+The body is a JSON object of `ref` and, optionally, `inputs`, which pass through unchanged; any
+other key is malformed, and no query is carried. Each refusal is
+`Refusal::WorkflowDispatch(DispatchRef)`, whose advice names why: not listed, a numeric id, no
+`ref`, not a branch, the default branch, a protected branch, a fork, not owned.
+
+### The list of workflows a chat may start
+
+**Why it exists.** A dispatched workflow runs the branch's code with that workflow's own secrets
+and permissions. A workflow that never ran branch code before, such as one that runs only on a
+schedule with a write token, would run whatever the chat put on its branch, with that token. So
+**only a workflow that already runs branch code, on `pull_request` or `push`, belongs on the
+list**: dispatching it gives the chat nothing a push of the same branch does not already give it.
+
+**Where it is.** The project's committed settings file (`charter.toml`):
+
+```toml
+[workflow_dispatch]
+"purlis/purlis" = ["ci.yml", "stories.yml"]
+```
+
+Each key is a GitHub repo's `owner/name`, each value the workflow file names a chat may start
+there. A key that is not `owner/name`, and a name that is not a workflow file's
+(`[A-Za-z0-9._-]`, ending `.yml` or `.yaml`, not starting with `.`, no `..`), add nothing.
+**Absent, nothing is dispatchable.**
+
+**Adding one is the person's change.** The list is read as `[policy]` is
+(`enforcement::dispatchable_workflows_in_force`): from the file at the plane root's `HEAD`, never
+the working tree's or `charter.local.toml`, and **never more than this person accepted**, kept with
+the policy acceptance. A workflow a commit adds waits for the person's press in the window
+(*`workflow_dispatch owner/name:file`, from refused to dispatchable*); one a commit drops is refused
+at once. A file that does not read, or a `[policy]` holding a value purlis cannot read, lists none.
+An acceptance kept before this list existed lists none, so a project's list waits for one press.
 
 The operation is `Class::WorkflowDispatch`, the M81 table's `ci.dispatch` row in the family
 `guards.forge` when that table is built. It joins the class of new abilities (§5 of the
@@ -45,6 +82,7 @@ The operation is `Class::WorkflowDispatch`, the M81 table's `ci.dispatch` row in
 
 ## Residue
 
-GitHub reads a bare `ref` as a branch or a tag. A tag the person made with the same name as the
-chat's branch would make the forge's choice the one that runs. A chat cannot make a tag (D8), so
-this needs the person's own tag of that name.
+- A listed workflow runs at the branch's tip with its own secrets, which is the point. The list's
+  rule (only workflows that already run branch code) is the person's to keep: purlis does not read
+  a workflow's triggers to check it.
+- Hardening a workflow such as `ci-health.yml` itself is a separate workflow change for the person.

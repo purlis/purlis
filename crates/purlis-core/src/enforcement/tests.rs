@@ -1957,6 +1957,107 @@ fn the_protected_list_and_the_lineage_denial_are_kept_and_read_back() {
     assert!(read.protected_branches().is_empty());
 }
 
+// ---- the workflows a chat may dispatch (#8381) ------------------------------------------------
+
+const DISPATCH: &str = "[workflow_dispatch]\n\"Acme/App\" = [\"ci.yml\", \"stories.yaml\"]\n";
+
+#[test]
+fn a_project_that_lists_no_workflow_lets_none_be_dispatched() {
+    for settings in [Settings::from_text(None), said(""), said("[policy]\n")] {
+        assert!(settings.dispatchable.is_empty());
+    }
+}
+
+#[test]
+fn only_a_github_repo_and_a_workflows_file_name_are_listed() {
+    let settings = said(concat!(
+        "[workflow_dispatch]\n",
+        "\"Acme/App\" = [\"ci.yml\", \"ci.yml\", \"161335\", \"x/ci.yml\", \"..yml\", ",
+        "\".hidden.yml\", \"ci%2Fx.yml\", \"notes.txt\", 7]\n",
+        "\"group/sub/proj\" = [\"ci.yml\"]\n",
+        "\"no-owner\" = [\"ci.yml\"]\n",
+        "\"acme/lib\" = \"ci.yml\"\n",
+    ));
+    assert_eq!(settings.dispatchable, ["acme/app:ci.yml"]);
+    assert_eq!(
+        dispatchable_for(&settings.dispatchable, "acme/app"),
+        ["ci.yml"]
+    );
+    assert!(dispatchable_for(&settings.dispatchable, "acme/lib").is_empty());
+}
+
+#[test]
+fn a_policy_that_does_not_read_lists_no_dispatchable_workflow() {
+    for text in [
+        format!("{DISPATCH}[policy]\nnot_a_family = \"off\"\n"),
+        format!("{DISPATCH}policy = 3\n"),
+        "workflow_dispatch = [unclosed\n".to_owned(),
+    ] {
+        assert!(said(&text).dispatchable.is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn a_workflow_listed_only_in_the_local_file_is_not_dispatchable() {
+    let _home = OwnConfigHome::new();
+    let root = plane("", Some(DISPATCH));
+    assert!(Settings::read(root.path()).dispatchable.is_empty());
+}
+
+#[test]
+fn a_commit_that_adds_a_workflow_waits_for_the_press_and_one_that_drops_it_holds_at_once() {
+    let _home = OwnConfigHome::new();
+    let root = a_committed_plane("");
+    assert!(dispatchable_workflows_in_force(root.path()).is_empty());
+    // Listed: still refused until the person presses.
+    commit_file(root.path(), DISPATCH);
+    assert!(dispatchable_workflows_in_force(root.path()).is_empty());
+    let waiting = standing(root.path());
+    assert_eq!(
+        waiting.dispatch_added,
+        ["acme/app:ci.yml", "acme/app:stories.yaml"]
+    );
+    assert!(waiting.waits());
+    press(root.path(), &waiting.digest).expect("pressed");
+    assert_eq!(
+        dispatchable_workflows_in_force(root.path()),
+        ["acme/app:ci.yml", "acme/app:stories.yaml"]
+    );
+    // Dropped: at once, with no press.
+    commit_file(
+        root.path(),
+        "[workflow_dispatch]\n\"acme/app\" = [\"ci.yml\"]\n",
+    );
+    assert_eq!(
+        dispatchable_workflows_in_force(root.path()),
+        ["acme/app:ci.yml"]
+    );
+    assert!(standing(root.path()).dispatch_added.is_empty());
+}
+
+#[test]
+fn a_workflow_listed_in_the_working_tree_alone_is_not_dispatchable() {
+    let _home = OwnConfigHome::new();
+    let root = a_committed_plane("");
+    assert!(dispatchable_workflows_in_force(root.path()).is_empty());
+    std::fs::write(root.path().join("charter.toml"), DISPATCH).expect("edited, not committed");
+    assert!(dispatchable_workflows_in_force(root.path()).is_empty());
+}
+
+#[test]
+fn the_dispatchable_workflows_are_kept_and_read_back_and_an_old_acceptance_lists_none() {
+    let resolved = Resolved::of(&said(DISPATCH), &Locks::none());
+    let back = Resolved::of_kept_for_test(&resolved.as_kept_for_test());
+    assert_eq!(
+        back.dispatchable_workflows(),
+        ["acme/app:ci.yml", "acme/app:stories.yaml"]
+    );
+    let old = Resolved::of_kept_for_test(&Resolved::of(&said(""), &Locks::none()).as_kept_for_test());
+    assert!(old.dispatchable_workflows().is_empty());
+    assert!(resolved.loosens(&old));
+    assert!(!old.loosens(&resolved));
+}
+
 // ---- an update's foreign seal key: one press makes a new key and accepts (#7714) ----------------
 
 /// A plane whose acceptance of `committed` was pressed and sealed with the key of now.

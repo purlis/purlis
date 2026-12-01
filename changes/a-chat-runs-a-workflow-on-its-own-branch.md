@@ -1,8 +1,12 @@
 ### Changed
 
-- **A chat can run an existing workflow on its own branch.** GitHub's workflow dispatch
-  (`gh workflow run WORKFLOW --ref BRANCH`) is carried from a chat when the branch is one the chat
-  pushed, at the tip it pushed, or one you pushed for it from its own branch folder. On the
-  default branch, a protected branch, a fork's, a tag or a commit, it's still refused, and the
-  refusal says which. Changing a workflow file still needs you, and GitLab's pipeline trigger is
-  not carried (#8381).
+- **A chat can run a workflow you list, on its own branch.** GitHub's workflow dispatch
+  (`gh workflow run ci.yml --ref BRANCH`) is carried from a chat only for a workflow named in
+  your project's settings (`[workflow_dispatch]`, by file name, per repo), and only on a branch
+  the chat pushed, at the tip it pushed, or one you pushed for it from its own branch folder.
+  Nothing is listed by default, and a workflow added to the list waits for your Accept in the
+  window. List only workflows that already run on pull requests or pushes: a dispatched workflow
+  runs the branch's code with that workflow's secrets and permissions. A workflow not on the
+  list, one named by its number, the default branch, a protected branch, a fork's, a tag or a
+  commit are still refused, and the refusal says which. Changing a workflow file still needs
+  you, and GitLab's pipeline trigger is not carried (#8381).

@@ -9,6 +9,10 @@
 //! a fork's; a tag or a SHA is refused, and so is a body with no `ref`. Each refusal names why.
 //! Optional `inputs` pass through unchanged. `repository_dispatch` stays administration, and
 //! GitLab's pipeline trigger is refused as a separate question.
+//!
+//! Round 2 (the person's ruling of 2026-12-01 on #8381): only a workflow the project lists for
+//! the repo, by file name, is dispatched; a numeric id and a name with an encoded `/` are
+//! refused, and the `ref` is sent on as `refs/heads/<branch>` (review notes N1, N2).
 
 use std::sync::{Arc, Mutex};
 
@@ -31,6 +35,7 @@ const DISPATCH: &str = "/repos/Acme/App/actions/workflows/stories.yml/dispatches
 fn scene() -> Scene {
     let objects = ObjectsWithHeads::default()
         .branch_at("acme/app", "fix", AT)
+        .branch_at("acme/app", "tags/v1", AT)
         .branch_at("acme/app", "moved", ELSEWHERE)
         .branch_at("acme/app", "theirs", AT)
         .branch_at("acme/app", "held", AT)
@@ -38,13 +43,25 @@ fn scene() -> Scene {
         .branch_at("acme/app", "release", AT);
     let heads: HeldHeads =
         Arc::new(|_, repo_id, branch, oid| repo_id == ID && branch == "held" && oid == AT);
-    Scene::with_github_ids(
+    Scene::with_dispatchable_workflows(
         objects,
-        &[("fix", AT), ("moved", AT)],
-        false,
+        &[("fix", AT), ("moved", AT), ("tags/v1", AT)],
         &[("github.com", ID)],
+        &["stories.yml"],
         move |proxy| proxy.with_held_heads(heads),
     )
+}
+
+/// The `ref` a forwarded dispatch sends the forge.
+fn sent_ref(out: &Outcome) -> String {
+    match out {
+        Outcome::Forward(f) => {
+            let sent: serde_json::Value =
+                serde_json::from_slice(f.body.as_deref().expect("a body")).unwrap();
+            sent["ref"].as_str().expect("a ref").to_owned()
+        }
+        other => panic!("{other:?}"),
+    }
 }
 
 fn dispatch(s: &Scene, body: &serde_json::Value) -> Outcome {
@@ -74,14 +91,90 @@ fn a_dispatch_on_a_branch_the_chat_pushed_is_forwarded_as_a_workflow_run() {
             other => panic!("{git_ref}: {other:?}"),
         }
     }
-    // By the workflow's numeric id too.
-    let out = s.send(
+}
+
+#[test]
+fn a_listed_workflow_on_an_owned_branch_is_sent_with_its_full_ref() {
+    purlis_core::unsteered!();
+    let s = scene();
+    for git_ref in ["fix", "refs/heads/fix"] {
+        assert_eq!(sent_ref(&on(&s, git_ref)), "refs/heads/fix", "{git_ref}");
+    }
+    // A branch named like another ref is still that branch: never the tag `v1`.
+    assert_eq!(sent_ref(&on(&s, "tags/v1")), "refs/heads/tags/v1");
+}
+
+#[test]
+fn a_workflow_the_project_does_not_list_is_refused_as_not_listed() {
+    purlis_core::unsteered!();
+    let s = scene();
+    for workflow in ["ci-health.yml", "Stories.yml", "stories.yaml"] {
+        let out = s.send(
+            "POST",
+            "api.github.com",
+            &format!("/repos/Acme/App/actions/workflows/{workflow}/dispatches"),
+            br#"{"ref":"fix"}"#,
+        );
+        assert!(
+            refused_as(&out, DispatchRef::NotListed),
+            "{workflow}: {out:?}"
+        );
+    }
+    let advice = DispatchRef::NotListed.advice();
+    assert!(
+        advice.contains("not on the project's list") && advice.contains("the person adds it"),
+        "{advice}"
+    );
+}
+
+#[test]
+fn a_project_that_lists_no_workflow_dispatches_none() {
+    purlis_core::unsteered!();
+    let s = Scene::with_dispatchable_workflows(
+        ObjectsWithHeads::default().branch_at("acme/app", "fix", AT),
+        &[("fix", AT)],
+        &[("github.com", ID)],
+        &[],
+        |proxy| proxy,
+    );
+    let out = s.send("POST", "api.github.com", DISPATCH, br#"{"ref":"fix"}"#);
+    assert!(refused_as(&out, DispatchRef::NotListed), "{out:?}");
+}
+
+#[test]
+fn a_workflow_named_by_its_numeric_id_is_refused() {
+    purlis_core::unsteered!();
+    let out = scene().send(
         "POST",
         "api.github.com",
         "/repos/Acme/App/actions/workflows/161335/dispatches",
         br#"{"ref":"fix"}"#,
     );
-    assert!(matches!(out, Outcome::Forward(_)), "{out:?}");
+    assert!(refused_as(&out, DispatchRef::ById), "{out:?}");
+}
+
+#[test]
+fn a_workflow_name_with_an_encoded_slash_or_dots_is_refused() {
+    purlis_core::unsteered!();
+    let s = scene();
+    for workflow in [
+        "x%2Fstories.yml",
+        "x%2fstories.yml",
+        "x%252Fstories.yml",
+        "%2E%2E",
+        "stories..yml",
+    ] {
+        let out = s.send(
+            "POST",
+            "api.github.com",
+            &format!("/repos/Acme/App/actions/workflows/{workflow}/dispatches"),
+            br#"{"ref":"fix"}"#,
+        );
+        assert!(
+            is_refused(&out, Refusal::MalformedRequest),
+            "{workflow}: {out:?}"
+        );
+    }
 }
 
 #[test]
@@ -102,7 +195,8 @@ fn a_dispatchs_inputs_pass_through_unchanged() {
         Outcome::Forward(f) => {
             let sent: serde_json::Value =
                 serde_json::from_slice(f.body.as_deref().expect("a body")).unwrap();
-            assert_eq!(sent, body);
+            assert_eq!(sent["inputs"], body["inputs"]);
+            assert_eq!(sent["ref"], "refs/heads/fix");
         }
         other => panic!("{other:?}"),
     }
@@ -210,7 +304,7 @@ fn a_dispatch_on_a_repo_that_is_not_the_chats_is_refused_as_another_repo() {
     let out = scene().send(
         "POST",
         "api.github.com",
-        "/repos/acme/other/actions/workflows/ci.yml/dispatches",
+        "/repos/acme/other/actions/workflows/stories.yml/dispatches",
         br#"{"ref":"fix"}"#,
     );
     assert!(is_refused(&out, Refusal::OtherRepo), "{out:?}");
@@ -227,6 +321,8 @@ fn every_refusal_of_a_dispatch_says_why_and_gitlabs_trigger_is_a_separate_questi
         DispatchRef::Fork,
         DispatchRef::NotOwned,
         DispatchRef::GitLab,
+        DispatchRef::ById,
+        DispatchRef::NotListed,
     ] {
         assert!(
             Refusal::WorkflowDispatch(why).advice().is_some(),

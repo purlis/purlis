@@ -1095,21 +1095,63 @@ fn reads_as_sha(name: &str) -> bool {
     (7..=40).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// **The branch a dispatch's `ref` names** (#8381): a branch name as it is, or `refs/heads/…`.
+/// A fork's (`owner:branch`), any other `refs/…`, an empty name and one that reads as a commit
+/// SHA are refused, each saying why.
+fn dispatch_branch(named: &str) -> Result<&str, DispatchRef> {
+    if named.contains(':') {
+        return Err(DispatchRef::Fork);
+    }
+    let branch = match named.strip_prefix("refs/heads/") {
+        Some(branch) => branch,
+        None if named.starts_with("refs/") => return Err(DispatchRef::NotABranch),
+        None => named,
+    };
+    if branch.is_empty() || reads_as_sha(branch) {
+        return Err(DispatchRef::NotABranch);
+    }
+    Ok(branch)
+}
+
+/// **The workflow a dispatch's path names, if a chat may start it here** (#8381; the person's
+/// ruling of 2026-12-01): by its file name alone, one the project lists for this repo
+/// ([`AllowedRepo::dispatches`]). A numeric id is refused, since purlis cannot tell which file
+/// it names without asking the forge; a segment with a `/`, a `%`, a `\` or a `..` is malformed
+/// (the path parser has refused most already: this holds without it).
+fn check_workflow(repo: &AllowedRepo, workflow: &str) -> Result<(), Refusal> {
+    if workflow.is_empty()
+        || workflow.contains(['/', '\\', '%'])
+        || workflow.contains("..")
+    {
+        return Err(Refusal::MalformedRequest);
+    }
+    if workflow.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(Refusal::WorkflowDispatch(DispatchRef::ById));
+    }
+    if !repo.dispatches(workflow) {
+        return Err(Refusal::WorkflowDispatch(DispatchRef::NotListed));
+    }
+    Ok(())
+}
+
 /// **Whether a workflow dispatch may run where its body says** (#8381; the person's ruling of
-/// 2026-12-01): the body is a JSON object of `ref` and, optionally, `inputs` (an object, passed
-/// through as it is); `ref` names a branch of the recorded repo itself, as it is or as
-/// `refs/heads/…`, that is neither the default nor a protected one; and the chat owns it as
-/// update-branch decides a head ([`OwnsHead`], merge form): the forge's tip now is the one the
-/// record holds for this chat, or one the chat holds in a branch folder of its own (#8452). A tip
-/// the forge cannot say refuses.
+/// 2026-12-01): the workflow is one the project lists ([`check_workflow`]); the body is a JSON
+/// object of `ref` and, optionally, `inputs` (an object, passed through as it is); `ref` names a
+/// branch of the recorded repo itself ([`dispatch_branch`]) that is neither the default nor a
+/// protected one; and the chat owns it as update-branch decides a head ([`OwnsHead`], merge
+/// form): the forge's tip now is the one the record holds for this chat, or one the chat holds in
+/// a branch folder of its own (#8452). A tip the forge cannot say refuses. The `ref` is sent on as
+/// `refs/heads/<branch>` ([`canonical_dispatch_ref`]).
 fn check_dispatch(
     kind: Kind,
+    workflow: &str,
     body: Option<&Body>,
     repo: &AllowedRepo,
     objects: &dyn ObjectRepo,
     owns: OwnsHead<'_>,
 ) -> Result<(), Refusal> {
     let why = |reason| Err(Refusal::WorkflowDispatch(reason));
+    check_workflow(repo, workflow)?;
     if body.is_some_and(|b| !b.form.is_empty()) {
         return Err(Refusal::MalformedRequest);
     }
@@ -1131,17 +1173,10 @@ fn check_dispatch(
     else {
         return why(DispatchRef::Missing);
     };
-    if named.contains(':') {
-        return why(DispatchRef::Fork);
-    }
-    let branch = match named.strip_prefix("refs/heads/") {
-        Some(branch) => branch,
-        None if named.starts_with("refs/") => return why(DispatchRef::NotABranch),
-        None => named,
+    let branch = match dispatch_branch(named) {
+        Ok(branch) => branch,
+        Err(reason) => return why(reason),
     };
-    if branch.is_empty() || reads_as_sha(branch) {
-        return why(DispatchRef::NotABranch);
-    }
     if branch.eq_ignore_ascii_case(&repo.default_branch) {
         return why(DispatchRef::DefaultBranch);
     }
@@ -1164,6 +1199,28 @@ fn check_dispatch(
     } else {
         why(DispatchRef::NotOwned)
     }
+}
+
+/// **A checked dispatch's body as it is sent** (#8381, review note N1): its `ref` written as
+/// `refs/heads/<branch>`, never the bare name, so a branch named `heads/main` or `tags/v1`, or a
+/// tag of the same name as the branch, cannot make the forge run anything but the branch that
+/// was checked. The body is re-serialised from what was read; nothing else in it changes.
+pub(crate) fn canonical_dispatch_ref(body: &mut Body) -> Result<(), Refusal> {
+    let Some(fields) = body.json.as_mut().and_then(|j| j.as_object_mut()) else {
+        return Err(Refusal::WorkflowDispatch(DispatchRef::Missing));
+    };
+    let branch = fields
+        .get("ref")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(Refusal::WorkflowDispatch(DispatchRef::Missing))
+        .and_then(|named| dispatch_branch(named).map_err(Refusal::WorkflowDispatch))?
+        .to_owned();
+    fields.insert(
+        "ref".to_owned(),
+        serde_json::Value::String(format!("refs/heads/{branch}")),
+    );
+    body.canonical = serde_json::to_vec(&body.json).map_err(|_| Refusal::BodyUnreadable)?;
+    Ok(())
 }
 
 /// Whether a body is no body at all: no text, or a JSON `{}`.
@@ -1204,7 +1261,7 @@ pub(crate) fn decide(
     }
     if is_workflow_dispatch(kind, method, rel) {
         check_body(kind, method, rel, target, body, repo, merging)?;
-        check_dispatch(kind, body, repo, objects, owns)?;
+        check_dispatch(kind, &rel[2], body, repo, objects, owns)?;
         return Ok(Class::WorkflowDispatch);
     }
     if kind == Kind::GitLab

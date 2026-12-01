@@ -172,7 +172,7 @@ impl Scene {
         objects: impl ObjectRepo + 'static,
         tune: impl FnOnce(ForgeProxy) -> ForgeProxy,
     ) -> Self {
-        Self::build_tuned(TokenKind::Oauth, objects, false, &[], &[], tune)
+        Self::build_tuned(TokenKind::Oauth, objects, false, &[], &[], &[], tune)
     }
 
     /// As [`Scene::tuned`], with chat-a's github.com repo (`Acme/App`) holding a tip of its own,
@@ -182,7 +182,7 @@ impl Scene {
         own: &[(&str, &str)],
         tune: impl FnOnce(ForgeProxy) -> ForgeProxy,
     ) -> Self {
-        Self::build_tuned(TokenKind::Oauth, objects, false, own, &[], tune)
+        Self::build_tuned(TokenKind::Oauth, objects, false, own, &[], &[], tune)
     }
 
     /// As [`Scene::tuned_owning`], with chat-a's github.com repo (`Acme/App`) known by the numeric
@@ -204,11 +204,23 @@ impl Scene {
         ids: &[(&str, u64)],
         tune: impl FnOnce(ForgeProxy) -> ForgeProxy,
     ) -> Self {
-        Self::build_tuned(TokenKind::Oauth, objects, ghes, own, ids, tune)
+        Self::build_tuned(TokenKind::Oauth, objects, ghes, own, ids, &[], tune)
+    }
+
+    /// As [`Scene::with_github_ids`], with `workflows` (file names) the ones a chat may dispatch
+    /// in chat-a's `Acme/App` (#8381).
+    pub fn with_dispatchable_workflows(
+        objects: impl ObjectRepo + 'static,
+        own: &[(&str, &str)],
+        ids: &[(&str, u64)],
+        workflows: &[&str],
+        tune: impl FnOnce(ForgeProxy) -> ForgeProxy,
+    ) -> Self {
+        Self::build_tuned(TokenKind::Oauth, objects, false, own, ids, workflows, tune)
     }
 
     fn build(token_kind: TokenKind, objects: Objects, ghes: bool) -> Self {
-        Self::build_tuned(token_kind, objects, ghes, &[], &[], |proxy| proxy)
+        Self::build_tuned(token_kind, objects, ghes, &[], &[], &[], |proxy| proxy)
     }
 
     fn build_tuned(
@@ -217,6 +229,7 @@ impl Scene {
         ghes: bool,
         own: &[(&str, &str)],
         github_ids: &[(&str, u64)],
+        workflows: &[&str],
         tune: impl FnOnce(ForgeProxy) -> ForgeProxy,
     ) -> Self {
         let asked = Arc::new(AtomicUsize::new(0));
@@ -241,7 +254,8 @@ impl Scene {
             .unwrap()
             .with_node_id("R_acme_app")
             .with_own_branches(own)
-            .with_protected_branches(&["release"]);
+            .with_protected_branches(&["release"])
+            .with_dispatchable_workflows(workflows);
         let mut a_repos = vec![
             with_id(app, "github.com"),
             AllowedRepo::new(Kind::GitLab, "gitlab.com", 443, "group/proj", "main")

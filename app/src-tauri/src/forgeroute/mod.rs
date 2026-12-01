@@ -1742,6 +1742,10 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::NoCredential => "purlis had no sign-in to use for it",
         Refusal::CredentialRenewing => "purlis's sign-in was renewing",
         Refusal::Pinned => "an administrator's policy does not allow this forge for chats",
+        Refusal::WorkflowDispatch(
+            purlis_core::forge::proxy::DispatchRef::NotListed
+            | purlis_core::forge::proxy::DispatchRef::ById,
+        ) => "a chat starts only the workflows the project lists for it, named by file",
         Refusal::WorkflowDispatch(_) => {
             "a workflow runs from a chat only on a branch the chat owns, never the default, a protected one, a fork's, a tag or a commit"
         }

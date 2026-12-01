@@ -48,6 +48,11 @@ pub struct AllowedRepo {
     /// Branches the chat may move from the start, each with the tip it stands at: the ones purlis
     /// made for it. An update is let through only from that tip.
     pub(crate) own_branches: Vec<(String, String)>,
+    /// **The workflows a chat may dispatch in this repo** (#8381), by file name (`ci.yml`), as
+    /// the project lists them (`[forge.dispatchable_workflows]`:
+    /// [`crate::enforcement::dispatchable_workflows_in_force`]). Empty by default: no workflow
+    /// is dispatched until the person lists it.
+    pub(crate) dispatchable_workflows: Vec<String>,
 }
 
 impl AllowedRepo {
@@ -78,6 +83,7 @@ impl AllowedRepo {
             node_ids: Vec::new(),
             project_id: None,
             own_branches: Vec::new(),
+            dispatchable_workflows: Vec::new(),
         })
     }
 
@@ -115,6 +121,20 @@ impl AllowedRepo {
             .map(|(n, t)| ((*n).to_string(), t.to_ascii_lowercase()))
             .collect();
         self
+    }
+
+    /// The workflows a chat may dispatch in this repo, by file name (`ci.yml`): what the project
+    /// lists for it and this person accepted (#8381). A workflow not named here is refused.
+    #[must_use]
+    pub fn with_dispatchable_workflows(mut self, files: &[&str]) -> Self {
+        self.dispatchable_workflows = files.iter().map(|f| (*f).to_string()).collect();
+        self
+    }
+
+    /// Whether `file`, a workflow's file name as a dispatch's path names it, is one a chat may
+    /// dispatch here: listed, compared exactly (GitHub's file names are case-sensitive).
+    pub(crate) fn dispatches(&self, file: &str) -> bool {
+        self.dispatchable_workflows.iter().any(|f| f == file)
     }
 
     pub fn kind(&self) -> Kind {
