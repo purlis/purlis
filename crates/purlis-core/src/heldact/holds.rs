@@ -124,9 +124,9 @@ pub enum NotDone {
     /// The act is no longer offered, for this reason. The ask is withdrawn, and its chat told.
     #[error("This ask is withdrawn, and the chat was told why. {0}")]
     Refused(Refused),
-    /// **The read before the press could not be done for a reason the person can fix** (#7691,
-    /// #8243): purlis could not check the push, or the CI-file sign-in is not there. Nothing was
-    /// done, the ask waits as it was, and its chat is told nothing, since nothing ended.
+    /// **The read before the press could not be done for a reason that may pass** (#7691,
+    /// #8243): purlis could not check the push. Nothing was done, the ask waits as it was, and its
+    /// chat is told nothing, since nothing ended.
     #[error("{}", waits_said(.0))]
     Waits(Refused),
     /// **An approved push failed**, in these words (#7691), for good: the ask has ended and its
@@ -140,8 +140,10 @@ pub enum NotDone {
          it was pushed. The ask has ended, and the chat was told to fetch the branch and check"
     )]
     PushUnknown(String),
-    /// The second sign-in is not there.
-    #[error("{0}")]
+    /// **The second sign-in could not be had now** (#8265), in these words, which say what the
+    /// person does (make it, or unlock the keychain): nothing was pushed, and the ask waits for
+    /// them to press again. Its chat is told nothing, since nothing ended.
+    #[error("{0}. Nothing was pushed, and the ask waits")]
     WorkflowCredential(String),
     /// The forge did not say it was done, in its words, and the ask waits. A tag, release or
     /// fork call that got no answer may have been done after all (#8254), so this never claims
@@ -386,8 +388,11 @@ impl HeldActs {
     /// they say now:
     ///
     /// - the act is no longer offered: the ask is gone, nothing was done, and its chat is told
-    ///   why; but where purlis could not look ([`Refused::CannotCheck`]) or the CI-file sign-in is
-    ///   not there, the ask waits as it was ([`NotDone::Waits`]), so a press again is the retry;
+    ///   why; but where purlis could not look ([`Refused::CannotCheck`]), the ask waits as it was
+    ///   ([`NotDone::Waits`]), so a press again is the retry. A CI-file push no sign-in could make
+    ///   ([`Refused::NoWorkflowCredential`], #8265) is withdrawn like any other: making a sign-in
+    ///   cannot help it. One whose second sign-in is not made yet is read at the push
+    ///   ([`NotDone::WorkflowCredential`]) and waits there;
     /// - the act is another (a tag now exists, a base moved, a repository is another): the ask is
     ///   replaced by one at what is true now, and nothing was done ([`NotDone::Changed`]);
     /// - the act is the same and what is shown differs: it is shown as it is now, and asks again
@@ -430,9 +435,9 @@ impl HeldActs {
             Ok(fresh) => fresh,
             // Nobody could look (a commit it is compared with could not be fetched): the ask
             // waits as it was, with nothing done, and pressing again reads it again (#8243).
-            // Nor where the CI-file sign-in is not there (#7691): the person makes it and presses
-            // again.
-            Err(why @ (Refused::CannotCheck(_) | Refused::NoWorkflowCredential(_))) => {
+            // A CI-file push no sign-in could make is not among them (#8265): it is withdrawn
+            // below, and its chat told why.
+            Err(why @ Refused::CannotCheck(_)) => {
                 return Err(NotDone::Waits(why));
             }
             Err(why) => {
@@ -704,10 +709,6 @@ fn waits_said(why: &Refused) -> String {
         Refused::CannotCheck(why) => format!(
             "purlis could not check this push for CI files, because {why}. Nothing was pushed, \
              and the ask waits: press it again in a minute"
-        ),
-        Refused::NoWorkflowCredential(why) => format!(
-            "this push needs the sign-in that allows CI files: {why}. Nothing was pushed, and the \
-             ask waits: allow CI files in Settings › You › Accounts, then press it again"
         ),
         other => format!("{other}. Nothing was done, and the ask waits: press it again"),
     }

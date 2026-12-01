@@ -248,6 +248,7 @@ pub mod pyrepr;
 pub mod ramclass;
 pub mod recall;
 pub mod reference;
+pub mod refguard;
 pub mod rekey;
 pub mod removalask;
 pub mod renamelocal;

@@ -76,14 +76,15 @@ pub(crate) fn begin(held: &Held, record: &Record) -> Begun {
     let records = dispatchrecord::list(held.root());
     // A task the session host still runs from before this window is reattached, at work, and
     // never ended for what it could be resumed by (#2006). One whose pool's runner went while
-    // its project was not held ends with that runner (#4528): its conversation went with it.
+    // its project was not held ends with that runner (#4528): its conversation went with it. One
+    // whose runner was left behind on another engine meanwhile ends saying so (#8473).
     let pools_in = held.chats().pools_in();
-    let runner_gone = |chat: &Chat| {
+    let runner_of = |chat: &Chat| {
         pools_in
             .as_deref()
             .zip(chat.number)
-            .is_some_and(|(config, number)| {
-                purlis_core::pools::chat_s_runner_gone(config, held.root(), number)
+            .and_then(|(config, number)| {
+                purlis_core::pools::where_chat_s_runner_is(config, held.root(), number)
             })
     };
     let launch = dispatchrestart::at_launch_where(
@@ -91,7 +92,7 @@ pub(crate) fn begin(held: &Held, record: &Record) -> Begun {
         record,
         &records,
         &|chat| held.chats().left_running(chat),
-        &runner_gone,
+        &runner_of,
     );
     for chat in &launch.not_resumed {
         tracing::info!(
@@ -169,6 +170,9 @@ fn ended_with_its_runner(held: &Held, chat: &Chat) {
             resumable: false,
             with_the_runner: true,
             pool_forgotten: false,
+            // One whose runner was left behind on another engine is put back so too, unstarted
+            // (#8473): its own words at a launch need a mark of its own on the record (#8509).
+            left_behind_in: None,
         },
     );
 }

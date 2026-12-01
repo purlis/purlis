@@ -119,8 +119,15 @@ fn a_link_to_a_runner_reads_this_desktops_key_and_never_makes_one() {
             .public(),
     };
     let locked = purlis_core::runners::lock(config.path());
-    purlis_core::runners::keep_for_its_pool(config.path(), &made, &runner, &desktop, &locked)
-        .unwrap();
+    purlis_core::runners::keep_for_its_pool(
+        config.path(),
+        made.runner.name(),
+        &made,
+        &runner,
+        &desktop,
+        &locked,
+    )
+    .unwrap();
     drop(locked);
     let refused = ToARunner::of(&machine, "builds").err().unwrap();
     assert!(refused.contains("not in your keychain"), "{refused}");
@@ -331,6 +338,7 @@ fn a_start_is_refused_unless_its_runner_is_kept_and_not_draining() {
     let locked = purlis_core::runners::lock(config.path());
     purlis_core::runners::keep_for_its_pool(
         config.path(),
+        made.runner.name(),
         &made,
         &answered("01JB0RUNNER0000000000000000"),
         &ours,

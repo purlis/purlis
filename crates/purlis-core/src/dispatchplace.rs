@@ -1857,13 +1857,7 @@ pub fn discard_as_shown(
                     standing::drop_if_merged(root, &tree.workspace, &tree.repo, branch)
                         || (carried
                             && tip.as_deref().is_some_and(|tip| {
-                                standing::drop_carried(
-                                    root,
-                                    &tree.workspace,
-                                    &tree.repo,
-                                    branch,
-                                    tip,
-                                )
+                                standing::drop_at(root, &tree.workspace, &tree.repo, branch, tip)
                             }))
                 });
                 if gone {
@@ -1918,8 +1912,9 @@ pub struct BranchLeft {
     pub ahead: u32,
     /// Whether the clone has it checked out: git deletes no such branch.
     pub checked_out: bool,
-    /// Whether git's own `branch -d` would delete it: the branch the clone is on holds every
-    /// commit of it, and the clone is not on it. The one case purlis offers to.
+    /// Whether purlis may delete it: every commit of it is on the branch it was cut from, as
+    /// recorded (the clone's HEAD only where none is recorded, D9.1), and the clone is not on
+    /// it. The one case purlis offers to.
     pub deletable: bool,
 }
 
@@ -2032,7 +2027,17 @@ fn left_in(clone: &Path, branch: &str) -> Result<Option<BranchLeft>, NotDone> {
     };
     let on = answered(clone, &["symbolic-ref", "--quiet", "HEAD"]);
     let checked_out = on.as_deref() == Some(named.as_str());
-    let base = worktree::recorded_base(clone, branch);
+    // The recorded base alone where one is (D9.1); the clone's HEAD only where none is. One
+    // that cannot be read is no reading at all.
+    let base = match worktree::recorded_base_of(clone, branch) {
+        worktree::RecordedBase::Base(base) => Some(base),
+        worktree::RecordedBase::None => None,
+        worktree::RecordedBase::Unread => {
+            return Err(NotDone::Git(format!(
+                "purlis could not read which branch '{branch}' was cut from."
+            )));
+        }
+    };
     let against = base
         .as_deref()
         .map_or_else(|| "HEAD".to_owned(), name::as_ref);
@@ -2052,14 +2057,13 @@ fn left_in(clone: &Path, branch: &str) -> Result<Option<BranchLeft>, NotDone> {
     )
     .and_then(|count| count.parse().ok())
     .ok_or_else(unread)?;
-    let in_head = is_in(clone, &named, "HEAD").ok_or_else(unread)?;
     Ok(Some(BranchLeft {
         tip,
         base,
         landed,
         ahead,
         checked_out,
-        deletable: in_head && !checked_out,
+        deletable: landed == LeftIn::Merged && !checked_out,
     }))
 }
 
@@ -2087,8 +2091,9 @@ pub fn branch_left(
 
 /// **Deletes `tree`'s branch, whose folder is gone, where git finds it merged and it is still
 /// at `seen`**, the commit the person was shown. The person's own act, from the window, and
-/// nothing else in purlis calls it. By git's own `branch -d` and nothing stronger: a branch
-/// that holds work stays (ADR 0072 §4), whatever the window asked.
+/// nothing else in purlis calls it. Only where git finds it merged, then by the one delete
+/// function at `seen`, which keeps its commit under a hidden ref: a branch that holds work
+/// stays (ADR 0072 §4), whatever the window asked.
 ///
 /// Every question is asked again inside the pinned call, the folder's absence too. git's record
 /// of the gone folder is cleared first, and only where git itself finds that folder gone
@@ -2128,20 +2133,23 @@ pub fn delete_left_branch(
         }
         worktree::clear_gone(root, ws, repo, piece)
             .map_err(|refusal| NotDeleted::Tidy(refusal.in_window()))?;
-        let deleted = git::run(&clone, &["branch", "-d", "--", branch], git::READ)
-            .map_err(|_| NotDeleted::Git("git did not answer".to_owned()))?;
-        if deleted.ok() {
-            Ok(())
-        } else {
-            let said = deleted.err.lines().next().unwrap_or_default();
-            // git's words stay in the log, where the person who reads them has the terminal.
-            tracing::warn!(
-                "purlis: git would not delete the branch {} in {repo}: {said}",
-                crate::shown::short(branch)
-            );
-            Err(NotDeleted::Git(
-                said.trim_start_matches("error: ").to_owned(),
-            ))
+        // By the one delete function (design §3.1), at the tip the person was shown.
+        let id = standing::removal_id()
+            .ok_or_else(|| NotDeleted::Git("no id could be made for its hidden ref".to_owned()))?;
+        match standing::drop_in_clone(&clone, branch, seen, id, &mut standing::patiently()) {
+            standing::Dropped::Deleted => Ok(()),
+            standing::Dropped::Gone => Err(NotDeleted::Gone),
+            standing::Dropped::Pending => Err(NotDeleted::Git(
+                "git's lock on the branch is held, so it was not deleted yet".to_owned(),
+            )),
+            standing::Dropped::Kept(said) => {
+                // The words stay in the log, where the person who reads them has the terminal.
+                tracing::warn!(
+                    "purlis: the branch {} in {repo} was not deleted: {said}",
+                    crate::shown::short(branch)
+                );
+                Err(NotDeleted::Git(said))
+            }
         }
     })
     .map_err(|why| NotDeleted::Route(NotDone::Repo(why)))?

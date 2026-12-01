@@ -610,6 +610,12 @@ export const commands = {
 	 */
 	pool_forgotten: boolean,
 	/**
+	 *  **The home volume of its pool's runner, where purlis left that runner behind on another
+	 *  Docker engine** (#8473, Runner left behind): the chat ended, and its conversation is still
+	 *  in that volume there, though purlis no longer reaches it. None otherwise.
+	 */
+	left_behind_in: string | null,
+	/**
 	 *  **What it had left running of its own, which ended with its host** (#5752, spec #5743),
 	 *  in purlis's words ("1 background shell, 1 monitor"), from the record of its last turn's
 	 *  end ([`ended_with_it`]). None where it had nothing running: only then was nothing lost.
@@ -8534,12 +8540,28 @@ export type HeldActShown = {
 	body: HeldBodyShown | null,
 	/**  What a press names, so it performs only what was drawn. */
 	digest: string,
+	/**
+	 *  **A CI-file push that waits on the second sign-in** (#8265): the account whose sign-in
+	 *  that allows CI files is not there now, and why, so the row offers Allow CI files. Read
+	 *  afresh each time the asks are listed, and never part of `digest`: making the sign-in
+	 *  changes nothing the press makes.
+	 */
+	ci_sign_in: HeldCiSignIn | null,
 };
 
 /**  **A long text an ask shows whole**: a release's notes, a CI file's diff. */
 export type HeldBodyShown = {
 	label: string,
 	text: string,
+};
+
+/**  **The second sign-in a held CI-file push waits on** (#8265). */
+export type HeldCiSignIn = {
+	account_id: string,
+	login: string,
+	host: string,
+	/**  Why it cannot be had now: not made yet, or the keychain did not answer. */
+	said: string,
 };
 
 /**  **What a press did.** */
@@ -9384,6 +9406,12 @@ export type LostChat = {
 	 *  runner may be there still, though no longer reached from here.
 	 */
 	pool_forgotten: boolean,
+	/**
+	 *  **The home volume of its pool's runner, where purlis left that runner behind on another
+	 *  Docker engine** (#8473, Runner left behind): the chat ended, and its conversation is still
+	 *  in that volume there, though purlis no longer reaches it. None otherwise.
+	 */
+	left_behind_in: string | null,
 	/**
 	 *  **What it had left running of its own, which ended with its host** (#5752, spec #5743),
 	 *  in purlis's words ("1 background shell, 1 monitor"), from the record of its last turn's
@@ -13021,6 +13049,8 @@ export type ProjectReady = {
 export type ProjectRetried = {
 	ask: Ask | null,
 	started: StartedAgain[],
+	/**  How far the restore this press joined has got, where one was still going (#8409). */
+	restoring: StillRestoring | null,
 };
 
 /**  Both files. */
@@ -17967,6 +17997,17 @@ export type StatsRow = {
 	 *  0 in every other grouping.
 	 */
 	misses: number,
+};
+
+/**
+ *  **How far a project's put back still going has got** (#8409): what its row says to a Retry
+ *  that joined it, as "Still restoring: 3 of 12 chats back".
+ */
+export type StillRestoring = {
+	/**  How many of its chats are back so far. */
+	back: number,
+	/**  How many its record held. */
+	wanted: number,
 };
 
 /**  Where a chat's stop stands. */

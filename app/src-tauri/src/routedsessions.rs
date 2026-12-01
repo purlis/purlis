@@ -353,7 +353,9 @@ impl RoutedSessions {
         self.shared.dealt.fetch_max(number, Ordering::Relaxed);
         lock(&self.shared.chats).insert(number, pool.to_owned());
         lock(&self.shared.stayed).remove(&number);
-        lock(&self.shared.let_go).remove(&number);
+        // The host a fetch let go of under this number is told of the start too (#8473), once
+        // it is made: it is no longer one `started_on` finds.
+        let let_go = lock(&self.shared.let_go).remove(&number);
         lock(&self.shared.unkept).remove(&number);
         // A chat's fresh runner is its own record's, not the pool's kept chats' (#4569): it goes
         // with the chat, and nothing is owed from it once it went.
@@ -364,7 +366,13 @@ impl RoutedSessions {
             self.chats_kept.settled();
         }
         match start(host.as_ref(), number) {
-            Ok(started) if started.number() == number => Ok(started),
+            Ok(started) if started.number() == number => {
+                self.started_on(number, Some(&host));
+                if let Some(let_go) = let_go.filter(|let_go| !Arc::ptr_eq(let_go, &host)) {
+                    let_go.started_elsewhere(number);
+                }
+                Ok(started)
+            }
             Ok(started) => {
                 lock(&self.shared.chats).remove(&number);
                 self.chats_kept.forget(number);
@@ -490,11 +498,37 @@ impl RoutedSessions {
     /// **A chat's number now names one on this machine** (#4590): nothing a pool holds speaks for
     /// it, and any record of it on a pool is out, its branches still to come back.
     fn landed_here(&self, number: u32) {
+        self.started_on(number, None);
         lock(&self.shared.chats).remove(&number);
         lock(&self.shared.stayed).remove(&number);
         lock(&self.shared.let_go).remove(&number);
         lock(&self.shared.unkept).remove(&number);
         self.chats_kept.leave(number);
+    }
+
+    /// **Chat `number` started on `host`, or on this machine where `None`** (#8473): every other
+    /// host of the project is told, so a chat lost with one of them and started again elsewhere
+    /// is lost there no more, and that host's runner going later tells it nothing. One place, so
+    /// no way of starting it again can leave it lost on the host it left.
+    fn started_on(&self, number: u32, host: Option<&Arc<dyn SessionHost>>) {
+        let started_here =
+            |other: &Arc<dyn SessionHost>| host.is_some_and(|host| Arc::ptr_eq(host, other));
+        let mut others: Vec<Arc<dyn SessionHost>> = every_host(&self.shared)
+            .into_iter()
+            .map(|(_, _, other)| other)
+            .collect();
+        others.extend(lock(&self.shared.let_go).values().cloned());
+        others.extend(
+            lock(&self.shared.asked)
+                .values()
+                .map(|(_, other)| Arc::clone(other)),
+        );
+        for other in others.iter().filter(|other| !started_here(other)) {
+            other.started_elsewhere(number);
+        }
+        if host.is_some() {
+            self.here.started_elsewhere(number);
+        }
     }
 
     /// The pools the settings run a workspace on now.
@@ -1196,7 +1230,8 @@ impl SessionHost for RoutedSessions {
                 // Its runner went after its program ended: there is nothing to fetch, and a
                 // fetch would let go of the host the chats still being told are read through.
                 let its_runner_went = matches!(&exit, purlis_core::session::Exit::Signal(said)
-                    if said == crate::hostedsessions::ITS_RUNNER_WENT);
+                    if said == crate::hostedsessions::ITS_RUNNER_WENT
+                        || said == crate::hostedsessions::ITS_RUNNER_LEFT_BEHIND);
                 tell(id, exit);
                 let Some(shared) = shared.upgrade() else {
                     return;
@@ -1210,8 +1245,11 @@ impl SessionHost for RoutedSessions {
                 let not_known = host
                     .as_ref()
                     .is_some_and(|host| host.lost_with_its_host(id));
-                // No runner is left to ask for one lost with its runner (#8472).
-                let with_its_runner = host.is_some_and(|host| host.lost_with_its_runner(id));
+                // No runner is left to ask for one lost with its runner (#8472), nor one purlis
+                // left behind on another engine, which it never links to again (#8473).
+                let with_its_runner = host.is_some_and(|host| {
+                    host.lost_with_its_runner(id) || host.lost_left_behind(id).is_some()
+                });
                 if its_runner_went || with_its_runner || !not_known {
                     chats_kept.leave(id);
                 }
@@ -1341,6 +1379,19 @@ impl SessionHost for RoutedSessions {
             Some(host) => host.lost_with_its_pool_forgotten(id),
             None => self.here.lost_with_its_pool_forgotten(id),
         }
+    }
+
+    fn lost_left_behind(&self, id: u32) -> Option<String> {
+        match self.host_of(id) {
+            Some(host) => host.lost_left_behind(id),
+            None => self.here.lost_left_behind(id),
+        }
+    }
+
+    /// Started outside this routing: lost on none of its hosts.
+    fn started_elsewhere(&self, id: u32) {
+        self.started_on(id, None);
+        self.here.started_elsewhere(id);
     }
 
     fn running(&self) -> Vec<u32> {
@@ -1694,6 +1745,7 @@ impl SessionHost for RoutedSessions {
     fn reattach(&self, number: u32, announce: &dyn Fn(u32)) -> Result<u32, String> {
         match self.host_of(number) {
             Some(host) => host.reattach(number, announce).inspect(|number| {
+                self.started_on(*number, Some(&host));
                 let unkept = lock(&self.shared.unkept).remove(number);
                 let pool = lock(&self.shared.chats).get(number).cloned();
                 if let (Some(workspace), Some(pool)) = (unkept, pool) {

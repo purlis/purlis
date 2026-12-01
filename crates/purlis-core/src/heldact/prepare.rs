@@ -417,12 +417,15 @@ fn ci_push(
         return Err(Refused::Text("a branch whose name git does not allow"));
     }
     // GitHub's `workflow` scope is the second credential's; GitLab has none, so a pipeline file
-    // is pushed with the everyday sign-in and the act is offered without it.
+    // is pushed with the everyday sign-in and the act is offered without it. A second sign-in not
+    // made yet is no refusal (#8265): the ask waits and offers it, and the press reads the
+    // credential ([`super::WorkflowCredential::secret`]) and pushes nothing without it. Only a
+    // push no sign-in could make is refused here.
     let second = forge.kind() == crate::forge::Kind::GitHub;
     if second {
         world
             .workflow
-            .available(&forge.host())
+            .offered(&forge.host())
             .map_err(|why| Refused::NoWorkflowCredential(why.0))?;
     }
     let (against, base) = match forge.branch_tip(repo, branch).map_err(forge_said)? {

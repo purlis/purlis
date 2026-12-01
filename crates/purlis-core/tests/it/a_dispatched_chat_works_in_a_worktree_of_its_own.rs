@@ -775,6 +775,7 @@ fn a_task_folder_inside_a_merged_requests_head_is_taken_away_and_its_branch_kept
                 number: 7,
                 head: head.clone(),
                 head_ref: "refs/pull/7/head".to_owned(),
+                base: Some("main".to_owned()),
             }
         } else {
             Request::None
@@ -846,11 +847,11 @@ fn a_merged_task_folder_is_kept_while_another_folder_s_links_cannot_be_read() {
 }
 
 #[test]
-fn a_merged_folder_goes_and_its_branch_stays_where_git_will_not_delete_it() {
+fn a_merged_folder_goes_with_its_branch_where_the_clone_stands_on_another_branch() {
     purlis_core::unsteered!();
-    // Fold-in 6. The branch landed in the branch it was cut from, but the clone is on another
-    // branch that does not hold it, so `git branch -d` refuses. The folder is removed and the
-    // look says the branch stayed, which the record then says too.
+    // Fold-in 6, moved by R-066 (A1): the branch landed in the branch it was cut from while the
+    // clone is on another branch that does not hold it. `git branch -d` asked the clone's HEAD
+    // and kept it; the one delete function asks the recorded base, and deletes it.
     let f = support::plane_with_clone("api");
     let first = main_at(&f);
     let id = dispatchrecord::mint();
@@ -876,18 +877,18 @@ fn a_merged_folder_goes_and_its_branch_stays_where_git_will_not_delete_it() {
         Forges::none(),
     );
 
-    assert_eq!(tidied, Tidied::FolderRemoved);
+    assert_eq!(tidied, Tidied::Removed);
     assert!(cut.path.symlink_metadata().is_err(), "its folder is gone");
-    assert!(has_branch(&f, &cut.branch), "git kept the branch");
+    assert!(!has_branch(&f, &cut.branch), "its branch went with it");
     let after = dispatchrecord::read(&f.plane, &record).unwrap();
     assert_eq!(
         after.place.worktree.and_then(|tree| tree.removed),
-        Some(Removed::MergedBranchKept)
+        Some(Removed::Merged)
     );
     assert_eq!(
         dispatchplace::standing(&f.plane, &dispatchrecord::read(&f.plane, &record).unwrap())
             .map(dispatchplace::Standing::word),
-        Some("merged-branch-kept")
+        Some("merged")
     );
 }
 
@@ -2272,4 +2273,72 @@ fn a_discarded_folder_whose_branch_is_carried_takes_its_branch_with_it() {
     );
     assert!(squashed.path.symlink_metadata().is_err());
     assert!(!has_branch(&f, &squashed.branch), "the carried branch went");
+}
+
+#[test]
+fn a_left_branch_the_clone_s_head_holds_but_its_recorded_base_lacks_is_not_deleted() {
+    purlis_core::unsteered!();
+    // D9.1: a branch whose folder is gone is deleted only where it reached its recorded base,
+    // as every other delete decides; the clone standing on another branch that holds it is not
+    // that base. A base that cannot be read deletes nothing either.
+    let f = support::plane_with_clone("api");
+    let iso = Isolated::default();
+    let lane = cut(&f, "landed beside");
+    f.commit(&lane.path, "work");
+    assert_eq!(
+        dispatchplace::discard(&f.plane, &tree(&lane), &iso),
+        Ok(Discarded::BranchKept)
+    );
+    support::git(&f.clone, &["checkout", "-q", "-b", "side"]);
+    support::git(&f.clone, &["merge", "-q", "--ff-only", &lane.branch]);
+
+    let read = dispatchplace::branch_left(&f.plane, &tree(&lane), &iso)
+        .expect("read")
+        .expect("its branch is left");
+    assert!(!read.deletable);
+    assert_eq!(
+        dispatchplace::delete_left_branch(&f.plane, &tree(&lane), &read.tip, &iso),
+        Err(NotDeleted::NotMerged)
+    );
+    assert!(has_branch(&f, &lane.branch));
+
+    support::git(
+        &f.clone,
+        &[
+            "config",
+            "--add",
+            &format!("branch.{}.charterBase", lane.branch),
+            "side",
+        ],
+    );
+    let deleted = dispatchplace::delete_left_branch(&f.plane, &tree(&lane), &read.tip, &iso);
+    assert!(deleted.is_err(), "{deleted:?}");
+    assert!(has_branch(&f, &lane.branch));
+}
+
+#[test]
+fn a_discard_whose_branch_has_two_recorded_bases_keeps_the_branch() {
+    purlis_core::unsteered!();
+    // D9.1, failing closed: a base that cannot be read (two recorded) says nothing the branch
+    // reached, so Discard keeps it, though the clone's HEAD holds it.
+    let f = support::plane_with_clone("api");
+    let iso = Isolated::default();
+    let lane = cut(&f, "two bases");
+    f.commit(&lane.path, "work");
+    support::git(&f.clone, &["merge", "-q", "--ff-only", &lane.branch]);
+    support::git(
+        &f.clone,
+        &[
+            "config",
+            "--add",
+            &format!("branch.{}.charterBase", lane.branch),
+            "release",
+        ],
+    );
+
+    assert_eq!(
+        dispatchplace::discard(&f.plane, &tree(&lane), &iso),
+        Ok(Discarded::BranchKept)
+    );
+    assert!(has_branch(&f, &lane.branch));
 }

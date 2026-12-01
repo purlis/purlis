@@ -256,6 +256,7 @@ mod a_steering_variable_set_on_the_process_is_what_the_library_reads;
 mod a_subscriber_misses_and_duplicates_nothing_across_host_kills_and_seals;
 mod a_substitution_is_read_wherever_the_shell_runs_it;
 mod a_sweep_across_many_sources_holds_what_a_fresh_build_holds;
+mod a_sweep_removes_one_folder_at_a_time_through_one_path;
 mod a_task_branch_cut_from_an_integration_branch_is_read_through_the_route;
 mod a_terminal_only_harness_runs_from_a_declaration_alone;
 mod a_todo_is_recorded_once_and_forgotten_without_a_trace;
@@ -330,6 +331,7 @@ mod nothing_escapes_a_worktree;
 mod nothing_escapes_while_a_writer_races;
 #[cfg(feature = "forge-wiring")]
 mod old_forge_routes_are_replaced_by_the_sign_in;
+mod one_function_deletes_every_branch;
 mod one_login_end_to_end;
 mod only_attendance_compares_permission_mode_with_bypass;
 mod only_the_resolver_builds_the_native_transport;

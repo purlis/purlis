@@ -174,10 +174,8 @@ fn row(record: &Record, asker: u32, how: Finished) -> FinishedTask {
             .worktree
             .as_ref()
             .and_then(|tree| tree.branch.clone()),
-        reopens: record.conversation.is_some() && !record.ended_with_its_runner(),
-        not_reopened: record
-            .ended_with_its_runner()
-            .then(|| WENT_WITH_ITS_RUNNER.to_owned()),
+        reopens: record.conversation.is_some() && off_its_runner(record).is_none(),
+        not_reopened: off_its_runner(record).map(str::to_owned),
         did_not_start: record.did_not_start,
         attempts: record.attempts,
         waits: None,
@@ -197,6 +195,23 @@ pub(crate) fn card_row(held: &Held, record: &Record, asker: u32) -> Option<Finis
 /// Why a task that ended with a gone runner has no Reopen (#4420).
 const WENT_WITH_ITS_RUNNER: &str = "It cannot be reopened: its conversation went with its pool's \
                                     runner, which is gone. Dispatch a new task to go on.";
+
+/// Why a task whose runner purlis left behind on another Docker engine has no Reopen (#8473).
+const LEFT_BEHIND_WITH_ITS_RUNNER: &str = "It cannot be reopened here: its conversation is in \
+     the home volume of its pool's runner, which purlis left behind on another Docker engine and \
+     no longer reaches. `purlis pool left-behind` names that volume; removing it deletes the \
+     conversation. Dispatch a new task to go on.";
+
+/// **Why `record`'s task has no Reopen because of where its runner is** (#4420, #8473), or None.
+fn off_its_runner(record: &Record) -> Option<&'static str> {
+    if record.ended_with_its_runner() {
+        Some(WENT_WITH_ITS_RUNNER)
+    } else if record.ended_left_behind() {
+        Some(LEFT_BEHIND_WITH_ITS_RUNNER)
+    } else {
+        None
+    }
+}
 
 /// `row`, saying why its last Reopen did not hold, where one did not.
 fn with_why_not_reopened(held: &Held, row: FinishedTask) -> FinishedTask {
@@ -684,8 +699,8 @@ pub(crate) fn reopening(
             "That dispatch is not a finished task, so there is nothing to reopen.".to_owned(),
         );
     }
-    if record.ended_with_its_runner() {
-        return Err(WENT_WITH_ITS_RUNNER.to_owned());
+    if let Some(why) = off_its_runner(&record) {
+        return Err(why.to_owned());
     }
     let name = name_of(&record);
     let open = crate::dispatches::open_chats(held);

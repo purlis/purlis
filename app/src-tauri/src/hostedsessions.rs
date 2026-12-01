@@ -59,6 +59,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use purlis_core::engine::Size;
+use purlis_core::runners::{Roster, Whereabouts};
 use purlis_session_protocol::link::{Acceptor, Link};
 use purlis_session_protocol::session::{
     self, Answer, Client, Command, Events, Exit, HeldProgram, Launch, ProgramKind, Pushed,
@@ -347,7 +348,7 @@ pub const ENDED_WITH_THE_HOST: &str = "Hangup";
 /// The signal a host said a program ended by. It is free text from the host, and
 /// [`ITS_RUNNER_WENT`] is the window's word alone, so a host saying it says something else.
 fn a_hosts_signal(signal: String) -> String {
-    if signal == ITS_RUNNER_WENT {
+    if signal == ITS_RUNNER_WENT || signal == ITS_RUNNER_LEFT_BEHIND {
         format!("{signal} (as its host said)")
     } else {
         signal
@@ -357,6 +358,10 @@ fn a_hosts_signal(signal: String) -> String {
 /// What is told of a chat that already ended with its host when its runner then goes for good
 /// (#4421): its program did not end again, and whoever hears this only learns the second part.
 pub const ITS_RUNNER_WENT: &str = "RunnerGone";
+
+/// [`ITS_RUNNER_WENT`], for a runner purlis **left behind on another Docker engine** (#8473): its
+/// home, with the chat's conversation, is still there, though purlis never links to it again.
+pub const ITS_RUNNER_LEFT_BEHIND: &str = "RunnerLeftBehind";
 
 /// What a view is written before the screen of its next epoch: a full reset, so a pane drawn
 /// from a fresh snapshot after its view fell behind starts from blank, as the snapshot assumes.
@@ -516,6 +521,10 @@ struct LostChat {
     /// The pool it ran on was forgotten here (#7187, Pool forgotten): the runner and its home
     /// may be there still, but this machine no longer reaches them.
     pool_forgotten: bool,
+    /// That host was a runner purlis left behind on another Docker engine, then or since
+    /// (#8473): its home volume, named here, still holds the chat's conversation, though purlis
+    /// never links to that runner again.
+    left_behind_in: Option<String>,
     /// The runner it ended on, as [`HostLink::reached_runner`] names it, where its host said.
     on: Option<String>,
 }
@@ -523,40 +532,59 @@ struct LostChat {
 /// The chats of one project whose program ended with their host, by number.
 type LostChats = Arc<Mutex<HashMap<u32, LostChat>>>;
 
-/// **Marks each chat of `lost` that `went` says was on a gone runner, and tells it through
-/// `ended`** (#4421): once, off the caller's thread. Nothing resumes it now.
+/// **Marks each chat of `lost` that `went` says was on a runner gone for good or left behind on
+/// another engine, and tells it through `ended`** (#4421, #8473): once, off the caller's thread,
+/// in the words for where its runner is. Nothing resumes it now.
 ///
-/// A chat whose host was too old to name its runner (`on` is None) is marked where `recorded`, the
+/// A chat whose host was too old to name its runner (`on` is None) is judged where `recorded`, the
 /// config home this machine keeps its runners in and the project's plane, has its record of where
-/// it started (`chatsOnPools`) name a runner that is gone ([`purlis_core::pools::chat_s_runner_gone`],
+/// it started (`chatsOnPools`) name a runner ([`purlis_core::pools::where_chat_s_runner_is`],
 /// #8470). A record that names no runner says nothing, and such a chat is marked only with its pool.
 fn tell_lost_on_a_gone_runner(
     lost: &LostChats,
     ended: &Mutex<Option<Ends>>,
-    went: &dyn Fn(Option<&str>) -> bool,
+    went: &dyn Fn(Option<&str>) -> Whereabouts,
     recorded: Option<(&Path, &Path)>,
 ) {
     // Read off the lock: each reads this machine's store and its runners.
     let unnamed: Vec<u32> = lock(lost)
         .iter()
-        .filter(|(_, chat)| !chat.with_the_runner && chat.on.is_none())
+        .filter(|(_, chat)| {
+            !chat.with_the_runner && chat.left_behind_in.is_none() && chat.on.is_none()
+        })
         .map(|(id, _)| *id)
         .collect();
-    let gone_by_record: Vec<u32> = recorded.map_or_else(Vec::new, |(config, plane)| {
-        unnamed
-            .into_iter()
-            .filter(|id| purlis_core::pools::chat_s_runner_gone(config, plane, *id))
-            .collect()
-    });
-    let marked: Vec<u32> = lock(lost)
+    let by_record: HashMap<u32, Whereabouts> =
+        recorded.map_or_else(HashMap::new, |(config, plane)| {
+            unnamed
+                .into_iter()
+                .filter_map(|id| {
+                    purlis_core::pools::where_chat_s_runner_is(config, plane, id)
+                        .map(|now| (id, now))
+                })
+                .collect()
+        });
+    let marked: Vec<(u32, &'static str)> = lock(lost)
         .iter_mut()
-        .filter(|(id, chat)| {
-            !chat.with_the_runner
-                && (went(chat.on.as_deref()) || (chat.on.is_none() && gone_by_record.contains(id)))
-        })
-        .map(|(id, chat)| {
-            chat.with_the_runner = true;
-            *id
+        .filter(|(_, chat)| !chat.with_the_runner && chat.left_behind_in.is_none())
+        .filter_map(|(id, chat)| {
+            let now = match went(chat.on.as_deref()) {
+                Whereabouts::Kept if chat.on.is_none() => {
+                    by_record.get(id).cloned().unwrap_or(Whereabouts::Kept)
+                }
+                now => now,
+            };
+            match now {
+                Whereabouts::Kept => None,
+                Whereabouts::Gone => {
+                    chat.with_the_runner = true;
+                    Some((*id, ITS_RUNNER_WENT))
+                }
+                Whereabouts::LeftBehind { home } => {
+                    chat.left_behind_in = Some(home);
+                    Some((*id, ITS_RUNNER_LEFT_BEHIND))
+                }
+            }
         })
         .collect();
     let tell = lock(ended).clone();
@@ -565,11 +593,8 @@ fn tell_lost_on_a_gone_runner(
         let told = std::thread::Builder::new()
             .name("purlis-runner-went".into())
             .spawn(move || {
-                for id in marked {
-                    tell(
-                        id,
-                        purlis_core::session::Exit::Signal(ITS_RUNNER_WENT.to_owned()),
-                    );
+                for (id, said) in marked {
+                    tell(id, purlis_core::session::Exit::Signal(said.to_owned()));
                 }
             });
         if let Err(why) = told {
@@ -642,7 +667,8 @@ impl Connection {
     }
 
     /// **The pool `pool` was removed from this machine**: every link the window holds to its
-    /// runner ends, each chat on it told it ended with that runner (#4350), and whatever comes
+    /// runner ends, each chat on it told it ended with that runner (#4350), or that it was left
+    /// behind where the removal left that runner on another engine (#8473), and whatever comes
     /// next is dialled anew, by the name, to the runner kept under it now. What the window held
     /// against that name goes too: a pool added under it is a new runner.
     ///
@@ -651,16 +677,23 @@ impl Connection {
     pub fn pool_removed(&self, pool: &str, forgotten: bool) {
         lock(&self.untrusted).remove(pool);
         purlis_core::sshroute::pool::pool_gone(pool);
+        // A runner the removal left behind on another engine is said so, not gone (#8473).
+        let roster = self
+            .runners_config()
+            .map(|config| Roster::after_a_removal(&config))
+            .unwrap_or_default();
+        let at =
+            |runner: Option<&str>| runner.map_or(Whereabouts::Gone, |runner| roster.of(runner));
         for link in self.links_of_pool(pool) {
             if forgotten {
                 link.end_with_its_pool_forgotten();
             } else {
-                link.end_with_its_runner();
+                link.end_off_its_runner(at(link.reached_runner()));
             }
         }
         let of_it = lock(&self.pools).get(pool).cloned();
         if let Some(of_it) = of_it {
-            of_it.runner_went(&|_| true, None);
+            of_it.runner_went(&at, None);
         }
     }
 
@@ -680,11 +713,11 @@ impl Connection {
         });
     }
 
-    /// **A runner went for good, and chats that ended earlier were on it** (#4421): `went` says
-    /// which, by the runner each ended on, and, for one whose host named none, its record of where
-    /// it started, in the runners kept under `config` (#8470). Each is marked and told once.
-    /// Nothing resumes it now.
-    fn runner_went(&self, went: &dyn Fn(Option<&str>) -> bool, config: Option<&Path>) {
+    /// **A runner went for good, or was left behind on another engine, and chats that ended
+    /// earlier were on it** (#4421, #8473): `went` says which, by the runner each ended on, and,
+    /// for one whose host named none, its record of where it started, in the runners kept under
+    /// `config` (#8470). Each is marked and told once. Nothing resumes it now.
+    fn runner_went(&self, went: &dyn Fn(Option<&str>) -> Whereabouts, config: Option<&Path>) {
         let hearing: Vec<_> = lock(&self.hear_of_gone_runners)
             .iter()
             .filter_map(|one| Some((one.lost.upgrade()?, one.ended.upgrade()?, one.plane.clone())))
@@ -697,19 +730,17 @@ impl Connection {
 
     /// **Each link to a runner kept no more ends** (#4168): made again in its place, or removed
     /// outside purlis as it drained, its chats do not exist on any runner now, so each is told it
-    /// ended with that runner (#4350) rather than staying dimmed as if it would come back. Only for a Docker pool whose
-    /// runners this machine reads; a list that cannot be read, or is empty, says nothing.
+    /// ended with that runner (#4350) rather than staying dimmed as if it would come back. One
+    /// left behind on another engine ends too, and each of its chats is told that instead
+    /// (#8473): its conversation is still in that runner's home. Only for a Docker pool whose
+    /// runners this machine reads; a roster that says nothing ([`Roster::read`]) says nothing.
     pub fn links_to_gone_runners_end(&self, config: &Path) {
-        let Some(kept) = purlis_core::runners::read(config)
-            .ok()
-            .filter(|kept| !kept.is_empty())
-        else {
+        let Some(roster) = Roster::read(config) else {
             return;
         };
-        let gone = |link: &Arc<HostLink>| {
-            link.reached_runner()
-                .is_some_and(|runner| !kept.iter().any(|one| one.name() == runner))
-        };
+        let at =
+            |runner: Option<&str>| runner.map_or(Whereabouts::Kept, |runner| roster.of(runner));
+        let gone = |link: &Arc<HostLink>| at(link.reached_runner()) != Whereabouts::Kept;
         let pools: Vec<(String, Arc<Connection>)> = lock(&self.pools)
             .iter()
             .map(|(pool, of_it)| (pool.clone(), Arc::clone(of_it)))
@@ -736,12 +767,9 @@ impl Connection {
                 });
             }
             for link in ended {
-                link.end_with_its_runner();
+                link.end_off_its_runner(at(link.reached_runner()));
             }
-            of_it.runner_went(
-                &|on| on.is_some_and(|runner| !kept.iter().any(|one| one.name() == runner)),
-                Some(config),
-            );
+            of_it.runner_went(&at, Some(config));
         }
     }
 
@@ -1527,6 +1555,9 @@ pub struct HostLink {
     /// Whether it ended because its pool was forgotten here ([`HostLink::end_with_its_pool_forgotten`],
     /// #7187).
     pool_forgotten: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether it ended because purlis left its runner behind on another Docker engine
+    /// ([`HostLink::end_off_its_runner`], #8473).
+    left_behind_in: Arc<Mutex<Option<String>>>,
     /// Why the host did not take the window's name on it, where it was named and did not
     /// (#2623): said by whoever opened it, never with the name.
     unnamed: Option<String>,
@@ -2073,6 +2104,7 @@ impl HostLink {
             ended: std::sync::atomic::AtomicBool::new(false),
             runner_gone: Arc::default(),
             pool_forgotten: Arc::default(),
+            left_behind_in: Arc::default(),
             unnamed,
             most_bundle_bytes: purlis_session_protocol::code::MOST_BUNDLE_BYTES,
             pool: relaying.map(str::to_owned),
@@ -2114,6 +2146,20 @@ impl HostLink {
     pub(crate) fn end_with_its_runner(&self) {
         self.runner_gone.store(true, Ordering::SeqCst);
         self.end();
+    }
+
+    /// [`Self::end`], its runner kept no more, **as the roster says where that runner is** (#8473):
+    /// gone for good ([`Self::end_with_its_runner`]), or left behind on another Docker engine,
+    /// when each chat on it says its conversation is still in that runner's home.
+    pub(crate) fn end_off_its_runner(&self, now: Whereabouts) {
+        match now {
+            Whereabouts::Gone => self.end_with_its_runner(),
+            Whereabouts::LeftBehind { home } => {
+                *lock(&self.left_behind_in) = Some(home);
+                self.end();
+            }
+            Whereabouts::Kept => self.end(),
+        }
     }
 
     /// [`Self::end`], **its pool being forgotten on this machine** (#7187): each chat on it says
@@ -6076,6 +6122,16 @@ impl SessionHost for HostedSessions {
             .is_some_and(|lost| lost.pool_forgotten)
     }
 
+    fn lost_left_behind(&self, id: u32) -> Option<String> {
+        lock(&self.lost)
+            .get(&id)
+            .and_then(|lost| lost.left_behind_in.clone())
+    }
+
+    fn started_elsewhere(&self, id: u32) {
+        lock(&self.lost).remove(&id);
+    }
+
     fn running(&self) -> Vec<u32> {
         let mut ids: Vec<u32> = lock(&self.running).keys().copied().collect();
         ids.sort_unstable();
@@ -6180,19 +6236,28 @@ impl SessionHost for HostedSessions {
                 None => return false,
             },
         };
+        // Gone for good, or left behind on another engine (#8473): either way purlis links to it
+        // no more, so this host is let go of; only what its chats are told differs.
         let config = self.connection.runners_config();
-        let gone = config.as_deref().is_some_and(|config| {
-            !runner.is_empty()
-                && matches!(purlis_core::runners::named(config, &runner), Ok(None))
-                && purlis_core::runners::read(config).is_ok_and(|kept| !kept.is_empty())
-        });
+        let now = config
+            .as_deref()
+            .filter(|_| !runner.is_empty())
+            .and_then(Roster::read)
+            .map_or(Whereabouts::Kept, |roster| roster.of(&runner));
+        let gone = now != Whereabouts::Kept;
         // **Whoever asked lets go of this host now** (a branch fetch, #4528), before the window
         // ends the links to gone runners: what was lost on that runner is told here, or never.
         if gone {
             tell_lost_on_a_gone_runner(
                 &self.lost,
                 &self.ended,
-                &|on| on == Some(runner.as_str()),
+                &|on| {
+                    if on == Some(runner.as_str()) {
+                        now.clone()
+                    } else {
+                        Whereabouts::Kept
+                    }
+                },
                 config
                     .as_deref()
                     .map(|config| (config, self.root.as_path())),
@@ -6200,7 +6265,7 @@ impl SessionHost for HostedSessions {
         }
         if let (true, Some(link)) = (gone, link) {
             self.connection.lets_go_of_left(&self.root, link.id());
-            link.end_with_its_runner();
+            link.end_off_its_runner(now);
         }
         gone
     }
@@ -6693,6 +6758,7 @@ impl HostedSessions {
         let lost = Arc::clone(&self.lost);
         let runner_gone = Arc::clone(&link.runner_gone);
         let pool_forgotten = Arc::clone(&link.pool_forgotten);
+        let left_behind_in = Arc::clone(&link.left_behind_in);
         let on = link.reached_runner().map(str::to_owned);
         let ended = program.to_owned();
         link.when_it_ends(
@@ -6719,6 +6785,7 @@ impl HostedSessions {
                             LostChat {
                                 with_the_runner: runner_gone.load(Ordering::SeqCst),
                                 pool_forgotten: pool_forgotten.load(Ordering::SeqCst),
+                                left_behind_in: lock(&left_behind_in).clone(),
                                 on: on.clone(),
                             },
                         );
