@@ -1473,6 +1473,30 @@ pub fn gh_body_on_stdin(argv: &[String]) -> bool {
     stdin
 }
 
+/// The purlis commands whose stdin is prose purlis keeps or sends and never runs: a report's
+/// words (`report bug --stdin`) and a dispatch's brief, note or report.
+const OWN_PROSE_COMMANDS: [&str; 2] = ["report", "dispatch"];
+
+/// Whether `argv` is a purlis command in [`OWN_PROSE_COMMANDS`], so a heredoc it opens is PROSE,
+/// which purlis stores or sends and never runs (#8382).
+///
+/// Without this, `purlis report bug --stdin <<'EOF'` had its body read as commands, because
+/// purlis is not a reader: a report naming a vault path beside one apostrophe stopped the body
+/// lexing, and the raw scan refused it as a read. The same body fed to `cat` passed.
+///
+/// **Narrow, and every miss keeps the body visible.** The subcommand is the first word after
+/// the program, redirections taken out first. A purlis command that runs what it is handed
+/// (`secret exec … -- bash`, `bridge`) is not in the list, and the clauses beside this one
+/// still hold: an unquoted heredoc expands, and an executor in the pipeline runs the body.
+fn own_prose_on_stdin(argv: &[String]) -> bool {
+    if argv.is_empty() || !crate::cliname::is_installed(&base_lower(&argv[0])) {
+        return false;
+    }
+    without_redirections(&argv[1..])
+        .first()
+        .is_some_and(|sub| OWN_PROSE_COMMANDS.contains(&sub.as_str()))
+}
+
 /// `argv` with every redirection token AND the token after it removed.
 ///
 /// A target is not an option: `git commit > -F- <<'MSG'` writes to a file named `-F-`, reads no
@@ -1570,7 +1594,8 @@ pub fn heredoc_strip_plan(line: &Line) -> Option<Vec<PlanEntry>> {
             // issue body on stdin is the same, posted and never run.
             let reader = READERS.contains(&base_lower(&prog).as_str())
                 || commit_message_on_stdin(argv)
-                || gh_body_on_stdin(argv);
+                || gh_body_on_stdin(argv)
+                || own_prose_on_stdin(argv);
             for _ in 0..*hc {
                 // In range because the count guard above proved it: the innermost loop runs
                 // `sum(hcounts)` times in total, and that sum is `headers.len()`. Spelled as a
@@ -2601,6 +2626,25 @@ mod tests {
 
     fn argv(line: &str) -> Vec<String> {
         line.split_whitespace().map(str::to_owned).collect()
+    }
+
+    /// Two heredocs on one purlis report line are judged one by one: the quoted body is prose
+    /// and goes with its delimiter, the unquoted body expands and stays to be read, in either
+    /// order (#8476: generated row 2093 is the first case).
+    #[test]
+    fn purlis_s_prose_drops_only_its_quoted_body_beside_an_unquoted_one() {
+        for (cmd, kept) in [
+            (
+                "# `env`\ncharter report gap  --body-file - <<'A' <<B\n`env`\nA\n`env`\nB\n",
+                "# `env`\ncharter report gap  --body-file - <<'A' <<B\n`env`\nB\n",
+            ),
+            (
+                "purlis report bug --stdin <<A <<'B'\n`env`\nA\n`env`\nB\n",
+                "purlis report bug --stdin <<A <<'B'\n`env`\nA\n",
+            ),
+        ] {
+            assert_eq!(strip_reader_heredocs(cmd), kept, "{cmd:?}");
+        }
     }
 
     /// A line is `hedge` only where the `"$( … )"` hedge is the one reason it is read as commands:
