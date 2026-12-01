@@ -364,23 +364,32 @@ export function poolsToMoveTo(shown: Pick<PoolsShown, "pools" | "yours"> | undef
 /**
  * **What a chat's tab offers to move it**: Move here for a chat on a pool's runner, and one Move
  * to pool row per pool this machine keeps for a harness chat here. Nothing for a shell, which
- * runs where its window composed it.
+ * runs where its window composed it, nor for a chat the core says is `unresumable` (#8517): a
+ * move starts it again on its conversation, which the core refuses, as it refuses its Restart
+ * chat (#8486).
  */
 export function moveOffers(
-  chat: Pick<OpenChat, "harness" | "pool"> | undefined,
+  chat: Pick<OpenChat, "harness" | "pool" | "unresumable"> | undefined,
   pools: readonly string[],
 ): (string | null)[] {
-  if (chat === undefined || chat.harness === null) return [];
+  if (chat === undefined || chat.harness === null || chat.unresumable != null) return [];
   const on = chat.pool ?? null;
   if (on !== null) return [null];
   return [...pools];
 }
 
 /** **Whether chat `chat` could move to a pool once one is set up** (#4484): a harness chat on
- *  this machine, while this machine keeps no pool at all (`anyKept` false, clusters too). */
+ *  this machine, while this machine keeps no pool at all (`anyKept` false, clusters too). Never
+ *  one the core says is `unresumable` (#8517), whose move it would refuse. */
 export function movesOnceAPoolIsSetUp(
-  chat: Pick<OpenChat, "harness" | "pool"> | undefined,
+  chat: Pick<OpenChat, "harness" | "pool" | "unresumable"> | undefined,
   anyKept: boolean,
 ): boolean {
-  return chat !== undefined && chat.harness !== null && (chat.pool ?? null) === null && !anyKept;
+  return (
+    chat !== undefined &&
+    chat.harness !== null &&
+    chat.unresumable == null &&
+    (chat.pool ?? null) === null &&
+    !anyKept
+  );
 }
