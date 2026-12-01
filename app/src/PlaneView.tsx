@@ -64,6 +64,7 @@ import {
   type LaidOut,
   type LostChat,
   type OpenChat,
+  type Unresumable,
   type OwnWork,
   type StudioLink,
   type PlaneId,
@@ -8254,20 +8255,19 @@ export const PlaneView = memo(function PlaneView({
   );
   /** Whether a chat has a conversation at all, so a Start fresh row: not a shell (#8486). */
   const conversational = useCallback((session: number) => !shells.has(session), [shells]);
-  /** **The chats a launch put back ended with their runner** (#8471, #8486): each has no
-   *  program, so its pane says how it ended where its terminal would be. */
-  const withoutAScreen = useMemo(
-    () =>
-      new Set(
-        [
-          ...(sidebar ? [...sidebar.workspaces.flatMap((ws) => ws.chats), ...sidebar.unfiled] : []),
-          ...reopened,
-        ]
-          .filter((one) => one.unresumable === "runner_gone_before_this_launch")
-          .map((one) => one.session),
-      ),
-    [reopened, sidebar],
-  );
+  /** **The chats a launch put back ended with their runner** (#8471, #8486), or with it left
+   *  behind on another engine (#8509): each has no program, so its pane says how it ended where
+   *  its terminal would be. `leftBehind` holds those of the second kind. */
+  const [withoutAScreen, leftBehind] = useMemo(() => {
+    const rows = [
+      ...(sidebar ? [...sidebar.workspaces.flatMap((ws) => ws.chats), ...sidebar.unfiled] : []),
+      ...reopened,
+    ];
+    const of = (why: Unresumable) =>
+      rows.filter((one) => one.unresumable === why).map((one) => one.session);
+    const left = of("runner_left_behind_before_this_launch");
+    return [new Set([...of("runner_gone_before_this_launch"), ...left]), new Set(left)] as const;
+  }, [reopened, sidebar]);
   const hibernatable = useCallback(
     (session: number) => rowOf(session)?.hibernates === true,
     [rowOf],
@@ -12913,6 +12913,7 @@ export const PlaneView = memo(function PlaneView({
                                   plane={plane}
                                   restoring={restoringChats}
                                   withoutAScreen={withoutAScreen}
+                                  leftBehind={leftBehind}
                                   // Each pane holding the chat it SHOWS (#1486): a task, in the pane of the
                                   // session that asked, while the tab is switched to it.
                                   // A zoomed pane is drawn alone, the tree kept whole (#4765).

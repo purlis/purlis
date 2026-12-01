@@ -16,7 +16,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import App from "./App";
 import { onTheWire } from "./chatEvents.testkit";
-import type { Moved, OpenChat } from "./bindings";
+import type { LostChat, Moved, OpenChat } from "./bindings";
 import { forgetDismissals } from "./dismissals";
 import { aTabForEachChat } from "./laidOut.testkit";
 import { askToEnd, panesMore } from "./menus.testkit";
@@ -80,7 +80,8 @@ const DONE: Moved = { ...WAITING, state: "done", moved_at: 2, sequence: 2 };
 /** Another chat in alpha, with a tab of its own. */
 const OTHER = { ...CHAT, session: 5, name: "claude 5", in_front: false };
 
-function core(open: OpenChat[] = [CHAT]) {
+/** `lost`: what the core says of how chat 4's program ended with its host, if it did. */
+function core(open: OpenChat[] = [CHAT], lost: LostChat | null = null) {
   const asked: { cmd: string; args: Record<string, unknown> }[] = [];
   mockIPC(
     (cmd, args) => {
@@ -98,6 +99,7 @@ function core(open: OpenChat[] = [CHAT]) {
           workspaces: [{ name: "alpha", path: ALPHA, vision: "", todos: [], chats: open }],
         };
       if (cmd === "chat_states") return [];
+      if (cmd === "chat_lost_with_the_host") return lost;
       if (cmd === "chats_that_would_not_start") return [];
       if (cmd === "running_sessions") return [];
       if (cmd === "owed_restarts") return [];
@@ -541,5 +543,98 @@ describe("a chat ended with its pool's runner (#8486)", () => {
     );
     await settled();
     expect(screen.queryByTestId("pane")).toBeNull();
+  });
+});
+
+/**
+ * **A chat whose pool's runner purlis left behind on another Docker engine** (#8509, #8473): its
+ * conversation is still in that runner's home there, which purlis no longer reaches, so nothing
+ * offers to start it on that conversation again, and its pane says where it is.
+ */
+describe("a chat whose runner was left behind (#8509)", () => {
+  const FAILED: Moved = { ...WAITING, state: "failed", moved_at: 2, sequence: 2 };
+  const HOME = "purlis-runner-builds-home";
+  const LEFT: OpenChat = { ...CHAT, pool: "builds", unresumable: "runner_left_behind" };
+  const PUT_BACK: OpenChat = {
+    ...CHAT,
+    pool: "builds",
+    unresumable: "runner_left_behind_before_this_launch",
+  };
+  /** What the core says of how it ended: left behind, its home named, no Resume. */
+  const LOST: LostChat = {
+    plane: PLANE,
+    session: 4,
+    left_in: "failed",
+    resumable: false,
+    with_the_runner: false,
+    pool_forgotten: false,
+    left_behind_in: HOME,
+    ended: null,
+  };
+
+  /** The rows of the pane's ⋯ whose names match `name`. */
+  const rows = async (name: RegExp) => {
+    await userEvent.click(panesMore(NAMED)[0]);
+    const menu = await screen.findByRole("menu");
+    return within(menu).queryAllByRole("menuitem", { name });
+  };
+
+  it("offers no Resume on its ended band, and keeps its last screen", async () => {
+    core([LEFT], LOST);
+    render(<App />);
+    await screen.findByTestId("pane");
+    await settled();
+
+    await act(() => emit(...onTheWire("chat-moved", FAILED)));
+
+    const ended = await band();
+    expect(within(ended).queryByRole("button", { name: "Resume" })).toBeNull();
+    expect(screen.getByText("session 4")).toHaveAttribute("data-read-only");
+  });
+
+  it("lists no Restart and no move on its pane's ⋯, and keeps Start fresh", async () => {
+    core([LEFT], LOST);
+    render(<App />);
+    await screen.findByTestId("pane");
+    await settled();
+    await act(() => emit(...onTheWire("chat-moved", FAILED)));
+    await band();
+
+    const all = await rows(/./);
+    const names = all.map((row) => row.textContent ?? "");
+    expect(names.filter((name) => /^Restart\b/.test(name))).toEqual([]);
+    expect(names.filter((name) => /^Move to$/.test(name))).toEqual([]);
+    expect(names.filter((name) => /^Start fresh/.test(name))).toHaveLength(1);
+  });
+
+  it("says in its pane where its conversation is, where a launch put it back with no program", async () => {
+    core([PUT_BACK], LOST);
+    render(<App />);
+
+    const said = await screen.findByTestId("runner-gone-screen");
+    expect(said).toHaveTextContent("claude 4's runner was left behind");
+    await waitFor(() =>
+      expect(said).toHaveTextContent(
+        "Its conversation is still in that runner's home, the volume purlis-runner-builds-home, on another Docker engine, which purlis no longer reaches. Removing that volume deletes the conversation; `purlis pool left-behind` lists it. Start a new chat to go on.",
+      ),
+    );
+    expect(said).not.toHaveTextContent("no longer keeps");
+    // The pane's Notice says the same, in its own words (#8473).
+    expect(await screen.findByRole("status", { name: "Runner left behind" })).toHaveTextContent(
+      HOME,
+    );
+    await settled();
+    expect(screen.queryByTestId("pane")).toBeNull();
+  });
+
+  it("offers no Resume on the band of a chat a launch put back so", async () => {
+    core([PUT_BACK], LOST);
+    render(<App />);
+    await screen.findByTestId("runner-gone-screen");
+    await settled();
+
+    await act(() => emit(...onTheWire("chat-moved", FAILED)));
+
+    expect(within(await band()).queryByRole("button", { name: "Resume" })).toBeNull();
   });
 });

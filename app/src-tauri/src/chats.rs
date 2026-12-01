@@ -863,6 +863,13 @@ pub enum Unresumable {
     /// A launch put it back ended with its runner (#8471): it has no program, so its pane has
     /// no screen to show.
     RunnerGoneBeforeThisLaunch,
+    /// Its pool's runner was left behind on another Docker engine while it was open (#8473,
+    /// #8509): its conversation is still in that runner's home there, which purlis never links
+    /// to again. Its pane keeps what it showed.
+    RunnerLeftBehind,
+    /// A launch put it back with its runner left behind (#8509): it has no program, so its pane
+    /// has no screen to show, and says where its conversation is.
+    RunnerLeftBehindBeforeThisLaunch,
 }
 
 /// Every chat the app has open, and which of them is in front.
@@ -4641,6 +4648,13 @@ impl Chats {
                     "purlis did not restart chat {session}: its pool was forgotten on this \
                      machine, so purlis no longer reaches the runner its conversation is on. \
                      Start a new chat to go on."
+                ));
+            }
+            Some(Unresumable::RunnerLeftBehind | Unresumable::RunnerLeftBehindBeforeThisLaunch) => {
+                return Err(format!(
+                    "purlis did not restart chat {session}: its pool's runner was left behind on \
+                     another Docker engine, and its conversation stays in that runner's home \
+                     there, which purlis no longer reaches. Start a new chat to go on."
                 ));
             }
             None => {}
@@ -9433,13 +9447,20 @@ impl Chats {
     /// **Why chat `session` may never be started on its conversation again**, where it may
     /// not ([`Unresumable`]): none for every other chat, and for one not open.
     pub fn unresumable(&self, session: u32) -> Option<Unresumable> {
-        let marked = lock(&self.open)
-            .get(&session)
-            .map(|one| one.chat.ended_with_its_runner)?;
+        let (marked, left_behind) = lock(&self.open).get(&session).map(|one| {
+            (
+                one.chat.ended_with_its_runner,
+                one.chat.left_behind_in.is_some(),
+            )
+        })?;
         if self.sessions.lost_with_its_runner(session) {
             Some(Unresumable::RunnerGone)
         } else if self.sessions.lost_with_its_pool_forgotten(session) {
             Some(Unresumable::PoolForgotten)
+        } else if self.sessions.lost_left_behind(session).is_some() {
+            Some(Unresumable::RunnerLeftBehind)
+        } else if left_behind {
+            Some(Unresumable::RunnerLeftBehindBeforeThisLaunch)
         } else {
             marked.then_some(Unresumable::RunnerGoneBeforeThisLaunch)
         }

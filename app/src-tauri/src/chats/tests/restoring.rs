@@ -697,3 +697,51 @@ fn a_chat_lost_with_its_host_alone_is_not_said_unresumable() {
         "{restarted:?}"
     );
 }
+
+/// **A chat whose runner was left behind while open is never started on its conversation
+/// again** (#8509, #8473): its conversation is in that runner's home on another engine, which
+/// purlis never links to again. The window is told, to offer no Restart chat, and the core
+/// refuses one asked all the same, in words of its own.
+#[test]
+fn a_chat_left_behind_while_open_is_refused_a_restart() {
+    let host = Pretend::default();
+    let (chats, _project) = three_started(&host);
+    let started = host.asked().len();
+
+    host.program_ends_left_behind(2, "purlis-runner-builds-home");
+
+    assert_eq!(
+        chats.unresumable(2),
+        Some(crate::chats::Unresumable::RunnerLeftBehind)
+    );
+    chats.ask_restart(2).expect("asked all the same");
+    let refused = chats.restart(2, SIZE).expect_err("nothing resumes it");
+    assert!(refused.contains("left behind"), "{refused}");
+    assert!(
+        !refused.contains("no longer keeps"),
+        "not said gone: {refused}"
+    );
+    assert_eq!(host.asked().len(), started, "nothing started for it");
+}
+
+/// **A chat a launch put back with its runner left behind is said so to the window** (#8509): it
+/// has no program, so no screen, and its restart is refused as left behind, not gone.
+#[test]
+fn a_chat_put_back_left_behind_is_said_so_and_refused_a_restart() {
+    let host = Pretend::default();
+    let (chats, _project) = chats_on(&host, 2);
+    let mut record = a_record_of(3, 1);
+    record.chats[1].resume = Some(purlis_core::harness::SessionId::new("conv-2").unwrap());
+    record.chats[1].left_behind_in = Some("purlis-runner-builds-home".to_owned());
+    chats.begin_put_back(&record, &|_| None, &|chat| chat.number == Some(2));
+    chats.finish_put_back(SIZE);
+
+    assert_eq!(
+        chats.unresumable(2),
+        Some(crate::chats::Unresumable::RunnerLeftBehindBeforeThisLaunch)
+    );
+    chats.ask_restart(2).expect("asked all the same");
+    let refused = chats.restart(2, SIZE).expect_err("nothing resumes it");
+    assert!(refused.contains("left behind"), "{refused}");
+    assert_eq!(host.asked().len(), 2, "nothing started for it");
+}

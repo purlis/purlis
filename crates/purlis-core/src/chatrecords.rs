@@ -222,6 +222,8 @@ pub fn for_a_reopen(chat: &crate::reopen::Chat) -> crate::reopen::Chat {
         hibernated: _,
         // Its last run's (#8471): a Reopen is a new run, which the person asked for.
         ended_with_its_runner: _,
+        // Its last run's too (#8509).
+        left_behind_in: _,
     } = chat.clone();
     let crate::reopen::Identity {
         id,
