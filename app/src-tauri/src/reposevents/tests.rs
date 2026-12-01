@@ -837,3 +837,74 @@ fn a_cut_or_claim_scoped_run_proposes_nothing_removable_and_writes_no_removed_li
     drop(app);
     drop(project.dir);
 }
+
+#[test]
+fn each_planes_repos_model_answer_carries_its_own_last_generation() {
+    // R-304, the answer's side: two projects held at once, each with its own count; a cut in
+    // one steps its count alone, and each `repos_model` answer carries its own last.
+    let (ours, theirs) = (
+        model::a_project_of(&[("api", &["one"])]),
+        model::a_project_of(&[("api", &["two"])]),
+    );
+    let (clock, sent) = (model::a_clock(), Sent::default());
+    let open = Open(Arc::new(Mutex::new(OpenChats::nobody())));
+    // Each project its own app state, as the app makes one per project: a sweeper of each.
+    let telling = |project: &model::Project| {
+        crate::sweeper::counted_telling(
+            Arc::clone(&clock) as _,
+            model::a_scope(),
+            project.state.clone(),
+            Some(Arc::new(open.clone())),
+            sent.sends(),
+        )
+    };
+    let (our_root, our_sweeper, their_sweeper) = (
+        std::fs::canonicalize(&ours.root).expect("ours"),
+        telling(&ours),
+        telling(&theirs),
+    );
+    let planes = Planes::telling(Arc::new(|_| {}), crate::Shipped::default(), None)
+        .telling_sweeper(Arc::new(move |held: &Arc<crate::planes::Held>| {
+            if std::fs::canonicalize(held.root()).ok().as_ref() == Some(&our_root) {
+                our_sweeper(held)
+            } else {
+                their_sweeper(held)
+            }
+        }));
+    let (our_plane, their_plane) = (planes.open(&ours.root), planes.open(&theirs.root));
+    after_the_run(&planes, &our_plane, &clock, 2);
+    after_the_run(&planes, &their_plane, &clock, 2);
+    let last = |plane: &PlaneId| {
+        sent.of(plane)
+            .last()
+            .map(|event| event.generation)
+            .expect("an event")
+    };
+    // Their run may end in one window or two, as our settling moves the shared clock.
+    let (our_before, their_before) = (last(&our_plane), last(&their_plane));
+    let root = planes.held(&our_plane).expect("held").root().to_path_buf();
+    // Two cuts, one window each: ours ends at 3 or more, theirs at 2 or less.
+    for (piece, told) in [("three", 4), ("four", 6)] {
+        purlis_core::chatpiece::cut(
+            &root,
+            "alpha",
+            "api",
+            &purlis_core::chatpiece::Naming::Exactly(piece.to_owned()),
+        )
+        .expect("cut");
+        after_the_run(&planes, &our_plane, &clock, told);
+    }
+
+    let (ours_now, theirs_now) = (last(&our_plane), last(&their_plane));
+    assert_eq!(
+        (ours_now, theirs_now),
+        (our_before + 2, their_before),
+        "each cut steps our count alone"
+    );
+    assert_ne!(ours_now, theirs_now, "the answers below tell the two apart");
+    let app = model::an_app(planes);
+    assert_eq!(model::asked(&app, &our_plane).generation, ours_now);
+    assert_eq!(model::asked(&app, &their_plane).generation, theirs_now);
+    drop(app);
+    drop((ours.dir, theirs.dir));
+}

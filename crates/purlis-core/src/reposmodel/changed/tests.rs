@@ -139,6 +139,21 @@ fn a_row_upserted_then_gone_in_one_window_is_only_in_rows_gone() {
     assert_eq!(moved.rows_upserted, vec![upserted("alpha", &b_back)]);
     assert_eq!(moved.rows_gone, vec![]);
 
+    // A row new since the last event and gone again inside the window: in neither list, since
+    // the window never had it.
+    let c = a_row("api", "c", FolderState::Unfinished);
+    let came = model(vec![workspace(
+        "alpha",
+        read(),
+        vec![a.clone(), b.clone(), c.clone()],
+    )]);
+    assert!(changes(Some(&sent), &came).is_some(), "c came");
+    assert_eq!(
+        changes(Some(&sent), &sent),
+        None,
+        "and went before the event"
+    );
+
     // The head arrives whole: every count and total, the read state, and no row.
     let now = model(vec![workspace(
         "alpha",
