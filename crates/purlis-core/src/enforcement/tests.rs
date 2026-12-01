@@ -1582,6 +1582,32 @@ fn a_head_whose_commit_is_missing_is_strict_not_a_project_that_says_nothing() {
 }
 
 #[test]
+fn a_work_tree_the_config_moves_never_makes_another_folders_file_the_planes() {
+    // `core.worktree` names the plane's folder as the top, so git, asked in it, says it is at
+    // the top, and its `charter.toml` would be the top's (looser) one. The plane's folder is
+    // found below the top `.git` stands in, so the read does not complete: strict.
+    let _home = OwnConfigHome::new();
+    let top = plane("[policy]\ntemplate = \"open\"\n", None);
+    let below = top.path().join("below");
+    std::fs::create_dir(&below).expect("a folder below");
+    std::fs::write(
+        below.join("charter.toml"),
+        "[policy]\ntemplate = \"strict\"\n",
+    )
+    .expect("its file");
+    for args in [&["init", "-q"][..], &["add", "."], &COMMIT] {
+        let ran = git_in(top.path(), args);
+        assert!(ran.status.success(), "{args:?}: {ran:?}");
+    }
+    let moved = git_in(
+        top.path(),
+        &["config", "core.worktree", below.to_str().expect("utf-8")],
+    );
+    assert!(moved.status.success(), "{moved:?}");
+    assert!(manifest_at_head(&below).is_err());
+}
+
+#[test]
 fn a_tree_missing_on_the_way_to_a_plane_below_the_top_is_strict() {
     // `HEAD`'s own tree reads; the tree of the plane's folder below it does not.
     let _home = OwnConfigHome::new();

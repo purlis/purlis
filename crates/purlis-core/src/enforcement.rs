@@ -1146,13 +1146,26 @@ fn folders_to(root: &Path) -> Result<Vec<String>, String> {
     if lines.next() != Some("false") {
         return Err(bad());
     }
-    Ok(lines
+    let folders: Vec<String> = lines
         .next()
         .unwrap_or_default()
         .split('/')
         .filter(|folder| !folder.is_empty())
         .map(str::to_owned)
-        .collect())
+        .collect();
+    // git's answer is checked against the top purlis finds itself ([`crate::worktree::link`]):
+    // the folders must lead from it to the plane's own folder, so no repository configuration
+    // (`core.worktree`, say) makes another folder's file the plane's.
+    use crate::worktree::link::{self, Check, Link};
+    let top = match link::of(root, Check::Whole) {
+        Ok(Link::Clone { top } | Link::Linked { top, .. }) => top,
+        _ => return Err(bad()),
+    };
+    let named = folders.iter().fold(top, |at, folder| at.join(folder));
+    match (std::fs::canonicalize(named), std::fs::canonicalize(root)) {
+        (Ok(named), Ok(here)) if named == here => Ok(folders),
+        _ => Err(bad()),
+    }
 }
 
 /// [`committed_files`] at the commit `head`, every object read in one `cat-file --batch` and
