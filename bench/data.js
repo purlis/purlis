@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796081296896,
+  "lastUpdate": 1796083644936,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -63546,6 +63546,48 @@ window.BENCHMARK_DATA = {
             "value": 101.080082,
             "unit": "ms",
             "extra": "median of 5 runs: 99.364, 100.188, 101.080, 101.382, 101.400 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "889a70dd78cf3b0de9b24b0619f79af2cb08459a",
+          "message": "Runners: a live chat on a link a fetch ends with its runner ends as Runner gone (#8472) (#8499)\n\n* Runners: a live chat on a link a fetch ends with its runner ends as Runner gone (#8472)\n\nWhen a branch fetch found a draining runner gone, it let go of that runner's host before the\nlive chats on its link were told their end, so the window read them through the pool's host now\nand saw an ordinary end. The routing now keeps each such chat's host for it until it is closed,\nmoved under the same lock as the prune, so its end reads Runner gone, once.\n\nCloses #8472.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8Q6MTBEX6NB8N2QFWBNRCVJ\nPurlis-Persona: steward\n\n* Runners: a chat a fetch let go of keeps its host through a second drain (#8472)\n\nThe next drain's start put every chat of the pool on the host it never ran on, let-go ones too,\nhiding the host kept for them. It now skips them, and a chat found on a draining runner leaves\nlet_go. A chat lost with its runner leaves its record at once. Tests pin a second drain, the kept\nhost going with the last of its chats, and the record; the draining tests' sleeps are replaced\nby the state that rules out a second tell.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8Q6MTBEX6NB8N2QFWBNRCVJ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T23:15:55Z",
+          "tree_id": "1f4de1ca4396836a2f9d086afdfa6840841f1692",
+          "url": "https://github.com/purlis/purlis/commit/889a70dd78cf3b0de9b24b0619f79af2cb08459a"
+        },
+        "date": 1796083634304,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.719839,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.705, 0.711, 0.720, 0.752, 0.760 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5337725,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.218, 16.525, 16.534, 16.617, 16.631 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.92812599999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.567, 101.886, 101.928, 102.530, 102.635 ms"
           }
         ]
       }
