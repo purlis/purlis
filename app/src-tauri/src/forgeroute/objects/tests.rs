@@ -583,3 +583,33 @@ fn a_milestone_is_asked_for_and_placed_in_the_repo_the_forge_names() {
     let milestone = r#"{"data":{"node":{"__typename":"Milestone","repository":{"nameWithOwner":"Acme/Widgets"}}}}"#;
     assert_eq!(repo_in(milestone), Ok(Some("acme/widgets".to_owned())));
 }
+
+#[test]
+fn a_branchs_tip_is_the_oid_the_forge_names_and_an_unknown_branch_has_none() {
+    let tip = "a".repeat(40);
+    let named = serde_json::json!({"data": {"repository": {"ref": {"target": {"oid": tip}}}}});
+    assert_eq!(tip_in(&named.to_string()), Ok(Some(tip)));
+    for none in [
+        serde_json::json!({"data": {"repository": {"ref": null}}}),
+        serde_json::json!({"data": {"repository": null}}),
+        serde_json::json!({"data": {"repository": {"ref": {"target": {"oid": "not-a-sha"}}}}}),
+    ] {
+        assert_eq!(tip_in(&none.to_string()), Ok(None), "{none}");
+    }
+    assert!(tip_in("not json").is_err());
+}
+
+#[test]
+fn a_run_cannot_say_a_branchs_tip_where_its_lookup_cannot_read_one() {
+    // `Answers` reads node ids only: the default refuses, so the tip is unknown and the core
+    // refuses the dispatch.
+    let objects = run(Answers::of(&[]));
+    assert_eq!(
+        objects.branch_tip(Kind::GitHub, "github.com", "acme/widgets", "fix"),
+        None
+    );
+    assert_eq!(
+        objects.branch_tip(Kind::GitLab, "github.com", "acme/widgets", "fix"),
+        None
+    );
+}

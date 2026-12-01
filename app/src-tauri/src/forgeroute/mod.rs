@@ -1685,6 +1685,7 @@ fn class_words(class: &Class) -> &'static str {
         Class::IssueWrite => "issue change",
         Class::LabelWrite => "label change",
         Class::CiWrite => "CI rerun or cancel",
+        Class::WorkflowDispatch => "workflow run on the chat's own branch",
         Class::GraphqlQuery => "GraphQL query",
         Class::LfsBatch => "Git LFS download request",
         Class::UploadWrite => "file upload",
@@ -1741,6 +1742,9 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::NoCredential => "purlis had no sign-in to use for it",
         Refusal::CredentialRenewing => "purlis's sign-in was renewing",
         Refusal::Pinned => "an administrator's policy does not allow this forge for chats",
+        Refusal::WorkflowDispatch(_) => {
+            "a workflow runs from a chat only on a branch the chat owns, never the default, a protected one, a fork's, a tag or a commit"
+        }
     }
 }
 

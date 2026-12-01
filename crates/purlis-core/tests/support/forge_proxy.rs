@@ -58,6 +58,9 @@ pub struct ObjectsWithHeads {
     pub objects: Objects,
     /// Keyed by node id, or `owner/repo#number`; the value is (repo, branch, tip).
     pub heads: HashMap<String, (String, String, String)>,
+    /// A branch's tip as the forge says it, keyed `owner/repo:branch`: a workflow dispatch's
+    /// lookup (#8381). A branch not listed is one the forge could not say the tip of.
+    pub branches: HashMap<String, String>,
 }
 
 impl ObjectsWithHeads {
@@ -83,6 +86,12 @@ impl ObjectsWithHeads {
         self.heads.insert(format!("{repo}#{number}"), head);
         self
     }
+
+    /// `branch` of `repo`, whose tip the forge says is `oid`.
+    pub fn branch_at(mut self, repo: &str, branch: &str, oid: &str) -> Self {
+        self.branches.insert(format!("{repo}:{branch}"), oid.into());
+        self
+    }
 }
 
 impl ObjectRepo for ObjectsWithHeads {
@@ -100,6 +109,10 @@ impl ObjectRepo for ObjectsWithHeads {
             branch: branch.clone(),
             oid: oid.clone(),
         })
+    }
+
+    fn branch_tip(&self, _: Kind, _: &str, repo: &str, branch: &str) -> Option<String> {
+        self.branches.get(&format!("{repo}:{branch}")).cloned()
     }
 }
 

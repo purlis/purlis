@@ -12,7 +12,9 @@
 //! the refusal says why; they are never what lets a request through.
 
 use super::commands::{self, Body};
-use super::policy::{Class, HeadWrite, ObjectRepo, OwnsHead, PullRef, Refusal};
+use super::policy::{
+    Class, DispatchRef, HeadWrite, ObjectRepo, OwnsHead, PullHead, PullRef, Refusal,
+};
 use super::repo::{AllowedRepo, Kind};
 use super::request::{Target, is_read};
 
@@ -114,6 +116,23 @@ fn is_ci_write(kind: Kind, method: &str, rel: &[String]) -> bool {
     method == "POST" && list.iter().any(|p| matches(rel, p))
 }
 
+/// **GitHub's `workflow_dispatch`** (#8381): run an existing workflow, by its id or file name, on
+/// the branch the body's `ref` names. Carried only on a branch the chat owns ([`check_dispatch`]).
+/// `repository_dispatch` (`POST dispatches`) is not this route, and stays under [`ADMIN`].
+const WORKFLOW_DISPATCH: &[&str] = &["actions", "workflows", "*", "dispatches"];
+
+fn is_workflow_dispatch(kind: Kind, method: &str, rel: &[String]) -> bool {
+    kind == Kind::GitHub && method == "POST" && matches(rel, WORKFLOW_DISPATCH)
+}
+
+/// GitLab's pipeline triggers, which carry variables of the caller's choosing: refused, and the
+/// refusal says GitLab's is a separate question from GitHub's dispatch (#8381).
+const GITLAB_PIPELINE_TRIGGERS: &[&[&str]] = &[
+    &["pipeline"],
+    &["trigger", "pipeline"],
+    &["ref", "*", "trigger", "pipeline"],
+];
+
 /// The repo's administration: refused for every method, reads included, because what a hook, a
 /// key or a variable holds is the point.
 const ADMIN: &[&str] = &[
@@ -141,6 +160,7 @@ const ADMIN: &[&str] = &[
     "services",
     "import",
     "rename",
+    // `repository_dispatch`. A workflow's own dispatch is read before this list.
     "dispatches",
     "installation",
 ];
@@ -366,7 +386,7 @@ fn named_refusal(
     merging: bool,
 ) -> Option<Refusal> {
     let names = names(rel);
-    if is_ci_write(kind, method, rel) {
+    if is_ci_write(kind, method, rel) || is_workflow_dispatch(kind, method, rel) {
         return None;
     }
     let rule_read = is_read(method) && rule_reads(kind).iter().any(|p| matches(rel, p));
@@ -1069,6 +1089,83 @@ fn check_relation(
     }
 }
 
+/// Whether a branch name reads as a commit SHA: 7 to 40 hex digits, which the forge may resolve
+/// as a commit rather than a branch.
+fn reads_as_sha(name: &str) -> bool {
+    (7..=40).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// **Whether a workflow dispatch may run where its body says** (#8381; the person's ruling of
+/// 2026-12-01): the body is a JSON object of `ref` and, optionally, `inputs` (an object, passed
+/// through as it is); `ref` names a branch of the recorded repo itself, as it is or as
+/// `refs/heads/…`, that is neither the default nor a protected one; and the chat owns it as
+/// update-branch decides a head ([`OwnsHead`], merge form): the forge's tip now is the one the
+/// record holds for this chat, or one the chat holds in a branch folder of its own (#8452). A tip
+/// the forge cannot say refuses.
+fn check_dispatch(
+    kind: Kind,
+    body: Option<&Body>,
+    repo: &AllowedRepo,
+    objects: &dyn ObjectRepo,
+    owns: OwnsHead<'_>,
+) -> Result<(), Refusal> {
+    let why = |reason| Err(Refusal::WorkflowDispatch(reason));
+    if body.is_some_and(|b| !b.form.is_empty()) {
+        return Err(Refusal::MalformedRequest);
+    }
+    let Some(fields) = body
+        .and_then(|b| b.json.as_ref())
+        .and_then(|j| j.as_object())
+    else {
+        return why(DispatchRef::Missing);
+    };
+    if fields.keys().any(|k| k != "ref" && k != "inputs")
+        || fields.get("inputs").is_some_and(|v| !v.is_object())
+    {
+        return Err(Refusal::MalformedRequest);
+    }
+    let Some(named) = fields
+        .get("ref")
+        .and_then(serde_json::Value::as_str)
+        .filter(|r| !r.is_empty())
+    else {
+        return why(DispatchRef::Missing);
+    };
+    if named.contains(':') {
+        return why(DispatchRef::Fork);
+    }
+    let branch = match named.strip_prefix("refs/heads/") {
+        Some(branch) => branch,
+        None if named.starts_with("refs/") => return why(DispatchRef::NotABranch),
+        None => named,
+    };
+    if branch.is_empty() || reads_as_sha(branch) {
+        return why(DispatchRef::NotABranch);
+    }
+    if branch.eq_ignore_ascii_case(&repo.default_branch) {
+        return why(DispatchRef::DefaultBranch);
+    }
+    if repo.protects(branch) {
+        return why(DispatchRef::Protected);
+    }
+    let path = repo.path.to_ascii_lowercase();
+    let owned = objects
+        .branch_tip(kind, &repo.host, &path, branch)
+        .is_some_and(|oid| {
+            let head = PullHead {
+                repo: path.clone(),
+                branch: branch.to_owned(),
+                oid,
+            };
+            owns(repo, &head, HeadWrite::Merge)
+        });
+    if owned {
+        Ok(())
+    } else {
+        why(DispatchRef::NotOwned)
+    }
+}
+
 /// Whether a body is no body at all: no text, or a JSON `{}`.
 fn is_empty_object(body: &Body) -> bool {
     body.form.is_empty()
@@ -1104,6 +1201,17 @@ pub(crate) fn decide(
         } else {
             Err(Refusal::NotOnList)
         };
+    }
+    if is_workflow_dispatch(kind, method, rel) {
+        check_body(kind, method, rel, target, body, repo, merging)?;
+        check_dispatch(kind, body, repo, objects, owns)?;
+        return Ok(Class::WorkflowDispatch);
+    }
+    if kind == Kind::GitLab
+        && method == "POST"
+        && GITLAB_PIPELINE_TRIGGERS.iter().any(|p| matches(rel, p))
+    {
+        return Err(Refusal::WorkflowDispatch(DispatchRef::GitLab));
     }
     let class = write_class(kind, method, rel)
         .or_else(|| merging.then(|| merge_class(kind, method, rel)).flatten())

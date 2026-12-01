@@ -118,6 +118,32 @@ pub enum Refusal {
     /// An administrator's policy pins this forge as never allowed (ADR 0128 D3g): refused for
     /// the chat entirely, whatever its repos and whoever is signed in.
     Pinned,
+    /// A workflow dispatch (`POST actions/workflows/{id}/dispatches`) whose `ref` is not a branch
+    /// this chat owns, and why (#8381).
+    WorkflowDispatch(DispatchRef),
+}
+
+/// **Why a workflow dispatch was refused** (#8381): the route carries GitHub's
+/// `workflow_dispatch` only on a branch of the chat's own repo that the chat owns, decided as
+/// update-branch decides its head.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DispatchRef {
+    /// The body names no `ref`, or one that is empty or not a string.
+    Missing,
+    /// A tag, a commit SHA, or a ref that is not a branch (`refs/tags/…`, `refs/pull/…`).
+    NotABranch,
+    /// The repo's default branch.
+    DefaultBranch,
+    /// A protected branch.
+    Protected,
+    /// A branch of another repo, a fork's (`owner:branch`).
+    Fork,
+    /// A branch this chat has no tip of its own on at the forge's tip now, and does not hold in a
+    /// branch folder of its own at that tip: another chat's, nobody's, one that moved since, or
+    /// one the forge could not say the tip of.
+    NotOwned,
+    /// GitLab: a pipeline trigger is not carried. Whether it should be is a separate question.
+    GitLab,
 }
 
 impl Refusal {
@@ -143,7 +169,38 @@ impl Refusal {
             Self::ProtectedPullHead => Some(
                 "open the pull request from your feature branch into the default branch, never the other way round, and run update-branch or a rebase only on a pull request whose head is one of this chat's own branches in this repo, at the tip this chat pushed (push it first; an update-branch or rebase moves the head, so push again from the new tip). A branch the person pushed for this chat, from a branch folder this chat cut and holds at that very commit, takes only the merge form: `gh api -X PUT repos/OWNER/REPO/pulls/N/update-branch`, never a rebase",
             ),
+            Self::WorkflowDispatch(why) => Some(why.advice()),
             _ => None,
+        }
+    }
+}
+
+impl DispatchRef {
+    /// What the chat is told: why, and what would be carried.
+    #[must_use]
+    pub fn advice(self) -> &'static str {
+        match self {
+            Self::Missing => {
+                "a workflow dispatch's body names its `ref`, one branch of this chat's own: `gh workflow run WORKFLOW --ref BRANCH`, or `gh api -X POST repos/OWNER/REPO/actions/workflows/WORKFLOW/dispatches -f ref=BRANCH`"
+            }
+            Self::NotABranch => {
+                "a workflow is dispatched only on a branch, named as it is or as refs/heads/BRANCH, never on a tag or a commit SHA"
+            }
+            Self::DefaultBranch => {
+                "a chat never dispatches a workflow on the default branch: that is the person's to run, from the forge or the window. Dispatch it on a branch this chat pushed"
+            }
+            Self::Protected => {
+                "a chat never dispatches a workflow on a protected branch: that is the person's to run. Dispatch it on a branch this chat pushed"
+            }
+            Self::Fork => {
+                "a chat dispatches a workflow only on a branch of this repo itself, never a fork's"
+            }
+            Self::NotOwned => {
+                "a chat dispatches a workflow only on a branch this chat owns: one it pushed, at the tip it pushed (push first; if the branch moved since, push again), or one the person pushed for it, held in this chat's own branch folder at that very commit. Another chat's branch, or nobody's, is the person's to run"
+            }
+            Self::GitLab => {
+                "purlis carries GitHub's workflow dispatch only. GitLab's pipeline trigger is not carried from a chat; whether it should be is a separate question for the person"
+            }
         }
     }
 }
@@ -168,6 +225,9 @@ pub enum Class {
     /// A rerun of a workflow run of the chat's repo (#7358), or a retry or cancel of a GitLab
     /// pipeline or job.
     CiWrite,
+    /// A run of an existing workflow on a branch the chat owns (`workflow_dispatch`, #8381): the
+    /// forge operation `ci.dispatch`.
+    WorkflowDispatch,
     GraphqlQuery,
     /// The batch call of Git LFS, asking for download addresses only.
     LfsBatch,
@@ -278,6 +338,14 @@ pub trait ObjectRepo: Send + Sync {
     /// **`None` refuses**: update-branch writes to the head, so a head that is not known is not
     /// written to (#7494). A resolver that does not implement it refuses every update-branch.
     fn pull_head(&self, _kind: Kind, _host: &str, _pull: PullRef<'_>) -> Option<PullHead> {
+        None
+    }
+
+    /// The tip of `branch` in the repo `repo` (lower-case `owner/repo`) on `host`, as the forge
+    /// says it now, or `None` when it cannot say. **`None` refuses**: a workflow dispatch runs at
+    /// the branch's tip, so a tip that is not known is not run (#8381). A resolver that does not
+    /// implement it refuses every dispatch.
+    fn branch_tip(&self, _kind: Kind, _host: &str, _repo: &str, _branch: &str) -> Option<String> {
         None
     }
 }
