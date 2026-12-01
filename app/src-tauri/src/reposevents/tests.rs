@@ -473,6 +473,8 @@ fn repos_model_changed_is_emitted_to_this_apps_windows_only() {
     let mut files = Vec::new();
     sources(&app.join("src"), &mut files);
     sources(&host, &mut files);
+    // In path order: a directory's listing has none of its own, and Linux's is not macOS's.
+    files.sort();
     let named: Vec<String> = files
         .iter()
         .filter(|file| {

@@ -245,11 +245,11 @@ pub(crate) fn asked(app: &tauri::App<MockRuntime>, plane: &PlaneId) -> ReposMode
 
 /// `repos_model`, asked as the window labelled `window` asks it.
 pub(crate) fn asked_by(app: &tauri::App<MockRuntime>, window: &str, plane: &PlaneId) -> ReposModel {
-    tauri::async_runtime::block_on(super::answer(
+    tauri::async_runtime::block_on(answer(
         &app.state::<Planes>(),
         &app.state::<crate::reposevents::Viewers>(),
         window,
-        plane.clone(),
+        plane,
     ))
     .expect("an answer")
 }
@@ -405,4 +405,16 @@ fn phase_one_says_no_merge_watch_has_run_and_steps_no_generation() {
         serde_json::json!({ "kind": "not_yet" })
     );
     assert_eq!(model.generation, 0);
+}
+
+/// **`repos_model`, asked by the window labelled `window`**: what the command reads, through
+/// the door it passes.
+pub(crate) async fn answer(
+    planes: &Planes,
+    viewers: &crate::reposevents::Viewers,
+    window: &str,
+    plane: &PlaneId,
+) -> Result<ReposModel, String> {
+    let read = super::asked(planes, viewers, window, plane)?;
+    crate::answer("repos_model", super::READING, read).await
 }
