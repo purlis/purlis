@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796131193294,
+  "lastUpdate": 1796132636474,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -3502,6 +3502,78 @@ window.BENCHMARK_DATA = {
             "value": 42,
             "unit": "ms",
             "extra": "median of 10 switches: 38, 33, 43, 41, 44, 40, 43, 44, 45, 41 ms; worst 45 ms; commit dbc432d93c169ba1108270f059d59fe6ab3ffa50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a7973c075f5a0dacd357f162069b69c1fdc21e5b",
+          "message": "Repos view V2.4: repos_model answers at once from kept readings, starting no process (#8133) (#8540)\n\n* repos_model: V2.4's tests, red against a stub (#8133)\n\nThe tests of R-625, R-308, R-291, R-556 and R-539, and D28.11's NotYet,\nover an app module whose repos_model answers an empty model. Each is red\nfor its own reason: no workspace heard, the head not carrying the view's\nmount, the epoch for a merge watch that never ran. R-307 was seen red by\nleaving repos_model's class out of the table.\n\nSo the tests compile, the core gains what they speak: the sweep tells what\nit hears (Heard::Listed after git's listing, Heard::Read with each\nworkspace's answers) through run_heard, the sweeper keeps it in Seen,\nsweep::view_is_mounted and ReposModel.view_is_mounted (the model snapshot\nmoves by that field only), and MergeWatchState::NotYet (D28.11). A test\ncan hold a run after its listing, as a git that never answers would.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P7SGMMR0EQH95MZWD301TJ\nPurlis-Persona: steward\n\n* repos_model: the stub module and its tests (#8133)\n\nThe two new files of the commit before: app/src-tauri/src/reposmodel.rs,\nwhose repos_model answers an empty model, and its tests.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P7SGMMR0EQH95MZWD301TJ\nPurlis-Persona: steward\n\n* repos_model answers at once from what the sweeper heard (#8133)\n\nThe app assembles the model from the sweeper's Seen alone: each workspace\nit reads, each repo its listing names, a row per listed folder keyed by\nrow_id and put in its state by state(). A folder whose first reading has\nnot ended is NotRead and counts nowhere; a workspace not listed yet reads\nReading { done: 0, of: 0 } with no rows. Nothing asks git or reads a file,\nso a run git holds up does not hold the answer, and repos_model starts no\nprocess, cold or warm (R-539, R-480's phase-1 row). The head carries\nsweep::view_is_mounted() (R-625); merge_watch is NotYet (D28.11);\ngeneration stays 0 until V2.5 steps it.\n\nrepos_model_answers_within_l17_on_the_168_folder_fixture, ignored and run\nby hand, records R-279's evidence: p50 0.44 ms, p99 0.51 ms over 1,000\nasks through the door.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P7SGMMR0EQH95MZWD301TJ\nPurlis-Persona: steward\n\n* repos_model: in the release build, bindings, and R-556 as design 3.2 bounds it (#8133)\n\n- planes::Held::sweeper_seen is no longer test-only: repos_model reads it.\n- The app's test wrapping of the sweeper's steps is one Option<Wraps>, None\n  outside tests.\n- bindings.ts and uiRpc.ts regenerated: reposModel, view_is_mounted and\n  MergeWatchState's not_yet.\n- a_project_open_starts_no_process_on_the_opening_thread counts the\n  processes the Repos view's modules start on the opening thread, every one\n  of them a git run in the project's folders, as design 3.2 says ('from these\n  modules'). Its control: the same reading sees the sweeper's processes in\n  its own scope. Seen red by a mutation that lists worktrees in repos_model.\n  Auto-save's HEAD read on the opening thread, which the first red run found,\n  is #8444, against ADR 0086's row A1, and is not changed here.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P7SGMMR0EQH95MZWD301TJ\nPurlis-Persona: steward\n\n* sweeper: an answer stays only while the listing says the same of its folder (#8133)\n\nReview fix. A folder cut again under the same name on another branch, or\ngone since, kept the answer read of the folder before it, so repos_model\ncould show a new branch with unpushed work as Finished and its workspace as\nRead until the next reading. Now a listing keeps an answer only where it\nsays the same of the folder (branch, path, gone) as the listing it was read\nunder. a_folder_listed_again_unlike_before_is_not_read_until_it_is_read_again,\nseen red first.\n\nR-625's test holds the guard while it reads the unset value, so another\ntest's setting cannot be read there.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P7SGMMR0EQH95MZWD301TJ\nPurlis-Persona: steward\n\n* sweeper: read the clock before taking Seen's lock; say how a test reads view_is_mounted (#8433 review)\n\nReview nits on #8451: the wall time a heard line is stamped with is read\nbefore the lock, not under it; view_mounted_for_a_test says a reading test\nholds a guard too, and why the read takes no lock (its holder reads it, on\nits thread or the door's, and would wait for itself).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P7SGMMR0EQH95MZWD301TJ\nPurlis-Persona: steward\n\n* repos_model is served on a link (#8133)\n\nCI's every_command_is_served_on_a_link_by_name_or_is_the_windows_alone\nnamed repos_model on neither list. It reads, and the linked window draws\nthe Repos view as the window does, so it goes on SERVED_ON_A_LINK (the\nrepos chat's ruling on #8451).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P7SGMMR0EQH95MZWD301TJ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T12:38:25Z",
+          "tree_id": "2b8676b0f028aede64fc119c0d1f16ed0f011c76",
+          "url": "https://github.com/purlis/purlis/commit/a7973c075f5a0dacd357f162069b69c1fdc21e5b"
+        },
+        "date": 1796132627596,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 43, 41, 41, 42, 40, 42, 36, 42, 40 ms; worst 47 ms; commit a7973c075f5a0dacd357f162069b69c1fdc21e5b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 46, 43, 46, 44, 45, 43, 44, 43, 43 ms; worst 58 ms; commit a7973c075f5a0dacd357f162069b69c1fdc21e5b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 52,
+            "unit": "ms",
+            "extra": "median of 10 switches: 51, 50, 52, 50, 52, 59, 52, 54, 52, 51 ms; worst 59 ms; commit a7973c075f5a0dacd357f162069b69c1fdc21e5b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 51, 49, 45, 50, 62, 49, 44, 51, 52 ms; worst 62 ms; commit a7973c075f5a0dacd357f162069b69c1fdc21e5b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 40, 39, 40, 39, 40, 41, 44, 40 ms; worst 46 ms; commit a7973c075f5a0dacd357f162069b69c1fdc21e5b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 40, 42, 38, 41, 40, 39, 39, 38, 40 ms; worst 42 ms; commit a7973c075f5a0dacd357f162069b69c1fdc21e5b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 40, 43, 44, 41, 44, 43, 43, 41, 44 ms; worst 45 ms; commit a7973c075f5a0dacd357f162069b69c1fdc21e5b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 60, 33, 40, 43, 40, 43, 41, 43, 43, 44 ms; worst 60 ms; commit a7973c075f5a0dacd357f162069b69c1fdc21e5b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
