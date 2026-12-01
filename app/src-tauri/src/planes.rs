@@ -582,6 +582,23 @@ fn lock_put_back(held: &Held) -> MutexGuard<'_, PutBack> {
     held.put_back.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// How far `held`'s put back still going has got, of the `wanted` its record held (#8409): every
+/// chat still to start, or found not to, is not back yet.
+///
+/// **Nothing while it knows of no chat to put back**: before its record's chats are registered,
+/// while a Retry reads its record again, or for a record with none. The row then says it is
+/// loading, never "Still restoring: 0 of 0 chats back".
+fn still_restoring(held: &Held, wanted: u32) -> Option<StillRestoring> {
+    let chats = held.chats();
+    let left = chats.still_coming() + chats.would_not_start().len();
+    let left = u32::try_from(left).unwrap_or(u32::MAX);
+    let wanted = wanted.max(left);
+    (wanted > 0).then_some(StillRestoring {
+        back: wanted - left,
+        wanted,
+    })
+}
+
 /// A project's reopen between its two halves ([`Held::begin_reopen`], [`Held::finish_reopen`]).
 pub(crate) struct Reopening {
     begun: crate::restored::Begun,
@@ -604,8 +621,9 @@ pub(crate) struct Reopening {
 enum PutBack {
     /// Nothing has been asked to put it back: a plane the launch has yet to.
     NotAsked,
-    /// Its chats are being started: it says how it came out when that is over.
-    Going,
+    /// Its chats are being started, of this many its record held: it says how it came out
+    /// when that is over, and a Retry meanwhile joins it ([`StillRestoring`], #8409).
+    Going { wanted: u32 },
     /// Its record could not be read, so nothing was registered: it is read again.
     Unread,
     /// Every chat was tried, of this many its record held.
@@ -620,6 +638,18 @@ pub struct RetriedProject {
     /// The chats that started on this press, by id and session. Empty where the chats start
     /// behind the window: each is told to it as it does.
     pub started: Vec<(String, u32)>,
+    /// How far the put back this press joined has got, where one was still going (#8409).
+    pub restoring: Option<StillRestoring>,
+}
+
+/// **How far a project's put back still going has got** (#8409): what its row says to a Retry
+/// that joined it, as "Still restoring: 3 of 12 chats back".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct StillRestoring {
+    /// How many of its chats are back so far.
+    pub back: u32,
+    /// How many its record held.
+    pub wanted: u32,
 }
 
 /// Whether a plane let go of still has its finished tasks' screens to keep (#6305).
@@ -5314,8 +5344,11 @@ impl Planes {
         //
         // **And the window is told how it came out, once** (#5322): ready, with how many of its
         // chats came back, or failed, with why none was put back.
-        *lock_put_back(&held) = PutBack::Going;
+        *lock_put_back(&held) = PutBack::Going { wanted: 0 };
         let begun = held.begin_reopen(record, choice);
+        *lock_put_back(&held) = PutBack::Going {
+            wanted: u32::try_from(begun.wanted).unwrap_or(u32::MAX),
+        };
         self.put_back(&held, begun);
     }
 
@@ -5371,13 +5404,13 @@ impl Planes {
     /// project, its chats with it, whichever way it fell short. It is the one action behind the
     /// project's row and a waiting task's row in the sidebar.
     ///
-    /// - **Its chats are still starting**: nothing more. That put back says how it came out, and
-    ///   no chat starts twice.
+    /// - **Its chats are still starting**: it joins that put back, which says how it came out,
+    ///   and answers how far it has got (#8409). No chat starts twice.
     /// - **Its record could not be read**: it is read again, through the trust gate an open goes
     ///   through: what it now says to run is asked about before it runs, and Retry after the
     ///   yes puts it back. The chats opened since stay, so no task is ended for not being in it.
     /// - **Its chats were all tried**: each one waiting to start is started again, the way Retry
-    ///   now starts one.
+    ///   now starts one, through the gate a launch's chats start through (#8409).
     ///
     /// Told on `project-ready` once it is over, as an opening is. **Call it off the window's
     /// thread**: it starts programs.
@@ -5386,23 +5419,42 @@ impl Planes {
         let nothing = || RetriedProject {
             ask: None,
             started: Vec::new(),
+            restoring: None,
         };
-        let was = std::mem::replace(&mut *lock_put_back(&held), PutBack::Going);
+        // Read and moved under one lock: a put back that ends meanwhile is never undone.
+        let was = {
+            let mut put_back = lock_put_back(&held);
+            if let PutBack::Going { wanted } = *put_back {
+                drop(put_back);
+                return Ok(RetriedProject {
+                    restoring: still_restoring(&held, wanted),
+                    ..nothing()
+                });
+            }
+            let going = match *put_back {
+                PutBack::Done { wanted } => wanted,
+                _ => 0,
+            };
+            std::mem::replace(&mut *put_back, PutBack::Going { wanted: going })
+        };
         match was {
-            PutBack::Going => Ok(nothing()),
+            PutBack::Going { .. } => Ok(nothing()),
             PutBack::Unread => {
                 let reading = machine::Contribution::read(held.root());
                 if let Some(asking) = self.asking(held.root(), reading.contributes) {
                     *lock_put_back(&held) = PutBack::Unread;
                     return Ok(RetriedProject {
                         ask: Some(asking),
-                        started: Vec::new(),
+                        ..nothing()
                     });
                 }
                 let mut begun = held.begin_reopen(reading.record, Choice::ReopenAll);
                 // It held chats of its own before this: none of those is gone for not being in
                 // the record, so a task among them is not ended (#1513).
                 begun.read = false;
+                *lock_put_back(&held) = PutBack::Going {
+                    wanted: u32::try_from(begun.wanted).unwrap_or(u32::MAX),
+                };
                 self.put_back(&held, begun);
                 Ok(nothing())
             }
@@ -5413,29 +5465,67 @@ impl Planes {
 
     /// Starts again each chat of `held` waiting to start, of the `wanted` its record held, tells
     /// the window each that did, and says how many are back now.
+    ///
+    /// **Through the gate a launch's chats start through** (#8409), a few at a time and with
+    /// every other project's, as the launch started them: never one after another beside it.
     fn retry_waiting(&self, held: &Held, wanted: u32) -> RetriedProject {
-        let mut started = Vec::new();
-        for waiting in held.chats().would_not_start() {
-            let id = waiting.id;
-            // Refused, it stays among the ones waiting, with the new reason (`Chats::retry`).
-            if let Ok(session) =
-                crate::restored::retrying(held, &id, || held.chats().retry(&id, STARTING))
-            {
+        let waiting: Mutex<std::collections::VecDeque<String>> = Mutex::new(
+            held.chats()
+                .would_not_start()
+                .into_iter()
+                .map(|one| one.id)
+                .collect(),
+        );
+        let started = Mutex::new(Vec::new());
+        let hand = || {
+            loop {
+                let next = waiting
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .pop_front();
+                let Some(id) = next else { break };
+                // Refused, it stays among the ones waiting, with the new reason (`Chats::retry`).
+                let Ok(session) = crate::restored::retrying(held, &id, || {
+                    held.chats()
+                        .through_the_gate(|| held.chats().retry(&id, STARTING))
+                }) else {
+                    continue;
+                };
                 crate::restoring::tell(crate::restoring::Moved {
                     root: held.root().to_path_buf(),
                     number: session,
                     session: Some(session),
                     left: 0,
                 });
-                started.push((id, session));
+                started
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push((id, session));
             }
+        };
+        // As a launch's: twice the starts the gate lets through at once, so one that hangs
+        // holds up no other.
+        let count = waiting.lock().unwrap_or_else(PoisonError::into_inner).len();
+        let hands = count.min(crate::restoring::at_once() * 2);
+        if hands <= 1 {
+            hand();
+        } else {
+            std::thread::scope(|scope| {
+                for _ in 0..hands {
+                    scope.spawn(hand);
+                }
+            });
         }
         // A task drawn under the chat that asked reads from the same list (#1497).
         held.rows_changed();
         *lock_put_back(held) = PutBack::Done { wanted };
         held.who_is_open_is_known();
         self.tell_back(held, wanted);
-        RetriedProject { ask: None, started }
+        RetriedProject {
+            ask: None,
+            started: started.into_inner().unwrap_or_else(PoisonError::into_inner),
+            restoring: None,
+        }
     }
 
     /// **The count a project said has moved** (#5324): a chat that did not start was retried or
