@@ -1915,7 +1915,11 @@ impl Held {
         crate::stopping::closed(self, session);
         // Its folder is measured again once it is quiet (D2, R-252): asked while the chat is
         // still on the board, so its folder is known.
-        crate::measure::chat_moved(self, session, purlis_core::measure::worker::Cause::ChatEnded);
+        crate::measure::chat_moved(
+            self,
+            session,
+            purlis_core::measure::worker::Cause::ChatEnded,
+        );
         // Before it is off the board, while its conversation is still known: a dispatch it
         // was working on ends with it (#1452), unless a chat started in its place carries it.
         crate::dispatches::ended(self, session);

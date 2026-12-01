@@ -20,8 +20,8 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use purlis_core::background::{Background, Platform, Spawn, Started};
 use purlis_core::measure::worker::{Cause, Shown, Worker};
-use purlis_core::sweep::Folder;
 use purlis_core::measure::{Measure, Volume};
+use purlis_core::sweep::Folder;
 
 #[cfg(test)]
 mod tests;

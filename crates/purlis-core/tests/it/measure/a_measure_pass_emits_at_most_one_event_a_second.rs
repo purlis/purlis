@@ -65,7 +65,11 @@ fn a_measure_pass_emits_at_most_one_event_a_second() {
     clock.until_waiting(begun + 1);
 
     then_idle(&clock, || worker.swept(&readings(&names)));
-    assert_eq!(measure.1.load(Ordering::SeqCst), FOLDERS, "the pass walked each folder");
+    assert_eq!(
+        measure.1.load(Ordering::SeqCst),
+        FOLDERS,
+        "the pass walked each folder"
+    );
     assert_eq!(clock.monotonic(), 15_120, "84 pairs of 90 ms walks");
     assert_eq!(
         clock.waiting_for(),
@@ -78,7 +82,14 @@ fn a_measure_pass_emits_at_most_one_event_a_second() {
     assert_eq!(told.len(), 15, "{told:?}");
     assert_eq!(told[0], 180, "the first pair is told at once");
     for pair in told.windows(2) {
-        assert!(pair[1] - pair[0] >= 1_000, "two tells within a second: {told:?}");
+        assert!(
+            pair[1] - pair[0] >= 1_000,
+            "two tells within a second: {told:?}"
+        );
     }
-    assert_eq!(*told.last().unwrap(), 15_220, "the rest once the second is up");
+    assert_eq!(
+        *told.last().unwrap(),
+        15_220,
+        "the rest once the second is up"
+    );
 }

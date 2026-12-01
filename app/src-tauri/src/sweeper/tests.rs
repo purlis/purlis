@@ -576,11 +576,21 @@ fn one_measure_worker_runs_per_held_project() {
             .count()
     };
 
-    until("each held project's launch pass", || walked.0.lock().unwrap().len() >= 2);
+    until("each held project's launch pass", || {
+        walked.0.lock().unwrap().len() >= 2
+    });
 
     assert_eq!(walks_of(&not_held), 0, "a project not held has no worker");
-    assert_eq!(walked.0.lock().unwrap().len(), 2, "one worker each, one walk each");
-    assert_eq!((walks_of(&one), walks_of(&two)), (1, 1), "each its own folder");
+    assert_eq!(
+        walked.0.lock().unwrap().len(),
+        2,
+        "one worker each, one walk each"
+    );
+    assert_eq!(
+        (walks_of(&one), walks_of(&two)),
+        (1, 1),
+        "each its own folder"
+    );
     for (planes, plane) in [(&planes_one, &first), (&planes_two, &second)] {
         let held = planes.held(plane).expect("held");
         assert!(

@@ -38,7 +38,14 @@ fn the_full_measure_pass_over_168_folders_is_timed_for_the_gate() {
     }
     let clock = Arc::new(VirtualClock::new(1_764_000_000_000, 0));
     let measure = Arc::new(Recorded::real());
-    let worker = worker(&p.plane, &clock, &measure, &Shown::new(), Carried::default(), None);
+    let worker = worker(
+        &p.plane,
+        &clock,
+        &measure,
+        &Shown::new(),
+        Carried::default(),
+        None,
+    );
     println!("fixture built: the pass starts");
 
     then_idle(&clock, || worker.swept(&readings(&names)));

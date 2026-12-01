@@ -65,7 +65,10 @@ fn prune_dry_run_prints_each_folders_size_from_the_cache() {
             .unwrap_or_else(|| panic!("no line {start}: {said:#?}"))
             .clone()
     };
-    assert_eq!(line("Would remove api · done"), "Would remove api · done (2.0 GB)");
+    assert_eq!(
+        line("Would remove api · done"),
+        "Would remove api · done (2.0 GB)"
+    );
     assert!(
         line("Kept api · ahead").starts_with("Kept api · ahead (1.5 GB): "),
         "{said:#?}"

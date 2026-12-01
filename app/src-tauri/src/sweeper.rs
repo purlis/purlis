@@ -205,7 +205,9 @@ fn measure_worker(
         .map(Arc::new)
         .inspect(crate::measure::started)
         .map_err(|why| {
-            tracing::warn!("purlis: a project's measure worker did not start ({why}); no size is measured")
+            tracing::warn!(
+                "purlis: a project's measure worker did not start ({why}); no size is measured"
+            )
         })
         .ok()
 }

@@ -14,8 +14,8 @@ use purlis_core::reposmodel::{
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use purlis_core::sweep::{Folder, ListedFolder};
 use purlis_core::sweep::sweeper::{Listing, Seen};
+use purlis_core::sweep::{Folder, ListedFolder};
 
 use crate::planes::{PlaneId, Planes};
 
