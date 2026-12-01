@@ -42,7 +42,13 @@ impl Kept {
             Self::Mounted { .. } => {
                 "Another disk is mounted inside it, so purlis leaves it.".into()
             }
-            Self::Unknown { why } => format!("purlis could not read this folder: {why}."),
+            // The design's `Unread` row (§7.1), whose words F2.1 owns.
+            Self::Unknown { why } => {
+                format!(
+                    "purlis could not read this folder: {}.",
+                    why.trim_end_matches('.')
+                )
+            }
         }
     }
 }
@@ -152,9 +158,9 @@ pub trait Devices {
 
 /// The device the disk says, from the held descriptor (`fstat`).
 #[derive(Debug, Clone, Copy, Default)]
-pub struct OnDisk;
+pub struct DiskDevices;
 
-impl Devices for OnDisk {
+impl Devices for DiskDevices {
     fn device(&self, dir: &HeldDirectory) -> io::Result<u64> {
         dir.identity().map(|(dev, _)| dev)
     }
@@ -164,14 +170,16 @@ impl Devices for OnDisk {
 /// device than its own. Nothing but folders is opened, each `O_NOFOLLOW` through its parent's
 /// held descriptor; a link is passed by, and another disk's folder is never walked into.
 #[derive(Debug, Clone, Default)]
-pub struct DeviceWalk<D = OnDisk> {
+pub struct DeviceWalk<D = DiskDevices> {
     devices: D,
 }
 
-impl DeviceWalk<OnDisk> {
+impl DeviceWalk<DiskDevices> {
     /// The walk, with the devices the disk says.
     pub fn on_disk() -> Self {
-        Self { devices: OnDisk }
+        Self {
+            devices: DiskDevices,
+        }
     }
 }
 

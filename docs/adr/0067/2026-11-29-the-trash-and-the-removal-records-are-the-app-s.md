@@ -14,8 +14,8 @@ manifests `<mark>.manifest` and the restore records `<mark>.restore.jsonl`) are 
 2026-10-28 amendment (`2026-10-28-trusted-app-state-lives-in-the-data-home.md`).
 
 *As built (A3a):* the read denial of the app state's trash is
-`purlis_core::sandbox::app_state_trash_held`, in every data home, for this project's clone key
-and for every other project's whose app state is there when the chat starts; the project's is
+`purlis_core::sandbox::app_state_trash_held`, this project's clone key's, in every data home;
+the project's is
 in `kept_by_purlis`, under each spelling of the state folder and where `$PURLIS_HOME` puts it.
 The line numbers above are those of the design's reading of `sandbox.rs` at `7b8920d0ae`. The
 broker's refusal under `refs/purlis/` is not built here.

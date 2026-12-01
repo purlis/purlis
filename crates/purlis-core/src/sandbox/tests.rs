@@ -8333,6 +8333,19 @@ fn every_harness_denies_a_chat_writing_the_app_state_and_lets_it_read_it() {
     );
 
     let named = super::real(&app_state).display().to_string();
+    // This project's trash place alone is denied to reads (A3a): its clone key, as written and
+    // in either case.
+    let key = crate::plane::CloneKey::of(plane.path()).as_str().to_owned();
+    let either_key: String = key
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphabetic() {
+                format!("[{}{}]", c.to_ascii_lowercase(), c.to_ascii_uppercase())
+            } else {
+                c.to_string()
+            }
+        })
+        .collect();
     let mut compiled_harnesses = 0;
     for harness in Harness::ALL {
         if compiler(harness).is_none() {
@@ -8385,7 +8398,7 @@ fn every_harness_denies_a_chat_writing_the_app_state_and_lets_it_read_it() {
                 assert!(
                     !settings.deny.iter().any(|rule| rule.starts_with("Read(")
                         && rule.contains("app-state")
-                        && !rule.contains(&format!("/{}", crate::sweep::TRASH))),
+                        && !rule.contains(&format!("/{}/{}", key, crate::sweep::TRASH))),
                     "{:?}",
                     settings.deny
                 );
@@ -8412,7 +8425,7 @@ fn every_harness_denies_a_chat_writing_the_app_state_and_lets_it_read_it() {
                 assert!(
                     !profile.lines().any(|line| line.contains("file-read*")
                         && line.contains("[aA][pP][pP]-")
-                        && !line.contains("/[tT][rR][aA][sS][hH]")),
+                        && !line.contains(&format!("/{}/[tT][rR][aA][sS][hH](/.*)?$", either_key))),
                     "{harness:?}: the app state is denied to reads"
                 );
             }
@@ -8461,6 +8474,26 @@ fn both_trash_denials_hold_on_every_backend() {
                 "{place:?} is a pattern"
             );
         }
+    }
+
+    // Where `$PURLIS_HOME` puts the state folder, its trash is held there too.
+    let moved = tempfile::tempdir().expect("a state folder elsewhere");
+    let state = moved.path().join("state");
+    for os in [Os::MacOs, Os::Linux] {
+        let denied = Denied::of(
+            plane.path(),
+            &machine_with_state(os, Some(state.to_str().expect("a path"))),
+        );
+        assert!(
+            denied
+                .paths
+                .iter()
+                .any(|it| it.path == state.join(crate::sweep::TRASH)
+                    && it.access == Access::ReadWrite
+                    && it.reach == Reach::AndBelow),
+            "{os:?}: {:?}",
+            denied.paths
+        );
     }
 
     let on = machine(Os::MacOs);

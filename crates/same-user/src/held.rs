@@ -96,7 +96,8 @@ impl HeldDirectory {
     }
 
     /// The names in this folder, `.` and `..` aside, listed through the held descriptor, sorted.
-    /// A name that is not UTF-8 is passed by.
+    /// A name that is not UTF-8 is an error, never passed by: a walk that skipped it would answer
+    /// for less than the folder holds.
     pub fn names(&self) -> io::Result<Vec<String>> {
         names_of(&self.opened)
     }
@@ -122,6 +123,21 @@ impl PrivateDirectory {
         nix::fcntl::renameat(from.fd(), name, &self.opened, to).map_err(io::Error::from)
     }
 
+    /// Whether this directory holds nothing, `.` and `..` aside, whatever its names are spelled in:
+    /// listed through the held descriptor.
+    pub fn is_empty(&self) -> io::Result<bool> {
+        let mut listed = nix::dir::Dir::openat(&self.opened, ".", dir_flags(), Mode::empty())
+            .map_err(io::Error::from)?;
+        for entry in listed.iter() {
+            let entry = entry.map_err(io::Error::from)?;
+            let name = entry.file_name().to_bytes();
+            if name != b"." && name != b".." {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// Removes the empty folder `name` from this directory, relative to the held descriptor:
     /// one with anything in it is the system's `ENOTEMPTY`, and a link of that name is refused.
     pub fn remove_dir(&self, name: &str) -> io::Result<()> {
@@ -138,10 +154,13 @@ pub(crate) fn names_of(dir: &File) -> io::Result<Vec<String>> {
     let mut names = Vec::new();
     for entry in listed.iter() {
         let entry = entry.map_err(io::Error::from)?;
-        if let Ok(name) = entry.file_name().to_str()
-            && name != "."
-            && name != ".."
-        {
+        let Ok(name) = entry.file_name().to_str() else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "a name in the folder is not UTF-8",
+            ));
+        };
+        if name != "." && name != ".." {
             names.push(name.to_owned());
         }
     }

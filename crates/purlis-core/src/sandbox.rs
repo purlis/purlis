@@ -1571,35 +1571,20 @@ pub fn app_state_held(data: &Path) -> Vec<Denial> {
     .collect()
 }
 
-/// **The trash places in the app state a chat is denied reading** (A3a, ADR 0067 as amended
-/// 2026-11-29): `<data>/app-state/<clone key>/trash` of the project at `root`, there or not, and
-/// of every other project whose app state is in `data` now, each by its fixed path and never a
-/// pattern, so every backend holds it. Writing them is already denied with the whole app state
-/// ([`app_state_held`]); this adds the read, under every spelling a case-folding disk takes. What
-/// is there is a removed folder's whole tree, which is no chat's to read while purlis deletes it.
+/// **The app state's trash place a chat is denied reading** (A3a, ADR 0067 as amended
+/// 2026-11-29): `<data>/app-state/<clone key>/trash` of the project at `root`, there or not, by its
+/// fixed path and never a pattern, so every backend holds it, under every spelling a case-folding
+/// disk takes. Writing it is already denied with the whole app state ([`app_state_held`]). What is
+/// there is a removed folder's whole tree, which is no chat's to read while purlis deletes it.
 pub fn app_state_trash_held(data: &Path, root: &Path) -> Vec<Denial> {
-    let mut places = vec![crate::appstate::in_data(data, root).join(crate::sweep::TRASH)];
-    if let Ok(keys) = std::fs::read_dir(data.join(crate::appstate::DIR)) {
-        let mut found: Vec<PathBuf> = keys
-            .filter_map(Result::ok)
-            .filter(|key| key.file_type().is_ok_and(|kind| kind.is_dir()))
-            .map(|key| key.path().join(crate::sweep::TRASH))
-            .filter(|place| !places.contains(place))
-            .collect();
-        found.sort();
-        places.extend(found);
-    }
-    places
-        .into_iter()
-        .map(|path| Denial {
-            class: Class::Integrity,
-            path,
-            access: Access::ReadWrite,
-            named: None,
-            reach: Reach::AndBelow,
-            any_case: true,
-        })
-        .collect()
+    vec![Denial {
+        class: Class::Integrity,
+        path: crate::appstate::in_data(data, root).join(crate::sweep::TRASH),
+        access: Access::ReadWrite,
+        named: None,
+        reach: Reach::AndBelow,
+        any_case: true,
+    }]
 }
 
 /// **A part of a denied path that stands for any one name** (SK-9): `workspaces/*/skills` holds

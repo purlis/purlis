@@ -10197,8 +10197,7 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   link (`worktree::confine::within_workspace`), and moved by one `renameat` between held
   descriptors. Unix only.
 - **Sandbox:** no chat reads or writes either place (ADR 0067 as amended 2026-11-29). The app
-  state's is denied to reads by its fixed path in every data home, for this project's clone key
-  and every other whose app state is there when the chat starts
+  state's is denied to reads by its fixed path, this project's clone key's, in every data home
   (`sandbox::app_state_trash_held`), beside the app state's write denial
   (`sandbox::app_state_held`), which also refuses a line appended to `removing/` or
   `removed-folders/`. The project's is denied to reads and writes under every spelling of the

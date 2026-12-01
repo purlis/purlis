@@ -151,12 +151,12 @@ pub fn move_in(
             why: why.to_string(),
         })?;
         // The mark folder holds the renamed folder and nothing else.
-        match entry.names() {
-            Ok(names) if names.is_empty() => {}
-            Ok(names) => {
+        match entry.is_empty() {
+            Ok(true) => {}
+            Ok(false) => {
                 return Err(Refused::Trash {
                     path: entry.path().display().to_string(),
-                    why: format!("it already holds {}", names.join(", ")),
+                    why: "it already holds something".to_owned(),
                 });
             }
             Err(why) => {
@@ -185,6 +185,8 @@ pub fn move_in(
                 })?;
             }
             Err(why) => {
+                // The folder is where it was: its empty mark folder goes too, where it can.
+                let _ = trash.remove_dir(&mark);
                 return Err(Refused::Move {
                     path: folder.display().to_string(),
                     why: why.to_string(),
