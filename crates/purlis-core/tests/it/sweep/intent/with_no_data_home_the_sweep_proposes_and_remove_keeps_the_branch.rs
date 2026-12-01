@@ -64,6 +64,38 @@ fn with_no_data_home_the_sweep_proposes_and_remove_keeps_the_branch() {
         "{said:?}"
     );
 
+    // prune over records that record nothing keeps every branch, its gone-folder pass too.
+    let h = support::plane_with_clone("api");
+    for piece in ["four", "five"] {
+        cut(&h.plane, "alpha", "api", piece);
+    }
+    let mut said = Vec::new();
+    let code = purlis_core::prune::prune(
+        &purlis_core::prune::Asked {
+            ws: "alpha",
+            repo: None,
+            dry_run: false,
+            keep_branches: false,
+            forge: purlis_core::finished::Forge::none(),
+            records: &none,
+        },
+        &purlis_core::prune::Asker {
+            who: &Who::here(None, None, None),
+            live: Some(&[]),
+            brokered: false,
+            stands_in: None,
+        },
+        &h.plane,
+        "2026-11-29T09:00:00Z".parse().unwrap(),
+        &mut |line| said.push(support::folders::spoken(&line)),
+    );
+    assert_eq!(code, 0, "{said:?}");
+    assert!(
+        has_branch(&h.clone, "four") && has_branch(&h.clone, "five"),
+        "every branch kept: {said:?}"
+    );
+    assert!(!said.iter().any(|l| l.contains("Deleted branch")), "{said:?}");
+
     // A data home with no state made yet for this project: made, and recorded.
     let g = support::plane_with_clone("api");
     let three = cut(&g.plane, "alpha", "api", "three");
