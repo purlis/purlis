@@ -7817,6 +7817,42 @@ impl Chats {
     /// open chat it is about to be. Made under [`Self::deciding`], in the same hold as the
     /// decision that allowed it. The slot is let go when what this returns is dropped: by
     /// then the chat is open and counts for itself, or its start failed and nothing does.
+    /// **The tasks chat `asker` dispatched whose start is still under way** (#8371), lowest
+    /// number first, each with the name its slot was reserved under: what a dispatch of the
+    /// same name is refused for ([`Self::deciding_over`]), so its list lists them and a cancel
+    /// takes their numbers too.
+    pub fn starting_tasks_of(&self, asker: u32) -> Vec<(u32, String)> {
+        let open = lock(&self.open);
+        let mut starting: Vec<(u32, String)> = lock(&self.reserved)
+            .iter()
+            .filter(|(number, chat)| {
+                !open.contains_key(number) && task_of(asker, **number, chat).is_some()
+            })
+            .map(|(number, chat)| (*number, purlis_core::reopen::shown_name(chat, None)))
+            .collect();
+        starting.sort_by_key(|(number, _)| *number);
+        starting
+    }
+
+    /// **The chat numbers held now** (#8371): every one open or still starting, and of those
+    /// the ones still starting (reserved, and not open yet).
+    pub fn numbers_held(
+        &self,
+    ) -> (
+        std::collections::HashSet<u32>,
+        std::collections::HashSet<u32>,
+    ) {
+        let open = lock(&self.open);
+        let reserved = lock(&self.reserved);
+        let starting: std::collections::HashSet<u32> = reserved
+            .keys()
+            .filter(|number| !open.contains_key(number))
+            .copied()
+            .collect();
+        let held = open.keys().copied().chain(starting.iter().copied()).collect();
+        (held, starting)
+    }
+
     pub fn reserve(&self, number: u32, starting: Chat) -> Reserved<'_> {
         lock(&self.reserved).insert(number, starting);
         Reserved {
