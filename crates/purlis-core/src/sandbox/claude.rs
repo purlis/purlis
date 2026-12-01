@@ -297,11 +297,31 @@ pub(super) fn rules(compiled: &Compiled) -> Settings {
     // folder above a denied path (see the caches below), so a `.git` directory stays where it is
     // while git writes the rest of it, and a `.git` file is held itself. Each as a plain path, by
     // every name a rule on it is written by: a glob gets no folder above it pinned.
+    //
+    // The Edit tool's rules need no pin, so a branch folder's `.git` is held for it by one glob
+    // per `.worktrees` folder, `<…>/.worktrees/*/*/.git`, in place of a pair per folder: a plane
+    // with hundreds of branch folders wrote thousands of rules, and Claude Code's auto mode
+    // cannot check a chat whose rules pass about 1 MB, so it asked before every command (#8532).
+    // The glob holds every branch folder's `.git` the pairs held, and those cut since, which the
+    // Edit tool has no reason to write either.
+    let mut held_worktrees: Vec<String> = Vec::new();
     for pin in &compiled.denied.git_folder_pins {
         for name in names_for(pin) {
             let path = name.display().to_string();
-            edit_rules.push(format!("Edit(/{path})"));
-            edit_rules.push(format!("Edit(/{path}/**)"));
+            match worktrees_folder_of(&name) {
+                Some((folder, git)) => {
+                    let glob = format!("{}/*/*/{git}", folder.display());
+                    if !held_worktrees.contains(&glob) {
+                        edit_rules.push(format!("Edit(/{glob})"));
+                        edit_rules.push(format!("Edit(/{glob}/**)"));
+                        held_worktrees.push(glob);
+                    }
+                }
+                None => {
+                    edit_rules.push(format!("Edit(/{path})"));
+                    edit_rules.push(format!("Edit(/{path}/**)"));
+                }
+            }
             deny_write.push(path);
         }
     }
@@ -925,6 +945,35 @@ pub(crate) fn uncased(glob: &str) -> String {
 /// through each link are what keep each link above it, and the folder that link is in, where
 /// they are: replaced by a link pointing elsewhere, the path would no longer lead to what is
 /// denied.
+/// For a branch folder's git folder, `<…>/.worktrees/<repo>/<piece>/.git` as one of
+/// [`names_for`]'s spellings, its `.worktrees` folder and the name `.git` is spelled by there;
+/// `None` for any other path. A spelling that matches either case (`.[gG][iI][tT]`) is read as
+/// the name it matches.
+fn worktrees_folder_of(name: &Path) -> Option<(std::path::PathBuf, String)> {
+    let plain = |part: &std::ffi::OsStr| -> Option<String> {
+        let part = part.to_str()?;
+        let mut out = String::new();
+        let mut chars = part.chars();
+        while let Some(c) = chars.next() {
+            if c == '[' {
+                let either: String = chars.by_ref().take_while(|&c| c != ']').collect();
+                out.push(either.chars().next()?.to_ascii_lowercase());
+            } else {
+                out.push(c);
+            }
+        }
+        Some(out)
+    };
+    let git = name.file_name()?;
+    if plain(git)? != ".git" {
+        return None;
+    }
+    let folder = name.parent()?.parent()?.parent()?;
+    (plain(folder.file_name()?)? == ".worktrees")
+        .then(|| (folder.to_path_buf(), git.to_str().map(str::to_owned)))
+        .and_then(|(folder, git)| Some((folder, git?)))
+}
+
 fn names_for(path: &Path) -> Vec<std::path::PathBuf> {
     let mut names = vec![path.to_path_buf()];
     for name in super::seatbelt::held_names(path)

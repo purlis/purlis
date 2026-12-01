@@ -3839,6 +3839,83 @@ fn a_chat_in_a_branch_folder_leaves_the_clone_its_own_record_names_to_the_app() 
     assert!(claude_holds(&settings, &clone.join(".git")));
 }
 
+/// A plane with `folders` branch folders of one clone, each with its `.git` file, and the
+/// settings a chat standing in the first one is started with.
+fn settings_with_branch_folders(folders: usize) -> (tempfile::TempDir, PathBuf, claude::Settings) {
+    let plane = plane_saying(ON);
+    let root = plane.path().canonicalize().expect("real");
+    let workspace = root.join("workspaces/w");
+    std::fs::create_dir_all(workspace.join("repo/.git")).unwrap();
+    std::fs::write(workspace.join("repo/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    for n in 0..folders {
+        let piece = workspace.join(format!(".worktrees/repo/p{n}"));
+        let record = workspace.join(format!("repo/.git/worktrees/p{n}"));
+        std::fs::create_dir_all(&record).unwrap();
+        std::fs::write(record.join("commondir"), "../..\n").unwrap();
+        std::fs::write(record.join("HEAD"), format!("ref: refs/heads/p{n}\n")).unwrap();
+        std::fs::create_dir_all(&piece).unwrap();
+        std::fs::write(
+            piece.join(".git"),
+            format!("gitdir: {}\n", record.display()),
+        )
+        .unwrap();
+    }
+    let settings = claude_settings_in(&root, &workspace.join(".worktrees/repo/p0"));
+    (plane, workspace, settings)
+}
+
+/// #8532: Claude Code's auto mode cannot check a chat whose rules pass about 1 MB, and a pair
+/// of Edit rules per branch folder's `.git` grew a plane's rules past it. The Edit tool's rules
+/// hold every branch folder by one glob, so they do not grow with the folders.
+#[test]
+fn a_branch_folders_git_is_held_from_the_edit_tool_by_one_glob_however_many_folders_there_are() {
+    let (_few, _, few) = settings_with_branch_folders(2);
+    let (_many, workspace, many) = settings_with_branch_folders(60);
+    assert_eq!(
+        many.deny.len(),
+        few.deny.len(),
+        "the Edit rules grew with the branch folders"
+    );
+    let glob = format!("{}/*/*/.git", workspace.join(".worktrees").display());
+    assert!(
+        many.deny.contains(&format!("Edit(/{glob})")),
+        "{:?}",
+        many.deny
+    );
+    assert!(many.deny.contains(&format!("Edit(/{glob}/**)")));
+    for n in [1, 59] {
+        let git = workspace.join(format!(".worktrees/repo/p{n}/.git"));
+        assert!(
+            !many.deny.contains(&format!("Edit(/{})", git.display())),
+            "a branch folder's own pair is still written"
+        );
+    }
+}
+
+/// The glob changes the Edit tool's rules only: the OS sandbox still pins each branch folder's
+/// `.git` by its own plain path, as Claude Code pins only the folders above a plain path.
+#[test]
+fn each_branch_folders_git_is_still_pinned_by_its_own_path_in_the_sandbox() {
+    let (_plane, workspace, settings) = settings_with_branch_folders(5);
+    let denied = deny_write(&settings);
+    for n in 0..5 {
+        let git = workspace.join(format!(".worktrees/repo/p{n}/.git"));
+        assert!(
+            denied.contains(&git.display().to_string()),
+            "{} is not pinned",
+            git.display()
+        );
+    }
+}
+
+/// The clone's own `.git` is no branch folder's: it keeps its exact pair, so a chat standing in
+/// the clone still writes its own git (the tests above).
+#[test]
+fn a_clones_git_keeps_its_own_edit_rules_beside_the_branch_folders_glob() {
+    let (_plane, workspace, settings) = settings_with_branch_folders(3);
+    assert!(claude_holds(&settings, &workspace.join("repo/.git")));
+}
+
 #[test]
 fn a_chat_anywhere_in_the_project_leaves_the_project_roots_git_folder_to_the_app() {
     let plane = plane_saying(ON);
