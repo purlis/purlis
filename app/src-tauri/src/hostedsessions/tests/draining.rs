@@ -864,6 +864,74 @@ fn a_restart_does_not_wait_past_its_time_on_a_cluster_that_never_answers() {
     );
 }
 
+/// **A restart's check of whether a remote Docker runner runs is held to its time** (#8519): a
+/// pool whose machine never answers through its forward counts as a runner that does not run, so
+/// it is not asked, and the put back ends once the check's time is up, not when the forward does.
+#[test]
+fn a_restart_does_not_wait_past_its_time_on_a_remote_docker_engine_that_never_answers() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let (_dir, root) = a_project();
+    let config = tempfile::tempdir().unwrap();
+    keep_runners(config.path(), false);
+    let made = purlis_core::runners::runner_for(config.path(), OLD)
+        .unwrap()
+        .made;
+    let (_kept_open, never) = std::sync::mpsc::channel::<()>();
+    let never = Arc::new(Mutex::new(never));
+    let answered = Arc::new(Mutex::new(Vec::new()));
+    let linked = Arc::new(AtomicBool::new(false));
+    let sessions = crate::routedsessions::RoutedSessions::new(
+        &root,
+        Box::new(crate::host::NoHost::default()),
+        Arc::new(|_, _| Ok(Some("builds".to_owned()))),
+        Arc::new(Default::default),
+        Arc::new({
+            let linked = Arc::clone(&linked);
+            move |_| {
+                linked.store(true, Ordering::SeqCst);
+                Err("not linked".to_owned())
+            }
+        }),
+    )
+    .every_start_on("builds")
+    .asking_only_where_it_runs(Arc::new({
+        let answered = Arc::clone(&answered);
+        move |_| {
+            // A forward to a machine that never answers: the reach waits far past the check's
+            // time, or until the test has ended.
+            let never = Arc::clone(&never);
+            let runs = crate::runnerlinks::a_docker_runner_runs(
+                move || {
+                    let _ = never.lock().unwrap().recv_timeout(Duration::from_secs(60));
+                    Err("the forward ended".to_owned())
+                },
+                made.clone(),
+            );
+            answered.lock().unwrap().push(runs);
+            runs
+        }
+    }));
+    let began = Instant::now();
+
+    sessions.close_what_was_not_reattached();
+
+    let waited = began.elapsed();
+    assert!(
+        waited < purlis_core::pools::VOUCHED_NOW_WITHIN + Duration::from_secs(5),
+        "the put back waited {waited:?} on an engine that never answers"
+    );
+    assert_eq!(
+        *answered.lock().unwrap(),
+        [false],
+        "it counts as not running"
+    );
+    assert!(
+        !linked.load(Ordering::SeqCst),
+        "a runner that does not run is not asked"
+    );
+}
+
 /// **A draining runner's log is read beside the pool's runner's** (#4271), said once for the pool.
 #[test]
 fn a_pools_log_is_read_from_each_link_still_open() {
