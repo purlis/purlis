@@ -9,6 +9,7 @@
 use std::path::Path;
 
 use proptest::prelude::*;
+use proptest::test_runner::TestRunner;
 use purlis_core::sweep::trash::{self, Landed};
 
 use super::{Exdev, WS, laid, mark};
@@ -32,31 +33,40 @@ fn found(dir: &Path, name: &str) -> Vec<std::path::PathBuf> {
     out
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig { cases: 48, ..ProptestConfig::default() })]
-
-    #[test]
-    fn no_trash_entry_is_made_under_worktrees(
-        repo in "[a-z][a-z0-9-]{0,11}",
-        piece in "[a-z][a-z0-9-]{0,23}",
-        exdev in 0usize..4,
-        n in 1u64..1000,
-    ) {
-        purlis_core::unsteered!();
-        let l = laid();
-        let folder = l.folder(&repo, &piece);
-        let id = mark(n);
-        let rename = Exdev::times(exdev);
-        let landed = trash::move_in(&l.places(), WS, &folder, id, &rename).unwrap();
-        prop_assert_eq!(matches!(landed, Landed::OtherDisk), exdev >= 2);
-        for asked in rename.asked() {
-            prop_assert!(
-                !asked.components().any(|part| part.as_os_str() == ".worktrees"),
-                "asked into {}", asked.display()
-            );
-        }
-        let worktrees = l.plane.join("workspaces").join(WS).join(".worktrees");
-        prop_assert!(found(&worktrees, &id.to_string()).is_empty());
-        prop_assert!(found(&worktrees, ".trash").is_empty());
-    }
+#[test]
+fn no_trash_entry_is_made_under_worktrees() {
+    purlis_core::unsteered!();
+    let mut runner = TestRunner::new(ProptestConfig {
+        cases: 48,
+        ..ProptestConfig::default()
+    });
+    let any = (
+        "[a-z][a-z0-9-]{0,11}",
+        "[a-z][a-z0-9-]{0,23}",
+        0usize..4,
+        1u64..1000,
+    );
+    runner
+        .run(&any, |(repo, piece, exdev, n)| {
+            let l = laid();
+            let folder = l.folder(&repo, &piece);
+            let id = mark(n);
+            let rename = Exdev::times(exdev);
+            let landed = trash::move_in(&l.places(), WS, &folder, id, &rename).unwrap();
+            prop_assert_eq!(matches!(landed, Landed::OtherDisk), exdev >= 2);
+            for asked in rename.asked() {
+                prop_assert!(
+                    !asked
+                        .components()
+                        .any(|part| part.as_os_str() == ".worktrees"),
+                    "asked into {}",
+                    asked.display()
+                );
+            }
+            let worktrees = l.plane.join("workspaces").join(WS).join(".worktrees");
+            prop_assert!(found(&worktrees, &id.to_string()).is_empty());
+            prop_assert!(found(&worktrees, ".trash").is_empty());
+            Ok(())
+        })
+        .unwrap();
 }

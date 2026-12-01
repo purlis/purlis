@@ -40,7 +40,11 @@ fn each_exdev_moves_the_entry_to_the_next_trash_place() {
     );
     assert!(!folder.exists(), "the folder left its place");
     let entry = l.state.join("trash").join(id.to_string());
-    assert_eq!(names(&entry), ["fix-a"], "the mark folder holds the folder alone");
+    assert_eq!(
+        names(&entry),
+        ["fix-a"],
+        "the mark folder holds the folder alone"
+    );
     assert_eq!(
         std::fs::read_to_string(entry.join("fix-a/notes.md")).unwrap(),
         "fix-a\n"

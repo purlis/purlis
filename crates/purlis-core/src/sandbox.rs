@@ -1571,6 +1571,37 @@ pub fn app_state_held(data: &Path) -> Vec<Denial> {
     .collect()
 }
 
+/// **The trash places in the app state a chat is denied reading** (A3a, ADR 0067 as amended
+/// 2026-11-29): `<data>/app-state/<clone key>/trash` of the project at `root`, there or not, and
+/// of every other project whose app state is in `data` now, each by its fixed path and never a
+/// pattern, so every backend holds it. Writing them is already denied with the whole app state
+/// ([`app_state_held`]); this adds the read, under every spelling a case-folding disk takes. What
+/// is there is a removed folder's whole tree, which is no chat's to read while purlis deletes it.
+pub fn app_state_trash_held(data: &Path, root: &Path) -> Vec<Denial> {
+    let mut places = vec![crate::appstate::in_data(data, root).join(crate::sweep::TRASH)];
+    if let Ok(keys) = std::fs::read_dir(data.join(crate::appstate::DIR)) {
+        let mut found: Vec<PathBuf> = keys
+            .filter_map(Result::ok)
+            .filter(|key| key.file_type().is_ok_and(|kind| kind.is_dir()))
+            .map(|key| key.path().join(crate::sweep::TRASH))
+            .filter(|place| !places.contains(place))
+            .collect();
+        found.sort();
+        places.extend(found);
+    }
+    places
+        .into_iter()
+        .map(|path| Denial {
+            class: Class::Integrity,
+            path,
+            access: Access::ReadWrite,
+            named: None,
+            reach: Reach::AndBelow,
+            any_case: true,
+        })
+        .collect()
+}
+
 /// **A part of a denied path that stands for any one name** (SK-9): `workspaces/*/skills` holds
 /// the skills of every workspace, made now or later. Only [`skills_held`] writes one.
 pub const ANY_NAME: &str = "*";
@@ -2651,6 +2682,14 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             root.join(state).join(crate::hoststart::SETTINGS_DIR),
             Access::Write,
         );
+        // The project's trash place (A3a, ADR 0067 as amended 2026-11-29): a removal's folder
+        // on this disk, between its move and its deletion, neither read nor written, by its fixed
+        // path and never a pattern, so every backend holds it.
+        deny(
+            Class::Integrity,
+            root.join(state).join(crate::sweep::TRASH),
+            Access::ReadWrite,
+        );
     }
     // The MCP approvals are read where `$PURLIS_HOME` puts the state folder, when it does.
     if !crate::names::STATE_DIR
@@ -2677,6 +2716,12 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             Class::Integrity,
             ctx.state.join(crate::hoststart::SETTINGS_DIR),
             Access::Write,
+        );
+        // …and the project's trash place, where purlis uses the state folder in use.
+        deny(
+            Class::Integrity,
+            ctx.state.join(crate::sweep::TRASH),
+            Access::ReadWrite,
         );
     }
     // …and a state folder the project does not have as a folder is not the chat's to make
@@ -2935,6 +2980,7 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
     // the data home where only purlis writes it.
     for data in Homes::data_homes(machine) {
         paths.extend(app_state_held(&data));
+        paths.extend(app_state_trash_held(&data, root));
     }
     // A vault's file is kept under the other names purlis finds for it in the project.
     let mut vaults: Vec<PathBuf> = Vec::new();

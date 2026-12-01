@@ -8380,11 +8380,12 @@ fn every_harness_denies_a_chat_writing_the_app_state_and_lets_it_read_it() {
                         .any(|denied| named.starts_with(denied.as_str())),
                     "{named} is denied to reads"
                 );
+                // Read but for its trash places (A3a), which `both_trash_denials_hold_on_every_backend`
+                // holds.
                 assert!(
-                    !settings
-                        .deny
-                        .iter()
-                        .any(|rule| rule.starts_with("Read(") && rule.contains("app-state")),
+                    !settings.deny.iter().any(|rule| rule.starts_with("Read(")
+                        && rule.contains("app-state")
+                        && !rule.contains(&format!("/{}", crate::sweep::TRASH))),
                     "{:?}",
                     settings.deny
                 );
@@ -8409,9 +8410,9 @@ fn every_harness_denies_a_chat_writing_the_app_state_and_lets_it_read_it() {
                     }
                 }
                 assert!(
-                    !profile
-                        .lines()
-                        .any(|line| line.contains("file-read*") && line.contains("[aA][pP][pP]-")),
+                    !profile.lines().any(|line| line.contains("file-read*")
+                        && line.contains("[aA][pP][pP]-")
+                        && !line.contains("/[tT][rR][aA][sS][hH]")),
                     "{harness:?}: the app state is denied to reads"
                 );
             }
@@ -8425,10 +8426,10 @@ fn every_harness_denies_a_chat_writing_the_app_state_and_lets_it_read_it() {
 fn trash_places(plane: &std::path::Path, on: &Machine) -> Vec<std::path::PathBuf> {
     let mut places: Vec<std::path::PathBuf> = Homes::data_homes(on)
         .iter()
-        .map(|data| crate::appstate::in_data(data, plane).join(crate::sweep::trash::DIR))
+        .map(|data| crate::appstate::in_data(data, plane).join(crate::sweep::TRASH))
         .collect();
     for state in crate::names::STATE_DIR.spellings() {
-        places.push(plane.join(state).join(crate::sweep::trash::DIR));
+        places.push(plane.join(state).join(crate::sweep::TRASH));
     }
     places
 }
@@ -8447,11 +8448,7 @@ fn both_trash_denials_hold_on_every_backend() {
         let places = trash_places(plane.path(), &on);
         assert!(places.len() >= 3, "{places:?}");
         for place in &places {
-            let held: Vec<&Denial> = denied
-                .paths
-                .iter()
-                .filter(|it| &it.path == place)
-                .collect();
+            let held: Vec<&Denial> = denied.paths.iter().filter(|it| &it.path == place).collect();
             assert!(
                 held.iter().any(|it| it.access == Access::ReadWrite
                     && it.reach == Reach::AndBelow
@@ -8460,9 +8457,7 @@ fn both_trash_denials_hold_on_every_backend() {
                 denied.paths
             );
             assert!(
-                !place
-                    .components()
-                    .any(|part| part.as_os_str() == ANY_NAME),
+                !place.components().any(|part| part.as_os_str() == ANY_NAME),
                 "{place:?} is a pattern"
             );
         }
@@ -8557,9 +8552,7 @@ fn a_chat_can_neither_read_nor_write_the_trash() {
         )
         .expect("a profile");
         let read = Profile::parse(&profile).expect("the Linux sandbox reads it");
-        let may = |what, path: &std::path::Path, kind| {
-            read.allows(&Op::File { what, path, kind })
-        };
+        let may = |what, path: &std::path::Path, kind| read.allows(&Op::File { what, path, kind });
         for place in trash_places(plane.path(), &on) {
             let place = super::real(&place);
             let entry = place.join("01JDQ8Z2X5M3N4P6Q7R8S9T0VW/fix-a");

@@ -73,8 +73,15 @@ fn laid(os: Os) -> Laid {
         std::fs::write(record, "{}\n").unwrap();
     }
     let denied = sandbox::Denied::of(&root, &machine);
-    let profile = seatbelt::profile(&denied.paths, &seatbelt::Own::default(), &cwd, &tmp, &[], None)
-        .expect("a profile");
+    let profile = seatbelt::profile(
+        &denied.paths,
+        &seatbelt::Own::default(),
+        &cwd,
+        &tmp,
+        &[],
+        None,
+    )
+    .expect("a profile");
     Laid {
         _dir: dir,
         cwd,
@@ -218,4 +225,3 @@ fn a_chat_can_neither_read_nor_write_the_trash_under_the_linux_wrap() {
     .expect("the wrap ran");
     assert_eq!(lines(&out.stdout), expected(&l), "{out:?}");
 }
-

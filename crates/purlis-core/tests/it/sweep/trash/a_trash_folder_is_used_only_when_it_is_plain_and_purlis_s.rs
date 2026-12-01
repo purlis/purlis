@@ -103,7 +103,10 @@ fn a_trash_folder_is_used_only_when_it_is_plain_and_purlis_s() {
     let answer = trash::move_in(&l.places(), WS, &other, mark(8), &Exdev::times(0));
     assert!(matches!(answer, Err(Refused::Outside(_))), "{answer:?}");
     assert!(other.is_dir());
-    assert!(!l.state.join("trash").exists(), "no trash made for a refusal");
+    assert!(
+        !l.state.join("trash").exists(),
+        "no trash made for a refusal"
+    );
 
     // …and one reached through a link inside the workspace.
     let l = laid();

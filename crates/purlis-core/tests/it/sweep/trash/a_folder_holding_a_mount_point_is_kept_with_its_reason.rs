@@ -51,10 +51,12 @@ impl Devices for Faked {
 }
 
 /// A `mountinfo` as Linux writes it, with a mount below `/home/op/plane/w/.worktrees/api/fix-a`,
-/// one beside it whose name begins as its does, and a space spelled as the kernel spells it.
+/// one at the folder itself, one beside it whose name begins as its does, and a space spelled as
+/// the kernel spells it.
 const MOUNTINFO: &str = "\
 22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw
 36 22 0:30 / /proc rw,nosuid,nodev,noexec,relatime shared:12 - proc proc rw
+40 22 8:4 / /home/op/plane/w/.worktrees/api/fix-a rw,relatime shared:19 - ext4 /dev/sda4 rw
 41 22 8:2 / /home/op/plane/w/.worktrees/api/fix-a2 rw,relatime shared:20 - ext4 /dev/sda2 rw
 42 22 8:3 / /home/op/plane/w/.worktrees/api/fix-a/build\\040out rw,relatime shared:21 - ext4 /dev/sda3 rw
 ";

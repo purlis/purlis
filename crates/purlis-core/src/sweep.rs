@@ -1420,10 +1420,16 @@ impl Default for Limits {
     }
 }
 
+/// **A trash place's folder** (A3a, design §3.5): `<state>/trash` and
+/// `<project>/<state folder>/trash`, which no chat reads or writes ([`crate::sandbox`]).
+pub const TRASH: &str = "trash";
+
 #[cfg(unix)]
 pub mod intent;
 #[cfg(any(test, feature = "test-support"))]
 mod memory;
+#[cfg(unix)]
+pub mod mounts;
 mod reading;
 #[cfg(unix)]
 pub mod removed;
@@ -1432,6 +1438,8 @@ mod schedule;
 #[cfg(unix)]
 pub mod small;
 pub mod sweeper;
+#[cfg(unix)]
+pub mod trash;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use memory::Memory;
