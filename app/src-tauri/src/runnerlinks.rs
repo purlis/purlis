@@ -447,8 +447,15 @@ pub fn runs_now(config: &Path, pool: &str) -> bool {
     let Ok(kept) = purlis_core::runners::runner_for(config, pool) else {
         return false;
     };
+    // A pool on this machine asks its own engine, whose inspect is held to `READS_WITHIN`: a
+    // Docker still starting after the restart is waited for, as it always was.
+    if !purlis_core::sshroute::pool::is_remote(config, pool) {
+        return docker()
+            .and_then(|here| purlis_core::sshroute::pool::docker_of_named(config, &here, pool))
+            .is_ok_and(|docker| matches!(docker.running(&kept.made), Ok(true)));
+    }
     let (config, pool) = (config.to_path_buf(), pool.to_owned());
-    a_docker_runner_runs(
+    a_remote_docker_runner_runs(
         move || {
             docker().and_then(|here| {
                 purlis_core::sshroute::pool::docker_of_named(&config, &here, &pool)
@@ -458,17 +465,17 @@ pub fn runs_now(config: &Path, pool: &str) -> bool {
     )
 }
 
-/// [`runs_now`] for the Docker runner made as `made`, on the engine `reach` answers: **held to
-/// [`VOUCHED_NOW_WITHIN`]** (#8519), as a cluster runner's check is ([`a_cluster_runner_runs`]).
-/// A pool on another machine is reached through its forward, which opens, checks the pin and
-/// looks for why it failed, each with a wait of its own, so the whole check is held to one time
-/// rather than each step. An engine that does not answer in it counts as a runner that does not
-/// run, so it is not asked, and a restart's put back does not wait on it.
+/// [`runs_now`] for the Docker runner made as `made` on another machine, on the engine `reach`
+/// answers: **held to [`VOUCHED_NOW_WITHIN`]** (#8519), as a cluster runner's check is
+/// ([`a_cluster_runner_runs`]). Its pool is reached through its forward, which opens, checks the
+/// pin and looks for why it failed, each with a wait of its own, so the whole check is held to
+/// one time rather than each step. An engine that does not answer in it counts as a runner that
+/// does not run, so it is not asked, and a restart's put back does not wait on it.
 ///
 /// **The check is let go of, not ended**, once its time is up: it goes on, on a thread of its
-/// own, until its own waits end, and what it opens and keeps of the forward is kept as any
-/// reach's is, for the link that follows.
-pub(crate) fn a_docker_runner_runs(
+/// own, until its own waits end. A forward it opens late is the pool's one forward, held as any
+/// reach's is, so the pool's next reach uses it rather than opening another.
+pub(crate) fn a_remote_docker_runner_runs(
     reach: impl FnOnce() -> Result<Docker, String> + Send + 'static,
     made: purlis_core::dockerpool::Made,
 ) -> bool {
@@ -479,14 +486,18 @@ pub(crate) fn a_docker_runner_runs(
             let runs = reach().is_ok_and(|docker| matches!(docker.running(&made), Ok(true)));
             let _ = answer.send(runs);
         });
-    asked.is_ok() && answered.recv_timeout(VOUCHED_NOW_WITHIN).unwrap_or(false)
+    if let Err(why) = asked {
+        tracing::warn!("purlis: whether a runner runs could not be checked: {why}");
+        return false;
+    }
+    answered.recv_timeout(VOUCHED_NOW_WITHIN).unwrap_or(false)
 }
 
 /// [`runs_now`] for the cluster runner of Claim `namespace`/`name`, through `kubectl`: **held to
-/// [`VOUCHED_NOW_WITHIN`]** (#8508), as every kubectl read before a link is, and as a Docker
-/// runner's whole check is ([`a_docker_runner_runs`]). A cluster that does not answer in it
-/// counts as a runner that does not run, so it is not asked, and a restart's put back does not
-/// wait on it.
+/// [`VOUCHED_NOW_WITHIN`]** (#8508), as every kubectl read before a link is, and as a remote
+/// Docker runner's whole check is ([`a_remote_docker_runner_runs`]). A cluster that does not
+/// answer in it counts as a runner that does not run, so it is not asked, and a restart's put
+/// back does not wait on it.
 pub(crate) fn a_cluster_runner_runs(kubectl: &Kubectl, namespace: &str, name: &str) -> bool {
     let kubectl = kubectl.clone().within(VOUCHED_NOW_WITHIN);
     matches!(kubectl.is_idle(namespace, name), Ok(false))

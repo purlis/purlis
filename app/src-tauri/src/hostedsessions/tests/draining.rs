@@ -901,7 +901,7 @@ fn a_restart_does_not_wait_past_its_time_on_a_remote_docker_engine_that_never_an
             // A forward to a machine that never answers: the reach waits far past the check's
             // time, or until the test has ended.
             let never = Arc::clone(&never);
-            let runs = crate::runnerlinks::a_docker_runner_runs(
+            let runs = crate::runnerlinks::a_remote_docker_runner_runs(
                 move || {
                     let _ = never.lock().unwrap().recv_timeout(Duration::from_secs(60));
                     Err("the forward ended".to_owned())
