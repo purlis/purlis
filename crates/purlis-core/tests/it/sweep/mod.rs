@@ -37,6 +37,8 @@ mod one_fresh_trigger_does_not_make_a_cache_only_sweep_ask_the_forge;
 mod prune_dry_run_prints_from_swept;
 mod removed;
 mod sweeper;
+#[cfg(unix)]
+mod trash;
 mod the_follow_up_names_the_trigger_due_first;
 mod the_open_read_starts_at_most_k_processes_per_folder;
 mod the_open_sweep_asks_the_forge_nothing;

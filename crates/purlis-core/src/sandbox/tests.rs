@@ -8420,6 +8420,192 @@ fn every_harness_denies_a_chat_writing_the_app_state_and_lets_it_read_it() {
     assert_eq!(compiled_harnesses, 3, "Claude Code, Codex and opencode");
 }
 
+/// Each trash place of the project at `plane` on `on` (A3a, design §3.5): the app state's
+/// `<state>/trash` in every data home, and `<project>/<state folder>/trash` under each spelling.
+fn trash_places(plane: &std::path::Path, on: &Machine) -> Vec<std::path::PathBuf> {
+    let mut places: Vec<std::path::PathBuf> = Homes::data_homes(on)
+        .iter()
+        .map(|data| crate::appstate::in_data(data, plane).join(crate::sweep::trash::DIR))
+        .collect();
+    for state in crate::names::STATE_DIR.spellings() {
+        places.push(plane.join(state).join(crate::sweep::trash::DIR));
+    }
+    places
+}
+
+/// **R-137: both trash denials hold on every backend** (A3a, #8146; ADR 0067 as amended
+/// 2026-11-29). Each trash place, in each data home and under each spelling of the state folder,
+/// is denied to reads and writes by its fixed path, never a pattern, on macOS and on Linux; and
+/// each harness's compiled form holds it: Claude Code's own sandbox reads and writes and its file
+/// tools, and purlis's wrap's profile.
+#[test]
+fn both_trash_denials_hold_on_every_backend() {
+    let plane = tempfile::tempdir().expect("a plane");
+    for os in [Os::MacOs, Os::Linux] {
+        let on = machine(os);
+        let denied = Denied::of(plane.path(), &on);
+        let places = trash_places(plane.path(), &on);
+        assert!(places.len() >= 3, "{places:?}");
+        for place in &places {
+            let held: Vec<&Denial> = denied
+                .paths
+                .iter()
+                .filter(|it| &it.path == place)
+                .collect();
+            assert!(
+                held.iter().any(|it| it.access == Access::ReadWrite
+                    && it.reach == Reach::AndBelow
+                    && it.class == Class::Integrity),
+                "{os:?}: {place:?} in {:?}",
+                denied.paths
+            );
+            assert!(
+                !place
+                    .components()
+                    .any(|part| part.as_os_str() == ANY_NAME),
+                "{place:?} is a pattern"
+            );
+        }
+    }
+
+    let on = machine(Os::MacOs);
+    let places = trash_places(plane.path(), &on);
+    let mut compiled_harnesses = 0;
+    for harness in Harness::ALL {
+        if compiler(harness).is_none() {
+            continue;
+        }
+        compiled_harnesses += 1;
+        let applied = applied_for(
+            harness,
+            &policy_of(&[], false),
+            &Plane::of(None),
+            plane.path(),
+            &on,
+        )
+        .expect("compiles");
+        match applied.form() {
+            Form::ClaudeWrapped(_) => unreachable!("wrapped only on a runner"),
+            Form::ClaudeCode(settings) => {
+                let listed = |key: &str| settings.sandbox["filesystem"][key].to_string();
+                for place in &places {
+                    let named = super::real(place).display().to_string();
+                    for key in ["denyRead", "denyWrite"] {
+                        assert!(
+                            listed(key).contains(&format!("\"{named}\"")),
+                            "{named} not in {key}: {}",
+                            listed(key)
+                        );
+                    }
+                    for tool in ["Read", "Edit"] {
+                        assert!(
+                            settings.deny.contains(&format!("{tool}(/{named}/**)")),
+                            "{tool} of {named}: {:?}",
+                            settings.deny
+                        );
+                    }
+                }
+            }
+            Form::Codex(_) | Form::Opencode(_) => {
+                let wrapped = applied.form().denied().expect("a wrap");
+                let profile = seatbelt::profile(
+                    wrapped,
+                    &seatbelt::Own::default(),
+                    plane.path(),
+                    std::path::Path::new("/private/tmp/chat"),
+                    &[4040],
+                    None,
+                )
+                .expect("a profile");
+                for place in &places {
+                    let denial = wrapped
+                        .iter()
+                        .find(|it| &it.path == place && it.access == Access::ReadWrite)
+                        .unwrap_or_else(|| panic!("{harness:?}: {place:?}"));
+                    for rule in seatbelt::denial_rules(denial).expect("rules") {
+                        assert!(rule.contains("file-read*"), "{rule}");
+                        assert!(profile.contains(&rule), "{harness:?}: {rule} missing");
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(compiled_harnesses, 3, "Claude Code, Codex and opencode");
+}
+
+/// **R-517: a chat can neither read nor write the trash** (A3a, #8146), judged by the Linux
+/// sandbox's own reading of the profile purlis's wrap starts a chat under, on the macOS profile
+/// and on Linux's: a read, a listing, a write, a file made and one removed, in either trash place
+/// under each spelling, are refused; so is a line appended to `removing/` or `removed-folders/`
+/// in the app state, which stays readable. The same, tried for real from inside each backend, is
+/// `a_chat_can_neither_read_nor_write_the_trash_under_seatbelt` and
+/// `..._under_the_linux_wrap` (tests/it).
+#[test]
+fn a_chat_can_neither_read_nor_write_the_trash() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    let plane = tempfile::tempdir().expect("a plane");
+    for os in [Os::MacOs, Os::Linux] {
+        let on = machine(os);
+        let denied = Denied::of(plane.path(), &on);
+        let profile = seatbelt::profile(
+            &denied.paths,
+            &seatbelt::Own::default(),
+            &plane.path().join("workspaces/alpha"),
+            std::path::Path::new("/private/tmp/chat"),
+            &[4040],
+            None,
+        )
+        .expect("a profile");
+        let read = Profile::parse(&profile).expect("the Linux sandbox reads it");
+        let may = |what, path: &std::path::Path, kind| {
+            read.allows(&Op::File { what, path, kind })
+        };
+        for place in trash_places(plane.path(), &on) {
+            let place = super::real(&place);
+            let entry = place.join("01JDQ8Z2X5M3N4P6Q7R8S9T0VW/fix-a");
+            let file = entry.join("notes.md");
+            for (what, path, kind) in [
+                (FileOp::ReadData, place.as_path(), Kind::Directory),
+                (FileOp::ReadData, entry.as_path(), Kind::Directory),
+                (FileOp::ReadData, file.as_path(), Kind::Regular),
+                (FileOp::WriteData, file.as_path(), Kind::Regular),
+                (FileOp::Create, file.as_path(), Kind::Regular),
+                (FileOp::Unlink, entry.as_path(), Kind::Directory),
+            ] {
+                assert!(
+                    !may(what, path, kind),
+                    "{os:?}: {} of {} is allowed",
+                    what.name(),
+                    path.display()
+                );
+            }
+        }
+        for data in Homes::data_homes(&on) {
+            let state = super::real(&crate::appstate::in_data(&data, plane.path()));
+            for record in [
+                state.join("removing/01JDQ8Z2X5M3N4P6Q7R8S9T0VW.jsonl"),
+                state.join("removed-folders/smart-ide.jsonl"),
+            ] {
+                assert!(
+                    !may(FileOp::WriteData, &record, Kind::Regular),
+                    "{os:?}: {} is appended to",
+                    record.display()
+                );
+                assert!(
+                    !may(FileOp::Create, &record, Kind::Regular),
+                    "{os:?}: {} is made",
+                    record.display()
+                );
+                assert!(
+                    may(FileOp::ReadData, &record, Kind::Regular),
+                    "{os:?}: {} is not read",
+                    record.display()
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn every_spelling_of_the_data_home_is_held() {
     // #3718: each folder the data home could be, there or not, under either name.
