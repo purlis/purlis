@@ -427,7 +427,11 @@ fn finished(here: &Here, note: &Note, brought: &Brought, say: &mut dyn FnMut(Say
 }
 
 /// `--continue`: the files git named staged, once resolved, and the merge committed.
-pub(super) fn go_on(here: &Here, say: &mut dyn FnMut(Say)) -> Result<u8, String> {
+pub(super) fn go_on(
+    here: &Here,
+    message: Option<&str>,
+    say: &mut dyn FnMut(Say),
+) -> Result<u8, String> {
     let label = &here.label;
     let note = Note::of_the_stopped_merge(here).ok_or_else(|| {
         format!(

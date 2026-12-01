@@ -140,7 +140,8 @@ pub fn update(piece: &Piece, step: &UpdateStep, reach: &Reach, say: &mut dyn FnM
                 reach,
                 say,
             ),
-            UpdateStep::Continue => go_on(&here, say),
+            UpdateStep::Continue => go_on(&here, None, say),
+            UpdateStep::ContinueWith { message } => go_on(&here, Some(message), say),
             UpdateStep::Abort => abort(&here, reach.sandboxed_at.map(|at| (piece.root, at)), say),
             UpdateStep::FetchOnly => fetched_piece(piece, &here, reach, say),
         };
@@ -196,10 +197,13 @@ pub fn update_clone(
                  is for a branch folder. Nothing was moved",
                 here.label
             )),
-            UpdateStep::Continue | UpdateStep::Abort if here.chat_resumes => {
+            UpdateStep::Continue | UpdateStep::ContinueWith { .. } | UpdateStep::Abort
+                if here.chat_resumes =>
+            {
                 settled_by_the_chat(&here, step, say)
             }
-            UpdateStep::Continue => go_on(&here, say),
+            UpdateStep::Continue => go_on(&here, None, say),
+            UpdateStep::ContinueWith { message } => go_on(&here, Some(message), say),
             UpdateStep::Abort => abort(&here, reach.sandboxed_at.map(|chat| (at.root, chat)), say),
             UpdateStep::FetchOnly => fetched_clone(at, &here, reach, say),
         }
@@ -1115,7 +1119,9 @@ fn own_commits_after(
     };
     let followed = worktree::fresh::followed(folder, base).map_err(|e| e.to_string())?;
     let mut cut: Option<String> = None;
-    for old in [Some(name::as_ref(base)), followed]
+    // A remote-tracking branch recorded as itself (`origin/x`, #8365) is its own ref.
+    let as_itself = Some(format!("refs/remotes/{base}"));
+    for old in [Some(name::as_ref(base)), followed, as_itself]
         .iter()
         .flatten()
         .filter_map(|at| commit_of(folder, at))
@@ -1204,10 +1210,10 @@ fn untracked_kept(here: &Here, head_id: &str, onto_id: &str) -> Result<(), Strin
 /// A line of a file that git left a conflict in, as git writes the first marker.
 const MARKER: &[u8] = b"<<<<<<< ";
 
-fn go_on(here: &Here, say: &mut dyn FnMut(Say)) -> Result<u8, String> {
+fn go_on(here: &Here, message: Option<&str>, say: &mut dyn FnMut(Say)) -> Result<u8, String> {
     let label = &here.label;
     if merge::is_stopped(here) {
-        return merge::go_on(here, say);
+        return merge::go_on(here, message, say);
     }
     let Some(stopped) =
         stopped_in(here).filter(|stopped| stopped.operation == Some(Operation::Rebase))
@@ -1851,7 +1857,7 @@ fn settled_by_the_chat(
     let rebasing = ["rebase-merge", "rebase-apply"]
         .iter()
         .any(|dir| here.git_dir.join(dir).symlink_metadata().is_ok());
-    let going_on = matches!(step, UpdateStep::Continue);
+    let going_on = matches!(step, UpdateStep::Continue | UpdateStep::ContinueWith { .. });
     let record = Record::read(&here.notes);
     if rebasing {
         return Err(match (&record, going_on) {

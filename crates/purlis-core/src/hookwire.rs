@@ -2464,8 +2464,14 @@ pub enum UpdateStep {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         take_base_baselines: bool,
     },
-    /// Stage the files a stopped rebase or merge named, once resolved, and go on.
+    /// Stage the files a stopped rebase or merge named, once resolved, and every other tracked
+    /// change in the folder, and go on (#8364).
     Continue,
+    /// [`Self::Continue`], committing a stopped merge with `message` in place of purlis's own
+    /// (#8364). A rebase keeps each commit's own message, so it is refused there. **A step of
+    /// its own** for [`Self::Merge`]'s reason: an app that does not know it answers nothing,
+    /// where one that dropped the message would commit with another.
+    ContinueWith { message: String },
     /// Put the branch back where it was before the rebase or merge began.
     Abort,
     /// Fetch the remote, and move nothing else.
