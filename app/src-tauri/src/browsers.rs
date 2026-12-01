@@ -2279,22 +2279,6 @@ mod hosted {
                 Arc::clone(&followed.tell)
             })
             .collect();
-        {
-            let on: Vec<String> = lock(dimming)
-                .views
-                .iter()
-                .map(|((on, view), followed)| format!("{on}/{view} dimmed {}", followed.dimmed))
-                .collect();
-            eprintln!(
-                "[DEBUG-8537] {} browsers heard {} ({heard:?}) on link {link}: told {}; now {on:?}",
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_millis())
-                    .unwrap_or(0),
-                if dim { "down" } else { "back" },
-                told.len()
-            );
-        }
         for tell in told {
             tell(now);
         }

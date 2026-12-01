@@ -4033,13 +4033,6 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                 refused,
                 host_key_changed,
             }) => {
-                eprintln!(
-                    "[DEBUG-8537] {} window heard LinkDown: {why}",
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_millis())
-                        .unwrap_or(0)
-                );
                 // The runner let go of every line it handed on over the link that went: each
                 // command of its that waits here has gone, its Ask with it (#3408).
                 let projects: Vec<Arc<Relayed>> = lock(&shared.hearing).values().cloned().collect();
@@ -4062,13 +4055,6 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                 }
             }
             Told::Pushed(Pushed::LinkBack {}) => {
-                eprintln!(
-                    "[DEBUG-8537] {} window heard LinkBack",
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_millis())
-                        .unwrap_or(0)
-                );
                 lock(&shared.runner_log).link(false);
                 reconnect(&shared, Reconnect::Over);
                 // A runner that said no end of its log as the link came up is asked again now,
@@ -4128,13 +4114,6 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
             // A reader that fell behind subscribes again: from now for what the host says, and
             // from its cursor for the runner's own log (#3393).
             Told::FellBehind { .. } => {
-                eprintln!(
-                    "[DEBUG-8537] {} window fell behind",
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_millis())
-                        .unwrap_or(0)
-                );
                 // Whether the runner's link came back meanwhile is not known: nothing is left
                 // dimmed on a word that may have been missed (#2496).
                 lock(&shared.runner_log).link(false);

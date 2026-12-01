@@ -163,27 +163,17 @@ async fn carry<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     let pinged: std::sync::Mutex<Option<tokio::time::Instant>> = std::sync::Mutex::new(None);
 
     let reading = async {
-        let said = |why: String| {
-            eprintln!(
-                "[DEBUG-8537] {} link read ends: {why}",
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_millis())
-                    .unwrap_or(0)
-            );
-            why
-        };
         loop {
             let frame = match tokio::time::timeout(liveness.deadline, frames.next()).await {
                 Err(_) => {
-                    return said(format!(
+                    return format!(
                         "the other host sent nothing for {:?}, the link's deadline, so the link \
                          is taken as dead",
                         liveness.deadline
-                    ));
+                    );
                 }
-                Ok(None) => return said("the other host closed the link".to_owned()),
-                Ok(Some(Err(why))) => return said(format!("the link's stream failed: {why}")),
+                Ok(None) => return "the other host closed the link".to_owned(),
+                Ok(Some(Err(why))) => return format!("the link's stream failed: {why}"),
                 Ok(Some(Ok(frame))) => frame,
             };
             let plain = match open.open(&frame) {
@@ -192,20 +182,8 @@ async fn carry<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
             };
             match plain.split_first() {
                 Some((&DATA, bytes)) => {
-                    let began = std::time::Instant::now();
                     if to_the_session.write_all(bytes).await.is_err() {
-                        return said("this host closed the link".to_owned());
-                    }
-                    if began.elapsed() > std::time::Duration::from_millis(500) {
-                        eprintln!(
-                            "[DEBUG-8537] {} link read held {:?} handing {} bytes to the session",
-                            std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .map(|d| d.as_millis())
-                                .unwrap_or(0),
-                            began.elapsed(),
-                            bytes.len()
-                        );
+                        return "this host closed the link".to_owned();
                     }
                 }
                 Some((&PING, [])) => {
