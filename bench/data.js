@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796165220529,
+  "lastUpdate": 1796165596043,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -65058,6 +65058,48 @@ window.BENCHMARK_DATA = {
             "value": 102.408988,
             "unit": "ms",
             "extra": "median of 5 runs: 99.812, 102.084, 102.409, 103.247, 103.478 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d53c997e7353ccd40ac35e40096deab105995707",
+          "message": "Runners: a chat's left-behind mark ends when its runner's home is removed (#8531) (#8561)\n\n* Runners: a launch judges a chat's left-behind mark against the runners left behind (#8531)\n\nRed step: the core drops a mark whose home runners-left.json no longer\nholds; the app still says every home is held, so the two-launch test\nfails in CI before the wiring.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8S7HZZ96Z62APD7H0SPFHNN\nPurlis-Persona: steward\n\n* Runners: a launch drops the home of a left-behind mark that runners-left.json no longer holds (#8531)\n\nGreen step: restored::begin asks runners::left::holds_home of each\nmarked chat's home, so a chat whose runner's home was removed comes\nback ended with its runner.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8S7HZZ96Z62APD7H0SPFHNN\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T20:51:57Z",
+          "tree_id": "5e5e6c52b3d1d7f68e43e5829f3e4bd2bd008766",
+          "url": "https://github.com/purlis/purlis/commit/d53c997e7353ccd40ac35e40096deab105995707"
+        },
+        "date": 1796165589758,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.38681999999999994,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.358, 0.363, 0.387, 0.393, 0.407 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.471840999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.273, 16.383, 16.472, 16.482, 16.640 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.408457,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.681, 101.286, 101.408, 101.495, 102.070 ms"
           }
         ]
       }
