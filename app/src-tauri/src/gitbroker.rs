@@ -128,6 +128,8 @@ pub(crate) fn live_chats(held: &Held) -> Vec<purlis_core::piececlaim::Live> {
                 id: held.chats().id_of(open.session)?,
                 chat: Some(open.session),
                 back: true,
+                // Chat-chosen text: core cleans it before it says it (D28.14).
+                title: Some(open.name),
             })
         })
         .collect();
@@ -136,6 +138,7 @@ pub(crate) fn live_chats(held: &Held) -> Vec<purlis_core::piececlaim::Live> {
             id,
             chat,
             back: false,
+            title: None,
         }
     }));
     live

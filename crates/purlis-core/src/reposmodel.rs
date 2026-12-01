@@ -551,6 +551,36 @@ pub struct Facts {
     pub mark: Option<Marked>,
     /// What needs the person (rule 3).
     pub needs_you: Vec<FolderNeedsYou>,
+    /// How new it is, where it was cut or restored within the grace (design §3.3; D10.1,
+    /// D14.3): `None` once the grace has ended or its work is done. Its mover is phase 3's B3.
+    pub young: Option<Young>,
+    /// Neither trash place is on its filesystem (design §3.5, D14.1).
+    pub other_disk: bool,
+    /// Its failed removals, where any (design §3.9). Their mover is phase 3's B4.
+    pub failures: Option<Failures>,
+}
+
+/// **How new a folder is** (design §3.3; D10.1, D14.3, C40).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Young {
+    /// Somebody has worked in it since its cut or its Restore: a chat, a task, a commit.
+    pub worked_in: bool,
+    /// When its grace ends.
+    pub until: Timestamp,
+    /// The grace runs from a Restore, not a cut.
+    pub restored: bool,
+}
+
+/// **A folder's failed removals** (design §3.9; D7.22, D7.23).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failures {
+    /// How many in a row.
+    pub count: u8,
+    /// Why the last one failed.
+    pub last: crate::sweep::FailWhy,
+    /// The sweep will try again by itself; else it has stopped, and only the person's Try again
+    /// moves it.
+    pub retrying: bool,
 }
 
 /// **What the sweep read of a folder** (design §2.1): its own answer, held apart so every
@@ -592,43 +622,73 @@ pub struct Marked {
 /// **The one state a folder is in** (design §2.2, R-030): the first rule that matches wins, in
 /// the order 0, 1a, 1, 1b, 2, 3, 4, 5, 6.
 ///
-/// Phase 1 answers three states: `NotRead`, `Finished` and `Unfinished`. Rules 1a, 1, 1b, 3, 4
-/// and 5 are phase 2's F1 (map #7990): until F1 turns them on, a marked or gone folder is never
-/// Finished, and every other folder that is not finished is Unfinished.
+/// Phase 2's F1.1 answers rules 0, 1a and 2 in full, and every other folder Unfinished: rules
+/// 1, 1b, 3, 4 and 5 are F1.2's and E1's (map #7990). Until F1.2 turns them on, a marked or
+/// gone folder is never Finished.
 pub fn state(facts: &Facts) -> FolderState {
     // Rule 0: its first reading has not ended (C94).
     let Some(reading) = &facts.reading else {
         return FolderState::NotRead;
     };
-    // Rules 1a, 1 and 1b sit above rule 2, so an open removal or a gone registration is never
+    // Rule 1a: an open mark that set it aside, before rule 1 (D17.8, C70).
+    if let Some(Marked {
+        set_aside: Some(note),
+        ..
+    }) = &facts.mark
+    {
+        return FolderState::Finished(Removal::SetAside {
+            why: note.why.clone(),
+            path: note.path.clone(),
+        });
+    }
+    // Rules 1 and 1b sit above rule 2, so an open removal or a gone registration is never
     // Finished: the sweep never takes a gone registration (C3).
     if facts.mark.is_some() || facts.gone {
         return FolderState::Unfinished;
     }
-    // Rule 2: its commits reached its base and nothing but a holder keeps it. Until F1's held
-    // reading (R-026) names the chat, `by` is the sweep's own words for the hold, as
-    // `Kept::Held` says them ("an open chat stands in it"). A held finished
-    // folder is Finished(Held), never due (C93); its needs-you facts are dropped (C46).
-    if let Some(removal) = &reading.finished {
-        let mut holder = None;
-        let mut kept_otherwise = false;
-        for kept in &reading.kept {
-            match kept {
-                Kept::Held(by) => {
-                    holder.get_or_insert(by);
-                }
-                _ => kept_otherwise = true,
-            }
-        }
-        if !kept_otherwise {
-            return FolderState::Finished(match holder {
-                Some(by) => Removal::Held { by: by.clone() },
-                None => removal.clone(),
-            });
-        }
+    // Rule 2: its commits reached its base and nothing keeps it (`kept` empty: not its files,
+    // its own git state, a task, a link, an unread link or git's lock). Its needs-you facts
+    // are dropped (C46).
+    if let Some(sweep) = &reading.finished
+        && reading.kept.is_empty()
+    {
+        return FolderState::Finished(removal(facts, sweep));
     }
     // Rule 6: everything else.
     FolderState::Unfinished
+}
+
+/// **How a finished folder stands** (design §2.2's sub-status), from its facts and the sweep's
+/// own answer, `sweep`. A chat's hold comes first: a held folder never goes, whatever else is
+/// true of it (C93). Then a removal that failed, a disk with no trash place, and the grace,
+/// each of which leaves it where the sweep would take it.
+fn removal(facts: &Facts, sweep: &Removal) -> Removal {
+    if let Removal::Held { by } = sweep {
+        return Removal::Held { by: by.clone() };
+    }
+    if let Some(failures) = &facts.failures {
+        return if failures.retrying {
+            Removal::Retrying(failures.count)
+        } else {
+            Removal::Failed(failures.last.clone())
+        };
+    }
+    if facts.other_disk {
+        return Removal::OtherDisk;
+    }
+    if let Some(young) = &facts.young {
+        return if young.worked_in {
+            Removal::Young {
+                until: young.until,
+                restored: young.restored,
+            }
+        } else {
+            Removal::NotWorkedIn {
+                restored: young.restored,
+            }
+        };
+    }
+    sweep.clone()
 }
 
 /// **A row's id** (R-290): its repo and branch for a branch row, with a folder or without one,

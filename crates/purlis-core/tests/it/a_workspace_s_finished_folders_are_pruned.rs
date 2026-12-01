@@ -294,6 +294,7 @@ fn a_folder_an_open_chat_holds_stays_until_it_declares_done() {
         id: "chat-id-9".to_owned(),
         chat: Some(9),
         back: true,
+        title: None,
     }];
 
     // No app to say whether chat 9 is open: kept.

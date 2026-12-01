@@ -1576,6 +1576,9 @@ pub struct Piece {
     pub path: PathBuf,
     pub branch: Option<String>,
     pub prunable: Option<String>,
+    /// git's lock on its registration (`git worktree lock`), with the reason it gives, empty
+    /// where it gives none; `None` where it is not locked (C45).
+    pub locked: Option<String>,
     /// Whether charter's harness layer is in this tree.
     ///
     /// Since M1.x a worktree charter cuts is wired as it is cut, so `false` is no longer the
@@ -1640,6 +1643,7 @@ pub fn list(plane: &Path, ws: &str, repo: &str) -> Result<Vec<Piece>, Refusal> {
             path: row.path,
             branch: row.branch,
             prunable: row.prunable,
+            locked: row.locked,
             wired,
         });
     }
