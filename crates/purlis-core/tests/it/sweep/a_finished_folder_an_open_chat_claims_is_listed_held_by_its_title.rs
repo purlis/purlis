@@ -106,8 +106,51 @@ fn a_finished_folder_an_open_chat_claims_is_listed_held_by_its_title() {
     assert_eq!(
         pruned.kept,
         [(
-            claimed,
+            claimed.clone(),
             Kept::Held("chat 7 holds it and has declared neither done nor abandoned".to_owned())
+        )]
+    );
+
+    // The usual case: the chat stands in the folder it claims. prune says it stands there, as
+    // it always has; the listing still names the chat by its claim's title.
+    let at = std::fs::canonicalize(&tree).unwrap();
+    let standing = move || OpenChats {
+        live: Some(vec![holder()]),
+        stand_at: vec![at.join("src")],
+        ..OpenChats::nobody()
+    };
+    let (pruned, _) = swept_with(
+        &f.plane,
+        every(),
+        Mode::Prune {
+            dry_run: true,
+            keep_branches: false,
+            repo: None,
+        },
+        &Counting::default(),
+        &standing,
+    );
+    assert_eq!(
+        pruned.kept,
+        [(
+            claimed.clone(),
+            Kept::Held("an open chat stands in it".to_owned())
+        )]
+    );
+    let (proposed, _) = swept_with(
+        &f.plane,
+        every(),
+        Mode::Propose,
+        &Counting::default(),
+        &standing,
+    );
+    assert_eq!(
+        proposed.proposed,
+        [(
+            claimed,
+            Removal::Held {
+                by: "Fix the login form".to_owned()
+            }
         )]
     );
 }

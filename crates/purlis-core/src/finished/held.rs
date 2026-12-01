@@ -53,14 +53,9 @@ pub(crate) fn held(
         ));
     }
     let claim = piececlaim::claim_hold(plane, at, me, open.live.as_deref());
-    // A chat open here holds it by its claim: named by its own title. A stand carries no
-    // chat's identity, so a chat that only stands in it is "a chat", never the claim's holder.
-    if let Some(Hold::Chat { why, number, title }) = claim {
-        return Some(Holder::Chat {
-            by: said(title.as_deref(), number),
-            why,
-        });
-    }
+    // A chat stands in it: said as it always was. A stand carries no chat's identity, so it is
+    // named by the claim's holder where a chat open here holds it by its claim (the usual case:
+    // a chat stands in the folder it claims), else "a chat".
     let real = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
     if let Some(path) = path {
         let folder = real(path);
@@ -69,13 +64,24 @@ pub(crate) fn held(
             .iter()
             .any(|cwd| real(cwd).starts_with(&folder))
         {
+            let by = match &claim {
+                Some(Hold::Chat { number, title, .. }) => said(title.as_deref(), *number),
+                _ => "a chat".to_owned(),
+            };
             return Some(Holder::Chat {
-                by: "a chat".to_owned(),
+                by,
                 why: "an open chat stands in it".to_owned(),
             });
         }
     }
-    claim.map(Hold::why).map(Holder::NotKnown)
+    match claim {
+        None => None,
+        Some(Hold::NotKnown(why)) => Some(Holder::NotKnown(why)),
+        Some(Hold::Chat { why, number, title }) => Some(Holder::Chat {
+            by: said(title.as_deref(), number),
+            why,
+        }),
+    }
 }
 
 /// **A holding chat, as it is said**: its title as one plain line, with nothing a reader would

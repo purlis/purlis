@@ -209,14 +209,12 @@ pub(crate) fn run_through(
             }
         };
         // A finished folder an open chat holds is listed as finished and held (D28.6): never
-        // proposed for removal and never removed. prune says it kept it, as it always has.
-        for (folder, by, why) in held {
-            if prune.is_some() {
-                kept.push((folder, PruneKept::HeldOpen(why)));
-            } else {
-                swept.proposed.push((folder, Removal::Held { by }));
-            }
-        }
+        // proposed for removal and never removed. Under prune `judge` keeps a held folder
+        // before reading it, so prune never has one here.
+        swept.proposed.extend(
+            held.into_iter()
+                .map(|(folder, by, _)| (folder, Removal::Held { by })),
+        );
         kept.sort_by(|a, b| a.0.cmp(&b.0));
         let kept: Vec<(Folder, Kept)> = kept
             .into_iter()
