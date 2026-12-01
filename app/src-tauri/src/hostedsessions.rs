@@ -1304,6 +1304,48 @@ fn stalled_said(why: String) -> NotSent {
     }
 }
 
+/// **The bundle at `file`, where there is one, written on `stream`, and the stream shut** (#3070):
+/// given up as stalled once nothing of it has moved for `stalls_after`, but never once every byte
+/// of it has gone (#8501).
+async fn write_the_bundle<S: tokio::io::AsyncWrite + Unpin>(
+    stream: &mut S,
+    file: Option<PathBuf>,
+    most: u64,
+    stalls_after: Duration,
+    moved: &purlis_session_protocol::code::Moved,
+) -> Result<(), NotSent> {
+    if let Some(file) = file {
+        let mut file = tokio::fs::File::open(&file)
+            .await
+            .map_err(|why| format!("the bundle could not be read: {why}"))?;
+        // Runs as long as it keeps moving, up to its time; ends once nothing has
+        // moved for its stall bound (#3070).
+        purlis_session_protocol::code::copy_moving(&mut file, stream, most, stalls_after, moved)
+            .await
+            .map_err(|why| {
+                use purlis_session_protocol::code::Unread;
+                use purlis_session_protocol::steps::Cause;
+                NotSent {
+                    cause: match why {
+                        Unread::Stalled { .. } => Some(Cause::Stalled),
+                        // The stream broke under it: its link ended (#8495).
+                        Unread::Io(_) => Some(Cause::Ended),
+                        Unread::TooLarge { .. } => None,
+                    },
+                    ..NotSent::from(why.to_string())
+                }
+            })?;
+    }
+    // Every byte has gone, and the runner may hold them all: a runner of 1.103 or later takes a
+    // send of the length it was told. So a shut not finished within the stall bound is no stall
+    // (#8501): the send waits for the runner's answer, within its whole time, as it waits for
+    // the runner's take. Only a shut that fails says the stream broke.
+    match tokio::time::timeout(stalls_after, tokio::io::AsyncWriteExt::shutdown(stream)).await {
+        Ok(shut) => shut.map_err(|why| ended_said(format!("the code stream broke: {why}"))),
+        Err(_) => Ok(()),
+    }
+}
+
 /// What a transfer says to a host before [`MOVES_CODE`].
 fn moves_no_code() -> String {
     format!(
@@ -2910,49 +2952,9 @@ impl HostLink {
                         ))
                     })?
                     .map_err(|_| ended_said(no_code_stream()))?;
-                if let Some(file) = file {
-                    let mut file = tokio::fs::File::open(&file)
-                        .await
-                        .map_err(|why| format!("the bundle could not be read: {why}"))?;
-                    // Runs as long as it keeps moving, up to its time; ends once nothing has
-                    // moved for its stall bound (#3070).
-                    purlis_session_protocol::code::copy_moving(
-                        &mut file,
-                        &mut stream,
-                        most,
-                        stalls_after,
-                        &moved,
-                    )
-                    .await
-                    .map_err(|why| {
-                        use purlis_session_protocol::code::Unread;
-                        use purlis_session_protocol::steps::Cause;
-                        NotSent {
-                            cause: match why {
-                                Unread::Stalled { .. } => Some(Cause::Stalled),
-                                // The stream broke under it: its link ended (#8495).
-                                Unread::Io(_) => Some(Cause::Ended),
-                                Unread::TooLarge { .. } => None,
-                            },
-                            ..NotSent::from(why.to_string())
-                        }
-                    })?;
-                }
-                // Its last bytes, held by the link until the runner takes them, are held to the
-                // same bound.
-                tokio::time::timeout(
-                    stalls_after,
-                    tokio::io::AsyncWriteExt::shutdown(&mut stream),
-                )
-                .await
-                .map_err(|_| {
-                    stalled_said(format!(
-                        "the code send stalled: its last bytes were not taken within {} \
-                         seconds, so it was given up",
-                        stalls_after.as_secs()
-                    ))
-                })?
-                .map_err(|why| ended_said(format!("the code stream broke: {why}")))
+                write_the_bundle(&mut stream, file, most, stalls_after, &moved).await?;
+                // Held until the host answers: let go of, the host could read its end early.
+                Ok::<_, NotSent>(stream)
             };
             // The host's answer comes as soon as it refuses, stream or none: a refusal is
             // said at once, never after the bound on a transfer.
@@ -2971,7 +2973,7 @@ impl HostLink {
                     Ok(Ok(answer))
                 }
                 written = &mut writing => {
-                    written?;
+                    let _held = written?;
                     match tokio::time::timeout_at(graced, &mut asked).await {
                         Ok(answered) => answered.map(Ok).map_err(code_not_sent),
                         Err(_) => Ok(Err(None)),

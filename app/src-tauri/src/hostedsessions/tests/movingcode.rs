@@ -785,3 +785,108 @@ fn a_fetch_that_stalls_after_its_first_byte_ends_stalled_long_before_its_time() 
     );
     assert!(stalled.contains("after 4 KiB"), "{stalled}");
 }
+
+/// A code stream that takes every byte written on it, and whose shut never finishes: the link
+/// holds its end while the runner may already have every byte.
+#[derive(Default)]
+struct TakesAllNeverShuts(Vec<u8>);
+
+impl tokio::io::AsyncWrite for TakesAllNeverShuts {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        bytes: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        self.0.extend_from_slice(bytes);
+        std::task::Poll::Ready(Ok(bytes.len()))
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Pending
+    }
+}
+
+/// **A send whose every byte went but whose stream did not shut in time is not said stalled**
+/// (#8501): the runner may hold every byte, and a runner of 1.103 or later takes a send of the
+/// length it was told, so the send waits for its answer, within its whole time, as it waits for
+/// the runner's take.
+#[tokio::test(start_paused = true)]
+async fn a_send_whose_last_bytes_went_but_whose_shut_timed_out_is_not_said_stalled() {
+    let home = tempfile::tempdir().unwrap();
+    let bundle = home.path().join("a.bundle");
+    std::fs::write(&bundle, vec![b'x'; 64 * 1024]).unwrap();
+    let mut stream = TakesAllNeverShuts::default();
+
+    let written = write_the_bundle(
+        &mut stream,
+        Some(bundle),
+        1 << 20,
+        purlis_session_protocol::code::STALLS_AFTER,
+        &purlis_session_protocol::code::Moved::default(),
+    )
+    .await;
+
+    assert!(written.is_ok(), "{written:?}");
+    assert_eq!(stream.0.len(), 64 * 1024);
+}
+
+/// A code stream that takes nothing.
+struct TakesNothing;
+
+impl tokio::io::AsyncWrite for TakesNothing {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        _: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::task::Poll::Pending
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Pending
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Pending
+    }
+}
+
+/// **A send whose bytes stop going is still said stalled** (#3070, #8501).
+#[tokio::test(start_paused = true)]
+async fn a_send_whose_bytes_stop_going_is_still_said_stalled() {
+    let home = tempfile::tempdir().unwrap();
+    let bundle = home.path().join("a.bundle");
+    std::fs::write(&bundle, vec![b'x'; 64 * 1024]).unwrap();
+
+    let stalled = write_the_bundle(
+        &mut TakesNothing,
+        Some(bundle),
+        1 << 20,
+        purlis_session_protocol::code::STALLS_AFTER,
+        &purlis_session_protocol::code::Moved::default(),
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(
+        stalled.cause,
+        Some(purlis_session_protocol::steps::Cause::Stalled),
+        "{stalled:?}"
+    );
+}

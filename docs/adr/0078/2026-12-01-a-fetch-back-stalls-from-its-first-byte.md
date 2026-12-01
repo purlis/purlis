@@ -19,3 +19,8 @@ whose third point gave a fetch back no stall bound. Issue #8497.
    left it. A send that small is gone in about a second over every link measured, so a finer unit
    would flash and vanish; one that stops moving is ended within 30 seconds and said stalled with
    the KiB it got to.
+5. **A send whose every byte went is never said stalled** (#8501). Its stream's shut is still
+   given the stall bound, but one not finished by then is no stall: the runner may hold every
+   byte, and a runner of 1.103 or later takes a send of the length it was told. The send waits
+   for the runner's answer within its whole time, as it waits for the runner's take after the
+   last byte (the same day's amendment, #3070), and its stream is held until that answer comes.
