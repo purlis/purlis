@@ -483,11 +483,15 @@ fn tidy_once(yours: &Result<Yours, String>, config: &Path, root: &Path, pool: &s
         }
         tidied.push(runner.clone());
     }
-    let tidied = profilestore::list(config).and_then(|records| {
-        let default = default_in(Some(root), &records);
-        let to = to_a_runner(config, pool, Waking::Yes, yours)?;
-        tidy(config, pool, &records, default.as_deref(), |keep| {
-            crate::runnerlinks::forget_all_but(&to, keep)
+    // An attempt of its own: a wait it ran out of is logged, never offered beside the start's
+    // own refusal (#8494).
+    let (tidied, _) = purlis_core::poollimits::attempt(|| {
+        profilestore::list(config).and_then(|records| {
+            let default = default_in(Some(root), &records);
+            let to = to_a_runner(config, pool, Waking::Yes, yours)?;
+            tidy(config, pool, &records, default.as_deref(), |keep| {
+                crate::runnerlinks::forget_all_but(&to, keep)
+            })
         })
     });
     match tidied {
@@ -1523,9 +1527,13 @@ pub async fn pool_profiles(
         kept_on(&config, &pool, default.as_deref())?;
         let to = to_a_runner(&config, &pool, Waking::No, &yours)?;
         // What is no longer chosen is forgotten first, so the row shows what the runner keeps.
-        if let Err(why) = tidy(&config, &pool, &records, default.as_deref(), |keep| {
-            crate::runnerlinks::forget_all_but(&to, keep)
-        }) {
+        // An attempt of its own: what it ran out of is logged, and offers nothing (#8494).
+        let (tidied, _) = purlis_core::poollimits::attempt(|| {
+            tidy(&config, &pool, &records, default.as_deref(), |keep| {
+                crate::runnerlinks::forget_all_but(&to, keep)
+            })
+        });
+        if let Err(why) = tidied {
             tracing::warn!(
                 "purlis: pool {pool}'s runner was not told what it no longer keeps: {why}"
             );
@@ -1632,7 +1640,10 @@ pub fn runner_speaks(
 ) -> Option<purlis_session_protocol::version::Version> {
     let yours = yours(config, pool).ok()?;
     let to = to_a_runner(config, pool, Waking::No, &yours).ok()?;
-    crate::runnerlinks::version_over_a_link(&to).ok()
+    // An attempt of its own: a link that ran out says nothing here, so it offers nothing (#8494).
+    purlis_core::poollimits::attempt(|| crate::runnerlinks::version_over_a_link(&to))
+        .0
+        .ok()
 }
 
 /// **Takes profile `name` off pool `pool`** (#4047): its runner forgets it first, its folder

@@ -253,15 +253,16 @@ impl ToARunner {
             Ok(purlis_host::Prepared { env, cleared, held })
         }))
         .within(CHECK_WITHIN);
+        let limits = purlis_core::runners::chosen_limits_of(&machine.config, kept.pool())
+            .unwrap_or_default();
         Ok(ToARunner {
             connector,
             device: desktop.device,
             key: desktop.key,
             pinned: kept.pinned.clone(),
             pool: kept.pool().to_owned(),
-            answer: purlis_core::runners::longest_answer_of(&machine.config, kept.pool()),
-            limits: purlis_core::runners::chosen_limits_of(&machine.config, kept.pool())
-                .unwrap_or_default(),
+            answer: answer_of(&limits),
+            limits,
         })
     }
 
@@ -310,14 +311,16 @@ impl ToARunner {
                 held: Box::new(()),
             })
         }));
+        let limits =
+            purlis_core::runners::chosen_limits_of(config, pool.name()).unwrap_or_default();
         Ok(ToARunner {
             connector,
             device: desktop.device,
             key: desktop.key,
             pinned: kept.pinned.clone(),
             pool: pool.name().to_owned(),
-            answer: purlis_core::runners::longest_answer_of(config, pool.name()),
-            limits: purlis_core::runners::chosen_limits_of(config, pool.name()).unwrap_or_default(),
+            answer: answer_of(&limits),
+            limits,
         })
     }
 
@@ -1162,7 +1165,9 @@ pub fn sign_in_on(
         runtime.block_on(signing_in_over(over, start, said));
     });
     heard
-        .recv_timeout(sign_in_starts_within(answer))
+        // A moment past the thread's own deadlines, so its verdict, the pool's wait among them,
+        // is what is said (#8494).
+        .recv_timeout(sign_in_starts_within(answer) + HEARD_AFTER)
         .map_err(|_| LATE.to_owned())?
         .map_err(|unstarted| said_of_a_start(to, unstarted))
 }
@@ -1204,6 +1209,9 @@ struct OverTheLink {
 fn sign_in_starts_within(answer: std::time::Duration) -> std::time::Duration {
     FIRST_LINK_WITHIN + answer
 }
+
+/// How long past a sign-in's own deadlines the asking thread waits to hear how its start went.
+const HEARD_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// How long ending a sign-in over the link waits for the runner to say it ended.
 const A_SIGN_IN_ENDS_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
@@ -1624,6 +1632,14 @@ pub(crate) fn answer_late(
         "{ANSWER_LATE}: {}",
         purlis_core::poollimits::hit_on(pool, hit)
     )
+}
+
+/// **How long a link of a pool with `limits` waits for one answer**: its "Longest wait for a
+/// runner's answer", or that limit's default ([`purlis_core::runners::longest_answer_of`]).
+fn answer_of(limits: &purlis_core::poollimits::Chosen) -> std::time::Duration {
+    limits
+        .wait(purlis_core::poollimits::LimitId::AnswerWait)
+        .unwrap_or(purlis_core::poollimits::ANSWER_WAIT)
 }
 
 /// Whether `why` is a runner that stopped answering, which is asked nothing more.
