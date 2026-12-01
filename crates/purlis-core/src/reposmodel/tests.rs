@@ -689,7 +689,7 @@ fn a_set_aside_mark_reads_set_aside_not_removing() {
 }
 
 #[test]
-fn a_gone_set_aside_path_is_reported_and_nothing_is_written() {
+fn a_gone_set_aside_path_still_reads_set_aside_and_is_reported() {
     // The entry's path was removed by hand: the read still answers set aside, and reports the
     // path as gone. `state` and `reasons` take the facts by reference and no store, so neither
     // can append the `deleted` that only recovery writes (A4.2's R-629).

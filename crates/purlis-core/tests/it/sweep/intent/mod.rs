@@ -18,6 +18,7 @@ use purlis_core::sweep::{
 
 mod a_chat_s_check_is_one_stat;
 mod a_full_disk_stops_a_removal_where_recovery_finds_it;
+mod a_gone_set_aside_path_is_reported_and_nothing_is_written;
 mod a_killed_writer_s_mark_is_settled_and_a_live_one_is_not;
 mod a_line_written_through_the_real_records_is_read_by_the_removed_reader;
 mod a_mark_append_cut_short_by_a_full_disk_is_taken_back;

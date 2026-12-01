@@ -365,6 +365,11 @@ impl StateRecords {
         Ok(found)
     }
 
+    /// Stub: the open removal marks of `ws`, as the Repos view reads them.
+    pub fn view_marks(&self, _ws: &str) -> io::Result<Vec<(Folder, crate::reposmodel::Marked)>> {
+        Ok(Vec::new())
+    }
+
     /// Whether a set-aside place is gone; one that cannot be told is not.
     fn gone(&self, place: &Place) -> bool {
         let root = match place.at {
