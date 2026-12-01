@@ -736,10 +736,8 @@ impl purlis_host::Code for GivesThenStalls {
         into: &Path,
     ) -> Result<(Vec<CodeRef>, bool), Refusal> {
         // A pipe in place of the bundle: the host reads what is written into it, then waits.
-        let made = std::process::Command::new("mkfifo")
-            .arg(into)
-            .status()
-            .unwrap();
+        let made =
+            purlis_core::forklock::status(std::process::Command::new("mkfifo").arg(into)).unwrap();
         assert!(made.success());
         let into = into.to_path_buf();
         std::thread::spawn(move || {

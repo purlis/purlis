@@ -10,8 +10,9 @@ whose third point gave a fetch back no stall bound. Issue #8497.
    (`code::copy_fetched`). The runner is not asked to say when its bundle is ready: that is a frame
    the session protocol does not have, and the first byte says the same.
 2. **A fetch's stream has 30 seconds to open.** Every host since 1.34 opens the code stream as the
-   first thing it does for a transfer, before any git (`move_code`), so a stream not open within
-   the stall bound is a link gone quiet, never a large repository.
+   first thing it does for a transfer, before any git (`move_code`), and a transfer waits in no
+   call lane (`Lane::of`), so a stream not open within the stall bound is a link gone quiet, never
+   a large repository.
 3. **A fetch is said as a fetch.** Its stall reads "the fetch from the runner stalled", never "the
    code send" (`code::Direction`): a fetch brings back code, a moving chat's work or its
    conversation.
