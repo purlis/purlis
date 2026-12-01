@@ -3098,9 +3098,8 @@ impl Held {
         }
     }
 
-    /// What its sweeper has seen so far; `None` where it has none.
-    // V2.4 reads it in the window; until then its tests do.
-    #[cfg(test)]
+    /// What its sweeper has seen so far; `None` where it has none. `repos_model` assembles the
+    /// Repos view's model from it (V2.4).
     pub fn sweeper_seen(&self) -> Option<purlis_core::sweep::sweeper::Seen> {
         self.sweeper
             .lock()
