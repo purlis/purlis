@@ -394,17 +394,21 @@ fn gitlab_s_list_asks_updated_after_only_when_given_a_time() {
     purlis_core::unsteered!();
     let since: jiff::Timestamp = "2026-11-29T04:13:37Z".parse().unwrap();
     assert_eq!(
-        closed::call(Kind::GitLab, "acme/api", None).path(),
+        closed::call(Kind::GitLab, "acme/api", None).unwrap().path(),
         "projects/acme%2Fapi/merge_requests?state=all&order_by=updated_at&sort=desc&per_page=100"
     );
     assert_eq!(
-        closed::call(Kind::GitLab, "acme/api", Some(since)).path(),
+        closed::call(Kind::GitLab, "acme/api", Some(since))
+            .unwrap()
+            .path(),
         "projects/acme%2Fapi/merge_requests?state=all&order_by=updated_at&sort=desc&per_page=100\
          &updated_after=2026-11-29T04%3A13%3A37Z"
     );
     // GitHub's list has no such filter: the paging rule (C3.2) covers what a time would.
     assert_eq!(
-        closed::call(Kind::GitHub, "acme/api", Some(since)).path(),
+        closed::call(Kind::GitHub, "acme/api", Some(since))
+            .unwrap()
+            .path(),
         "repos/acme/api/pulls?state=closed&sort=updated&direction=desc&per_page=100"
     );
 
@@ -428,7 +432,7 @@ fn gitlab_s_list_asks_updated_after_only_when_given_a_time() {
     let native = resolver
         .for_caller(&Caller::window().as_account(account(Kind::GitLab)))
         .unwrap();
-    let call = closed::call(Kind::GitLab, "acme/api", Some(since));
+    let call = closed::call(Kind::GitLab, "acme/api", Some(since)).unwrap();
     let reply = native
         .send(&Forge::default_of(Kind::GitLab), &call)
         .unwrap();

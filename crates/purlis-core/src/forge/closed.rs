@@ -30,19 +30,27 @@ use super::transport::{Call, Reply};
 use super::{ForgeError, Kind, LIST_TIMEOUT, quote};
 
 /// The closed-list request for the repo at `path`. `since` adds GitLab's `updated_after`;
-/// GitHub's list has no such filter, and the paging rule covers what one would.
-pub fn call(kind: Kind, path: &str, since: Option<jiff::Timestamp>) -> Call {
+/// GitHub's list has no such filter, and the paging rule covers what one would. A GitHub path
+/// that is not `owner/name` is an error, never a request for some other route.
+pub fn call(kind: Kind, path: &str, since: Option<jiff::Timestamp>) -> Result<Call, ForgeError> {
     match kind {
         Kind::GitHub => {
-            let (owner, name) = path.split_once('/').unwrap_or((path, ""));
-            Call::get(
+            let Some((owner, name)) = path
+                .split_once('/')
+                .filter(|(owner, name)| !owner.is_empty() && !name.is_empty())
+            else {
+                return Err(ForgeError::new(format!(
+                    "{path:?} names no GitHub repo: it is not owner/name"
+                )));
+            };
+            Ok(Call::get(
                 format!(
                     "repos/{}/{}/pulls?state=closed&sort=updated&direction=desc&per_page=100",
                     quote(owner),
                     quote(name)
                 ),
                 LIST_TIMEOUT,
-            )
+            ))
         }
         Kind::GitLab => {
             let mut api = format!(
@@ -52,7 +60,7 @@ pub fn call(kind: Kind, path: &str, since: Option<jiff::Timestamp>) -> Call {
             if let Some(since) = since {
                 api.push_str(&format!("&updated_after={}", quote(&since.to_string())));
             }
-            Call::get(api, LIST_TIMEOUT)
+            Ok(Call::get(api, LIST_TIMEOUT))
         }
     }
 }

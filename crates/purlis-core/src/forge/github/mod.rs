@@ -949,7 +949,7 @@ impl Requests for GitHub {
         path: &str,
     ) -> Result<super::pr::Polled<Vec<super::pr::Closed>>, ForgeError> {
         let doing = format!("reading the requests that closed lately in {path}");
-        let call = super::closed::call(Kind::GitHub, path, None);
+        let call = super::closed::call(Kind::GitHub, path, None)?;
         let reply = self.0.sent(caller, &call, &doing)?;
         super::closed::read(Kind::GitHub, &reply, &doing)
     }
