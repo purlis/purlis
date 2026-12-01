@@ -44,6 +44,7 @@ fn both_live() -> Vec<Live> {
             id: id.to_owned(),
             chat: Some(chat),
             back: true,
+            title: None,
         })
         .collect()
 }

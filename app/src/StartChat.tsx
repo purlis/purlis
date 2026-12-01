@@ -43,8 +43,7 @@ import { Select } from "./ui/select/Select";
 import { reachableWords, START_WITHOUT_SANDBOX, startAnswer } from "./StartChatApproval";
 import { Reserved } from "./ui/dialog/Reserved";
 import { sentSaid, stepSaid } from "./poolsetup/stepWords";
-import { clockNow } from "./rowClock";
-import { everyWhileShown } from "./whileShown";
+import { useStepUnderWay } from "./useStepUnderWay";
 import { RaiseLimit } from "./RaiseLimit";
 import type { Offered, Shown, StartStep } from "./bindings";
 import { SecretAskNotice, type SecretAskGiven } from "./SecretAskNotice";
@@ -505,36 +504,7 @@ export function StartChat({
   // words, and the seconds since Start, read at once and each second while the window is shown.
   // The last step said is kept through a read of none, between steps or while a runner works on
   // its own machine. Never a budget: a start takes the time it takes.
-  const [startedAt, setStartedAt] = useState(() => (starting ? clockNow() : undefined));
-  const [lastStep, setLastStep] = useState<StartStep | undefined>();
-  const [wasStarting, setWasStarting] = useState(starting);
-  if (starting !== wasStarting) {
-    setWasStarting(starting);
-    setStartedAt(starting ? clockNow() : undefined);
-    setLastStep(undefined);
-  }
-  const [, setBeat] = useState(0);
-  useEffect(() => {
-    if (startedAt === undefined) return;
-    let left = false;
-    const ask = () => {
-      void (readStep?.() ?? Promise.resolve(null)).then(
-        (step) => {
-          if (!left && step !== null) setLastStep(step);
-        },
-        () => {},
-      );
-    };
-    ask();
-    const stop = everyWhileShown(1000, () => {
-      setBeat((was) => was + 1);
-      ask();
-    });
-    return () => {
-      left = true;
-      stop();
-    };
-  }, [startedAt, readStep]);
+  const { step: lastStep, seconds: stepSeconds } = useStepUnderWay(starting, readStep, true);
   const [stage, setStage] = useState<RunnerStage | undefined>();
   /** Where the start in flight chose to run, which its stage line is read for. */
   const [startedOn, setStartedOn] = useState<RunsOnPick | undefined>();
@@ -546,11 +516,11 @@ export function StartChat({
         ? null
         : runsOn.pool;
   const stepLine =
-    startedAt !== undefined && lastStep !== undefined
+    stepSeconds !== undefined && lastStep !== undefined
       ? {
           words: `${stepSaid(lastStep.name, stepPool ?? "this machine")}…`,
           sent: sentSaid(lastStep.sent),
-          seconds: Math.max(0, Math.floor((clockNow() - startedAt) / 1000)),
+          seconds: stepSeconds,
         }
       : undefined;
   useEffect(() => {

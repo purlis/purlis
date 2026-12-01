@@ -123,6 +123,8 @@ fn row(seen: &Seen, listed: &ListedFolder) -> Option<FolderRow> {
         gone: listed.gone,
         mark: None,
         needs_you: Vec::new(),
+        // The grace, the trash places and failed removals have their movers in phase 3.
+        ..Facts::default()
     };
     Some(FolderRow {
         id,

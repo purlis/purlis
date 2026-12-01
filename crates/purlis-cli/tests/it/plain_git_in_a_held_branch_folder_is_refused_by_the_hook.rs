@@ -159,6 +159,7 @@ impl Project {
                     id: id.to_owned(),
                     chat: Some(chat),
                     back: true,
+                    title: None,
                 };
                 gitbroker::answer(
                     &root,
