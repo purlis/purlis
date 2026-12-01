@@ -226,7 +226,7 @@ fn gitlab_expected() -> Vec<Closed> {
         ),
         (
             4573,
-            "jmc-8808-show-wrap-error-details",
+            "user-f-8808-show-wrap-error-details",
             true,
             "2026-12-01T03:59:10.758Z",
         ),
@@ -290,7 +290,7 @@ fn gitlab_expected() -> Vec<Closed> {
         ),
         (
             4575,
-            "jmc-snap-edge-canonical-only",
+            "user-f-snap-edge-canonical-only",
             true,
             "2026-11-30T07:49:28.424Z",
         ),
@@ -344,19 +344,19 @@ fn gitlab_expected() -> Vec<Closed> {
         ),
         (
             4574,
-            "jmc-contributing-cleanup",
+            "user-f-contributing-cleanup",
             true,
             "2026-11-29T22:23:33.625Z",
         ),
         (
             4551,
-            "jmc-agents-mr-note-resolve-args",
+            "user-f-agents-mr-note-resolve-args",
             true,
             "2026-11-29T21:03:29.840Z",
         ),
         (
             4536,
-            "shubhmehta942/ci-status-live-fewer-requests",
+            "user-d/ci-status-live-fewer-requests",
             false,
             "2026-11-27T18:48:43.083Z",
         ),
