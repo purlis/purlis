@@ -948,14 +948,7 @@ impl Connection {
         within: Duration,
     ) -> Result<Arc<HostLink>, String> {
         let window = self.wait(within)?;
-        if self.to_a_pool.is_some() {
-            let mut was = lock(&self.window_was);
-            if *was != Some(window.id) {
-                lock(&self.projects).clear();
-                lock(&self.left_on_draining).clear();
-                *was = Some(window.id);
-            }
-        }
+        self.forgets_links_over_an_earlier(&window);
         if let Some(link) = lock(&self.projects).get(root) {
             return Ok(Arc::clone(link));
         }
@@ -1066,6 +1059,54 @@ impl Connection {
             .or_default()
             .push(Arc::clone(&link));
         Some(link)
+    }
+
+    /// **`root`'s link ends, and the next ask dials anew** (#8507): one held only for a restart's
+    /// question, so its runner is left to suspend.
+    fn lets_go_of(&self, root: &Path) {
+        let link = lock(&self.projects).remove(root);
+        if let Some(link) = link {
+            link.end();
+        }
+    }
+
+    /// **Whether the window keeps a name for `root`'s link to the runners of `pool`** (#8507),
+    /// read without minting one: a link of the project was opened there from this machine, and
+    /// only a link under that name takes back what was started there. No, where the window names
+    /// no links, or the names could not be read.
+    pub(crate) fn names_a_link_to(&self, root: &Path, pool: &str) -> bool {
+        let Some(config) = lock(&self.window().names_in).clone() else {
+            return false;
+        };
+        purlis_core::windownames::kept(&config, &root.join(RELAYED_NAMES).join(pool))
+            .unwrap_or_else(|why| {
+                tracing::warn!("purlis: the window's names of its links could not be read: {why}");
+                false
+            })
+    }
+
+    /// **A connection to a pool forgets every link opened over an earlier window link** (#2007):
+    /// the host that relayed them was started again, and they lead nowhere now.
+    fn forgets_links_over_an_earlier(&self, window: &HostLink) {
+        if self.to_a_pool.is_some() {
+            let mut was = lock(&self.window_was);
+            if *was != Some(window.id) {
+                lock(&self.projects).clear();
+                lock(&self.left_on_draining).clear();
+                *was = Some(window.id);
+            }
+        }
+    }
+
+    /// [`Self::links_of`], none opened over an earlier window link (#8506): opens none.
+    pub(crate) fn links_open(&self, root: &Path) -> Vec<Arc<HostLink>> {
+        match self.wait(Duration::ZERO) {
+            Ok(window) => {
+                self.forgets_links_over_an_earlier(&window);
+                self.links_of(root)
+            }
+            Err(_) => Vec::new(),
+        }
     }
 
     /// Link `id` left on a draining runner is let go of.
@@ -6282,6 +6323,22 @@ impl SessionHost for HostedSessions {
                 true
             }
             None => false,
+        }
+    }
+
+    fn stayed_on(&self) -> Option<String> {
+        let link = lock(&self.stays_on).clone()?;
+        Some(format!(
+            "{}/{}",
+            self.connection.pool()?,
+            link.reached_runner()?
+        ))
+    }
+
+    /// Only the project's own link, never one it stays on: those hold its chats.
+    fn let_go_of_its_link(&self) {
+        if lock(&self.stays_on).is_none() {
+            self.connection.lets_go_of(&self.root);
         }
     }
 
