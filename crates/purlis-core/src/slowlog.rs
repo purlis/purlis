@@ -177,15 +177,20 @@ pub enum Slow {
     /// The window command `command`, received on the core's main thread at `at`, held it for
     /// `ms` milliseconds before it went back to the window's next ask.
     CoreCommand { command: String, ms: u32, at: u64 },
-    /// A new chat's opening that took `ms` milliseconds from the picker's Start to its program
-    /// being asked to run, begun at `at`, while `hot` chats were open, and the `phases` it
-    /// passed through in the order it ran them (H12), so a report of "a new chat takes
+    /// A chat's opening that took `ms` milliseconds from its start being asked for to its
+    /// program being asked to run, begun at `at`, while `hot` chats were open, and the `phases`
+    /// it passed through in the order it ran them (H12), so a report of "a new chat takes
     /// minutes" names the phase. A phase's name is this code's own, never a chat's content.
+    ///
+    /// `start` says which start it was (#8408): a new chat's, a put-back's at a launch, or a
+    /// Retry's. A line written before it was kept was a new chat's.
     Opening {
         ms: u32,
         at: u64,
         hot: u32,
         phases: Vec<Took>,
+        #[serde(default)]
+        start: Start,
     },
     /// The window labelled `window` was visible (`visible`) or not at `at`: once as it starts
     /// watching, then at each change WebKit reports as a `visibilitychange` (#7891). On macOS it
@@ -296,6 +301,19 @@ pub struct Spread {
     pub n: u32,
     pub p50_ms: u32,
     pub p99_ms: u32,
+}
+
+/// **Which start an opening was** (#8408), as its line names it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Start {
+    /// A new chat, started from the window (`start_chat`).
+    #[default]
+    New,
+    /// A chat a launch put back from its record.
+    PutBack,
+    /// A chat a launch could not start, started again by Retry now.
+    Retry,
 }
 
 /// Something that took `ms` milliseconds, by its name: a phase of an opening or of an answer.
