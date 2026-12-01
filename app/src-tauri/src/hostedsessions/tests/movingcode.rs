@@ -784,18 +784,31 @@ fn a_fetch_that_stalls_after_its_first_byte_ends_stalled_long_before_its_time() 
     assert!(stalled.contains("after 4 KiB"), "{stalled}");
 }
 
-/// A code stream that takes every byte written on it, and whose shut never finishes: the link
-/// holds its end while the runner may already have every byte.
-#[derive(Default)]
-struct TakesAllNeverShuts(Vec<u8>);
+/// A code stream that takes every byte written on it, and whose shut finishes only after
+/// `shuts_after`: the link holds its end a while, as one whose frames are queued up does.
+struct ShutsSlowly {
+    took: Vec<u8>,
+    shuts_after: std::pin::Pin<Box<tokio::time::Sleep>>,
+    shut: bool,
+}
 
-impl tokio::io::AsyncWrite for TakesAllNeverShuts {
+impl ShutsSlowly {
+    fn after(shuts_after: Duration) -> ShutsSlowly {
+        ShutsSlowly {
+            took: Vec::new(),
+            shuts_after: Box::pin(tokio::time::sleep(shuts_after)),
+            shut: false,
+        }
+    }
+}
+
+impl tokio::io::AsyncWrite for ShutsSlowly {
     fn poll_write(
         mut self: std::pin::Pin<&mut Self>,
         _: &mut std::task::Context<'_>,
         bytes: &[u8],
     ) -> std::task::Poll<std::io::Result<usize>> {
-        self.0.extend_from_slice(bytes);
+        self.took.extend_from_slice(bytes);
         std::task::Poll::Ready(Ok(bytes.len()))
     }
 
@@ -807,35 +820,41 @@ impl tokio::io::AsyncWrite for TakesAllNeverShuts {
     }
 
     fn poll_shutdown(
-        self: std::pin::Pin<&mut Self>,
-        _: &mut std::task::Context<'_>,
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<std::io::Result<()>> {
-        std::task::Poll::Pending
+        std::task::ready!(std::future::Future::poll(self.shuts_after.as_mut(), cx));
+        self.shut = true;
+        std::task::Poll::Ready(Ok(()))
     }
 }
 
-/// **A send whose every byte went but whose stream did not shut in time is not said stalled**
-/// (#8501): the runner may hold every byte, and a runner of 1.103 or later takes a send of the
-/// length it was told, so the send waits for its answer, within its whole time, as it waits for
-/// the runner's take.
+/// **A send whose every byte went but whose stream is slow to shut is shut, never said stalled**
+/// (#8501): the host reads a send to its end, so a shut given up on would leave it waiting for
+/// ever. The shut is waited for, bounded by the send's whole time, not by the stall bound.
 #[tokio::test(start_paused = true)]
-async fn a_send_whose_last_bytes_went_but_whose_shut_timed_out_is_not_said_stalled() {
+async fn a_send_whose_last_bytes_went_but_whose_shut_is_slow_is_shut_and_not_said_stalled() {
     let home = tempfile::tempdir().unwrap();
     let bundle = home.path().join("a.bundle");
     std::fs::write(&bundle, vec![b'x'; 64 * 1024]).unwrap();
-    let mut stream = TakesAllNeverShuts::default();
+    let stalls_after = purlis_session_protocol::code::STALLS_AFTER;
+    let mut stream = ShutsSlowly::after(stalls_after * 3);
 
     let written = write_the_bundle(
         &mut stream,
         Some(bundle),
         1 << 20,
-        purlis_session_protocol::code::STALLS_AFTER,
+        stalls_after,
         &purlis_session_protocol::code::Moved::default(),
     )
     .await;
 
     assert!(written.is_ok(), "{written:?}");
-    assert_eq!(stream.0.len(), 64 * 1024);
+    assert_eq!(stream.took.len(), 64 * 1024);
+    assert!(
+        stream.shut,
+        "the stream was never shut, so the host never reads its end"
+    );
 }
 
 /// A code stream that takes nothing.
@@ -941,4 +960,37 @@ fn a_cancel_during_a_fetch_ends_it_at_once() {
         "the fetch ran on {:?} after Cancel",
         ended.duration_since(pressed)
     );
+}
+
+/// Set once what holds it is let go of.
+struct LetGo(Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for LetGo {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// **A transfer out of its time is stopped, never left waiting** (#8512's review): a fetch whose
+/// runner never sends its first byte would otherwise sit at that read for ever, holding its stream.
+#[test]
+fn a_transfer_out_of_its_time_is_stopped() {
+    let runtime = runtime();
+    let home = tempfile::tempdir().unwrap();
+    let link = a_link_moving_code(&runtime, home.path());
+    let let_go = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let held = LetGo(Arc::clone(&let_go));
+
+    let late = link.transfer_until::<(), String>(
+        link.next_transfer(),
+        Instant::now() + Duration::from_millis(200),
+        async move {
+            let _held = held;
+            std::future::pending::<()>().await;
+            Ok(())
+        },
+    );
+
+    assert!(late.unwrap_err().contains("in time"));
+    until("the transfer is stopped", || let_go.load(Ordering::SeqCst));
 }

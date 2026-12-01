@@ -220,9 +220,14 @@ async fn a_fetch_where_nothing_comes_after_its_first_byte_ends_stalled_naming_a_
     let mut into = Vec::new();
     let began = tokio::time::Instant::now();
 
-    let stalled = copy_fetched(&mut near, &mut into, 64 * 1024, STALLS_AFTER)
-        .await
-        .expect_err("a fetch where nothing comes ends");
+    // Bounded from outside, so a fetch that never gives up fails here and never hangs the run.
+    let stalled = tokio::time::timeout(
+        Duration::from_secs(3600),
+        copy_fetched(&mut near, &mut into, 64 * 1024, STALLS_AFTER),
+    )
+    .await
+    .expect("a fetch where nothing comes ends within the hour")
+    .expect_err("a fetch where nothing comes ends");
 
     assert!(
         matches!(

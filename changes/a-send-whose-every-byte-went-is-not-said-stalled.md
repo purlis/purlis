@@ -1,5 +1,5 @@
 ### Fixed
 
-- **A start whose code reached the runner whole is no longer said to have stalled.** When every
-  byte had gone but the link was slow to confirm the end of the send, the window said the send
-  stalled while the runner took the code. It now waits for the runner's answer (#8501).
+- **A start whose code had all gone to the runner is no longer said to have stalled** while the
+  link was slow to carry the end of the send. The window now waits for the end to go and for
+  the runner's answer, within the send's time (#8501).

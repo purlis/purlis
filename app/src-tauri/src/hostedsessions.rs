@@ -1306,7 +1306,7 @@ fn stalled_said(why: String) -> NotSent {
 
 /// **The bundle at `file`, where there is one, written on `stream`, and the stream shut** (#3070):
 /// given up as stalled once nothing of it has moved for `stalls_after`, but never once every byte
-/// of it has gone (#8501).
+/// of it has gone: the shut is bounded by the send's time alone (#8501).
 async fn write_the_bundle<S: tokio::io::AsyncWrite + Unpin>(
     stream: &mut S,
     file: Option<PathBuf>,
@@ -1336,14 +1336,12 @@ async fn write_the_bundle<S: tokio::io::AsyncWrite + Unpin>(
                 }
             })?;
     }
-    // Every byte has gone, and the runner may hold them all: a runner of 1.103 or later takes a
-    // send of the length it was told. So a shut not finished within the stall bound is no stall
-    // (#8501): the send waits for the runner's answer, within its whole time, as it waits for
-    // the runner's take. Only a shut that fails says the stream broke.
-    match tokio::time::timeout(stalls_after, tokio::io::AsyncWriteExt::shutdown(stream)).await {
-        Ok(shut) => shut.map_err(|why| ended_said(format!("the code stream broke: {why}"))),
-        Err(_) => Ok(()),
-    }
+    // The host reads a send to its end, so the shut is what has it take the send: never given up
+    // on while the send's time runs (#8501). Every byte has gone, so a slow shut is no stall, and
+    // the send's own bound, its time and the grace after it, holds it.
+    tokio::io::AsyncWriteExt::shutdown(stream)
+        .await
+        .map_err(|why| ended_said(format!("the code stream broke: {why}")))
 }
 
 /// What a transfer says to a host before [`MOVES_CODE`].
@@ -3107,11 +3105,20 @@ impl HostLink {
         within: Duration,
         moving: impl std::future::Future<Output = Result<T, E>> + Send + 'static,
     ) -> Result<T, E> {
+        self.transfer_until(transfer, Instant::now() + within + ANSWER_WITHIN, moving)
+    }
+
+    /// [`Self::transfer`], waited for until `until`.
+    fn transfer_until<T: Send + 'static, E: From<String> + From<Cancelled> + Send + 'static>(
+        &self,
+        transfer: u64,
+        until: Instant,
+        moving: impl std::future::Future<Output = Result<T, E>> + Send + 'static,
+    ) -> Result<T, E> {
         let (moved, outcome) = std::sync::mpsc::channel();
         let moving = self.runtime.spawn(async move {
             let _ = moved.send(moving.await);
         });
-        let until = Instant::now() + within + ANSWER_WITHIN;
         let out_of_time = || E::from("the host did not finish moving the code in time".to_owned());
         let outcome = loop {
             let left = until.saturating_duration_since(Instant::now());
@@ -3122,8 +3129,11 @@ impl HostLink {
                     moving.abort();
                     // An outcome that lands as Cancel comes is kept (#8512): the runner may have
                     // taken the send whole. The abort drops the transfer, and its sender with it,
-                    // at its next wait, so this waits for no more than the step it is in.
-                    break outcome.recv().unwrap_or_else(|_| Err(E::from(Cancelled)));
+                    // at its next wait, so this waits for no more than the step it is in, and
+                    // never longer than any answer is waited for.
+                    break outcome
+                        .recv_timeout(ANSWER_WITHIN)
+                        .unwrap_or_else(|_| Err(E::from(Cancelled)));
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) if left.is_zero() => {
                     break Err(out_of_time());
@@ -3131,6 +3141,9 @@ impl HostLink {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             }
         };
+        // However it ended, nothing of it is left running: one out of its time would otherwise
+        // wait on, holding its stream (a fetch at its first read, say).
+        moving.abort();
         lock(&self.shared.transfers).remove(&transfer);
         outcome
     }
