@@ -13,9 +13,9 @@ import { EndedBand } from "./EndedBand";
 import { RUNNER_GONE_BODY, RunnerGoneScreen } from "./RunnerGoneScreen";
 import { expectFocusInSight, untilFocused } from "./stories.testkit";
 
-function Pane({ onClear }: { onClear: () => void }) {
+function Pane({ onClear, width = 960 }: { onClear: () => void; width?: number }) {
   return (
-    <div style={{ inlineSize: 960 }}>
+    <div style={{ inlineSize: width }}>
       <EndedBand session={4} name="steward 4" resume={undefined} onClear={onClear} />
       <RunnerGoneScreen name="steward 4" />
     </div>
@@ -46,5 +46,15 @@ export const PutBackAtALaunch: Story = {
     expectFocusInSight();
     await userEvent.keyboard("{Enter}");
     await expect(args.onClear).toHaveBeenCalled();
+  },
+};
+
+/** **In a narrow split pane** (#8486): the band and the words wrap, and nothing is cut. */
+export const InANarrowPane: Story = {
+  args: { width: 320 },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText("steward 4 ended with its pool's runner")).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Clear pane" })).toBeVisible();
   },
 };

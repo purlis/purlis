@@ -350,6 +350,29 @@ describe("a chat ended with its pool's runner (#8486)", () => {
     expect(await restartRows()).toEqual([]);
   });
 
+  it("still lists Start fresh on its pane's ⋯, which needs no conversation", async () => {
+    await anEndedChat([RUNNER_GONE]);
+    await act(() => emit(...onTheWire("chat-moved", FAILED)));
+    await band();
+
+    await userEvent.click(panesMore(NAMED)[0]);
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).queryAllByRole("menuitem", { name: /^Start fresh/ })).toHaveLength(1);
+  });
+
+  it("offers no Resume on the band of a chat a launch put back ended with its runner", async () => {
+    core([PUT_BACK]);
+    render(<App />);
+    await screen.findByTestId("runner-gone-screen");
+    await settled();
+
+    await act(() => emit(...onTheWire("chat-moved", FAILED)));
+
+    const ended = await band();
+    expect(ended).toHaveTextContent("claude 4 ended. Clear pane.");
+    expect(within(ended).queryByRole("button", { name: "Resume" })).toBeNull();
+  });
+
   it("lists Restart for a chat whose conversation is still there", async () => {
     await anEndedChat();
     await act(() => emit(...onTheWire("chat-moved", FAILED)));

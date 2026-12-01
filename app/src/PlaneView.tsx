@@ -8252,6 +8252,8 @@ export const PlaneView = memo(function PlaneView({
     (session: number) => !shells.has(session) && rowOf(session)?.unresumable == null,
     [rowOf, shells],
   );
+  /** Whether a chat has a conversation at all, so a Start fresh row: not a shell (#8486). */
+  const conversational = useCallback((session: number) => !shells.has(session), [shells]);
   /** **The chats a launch put back ended with their runner** (#8471, #8486): each has no
    *  program, so its pane says how it ended where its terminal would be. */
   const withoutAScreen = useMemo(
@@ -10207,6 +10209,7 @@ export const PlaneView = memo(function PlaneView({
             linkable: (session) => filedIn(session) !== OUTSIDE,
             planeUpdated: planeUpdates,
             restartable,
+            conversational,
             hibernatable,
             hibernateGreyed,
             movesTo,
@@ -10287,6 +10290,7 @@ export const PlaneView = memo(function PlaneView({
       filedIn,
       planeUpdates,
       restartable,
+      conversational,
       hibernatable,
       hibernateGreyed,
       movesTo,
