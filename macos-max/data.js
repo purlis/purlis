@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796153132323,
+  "lastUpdate": 1796154918212,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -3862,6 +3862,78 @@ window.BENCHMARK_DATA = {
             "value": 41,
             "unit": "ms",
             "extra": "median of 10 switches: 60, 35, 41, 41, 40, 43, 40, 44, 40, 43 ms; worst 60 ms; commit ae1b42e468ff8a6341d1057ceee2ecdf6dd886aa, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "016b6e0883540ea75833aefc11d1992ed3130773",
+          "message": "Prose fed to purlis report or dispatch is not read as commands by the vault guard (#8560)\n\n* Prose to purlis report/dispatch is data to the vault guard; xcrun's cache in a Claude Code chat's own temp (#8382, #8383)\n\n#8382: a quoted heredoc body fed to purlis report or dispatch is stdin prose\npurlis keeps or sends and never runs, so heredoc_strip_plan now drops it the way\nit drops a reader's, commit message or gh body: quoted, no executor in its\npipeline. Generated oracle rows 627, 1382 and 2093 move in hl and srh only\n(fixtures/corpora/README.md says why); no verdict moved.\n\n#8383: xcrun reads no TMPDIR and caches in the per-user /var/folders/../T, which\nno chat may write. A Claude Code chat under Claude Code's own sandbox now gets\nxcrun_db in the TMPDIR that sandbox lets it write (claude_wrap::temp_env), as a\nwrapped chat already did through seatbelt::TEMP_ENV.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P66FNJBMTYJYAPBHW4AEMS\nPurlis-Persona: steward\n\n* Changelog fragment for #8382 and #8383\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P66FNJBMTYJYAPBHW4AEMS\nPurlis-Persona: steward\n\n* Drop #8383's xcrun_db on the claude process: a sandbox escape (security review of #8454)\n\nclaude_wrap::temp_env put xcrun_db in a folder the chat may write, on the claude\nprocess itself. xcrun trusts that cache as a name to path table, and every\nunsandboxed child of claude (hooks, MCP servers, plugin scripts, Claude Code's own\ngit calls) inherits the variable, so a chat could choose which binary /usr/bin/git\nruns outside its sandbox. The /tmp/claude-<uid> fallback was shared across chats too.\n\nThis removes temp_env, sandbox_tmp, harness/claude.rs's use of them, their tests and\nthe #8383 changelog entry. #8382 stays as reviewed. A new test holds that the claude\nprocess is started with no xcrun_db.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PVMXY879SSDFTDKYEPPCG1\nPurlis-Persona: steward\n\n* Re-record gseg for generated rows 627, 1382 and 2093 (#8382, PR #8476 round 2)\n\nThe leak guard's replay failed on three rows whose quoted heredoc body is now\npurlis's prose and dropped: gseg, the segments of the stripped text, moved with\nhl and srh. Row 2093 (<<'A' <<B) drops only the quoted body A; the unquoted\nbody B still expands and stays segments. A test pins that per-heredoc reading\nin either order.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8Q0NEHN2Q321E8D8XKW4E8D\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T18:42:30Z",
+          "tree_id": "f2c5ad554174263d856b004cca2c20ff37fb915a",
+          "url": "https://github.com/purlis/purlis/commit/016b6e0883540ea75833aefc11d1992ed3130773"
+        },
+        "date": 1796154908640,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 43, 55, 40, 40, 42, 40, 41, 40, 43 ms; worst 55 ms; commit 016b6e0883540ea75833aefc11d1992ed3130773, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 44, 42, 43, 44, 43, 45, 44, 43, 44 ms; worst 54 ms; commit 016b6e0883540ea75833aefc11d1992ed3130773, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 51, 52, 49, 50, 52, 52, 49, 52, 50 ms; worst 52 ms; commit 016b6e0883540ea75833aefc11d1992ed3130773, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 55, 50, 46, 50, 50, 47, 48, 50, 44 ms; worst 55 ms; commit 016b6e0883540ea75833aefc11d1992ed3130773, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 43, 38, 39, 39, 43, 43, 40, 40, 46 ms; worst 46 ms; commit 016b6e0883540ea75833aefc11d1992ed3130773, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 40, 41, 39, 38, 39, 39, 38, 39, 38 ms; worst 41 ms; commit 016b6e0883540ea75833aefc11d1992ed3130773, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 40, 40, 43, 42, 44, 42, 44, 43, 43 ms; worst 44 ms; commit 016b6e0883540ea75833aefc11d1992ed3130773, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 35, 33, 37, 44, 43, 44, 40, 43, 40, 43 ms; worst 44 ms; commit 016b6e0883540ea75833aefc11d1992ed3130773, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
