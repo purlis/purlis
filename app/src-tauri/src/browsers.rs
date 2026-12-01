@@ -2279,14 +2279,14 @@ mod hosted {
                 Arc::clone(&followed.tell)
             })
             .collect();
-        if !matches!(heard, Reconnect::Drawn(_)) {
-            let on = lock(dimming)
+        {
+            let on: Vec<String> = lock(dimming)
                 .views
-                .keys()
-                .filter(|(on, _)| *on == link)
-                .count();
+                .iter()
+                .map(|((on, view), followed)| format!("{on}/{view} dimmed {}", followed.dimmed))
+                .collect();
             eprintln!(
-                "[DEBUG-8537] {} browsers heard {} on link {link}: told {} of {on} views",
+                "[DEBUG-8537] {} browsers heard {} ({heard:?}) on link {link}: told {}; now {on:?}",
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_millis())

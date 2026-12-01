@@ -958,6 +958,14 @@ impl LinkTold {
             host_key_changed: down.host_key_changed,
             why: down.why.clone(),
         };
+        eprintln!(
+            "[DEBUG-8537] {} relay told: down {:?}, telling {tell}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0),
+            down.why
+        );
         if tell {
             client.tell_now(Pushed::LinkDown {
                 why: down.why.clone(),
@@ -973,6 +981,14 @@ impl LinkTold {
     /// told it is back. One word for each outage, so it waits for room, on a task of its own,
     /// and never holds up the link.
     fn back(&mut self, client: &Arc<ClientLink>) {
+        eprintln!(
+            "[DEBUG-8537] {} relay told: back (was down: {})",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0),
+            matches!(self, LinkTold::Down { .. })
+        );
         if matches!(std::mem::replace(self, LinkTold::Up), LinkTold::Down { .. }) {
             let client = Arc::clone(client);
             tokio::spawn(async move { client.tell(Pushed::LinkBack {}).await });
