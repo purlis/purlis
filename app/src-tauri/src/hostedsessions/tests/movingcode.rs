@@ -145,6 +145,15 @@ fn a_host_that_does_not_know_a_move_of_code_is_said_to_be_older_in_purliss_words
 
 /// A link to a host that moves code, holding the project.
 fn a_link_moving_code(runtime: &tokio::runtime::Runtime, home: &Path) -> HostLink {
+    a_link_moving_code_with(runtime, home, Gives(8))
+}
+
+/// [`a_link_moving_code`], its code moved by `code`.
+fn a_link_moving_code_with(
+    runtime: &tokio::runtime::Runtime,
+    home: &Path,
+    code: impl purlis_host::Code,
+) -> HostLink {
     let projects = std::fs::canonicalize(home).unwrap().join("projects");
     std::fs::create_dir_all(&projects).unwrap();
     let hosting = Hosting::running_with(
@@ -152,7 +161,7 @@ fn a_link_moving_code(runtime: &tokio::runtime::Runtime, home: &Path) -> HostLin
         StandIns::default(),
     )
     .keeping_projects_in(projects)
-    .moving_code_with(Gives(8));
+    .moving_code_with(code);
     let link = runtime
         .block_on(a_link_to(hosting, || {}))
         .expect("the window speaks to the host");
@@ -200,8 +209,10 @@ fn a_send_out_of_its_time_says_the_limit_and_double_it() {
         given: Some(session::CodeHeld {
             most_bytes: 1024,
             within_secs: 0,
+            bytes: None,
         }),
         late: Some(CodeSendTime.limit().waited(10, None)),
+        ..SendHeld::fixed(1024)
     };
 
     let refused = link
@@ -230,6 +241,7 @@ fn past_its_time_an_answer_within_the_grace_counts_and_a_refusal_is_said_beside_
         within: Duration::ZERO,
         given: None,
         late: Some(CodeSendTime.limit().waited(10, None)),
+        ..SendHeld::fixed(1024)
     };
     let after_its_time = Duration::from_millis(100);
 
@@ -270,6 +282,7 @@ fn a_definite_refusal_past_its_time_offers_no_longer_wait() {
         within: Duration::ZERO,
         given: None,
         late: Some(CodeSendTime.limit().waited(10, None)),
+        ..SendHeld::fixed(1024)
     };
 
     let refused = link
@@ -286,4 +299,698 @@ fn a_definite_refusal_past_its_time_offers_no_longer_wait() {
 
     assert!(refused.contains("takes no more code"), "{refused}");
     assert!(!refused.contains("Longest code send"), "{refused}");
+}
+
+/// **A send where nothing moves ends as stalled, long before its time** (#3070): its time is
+/// ten minutes, but the runner never opens its stream, so after its stall bound it is given up
+/// in a sentence that says so, and is known as stalled.
+#[test]
+fn a_send_where_nothing_moves_ends_stalled_long_before_its_time() {
+    let runtime = runtime();
+    let home = tempfile::tempdir().unwrap();
+    let link = a_link_moving_code(&runtime, home.path());
+    let bundle = home.path().join("a.bundle");
+    std::fs::write(&bundle, vec![b'x'; 64 * 1024]).unwrap();
+    let held = SendHeld {
+        most: 1 << 20,
+        within: Duration::from_secs(600),
+        stalls_after: Duration::from_millis(300),
+        opens_within: Some(Duration::from_millis(300)),
+        ..SendHeld::fixed(1 << 20)
+    };
+
+    let started = Instant::now();
+    let stalled = link
+        .write_on_a_stream(Some(&bundle), held, move |_client, _transfer| {
+            Box::pin(std::future::pending::<Result<(), session::CallError>>())
+        })
+        .unwrap_err();
+
+    assert!(started.elapsed() < PATIENCE, "{:?}", started.elapsed());
+    assert_eq!(
+        stalled.cause,
+        Some(purlis_session_protocol::steps::Cause::Stalled),
+        "{stalled:?}"
+    );
+    assert!(stalled.why.contains("stalled"), "{}", stalled.why);
+}
+
+/// What a runner takes, writing down where the window's Start `start` had got to as it takes it.
+#[derive(Clone)]
+struct SeesTheStart {
+    start: purlis_session_protocol::steps::StartId,
+    seen: Arc<Mutex<Option<purlis_session_protocol::steps::Now>>>,
+}
+
+impl purlis_host::Code for SeesTheStart {
+    fn take(
+        &self,
+        _project: &Path,
+        _repo: &str,
+        _bundle: Option<&Path>,
+        refs: &[CodeRef],
+        _checkout: Option<&str>,
+    ) -> Result<Vec<CodeRef>, Refusal> {
+        *self.seen.lock().unwrap() = purlis_session_protocol::steps::now_for(&self.start);
+        Ok(refs.to_vec())
+    }
+
+    fn give(
+        &self,
+        _project: &Path,
+        _repo: &str,
+        _have: &[String],
+        _into: &Path,
+    ) -> Result<(Vec<CodeRef>, bool), Refusal> {
+        Ok((Vec::new(), false))
+    }
+}
+
+/// **How much of a start's send has gone reaches its step line** (#3070): by the time the runner
+/// takes the bundle, the start's step is `code_send`, with every byte of it gone.
+#[test]
+fn a_starts_send_says_on_its_step_how_much_of_the_bundle_has_gone() {
+    use purlis_session_protocol::steps::{self, StartId};
+    let runtime = runtime();
+    let home = tempfile::tempdir().unwrap();
+    let start = StartId::mint();
+    let seen = Arc::new(Mutex::new(None));
+    let link = a_link_moving_code_with(
+        &runtime,
+        home.path(),
+        SeesTheStart {
+            start: start.clone(),
+            seen: Arc::clone(&seen),
+        },
+    );
+    let bundle = home.path().join("a.bundle");
+    let bytes: u64 = 3 << 20;
+    std::fs::write(&bundle, vec![b'x'; 3 << 20]).unwrap();
+
+    let starting = steps::starting(start.clone());
+    link.send_code(PROJECT, REPO, Vec::new(), None, Some(&bundle))
+        .expect("sent");
+    drop(starting);
+
+    let seen = seen.lock().unwrap().take().expect("the start had a step");
+    assert_eq!(seen.name, "code_send");
+    assert_eq!(seen.moved, Some((bytes, bytes)));
+}
+
+/// What a runner does with a give: holds the stream it opened for a few seconds, reading none of
+/// it, then gives nothing. What a client writes on that stream stops moving once the link's
+/// window for it is spent: a stall mid-send.
+#[derive(Clone)]
+struct HoldsTheStream;
+
+impl purlis_host::Code for HoldsTheStream {
+    fn take(
+        &self,
+        _project: &Path,
+        _repo: &str,
+        _bundle: Option<&Path>,
+        refs: &[CodeRef],
+        _checkout: Option<&str>,
+    ) -> Result<Vec<CodeRef>, Refusal> {
+        Ok(refs.to_vec())
+    }
+
+    fn give(
+        &self,
+        _project: &Path,
+        _repo: &str,
+        _have: &[String],
+        _into: &Path,
+    ) -> Result<(Vec<CodeRef>, bool), Refusal> {
+        std::thread::sleep(Duration::from_secs(3));
+        Ok((Vec::new(), false))
+    }
+}
+
+/// **A start's send that stalls mid-send says so on its step's line** (#3070): its stream opens
+/// and takes the link's window of it, then nothing more moves; the `code_send` line ends
+/// `refused` with the cause `stalled`.
+#[test]
+fn a_send_that_stalls_mid_send_ends_its_step_refused_as_stalled() {
+    use purlis_session_protocol::steps::{self, Name};
+    let logged = Logged::default();
+    let (runtime, _logs_here) = logging_to(&logged);
+    let home = tempfile::tempdir().unwrap();
+    let link = a_link_moving_code_with(&runtime, home.path(), HoldsTheStream);
+    let bundle = home.path().join("a.bundle");
+    std::fs::write(&bundle, vec![b'x'; 2 << 20]).unwrap();
+    let held = SendHeld {
+        most: 4 << 20,
+        within: Duration::from_secs(600),
+        stalls_after: Duration::from_millis(500),
+        opens_within: Some(Duration::from_secs(5)),
+        bytes: 2 << 20,
+        ..SendHeld::fixed(4 << 20)
+    };
+    let moved = held.moved.clone();
+
+    let stalled = link
+        .send_in_its_step(
+            steps::begin(Name::CodeSend),
+            Some(&bundle),
+            held,
+            move |client, transfer| {
+                Box::pin(async move { client.give_code(PROJECT, REPO, transfer, Vec::new()).await })
+            },
+        )
+        .unwrap_err();
+
+    assert_eq!(
+        stalled.cause,
+        Some(purlis_session_protocol::steps::Cause::Stalled),
+        "{stalled:?}"
+    );
+    // It got going before it stalled: mid-send, not before the first byte.
+    assert!(
+        moved.bytes() > 0 && moved.bytes() < 2 << 20,
+        "{}",
+        moved.bytes()
+    );
+    let lines = logged.0.lock().unwrap().clone();
+    let line = lines
+        .lines()
+        .find(|line| line.contains("step code_send"))
+        .unwrap_or_else(|| panic!("no code_send line in {lines}"));
+    assert!(line.contains("refused"), "{line}");
+    assert!(line.contains("cause: stalled"), "{line}");
+}
+
+/// **Only a start's send bounds the wait for its stream** (#3070): a move, and a moving chat's
+/// conversation, wait their whole time for the host to open it.
+#[test]
+fn only_a_starts_send_bounds_the_wait_for_its_stream_to_open() {
+    let runtime = runtime();
+    let home = tempfile::tempdir().unwrap();
+    let link = a_link_moving_code(&runtime, home.path());
+
+    let start = link.held_for_a_start(None).unwrap();
+    let send = link.held_for_a_send(None).unwrap();
+    let fixed = SendHeld::fixed(1024);
+
+    assert_eq!(
+        start.opens_within,
+        Some(purlis_session_protocol::code::STALLS_AFTER)
+    );
+    assert_eq!(send.opens_within, None);
+    assert_eq!(fixed.opens_within, None);
+    // Every send is held to the stall bound while its bytes move.
+    assert_eq!(
+        [start.stalls_after, send.stalls_after, fixed.stalls_after],
+        [purlis_session_protocol::code::STALLS_AFTER; 3]
+    );
+}
+
+/// The line `logged` holds for the step `code_send`.
+fn code_send_line(logged: &Logged) -> String {
+    let lines = logged.0.lock().unwrap().clone();
+    lines
+        .lines()
+        .find(|line| line.contains("step code_send"))
+        .unwrap_or_else(|| panic!("no code_send line in {lines}"))
+        .to_owned()
+}
+
+/// **A start's send whose link drops mid-send says so on its step's line** (#8495): its stream
+/// opens and takes the link's window of it, then the line under the link is cut; the
+/// `code_send` line ends `refused` with the cause `ended`, long before its stall bound.
+#[test]
+fn a_send_whose_link_drops_mid_send_ends_its_step_refused_as_ended() {
+    use purlis_session_protocol::steps::{self, Cause, Name};
+    let logged = Logged::default();
+    let (runtime, _logs_here) = logging_to(&logged);
+    let home = tempfile::tempdir().unwrap();
+    let projects = std::fs::canonicalize(home.path()).unwrap().join("projects");
+    std::fs::create_dir_all(&projects).unwrap();
+    let hosting = Hosting::running_with(
+        crate::sessionhost::Composes::as_the_tests_ship(),
+        StandIns::default(),
+    )
+    .keeping_projects_in(projects)
+    .moving_code_with(HoldsTheStream);
+    let lines = purlis_host::standin::Lines::default();
+    let link = runtime
+        .block_on(async {
+            let client = super::a_cuttable_link_to(hosting, lines.clone()).await?;
+            HostLink::over(client, tokio::runtime::Handle::current(), || {}).await
+        })
+        .expect("the window speaks to the host");
+    link.call(Command::HoldProject {
+        project: PROJECT.into(),
+        project_path: String::new(),
+    })
+    .expect("held where the host keeps it");
+    let bundle = home.path().join("a.bundle");
+    std::fs::write(&bundle, vec![b'x'; 2 << 20]).unwrap();
+    let held = SendHeld {
+        most: 4 << 20,
+        within: Duration::from_secs(600),
+        stalls_after: Duration::from_secs(60),
+        opens_within: Some(Duration::from_secs(5)),
+        bytes: 2 << 20,
+        ..SendHeld::fixed(4 << 20)
+    };
+    let moved = held.moved.clone();
+    // The line is cut once the send is under way: mid-send, not before its first byte.
+    let cuts = std::thread::spawn(move || {
+        until("the send gets going", || moved.bytes() > 0);
+        lines.cut();
+    });
+
+    let started = Instant::now();
+    let ended = link
+        .send_in_its_step(
+            steps::begin(Name::CodeSend),
+            Some(&bundle),
+            held,
+            move |client, transfer| {
+                Box::pin(async move { client.give_code(PROJECT, REPO, transfer, Vec::new()).await })
+            },
+        )
+        .unwrap_err();
+    cuts.join().unwrap();
+
+    assert!(started.elapsed() < PATIENCE, "{:?}", started.elapsed());
+    assert_eq!(ended.cause, Some(Cause::Ended), "{ended:?}");
+    let line = code_send_line(&logged);
+    assert!(line.contains("refused"), "{line}");
+    assert!(line.contains("cause: ended"), "{line}");
+}
+
+/// What a runner takes, counted: a send cut short must leave it at none.
+#[derive(Clone, Default)]
+struct CountsTakes(Arc<std::sync::atomic::AtomicUsize>);
+
+impl purlis_host::Code for CountsTakes {
+    fn take(
+        &self,
+        _project: &Path,
+        _repo: &str,
+        _bundle: Option<&Path>,
+        refs: &[CodeRef],
+        _checkout: Option<&str>,
+    ) -> Result<Vec<CodeRef>, Refusal> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok(refs.to_vec())
+    }
+
+    fn give(
+        &self,
+        _project: &Path,
+        _repo: &str,
+        _have: &[String],
+        _into: &Path,
+    ) -> Result<(Vec<CodeRef>, bool), Refusal> {
+        Ok((Vec::new(), false))
+    }
+}
+
+/// **The person's Cancel during a start's send ends the send at once** (#8496): its stream is
+/// let go of, the runner takes nothing of what came short (1.103's `held.bytes`), and the
+/// `code_send` line ends `cancelled`.
+#[test]
+fn a_cancel_during_a_starts_send_ends_it_at_once_and_the_runner_takes_nothing() {
+    use purlis_session_protocol::steps::{self, StartId};
+    let logged = Logged::default();
+    let (runtime, _logs_here) = logging_to(&logged);
+    let home = tempfile::tempdir().unwrap();
+    let takes = CountsTakes::default();
+    let link = a_link_moving_code_with(&runtime, home.path(), takes.clone());
+    let bundle = home.path().join("large.bundle");
+    // Large enough that it is still going when the Cancel comes, whatever the build: 256 MiB
+    // went whole in 0.6 s, debug, in-process. Within the 1 GiB a send may carry.
+    let bytes: u64 = 1000 << 20;
+    std::fs::File::create(&bundle)
+        .unwrap()
+        .set_len(bytes)
+        .unwrap();
+    let start = StartId::mint();
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // The person presses Cancel once the send is under way.
+    let pressed = Arc::new(Mutex::new(None));
+    let presses = std::thread::spawn({
+        let (start, cancel, pressed) = (start.clone(), Arc::clone(&cancel), Arc::clone(&pressed));
+        move || {
+            until("the send gets going", || {
+                steps::now_for(&start)
+                    .and_then(|now| now.moved)
+                    .is_some_and(|(moved, _)| moved > 1 << 20)
+            });
+            *pressed.lock().unwrap() = Some(Instant::now());
+            cancel.store(true, Ordering::SeqCst);
+        }
+    });
+
+    let starting = steps::starting(start.clone());
+    let cancelled = cancelled_by(cancel, || {
+        link.send_code(PROJECT, REPO, Vec::new(), None, Some(&bundle))
+    });
+    let ended = Instant::now();
+    drop(starting);
+    presses.join().unwrap();
+
+    let pressed = pressed.lock().unwrap().expect("Cancel was pressed");
+    let cancelled = cancelled.unwrap_err();
+    assert!(cancelled.cancelled, "{cancelled:?}");
+    assert!(
+        ended.duration_since(pressed) < Duration::from_secs(2),
+        "the send ran on {:?} after Cancel",
+        ended.duration_since(pressed)
+    );
+    let line = code_send_line(&logged);
+    assert!(line.contains("cancelled"), "{line}");
+    // The host reads the stream let go of as its end, short of the length it was told, and is
+    // done with the send once the scratch it read it into is gone.
+    let projects = std::fs::canonicalize(home.path()).unwrap().join("projects");
+    until("the runner is done with the send", || {
+        std::fs::read_dir(&projects)
+            .unwrap()
+            .flatten()
+            .all(|one| !one.file_name().to_string_lossy().starts_with(".code-"))
+    });
+    assert_eq!(
+        takes.0.load(Ordering::SeqCst),
+        0,
+        "the runner took a short bundle"
+    );
+}
+
+/// **A fetch whose runner never opens its stream ends as stalled, named a fetch** (#8497): the
+/// runner opens a fetch's stream before it bundles, so a stream not open within the stall bound
+/// is a link gone quiet, never a large repository.
+#[test]
+fn a_fetch_whose_stream_never_opens_ends_stalled_long_before_its_time() {
+    let runtime = runtime();
+    let home = tempfile::tempdir().unwrap();
+    let link = a_link_moving_code(&runtime, home.path());
+    let into = home.path().join("given.bundle");
+
+    let started = Instant::now();
+    let stalled = link
+        .read_from_a_stream(
+            &into,
+            Duration::from_millis(300),
+            move |_client, _transfer| {
+                Box::pin(std::future::pending::<Result<(), session::CallError>>())
+            },
+        )
+        .unwrap_err();
+
+    assert!(started.elapsed() < PATIENCE, "{:?}", started.elapsed());
+    assert!(
+        stalled.contains("fetch from the runner stalled"),
+        "{stalled}"
+    );
+    assert!(stalled.contains("did not open"), "{stalled}");
+    assert!(!stalled.contains("send"), "{stalled}");
+}
+
+/// What a runner gives: 4 KiB of a bundle it is still writing, then nothing for two seconds, its
+/// stream held open: a fetch that stalls after its first byte.
+#[cfg(unix)]
+#[derive(Clone)]
+struct GivesThenStalls;
+
+#[cfg(unix)]
+impl purlis_host::Code for GivesThenStalls {
+    fn take(
+        &self,
+        _project: &Path,
+        _repo: &str,
+        _bundle: Option<&Path>,
+        refs: &[CodeRef],
+        _checkout: Option<&str>,
+    ) -> Result<Vec<CodeRef>, Refusal> {
+        Ok(refs.to_vec())
+    }
+
+    fn give(
+        &self,
+        _project: &Path,
+        _repo: &str,
+        _have: &[String],
+        into: &Path,
+    ) -> Result<(Vec<CodeRef>, bool), Refusal> {
+        // A pipe in place of the bundle: the host reads what is written into it, then waits.
+        let made =
+            purlis_core::forklock::status(std::process::Command::new("mkfifo").arg(into)).unwrap();
+        assert!(made.success());
+        let into = into.to_path_buf();
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let mut pipe = std::fs::OpenOptions::new().write(true).open(into).unwrap();
+            pipe.write_all(&[b'x'; 4096]).unwrap();
+            pipe.flush().unwrap();
+            std::thread::sleep(Duration::from_secs(2));
+        });
+        Ok((Vec::new(), true))
+    }
+}
+
+/// **A fetch that stalls after its first byte ends as stalled, named a fetch** (#8497): long
+/// before its ten minutes, half a minute (here, its test's bound) after the last byte came.
+#[cfg(unix)]
+#[test]
+fn a_fetch_that_stalls_after_its_first_byte_ends_stalled_long_before_its_time() {
+    let runtime = runtime();
+    let home = tempfile::tempdir().unwrap();
+    let link = a_link_moving_code_with(&runtime, home.path(), GivesThenStalls);
+    let into = home.path().join("given.bundle");
+
+    let started = Instant::now();
+    let stalled = link
+        .read_from_a_stream(
+            &into,
+            Duration::from_millis(300),
+            move |client, transfer| {
+                Box::pin(async move { client.give_code(PROJECT, REPO, transfer, Vec::new()).await })
+            },
+        )
+        .unwrap_err();
+
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(
+        stalled.contains("fetch from the runner stalled"),
+        "{stalled}"
+    );
+    assert!(stalled.contains("after 4 KiB"), "{stalled}");
+}
+
+/// A code stream that takes every byte written on it, and whose shut finishes only after
+/// `shuts_after`: the link holds its end a while, as one whose frames are queued up does.
+struct ShutsSlowly {
+    took: Vec<u8>,
+    shuts_after: std::pin::Pin<Box<tokio::time::Sleep>>,
+    shut: bool,
+}
+
+impl ShutsSlowly {
+    fn after(shuts_after: Duration) -> ShutsSlowly {
+        ShutsSlowly {
+            took: Vec::new(),
+            shuts_after: Box::pin(tokio::time::sleep(shuts_after)),
+            shut: false,
+        }
+    }
+}
+
+impl tokio::io::AsyncWrite for ShutsSlowly {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        bytes: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        self.took.extend_from_slice(bytes);
+        std::task::Poll::Ready(Ok(bytes.len()))
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::ready!(std::future::Future::poll(self.shuts_after.as_mut(), cx));
+        self.shut = true;
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+/// **A send whose every byte went but whose stream is slow to shut is shut, never said stalled**
+/// (#8501): the host reads a send to its end, so a shut given up on would leave it waiting for
+/// ever. The shut is waited for, bounded by the send's whole time, not by the stall bound.
+#[tokio::test(start_paused = true)]
+async fn a_send_whose_last_bytes_went_but_whose_shut_is_slow_is_shut_and_not_said_stalled() {
+    let home = tempfile::tempdir().unwrap();
+    let bundle = home.path().join("a.bundle");
+    std::fs::write(&bundle, vec![b'x'; 64 * 1024]).unwrap();
+    let stalls_after = purlis_session_protocol::code::STALLS_AFTER;
+    let mut stream = ShutsSlowly::after(stalls_after * 3);
+
+    let written = write_the_bundle(
+        &mut stream,
+        Some(bundle),
+        1 << 20,
+        stalls_after,
+        &purlis_session_protocol::code::Moved::default(),
+    )
+    .await;
+
+    assert!(written.is_ok(), "{written:?}");
+    assert_eq!(stream.took.len(), 64 * 1024);
+    assert!(
+        stream.shut,
+        "the stream was never shut, so the host never reads its end"
+    );
+}
+
+/// A code stream that takes nothing.
+struct TakesNothing;
+
+impl tokio::io::AsyncWrite for TakesNothing {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        _: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::task::Poll::Pending
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Pending
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Pending
+    }
+}
+
+/// **A send whose bytes stop going is still said stalled** (#3070, #8501).
+#[tokio::test(start_paused = true)]
+async fn a_send_whose_bytes_stop_going_is_still_said_stalled() {
+    let home = tempfile::tempdir().unwrap();
+    let bundle = home.path().join("a.bundle");
+    std::fs::write(&bundle, vec![b'x'; 64 * 1024]).unwrap();
+
+    let stalled = write_the_bundle(
+        &mut TakesNothing,
+        Some(bundle),
+        1 << 20,
+        purlis_session_protocol::code::STALLS_AFTER,
+        &purlis_session_protocol::code::Moved::default(),
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(
+        stalled.cause,
+        Some(purlis_session_protocol::steps::Cause::Stalled),
+        "{stalled:?}"
+    );
+}
+
+/// **A send that finishes as Cancel comes keeps its outcome** (#8512): the runner took it whole,
+/// so it is never said cancelled. Its transfer is mid-way through its last step, which no abort
+/// stops, when the Cancel is seen; its outcome lands just after.
+#[test]
+fn a_transfer_that_finishes_as_cancel_comes_keeps_its_outcome() {
+    let runtime = runtime();
+    let home = tempfile::tempdir().unwrap();
+    let link = a_link_moving_code(&runtime, home.path());
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(true));
+
+    let kept = cancelled_by(cancel, || {
+        link.transfer::<_, String>(link.next_transfer(), Duration::from_secs(600), async {
+            // One poll that ends past the first look for a Cancel: an abort waits it out.
+            std::thread::sleep(LOOKS_FOR_A_CANCEL_EVERY * 3);
+            Ok("taken whole")
+        })
+    });
+
+    assert_eq!(kept, Ok("taken whole"));
+}
+
+/// **A fetch obeys the person's Cancel of the start it is for** (#8512): it goes through the
+/// same transfer as a send, so it ends at once, said cancelled, while its runner still bundles.
+#[test]
+fn a_cancel_during_a_fetch_ends_it_at_once() {
+    let runtime = runtime();
+    let home = tempfile::tempdir().unwrap();
+    let link = a_link_moving_code_with(&runtime, home.path(), HoldsTheStream);
+    let into = home.path().join("given.bundle");
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let pressed = Arc::new(Mutex::new(None));
+    let presses = std::thread::spawn({
+        let (cancel, pressed) = (Arc::clone(&cancel), Arc::clone(&pressed));
+        move || {
+            std::thread::sleep(Duration::from_millis(300));
+            *pressed.lock().unwrap() = Some(Instant::now());
+            cancel.store(true, Ordering::SeqCst);
+        }
+    });
+
+    let cancelled = cancelled_by(cancel, || link.fetch_code(PROJECT, REPO, Vec::new(), &into));
+    let ended = Instant::now();
+    presses.join().unwrap();
+
+    assert_eq!(cancelled.unwrap_err(), String::from(Cancelled));
+    let pressed = pressed.lock().unwrap().expect("Cancel was pressed");
+    // The runner bundles for 3 s: the fetch ended long before it would have.
+    assert!(
+        ended.duration_since(pressed) < Duration::from_secs(1),
+        "the fetch ran on {:?} after Cancel",
+        ended.duration_since(pressed)
+    );
+}
+
+/// Set once what holds it is let go of.
+struct LetGo(Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for LetGo {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// **A transfer out of its time is stopped, never left waiting** (#8512's review): a fetch whose
+/// runner never sends its first byte would otherwise sit at that read for ever, holding its stream.
+#[test]
+fn a_transfer_out_of_its_time_is_stopped() {
+    let runtime = runtime();
+    let home = tempfile::tempdir().unwrap();
+    let link = a_link_moving_code(&runtime, home.path());
+    let let_go = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let held = LetGo(Arc::clone(&let_go));
+
+    let late = link.transfer_until::<(), String>(
+        link.next_transfer(),
+        Instant::now() + Duration::from_millis(200),
+        async move {
+            let _held = held;
+            std::future::pending::<()>().await;
+            Ok(())
+        },
+    );
+
+    assert!(late.unwrap_err().contains("in time"));
+    until("the transfer is stopped", || let_go.load(Ordering::SeqCst));
 }

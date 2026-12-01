@@ -122,11 +122,15 @@ pub enum Name {
     /// From its page, or the login's start in the runner's terminal, until the runner says it is
     /// signed in ([`sign_in::DONE`], `profilestore/sign_in/driven.rs`).
     ProfileSignInDone,
+    /// A runner image's download by its digest, where the engine lacks it (#8489): as a runner is
+    /// made, and in doctor's fix (`dockerpool.rs`, `Docker::declared` and `Docker::pull`).
+    ImagePull,
 }
 
 impl Name {
-    /// Every step of the contract, in the order a start meets them.
-    pub const ALL: [Name; 23] = [
+    /// Every step of the contract: those of a start in the order it meets them, then each added
+    /// since at the end, as the contract grows.
+    pub const ALL: [Name; 24] = [
         Name::SshForwardOpen,
         Name::EnginePinCheck,
         Name::ContainerCheck,
@@ -150,6 +154,7 @@ impl Name {
         Name::ProfileSignInStart,
         Name::ProfileSignInAddress,
         Name::ProfileSignInDone,
+        Name::ImagePull,
     ];
 
     /// The step's word, as its line says it.
@@ -178,6 +183,7 @@ impl Name {
             Name::ProfileSignInStart => "profile_sign_in_start",
             Name::ProfileSignInAddress => "profile_sign_in_address",
             Name::ProfileSignInDone => "profile_sign_in_done",
+            Name::ImagePull => "image_pull",
         }
     }
 }
@@ -203,11 +209,13 @@ pub enum Cause {
     TimedOut,
     /// What it ran over ended before it did.
     Ended,
+    /// Nothing of what it moves moved for its stall bound (#3070).
+    Stalled,
 }
 
 impl Cause {
     /// Every cause, each word once.
-    pub const ALL: [Cause; 8] = [
+    pub const ALL: [Cause; 9] = [
         Cause::Unreachable,
         Cause::Refused,
         Cause::HostKeyChanged,
@@ -216,6 +224,7 @@ impl Cause {
         Cause::Handshake,
         Cause::TimedOut,
         Cause::Ended,
+        Cause::Stalled,
     ];
 
     /// The cause's word, as a line says it.
@@ -229,6 +238,7 @@ impl Cause {
             Cause::Handshake => "handshake",
             Cause::TimedOut => "timed_out",
             Cause::Ended => "ended",
+            Cause::Stalled => "stalled",
         }
     }
 }
@@ -396,11 +406,40 @@ pub struct Step {
     under_way: Option<u64>,
 }
 
+/// **How many bytes a step has moved so far** (#3070): shared between what moves them and what
+/// reads it, so a start's step line says how far a large send has got.
+#[derive(Clone, Debug, Default)]
+pub struct Moved(Arc<AtomicU64>);
+
+impl Moved {
+    /// The bytes moved so far.
+    pub fn bytes(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    /// Counts `bytes` more.
+    pub fn add(&self, bytes: u64) {
+        self.0.fetch_add(bytes, Ordering::Relaxed);
+    }
+}
+
 /// **A step under way for a Start** (#7865): what the window says while a chat starts.
 struct UnderWay {
     serial: u64,
     start: ForStart,
     name: &'static str,
+    /// What it has moved of how much, where it moves bytes (#3070).
+    moving: Option<(Moved, u64)>,
+}
+
+/// **Where a Start has got to** (#3070): the step under way for it ([`under_way_for`]), and the
+/// bytes it has moved of how many, where it moves any.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Now {
+    /// The step's name in the contract.
+    pub name: &'static str,
+    /// The bytes it has moved, and of how many.
+    pub moved: Option<(u64, u64)>,
 }
 
 /// The steps under way for a Start, in the order they began: held in this process alone, and only
@@ -417,11 +456,19 @@ fn steps_under_way() -> std::sync::MutexGuard<'static, Vec<UnderWay>> {
 /// **The step under way for the Start `id`**: the one begun last of those still running, while
 /// the Start runs. `None` before its first step, after its last and once it is cancelled.
 pub fn under_way_for(id: &StartId) -> Option<&'static str> {
+    now_for(id).map(|now| now.name)
+}
+
+/// **Where the Start `id` has got to** (#3070): [`under_way_for`], with what that step has moved.
+pub fn now_for(id: &StartId) -> Option<Now> {
     steps_under_way()
         .iter()
         .rev()
         .find(|one| one.start.id == *id && one.start.running().is_some())
-        .map(|one| one.name)
+        .map(|one| Now {
+            name: one.name,
+            moved: one.moving.as_ref().map(|(moved, of)| (moved.bytes(), *of)),
+        })
 }
 
 /// One step a [`Context`] is inside, and whether it still runs.
@@ -647,6 +694,7 @@ fn start(name: &'static str, pool: Option<String>, debug: bool) -> Step {
             serial,
             start: start.clone(),
             name,
+            moving: None,
         });
         serial
     });
@@ -710,6 +758,18 @@ impl Step {
             self.start = Some(ForStart::lasting(start.clone()));
         }
         self
+    }
+
+    /// **Says this step moves `of` bytes, counted in `moved` as they go** (#3070): what a start's
+    /// step line reads of it while it runs ([`now_for`]). A step for no Start keeps it nowhere.
+    pub fn moving(&self, moved: &Moved, of: u64) {
+        if let Some(serial) = self.under_way
+            && let Some(one) = steps_under_way()
+                .iter_mut()
+                .find(|one| one.serial == serial)
+        {
+            one.moving = Some((moved.clone(), of));
+        }
     }
 
     /// Ends the step as it was for: its line reads `done`.

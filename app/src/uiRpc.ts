@@ -202,6 +202,8 @@ export const commands = {
 	 */
 	windowHoldsPlanes: (held: WindowTabs) => __TAURI_INVOKE<void>("window_holds_planes", { held }),
 	projectReadOnly: __WINDOW_ONLY_RESULT,
+	/**  **The Repos view's model of the project, as known** (R-308, class `Model`). */
+	reposModel: (plane: PlaneId) => typedError<ReposModel, string>(__TAURI_INVOKE("repos_model", { plane })),
 	projectHarnessDeclarations: __WINDOW_ONLY_RESULT,
 	openHarnessDeclaration: __WINDOW_ONLY_RESULT,
 	/**
@@ -609,6 +611,12 @@ export const commands = {
 	 *  runner may be there still, though no longer reached from here.
 	 */
 	pool_forgotten: boolean,
+	/**
+	 *  **The home volume of its pool's runner, where purlis left that runner behind on another
+	 *  Docker engine** (#8473, Runner left behind): the chat ended, and its conversation is still
+	 *  in that volume there, though purlis no longer reaches it. None otherwise.
+	 */
+	left_behind_in: string | null,
 	/**
 	 *  **What it had left running of its own, which ended with its host** (#5752, spec #5743),
 	 *  in purlis's words ("1 background shell, 1 monitor"), from the record of its last turn's
@@ -2176,7 +2184,7 @@ export const commands = {
 	poolLimitCheck: __WINDOW_ONLY_RESULT,
 	poolLimitSet: __WINDOW_ONLY_RESULT,
 	poolProfileRemove: __WINDOW_ONLY_RESULT,
-	poolSignInStart: __WINDOW_ONLY_RESULT,
+	poolSignInStart: __WINDOW_ONLY_LIMIT_REFUSED,
 	poolSignInNext: __WINDOW_ONLY_RESULT,
 	poolSignInPaste: __WINDOW_ONLY_RESULT,
 	poolSignInCancel: __WINDOW_ONLY,
@@ -2904,7 +2912,7 @@ export const SKILL_STUDIO_IN = "skills.studio:" as const;
 
 export const SPECIMEN_BUSY = "purlis is drawing another theme specimen, and draws one at a time: ask again in a moment" as const;
 
-export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done"] as const;
+export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done","image_pull"] as const;
 
 export const TASK_SCREENS_KEPT_FOR_DAYS = 30 as const;
 
@@ -8534,12 +8542,28 @@ export type HeldActShown = {
 	body: HeldBodyShown | null,
 	/**  What a press names, so it performs only what was drawn. */
 	digest: string,
+	/**
+	 *  **A CI-file push that waits on the second sign-in** (#8265): the account whose sign-in
+	 *  that allows CI files is not there now, and why, so the row offers Allow CI files. Read
+	 *  afresh each time the asks are listed, and never part of `digest`: making the sign-in
+	 *  changes nothing the press makes.
+	 */
+	ci_sign_in: HeldCiSignIn | null,
 };
 
 /**  **A long text an ask shows whole**: a release's notes, a CI file's diff. */
 export type HeldBodyShown = {
 	label: string,
 	text: string,
+};
+
+/**  **The second sign-in a held CI-file push waits on** (#8265). */
+export type HeldCiSignIn = {
+	account_id: string,
+	login: string,
+	host: string,
+	/**  Why it cannot be had now: not made yet, or the keychain did not answer. */
+	said: string,
 };
 
 /**  **What a press did.** */
@@ -9385,6 +9409,12 @@ export type LostChat = {
 	 */
 	pool_forgotten: boolean,
 	/**
+	 *  **The home volume of its pool's runner, where purlis left that runner behind on another
+	 *  Docker engine** (#8473, Runner left behind): the chat ended, and its conversation is still
+	 *  in that volume there, though purlis no longer reaches it. None otherwise.
+	 */
+	left_behind_in: string | null,
+	/**
 	 *  **What it had left running of its own, which ended with its host** (#5752, spec #5743),
 	 *  in purlis's words ("1 background shell, 1 monitor"), from the record of its last turn's
 	 *  end ([`ended_with_it`]). None where it had nothing running: only then was nothing lost.
@@ -9668,7 +9698,12 @@ export type MergeShown = {
 };
 
 /**  **How the merge watch stands** (design §4.3). */
-export type MergeWatchState = { kind: "ok"; read_at: string } | { kind: "failing"; since: string; why: string };
+export type MergeWatchState = 
+/**
+ *  No merge watch has run: the window shows it as not read. Phase 1 answers this until
+ *  phase 2's C2 starts the watch (D28.11).
+ */
+{ kind: "not_yet" } | { kind: "ok"; read_at: string } | { kind: "failing"; since: string; why: string };
 
 /**  What a merge did, for the window to report. */
 export type Merged = {
@@ -10461,6 +10496,13 @@ export type OpenChat = {
 	 *  `null` for a chat offered Hibernate, and for one offered none.
 	 */
 	hibernate_greyed?: Why | null,
+	/**
+	 *  **Why it may never be started on its conversation again** (#8486), where it may not:
+	 *  its row offers no Restart chat, and its ended band no Resume. `runner_gone_before_this_launch`
+	 *  also has no program, so its pane says how it ended in place of a terminal. `null` for
+	 *  every other chat.
+	 */
+	unresumable?: Unresumable | null,
 	/**  The persona it adopted. */
 	persona: string | null,
 	/**  What its harness cannot tell charter, said on the chat — none where it tells all. */
@@ -10618,6 +10660,9 @@ export type OpenedRepo = {
 	 */
 	protection_said: string | null,
 };
+
+/**  Which start an opening was (#8408): a new chat's, a put-back's at a launch, or a Retry's. */
+export type OpeningStart = "new" | "put_back" | "retry";
 
 /**  **Where a link that opens without asking opens.** */
 export type OpensIn = 
@@ -13014,6 +13059,8 @@ export type ProjectReady = {
 export type ProjectRetried = {
 	ask: Ask | null,
 	started: StartedAgain[],
+	/**  How far the restore this press joined has got, where one was still going (#8409). */
+	restoring: StillRestoring | null,
 };
 
 /**  Both files. */
@@ -14079,6 +14126,11 @@ export type ReposModel = {
 	merge_watch: MergeWatchState,
 	/**  One counter per plane, stepping by one with each event (design §7.2). */
 	generation: number,
+	/**
+	 *  [`crate::sweep::view_is_mounted`], carried so the window reads it from the model and
+	 *  keeps no constant of its own (R-625, D24.4).
+	 */
+	view_is_mounted: boolean,
 };
 
 /**  A row's pull request, from the RequestCache (design §4.3). */
@@ -15683,6 +15735,16 @@ export type SentReport = {
 	 *  machine; `at` is when it was made, `address` is empty, and `bytes` is what will go.
 	 */
 	waiting: boolean,
+};
+
+/**  **How much of a step's send has gone** (#3070), in whole MiB. */
+export type SentSoFar = {
+	/**  The MiB gone so far. */
+	mib: number,
+	/**  The MiB the send carries in all, rounded up. */
+	of_mib: number,
+	/**  Whether every byte of it has gone. */
+	all: boolean,
 };
 
 /**  One session record, as the palette and the Sessions panel name it. */
@@ -17524,11 +17586,11 @@ export type SlowMoment =
  */
 { kind: "core_command"; command: string; ms: number; at: number | null } | 
 /**
- *  A new chat's opening that took `ms`, begun at `at`, while `hot` chats were open, and the
- *  phases it passed through in the order it ran them (H12). The core writes it; the window
- *  only reads it back.
+ *  A chat's opening that took `ms`, begun at `at`, while `hot` chats were open, the phases
+ *  it passed through in the order it ran them (H12), and which start it was (#8408). The
+ *  core writes it; the window only reads it back.
  */
-{ kind: "opening"; ms: number; at: number | null; hot: number; phases: StallTook[] } | 
+{ kind: "opening"; ms: number; at: number | null; hot: number; phases: StallTook[]; start?: OpeningStart } | 
 /**
  *  The window labelled `window` was visible (`visible`) or not at `at`: once as it starts
  *  watching, then at each `visibilitychange` (#7891). On macOS WebKit fires one for a window
@@ -17869,6 +17931,17 @@ export type StartSecretAsk = {
 	declined: string,
 };
 
+/**
+ *  **The step a Start is on** (#7865), and how much of what it sends has gone where it sends
+ *  any (#3070).
+ */
+export type StartStep = {
+	/**  Its name in the step contract (`runner_start`). */
+	name: string,
+	/**  How much of its send has gone, where it is a send. */
+	sent: SentSoFar | null,
+};
+
 /**  A chat that started: its session, and the name it was given as charter holds it. */
 export type Started = {
 	session: number,
@@ -17939,6 +18012,17 @@ export type StatsRow = {
 	 *  0 in every other grouping.
 	 */
 	misses: number,
+};
+
+/**
+ *  **How far a project's put back still going has got** (#8409): what its row says to a Retry
+ *  that joined it, as "Still restoring: 3 of 12 chats back".
+ */
+export type StillRestoring = {
+	/**  How many of its chats are back so far. */
+	back: number,
+	/**  How many its record held. */
+	wanted: number,
 };
 
 /**  Where a chat's stop stands. */
@@ -18992,6 +19076,39 @@ export type UnreadFor =
 "sign-in" | 
 /**  Anything else. The token may or may not be the cause. */
 "other";
+
+/**
+ *  **Why a chat may never be started on its conversation again** (#8486, #8471, #4350): its
+ *  conversation is somewhere purlis no longer reaches. The window offers it no Restart chat, and
+ *  [`Chats::again_on_its_conversation`] refuses one.
+ */
+export type Unresumable = 
+/**
+ *  Its pool's runner went for good while it was open, and its conversation with that
+ *  runner's home. Its pane keeps what it showed.
+ */
+"runner_gone" | 
+/**
+ *  Its pool was forgotten on this machine while it was open (#7187): the runner may be
+ *  there still, though purlis no longer reaches it from here.
+ */
+"pool_forgotten" | 
+/**
+ *  A launch put it back ended with its runner (#8471): it has no program, so its pane has
+ *  no screen to show.
+ */
+"runner_gone_before_this_launch" | 
+/**
+ *  Its pool's runner was left behind on another Docker engine while it was open (#8473,
+ *  #8509): its conversation is still in that runner's home there, which purlis never links
+ *  to again. Its pane keeps what it showed.
+ */
+"runner_left_behind" | 
+/**
+ *  A launch put it back with its runner left behind (#8509): it has no program, so its pane
+ *  has no screen to show, and says where its conversation is.
+ */
+"runner_left_behind_before_this_launch";
 
 /**  Why a chat's tokens are a dash: true in every case that leads to it. */
 export type Unsaid = 

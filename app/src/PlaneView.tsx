@@ -19,6 +19,7 @@ import {
 import { dequal } from "dequal/lite";
 import { emit } from "@tauri-apps/api/event";
 import { listen } from "./here";
+import { LOST } from "./paneEvents";
 import {
   CHAT_RESTORED,
   isRestoring,
@@ -61,7 +62,9 @@ import {
   type DoctorFix,
   type FinishedTask,
   type LaidOut,
+  type LostChat,
   type OpenChat,
+  type Unresumable,
   type OwnWork,
   type StudioLink,
   type PlaneId,
@@ -1231,6 +1234,16 @@ export const PlaneView = memo(function PlaneView({
   /** How many chats a stop has ended: the sidebar is read again for each, since a task chat
    *  with no tab leaves the list without any tab changing (#1448). */
   const [stopsEnded, setStopsEnded] = useState(0);
+  /** **A chat whose program ended with its host, as the core says it** (#8486): its row is
+   *  read again, which says whether its conversation went with its runner, so its Restart chat
+   *  and its band's Resume go as it ends. */
+  const [lostTold, setLostTold] = useState(0);
+  useEffect(() => {
+    const listening = listen<LostChat>(LOST, (event) => {
+      if (event.payload.plane === plane) setLostTold((count) => count + 1);
+    }).catch(() => undefined);
+    return () => void listening.then((stop) => stop?.()).catch(() => undefined);
+  }, [plane]);
   /** This project's save standing (charter-app#302): every project reads its own, so the project
    *  strip can mark the ones with unsaved work and the title bar can show the one in front.
    *  **On the 10 s beat only while in front** (felt speed, round 2): read here, outside this
@@ -2546,6 +2559,7 @@ export const PlaneView = memo(function PlaneView({
   }, [
     change,
     sidebarChanges,
+    lostTold,
     openHere,
     plane,
     replan,
@@ -8221,8 +8235,6 @@ export const PlaneView = memo(function PlaneView({
     },
     [askRestart, askedByNow, bringToFront, restartListed, setRestartingTask],
   );
-  /** Whether a chat has a Restart chat row: not a shell, which has no conversation. */
-  const restartable = useCallback((session: number) => !shells.has(session), [shells]);
   /** Whether a chat has a Hibernate row (#7630): where the core says it is offered, as
    *  `session.rs`'s `KNOWS_HIBERNATE` does: a harness that resumes by id, on a host that can
    *  hibernate it. Never a shell, a chat in this process, or one on an older host. A chat the
@@ -8235,6 +8247,27 @@ export const PlaneView = memo(function PlaneView({
       ].find((one) => one.session === session),
     [reopened, sidebar],
   );
+  /** Whether a chat has a Restart chat row: not a shell, which has no conversation, nor one
+   *  whose conversation went where purlis no longer reaches (#8486): the core refuses it. */
+  const restartable = useCallback(
+    (session: number) => !shells.has(session) && rowOf(session)?.unresumable == null,
+    [rowOf, shells],
+  );
+  /** Whether a chat has a conversation at all, so a Start fresh row: not a shell (#8486). */
+  const conversational = useCallback((session: number) => !shells.has(session), [shells]);
+  /** **The chats a launch put back ended with their runner** (#8471, #8486), or with it left
+   *  behind on another engine (#8509): each has no program, so its pane says how it ended where
+   *  its terminal would be. `leftBehind` holds those of the second kind. */
+  const [withoutAScreen, leftBehind] = useMemo(() => {
+    const rows = [
+      ...(sidebar ? [...sidebar.workspaces.flatMap((ws) => ws.chats), ...sidebar.unfiled] : []),
+      ...reopened,
+    ];
+    const of = (why: Unresumable) =>
+      rows.filter((one) => one.unresumable === why).map((one) => one.session);
+    const left = of("runner_left_behind_before_this_launch");
+    return [new Set([...of("runner_gone_before_this_launch"), ...left]), new Set(left)] as const;
+  }, [reopened, sidebar]);
   const hibernatable = useCallback(
     (session: number) => rowOf(session)?.hibernates === true,
     [rowOf],
@@ -8279,27 +8312,30 @@ export const PlaneView = memo(function PlaneView({
     () => poolsToMoveTo(poolsHeld.read.state === "read" ? poolsHeld.read.shown : undefined),
     [poolsHeld],
   );
+  /** **The chat a move reads** (#2048): where it runs, as it was opened, and whether its
+   *  conversation went where purlis no longer reaches, from its row as last read (#8517), which
+   *  the core's word that it was lost reads again, as {@link restartable} reads it (#8486). */
+  const toMove = useCallback(
+    (session: number) => {
+      const opened = reopened.find((one) => one.session === session);
+      return opened && { ...opened, unresumable: rowOf(session)?.unresumable ?? null };
+    },
+    [reopened, rowOf],
+  );
   const movesTo = useCallback(
     (session: number) => {
       const moving = chatMoves[session];
       if (moving !== undefined && moving.stage !== "failed") return [];
-      return moveOffers(
-        reopened.find((one) => one.session === session),
-        poolNames,
-      );
+      return moveOffers(toMove(session), poolNames);
     },
-    [chatMoves, poolNames, reopened],
+    [chatMoves, poolNames, toMove],
   );
   /** Whether a chat here would be offered Pool setup to move it, with no pool kept (#4484). Only
    *  once the pools are read, so a slow read never offers setup to a machine that has pools. */
   const noPoolKept = poolsHeld.read.state === "read" && !anyPoolKept();
   const movesOnceSetUp = useCallback(
-    (session: number) =>
-      movesOnceAPoolIsSetUp(
-        reopened.find((one) => one.session === session),
-        !noPoolKept,
-      ),
-    [noPoolKept, reopened],
+    (session: number) => movesOnceAPoolIsSetUp(toMove(session), !noPoolKept),
+    [noPoolKept, toMove],
   );
   /** The other chats of a chat's workspace running where it runs, which move with it (#3453). */
   const movesWithChat = useCallback((session: number) => movesWith(session, reopened), [reopened]);
@@ -10176,6 +10212,7 @@ export const PlaneView = memo(function PlaneView({
             linkable: (session) => filedIn(session) !== OUTSIDE,
             planeUpdated: planeUpdates,
             restartable,
+            conversational,
             hibernatable,
             hibernateGreyed,
             movesTo,
@@ -10256,6 +10293,7 @@ export const PlaneView = memo(function PlaneView({
       filedIn,
       planeUpdates,
       restartable,
+      conversational,
       hibernatable,
       hibernateGreyed,
       movesTo,
@@ -12874,6 +12912,8 @@ export const PlaneView = memo(function PlaneView({
                                 <LayoutPanes
                                   plane={plane}
                                   restoring={restoringChats}
+                                  withoutAScreen={withoutAScreen}
+                                  leftBehind={leftBehind}
                                   // Each pane holding the chat it SHOWS (#1486): a task, in the pane of the
                                   // session that asked, while the tab is switched to it.
                                   // A zoomed pane is drawn alone, the tree kept whole (#4765).

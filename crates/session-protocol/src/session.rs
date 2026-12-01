@@ -669,9 +669,31 @@ use crate::view::{Limits, Views};
 /// of 1.49 or later (#3702) also counts such a start as one that may have run, as it does every
 /// code but those that say nothing started. A relay before 1.101 still says [`NOT_STARTED`], which
 /// a window takes at its word, as before.
+///
+/// 1.102 has a relaying host keep the window's note of each program it relays (#3380), so a
+/// window that comes back after a crash takes a runner's browsers back as it takes its own host's
+/// (1.39, #2025). The relay answers a `local-ui` client's `note_program` itself, never sends it
+/// on (a link between hosts still keeps no note), and puts each note into what the other host
+/// answers a link of the same window to `programs_of`: notes come only from the relay the window
+/// wrote them to, so a note in the other host's answer is replaced by the relay's, or none. A window sends a note of a browser on a
+/// runner only to a host of 1.102 or later, so a relay before it, which sends one on to be
+/// refused, is sent none; a window before 1.102 sends none, as before. Nothing changes on the
+/// runner.
+///
+/// 1.103 has a client name its bundle's exact length in a send it holds ([`CodeHeld::bytes`],
+/// #3070), and a host take nothing from a code stream that ends short of it: a send the window
+/// gave up on resets its stream, which Yamux reads as its end. A host before 1.103 ignores the
+/// field and relies on git's check of the pack, as before; a window before names none.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 101,
+    minor: 103,
+};
+
+/// The version that first keeps the window's notes of the programs it relays to another host
+/// (#3380): no note of a runner's browser is sent to a host before.
+pub const KNOWS_RELAYED_NOTES: Version = Version {
+    major: 1,
+    minor: 102,
 };
 
 /// The version that first names the heads it holds of a repository (`heads_held`, #7866): a
@@ -1720,6 +1742,12 @@ pub enum SkillAct {
 pub struct CodeHeld {
     pub most_bytes: u64,
     pub within_secs: u64,
+    /// **The bundle's exact length** (1.103, #3070), where the client sends one: a host of 1.103
+    /// or later takes nothing from a stream that ends short of it, which a send given up on
+    /// leaves, its stream reset (Yamux reads a reset as the end). A host before reads no such
+    /// field and still relies on git's own check of the pack.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<u64>,
 }
 
 /// One ref of a repository and the commit it is at (1.34): what `take_code` names and `code`

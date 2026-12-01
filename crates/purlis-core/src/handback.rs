@@ -260,6 +260,14 @@ pub const UNREPORTED: &str = "ended without a report";
 pub const ENDED_WITH_ITS_RUNNER: &str =
     "ended without a report because its pool's runner is gone, and its conversation went with it";
 
+/// [`UNREPORTED`], for a task whose program ended as purlis **left its pool's runner behind on
+/// another Docker engine** (#8473): a pool made again on the engine trusted now (#6270), or a
+/// removal that found Docker answering as another engine (#2587). Its conversation is not lost,
+/// but purlis never links to that runner again, so nothing here brings it back. **Records keep
+/// these words and Reopen reads them** (`docs/plane-format.md`), so they do not change.
+pub const ENDED_LEFT_BEHIND: &str = "ended without a report because its pool's runner was left \
+     behind on another Docker engine, and its conversation stays in that runner's home there";
+
 /// What a report purlis made from a task's last message is called, to the chat that asked and
 /// to the person (#1981).
 pub const LAST_MESSAGE: &str = "a report purlis made from its last message";
@@ -347,6 +355,7 @@ impl Task {
     fn is_the_apps_own(&self, summary: &str) -> bool {
         summary == UNREPORTED
             || summary == ENDED_WITH_ITS_RUNNER
+            || summary == ENDED_LEFT_BEHIND
             || crate::didnotstart::reason(summary).is_some()
     }
 
@@ -1282,6 +1291,7 @@ fn tasks_report(
     // under it: the reason is the app's, and a file here is still never proof of who wrote it.
     let never_started = task.unreported && crate::didnotstart::reason(&report.summary).is_some();
     let with_its_runner = task.unreported && report.summary == ENDED_WITH_ITS_RUNNER;
+    let left_behind = task.unreported && report.summary == ENDED_LEFT_BEHIND;
     let made = task.outcome == Outcome::LastMessage && !task.unreported;
     let mut said = match task.unreported {
         false if made => format!(
@@ -1305,6 +1315,14 @@ fn tasks_report(
         true if with_its_runner => format!(
             "⬢ **`{}` {}: {ENDED_WITH_ITS_RUNNER}** ({whence}), on {whose}. purlis says this, not \
              that chat. Dispatch a new task for what it had left to do.",
+            report.from,
+            task.outcome.word(),
+        ),
+        true if left_behind => format!(
+            "⬢ **`{}` {}: {ENDED_LEFT_BEHIND}** ({whence}), on {whose}. purlis says this, not \
+             that chat. purlis no longer reaches that engine: `purlis pool left-behind` names \
+             that runner's home volume, where its conversation is. Removing that volume deletes \
+             it. Dispatch a new task for what it had left to do.",
             report.from,
             task.outcome.word(),
         ),
@@ -2398,6 +2416,31 @@ mod tests {
         );
         assert!(kept.ends_with("It wrote no session record."), "{kept}");
         assert!(!kept.contains("\n> "), "nothing is quoted: {kept}");
+    }
+
+    /// **A task whose runner purlis left behind on another engine is said so** (#8473): its own
+    /// words, never that its conversation went, and the app's own voice, which a file keeps.
+    #[test]
+    fn a_task_ended_as_its_runner_was_left_behind_is_said_so_and_not_gone() {
+        let left = Handback {
+            task: Some(Task::unreported(None, false)),
+            ..a_report(ENDED_LEFT_BEHIND)
+        };
+        let said = context(std::slice::from_ref(&left), false).unwrap();
+        assert!(
+            said.contains(&format!("failed: {ENDED_LEFT_BEHIND}**")),
+            "{said}"
+        );
+        assert!(
+            said.contains(
+                "`purlis pool left-behind` names that runner's home volume, where its \
+                 conversation is. Removing that volume deletes it."
+            ),
+            "{said}"
+        );
+        assert!(!said.contains("went with it"), "{said}");
+        let text = serde_json::to_string(&left).unwrap();
+        assert_eq!(sound(&text), Some(left), "the app's own words");
     }
 
     #[test]

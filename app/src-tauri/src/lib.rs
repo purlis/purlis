@@ -79,6 +79,7 @@ mod finishedturns;
 // A block's Tell the chat… (T1-33, Q267): purlis's own line, typed through T1-36's way in.
 mod blockways;
 mod heldacts;
+mod heldlost;
 mod layout;
 mod mergeholds;
 mod pane_links;
@@ -201,6 +202,7 @@ mod loginasks;
 #[cfg(unix)]
 mod loginitems;
 mod mcpfailed;
+mod measure;
 mod memories;
 pub mod nativecrash;
 mod nativewindow;
@@ -245,6 +247,7 @@ mod removalasks;
 mod repolist;
 mod reportconsent;
 mod reportdrafts;
+mod reposmodel;
 mod restored;
 mod restoring;
 #[cfg(unix)]
@@ -928,6 +931,12 @@ struct OpenChat {
     /// `null` for a chat offered Hibernate, and for one offered none.
     #[specta(optional)]
     hibernate_greyed: Option<crate::hibernation::Why>,
+    /// **Why it may never be started on its conversation again** (#8486), where it may not:
+    /// its row offers no Restart chat, and its ended band no Resume. `runner_gone_before_this_launch`
+    /// also has no program, so its pane says how it ended in place of a terminal. `null` for
+    /// every other chat.
+    #[specta(optional)]
+    unresumable: Option<chats::Unresumable>,
     /// The persona it adopted.
     persona: Option<String>,
     /// What its harness cannot tell charter, said on the chat — none where it tells all.
@@ -1063,6 +1072,7 @@ fn drawn_of(held: &planes::Held, open: chats::Open) -> OpenChat {
         clones_come_back,
         hibernates,
         hibernate_greyed,
+        unresumable: held.chats().unresumable(open.session),
         ..OpenChat::from(open)
     }
 }
@@ -2194,7 +2204,7 @@ async fn start_chat(
         prerequisites::hold_start(&held, &purlis_core::sandbox::Made::Window, &cancel)?;
         // Timed by phase, and written to the slow log where it took a second or more (H12).
         let hot = held.chats().open_count();
-        purlis_core::opening::recording(hot, move || {
+        purlis_core::opening::recording(hot, purlis_core::slowlog::Start::New, move || {
             let named = label.clone();
             let show_footer = boxes.show_footer;
             let runs_on = boxes.runs_on.map(RunsOnPick::choice).transpose()?;
@@ -3444,6 +3454,7 @@ impl From<chats::Open> for OpenChat {
             clones_come_back: None,
             hibernates: None,
             hibernate_greyed: None,
+            unresumable: None,
             workspace: open.workspace,
             persona: open.persona,
             in_front: open.in_front,

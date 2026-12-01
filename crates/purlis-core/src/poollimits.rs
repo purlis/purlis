@@ -341,7 +341,7 @@ const ALL: [Limit; 12] = [
         key: "answerWait",
         plain: "Longest wait for a runner's answer",
         unit: Unit::Seconds,
-        default: 30,
+        default: ANSWER_WAIT.as_secs(),
         least: 5,
         // Ten minutes: a window that waits longer for one answer looks broken, however slow the
         // link.
@@ -452,6 +452,13 @@ const ALL: [Limit; 12] = [
         },
     },
 ];
+
+/// **What "Longest wait for a runner's answer" defaults to** ([`LimitId::AnswerWait`]), and so
+/// what every wait for one answer holds to where no pool's limit is to hand: this machine's own
+/// host, and a link whose pool's limits can't be read (#4470). One number, so that a wait a
+/// person reads as one never disagrees with itself; a link to a pool's runner reads the pool's
+/// value ([`crate::runners::longest_answer_of`]).
+pub const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// **Every limit a pool has.**
 #[must_use]

@@ -4,7 +4,8 @@
 //! **What a piece of work cost, counted** (#7892, FS-G2): the programs it started, and how many
 //! times it read the project's sandbox manifest ([`crate::sandbox::Plane::read`]) and the
 //! sandbox's locks ([`crate::sandbox::policy::Locks::of_plane`], which
-//! [`crate::sandbox::policy::Locks::of`] reads through), for a test that holds a read to a
+//! [`crate::sandbox::policy::Locks::of`] reads through) and built what the sandbox denies a chat
+//! ([`crate::sandbox::Denied::of`]), for a test that holds a read to a
 //! ceiling by count rather than by the clock.
 //!
 //! - **Carried by the thread**, as git's isolation is ([`crate::worktree::git::within`]): a
@@ -49,6 +50,10 @@ pub struct Tally {
     /// Reads of the sandbox's locks ([`crate::sandbox::policy::Locks::of_plane`], and so
     /// [`crate::sandbox::policy::Locks::of`]).
     pub locks_reads: usize,
+    /// Builds of what the sandbox denies a chat ([`crate::sandbox::Denied::of`]), which
+    /// resolves the plane's protected configs and lists every vault path: what judging a grant
+    /// against the ground costs ([`note_a_denial_build`]).
+    pub denial_builds: usize,
     /// Times the work entered a door that carries the scope to its blocking thread
     /// ([`note_a_door`]): none means the work ran somewhere the scope never reached.
     pub doors: usize,
@@ -73,6 +78,7 @@ impl Tally {
             started: self.started.saturating_sub(before.started),
             plane_reads: self.plane_reads.saturating_sub(before.plane_reads),
             locks_reads: self.locks_reads.saturating_sub(before.locks_reads),
+            denial_builds: self.denial_builds.saturating_sub(before.denial_builds),
             doors: self.doors.saturating_sub(before.doors),
             wakeups: self.wakeups.saturating_sub(before.wakeups),
             stamp_reads: self.stamp_reads.saturating_sub(before.stamp_reads),
@@ -93,6 +99,7 @@ struct Counts {
     started: AtomicUsize,
     plane_reads: AtomicUsize,
     locks_reads: AtomicUsize,
+    denial_builds: AtomicUsize,
     doors: AtomicUsize,
     wakeups: AtomicUsize,
     stamp_reads: AtomicUsize,
@@ -110,6 +117,7 @@ impl Counts {
             started: self.started.load(Ordering::Relaxed),
             plane_reads: self.plane_reads.load(Ordering::Relaxed),
             locks_reads: self.locks_reads.load(Ordering::Relaxed),
+            denial_builds: self.denial_builds.load(Ordering::Relaxed),
             doors: self.doors.load(Ordering::Relaxed),
             wakeups: self.wakeups.load(Ordering::Relaxed),
             stamp_reads: self.stamp_reads.load(Ordering::Relaxed),
@@ -248,6 +256,12 @@ pub(crate) fn note_a_plane_read() {
 pub(crate) fn note_a_locks_read() {
     #[cfg(any(test, feature = "test-support"))]
     note(|counts| &counts.locks_reads);
+}
+
+/// What the sandbox denies a chat is being built ([`crate::sandbox::Denied::of`]).
+pub(crate) fn note_a_denial_build() {
+    #[cfg(any(test, feature = "test-support"))]
+    note(|counts| &counts.denial_builds);
 }
 
 /// Work entered a door that carried this thread's scope to it: the app's one way of answering

@@ -80,6 +80,7 @@ fn taken_by(holder: &str) -> (support::Fixture, String) {
         id: holder.to_owned(),
         chat: Some(7),
         back: true,
+        title: None,
     }];
     piececlaim::take(
         &f.plane,

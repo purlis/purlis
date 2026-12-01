@@ -241,6 +241,11 @@ const MEASURED: &[(&str, Ask)] = &[
     ("plane_sidebar", |app, plane| {
         counted(crate::plane_sidebar(app.state(), plane.clone()))
     }),
+    // A project held with no sweeper here: the model of nothing heard. Its reads with a sweeper
+    // are [`the_repos_reads_start_no_process`]'s.
+    ("repos_model", |app, plane| {
+        counted(crate::reposmodel::repos_model(app.state(), plane.clone()))
+    }),
 ];
 
 /// **Each Git-class read's ceiling**: the programs it starts, cold and warm, on each fixture
@@ -290,7 +295,18 @@ const ALLOWED_LEVELS: [Starts; 2] = [Starts { cold: 3, warm: 3 }, Starts { cold:
 /// is an exact count, as [`CEILINGS`] are: read once and passed down to everything that asks.
 const READS: &[(&str, [Reads; 2])] = &[(
     "sandbox_state",
-    [Reads { plane: 1, locks: 1 }, Reads { plane: 1, locks: 1 }],
+    [
+        Reads {
+            plane: 1,
+            locks: 1,
+            denials: 0,
+        },
+        Reads {
+            plane: 1,
+            locks: 1,
+            denials: 0,
+        },
+    ],
 )];
 
 /// [`READS`] of `sandbox_state` where you set and confirmed a level of your own on this machine,
@@ -300,20 +316,31 @@ const READS: &[(&str, [Reads; 2])] = &[(
 const READS_WITH_A_LEVEL_OF_YOURS: [(purlis_core::sandbox::personal::Choice, Reads); 2] = [
     (
         purlis_core::sandbox::personal::Choice::Floor,
-        Reads { plane: 1, locks: 1 },
+        Reads {
+            plane: 1,
+            locks: 1,
+            denials: 0,
+        },
     ),
     (
         purlis_core::sandbox::personal::Choice::On,
-        Reads { plane: 1, locks: 1 },
+        Reads {
+            plane: 1,
+            locks: 1,
+            denials: 0,
+        },
     ),
 ];
 
 /// What one ask read of the manifest ([`Tally::plane_reads`]) and of the locks
-/// ([`Tally::locks_reads`]).
+/// ([`Tally::locks_reads`]), and how many times it built what the sandbox denies a chat
+/// ([`Tally::denial_builds`]): none where there is nothing to judge against it, no folder you
+/// let chats write and nothing the project expects (#8323), as on both fixtures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Reads {
     plane: usize,
     locks: usize,
+    denials: usize,
 }
 
 impl Reads {
@@ -321,6 +348,7 @@ impl Reads {
         Self {
             plane: tally.plane_reads,
             locks: tally.locks_reads,
+            denials: tally.denial_builds,
         }
     }
 }
@@ -629,6 +657,39 @@ fn a_burst_of_sandbox_state_asks_reads_the_project_once_after_the_read_running()
 }
 
 #[test]
+fn the_sandbox_state_judges_against_the_ground_only_what_there_is_to_judge() {
+    // #8323: the ground a grant is judged on resolves every denial, and the state is asked on
+    // every plane change. Where there is something to judge, it is still judged against the
+    // ground: a folder you let chats write is (once, for Settings' count of folders), and a
+    // socket the project expects is (twice: its ground holds the denials and the cache home's).
+    // [`READS`] holds the zero where there is nothing.
+    primed();
+    let (_, ask) = MEASURED
+        .iter()
+        .find(|(name, _)| *name == "sandbox_state")
+        .expect("sandbox_state is measured");
+    let project = Fixture::SandboxOn.made();
+    let root = project.path();
+    let (app, plane) = app_holding(root);
+    let elsewhere = tempfile::tempdir().expect("a folder");
+    purlis_core::sandbox::local::grant_write(root, elsewhere.path()).expect("a folder you let");
+    let granted = ask(app.handle(), &plane);
+    let manifest = root.join("charter.toml");
+    let text = std::fs::read_to_string(&manifest).expect("the manifest");
+    let expects = format!(
+        "[sandbox]\n{} = [\"/var/run/docker.sock\"]\n",
+        purlis_core::sandbox::services::EXPECTS
+    );
+    std::fs::write(&manifest, text.replacen("[sandbox]\n", &expects, 1)).expect("expects");
+    let expected = ask(app.handle(), &plane);
+    assert_eq!(
+        (granted.denial_builds, expected.denial_builds),
+        (1, 3),
+        "a folder you let chats write, then a socket the project expects as well"
+    );
+}
+
+#[test]
 fn a_team_off_projects_counts_do_not_move_once_its_git_files_are_old_enough_to_keep() {
     // #7892: git's config listing is kept only once its files are some seconds old
     // (`worktree::git::listing`'s SETTLED, 2 s), which a slow run passes between `git init`
@@ -655,4 +716,51 @@ fn a_team_off_projects_counts_do_not_move_once_its_git_files_are_old_enough_to_k
             "{name}: fresh, then with its git files settled"
         );
     }
+}
+
+/// **The Repos view's reads start no process, cold and warm** (R-539, R-480; ADR 0086
+/// 2026-11-27 row A1, ceiling 0): `repos_model` asked of a project whose sweeper is held after
+/// git's listing, before any folder is read (cold), and again once the open sweep has read
+/// every folder (warm). Each ask is counted in a scope carried through the door, which it
+/// passes once: the positive control of each zero. F2 adds `removed_earlier`,
+/// `folder_why_kept`, `folders_preview` and `proposal_preview`.
+#[test]
+fn the_repos_reads_start_no_process() {
+    use crate::reposmodel::tests as model;
+    use purlis_core::reposmodel::ReadState;
+    let project = model::a_project();
+    let (clock, scope, gate) = (
+        model::a_clock(),
+        model::a_scope(),
+        std::sync::Arc::new(model::Gate::default()),
+    );
+    let planes = model::sweeping(&clock, &scope, &project, Some(&gate));
+    let plane = planes.open(&project.root);
+    let app = model::an_app(planes);
+    let _released = model::Released(std::sync::Arc::clone(&gate));
+    gate.until_held();
+
+    let (before, cold) = counting::counted(|| model::asked(&app, &plane));
+    gate.release();
+    clock.until_waiting(1);
+    let (after, warm) = counting::counted(|| model::asked(&app, &plane));
+
+    assert!(
+        matches!(before.workspaces[0].read, ReadState::Reading { .. }),
+        "cold is before the open sweep: {before:#?}"
+    );
+    assert!(
+        matches!(after.workspaces[0].read, ReadState::Read { .. }),
+        "warm is after it: {after:#?}"
+    );
+    for (when, tally) in [("cold", &cold), ("warm", &warm)] {
+        assert_eq!(
+            (tally.started, tally.doors),
+            (0, 1),
+            "repos_model {when}: {:?}",
+            tally.programs
+        );
+    }
+    assert_eq!(answer_class("repos_model"), Class::Model);
+    drop(project.dir);
 }

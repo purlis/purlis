@@ -441,6 +441,7 @@ async fn a_send_is_held_to_what_its_client_gives_it_and_no_other_way_is() {
         Some(session::CodeHeld {
             most_bytes,
             within_secs: 60,
+            bytes: None,
         })
     };
     let way = |held| Way::In {
@@ -457,6 +458,7 @@ async fn a_send_is_held_to_what_its_client_gives_it_and_no_other_way_is() {
     let long = way(Some(session::CodeHeld {
         most_bytes: 1,
         within_secs: u64::MAX,
+        bytes: None,
     }));
     assert_eq!(
         long.held_to(8).1,
@@ -487,6 +489,7 @@ async fn a_send_past_what_its_client_gave_is_refused_too_large_over_the_link() {
         Some(session::CodeHeld {
             most_bytes: 8,
             within_secs: 60,
+            bytes: None,
         }),
     );
     let writing = async {
@@ -501,6 +504,72 @@ async fn a_send_past_what_its_client_gave_is_refused_too_large_over_the_link() {
     let refusal = refused.refusal().expect("the host refused it");
     assert_eq!(refusal.code, session::TOO_LARGE);
     assert!(runner.recorded.taken.lock().unwrap().is_empty());
+}
+
+/// **A send that comes short of the length its client named takes nothing** (#3070): a send the
+/// window gave up on resets its stream, which reads here as its end, and git is never run on what
+/// came of it.
+#[tokio::test]
+async fn a_send_that_comes_short_of_the_length_its_client_named_takes_nothing() {
+    let runner = a_runner();
+    let (client, mut streams) = through_the_relay(Scope::LocalUi, &runner).await;
+    client.hold_project(PROJECT, "").await.unwrap();
+    let asked = client.take_code_held(
+        PROJECT,
+        REPO,
+        7,
+        vec![fix()],
+        None,
+        Some(session::CodeHeld {
+            most_bytes: 1024,
+            within_secs: 60,
+            bytes: Some(9),
+        }),
+    );
+    let writing = async {
+        let mut stream = code_stream(&mut streams, 7).await;
+        let _ = stream.write_all(b"four").await;
+        let _ = stream.shutdown().await;
+    };
+    let (answered, ()) = tokio::time::timeout(PATIENCE, async { tokio::join!(asked, writing) })
+        .await
+        .expect("the take was answered");
+
+    let refusal = answered.unwrap_err();
+    let refusal = refusal.refusal().expect("the host refused it");
+    assert!(refusal.why.contains("4 of its 9 bytes"), "{}", refusal.why);
+    assert!(runner.recorded.taken.lock().unwrap().is_empty());
+}
+
+/// **A send whose length is named and met is taken as before** (#3070).
+#[tokio::test]
+async fn a_send_that_brings_the_length_its_client_named_is_taken() {
+    let runner = a_runner();
+    let (client, mut streams) = through_the_relay(Scope::LocalUi, &runner).await;
+    client.hold_project(PROJECT, "").await.unwrap();
+    let asked = client.take_code_held(
+        PROJECT,
+        REPO,
+        7,
+        vec![fix()],
+        None,
+        Some(session::CodeHeld {
+            most_bytes: 1024,
+            within_secs: 60,
+            bytes: Some(4),
+        }),
+    );
+    let writing = async {
+        let mut stream = code_stream(&mut streams, 7).await;
+        let _ = stream.write_all(b"four").await;
+        let _ = stream.shutdown().await;
+    };
+    let (answered, ()) = tokio::time::timeout(PATIENCE, async { tokio::join!(asked, writing) })
+        .await
+        .expect("the take was answered");
+
+    answered.expect("taken");
+    assert_eq!(runner.recorded.taken.lock().unwrap().len(), 1);
 }
 
 /// **A wait given is only a wait** (spec #4275): out of it, nothing is taken.
@@ -520,6 +589,7 @@ async fn a_send_out_of_the_time_its_client_gave_takes_nothing() {
             Some(session::CodeHeld {
                 most_bytes: 1024,
                 within_secs: 0,
+                bytes: None,
             }),
         ),
     )

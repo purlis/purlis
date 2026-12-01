@@ -120,6 +120,12 @@ pub enum Finding {
     },
     /// It couldn't download the runner image from its registry.
     ImageUnreachable { host: String, registry: String },
+    /// Its download of the runner image did not finish `within` its time (#8489), so purlis
+    /// ended it: slow or stuck, not known to be out of reach.
+    ImageLate {
+        host: String,
+        within: std::time::Duration,
+    },
     /// **The Docker context the pool's route was read from now names another route** (#6268).
     ContextMoved { name: String },
     /// Something else went wrong on this machine (no ssh, a folder that couldn't be made).
@@ -173,6 +179,7 @@ impl Finding {
             | Finding::NotMet { .. }
             | Finding::NotMetThrough { .. }
             | Finding::ImageUnreachable { .. }
+            | Finding::ImageLate { .. }
             | Finding::EngineSilent { .. }
             | Finding::Here(_) => RemoteState::Unreachable,
             Finding::KeyChanged { .. }
