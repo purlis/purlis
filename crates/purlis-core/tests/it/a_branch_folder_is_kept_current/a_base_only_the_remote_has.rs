@@ -11,7 +11,7 @@ use super::*;
 fn they_publish(w: &World, branch: &str) -> String {
     git(&w.theirs, &["pull", "-q", "--ff-only", "origin", "main"]);
     git(&w.theirs, &["checkout", "-q", "-b", branch]);
-    commit_in(&w.theirs, "theirs-on-branch.txt", "theirs\n");
+    commit_in(&w.theirs, "first-on-x.txt", "first\n");
     git(
         &w.theirs,
         &["push", "-q", "origin", &format!("HEAD:{branch}")],
@@ -55,8 +55,5 @@ fn a_base_the_clone_has_only_as_a_remote_tracking_branch_is_moved_onto_and_recor
         out(&piece, &["rev-parse", "HEAD~1"]),
         out(&w.clone, &["rev-parse", "origin/x"])
     );
-    assert_eq!(
-        out(&piece, &["rev-list", "--count", "origin/x..HEAD"]),
-        "1"
-    );
+    assert_eq!(out(&piece, &["rev-list", "--count", "origin/x..HEAD"]), "1");
 }

@@ -1289,7 +1289,10 @@ pub(super) fn stage_the_resolution(here: &Here, conflicted: &[String]) -> Result
 /// The tracked files whose copy in the folder is not what is staged: changed or deleted.
 /// Submodules are left as they are.
 fn tracked_changes(here: &Here) -> Result<Vec<String>, String> {
-    names_git_lists(here, &["diff-files", "--name-only", "-z", "--ignore-submodules"])
+    names_git_lists(
+        here,
+        &["diff-files", "--name-only", "-z", "--ignore-submodules"],
+    )
 }
 
 /// The files in the folder git does not track and does not ignore.
@@ -1324,15 +1327,27 @@ fn untracked_named(here: &Here, say: &mut dyn FnMut(Say)) {
     if left.is_empty() {
         return;
     }
+    let mut named = left
+        .iter()
+        .take(UNTRACKED_NAMED)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if left.len() > UNTRACKED_NAMED {
+        named.push_str(&format!(" and {} more", left.len() - UNTRACKED_NAMED));
+    }
     say(Say::Info(
         format!(
-            "left out, as git does not track {}: {}. `purlis worktree commit <path>` commits one",
+            "left out, as git does not track {}: {named}. `purlis worktree commit <path>` commits \
+             one",
             if left.len() == 1 { "it" } else { "them" },
-            left.join(", ")
         )
         .into(),
     ));
 }
+
+/// How many files git does not track a `--continue` names before it counts the rest.
+const UNTRACKED_NAMED: usize = 10;
 
 /// The files `files` staged once each is resolved, as a save stages a file, or why not: those
 /// refused are put back as `put_back` says, the conflicted ones in conflict.
@@ -1358,8 +1373,7 @@ fn stage_resolved(
     // Staged: where the index cannot be refreshed, whether each is the file on disk cannot
     // be asked, and every one goes back in conflict.
     if let Err(said) = ondisk::refresh(&here.folder, false)
-        && let Some(refusal) =
-            ondisk::refused_into(&here.folder, &Err(said), put_back)
+        && let Some(refusal) = ondisk::refused_into(&here.folder, &Err(said), put_back)
     {
         return Err(not_the_file(&refusal));
     }
@@ -1373,9 +1387,7 @@ fn stage_resolved(
             .filter(|one| ours.contains(one.path.as_str()))
             .collect()
     });
-    if let Some(refusal) =
-        ondisk::refused_into(&here.folder, &found, put_back)
-    {
+    if let Some(refusal) = ondisk::refused_into(&here.folder, &found, put_back) {
         return Err(not_the_file(&refusal));
     }
     Ok(())

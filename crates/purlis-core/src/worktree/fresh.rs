@@ -143,7 +143,8 @@ pub fn bring_up_named(clone: &Path, base: &Named) -> Result<Fresh, Refusal> {
     let local = commit_of(clone, &local_ref)?;
     let theirs = commit_of(clone, tracking)?;
     if local.is_some()
-        && upstream_of(clone, &base.branch, &local_ref)?.as_deref() == Some(tracking.as_str()) {
+        && upstream_of(clone, &base.branch, &local_ref)?.as_deref() == Some(tracking.as_str())
+    {
         let fresh = bring_up_branch(clone, &base.branch)?;
         if fresh.moved_to.is_some() || fresh.instead.is_some() || local == theirs {
             return Ok(fresh);
