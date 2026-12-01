@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796119873305,
+  "lastUpdate": 1796121460452,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -3142,6 +3142,78 @@ window.BENCHMARK_DATA = {
             "value": 41.5,
             "unit": "ms",
             "extra": "median of 10 switches: 40, 43, 42, 41, 42, 41, 40, 42, 44, 39 ms; worst 44 ms; commit 25418d8afda7ec256019acbaa2c6cd0889fbd42a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a45ee4cb10911613100bc3295086c9456da2b7fb",
+          "message": "CI-file push across a restart (#8265), replacing #8302 (#8477)\n\n* A CI-file push across a restart: asked, its sign-in read right, its reason whole, and a lost ask told (#8265)\n\n- A keychain read that fails is Availability::Unreadable, never NeedsPress.\n- A CI-file push without its second sign-in is asked; the press pushes nothing\n  without it. Only a push no sign-in could make (folded scope) is refused.\n- The window offers Allow CI files on such an ask (HeldActShown::ci_sign_in).\n- A reason git's ng line cuts is also sent whole on side-band channel 2.\n- .charter/held-acts-waiting.json records waiting asks; the next launch tells\n  each chat its ask was lost and to push again.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8KK64P74DDFBS46F87NKG1A\nPurlis-Persona: steward\n\n* The held-acts record, its tests, the fragment and the ADR 0128 amendment (#8265)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8KK64P74DDFBS46F87NKG1A\nPurlis-Persona: steward\n\n* Self-review: a retried put back tells no waiting ask it was lost; box the shown ask (#8265)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8KK64P74DDFBS46F87NKG1A\nPurlis-Persona: steward\n\n* Stories: CiFilePushWaitsOnTheSignIn walks the changed lines' Copy and body before Allow CI files (#8265)\n\nThe row's CodeBlock puts two tab stops (its Copy button and its scrollable\npre) ahead of the row's buttons, so the first Tab never reached Allow CI\nfiles. The component's order is right; the story now walks it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MBAG4ECR1H0QXDTQFNZDWE\nPurlis-Persona: steward\n\n* Story baselines: CiFilePushWaitsOnTheSignIn in Chromium and WebKit, drawn by #8302's stories run\n\nAssisted-by: claude-code\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n* Notice guard: count the CI-file push's sign-in line among HeldActAsks' status lines (#8265)\n\nAssisted-by: claude-code\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n* Reconcile #8328 with #8254: a NotOffered press withdraws, one HeldAct, the record after expiry, capped (#8265)\n\n- Refused::NoWorkflowCredential now means only NotOffered (no sign-in can\n  help): at press the ask is withdrawn with that reason and the chat told why.\n  A second sign-in not made yet waits at the push (NotDone::WorkflowCredential),\n  whose reasons name their own remedy.\n- About::LostHeldAct is folded into About::HeldAct + Answer::LostInRestart; the\n  record's named comes from said::named.\n- The held-acts record is kept after expire(), at listing and at press, so an\n  expired ask is never told lost by a restart as well.\n- said.rs: the NotOffered sentence no longer offers a sign-in in the window.\n- askoutcome: a held act's word other than the four is said only in a code span.\n- heldlost::take reads at most 1 MiB and 200 entries; keep writes no more.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8MNK9ANSY2P606PW8CGGHRH\nPurlis-Persona: steward\n\n* A not-offered CI-file push keeps its press; withdrawn reasons reach the chat whole; a lost ask and a new one of its number are both told (#8265)\n\n- forgewiring: ci_sign_in waits on no sign-in for an account whose everyday sign-in already\n  holds the workflow permission, so its row's Push stays enabled and the press withdraws it\n  with the reason. WorkflowOver reads the keychain once per check (waits_on).\n- askoutcome: a withdrawn reason is purlis's own sentence and is cut at MOST_WITHDRAWN (600),\n  not at the 200 a typed reason gets; every said::refused reason is tested to fit whole.\n- dispatchtalk: an undelivered LostInRestart word and a live ask's word of the same About no\n  longer replace each other (ask numbers restart at 1 each run).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NMW4P2FNTTD5CN92VJ9CJE\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T08:36:21Z",
+          "tree_id": "c4b54297c55e9452d01fe5a482317a712603bc3a",
+          "url": "https://github.com/purlis/purlis/commit/a45ee4cb10911613100bc3295086c9456da2b7fb"
+        },
+        "date": 1796121450286,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 41, 43, 39, 40, 42, 41, 42, 43, 40 ms; worst 47 ms; commit a45ee4cb10911613100bc3295086c9456da2b7fb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 45, 44, 45, 44, 43, 43, 44, 44, 43 ms; worst 52 ms; commit a45ee4cb10911613100bc3295086c9456da2b7fb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 50, 48, 50, 53, 52, 52, 50, 51, 50 ms; worst 53 ms; commit a45ee4cb10911613100bc3295086c9456da2b7fb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 49, 51, 46, 57, 49, 49, 46, 52, 47 ms; worst 57 ms; commit a45ee4cb10911613100bc3295086c9456da2b7fb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 40, 42, 40, 39, 39, 41, 40, 41, 42 ms; worst 42 ms; commit a45ee4cb10911613100bc3295086c9456da2b7fb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 40, 39, 37, 40, 38, 39, 40, 40, 40 ms; worst 40 ms; commit a45ee4cb10911613100bc3295086c9456da2b7fb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 38, 44, 43, 41, 44, 42, 44, 43, 44 ms; worst 46 ms; commit a45ee4cb10911613100bc3295086c9456da2b7fb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 36, 41, 43, 40, 43, 42, 44, 42, 43 ms; worst 57 ms; commit a45ee4cb10911613100bc3295086c9456da2b7fb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
