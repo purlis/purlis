@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796160366649,
+  "lastUpdate": 1796162018729,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -4078,6 +4078,76 @@ window.BENCHMARK_DATA = {
             "value": 41.5,
             "unit": "ms",
             "extra": "median of 10 switches: 57, 48, 41, 40, 40, 43, 40, 43, 40, 42 ms; worst 57 ms; commit e1df900ee526ac5eb3562fa7357bfbfeceafdc72, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide",
+            "email": "aaron.yor@gmail.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "c80b0716cc0a77bb502892bbff788cab44fd1502",
+          "message": "Two dockerpool tests no longer race a real clock against a stand-in's start (#8553) (#8565)\n\n* Two dockerpool tests no longer race a real clock against a stand-in's start (#8553)\n\nA run's time can be told by a test (boundedrun::Within::When): a stand-in's\nread is up only once it says it is waiting, so a loaded machine that starts\nits shell slowly no longer ends it first.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8S7KC9CTNKPYDB0ZN0PKADN\nPurlis-Persona: steward\n\n* A wedged docker stand-in never answers at all, and the pull stand-in clears its signal (#8553)\n\nReview follow-ups: a_wedged_docker's pull and inspect arms had no user left;\nthe pull stand-in removes waiting.$$ before it ends so a later run with its\npid cannot read a stale signal.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8S7KC9CTNKPYDB0ZN0PKADN\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T19:58:41Z",
+          "url": "https://github.com/purlis/purlis/commit/c80b0716cc0a77bb502892bbff788cab44fd1502"
+        },
+        "date": 1796162009796,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 62, 41, 44, 41, 41, 44, 40, 40, 40, 44 ms; worst 62 ms; commit c80b0716cc0a77bb502892bbff788cab44fd1502, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 59, 48, 45, 58, 46, 44, 43, 44, 41, 43 ms; worst 59 ms; commit c80b0716cc0a77bb502892bbff788cab44fd1502, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 51, 50, 49, 50, 51, 56, 51, 49, 53, 47 ms; worst 56 ms; commit c80b0716cc0a77bb502892bbff788cab44fd1502, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 51, 51, 47, 51, 48, 49, 51, 49, 50 ms; worst 51 ms; commit c80b0716cc0a77bb502892bbff788cab44fd1502, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 42, 44, 39, 54, 37, 38, 40, 41, 43 ms; worst 54 ms; commit c80b0716cc0a77bb502892bbff788cab44fd1502, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 41, 39, 39, 38, 39, 39, 40, 38, 38 ms; worst 41 ms; commit c80b0716cc0a77bb502892bbff788cab44fd1502, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 43, 43, 42, 41, 44, 43, 43, 39, 43 ms; worst 46 ms; commit c80b0716cc0a77bb502892bbff788cab44fd1502, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 59, 35, 39, 40, 40, 43, 40, 43, 39, 40 ms; worst 59 ms; commit c80b0716cc0a77bb502892bbff788cab44fd1502, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
