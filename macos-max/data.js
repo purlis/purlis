@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796138582461,
+  "lastUpdate": 1796140999321,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -3718,6 +3718,78 @@ window.BENCHMARK_DATA = {
             "value": 41,
             "unit": "ms",
             "extra": "median of 10 switches: 58, 35, 39, 43, 37, 43, 39, 43, 40, 42 ms; worst 58 ms; commit 54d0fe1ef1e5922023c66046cb4313b60c43d4f4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a072a67fa151ff3dd78b11a73f1f35efb445137f",
+          "message": "Repos view F1.1: finished::read reads a folder's own state, holder and lock once; a held finished folder is Finished(Held) (#8143) (#8544)\n\n* F1.1 red: one reading of a folder, own state, held, locked and rule 2's sub-statuses (#8143)\n\nTests named by the ticket, red against compile-only stubs: finished::read/Ask/Read\n(read still = own), NotFinished::OwnState, Piece.locked, Live.title, finished::held\n(answers None), reposmodel Facts' young/other_disk/failures, Removal::goes_now (true).\n\nMoves phase 1's held contract on purpose (D28.6, D28.14): a finished folder an open chat\nholds is the sweep's Removal::Held { by: <chat title> }; Kept::Held now keeps a folder.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYE5EWVJY43EQEFJ7VGWV\nPurlis-Persona: steward\n\n* F1.1 red: the new test files and the held stub (#8143)\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYE5EWVJY43EQEFJ7VGWV\nPurlis-Persona: steward\n\n* F1.1: finished::read reads a folder's own state, holder and lock once (#8143)\n\n- finished::read(.., Ask) -> Read { commits, others }; own is read(.., WhenNothingElseKeeps)\n  folded, its order of reasons unchanged. Under Ask::Always a dirty folder whose request\n  merged reads InMergedRequest with Uncommitted beside it (R-024).\n- read keeps a folder for git state of its own, NotFinished::OwnState, from the own_state\n  at_risk already reads (no new git process); tidy, Remove and prune all keep it (R-025).\n- finished::held: the one reading over OpenChats (unknown, unnamed, a stand, a live claim);\n  tidy's OpenChats::holds and the sweep both read it. piececlaim::claim_hold names the holding\n  chat; Live gains title, filled by the app, said cleaned and cut at 80 characters (D28.14) (R-026).\n- worktree::Piece.locked from the porcelain listing; the sweep keeps a locked folder with\n  Kept::Locked (R-028).\n- The sweep (not prune) lists a finished folder an open chat holds as Removal::Held { by: its\n  title }, never a candidate; a hold no chat is named for stays Kept::Held (D28.6, D28.14).\n- reposmodel::state: rule 1a, and rule 2's sub-status from its facts (young, other_disk,\n  failures, the sweep's Held); Removal::goes_now() is false for Held, restored\n  NotWorkedIn/Young and SetAside (R-035, R-036).\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYE5EWVJY43EQEFJ7VGWV\nPurlis-Persona: steward\n\n* F1.1: changelog fragment (#8143)\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYE5EWVJY43EQEFJ7VGWV\nPurlis-Persona: steward\n\n* F1.1 review fixes: a stand names no chat, the title cut keeps to 80, goes_now's doc (#8143)\n\n- held: a chat holding by its claim is named by its own title; a chat that only stands in the\n  folder is \"a chat\", since a stand carries no identity.\n- The cut title keeps one of its 80 characters for the ellipsis.\n- goes_now's doc says what it answers (restored Young too, set-aside), and the fragment names\n  only the own state purlis reads.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYE5EWVJY43EQEFJ7VGWV\nPurlis-Persona: steward\n\n* F1.1: the CLI's test Live names no title (#8143)\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYE5EWVJY43EQEFJ7VGWV\nPurlis-Persona: steward\n\n* F1.1: a chat standing in the folder it claims is still said to stand in it (#8143)\n\nprune keeps its words for the usual case, a stand together with a live claim (\"an open chat\nstands in it\"); the listing names the chat by its claim's title. A stand alone is \"a chat\".\nrun_through's prune branch for held folders was dead (judge keeps them under prune) and goes.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYE5EWVJY43EQEFJ7VGWV\nPurlis-Persona: steward\n\n* F1.1: the app's Facts take phase 3's facts as their defaults (#8143)\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYE5EWVJY43EQEFJ7VGWV\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T14:46:06Z",
+          "tree_id": "0ac90bc96e18f9a08cf5feec61e4541c6fec3769",
+          "url": "https://github.com/purlis/purlis/commit/a072a67fa151ff3dd78b11a73f1f35efb445137f"
+        },
+        "date": 1796140991187,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 44, 44, 42, 54, 39, 40, 43, 36, 43 ms; worst 54 ms; commit a072a67fa151ff3dd78b11a73f1f35efb445137f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 46, 43, 44, 44, 44, 43, 43, 41, 48 ms; worst 54 ms; commit a072a67fa151ff3dd78b11a73f1f35efb445137f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 51, 51, 47, 52, 66, 51, 46, 52, 50 ms; worst 66 ms; commit a072a67fa151ff3dd78b11a73f1f35efb445137f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 45, 50, 46, 48, 52, 56, 51, 51, 49 ms; worst 56 ms; commit a072a67fa151ff3dd78b11a73f1f35efb445137f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 40, 41, 42, 39, 41, 44, 42, 44, 43 ms; worst 47 ms; commit a072a67fa151ff3dd78b11a73f1f35efb445137f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 41, 41, 38, 41, 40, 37, 37, 37, 43 ms; worst 43 ms; commit a072a67fa151ff3dd78b11a73f1f35efb445137f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 40, 39, 43, 41, 43, 42, 43, 42, 41 ms; worst 43 ms; commit a072a67fa151ff3dd78b11a73f1f35efb445137f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 32, 37, 43, 40, 41, 39, 44, 40, 43 ms; worst 44 ms; commit a072a67fa151ff3dd78b11a73f1f35efb445137f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
