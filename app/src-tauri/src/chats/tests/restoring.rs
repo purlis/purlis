@@ -93,7 +93,7 @@ fn the_window_waits_no_longer_for_forty_chats_than_for_one() {
         let (chats, _project) = chats_on(&host, 4);
 
         let began = Instant::now();
-        chats.begin_put_back(&a_record_of(count, 1), &|_| None);
+        chats.begin_put_back(&a_record_of(count, 1), &|_| None, &|_| false);
         let usable = began.elapsed();
 
         assert!(
@@ -121,7 +121,7 @@ fn every_chat_has_its_tab_in_its_place_before_any_has_started() {
     let host = Pretend::default();
     let (chats, _project) = chats_on(&host, 2);
 
-    chats.begin_put_back(&a_record_of(5, 3), &|_| None);
+    chats.begin_put_back(&a_record_of(5, 3), &|_| None, &|_| false);
 
     let drawn = chats.drawn_now();
     assert_eq!(
@@ -157,7 +157,7 @@ fn the_chat_in_front_starts_first_and_the_rest_in_the_records_order() {
     let host = Pretend::default();
     let (chats, _project) = chats_on(&host, 1);
 
-    chats.begin_put_back(&a_record_of(5, 4), &|_| None);
+    chats.begin_put_back(&a_record_of(5, 4), &|_| None, &|_| false);
     chats.finish_put_back(SIZE);
 
     // The order each was taken in: which reaches the host first is not that order, since a
@@ -177,7 +177,7 @@ fn more_starts_wait_on_the_host_at_once_than_the_gate_has_places() {
         host.hangs_number(number);
     }
     let (chats, _project) = chats_on(&host, 3);
-    chats.begin_put_back(&a_record_of(12, 1), &|_| None);
+    chats.begin_put_back(&a_record_of(12, 1), &|_| None, &|_| false);
 
     std::thread::scope(|scope| {
         let starting = scope.spawn(|| chats.finish_put_back(SIZE));
@@ -199,7 +199,7 @@ fn a_start_that_hangs_holds_up_no_other_chat() {
     host.hangs_number(2);
     // The fewest places a gate has (`restoring::at_once`).
     let (chats, _project) = chats_on(&host, 3);
-    chats.begin_put_back(&a_record_of(8, 2), &|_| None);
+    chats.begin_put_back(&a_record_of(8, 2), &|_| None, &|_| false);
 
     std::thread::scope(|scope| {
         let starting = scope.spawn(|| chats.finish_put_back(SIZE));
@@ -233,7 +233,7 @@ fn a_chat_that_does_not_start_is_listed_so_in_its_place_and_the_rest_come_back()
     host.refuses_number(5, "its folder moved");
     let (chats, _project) = chats_on(&host, 3);
 
-    chats.begin_put_back(&a_record_of(6, 5), &|_| None);
+    chats.begin_put_back(&a_record_of(6, 5), &|_| None, &|_| false);
     let opened = chats.finish_put_back(SIZE);
 
     assert_eq!(
@@ -275,7 +275,7 @@ fn a_record_written_while_chats_come_back_holds_every_one_once_in_its_place() {
         ..chats
     };
     let all = ["chat 1", "chat 2", "chat 3", "chat 4", "chat 5"];
-    chats.begin_put_back(&a_record_of(5, 4), &|_| None);
+    chats.begin_put_back(&a_record_of(5, 4), &|_| None, &|_| false);
     assert_eq!(names(&chats.record().chats), all, "before any has started");
 
     std::thread::scope(|scope| {
@@ -322,7 +322,7 @@ fn a_record_written_while_chats_come_back_holds_every_one_once_in_its_place() {
 fn a_record_built_as_a_chat_is_found_not_to_start_holds_it_once() {
     let host = Pretend::default();
     let (chats, _project) = chats_on(&host, 2);
-    chats.begin_put_back(&a_record_of(3, 1), &|_| None);
+    chats.begin_put_back(&a_record_of(3, 1), &|_| None, &|_| false);
     // As `start_what_is_coming` leaves it between its two steps: listed as one that did not
     // start, and still among the ones to start.
     let second = super::lock(&chats.coming)[1].clone();
@@ -350,7 +350,7 @@ fn a_record_built_as_a_chat_is_found_not_to_start_holds_it_once() {
 fn a_quit_while_chats_come_back_keeps_the_ones_not_started_and_starts_no_more() {
     let host = Pretend::default();
     let (chats, project) = chats_on(&host, 1);
-    chats.begin_put_back(&a_record_of(4, 1), &|_| None);
+    chats.begin_put_back(&a_record_of(4, 1), &|_| None, &|_| false);
     // The gate's one place is taken, so every start of the launch waits at it. A start under
     // way as the quit begins is `a_start_that_returns_into_a_quit_keeps_its_chat_in_every_record_after`.
     let held = chats
@@ -394,7 +394,7 @@ fn a_start_that_returns_into_a_quit_keeps_its_chat_in_every_record_after() {
     host.hangs_number(1);
     host.hangs_number(2);
     let (chats, _project) = chats_on(&host, 1);
-    chats.begin_put_back(&a_record_of(2, 1), &|_| None);
+    chats.begin_put_back(&a_record_of(2, 1), &|_| None, &|_| false);
 
     std::thread::scope(|scope| {
         let starting = scope.spawn(|| chats.finish_put_back(SIZE));
@@ -436,7 +436,7 @@ fn the_window_is_told_as_each_chat_starts_or_does_not() {
         })
     });
 
-    chats.begin_put_back(&a_record_of(3, 3), &|_| None);
+    chats.begin_put_back(&a_record_of(3, 3), &|_| None, &|_| false);
     chats.finish_put_back(SIZE);
 
     // In the order each settled, which two starts waiting on the host at once may swap.
@@ -461,7 +461,7 @@ fn a_chat_recorded_with_no_number_or_anothers_is_drawn_under_one_of_its_own() {
     record.chats[1].number = None;
     record.chats[2].number = Some(1);
 
-    chats.begin_put_back(&record, &|_| None);
+    chats.begin_put_back(&record, &|_| None, &|_| false);
     let drawn: Vec<u32> = chats
         .drawn_now()
         .into_iter()
@@ -500,7 +500,7 @@ fn a_start_waiting_on_the_host_holds_no_place_at_the_gate() {
     host.hangs_number(2);
     // The fewest places a gate has: one project takes two of them.
     let (chats, _project) = chats_on(&host, 3);
-    chats.begin_put_back(&a_record_of(4, 1), &|_| None);
+    chats.begin_put_back(&a_record_of(4, 1), &|_| None, &|_| false);
 
     std::thread::scope(|scope| {
         let starting = scope.spawn(|| chats.finish_put_back(SIZE));
@@ -526,8 +526,90 @@ fn a_launch_takes_its_shells_before_its_harnesses() {
         record.chats[number - 1].profile = Some("a-profile-no-test-has".to_owned());
     }
 
-    chats.begin_put_back(&record, &|_| None);
+    chats.begin_put_back(&record, &|_| None, &|_| false);
     chats.finish_put_back(SIZE);
 
     assert_eq!(*super::lock(&chats.taken), [3, 4, 1, 2]);
+}
+
+/// **A chat that comes back ended with its runner is put back open and never started** (#8471):
+/// its tab is drawn under its number, its session host is told it has no program, so End and
+/// close ask nothing there, and the launch starts every other chat.
+#[test]
+fn a_chat_ended_with_its_runner_is_put_back_open_and_never_started() {
+    let host = Pretend::default();
+    let (chats, _project) = chats_on(&host, 2);
+
+    let mut record = a_record_of(3, 1);
+    // It has a conversation, which went with its runner.
+    record.chats[1].resume = Some(purlis_core::harness::SessionId::new("conv-2").unwrap());
+    let ended = chats.begin_put_back(&record, &|_| None, &|chat| chat.number == Some(2));
+    let opened = chats.finish_put_back(SIZE);
+
+    assert_eq!(names(&ended), ["chat 2"], "answered, to be said ended");
+    assert_eq!(
+        opened.iter().map(|one| one.session).collect::<Vec<_>>(),
+        [1, 3],
+        "the others start"
+    );
+    assert_eq!(host.asked().len(), 2, "nothing started for it");
+    assert!(
+        chats.open_now().iter().any(|one| one.session == 2),
+        "it is open"
+    );
+    assert!(
+        chats
+            .record()
+            .chats
+            .iter()
+            .any(|chat| chat.number == Some(2) && chat.ended_with_its_runner),
+        "the record a quit writes keeps it, marked ended with its runner for every launch after"
+    );
+    chats
+        .ask_restart(2)
+        .expect("the person asks for its restart");
+    let refused = chats.restart(2, SIZE).expect_err("nothing resumes it");
+    assert!(refused.contains("no longer keeps"), "{refused}");
+    assert_eq!(host.asked().len(), 2, "still nothing started for it");
+    assert_eq!(chats.close(2), Ok(()), "its close asks nothing of the host");
+    assert!(!chats.open_now().iter().any(|one| one.session == 2));
+}
+
+/// Chats `1` and `3` started, and chat `2` put back ended with its runner (#8471).
+fn one_put_back_ended_with_its_runner(host: &Pretend) -> Chats {
+    let (chats, _project) = chats_on(host, 2);
+    let mut record = a_record_of(3, 1);
+    record.chats[1].resume = Some(purlis_core::harness::SessionId::new("conv-2").unwrap());
+    chats.begin_put_back(&record, &|_| None, &|chat| chat.number == Some(2));
+    chats.finish_put_back(SIZE);
+    chats
+}
+
+/// **A chat put back ended with its runner is not started again without the sandbox** (#8471):
+/// a sandbox block's Notice would start it on a conversation that went with that runner.
+#[test]
+fn a_chat_ended_with_its_runner_is_not_started_again_without_the_sandbox() {
+    let host = Pretend::default();
+    let chats = one_put_back_ended_with_its_runner(&host);
+
+    let refused = chats
+        .restart_without_sandbox(2, SIZE)
+        .expect_err("nothing resumes it");
+
+    assert!(refused.contains("no longer keeps"), "{refused}");
+    assert_eq!(host.asked().len(), 2, "nothing started for it");
+}
+
+/// **A chat put back ended with its runner is not started again by a move** (#8471).
+#[test]
+fn a_chat_ended_with_its_runner_is_not_started_again_by_a_move() {
+    let host = Pretend::default();
+    let chats = one_put_back_ended_with_its_runner(&host);
+
+    let refused = chats
+        .start_again_held(2, SIZE)
+        .expect_err("nothing resumes it");
+
+    assert!(refused.contains("no longer keeps"), "{refused}");
+    assert_eq!(host.asked().len(), 2, "nothing started for it");
 }

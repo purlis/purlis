@@ -86,6 +86,10 @@ pub struct AtLaunch {
     pub not_resumed: Vec<Chat>,
     /// Those of them whose runner went while nothing was listening (#4528), by chat id.
     with_its_runner: Vec<String>,
+    /// The chats of [`Self::back`] that are no task owing a report and whose runner went while
+    /// nothing was listening (#8471), by the number they were recorded under, which is what their
+    /// runner is recorded by: each comes back ended with it, unstarted.
+    back_without_its_runner: Vec<u32>,
     /// The tasks that are told to carry on as they start, by chat id.
     carry_on: Vec<String>,
     /// The tasks listed under an asking chat the record brings back, by chat id: the ones
@@ -150,6 +154,15 @@ impl AtLaunch {
     /// record brings back: one that is reported for where it does not start.
     pub fn is_a_listed_task(&self, id: &str) -> bool {
         self.listed.iter().any(|listed| listed == id)
+    }
+
+    /// **Whether `chat`, one of [`Self::back`]'s, comes back ended with its runner** (#8471): a
+    /// chat no task of which owes a report, whose pool's runner went while nothing was listening,
+    /// and that the session host no longer runs. Its conversation went with that runner, so it is
+    /// put back unstarted, with nothing to resume.
+    pub fn ended_with_its_runner(&self, chat: &Chat) -> bool {
+        chat.number
+            .is_some_and(|number| self.back_without_its_runner.contains(&number))
     }
 }
 
@@ -283,6 +296,7 @@ pub fn at_launch_where(
     let mut listed = Vec::new();
     let mut not_resumed = Vec::new();
     let mut with_its_runner = Vec::new();
+    let mut back_without_its_runner = Vec::new();
     let mut back = Vec::new();
     let mut restored = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -302,7 +316,17 @@ pub fn at_launch_where(
         let left = matches!(stands, Vouched::Under | Vouched::Alone) && left_running(chat);
         let gone = matches!(stands, Vouched::Under | Vouched::Alone) && !left && runner_gone(chat);
         let standing = match stands {
-            Vouched::No | Vouched::Persons => None,
+            Vouched::No | Vouched::Persons => {
+                // A chat no task of which is owed (#8471): its conversation went with its runner
+                // too, unless the session host still runs it. Its record's mark says so at every
+                // launch after the first, when the record of it on its pool is gone.
+                if let Some(number) = chat.number.filter(|_| {
+                    !left_running(chat) && (chat.ended_with_its_runner || runner_gone(chat))
+                }) {
+                    back_without_its_runner.push(number);
+                }
+                None
+            }
             Vouched::Under if left => {
                 listed.push(id.clone());
                 Some(Standing::KeptRunning)
@@ -348,6 +372,7 @@ pub fn at_launch_where(
         },
         not_resumed,
         with_its_runner,
+        back_without_its_runner,
         carry_on,
         listed,
         news,
