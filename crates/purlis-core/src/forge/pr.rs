@@ -485,6 +485,28 @@ pub struct Request {
     pub base: Option<String>,
 }
 
+/// **What a conditional read answered** (R-211; design §4.1, C21): the list, changed since the
+/// last read, or `Unchanged`, the forge's `304`. A `304` is seen only at the transport, which
+/// hands back the stored answer under `status: Some(304)`, so `Unchanged` is read from the
+/// status and never from the body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Polled<T> {
+    Changed(T),
+    Unchanged,
+}
+
+/// **A request that closed lately**, as a repo's closed list names it (R-211; design §4.1, C21):
+/// merged or closed unmerged, which it does not say, since only `by_head` and the ancestry check
+/// decide a merge (C3.1). `own` is whether its branch is in the repo itself; a fork's request,
+/// and a deleted fork's, is not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Closed {
+    pub number: u64,
+    pub head_ref: String,
+    pub own: bool,
+    pub updated_at: jiff::Timestamp,
+}
+
 /// GitHub's methods in charter's order of preference: `(setting, GraphQL enum)`. Rebase keeps
 /// each save's commit as it was made; a merge commit keeps them too; squash rewrites them into
 /// one, which is why it comes last (ADR 0051). A merge past a request GitHub says it cannot
