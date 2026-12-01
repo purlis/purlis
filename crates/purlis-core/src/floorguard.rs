@@ -54,6 +54,7 @@
 mod exact;
 mod merge;
 mod placed;
+mod split;
 mod token;
 
 use crate::credguard::git_subcommand;
@@ -945,6 +946,8 @@ fn metered(cmd: &str, unattended: bool) -> (Option<String>, usize) {
         is_sole_call(cmd)
     });
     let outer_scripts = SCRIPTS_READ.take();
+    // What a script or a fed line read inside this line splits is set by this line (#7750).
+    let _outer_line = split::OuterLine::on(cmd);
     let said = floor(cmd, unattended, 0);
     SCRIPTS_READ.replace(outer_scripts);
     SOLE_CALL.set(sole);
@@ -1052,6 +1055,13 @@ pub(crate) fn floor(cmd: &str, unattended: bool, depth: usize) -> Option<String>
     let said = floor_as_written(cmd, unattended, depth);
     if said.is_some() || !unattended || depth > MAX_DEPTH {
         return said;
+    }
+    // An expansion of `IFS` splits the word it stands in, so `gh${IFS}pr${IFS}merge 5` is read
+    // as the shell splits it too (#7750).
+    if let Some(split) = split::ifs_as_blanks(cmd)
+        && let Some(said) = floor(&split, unattended, depth + 1)
+    {
+        return Some(said);
     }
     rewrite_backticks(cmd).and_then(|rewritten| {
         // The rewritten reading is one level in, where the text is not read whole again: it
@@ -1383,7 +1393,7 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
             });
         }
         exact_segments.push(exact);
-        let (prog, ..) = shellwrap::split_env(&reading.own);
+        let (prog, _, argv) = shellwrap::split_env(&reading.own);
         if !speculates {
             continue;
         }
@@ -1393,6 +1403,53 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
                  command this is. {WRITE_IT_OUT}",
                 merge::UNREADABLE
             ));
+        }
+        // A program filled in from a value the line may set is split by the shell into the
+        // program and its first words, which no reading here sees (#7750, #7751). Its source
+        // spelling says whether the shell splits it; where the line did not lex, the word is read
+        // as unquoted.
+        let spelled = reading
+            .own_source
+            .get(reading.own.len().saturating_sub(argv.len()))
+            .filter(|s| !s.is_empty())
+            .map_or(prog.as_str(), String::as_str);
+        if prog.contains('$')
+            && let Some(what) =
+                split::split_from_the_line(spelled, cmd, the_line_may_plant_a_program())
+        {
+            return Some(format!(
+                "{fix}{} The program `{prog}` is filled in from {what}, a value this line may \
+                 set, and the shell splits it into words, so purlis can't read which command \
+                 this is. {WRITE_IT_OUT}",
+                merge::UNREADABLE
+            ));
+        }
+        // A word of a `git push` split the same way could be a push option that sets auto-merge
+        // (`-o merge_request.merge_when_pipeline_succeeds`); quoted, it is one word.
+        if base_lower(&prog) == "git" && argv.iter().any(|a| a == "push") {
+            let from = reading.own.len().saturating_sub(argv.len()) + 1;
+            let split = (from..reading.own.len()).find_map(|k| {
+                let word = &reading.own[k];
+                let spelled = reading
+                    .own_source
+                    .get(k)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(word);
+                word.contains('$')
+                    .then(|| {
+                        split::split_from_the_line(spelled, cmd, the_line_may_plant_a_program())
+                    })
+                    .flatten()
+                    .map(|what| (word, what))
+            });
+            if let Some((word, what)) = split {
+                return Some(format!(
+                    "{fix}{} The word `{word}` of this push is filled in from {what}, a value this \
+                     line may set, and the shell splits it into words, which could be a push \
+                     option. Quote it, or write it out literally.",
+                    merge::UNREADABLE
+                ));
+            }
         }
         // A substitution anywhere in the program word is split into words, so a path around it
         // makes no path of it: what it prints could be the command (`$(echo gh pr merge 12)/y`,
@@ -1779,6 +1836,18 @@ fn segment_reason(
             return Some(said);
         }
         let (forge, _, inner) = shellwrap::split_env(&run);
+        // A program `find` runs that the shell fills in from a value the line may set is split
+        // into words (#7750). The quotes are gone here, so a quoted one is read split too.
+        if forge.contains('$')
+            && let Some(what) =
+                split::split_from_the_line(&forge, cmd, the_line_may_plant_a_program())
+        {
+            return Some(format!(
+                "{fix}{} The program `{forge}` that `find` runs is filled in from {what}, a value \
+                 this line may set, and the shell splits it into words. {WRITE_IT_OUT}",
+                merge::UNREADABLE
+            ));
+        }
         let forge = base_lower(&forge);
         if matches!(forge.as_str(), "gh" | "glab") && placed::may_be_completed(&forge, &inner, &[])
         {
