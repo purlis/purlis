@@ -605,6 +605,17 @@ fn the_chat() -> purlis_core::pieces::Who {
     }
 }
 
+/// The cut claimed by the live chat, as a started chat's is (`chatpiece::claim`).
+fn claimed_by_the_chat(root: &std::path::Path, cut: &purlis_core::chatpiece::Cut) {
+    purlis_core::chatpiece::claim(
+        root,
+        cut,
+        &the_chat(),
+        jiff::Timestamp::from_second(1_764_000_100).expect("a time"),
+    )
+    .expect("the claim is logged");
+}
+
 #[test]
 fn a_sweep_run_a_claim_and_a_cut_each_emit_one_repos_model_changed() {
     // R-301: exactly one event after each cause, the clock stepped past each window. The
@@ -654,7 +665,7 @@ fn a_sweep_run_a_claim_and_a_cut_each_emit_one_repos_model_changed() {
         "the claimed row moved"
     );
 
-    // A cut: a new folder, a new row.
+    // A cut, then its chat's claim: a new folder, a new row, read once it is held.
     let cut = purlis_core::chatpiece::cut(
         &root,
         "alpha",
@@ -662,10 +673,11 @@ fn a_sweep_run_a_claim_and_a_cut_each_emit_one_repos_model_changed() {
         &purlis_core::chatpiece::Naming::Exactly("cut-one".to_owned()),
     )
     .expect("cut");
+    claimed_by_the_chat(&root, &cut);
     assert_eq!(
         held.folders_read_again(),
         2,
-        "the cut had its folder read again"
+        "the claimed cut had its folder read again"
     );
     after_the_run(&planes, &plane, &clock, 6);
     let events = sent.of(&plane);
@@ -708,7 +720,8 @@ fn a_measure_batch_emits_one() {
 #[test]
 fn a_cut_emits_one_repos_model_changed_naming_the_new_row() {
     // R-046: a task's cut through `dispatchplace::cut`, and a chat's through `chatpiece::cut`,
-    // each yield one event whose `rows_upserted` holds the new row's id from `row_id`.
+    // each claimed by its chat once started (`chatpiece::claim`, as `handoff` and `worktrees`
+    // do), each yield one event whose `rows_upserted` holds the new row's id from `row_id`.
     let project = model::a_project_of(&[("api", &[])]);
     let (clock, sent) = (model::a_clock(), Sent::default());
     let open = Open(Arc::new(Mutex::new(OpenChats::nobody())));
@@ -731,7 +744,12 @@ fn a_cut_emits_one_repos_model_changed_naming_the_new_row() {
         &crate::gitbroker::isolation(),
     )
     .expect("the task's cut");
-    assert_eq!(held.folders_read_again(), 1, "the task's cut is read");
+    claimed_by_the_chat(&root, &task);
+    assert_eq!(
+        held.folders_read_again(),
+        1,
+        "the task's claimed cut is read"
+    );
     after_the_run(&planes, &plane, &clock, 4);
     let chat = purlis_core::chatpiece::cut(
         &root,
@@ -740,7 +758,12 @@ fn a_cut_emits_one_repos_model_changed_naming_the_new_row() {
         &purlis_core::chatpiece::Naming::Exactly("a-chats".to_owned()),
     )
     .expect("the chat's cut");
-    assert_eq!(held.folders_read_again(), 2, "the chat's cut is read");
+    claimed_by_the_chat(&root, &chat);
+    assert_eq!(
+        held.folders_read_again(),
+        2,
+        "the chat's claimed cut is read"
+    );
     after_the_run(&planes, &plane, &clock, 6);
 
     let events = sent.of(&plane);
@@ -758,11 +781,58 @@ fn a_cut_emits_one_repos_model_changed_naming_the_new_row() {
 }
 
 #[test]
+fn a_cut_with_no_claim_yet_hands_no_refresh() {
+    // D28.15: until its chat has started and claimed it, nobody holds a folder just cut, so a
+    // read then would propose it. A task's cut and a chat's cut each hand nothing, and no event
+    // follows.
+    let project = model::a_project_of(&[("api", &[])]);
+    let (clock, sent) = (model::a_clock(), Sent::default());
+    let open = Open(Arc::new(Mutex::new(a_live_chat())));
+    let (planes, plane) = following(&project, &clock, &open, &sent);
+    let held = planes.held(&plane).expect("held");
+    let root = held.root().to_path_buf();
+    after_the_run(&planes, &plane, &clock, 2);
+    let before = sent.of(&plane).len();
+
+    purlis_core::dispatchplace::cut(
+        &root,
+        &purlis_core::dispatchplace::Repo {
+            workspace: "alpha".to_owned(),
+            repo: "api".to_owned(),
+            piece: None,
+            from_default: false,
+        },
+        "check the queue",
+        &purlis_core::dispatchrecord::mint(),
+        &crate::gitbroker::isolation(),
+    )
+    .expect("the task's cut");
+    purlis_core::chatpiece::cut(
+        &root,
+        "alpha",
+        "api",
+        &purlis_core::chatpiece::Naming::Exactly("unclaimed".to_owned()),
+    )
+    .expect("the chat's cut");
+    assert_eq!(
+        held.folders_read_again(),
+        0,
+        "no cut is read before it is claimed"
+    );
+    held.with_repos_events(|events| settled(&clock, events))
+        .expect("the model follows");
+    assert_eq!(sent.of(&plane).len(), before, "and no event follows");
+    drop(held);
+    drop(planes);
+    drop(project.dir);
+}
+
+#[test]
 fn a_cut_or_claim_scoped_run_proposes_nothing_removable_and_writes_no_removed_line() {
     // D28.15's guard: the refresh is handed as `ProjectOpened`, a word that can reach a Removed
-    // line. A folder just cut, which its chat stands in, and one just claimed by a live chat,
-    // are each read as held, `Finished(Held)` (D28.6): neither is proposed, and nothing is
-    // removed.
+    // line. A folder cut and then claimed by its chat, in the order a chat's start does it, and
+    // one taken by a live chat's claim, are each read as held, `Finished(Held)` (D28.6):
+    // neither is proposed, and nothing is removed. Nothing stands in either beforehand.
     let project = model::a_project_of(&[("api", &["claimed"])]);
     let (clock, sent) = (model::a_clock(), Sent::default());
     let open = Open(Arc::new(Mutex::new(a_live_chat())));
@@ -771,21 +841,20 @@ fn a_cut_or_claim_scoped_run_proposes_nothing_removable_and_writes_no_removed_li
     let root = held.root().to_path_buf();
     after_the_run(&planes, &plane, &clock, 2);
 
-    // The cut's chat stands in it before it is cut, as a started chat does.
-    let standing =
-        purlis_core::worktree::path_for(&root, "alpha", "api", "stood-in").expect("a path");
-    open.0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .stand_at = vec![standing];
-    purlis_core::chatpiece::cut(
+    let cut = purlis_core::chatpiece::cut(
         &root,
         "alpha",
         "api",
-        &purlis_core::chatpiece::Naming::Exactly("stood-in".to_owned()),
+        &purlis_core::chatpiece::Naming::Exactly("cut-then-claimed".to_owned()),
     )
     .expect("cut");
-    assert_eq!(held.folders_read_again(), 1, "the cut is read");
+    assert_eq!(
+        held.folders_read_again(),
+        0,
+        "not read before its chat holds it"
+    );
+    claimed_by_the_chat(&root, &cut);
+    assert_eq!(held.folders_read_again(), 1, "read once its chat holds it");
     after_the_run(&planes, &plane, &clock, 4);
     let live = a_live_chat().live.expect("live");
     purlis_core::piececlaim::take(
@@ -807,7 +876,7 @@ fn a_cut_or_claim_scoped_run_proposes_nothing_removable_and_writes_no_removed_li
     drop(held);
     let app = model::an_app(planes);
     let answer = model::asked(&app, &plane);
-    for piece in ["stood-in", "claimed"] {
+    for piece in ["cut-then-claimed", "claimed"] {
         let row = row_of(&answer, piece).expect("its row");
         assert!(
             matches!(row.state, FolderState::Finished(Removal::Held { .. })),
@@ -885,13 +954,14 @@ fn each_planes_repos_model_answer_carries_its_own_last_generation() {
     let root = planes.held(&our_plane).expect("held").root().to_path_buf();
     // Two cuts, one window each: ours ends at 3 or more, theirs at 2 or less.
     for (piece, told) in [("three", 4), ("four", 6)] {
-        purlis_core::chatpiece::cut(
+        let cut = purlis_core::chatpiece::cut(
             &root,
             "alpha",
             "api",
             &purlis_core::chatpiece::Naming::Exactly(piece.to_owned()),
         )
         .expect("cut");
+        claimed_by_the_chat(&root, &cut);
         after_the_run(&planes, &our_plane, &clock, told);
     }
 
@@ -907,4 +977,31 @@ fn each_planes_repos_model_answer_carries_its_own_last_generation() {
     assert_eq!(model::asked(&app, &their_plane).generation, theirs_now);
     drop(app);
     drop((ours.dir, theirs.dir));
+}
+
+#[test]
+fn a_project_held_again_carries_its_generation_on() {
+    // R-304 across holds: a window keeps holding the view while its project is let go and held
+    // again, so the count it patches by goes on from the last event, never back to 1.
+    let project = model::a_project_of(&[("api", &["one"])]);
+    let (clock, sent) = (model::a_clock(), Sent::default());
+    let open = Open(Arc::new(Mutex::new(OpenChats::nobody())));
+    let (planes, plane) = following(&project, &clock, &open, &sent);
+    after_the_run(&planes, &plane, &clock, 2);
+    let first = sent.of(&plane).last().expect("an event").generation;
+
+    planes.close(&plane).expect("let go");
+    let again = planes.open(&project.root);
+    assert_eq!(again, plane, "the same project");
+    after_the_run(&planes, &again, &clock, 2);
+    let events = sent.of(&plane);
+    assert_eq!(
+        events.last().expect("an event").generation,
+        first + 1,
+        "{events:#?}"
+    );
+    let app = model::an_app(planes);
+    assert_eq!(model::asked(&app, &plane).generation, first + 1);
+    drop(app);
+    drop(project.dir);
 }
