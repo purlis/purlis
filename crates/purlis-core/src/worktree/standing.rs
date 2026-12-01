@@ -411,7 +411,7 @@ pub(crate) fn reached(clone: &Path, branch: &str, tip: &str) -> bool {
         .is_ok_and(|seen| seen.ok())
     };
     match super::recorded_base_of(clone, branch) {
-        super::RecordedBase::Base(base) => return inside(&name::as_ref(&base)),
+        super::RecordedBase::Base(base) => return inside(&super::base_ref(clone, &base)),
         // What cannot be read says nothing the branch reached (fail closed).
         super::RecordedBase::Unread => return false,
         super::RecordedBase::None => {}
@@ -702,7 +702,7 @@ fn landed_in_clone(clone: &Path, branch: &str) -> Landed {
             "merge-base",
             "--is-ancestor",
             &name::as_ref(branch),
-            &name::as_ref(base),
+            &super::base_ref(&clone, base),
         ],
         git::READ,
     );
@@ -778,7 +778,7 @@ pub fn change_in_history(plane: &Path, ws: &str, repo: &str, piece: &str, branch
 fn landed_in_history(clone: &Path, branch: &str, base: Option<&str>) -> Option<String> {
     let mut into: Vec<String> = Vec::new();
     if let Some(base) = base {
-        into.push(name::as_ref(base));
+        into.push(super::base_ref(clone, base));
         if let Ok(Some(upstream)) = super::fresh::upstream_of(clone, base, &name::as_ref(base)) {
             into.push(upstream);
         }
@@ -895,7 +895,7 @@ fn patch_landed(clone: &Path, branch: &str, target: &str) -> Option<bool> {
 /// **This lets a folder go, never a commit** ([`Landed::Carried`]): the folder is taken away
 /// and the branch stays, an ordinary branch of the repo, since git does not find it merged.
 pub(crate) fn carried_in(clone: &Path, branch: &str, base: &str) -> Option<bool> {
-    carried_in_refs(clone, &name::as_ref(branch), &name::as_ref(base))
+    carried_in_refs(clone, &name::as_ref(branch), &super::base_ref(clone, base))
 }
 
 /// [`carried_in`], for two full refs: the base may be a remote-tracking branch (#3879).

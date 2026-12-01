@@ -135,3 +135,62 @@ fn a_tracked_change_still_marked_is_refused_and_the_merge_stays_stopped() {
         "the refused file is not staged"
     );
 }
+
+#[test]
+fn a_merge_message_carrying_purlis_provenance_is_refused_and_nothing_is_staged() {
+    purlis_core::unsteered!();
+    let w = world();
+    let piece = stopped_on_a_conflict(&w, &merge());
+    write(&piece, "shared.txt", "a\nboth\nc\n");
+    write(&piece, "other.txt", "adapted\n");
+    let head = out(&piece, &["rev-parse", "HEAD"]);
+
+    for message in [
+        "Merge main\n\nPurlis-Chat: 01J0000000000000000000000\n",
+        "Merge main\n\nPurlis-Persona: steward\n",
+        "Merge main\0with a NUL",
+    ] {
+        let step = UpdateStep::ContinueWith {
+            message: message.to_owned(),
+        };
+        let (code, said) = update(&w, "p1", &step, &Reach::default());
+        assert_eq!(code, 1, "{said}");
+        assert!(said.contains("Nothing was staged"), "{said}");
+        assert_eq!(out(&piece, &["rev-parse", "HEAD"]), head);
+        assert_eq!(
+            out(&piece, &["ls-files", "-u", "--", "shared.txt"])
+                .lines()
+                .count(),
+            3,
+            "the conflicted file is not staged"
+        );
+        assert_eq!(out(&piece, &["show", ":other.txt"]), "other");
+    }
+
+    let (code, said) = update(&w, "p1", &UpdateStep::Continue, &Reach::default());
+    assert_eq!(code, 0, "{said}");
+}
+
+#[test]
+fn a_clone_the_chat_resumes_refuses_a_message_and_moves_nothing() {
+    purlis_core::unsteered!();
+    let w = world();
+    w.they_commit("new.txt", "new\n");
+    let theirs = out(&w.theirs, &["rev-parse", "HEAD"]);
+    let chat = w.plane.join("workspaces").join(WS);
+    let reach = sandboxed(&chat);
+    let (code, said) = update_clone(&w, &start(None), &reach);
+    assert_eq!(code, 1, "{said}");
+    assert!(the_chat_runs_the_named_step(&w, &said), "{said}");
+
+    let step = UpdateStep::ContinueWith {
+        message: "mine".to_owned(),
+    };
+    let (code, said) = update_clone(&w, &step, &reach);
+    assert_eq!(code, 1, "{said}");
+    assert!(said.contains("message"), "{said}");
+
+    let (code, said) = update_clone(&w, &UpdateStep::Continue, &reach);
+    assert_eq!(code, 0, "{said}");
+    assert_eq!(out(&w.clone, &["rev-parse", "main"]), theirs);
+}

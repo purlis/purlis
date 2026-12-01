@@ -60,6 +60,52 @@ pub enum RecordedBase {
     Unread,
 }
 
+/// **The ref a recorded base names in the clone at `clone`** (#8365): the clone's branch
+/// (`refs/heads/<base>`) where it has one, else the remote-tracking branch
+/// (`refs/remotes/<base>`) where it has that, as `purlis worktree update --base origin/x`
+/// records a branch the clone has only on its remote. The clone's branch's ref where it has
+/// neither, so what is asked of it finds nothing.
+pub fn base_ref(clone: &Path, base: &str) -> String {
+    let local = name::as_ref(base);
+    if names_a_commit(clone, &local) {
+        return local;
+    }
+    let tracking = format!("refs/remotes/{base}");
+    if names_a_commit(clone, &tracking) {
+        return tracking;
+    }
+    local
+}
+
+/// **The branch of the forge a recorded base stands for**: `x` for a base recorded as the
+/// remote-tracking branch `origin/x` ([`base_ref`]), else the base as it is recorded.
+pub fn base_branch(clone: &Path, base: &str) -> String {
+    if !base_ref(clone, base).starts_with("refs/remotes/") {
+        return base.to_owned();
+    }
+    let listed = git::run(clone, &["remote"], git::READ);
+    let remotes: Vec<&str> = match &listed {
+        Ok(listed) if listed.ok() => listed.out.lines().map(str::trim).collect(),
+        _ => Vec::new(),
+    };
+    fresh::split_remote(base, &remotes).map_or_else(|| base.to_owned(), |(_, b)| b.to_owned())
+}
+
+/// Whether `full_ref` names a commit in the clone at `clone`.
+fn names_a_commit(clone: &Path, full_ref: &str) -> bool {
+    git::run(
+        clone,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{full_ref}^{{commit}}"),
+        ],
+        git::READ,
+    )
+    .is_ok_and(|found| found.ok())
+}
+
 /// [`RecordedBase`] of `branch` in the clone at `clone`.
 pub fn recorded_base_of(clone: &Path, branch: &str) -> RecordedBase {
     let Ok(recorded) = git::run(

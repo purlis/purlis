@@ -64,10 +64,23 @@ pub struct Named {
 
 /// What `base` names in the clone at `clone`: its own branch of that name where it has one,
 /// else a remote-tracking branch (`origin/main`) whose remote it has, recorded as the clone's
-/// branch of the same name, or as itself where the clone has no such branch (#8365). Refused
-/// where it names neither.
+/// branch of the same name, or as itself where the clone has no such branch (#8365): what
+/// `purlis worktree update --base` moves a folder onto. Refused where it names neither, and
+/// where it is no name git would take for a branch (`origin/main~3`), which `rev-parse` would
+/// otherwise read as a commit and record. A cut (`purlis worktree add --base`) still refuses a
+/// base the clone has no branch of.
 pub fn named(clone: &Path, base: &str) -> Result<Named, Refusal> {
     name::branch_name_ok(base)?;
+    let formed = git::run(clone, &["check-ref-format", &name::as_ref(base)], git::READ)?;
+    if !formed.ok() {
+        return Err(Refusal::Unreadable {
+            what: format!("the branch '{base}'"),
+            why: "it is not a name git takes for a branch (`git check-ref-format`), so nothing \
+                  was cut from it or moved onto it. Name a branch of the clone or a \
+                  remote-tracking branch (`origin/main`)"
+                .to_owned(),
+        });
+    }
     if commit_of(clone, &name::as_ref(base))?.is_some() {
         return Ok(Named {
             branch: base.to_owned(),

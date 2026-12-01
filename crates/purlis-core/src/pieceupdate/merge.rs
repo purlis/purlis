@@ -31,6 +31,7 @@ use super::{
     Brought, Here, MOVED, NewBase, Piece, Reach, brought_up, commit_of, first_line, is_ancestor,
     note, rerecord, stage_the_resolution, stopped_in, unstopped_and_clean, untracked_kept,
 };
+use crate::gitbroker::commit as broker;
 use crate::gitstate::{self, Operation};
 use crate::repocmd::Say;
 use crate::worktree::git;
@@ -434,6 +435,12 @@ pub(super) fn go_on(
     say: &mut dyn FnMut(Say),
 ) -> Result<u8, String> {
     let label = &here.label;
+    // As a brokered commit's message is (#1476): asked before anything is staged.
+    if let Some(message) = message {
+        broker::message_ok(message)
+            .and_then(|()| broker::trailers_ok(message))
+            .map_err(|why| format!("{why}. Nothing was staged or committed in {label}"))?;
+    }
     let note = Note::of_the_stopped_merge(here).ok_or_else(|| {
         format!(
             "the merge stopped in {label} is not one purlis started: finish it from your own \

@@ -7,4 +7,7 @@
   `-F <file>` (#8364).
 - **`purlis worktree update --base origin/<branch>` takes a branch the clone has only as a
   remote-tracking branch**, as it takes `origin/main`, and records it as the folder's base by
-  that name (#8365).
+  that name, which the folder's status, branch clean-up and merged-request checks read as that
+  remote-tracking branch (#8365). Cutting a new folder with `purlis worktree add --base
+  origin/<branch>` still needs the clone's own branch. A `--continue` message is checked as a
+  commit's is: purlis's own provenance lines are refused.

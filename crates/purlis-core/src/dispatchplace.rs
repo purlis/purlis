@@ -2040,7 +2040,7 @@ fn left_in(clone: &Path, branch: &str) -> Result<Option<BranchLeft>, NotDone> {
     };
     let against = base
         .as_deref()
-        .map_or_else(|| "HEAD".to_owned(), name::as_ref);
+        .map_or_else(|| "HEAD".to_owned(), |base| worktree::base_ref(clone, base));
     let landed = if is_in(clone, &named, &against).ok_or_else(unread)? {
         LeftIn::Merged
     } else if base

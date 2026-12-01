@@ -1281,14 +1281,27 @@ fn stage_the_resolution(here: &Here, conflicted: &[String]) -> Result<(), String
     }
     let others = tracked_changes(here)?;
     if !others.is_empty() {
-        stage_resolved(here, &others, ondisk::PutBack::AsHead)?;
+        // Put back, where refused, as the index has them now, never as `HEAD` has them: a file
+        // the base added is not in `HEAD`, and taken out it would leave the merge (#8364).
+        let before = ondisk::index_rows(&here.folder, &others).map_err(|said| {
+            format!(
+                "git could not read the index of {}, so nothing more was staged or committed: \
+                 {}",
+                here.label,
+                first_line(&said)
+            )
+        })?;
+        stage_resolved(here, &others, ondisk::PutBack::AsBefore(&before))?;
     }
     Ok(())
 }
 
 /// The tracked files whose copy in the folder is not what is staged: changed or deleted.
-/// Submodules are left as they are.
+/// Submodules are left as they are. The index's times are brought up to date first, so a file
+/// only touched is not one.
 fn tracked_changes(here: &Here) -> Result<Vec<String>, String> {
+    // Where it cannot be, more files are listed, and each is looked at as any other.
+    let _ = ondisk::refresh(&here.folder, false);
     names_git_lists(
         here,
         &["diff-files", "--name-only", "-z", "--ignore-submodules"],
@@ -1708,7 +1721,8 @@ const UNSIGNED_UPDATE: &str = "the commits this update made are not signed: the 
      pull request with them. Ask the person to run `purlis signing setup` once in their own \
      terminal; it says each step in plain words, and later updates sign what they make";
 
-/// The files git named as conflicted, each as it is staged, or why they may not be staged for
+/// The files to stage (those git named as conflicted, or the other tracked changes), each as
+/// it is staged, or why they may not be staged for
 /// a chat: each a name inside the folder reached through no link, not another repository nor
 /// the file that declares them, not marked for a content filter the person's own git would
 /// run, and with no conflict marker left in it. A file is looked at through its one open
@@ -1724,7 +1738,7 @@ fn resolved(folder: &Path, files: &[String]) -> Result<Vec<ondisk::Row>, String>
         if name.eq_ignore_ascii_case(".gitmodules") {
             return Err(format!(
                 "{file} declares submodules, and purlis does not resolve it for a chat: finish \
-                 the rebase from your own terminal"
+                 the rebase or merge from your own terminal"
             ));
         }
         let from = match ondisk::opened(folder, file) {
@@ -1773,7 +1787,7 @@ fn resolved(folder: &Path, files: &[String]) -> Result<Vec<ondisk::Row>, String>
             ondisk::OnDisk::Odd => {
                 return Err(format!(
                     "{file} is neither a file, a link nor a folder, so purlis does not stage it \
-                     for a chat: finish the rebase from your own terminal"
+                     for a chat: finish the rebase or merge from your own terminal"
                 ));
             }
             ondisk::OnDisk::Unread(why) => {
@@ -1793,12 +1807,12 @@ fn resolved(folder: &Path, files: &[String]) -> Result<Vec<ondisk::Row>, String>
     )
     .map_err(|e| e.to_string())?;
     if attrs.code != Some(0) {
-        return Err("git could not read the attributes of the conflicted files".to_owned());
+        return Err("git could not read the attributes of the files to stage".to_owned());
     }
     if let Some((file, filter)) = broker::filter_named(&attrs.out) {
         return Err(format!(
             "{file} is marked for a content filter (`filter={filter}`), which git run for a chat \
-             does not apply: finish the rebase from your own terminal"
+             does not apply: finish the rebase or merge from your own terminal"
         ));
     }
     Ok(rows)
@@ -1816,7 +1830,7 @@ fn still_marked(file: &str) -> String {
 fn a_folder(file: &str) -> String {
     format!(
         "{file} is a folder where git left a conflict (another repository, most often): finish \
-         the rebase from your own terminal"
+         the rebase or merge from your own terminal"
     )
 }
 
@@ -1950,6 +1964,15 @@ fn settled_by_the_chat(
         .iter()
         .any(|dir| here.git_dir.join(dir).symlink_metadata().is_ok());
     let going_on = matches!(step, UpdateStep::Continue | UpdateStep::ContinueWith { .. });
+    // What a clone resumes is a rebase, which keeps each commit's own message: one given here
+    // would be dropped without a word.
+    if matches!(step, UpdateStep::ContinueWith { .. }) {
+        return Err(format!(
+            "{label} is a clone, and what its update resumes is a rebase, which keeps each \
+             commit's own message: a message is for a stopped merge in a branch folder. Nothing \
+             was moved. Run `purlis worktree update --continue` without one"
+        ));
+    }
     let record = Record::read(&here.notes);
     if rebasing {
         return Err(match (&record, going_on) {
@@ -2865,5 +2888,105 @@ mod tests {
         assert!(!holds_marker(&inside).unwrap());
         let (_kept, none) = holding(b"");
         assert!(!holds_marker(&none).unwrap());
+    }
+
+    fn ran_ok(dir: &Path, args: &[&str]) -> String {
+        let done = crate::testgit::run(dir, args);
+        assert!(done.ok(), "git {args:?} failed: {done:?}");
+        done.out.trim().to_owned()
+    }
+
+    /// A folder stopped in a merge on `shared.txt`, where the base added `added.txt` (#8364
+    /// round 2): HEAD has no `added.txt`, the index has the base's.
+    fn stopped_merge_adding_a_file(dir: &Path) -> Here {
+        let root = dir.canonicalize().unwrap().join("repo");
+        std::fs::create_dir_all(&root).unwrap();
+        ran_ok(&root, &["init", "-q", "-b", "main", "."]);
+        ran_ok(&root, &["config", "user.name", "Fixture"]);
+        ran_ok(&root, &["config", "user.email", "fixture@example.invalid"]);
+        std::fs::write(root.join("shared.txt"), "a\n").unwrap();
+        ran_ok(&root, &["add", "-A"]);
+        ran_ok(&root, &["commit", "-q", "-m", "one"]);
+        ran_ok(&root, &["switch", "-q", "-c", "p"]);
+        std::fs::write(root.join("shared.txt"), "mine\n").unwrap();
+        ran_ok(&root, &["commit", "-q", "-am", "mine"]);
+        ran_ok(&root, &["switch", "-q", "main"]);
+        std::fs::write(root.join("shared.txt"), "theirs\n").unwrap();
+        std::fs::write(root.join("added.txt"), "added by main\n").unwrap();
+        ran_ok(&root, &["add", "-A"]);
+        ran_ok(&root, &["commit", "-q", "-m", "theirs"]);
+        ran_ok(&root, &["switch", "-q", "p"]);
+        assert!(!crate::testgit::run(&root, &["merge", "-q", "main"]).ok());
+        Here {
+            root: root.clone(),
+            folder: root.clone(),
+            clone: root.clone(),
+            git_dir: root.join(".git"),
+            branch: "p".to_owned(),
+            label: "widget · p".to_owned(),
+            notes: dir.join("notes"),
+            chat_resumes: false,
+            noted_now: false,
+        }
+    }
+
+    /// A non-conflicted file refused once staged goes back as the index had it, not as `HEAD`
+    /// has it: a file the base added stays tracked, with the base's blob, so the merge that
+    /// goes on later does not drop it.
+    #[test]
+    fn a_refused_file_the_base_added_stays_tracked_as_the_base_has_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let here = stopped_merge_adding_a_file(dir.path());
+        let added = ran_ok(&here.folder, &["rev-parse", ":added.txt"]);
+        std::fs::write(here.folder.join("shared.txt"), "both\n").unwrap();
+        std::fs::write(here.folder.join("added.txt"), "adapted\n").unwrap();
+        // The second staging (the other files) finds `added.txt` swapped for another file
+        // between the look and the hash.
+        let stagings = std::rc::Rc::new(std::cell::Cell::new(0));
+        let seen = stagings.clone();
+        let went = ondisk::before_hashing_doing(
+            move |root| {
+                seen.set(seen.get() + 1);
+                if seen.get() == 2 {
+                    let at = root.join("added.txt");
+                    std::fs::rename(&at, root.join("aside")).unwrap();
+                    std::fs::write(&at, "swapped\n").unwrap();
+                }
+            },
+            || stage_the_resolution(&here, &gitstate::unmerged(&here.folder)),
+        );
+
+        let refused = went.expect_err("the swapped file is refused");
+        assert!(refused.contains("added.txt"), "{refused}");
+        assert_eq!(stagings.get(), 2);
+        assert_eq!(
+            ran_ok(&here.folder, &["ls-files", "-s", "--", "added.txt"]),
+            format!("100644 {added} 0\tadded.txt"),
+            "the file the base added is still tracked, as the base has it"
+        );
+    }
+
+    /// Where git cannot say whether what is staged is the file on disk, every other file is
+    /// put back as the index had it before.
+    #[test]
+    fn where_git_cannot_say_every_other_file_goes_back_as_the_index_had_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let here = stopped_merge_adding_a_file(dir.path());
+        let added = ran_ok(&here.folder, &["ls-files", "-s", "--", "added.txt"]);
+        let before = ondisk::index_rows(&here.folder, &["added.txt".to_owned()]).unwrap();
+        std::fs::write(here.folder.join("added.txt"), "adapted\n").unwrap();
+        ran_ok(&here.folder, &["add", "added.txt"]);
+
+        let refusal = ondisk::refused_into(
+            &here.folder,
+            &Err("git said nothing".to_owned()),
+            ondisk::PutBack::AsBefore(&before),
+        )
+        .expect("refused");
+        assert!(refusal.named[0].contains("git said nothing"), "{refusal:?}");
+        assert_eq!(
+            ran_ok(&here.folder, &["ls-files", "-s", "--", "added.txt"]),
+            added
+        );
     }
 }
