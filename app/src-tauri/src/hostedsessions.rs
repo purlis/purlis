@@ -516,14 +516,35 @@ type LostChats = Arc<Mutex<HashMap<u32, LostChat>>>;
 
 /// **Marks each chat of `lost` that `went` says was on a gone runner, and tells it through
 /// `ended`** (#4421): once, off the caller's thread. Nothing resumes it now.
+///
+/// A chat whose host was too old to name its runner (`on` is None) is marked where `recorded`, the
+/// config home this machine keeps its runners in and the project's plane, has its record of where
+/// it started (`chatsOnPools`) name a runner that is gone ([`purlis_core::pools::chat_s_runner_gone`],
+/// #8470). A record that names no runner says nothing, and such a chat is marked only with its pool.
 fn tell_lost_on_a_gone_runner(
     lost: &LostChats,
     ended: &Mutex<Option<Ends>>,
     went: &dyn Fn(Option<&str>) -> bool,
+    recorded: Option<(&Path, &Path)>,
 ) {
+    // Read off the lock: each reads this machine's store and its runners.
+    let unnamed: Vec<u32> = lock(lost)
+        .iter()
+        .filter(|(_, chat)| !chat.with_the_runner && chat.on.is_none())
+        .map(|(id, _)| *id)
+        .collect();
+    let gone_by_record: Vec<u32> = recorded.map_or_else(Vec::new, |(config, plane)| {
+        unnamed
+            .into_iter()
+            .filter(|id| purlis_core::pools::chat_s_runner_gone(config, plane, *id))
+            .collect()
+    });
     let marked: Vec<u32> = lock(lost)
         .iter_mut()
-        .filter(|(_, chat)| !chat.with_the_runner && went(chat.on.as_deref()))
+        .filter(|(id, chat)| {
+            !chat.with_the_runner
+                && (went(chat.on.as_deref()) || (chat.on.is_none() && gone_by_record.contains(id)))
+        })
         .map(|(id, chat)| {
             chat.with_the_runner = true;
             *id
@@ -553,6 +574,8 @@ fn tell_lost_on_a_gone_runner(
 struct HearsOfGoneRunners {
     lost: std::sync::Weak<Mutex<HashMap<u32, LostChat>>>,
     ended: std::sync::Weak<Mutex<Option<Ends>>>,
+    /// The project's plane, where this machine keeps where each of its chats started (#8470).
+    plane: PathBuf,
 }
 
 #[derive(Default)]
@@ -628,29 +651,38 @@ impl Connection {
         }
         let of_it = lock(&self.pools).get(pool).cloned();
         if let Some(of_it) = of_it {
-            of_it.runner_went(&|_| true);
+            of_it.runner_went(&|_| true, None);
         }
     }
 
-    /// `lost` and `ended`, one project's, hear when a runner of this connection goes.
-    fn hears_of_gone_runners(&self, lost: &LostChats, ended: &Arc<Mutex<Option<Ends>>>) {
+    /// `lost` and `ended`, the project at `plane`'s, hear when a runner of this connection goes.
+    fn hears_of_gone_runners(
+        &self,
+        lost: &LostChats,
+        ended: &Arc<Mutex<Option<Ends>>>,
+        plane: &Path,
+    ) {
         let mut hearing = lock(&self.hear_of_gone_runners);
         hearing.retain(|one| one.lost.strong_count() > 0);
         hearing.push(HearsOfGoneRunners {
             lost: Arc::downgrade(lost),
             ended: Arc::downgrade(ended),
+            plane: plane.to_path_buf(),
         });
     }
 
     /// **A runner went for good, and chats that ended earlier were on it** (#4421): `went` says
-    /// which, by the runner each ended on. Each is marked and told once. Nothing resumes it now.
-    fn runner_went(&self, went: &dyn Fn(Option<&str>) -> bool) {
-        let hearing: Vec<(LostChats, Arc<Mutex<Option<Ends>>>)> = lock(&self.hear_of_gone_runners)
+    /// which, by the runner each ended on, and, for one whose host named none, its record of where
+    /// it started, in the runners kept under `config` (#8470). Each is marked and told once.
+    /// Nothing resumes it now.
+    fn runner_went(&self, went: &dyn Fn(Option<&str>) -> bool, config: Option<&Path>) {
+        let hearing: Vec<_> = lock(&self.hear_of_gone_runners)
             .iter()
-            .filter_map(|one| Some((one.lost.upgrade()?, one.ended.upgrade()?)))
+            .filter_map(|one| Some((one.lost.upgrade()?, one.ended.upgrade()?, one.plane.clone())))
             .collect();
-        for (lost, ended) in hearing {
-            tell_lost_on_a_gone_runner(&lost, &ended, went);
+        for (lost, ended, plane) in hearing {
+            let recorded = config.map(|config| (config, plane.as_path()));
+            tell_lost_on_a_gone_runner(&lost, &ended, went, recorded);
         }
     }
 
@@ -697,9 +729,10 @@ impl Connection {
             for link in ended {
                 link.end_with_its_runner();
             }
-            of_it.runner_went(&|on| {
-                on.is_some_and(|runner| !kept.iter().any(|one| one.name() == runner))
-            });
+            of_it.runner_went(
+                &|on| on.is_some_and(|runner| !kept.iter().any(|one| one.name() == runner)),
+                Some(config),
+            );
         }
     }
 
@@ -3953,7 +3986,7 @@ impl HostedSessions {
     pub fn new(connection: Arc<Connection>, root: &Path) -> Self {
         let (running, reconnecting) = (Arc::default(), Arc::default());
         let (lost, ended) = (LostChats::default(), Arc::default());
-        connection.hears_of_gone_runners(&lost, &ended);
+        connection.hears_of_gone_runners(&lost, &ended, root);
         HostedSessions {
             connection,
             root: root.to_path_buf(),
@@ -6084,15 +6117,23 @@ impl SessionHost for HostedSessions {
                 None => return false,
             },
         };
-        let gone = self.connection.runners_config().is_some_and(|config| {
+        let config = self.connection.runners_config();
+        let gone = config.as_deref().is_some_and(|config| {
             !runner.is_empty()
-                && matches!(purlis_core::runners::named(&config, &runner), Ok(None))
-                && purlis_core::runners::read(&config).is_ok_and(|kept| !kept.is_empty())
+                && matches!(purlis_core::runners::named(config, &runner), Ok(None))
+                && purlis_core::runners::read(config).is_ok_and(|kept| !kept.is_empty())
         });
         // **Whoever asked lets go of this host now** (a branch fetch, #4528), before the window
         // ends the links to gone runners: what was lost on that runner is told here, or never.
         if gone {
-            tell_lost_on_a_gone_runner(&self.lost, &self.ended, &|on| on == Some(runner.as_str()));
+            tell_lost_on_a_gone_runner(
+                &self.lost,
+                &self.ended,
+                &|on| on == Some(runner.as_str()),
+                config
+                    .as_deref()
+                    .map(|config| (config, self.root.as_path())),
+            );
         }
         if let (true, Some(link)) = (gone, link) {
             self.connection.lets_go_of_left(&self.root, link.id());
