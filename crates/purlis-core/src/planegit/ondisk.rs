@@ -279,31 +279,26 @@ fn row_path(row: &str) -> Option<&str> {
 }
 
 /// Puts each of `held` back in the index of the repository at `root` as `rows` had it, in one
-/// index write: a path with no row in `rows` is taken out.
+/// index write: a path with no row in `rows` is taken out. Every path is taken out first, all
+/// its stages, so a saved row at stage 1 to 3 never lands beside the stage-0 entry staging
+/// left, which `git fsck` calls broken and `merge --abort` cannot undo.
 fn restore_rows(root: &Path, held: &[Held], rows: &[String]) -> Result<(), String> {
-    let ours: HashSet<&str> = held.iter().map(|one| one.path.as_str()).collect();
+    let mut ours: Vec<&str> = held.iter().map(|one| one.path.as_str()).collect();
+    ours.sort_unstable();
+    ours.dedup();
+    if ours.is_empty() {
+        return Ok(());
+    }
+    let none = no_object(root, None)?;
     let mut lines = Vec::new();
-    let mut had: HashSet<&str> = HashSet::new();
+    for path in &ours {
+        lines.extend_from_slice(format!("0 {none}\t{path}\0").as_bytes());
+    }
     for row in rows {
-        if let Some(path) = row_path(row).filter(|path| ours.contains(path)) {
-            had.insert(path);
+        if row_path(row).is_some_and(|path| ours.binary_search(&path).is_ok()) {
             lines.extend_from_slice(row.as_bytes());
             lines.push(0);
         }
-    }
-    let gone: Vec<&str> = held
-        .iter()
-        .map(|one| one.path.as_str())
-        .filter(|path| !had.contains(path))
-        .collect();
-    if !gone.is_empty() {
-        let none = no_object(root, None)?;
-        let mut removed = Vec::new();
-        for path in gone {
-            removed.extend_from_slice(format!("0 {none}\t{path}\0").as_bytes());
-        }
-        removed.extend(lines);
-        lines = removed;
     }
     written(git::run_with_input(
         root,
@@ -1266,7 +1261,11 @@ pub(crate) fn refused_unstaged(held: &[Held], back: PutBack<'_>) -> Option<Refus
     Some(Refusal {
         named: named(held),
         then: match back {
-            PutBack::AsHead | PutBack::AsBefore(_) => "Nothing was staged or committed.".to_owned(),
+            PutBack::AsHead => "Nothing was staged or committed.".to_owned(),
+            // The files git named as conflicted are staged by now: only these were not.
+            PutBack::AsBefore(_) => {
+                "Nothing was committed, and those files were not staged.".to_owned()
+            }
             PutBack::Conflicted(_) => {
                 "Nothing was committed, and those files are marked as conflicted again.".to_owned()
             }

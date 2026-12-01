@@ -1245,7 +1245,7 @@ fn going_on(here: &Here, message: Option<&str>, say: &mut dyn FnMut(Say)) -> Res
         ));
     }
     before_git(here, &record, Resume::GoOn)?;
-    stage_the_resolution(here, &stopped.unmerged)?;
+    stage_the_resolution(here)?;
     // What the rebase replays onto, read before git finishes it and takes its notes away: the
     // commits after it are the ones it made, and the ones the app signs (#5480).
     let onto = Range::read(&here.notes).map(|range| range.onto);
@@ -1275,9 +1275,20 @@ fn going_on(here: &Here, message: Option<&str>, say: &mut dyn FnMut(Say)) -> Res
 /// conflicted, once resolved, then every other tracked change in the folder, which a chat makes
 /// to adapt what the merge broke. Each is looked at and staged as [`stage_resolved`] does. Files
 /// git does not track are left out.
-fn stage_the_resolution(here: &Here, conflicted: &[String]) -> Result<(), String> {
+///
+/// Where git cannot list the conflicted files, nothing is staged: read as none, they would be
+/// staged as "other" files, and a refusal would put their stages back beside the entry staged.
+fn stage_the_resolution(here: &Here) -> Result<(), String> {
+    let conflicted = gitstate::unmerged_read(&here.folder).map_err(|said| {
+        format!(
+            "git could not list the conflicted files in {}, so nothing was staged or \
+             committed: {}",
+            here.label,
+            first_line(&said)
+        )
+    })?;
     if !conflicted.is_empty() {
-        stage_resolved(here, conflicted, ondisk::PutBack::Conflicted(conflicted))?;
+        stage_resolved(here, &conflicted, ondisk::PutBack::Conflicted(&conflicted))?;
     }
     let others = tracked_changes(here)?;
     if !others.is_empty() {
@@ -2953,7 +2964,7 @@ mod tests {
                     std::fs::write(&at, "swapped\n").unwrap();
                 }
             },
-            || stage_the_resolution(&here, &gitstate::unmerged(&here.folder)),
+            || stage_the_resolution(&here),
         );
 
         let refused = went.expect_err("the swapped file is refused");
@@ -2987,6 +2998,40 @@ mod tests {
         assert_eq!(
             ran_ok(&here.folder, &["ls-files", "-s", "--", "added.txt"]),
             added
+        );
+    }
+
+    /// A conflicted file's saved rows, stages 1 to 3, put back over the stage-0 entry staging
+    /// left, leave the conflict as git left it: the stage-0 entry goes first, so no path is
+    /// held at stage 0 beside its higher stages, and the merge can still be aborted.
+    #[test]
+    fn a_conflicts_saved_stages_go_back_over_a_staged_entry_without_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let here = stopped_merge_adding_a_file(dir.path());
+        let conflicted = ran_ok(&here.folder, &["ls-files", "-s", "--", "shared.txt"]);
+        assert_eq!(conflicted.lines().count(), 3, "{conflicted}");
+        let before = ondisk::index_rows(&here.folder, &["shared.txt".to_owned()]).unwrap();
+        std::fs::write(here.folder.join("shared.txt"), "both\n").unwrap();
+        ran_ok(&here.folder, &["add", "shared.txt"]);
+
+        ondisk::refused_into(
+            &here.folder,
+            &Err("git said nothing".to_owned()),
+            ondisk::PutBack::AsBefore(&before),
+        )
+        .expect("refused");
+
+        assert_eq!(
+            ran_ok(&here.folder, &["ls-files", "-s", "--", "shared.txt"]),
+            conflicted,
+            "the conflict is back as git left it, and nothing beside it"
+        );
+        ran_ok(&here.folder, &["merge", "--abort"]);
+        assert_eq!(
+            ran_ok(&here.folder, &["ls-files", "-s", "--", "shared.txt"])
+                .lines()
+                .count(),
+            1
         );
     }
 }

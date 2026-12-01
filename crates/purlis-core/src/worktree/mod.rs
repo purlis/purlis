@@ -282,6 +282,18 @@ pub enum Refusal {
          branch if nothing on it is needed"
     )]
     BranchTaken { repo: String, branch: String },
+    /// A branch whose name reads as `<remote>/<branch>` would shadow that remote-tracking
+    /// branch wherever a recorded base is looked up ([`base_ref`] tries `refs/heads` first).
+    #[error(
+        "purlis will not cut branch '{branch}' in {repo}: it reads as a branch of the remote \
+         '{remote}', and would stand in for it wherever a base names it. Pick a name that does \
+         not start with '{remote}/'"
+    )]
+    BranchNamesARemote {
+        repo: String,
+        branch: String,
+        remote: String,
+    },
     #[error(
         "no worktree '{piece}' for {repo} in workspace '{ws}'. See what exists: git -C \
          <clone> worktree list"
@@ -437,6 +449,15 @@ impl Refusal {
             Self::BranchTaken { repo, branch } => format!(
                 "branch '{branch}' already exists in {repo}. Pick another name, or delete that \
                  branch if nothing on it is needed."
+            ),
+            Self::BranchNamesARemote {
+                repo,
+                branch,
+                remote,
+            } => format!(
+                "purlis will not make branch '{branch}' in {repo}: it reads as a branch of the \
+                 remote '{remote}' and would stand in for it. Pick a name that does not start \
+                 with '{remote}/'."
             ),
             Self::NoSuchPiece { ws, repo, piece } => {
                 format!("{repo} in workspace '{ws}' has no branch folder called '{piece}'.")
@@ -943,6 +964,21 @@ fn branch_on_a_remote(clone: &Path, branch: &str) -> Result<bool, Refusal> {
     Ok(false)
 }
 
+/// The remote of the clone at `clone` that `branch` reads as a branch of
+/// ([`fresh::split_remote`]), whether that remote has the branch yet or not. Refused where git
+/// cannot list the remotes: a name that may shadow one is not minted on a guess.
+fn remote_it_names(clone: &Path, branch: &str) -> Result<Option<String>, Refusal> {
+    let listed = git::run(clone, &["remote"], git::READ)?;
+    if !listed.ok() {
+        return Err(Refusal::Unreadable {
+            what: "the clone's remotes".to_string(),
+            why: crate::gitstate::said(&listed),
+        });
+    }
+    let remotes: Vec<&str> = listed.out.lines().map(str::trim).collect();
+    Ok(fresh::split_remote(branch, &remotes).map(|(remote, _)| remote.to_owned()))
+}
+
 /// A piece, cut.
 #[derive(Debug, Clone)]
 pub struct Added {
@@ -1080,6 +1116,16 @@ pub fn add_vetted(
         return Err(Refusal::BranchTaken {
             repo: repo.to_string(),
             branch,
+        });
+    }
+    // A branch named `origin/x` would shadow the remote-tracking `origin/x` wherever a
+    // recorded base is looked up ([`base_ref`] reads `refs/heads` first), so a piece cut from
+    // that base would read as landed and deletable while its commits are nowhere else.
+    if let Some(remote) = remote_it_names(&clone, &branch)? {
+        return Err(Refusal::BranchNamesARemote {
+            repo: repo.to_string(),
+            branch,
+            remote,
         });
     }
 

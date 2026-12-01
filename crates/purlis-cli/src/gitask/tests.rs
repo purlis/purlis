@@ -102,6 +102,36 @@ fn a_message_that_starts_with_two_dashes_is_the_message() {
 }
 
 #[test]
+fn a_continued_merges_message_may_start_with_a_dash() {
+    use clap::Parser as _;
+    for words in [
+        vec![
+            "purlis",
+            "worktree",
+            "update",
+            "--continue",
+            "-m",
+            "--why it merged",
+        ],
+        vec![
+            "purlis",
+            "worktree",
+            "update",
+            "--continue",
+            "--message",
+            "--why it merged",
+        ],
+    ] {
+        let crate::Command::Worktree(crate::piece::WorktreeCommand::Update { message, .. }) =
+            crate::Cli::try_parse_from(&words).expect("parses").command
+        else {
+            panic!("{words:?} parsed as another command");
+        };
+        assert_eq!(message.as_deref(), Some("--why it merged"), "{words:?}");
+    }
+}
+
+#[test]
 fn an_app_that_ends_the_connection_at_once_did_not_take_it_and_a_quiet_one_may_have() {
     for kind in [
         ErrorKind::UnexpectedEof,

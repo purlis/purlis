@@ -447,7 +447,7 @@ pub(super) fn go_on(
              terminal"
         )
     })?;
-    stage_the_resolution(here, &gitstate::unmerged(&here.folder))?;
+    stage_the_resolution(here)?;
     committed(here, &note, message)?;
     signed(here, &note, say);
     Note::remove(&here.notes);
