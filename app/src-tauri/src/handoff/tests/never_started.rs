@@ -339,6 +339,13 @@ fn a_cancel_kept_while_starting_holds_across_a_restart_of_the_asking_chat() {
         persona: Some("steward".to_owned()),
         name: "81".to_owned(),
         cwd: Some(plane.root.clone()),
+        // As `chain_policy_checks` does: on Linux a sandboxed Claude Code chat needs a
+        // sandbox-only profile, which a window-made start stands for in tests.
+        made: if crate::sandboxing::claude_is_wrapped_here_for_tests() {
+            purlis_core::sandbox::Made::Window
+        } else {
+            purlis_core::sandbox::Made::default()
+        },
         ..Default::default()
     };
     let ready = purlis_core::start::ready(&start, &plane.root).expect("it starts");
