@@ -1845,12 +1845,163 @@ fn reason_in(
 /// Reused so a wrapper's own file and a reader's operand cannot be judged by two different
 /// rules, and asking [`names_a_vault_path`] — the SAME predicate the Read/Grep guard asks — so
 /// the two vault guards cannot answer differently for the same string.
+///
+/// A path is tested in each spelling its `${…}` expansions can give ([`expansion_spellings`]):
+/// `cat ${x:-.charter}/vaults/f.json` opens the vault while its text names none (#7752). A path
+/// with more spellings than are read is refused as too big to check.
 fn opens(paths: &[String], where_: &str) -> Option<String> {
-    let hit = paths.iter().any(|a| {
+    let names = |a: &str| {
         names_a_vault_path(a)
             || (!where_.is_empty() && names_a_vault_path(&pypath::join(where_, a)))
-    });
-    hit.then(|| READ_REASON.to_string())
+    };
+    for path in paths {
+        let Some(spellings) = expansion_spellings(path) else {
+            return Some(too_big_to_check());
+        };
+        if spellings.iter().any(|a| names(a)) {
+            return Some(READ_REASON.to_string());
+        }
+    }
+    None
+}
+
+/// How many spellings [`expansion_spellings`] gives one word before it gives up.
+const MAX_SPELLINGS: usize = 64;
+
+/// Every text `word` may give once the shell expands its `${…}` (#7752), the word as written
+/// first, or `None` where it holds a default and has more than [`MAX_SPELLINGS`].
+///
+/// The variables' values are unknown, so each `${…}` is read as what the command line itself
+/// can make it: as written, empty, and, for a default, an assignment or an alternate (`:-`, `-`,
+/// `:=`, `=`, `:+`, `+`), the word after the operator, spelt the same way in turn. An error
+/// form's word (`:?`, `?`) is a message, never the value, and a trim or a replacement gives a
+/// value the line does not spell, so each is read as written or empty. A `${` that does not
+/// close is left as written. The word is a token's text, its quotes already taken off, so a
+/// quoted default reads as the same text.
+///
+/// A word with no default spells no path the line writes out, so one with too many `${…}` to
+/// read is read as written, as it always was, and never refused for its count alone.
+fn expansion_spellings(word: &str) -> Option<Vec<String>> {
+    match spellings_within(word, 0) {
+        None if !holds_a_default(word) => Some(vec![word.to_owned()]),
+        spellings => spellings,
+    }
+}
+
+/// Whether a `${…}` of `word`, at its top level, gives the word after a default, an assignment
+/// or an alternate operator ([`default_word`]); one nested in such a word is inside it.
+fn holds_a_default(word: &str) -> bool {
+    let chars: Vec<char> = word.chars().collect();
+    let mut k = 0;
+    while k < chars.len() {
+        if chars[k] == '$' && chars.get(k + 1) == Some(&'{') {
+            let Some(close) = closing_brace(&chars, k + 2) else {
+                return false;
+            };
+            if default_word(&chars[k + 2..close]).is_some() {
+                return true;
+            }
+            k = close;
+        }
+        k += 1;
+    }
+    false
+}
+
+/// [`expansion_spellings`] for a word `depth` defaults in: `None` past [`guardcaps::MAX_NESTING`].
+fn spellings_within(word: &str, depth: usize) -> Option<Vec<String>> {
+    if depth > guardcaps::MAX_NESTING {
+        return None;
+    }
+    let chars: Vec<char> = word.chars().collect();
+    let mut out = vec![String::new()];
+    let mut k = 0;
+    // Past a `${` that does not close, the rest is read as written: bash refuses the word as a
+    // bad substitution, and the scan stays linear.
+    let mut unclosed = false;
+    while k < chars.len() {
+        let opens = !unclosed && chars[k] == '$' && chars.get(k + 1) == Some(&'{');
+        let expansion = opens.then(|| closing_brace(&chars, k + 2)).flatten();
+        unclosed |= opens && expansion.is_none();
+        let Some(close) = expansion else {
+            for spelling in &mut out {
+                spelling.push(chars[k]);
+            }
+            k += 1;
+            continue;
+        };
+        let written: String = chars[k..=close].iter().collect();
+        let mut options = vec![written, String::new()];
+        if let Some(default) = default_word(&chars[k + 2..close]) {
+            for spelling in spellings_within(&default, depth + 1)? {
+                if !options.contains(&spelling) {
+                    options.push(spelling);
+                }
+            }
+        }
+        if out.len().saturating_mul(options.len()) > MAX_SPELLINGS {
+            return None;
+        }
+        out = out
+            .iter()
+            .flat_map(|head| options.iter().map(move |tail| format!("{head}{tail}")))
+            .collect();
+        k = close + 1;
+    }
+    // The word as written first, so the common case asks the pattern what it always did.
+    out.sort_by_key(|s| s != word);
+    Some(out)
+}
+
+/// The index of the `}` that closes a `${` whose body starts at `from`: bash and dash count
+/// only a nested `${` on the way ([`crate::shellseg`] reads it the same way).
+fn closing_brace(chars: &[char], from: usize) -> Option<usize> {
+    let mut depth = 1usize;
+    let mut k = from;
+    while k < chars.len() {
+        match chars[k] {
+            '$' if chars.get(k + 1) == Some(&'{') => {
+                depth += 1;
+                k += 1;
+            }
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(k);
+                }
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+    None
+}
+
+/// The word of a `${…}` body (between its braces) that the expansion may give: the one after
+/// a `:-`, `-`, `:=`, `=`, `:+` or `+` that follows the parameter, an indirect one
+/// (`${!x:-…}`) included.
+fn default_word(body: &[char]) -> Option<String> {
+    let body = match body {
+        ['!', c, ..] if c.is_ascii_alphanumeric() || *c == '_' => &body[1..],
+        _ => body,
+    };
+    // The parameter: a name, a positional parameter's digits, or one special parameter.
+    let name = match body.first()? {
+        c if c.is_ascii_alphabetic() || *c == '_' => body
+            .iter()
+            .take_while(|c| c.is_ascii_alphanumeric() || **c == '_')
+            .count(),
+        c if c.is_ascii_digit() => body.iter().take_while(|c| c.is_ascii_digit()).count(),
+        '@' | '*' | '#' | '?' | '$' | '!' | '-' => 1,
+        _ => return None,
+    };
+    let rest = &body[name..];
+    let op = match rest {
+        [':', '-' | '=' | '+', ..] => 2,
+        ['-' | '=' | '+', ..] => 1,
+        _ => return None,
+    };
+    Some(rest[op..].iter().collect())
 }
 
 /// A `dict.get` over a small table kept as a slice — the shape `shellwrap` uses for the same

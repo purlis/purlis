@@ -736,14 +736,16 @@ impl Lexer {
                     // `{` on as it always was: split at its operators, so that the commands a
                     // `$(…)`, a `` `…` ``, a `<(…)` or a zsh `=(…)` in it runs stay segments
                     // of their own, and an unclosed one reads as the recorded answers read it.
-                    // A nested bash 5.3 funsub (`${ …; }`, `${| …; }`) runs commands too. And
-                    // one is never read past its line: a heredoc's body is its own input, so a
-                    // `${` in it that its line leaves open hides nothing after the delimiter
-                    // (`bash <<'EOF'`, #7709, round 4).
+                    // A nested bash 5.3 funsub (`${ …; }`, `${| …; }`) runs commands too. A
+                    // newline does not end one: bash, dash and zsh read a `${` across lines, a
+                    // `#` in it included, so a quote on a line that would be a comment outside
+                    // it still opens (#7849). The newline makes the line read the old way as
+                    // well ([`on_either_reading`]), so a `${` a heredoc's body leaves open still
+                    // hides nothing after the delimiter (`bash <<'EOF'`, #7709, round 4).
                     if self.state == St::Word
                         && self.braces > 0
                         && nextchar.is_none_or(|c| {
-                            matches!(c, '(' | '`' | '\n')
+                            matches!(c, '(' | '`')
                                 || (c == '{'
                                     && self.dollars % 2 == 1
                                     && !self.next_begins_a_parameter())
@@ -825,6 +827,12 @@ impl Lexer {
                                 self.rest_below = self.rest_below.min(self.in_braces.len());
                             }
                             c if WHITESPACE.contains(c) => self.split_in_braces = true,
+                            // The shell splits a value at a newline as at a blank, and `eval`
+                            // or `sh -c` ends a command there, as at a `;`.
+                            '\n' => {
+                                self.split_in_braces = true;
+                                self.operator_in_braces = true;
+                            }
                             ';' | '&' | '|' | '<' | '>' if here != Some(InBrace::Trim) => {
                                 self.operator_in_braces = true;
                             }
