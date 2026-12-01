@@ -143,6 +143,10 @@ pub(super) fn worker(
     )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is a seam a test sets: the fakes, the signal, its scope, its file and the timer"
+)]
 pub(super) fn worker_with(
     plane: &Path,
     clock: &Arc<VirtualClock>,
