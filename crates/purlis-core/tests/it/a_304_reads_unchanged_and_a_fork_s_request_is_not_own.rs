@@ -157,6 +157,21 @@ fn a_closed_list_that_failed_or_cannot_be_read_is_an_error_never_nothing_closed(
             let answer = backend.recently_closed(&caller(), "acme/api");
             assert!(answer.is_err(), "{kind:?}: {reply} read as {answer:?}");
         }
+        // Malformed JSON is said as every read says it, with what came first (#6960).
+        let backend = over(
+            kind,
+            path,
+            vec![json!({"code": 0, "out": "[{", "err": "",
+                                                    "status": 200})],
+        );
+        let said = backend
+            .recently_closed(&caller(), "acme/api")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            said.contains("answered malformed JSON") && said.contains("its first line: \"[{\""),
+            "{kind:?}: {said}"
+        );
         // Nothing recorded at all: the transport has no answer, and that is no list either.
         let nothing = over(kind, path, Vec::new());
         assert!(nothing.recently_closed(&caller(), "acme/api").is_err());
