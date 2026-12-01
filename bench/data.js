@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796161410829,
+  "lastUpdate": 1796162541056,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -64932,6 +64932,48 @@ window.BENCHMARK_DATA = {
             "value": 101.005548,
             "unit": "ms",
             "extra": "median of 5 runs: 100.574, 100.866, 101.006, 101.455, 102.432 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c80b0716cc0a77bb502892bbff788cab44fd1502",
+          "message": "Two dockerpool tests no longer race a real clock against a stand-in's start (#8553) (#8565)\n\n* Two dockerpool tests no longer race a real clock against a stand-in's start (#8553)\n\nA run's time can be told by a test (boundedrun::Within::When): a stand-in's\nread is up only once it says it is waiting, so a loaded machine that starts\nits shell slowly no longer ends it first.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8S7KC9CTNKPYDB0ZN0PKADN\nPurlis-Persona: steward\n\n* A wedged docker stand-in never answers at all, and the pull stand-in clears its signal (#8553)\n\nReview follow-ups: a_wedged_docker's pull and inspect arms had no user left;\nthe pull stand-in removes waiting.$$ before it ends so a later run with its\npid cannot read a stale signal.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8S7KC9CTNKPYDB0ZN0PKADN\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T19:58:41Z",
+          "tree_id": "5e23027cc3e82ed81dbe96b99b3f5f0a140b8a13",
+          "url": "https://github.com/purlis/purlis/commit/c80b0716cc0a77bb502892bbff788cab44fd1502"
+        },
+        "date": 1796162533798,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7390654999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.712, 0.719, 0.739, 0.744, 0.744 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.443476,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.359, 16.367, 16.443, 16.485, 16.510 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.173722,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.298, 101.855, 102.174, 102.384, 102.451 ms"
           }
         ]
       }
