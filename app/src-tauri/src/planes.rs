@@ -498,6 +498,8 @@ pub struct Held {
     /// sweeper's steps of each thing they hear, and by a cut or a claim. Started with the
     /// sweeper, where the registry was told where events go; stopped before it.
     repos_events: Mutex<Option<Arc<crate::reposevents::Emitter>>>,
+    /// Its telling of the folders a cut or a claim moved (D28.15), while it has a sweeper.
+    folders_told: Mutex<Option<purlis_core::foldermoved::Telling>>,
     /// How many folders a cut or a claim had its sweeper read again: for a test to see the
     /// refresh was handed before it waits for the run.
     #[cfg(test)]
@@ -2976,9 +2978,14 @@ impl Held {
         // Nobody is told of its standing any more (H6c).
         purlis_core::planegit::tell_when_standing_moves(&self.root, None);
         // No folder of it is read again for a cut or a claim past here.
-        purlis_core::foldermoved::tell_when_a_folder_moves(&self.root, None);
-        // Its Repos view's events stop first, and are waited for: nothing assembles the model
-        // past here.
+        drop(
+            self.folders_told
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take(),
+        );
+        // Its Repos view's events stop: nothing assembles the model past here. Its thread is
+        // joined by whoever lets go of the emitter last.
         let events = self
             .repos_events
             .lock()
@@ -3132,8 +3139,9 @@ impl Held {
     /// **`folder` moved: a cut made it, or a chat claimed it** (D28.15): its sweeper reads it
     /// again, at once. This is a refresh, not a project open: it is handed as
     /// `Trigger::ProjectOpened` only because that is the trigger that runs at once and cache
-    /// only, asking no forge, as D28.9's re-read is. Scoped to the one folder, which its chat
-    /// holds, so the run proposes nothing removable and writes no Removed line.
+    /// only, asking no forge, as D28.9's re-read is. Scoped to the one folder. Phase 1's
+    /// sweeper only proposes, so the run writes no Removed line; and a folder its chat stands
+    /// in or claims is read as held, never proposed (D28.6).
     fn read_folder_again(&self, folder: &purlis_core::sweep::Folder) {
         if let Some(sweeper) = self
             .sweeper
@@ -3181,10 +3189,13 @@ impl Held {
         }
     }
 
-    /// The generation of the last Repos view event sent (R-304); 0 before the first, and where
-    /// nothing follows the model.
-    pub fn repos_generation(&self) -> u64 {
-        self.repos_events().map_or(0, |events| events.generation())
+    /// **`read`'s answer, and the generation of the last Repos view event sent** (R-304), with
+    /// no event between them; 0 where nothing follows the model.
+    pub fn repos_answered<T>(&self, read: impl FnOnce() -> T) -> (u64, T) {
+        match self.repos_events() {
+            Some(events) => events.answering(read),
+            None => (0, read()),
+        }
     }
 
     /// Its emitter, for a test to drive and wait on, outside the plane's lock.
@@ -4592,14 +4603,18 @@ impl Planes {
             *held.sweeper.lock().unwrap_or_else(PoisonError::into_inner) = starts(&held);
             // A folder its cut made, or a chat claimed, is read again at once (D28.15).
             let told = Arc::downgrade(&held);
-            purlis_core::foldermoved::tell_when_a_folder_moves(
-                held.root(),
-                Some(Arc::new(move |folder| {
-                    if let Some(held) = told.upgrade() {
-                        held.read_folder_again(folder);
-                    }
-                })),
-            );
+            *held
+                .folders_told
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) =
+                Some(purlis_core::foldermoved::tell_when_a_folder_moves(
+                    held.root(),
+                    Arc::new(move |folder| {
+                        if let Some(held) = told.upgrade() {
+                            held.read_folder_again(folder);
+                        }
+                    }),
+                ));
         }
         // The picker's first answer, read ahead on a thread of its own (h19): a `Weak`, so a
         // plane closed meanwhile is not kept alive for it.
@@ -6908,6 +6923,7 @@ impl Planes {
             autosave: Mutex::new(Some(autosave)),
             sweeper: Mutex::new(None),
             repos_events: Mutex::new(None),
+            folders_told: Mutex::new(None),
             #[cfg(test)]
             read_again: std::sync::atomic::AtomicUsize::new(0),
             started_on,

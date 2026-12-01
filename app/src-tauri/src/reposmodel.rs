@@ -180,12 +180,10 @@ pub(crate) async fn answer(
     let held = planes.held(&plane)?;
     viewers.holds(window, &plane);
     crate::answer("repos_model", "reading the branch folders", move || {
-        // The generation first: the model read after it is as new as that event or newer, so
-        // a window patching from this answer misses nothing (R-304).
-        let generation = held.repos_generation();
+        let (generation, model) = held.repos_answered(|| assembled(held.sweeper_seen().as_ref()));
         Ok(ReposModel {
             generation,
-            ..assembled(held.sweeper_seen().as_ref())
+            ..model
         })
     })
     .await

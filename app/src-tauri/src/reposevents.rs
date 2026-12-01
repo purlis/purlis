@@ -38,8 +38,8 @@ pub(crate) type Sends = Arc<dyn Fn(&PlaneId, &ReposModelChanged) + Send + Sync>;
 pub(crate) type Reads = Box<dyn Fn() -> ReposModel + Send>;
 
 /// **Which windows hold the Repos view open**, by plane (R-305): a window that asked
-/// `repos_model` since it was last let go of. Managed by the app; a window destroyed is
-/// forgotten.
+/// `repos_model`, until the window is destroyed. A window has no way yet to say it closed the
+/// view; V3, which draws it, adds one.
 #[derive(Default)]
 pub struct Viewers {
     held: Mutex<HashMap<PlaneId, BTreeSet<String>>>,
@@ -80,6 +80,9 @@ struct Shared {
     state: Mutex<State>,
     moved: Condvar,
     generation: AtomicU64,
+    /// Held while an event is read, numbered and sent, and while `repos_model` reads its
+    /// answer: an answer is never newer than its generation's event and older than the next.
+    sending: Mutex<()>,
 }
 
 #[derive(Default)]
@@ -152,6 +155,14 @@ impl Emitter {
     )]
     pub(crate) fn measuring(&self, on: bool) {
         self.state().measuring = on;
+    }
+
+    /// **`read`'s answer, and the generation of the last event sent**, with no event read or
+    /// sent between them (R-304): a window patching from the answer misses no event and is
+    /// sent none it already holds.
+    pub(crate) fn answering<T>(&self, read: impl FnOnce() -> T) -> (u64, T) {
+        let _sending = lock(&self.shared.sending);
+        (self.generation(), read())
     }
 
     /// The generation of the last event sent; 0 before the first.
@@ -273,10 +284,9 @@ fn emitting(
             state.changed_at = None;
         }
         counts.enter(|| {
+            let _sending = lock(&shared.sending);
             let now = reads();
             if let Some(moved) = changes(last.as_ref(), &now) {
-                // Stepped before it is sent: a `repos_model` answered meanwhile carries this
-                // number with a model at least as new, so the window misses nothing (R-304).
                 let generation = shared.generation.fetch_add(1, Ordering::SeqCst) + 1;
                 sends(
                     plane,
