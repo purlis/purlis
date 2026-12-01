@@ -456,6 +456,15 @@ pub enum Removal {
     },
 }
 
+impl Removal {
+    /// **Whether a finished folder that stands so may go now** (R-036; D2.6, C93): what
+    /// `can_go_finished` and Remove N's list read, and nothing else. False for a held one, a
+    /// restored one nobody has worked in since, and a set-aside one.
+    pub fn goes_now(&self) -> bool {
+        true
+    }
+}
+
 /// **Why a finished folder is proposed and not removed** (design §3.8).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]

@@ -540,6 +540,36 @@ pub struct Facts {
     pub mark: Option<Marked>,
     /// What needs the person (rule 3).
     pub needs_you: Vec<FolderNeedsYou>,
+    /// How new it is, where it was cut or restored within the grace (design §3.3; D10.1,
+    /// D14.3): `None` once the grace has ended or its work is done. Its mover is phase 3's B3.
+    pub young: Option<Young>,
+    /// Neither trash place is on its filesystem (design §3.5, D14.1).
+    pub other_disk: bool,
+    /// Its failed removals, where any (design §3.9). Their mover is phase 3's B4.
+    pub failures: Option<Failures>,
+}
+
+/// **How new a folder is** (design §3.3; D10.1, D14.3, C40).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Young {
+    /// Somebody has worked in it since its cut or its Restore: a chat, a task, a commit.
+    pub worked_in: bool,
+    /// When its grace ends.
+    pub until: Timestamp,
+    /// The grace runs from a Restore, not a cut.
+    pub restored: bool,
+}
+
+/// **A folder's failed removals** (design §3.9; D7.22, D7.23).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failures {
+    /// How many in a row.
+    pub count: u8,
+    /// Why the last one failed.
+    pub last: crate::sweep::FailWhy,
+    /// The sweep will try again by itself; else it has stopped, and only the person's Try again
+    /// moves it.
+    pub retrying: bool,
 }
 
 /// **What the sweep read of a folder** (design §2.1): its own answer, held apart so every

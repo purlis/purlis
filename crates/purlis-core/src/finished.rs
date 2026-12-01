@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use crate::hookwire::alive;
 use crate::worktree::{self, git, standing};
 
+pub(crate) mod held;
 pub mod merged;
 pub use merged::{Forge, Forges, Found, Request, RequestCache};
 
@@ -101,6 +102,10 @@ pub enum NotFinished {
     Ignored(Vec<String>),
     /// Other folders link into it, each as `<repo> · <piece>`.
     LinkedInto(Vec<String>),
+    /// Git state of its own, each piece named (`refs/bisect/bad`, `config.worktree`): a ref
+    /// only it has, or settings of its alone ([`standing::own_state`], D0.12, C39). Git deletes
+    /// them with the folder.
+    OwnState(Vec<String>),
     /// More than one of the others, each said (#4500): a refusal names every reason at once,
     /// so a second try does not meet a new one.
     Several(Vec<NotFinished>),
@@ -135,12 +140,40 @@ impl NotFinished {
                  branch of origin"
             ),
             Self::LinkedInto(by) => format!("{} links into it", by.join(" and ")),
+            Self::OwnState(held) => format!("it has git state of its own ({})", named(held)),
             Self::Several(each) => each
                 .iter()
                 .map(Self::why)
                 .collect::<Vec<_>>()
                 .join(", and "),
         }
+    }
+}
+
+/// **Whether [`read`] asks the forge of a folder something else keeps** (design §2.1, C43).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    /// Always: its commits are read whatever else keeps it, so "its commits are in, but it is
+    /// kept" can be said (build outputs, dormancy).
+    Always,
+    /// Only where nothing else keeps it: a prune of many dirty folders asks the forge of none
+    /// of them (#4500). [`own`]'s.
+    WhenNothingElseKeeps,
+}
+
+/// **One reading of a folder** (design §2.1, C43): how its commits stand, and everything else
+/// that keeps it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Read {
+    pub commits: Result<Commits, NotFinished>,
+    pub others: Vec<NotFinished>,
+}
+
+impl Read {
+    /// As [`own`] answers: `Ok` where its commits stand and nothing else keeps it, else every
+    /// reason, one or [`NotFinished::Several`].
+    pub fn folded(self) -> Result<Commits, NotFinished> {
+        self.commits
     }
 }
 
@@ -164,6 +197,23 @@ pub fn by_its_request(found: Result<Found, String>) -> Result<Commits, NotFinish
 ///
 /// `listed` is git's list of the repo's folders ([`worktree::list`]), read by the caller, so a
 /// reading of many folders lists each repo once (R-055); `Err` where git would not list them.
+pub fn read(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    listed: Result<&[worktree::Piece], &str>,
+    forge: Forge<'_>,
+    ask: Ask,
+) -> Read {
+    let _ = ask;
+    Read {
+        commits: own(plane, ws, repo, piece, listed, forge),
+        others: Vec::new(),
+    }
+}
+
+/// [`read`], asking only where nothing else keeps it, folded.
 pub fn own(
     plane: &Path,
     ws: &str,

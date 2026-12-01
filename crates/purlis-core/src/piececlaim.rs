@@ -68,6 +68,9 @@ pub struct Live {
     /// Whether its program runs here now. Not yet: it is restoring after a restart, or waiting
     /// to start again, and whether it still works cannot be told.
     pub back: bool,
+    /// Its title, as the window shows it, where the app knows it: chat-chosen text, so it is
+    /// data, said only through [`crate::finished::held`]'s cleaning (D28.14).
+    pub title: Option<String>,
 }
 
 /// What a chat would do in a branch folder, as a refusal names it.

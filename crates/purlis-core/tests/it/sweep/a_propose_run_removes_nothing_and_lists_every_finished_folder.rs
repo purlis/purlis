@@ -3,9 +3,9 @@
 
 //! **A propose run removes nothing and lists every finished folder** (R-565, R-051's and
 //! R-053's run-level halves): across two workspaces in one run, a folder on its base and one a
-//! squash merge carried are proposed; one with uncommitted work and one an open chat stands in
-//! are kept with their reasons; every folder stays on disk and in git's list, and nothing is
-//! written through `Records`.
+//! squash merge carried are proposed; one an open chat stands in is listed as finished and held
+//! (D28.6, F1.1); one with uncommitted work is kept with its reason; every folder stays on disk
+//! and in git's list, and nothing is written through `Records`.
 
 use purlis_core::dispatchplace::OpenChats;
 use purlis_core::finished::NotFinished;
@@ -82,6 +82,12 @@ fn a_propose_run_removes_nothing_and_lists_every_finished_folder() {
                 folder("beta", "site", "carried"),
                 Removal::Proposed(Because::NotChosenYet)
             ),
+            (
+                folder("beta", "site", "held"),
+                Removal::Held {
+                    by: "a chat".to_owned()
+                }
+            ),
         ]
     );
     let mut kept = swept.kept.clone();
@@ -92,10 +98,6 @@ fn a_propose_run_removes_nothing_and_lists_every_finished_folder() {
             (
                 folder("alpha", "api", "dirty"),
                 Kept::Not(NotFinished::Uncommitted(vec!["README.md".to_owned()]))
-            ),
-            (
-                folder("beta", "site", "held"),
-                Kept::Held("an open chat stands in it".to_owned())
             ),
         ]
     );

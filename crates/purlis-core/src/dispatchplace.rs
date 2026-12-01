@@ -2584,6 +2584,7 @@ fn kept_for(not: &crate::finished::NotFinished, into: &mut Vec<dispatchrecord::K
         Not::ClosedNotOnOrigin(_) => Kept::ClosedNotOnOrigin,
         Not::Ignored(_) => Kept::Ignored,
         Not::LinkedInto(_) => Kept::LinkedInto,
+        Not::OwnState(_) => Kept::OwnGitState,
     };
     if !into.contains(&kind) {
         into.push(kind);
@@ -2666,6 +2667,7 @@ pub fn tidy_at_open(
                         id: chat.id.clone()?,
                         chat: chat.number,
                         back: false,
+                        title: None,
                     })
                 })
                 .collect(),
