@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796118548873,
+  "lastUpdate": 1796119493209,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -64176,6 +64176,48 @@ window.BENCHMARK_DATA = {
             "value": 102.05502,
             "unit": "ms",
             "extra": "median of 5 runs: 101.614, 101.908, 102.055, 102.133, 102.353 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "25418d8afda7ec256019acbaa2c6cd0889fbd42a",
+          "message": "Runner image base: pin it by digest (#8458)\n\nThe runner image's base of 46ec5cbead482793b90136b63b5b86b2b1489aa0, built, pushed and attested by https://github.com/purlis/purlis/actions/runs/46452424995, checked to\npull by digest without signing in. Merging this makes every build of the runner image\nstart from it instead of asking Ubuntu's archive (#8248).\n\nCo-authored-by: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-01T08:34:06Z",
+          "tree_id": "1a87d28254336953fd4d7035a04a70c5e2854847",
+          "url": "https://github.com/purlis/purlis/commit/25418d8afda7ec256019acbaa2c6cd0889fbd42a"
+        },
+        "date": 1796119484852,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6908425,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.682, 0.683, 0.691, 0.709, 0.721 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.559312499999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.376, 16.436, 16.559, 16.633, 16.755 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.7577245,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.253, 101.253, 101.758, 101.858, 101.949 ms"
           }
         ]
       }
