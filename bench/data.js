@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796123431632,
+  "lastUpdate": 1796123970991,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -64386,6 +64386,48 @@ window.BENCHMARK_DATA = {
             "value": 102.1163865,
             "unit": "ms",
             "extra": "median of 5 runs: 101.105, 101.457, 102.116, 102.188, 103.323 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b2e06aa2962788ac0d371f7dfaaacaada4b09e8e",
+          "message": "Code send follow-ups: a fetch stalls from its first byte, a send whose every byte went is not said stalled, Cancel keeps a landed outcome (#8497, #8498, #8501, #8512) (#8525)\n\n* A fetch back from a runner stalls from its first byte, and says it was a fetch (#8497)\n\nThe runner opens a fetch's stream before it bundles, so its first byte is waited for under the\nfetch's whole time; after it, nothing coming for STALLS_AFTER ends the fetch, said as a stalled\nfetch from the runner (code::copy_fetched, code::Direction). The stream itself has STALLS_AFTER to\nopen. Recorded in ADR 0078's amendment of 2026-12-01.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8R009RQ3Z4SG6VABZKEZZ2F\nPurlis-Persona: steward\n\n* ADR 0078 amendment and changelog fragment for #8497\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8R009RQ3Z4SG6VABZKEZZ2F\nPurlis-Persona: steward\n\n* Code send nits: a small send's unit decided, and NotSent's unread fields not carried (#8498)\n\nrunnercode::send carried a send's cause and Cancel into a NotSent that whole_if_refused turns\ninto a String, reading only refused; both are already said on the step's line and in the words,\nso only refused is carried. Progress stays in whole MiB and silent under 2 MiB: such a send is\ngone in about a second; recorded in stepWords.ts and ADR 0078's amendment.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8R009RQ3Z4SG6VABZKEZZ2F\nPurlis-Persona: steward\n\n* A send whose every byte went waits for the runner's answer, never said stalled (#8501)\n\nA shut that does not finish within STALLS_AFTER after the last byte was written is no stall: the\nrunner may hold every byte, and one of 1.103 or later takes a send of its named length. The send\nnow waits for the runner's answer within its whole time, holding its stream until then\n(write_the_bundle). Recorded in ADR 0078's amendment of 2026-12-01.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8R009RQ3Z4SG6VABZKEZZ2F\nPurlis-Persona: steward\n\n* A transfer keeps an outcome that lands as Cancel comes, and a fetch's Cancel is pinned (#8512)\n\nAfter its abort, transfer() waits for the outcome channel to close: an outcome the transfer sent\nfirst is kept (the runner may have taken the send whole), and only a transfer the abort stopped\nis said cancelled. recv(), not try_recv(): an outcome sent in the step under way when the Cancel\nwas seen would otherwise be missed. The fetch's Cancel, through the same transfer, is pinned by\na test. The changelog fragment names #8495 and #8496.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8R009RQ3Z4SG6VABZKEZZ2F\nPurlis-Persona: steward\n\n* The Cancel fragment names #8495 and #8496 (#8512)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8R009RQ3Z4SG6VABZKEZZ2F\nPurlis-Persona: steward\n\n* A fetch's stall test makes its pipe through the fork lock, and the ADR names why a fetch's stream opens at once (#8497)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8R009RQ3Z4SG6VABZKEZZ2F\nPurlis-Persona: steward\n\n* Review of #8525: a send's shut is waited for, and a transfer leaves nothing running (#8501, #8512)\n\nThe host reads a send to its end, and held.bytes refuses only a short one, so a shut given up on\nafter STALLS_AFTER never had the host take the send: in Yamux 0.14.1 a shut waits only while the\ncommand queue is full, and nothing queues the FIN again. The shut is now awaited, bounded by the\nsend's time and grace. transfer() aborts its task however it ends, so one out of its time (a fetch\nat its first read) is not left holding its stream, and the wait after a Cancel's abort is held to\nANSWER_WITHIN. The fetch stall test is bounded from outside.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8R009RQ3Z4SG6VABZKEZZ2F\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T10:11:34Z",
+          "tree_id": "94296d4f6e755eb96a6ca0f38c8530a5c31bdfae",
+          "url": "https://github.com/purlis/purlis/commit/b2e06aa2962788ac0d371f7dfaaacaada4b09e8e"
+        },
+        "date": 1796123963401,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.34957249999999995,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.337, 0.338, 0.350, 0.363, 0.370 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3479855,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.127, 16.301, 16.348, 16.354, 16.507 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.7474225,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.785, 101.573, 102.747, 102.957, 103.013 ms"
           }
         ]
       }
