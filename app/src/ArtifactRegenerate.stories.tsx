@@ -11,7 +11,7 @@ import { expect, userEvent, waitFor, within } from "storybook/test";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { ArtifactRegenerate as About, ArtifactRegenerated } from "./bindings";
 import { ArtifactRegenerate } from "./ArtifactRegenerate";
-import { expectFocusInSight } from "./stories.testkit";
+import { expectFocusInSight, untilFocused } from "./stories.testkit";
 
 const READY: About = {
   has_command: true,
@@ -89,10 +89,8 @@ export const AsksAgain: Story = {
       // run (#7923). The pointer leaves it here, as in `Failed`.
       const regenerate = bar.getByRole("button", { name: "Regenerate" });
       await userEvent.unhover(regenerate);
-      await waitFor(() => {
-        expect(regenerate).not.toHaveAttribute("data-hovered");
-        expect(regenerate).toHaveFocus();
-      });
+      await waitFor(() => expect(regenerate).not.toHaveAttribute("data-hovered"));
+      await untilFocused(() => regenerate, "Esc gives the focus back to Regenerate");
       await new Promise((r) => setTimeout(r, 50));
       if (bar.getByRole("button", { name: "Regenerate" }).hasAttribute("data-hovered"))
         debug7923Hovered++;
