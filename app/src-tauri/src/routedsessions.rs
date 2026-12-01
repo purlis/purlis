@@ -371,6 +371,21 @@ impl RoutedSessions {
         )
     }
 
+    /// What every pool owes back, fetched as the window's focus fetches it (#8549): under the
+    /// fetch lock, each pool's with what is owed from it.
+    #[cfg(test)]
+    pub(crate) fn fetches_back_what_is_owed(&self) -> Vec<String> {
+        let _one_at_a_time = lock(&self.shared.fetching);
+        fetch_back_all(
+            &self.shared,
+            &self.on_pools,
+            &self.fetch_from,
+            &self.to_a_pool,
+            &self.draining_of,
+            &self.chats_kept,
+        )
+    }
+
     /// Waits for the put back's let-go pass ([`SessionHost::browsers_put_back`]) to have run.
     #[cfg(test)]
     pub(crate) fn let_go_has_run(&self) {
