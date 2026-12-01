@@ -58,7 +58,7 @@ tempfile = "3"
 portable-pty = "0.9"
 
 [workspace.lints.rust]
-# `deny`, not `forbid`, for exactly five audited blocks and one audited module, each by the
+# `deny`, not `forbid`, for exactly six audited blocks and one audited module, each by the
 # operator's ruling:
 # 1. `purlis_core::executor::inherit_nothing_else`, the `pre_exec` that closes every inherited
 #    descriptor in an extension's program (2026-09-23: "Allow one audited block");
@@ -75,8 +75,11 @@ portable-pty = "0.9"
 # 6. `purlis_same_user`'s `win_ffi`, the Windows-only module of Win32 security and process calls
 #    behind "this user's alone" there (D27.4, 2026-11-30, #8278: a sixth audited module), and
 #    the NTFS change time G1's ruling allowed (D27.1, #8346), kept in it.
+# 7. `purlis_same_user`'s `volume::apple::call`, the one `getattrlist(ATTR_VOL_UUID)` call that
+#    names the volume a clone is on, which a clone's key holds in place of `st_dev` (2026-11-30
+#    and 2026-12-01, #8359: a single call behind a safe wrapper, as for `proc_pidinfo`).
 # `forbid` cannot be allowed anywhere, even there.
-# `crates/purlis-core/tests/it/six_unsafe_blocks.rs` fails the build if `unsafe` or an allow of
+# `crates/purlis-core/tests/it/seven_unsafe_blocks.rs` fails the build if `unsafe` or an allow of
 # this lint appears anywhere else.
 unsafe_code = "deny"
 

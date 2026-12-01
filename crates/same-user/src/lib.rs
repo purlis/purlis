@@ -20,6 +20,8 @@
 //!   it, which is how the app holding a project's hook socket is found (#1542).
 //! - [`inside_a_chat`]: whether a process runs inside a chat (its program, its session, or
 //!   below it), for `charterd`'s refusal of a person's scope to a chat's processes (FD-27).
+//! - [`volume::uuid_of`]: the UUID of the volume a folder is on, which a clone's key names in
+//!   place of `st_dev`, which a reboot deals out again (#8359).
 //!
 //! **An unmapped uid is nobody's.** Inside a user namespace, a uid the namespace does not map
 //! reads as the overflow uid (`/proc/sys/kernel/overflowuid` on Linux, 65534 by default),
@@ -47,6 +49,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsE
 use std::path::Path;
 
 mod ancestry;
+pub mod volume;
 pub use ancestry::{
     MOST_GENERATIONS, NotOurHost, Parents, boot_time_in, inside_a_chat, judge, session_of,
     stat_parent, time_of_day, walk,
