@@ -154,30 +154,36 @@ fn said(out: &Output) -> String {
 
 #[test]
 fn a_chat_s_prune_without_the_app_keeps_every_branch_and_says_so() {
+    const CHAT: (&str, &str) = ("PURLIS_CHAT_ULID", "01K6Z3V9QJ8M4T2W7XB5RC0DEF");
     for (case, sentence) in [
         ("a chat", "the purlis app is not open"),
         ("no data home", "purlis has no data folder on this machine"),
+        (
+            "a chat with no data home",
+            "purlis has no data folder on this machine",
+        ),
     ] {
         let p = Project::new();
         let one = p.cut("fix-one");
         let two = p.cut("fix-two");
-        let out = if case == "a chat" {
-            p.purlis_with(
-                &p.data,
-                &[("PURLIS_CHAT_ULID", "01K6Z3V9QJ8M4T2W7XB5RC0DEF")],
-            )
+        let chat: &[(&str, &str)] = if case.starts_with("a chat") {
+            &[CHAT]
+        } else {
+            &[]
+        };
+        // A data home inside a git work tree is no data home (ADR 0075 §6).
+        let inside = p.clone.join("data-home");
+        std::fs::create_dir_all(&inside).unwrap();
+        let data = if case.contains("no data home") {
+            &inside
+        } else {
+            &p.data
+        };
+        let out = p
+            .purlis_with(data, chat)
             .args(["wt", "prune", "-w", "alpha"])
             .output()
-            .unwrap()
-        } else {
-            // A data home inside a git work tree is no data home (ADR 0075 §6).
-            let inside = p.clone.join("data-home");
-            std::fs::create_dir_all(&inside).unwrap();
-            p.purlis_with(&inside, &[])
-                .args(["wt", "prune", "-w", "alpha"])
-                .output()
-                .unwrap()
-        };
+            .unwrap();
         let text = said(&out);
         assert!(out.status.success(), "{case}: {text}");
         assert!(!one.exists() && !two.exists(), "{case}: removed: {text}");

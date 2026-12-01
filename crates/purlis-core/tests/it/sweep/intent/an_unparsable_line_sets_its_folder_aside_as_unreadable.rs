@@ -57,8 +57,31 @@ fn an_unparsable_line_sets_its_folder_aside_as_unreadable() {
     assert!(!one.exists() && !two.exists());
     assert!(answered.failed.is_empty(), "{:?}", answered.failed);
 
+    // A mark that cannot be read and names no folder may be any folder's: every one is held.
+    let f = support::plane_with_clone("api");
+    let held = cut(&f.plane, "alpha", "api", "held");
+    let (s, _) = state();
+    s.records.ready().unwrap();
+    std::fs::write(
+        s.records
+            .file_of(ulid::Ulid::from_parts(1_764_000_000_000, 11)),
+        "garbage\n",
+    )
+    .unwrap();
+    let (answered, said) = swept(&f.plane, every(&["alpha"]), Mode::Auto, &s.records);
+    assert!(held.is_dir(), "{said:?}");
+    assert!(answered.removed.is_empty(), "{answered:?}");
+    assert!(matches!(
+        answered.proposed.as_slice(),
+        [(_, Removal::Proposed(Because::StateUnwritable(_)))]
+    ));
+
     // An intent record that cannot be read at all holds every folder: a mark file this user
-    // may not read, while the records can still be written.
+    // may not read, while the records can still be written. (Root reads any file, so there
+    // this case says nothing and is passed by.)
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
     let f = support::plane_with_clone("api");
     let held = cut(&f.plane, "alpha", "api", "held");
     let (s, _) = state();

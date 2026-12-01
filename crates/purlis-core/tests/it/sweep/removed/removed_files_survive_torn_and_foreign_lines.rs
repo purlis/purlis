@@ -141,14 +141,17 @@ fn removed_files_survive_torn_and_foreign_lines() {
         ),
     )
     .unwrap();
-    records
-        .step(
-            &n,
-            Step::Removed {
-                ts: "2026-11-29T10:00:00Z".to_owned(),
-            },
-        )
-        .unwrap();
+    // Written, and the writer told the mark now cannot be read (the old tail is a whole line).
+    assert!(
+        records
+            .step(
+                &n,
+                Step::Removed {
+                    ts: "2026-11-29T10:00:00Z".to_owned(),
+                },
+            )
+            .is_err()
+    );
     let text = std::fs::read_to_string(records.file_of(n.id)).unwrap();
     assert!(text.ends_with("\"step\":\"removed\",\"ts\":\"2026-11-29T10:00:00Z\"}\n"));
     assert!(

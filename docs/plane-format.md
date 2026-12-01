@@ -10142,15 +10142,16 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
 - **Private:** the folders are `0700` and the files `0600`, this user's alone, opened through
   their folder's held descriptor and never through a link (`purlis_same_user::PrivateDirectory`).
   A chat's sandbox reads app state and never writes it. Unix only (D27.2).
-- **Status:** **internal**. Written by `purlis worktree prune` at the person's terminal (A2.1);
-  the steps between `marked` and `removed`, the trash and recovery's full table are A2.2's to
-  A4.2's.
+- **Status:** **internal**. Written by `purlis worktree prune`, at the person's terminal and
+  brokered by the app, which runs recovery's first jobs before it removes (A2.1). The sweeper
+  reads it and writes no mark before phase 3. The steps between `marked` and `removed`, the trash
+  and recovery's full table are A2.2's to A4.2's.
 - **Tier:** Machine, device-bound, transient — this machine's removals while they run, and their
   record until they expire; nothing rebuilds a mark file, and `open/` is rebuilt from them.
 - **Written by:** `sweep::intent::StateRecords` (`Records::step`, `lock_mark`) and
   `sweep::intent::recover`: only the person's processes.
-- **Removed by:** nothing yet: expiry of whole mark files that ended more than 30 days ago is
-  R1.2's.
+- **Removed by:** nothing yet: expiry of whole mark files that ended more than 30 days ago,
+  with their `<mark>.lock`, is R1.2's.
 - **Git:** outside every project, in the data home.
 
 ### `<data>/app-state/<clone key>/reserve`

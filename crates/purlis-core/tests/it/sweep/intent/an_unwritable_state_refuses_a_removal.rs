@@ -93,5 +93,13 @@ fn an_unwritable_state_refuses_a_removal() {
     std::fs::create_dir_all(fenced.parent().unwrap()).unwrap();
     std::fs::write(&fenced, "not a folder").unwrap();
     assert!(purlis_core::appstate::kept_here(&g.plane));
-    assert!(purlis_core::prune::records_for(&g.plane, false, false).is_err());
+    assert!(
+        purlis_core::prune::records_for(
+            &g.plane,
+            false,
+            false,
+            "2026-11-29T09:00:00Z".parse().unwrap()
+        )
+        .is_err()
+    );
 }

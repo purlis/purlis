@@ -119,15 +119,19 @@ pub fn marks_its_folder(lines: &[IntentLine], gone: impl Fn(&Place) -> bool) -> 
     {
         return None;
     }
-    let last = lines
-        .iter()
-        .rev()
-        .find(|line| line.step.kind() != StepKind::ForwardFailed)?;
-    match &last.step {
+    match &last_step(lines)?.step {
         Step::Released { .. } | Step::Deleted { .. } => None,
         Step::SetAside { at, .. } if gone(at) => None,
         _ => Some(marked.folder()),
     }
+}
+
+/// A mark's last line that is a step: `forward_failed` is a count on the mark, not a step.
+fn last_step(lines: &[IntentLine]) -> Option<&IntentLine> {
+    lines
+        .iter()
+        .rev()
+        .find(|line| line.step.kind() != StepKind::ForwardFailed)
 }
 
 /// **Whether a chat finds `folder` being removed** (R-106, D7.9): one `stat` of its open
@@ -333,15 +337,11 @@ impl StateRecords {
             return Ok(Vec::new());
         };
         let mut found = Vec::new();
-        for entry in std::fs::read_dir(dir.path())? {
-            let entry = entry?;
-            if !entry.file_type()?.is_file() {
-                continue;
-            }
-            let Some(id) = entry
-                .file_name()
-                .to_str()
-                .and_then(|name| name.strip_suffix(".jsonl"))
+        // Listed through the held folder; each mark file is opened through it, never through a
+        // link, and one that is a link or not a file is an error (the caller holds).
+        for name in dir.names()? {
+            let Some(id) = name
+                .strip_suffix(".jsonl")
                 .and_then(|stem| stem.parse::<ulid::Ulid>().ok())
             else {
                 continue;
@@ -363,6 +363,14 @@ impl StateRecords {
         let Some(root) = root else {
             return false;
         };
+        // Only a plain path below its root is read: one that climbs out, or is absolute, is
+        // never taken for gone.
+        let below = std::path::Path::new(&place.path)
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)));
+        if !below {
+            return false;
+        }
         matches!(
             std::fs::symlink_metadata(root.join(&place.path)),
             Err(why) if why.kind() == io::ErrorKind::NotFound
@@ -406,7 +414,7 @@ impl StateRecords {
     /// `wants`, and where not, removed if it is this mark's (another mark's is never touched).
     fn set_marker(&self, id: ulid::Ulid, folder: &Folder, wants: bool) -> io::Result<()> {
         let holds = self.marker_of(folder)?;
-        let mine = holds.as_deref() == Some(id.to_string().as_str());
+        let mine = holds.as_deref().map(str::trim) == Some(id.to_string().as_str());
         if wants && !mine {
             return self.spending_reserve(|| {
                 let dir = self
@@ -469,9 +477,13 @@ impl Records for StateRecords {
         self.spending_reserve(|| self.append(&line))?;
         match self.read(mark.id)? {
             Some(MarkFile::Lines(lines)) => self.mark_as(mark.id, &lines),
-            // The line is written; a torn tail before it now reads as a whole line that
-            // does not parse, so the mark is unreadable and its marker stays as it is.
-            Some(MarkFile::Unreadable(_)) => Ok(()),
+            // The line is written, and a torn tail before it now reads as a whole line that
+            // does not parse: the mark is unreadable, its marker stays as it is, and the
+            // caller holds (D26.11).
+            Some(MarkFile::Unreadable(_)) => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("the intent record of {} cannot be read", mark.id),
+            )),
             None => Err(io::Error::other(format!(
                 "the intent record of {} is not there after its append",
                 mark.id
@@ -514,16 +526,12 @@ impl Records for StateRecords {
             let Some(folder) = folder_of(&lines) else {
                 continue;
             };
-            let ended = lines
-                .iter()
-                .rev()
-                .find(|line| line.step.kind() != StepKind::ForwardFailed)
-                .is_some_and(|line| {
-                    matches!(
-                        line.step.kind(),
-                        StepKind::Released | StepKind::Deleted | StepKind::Cleared
-                    )
-                });
+            let ended = last_step(&lines).is_some_and(|line| {
+                matches!(
+                    line.step.kind(),
+                    StepKind::Released | StepKind::Deleted | StepKind::Cleared
+                )
+            });
             if folder.ws == ws && !ended {
                 open.push(Mark { id, folder });
             }
@@ -693,37 +701,23 @@ pub fn recover(records: &StateRecords, ts: &str) -> io::Result<Recovered> {
 }
 
 /// Every open marker under `<state>/removing/open`, with the id it holds; one that does not
-/// hold an id is passed by. No link is followed.
+/// hold an id is passed by. Each folder is listed and opened through its parent's held
+/// descriptor, never through a link.
 fn markers(records: &StateRecords) -> io::Result<Vec<(Folder, ulid::Ulid)>> {
-    let open = records.state.join(DIR).join(OPEN);
-    let mut found = Vec::new();
-    let dirs = |at: &Path| -> io::Result<Vec<(String, PathBuf)>> {
-        let entries = match std::fs::read_dir(at) {
-            Ok(entries) => entries,
-            Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(why) => return Err(why),
-        };
-        let mut each = Vec::new();
-        for entry in entries {
-            let entry = entry?;
-            if entry.file_type()?.is_dir()
-                && let Ok(name) = entry.file_name().into_string()
-            {
-                each.push((name, entry.path()));
-            }
-        }
-        Ok(each)
+    let Some(removing) = records.removing(false)? else {
+        return Ok(Vec::new());
     };
-    for (ws, at_ws) in dirs(&open)? {
-        for (repo, at_repo) in dirs(&at_ws)? {
-            for entry in std::fs::read_dir(&at_repo)? {
-                let entry = entry?;
-                if !entry.file_type()?.is_file() {
-                    continue;
-                }
-                let Ok(piece) = entry.file_name().into_string() else {
-                    continue;
-                };
+    let open = match removing.open_dir(OPEN, false) {
+        Ok(open) => open,
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(why) => return Err(why),
+    };
+    let mut found = Vec::new();
+    for ws in open.names()? {
+        let at_ws = open.open_dir(&ws, false)?;
+        for repo in at_ws.names()? {
+            let at_repo = at_ws.open_dir(&repo, false)?;
+            for piece in at_repo.names()? {
                 let folder = Folder {
                     ws: ws.clone(),
                     repo: repo.clone(),

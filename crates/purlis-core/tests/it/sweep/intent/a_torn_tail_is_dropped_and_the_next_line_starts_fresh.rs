@@ -30,10 +30,13 @@ fn a_torn_tail_is_dropped_and_the_next_line_starts_fresh() {
     };
     assert_eq!(kinds(&s), [StepKind::Marked], "read without its tail");
 
-    // The next append starts on a line of its own.
-    s.records
-        .step(&m, Step::Removed { ts: TS.to_owned() })
-        .unwrap();
+    // The next append starts on a line of its own. The old tail then reads as a whole line
+    // that does not parse, so the writer is told the mark cannot be read, and holds.
+    assert!(
+        s.records
+            .step(&m, Step::Removed { ts: TS.to_owned() })
+            .is_err()
+    );
     let text = std::fs::read_to_string(&file).unwrap();
     let removed = format!(
         r#"{{"v":1,"mark":"{}","step":"removed","ts":"{TS}"}}"#,

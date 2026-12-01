@@ -190,10 +190,11 @@ fn remove_one(
     let unrecorded = asked.records.unrecorded();
     let marked = marked_of(plane, asked, now, one, unrecorded.is_some());
     // The mark's lock, then `marked`: recorded first, or not removed at all (fail closed).
-    let mut _held = None;
+    // Held to the end of the removal: dropping it lets go of the mark.
+    let mut held = None;
     if unrecorded.is_none() {
         match asked.records.lock_mark(&mark) {
-            Ok(Some(held)) => _held = Some(held),
+            Ok(Some(lock)) => held = Some(lock),
             Ok(None) => {
                 say(Say::Fail(
                     format!("{named}: another process holds its new mark's lock").into(),
@@ -247,7 +248,7 @@ fn remove_one(
         say(line);
     }
     let ts = now.to_string();
-    match outcome {
+    let went = match outcome {
         Err(why) => {
             say(Say::Fail(format!("{named}: {why}").into()));
             if unrecorded.is_none()
@@ -271,7 +272,10 @@ fn remove_one(
             }
             Went::Removed(Box::new(marked.removed_line(mark.id, fate)))
         }
-    }
+    };
+    // The mark is let go of only once its last line is written.
+    drop(held);
+    went
 }
 
 /// **`one`'s `marked` line** (R-103), read before anything moves: its branch and the base

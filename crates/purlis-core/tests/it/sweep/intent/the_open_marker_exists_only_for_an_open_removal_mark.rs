@@ -62,6 +62,11 @@ fn the_open_marker_exists_only_for_an_open_removal_mark() {
         ),
         ("set aside, gone", vec![set_aside("trash/gone")], false),
         (
+            "set aside at a place that climbs out of its root: never read as gone",
+            vec![set_aside("../not-there")],
+            true,
+        ),
+        (
             "set aside after removed",
             vec![Step::Removed { ts: ts() }, set_aside("trash/kept")],
             false,

@@ -34,11 +34,16 @@ fn a_rebuild_leaves_the_marker_of_a_mark_locked_elsewhere() {
         !marker(&state, &held).exists(),
         "no marker is added for a mark another holds"
     );
-    // A stray marker for it, as a step 4 just made it: left as it is.
+    // A stray marker for it, as a step 4 just made it (with a newline after its id, as a
+    // hand or another writer may leave it): left as it is.
     std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700)
         .create(marker(&state, &held).parent().unwrap())
         .unwrap();
-    std::fs::write(marker(&state, &held), mark("fix-held", 7).id.to_string()).unwrap();
+    std::fs::write(
+        marker(&state, &held),
+        format!("{}\n", mark("fix-held", 7).id),
+    )
+    .unwrap();
     recover(&records, TS).unwrap();
     assert!(marker(&state, &held).exists(), "and none is removed");
 

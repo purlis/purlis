@@ -40,20 +40,31 @@ pub struct Asked<'a> {
     pub records: &'a dyn crate::sweep::Records,
 }
 
-/// **The records a prune writes** (R-061, R-135, B-11), for the project at `root`: the
-/// terminal's, and the app's brokered one. A chat's that no app brokered (`a_chat`) records
-/// nothing: the app is not open to broker it. With no
-/// data home at all (`appstate::kept_here` false) nothing is recorded either. Otherwise the
-/// project's app state is made where it is not yet ([`crate::appstate::made`], as today) and
-/// the removal is recorded there; a dry run writes nothing, so it is only read. `Err` with why
-/// where the state cannot be made or written: the prune is refused, `StateUnwritable`, and
-/// never falls to the unrecorded path.
+/// **The records a prune writes** (R-061, R-135, B-11, R-107), for the project at `root`, at
+/// `now`: the terminal's, and the app's brokered one.
+///
+/// - With no data home at all (`appstate::kept_here` false), nothing is recorded, for a chat
+///   and the person alike, and a dry run proposes with that reason.
+/// - A chat's that no app brokered (`a_chat`) records nothing: the app is not open to broker it.
+/// - Otherwise the project's app state is made where it is not yet ([`crate::appstate::made`], as
+///   today; a state folder not made yet is never read as no data home), the reserve is made, and
+///   recovery's first jobs run ([`crate::sweep::intent::recover`]): `open/` rebuilt and a mark
+///   left at `marked` released, each only under its lock. A dry run writes nothing, so it only
+///   reads.
+///
+/// `Err` with why where the state cannot be made, written or recovered: the prune is refused,
+/// `StateUnwritable`, and never falls to the unrecorded path. A full disk is not that: the
+/// records are answered, and each mark the run tries fails as `DiskFull` (R-134).
 pub fn records_for(
     root: &Path,
     a_chat: bool,
     dry_run: bool,
+    now: Timestamp,
 ) -> Result<Box<dyn crate::sweep::Records>, String> {
     use crate::sweep::{NotRecorded, Unrecorded};
+    if !crate::appstate::kept_here(root) {
+        return Ok(Box::new(NotRecorded(Unrecorded::NoDataHome)));
+    }
     if dry_run {
         #[cfg(unix)]
         if let Some(state) = crate::appstate::dir(root) {
@@ -64,20 +75,34 @@ pub fn records_for(
     if a_chat {
         return Ok(Box::new(NotRecorded(Unrecorded::NoApp)));
     }
-    if !crate::appstate::kept_here(root) {
-        return Ok(Box::new(NotRecorded(Unrecorded::NoDataHome)));
-    }
     #[cfg(unix)]
     {
         let state = crate::appstate::made(root)?;
         let records =
             crate::sweep::intent::StateRecords::at(&state).with_project(&crate::names::state(root));
-        records.ready().map_err(|why| why.to_string())?;
+        let full = |why: &std::io::Error| why.kind() == std::io::ErrorKind::StorageFull;
+        match records.ready() {
+            Err(why) if !full(&why) => return Err(why.to_string()),
+            _ => {}
+        }
+        crate::sweep::intent::recover(&records, &now.to_string()).map_err(|why| why.to_string())?;
         Ok(Box::new(records))
     }
     // Windows records no removal yet (D27.2): it removes as A1 did.
     #[cfg(not(unix))]
-    Ok(Box::new(crate::sweep::Counting::default()))
+    {
+        let _ = now;
+        Ok(Box::new(crate::sweep::Counting::default()))
+    }
+}
+
+/// What a prune or remove refused for its records says: [`crate::sweep::said::state_unwritable`],
+/// and that nothing was removed.
+pub fn refused_for_records(why: &str) -> String {
+    format!(
+        "{} Nothing was removed.",
+        crate::sweep::said::state_unwritable(why)
+    )
 }
 
 /// Who asks, as an open chat's hold on a folder is judged: the sweep's, which prune shares.

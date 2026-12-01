@@ -71,7 +71,13 @@ fn with_no_data_home_the_sweep_proposes_and_remove_keeps_the_branch() {
         purlis_core::appstate::dir(&g.plane).is_none(),
         "not made yet"
     );
-    let records = purlis_core::prune::records_for(&g.plane, false, false).unwrap();
+    let records = purlis_core::prune::records_for(
+        &g.plane,
+        false,
+        false,
+        "2026-11-29T09:00:00Z".parse().unwrap(),
+    )
+    .unwrap();
     assert!(records.unrecorded().is_none(), "recorded, not today's path");
     let mut said = Vec::new();
     let code = purlis_core::prune::prune(

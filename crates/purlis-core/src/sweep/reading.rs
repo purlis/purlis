@@ -172,7 +172,8 @@ pub(crate) fn run_through(
         }
     };
     let because = match (asked.records.unrecorded(), asked.records.newer_version()) {
-        (Some(_), _) => Because::NoDataFolder,
+        (Some(super::Unrecorded::NoDataHome), _) => Because::NoDataFolder,
+        (Some(super::Unrecorded::NoApp), _) => Because::NotChosenYet,
         (None, Ok(true)) => Because::NewerVersion,
         (None, Ok(false)) => Because::NotChosenYet,
         (None, Err(why)) => Because::StateUnwritable(why.to_string()),
@@ -274,8 +275,21 @@ fn set_aside_unreadable(
     reading: &mut Reading,
     say: &mut dyn FnMut(Say),
 ) -> Vec<(Folder, Removal)> {
-    let unreadable: Vec<Folder> = match asked.records.unreadable_marks(ws) {
-        Ok(marks) => marks.into_iter().filter_map(|mark| mark.folder).collect(),
+    let read = asked.records.unreadable_marks(ws).and_then(|marks| {
+        // A mark that cannot be read and names no folder may be any folder's: all are held.
+        match marks.iter().find(|mark| mark.folder.is_none()) {
+            Some(nameless) => Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!(
+                    "the record of removal {} cannot be read, and names no folder",
+                    nameless.id
+                ),
+            )),
+            None => Ok(marks.into_iter().filter_map(|mark| mark.folder).collect()),
+        }
+    });
+    let unreadable: Vec<Folder> = match read {
+        Ok(folders) => folders,
         Err(why) => {
             let why = why.to_string();
             say(Say::Fail(super::said::state_unwritable(&why).into()));
