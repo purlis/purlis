@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796132636474,
+  "lastUpdate": 1796135842237,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -3574,6 +3574,78 @@ window.BENCHMARK_DATA = {
             "value": 43,
             "unit": "ms",
             "extra": "median of 10 switches: 60, 33, 40, 43, 40, 43, 41, 43, 43, 44 ms; worst 60 ms; commit a7973c075f5a0dacd357f162069b69c1fdc21e5b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e48c23058e633bd20f209ec0fd6c733a46fdc883",
+          "message": "A branch folder's .git is held from the Edit tool by one glob, so chats stay under auto mode's limit (#8541)\n\n* A branch folder's .git is held from the Edit tool by one glob per .worktrees folder (#8532)\n\nEach branch folder's .git had a pair of Edit deny rules per spelling. A plane with 339 folders\nwrote 1,356 of them (206 KB), which took a chat's settings past the size Claude Code's auto mode\ncan send to its safety check, so every command asked the person. The sandbox still pins each\nfolder's .git by its own plain path; only the Edit tool's rules are folded into\n<…>/.worktrees/*/*/.git, a superset. A clone's own .git keeps its exact rules.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n* Review follow-ups for #8532: names_for keeps its doc comment, and the clone test checks the pin that is no branch folder's\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n* The git-folder pin test reads a branch folder's .git as held by its .worktrees glob (#8532)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T13:36:32Z",
+          "tree_id": "7426aed378389f3774b33cf665d55d6b2589702a",
+          "url": "https://github.com/purlis/purlis/commit/e48c23058e633bd20f209ec0fd6c733a46fdc883"
+        },
+        "date": 1796135832531,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 42, 42, 41, 40, 38, 41, 42, 45 ms; worst 46 ms; commit e48c23058e633bd20f209ec0fd6c733a46fdc883, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 46, 43, 46, 45, 42, 44, 43, 42, 46 ms; worst 54 ms; commit e48c23058e633bd20f209ec0fd6c733a46fdc883, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 45, 51, 50, 51, 48, 47, 52, 48, 51 ms; worst 52 ms; commit e48c23058e633bd20f209ec0fd6c733a46fdc883, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 48, 47, 49, 49, 50, 52, 49, 50, 49 ms; worst 52 ms; commit e48c23058e633bd20f209ec0fd6c733a46fdc883, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 39, 40, 40, 43, 44, 38, 44, 37 ms; worst 46 ms; commit e48c23058e633bd20f209ec0fd6c733a46fdc883, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 41, 41, 39, 40, 39, 38, 40, 40, 38 ms; worst 41 ms; commit e48c23058e633bd20f209ec0fd6c733a46fdc883, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 44, 43, 43, 42, 42, 42, 45, 42, 44 ms; worst 46 ms; commit e48c23058e633bd20f209ec0fd6c733a46fdc883, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 59, 38, 40, 43, 39, 43, 40, 44, 39, 42 ms; worst 59 ms; commit e48c23058e633bd20f209ec0fd6c733a46fdc883, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
