@@ -917,6 +917,9 @@ pub struct Limits {
     pub working_tree_reread: Duration,
     /// The most folders read at once: the reading pool and the sweeper's limiter (§3.1, §3.2).
     pub readers: usize,
+    /// The longest the sweeper waits for the session host to say who is open (H1.1, R-630):
+    /// its answer is a local read it already holds. Past it, who is open is not known.
+    pub host_answer_within: Duration,
 }
 
 impl Default for Limits {
@@ -947,6 +950,7 @@ impl Default for Limits {
             measure_at_most_every: MINUTE.saturating_mul(2),
             working_tree_reread: MINUTE.saturating_mul(10),
             readers: 8,
+            host_answer_within: Duration::from_secs(2),
         }
     }
 }
