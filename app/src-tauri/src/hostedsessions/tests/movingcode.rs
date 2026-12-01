@@ -678,3 +678,110 @@ fn a_cancel_during_a_starts_send_ends_it_at_once_and_the_runner_takes_nothing() 
         "the runner took a short bundle"
     );
 }
+
+/// **A fetch whose runner never opens its stream ends as stalled, named a fetch** (#8497): the
+/// runner opens a fetch's stream before it bundles, so a stream not open within the stall bound
+/// is a link gone quiet, never a large repository.
+#[test]
+fn a_fetch_whose_stream_never_opens_ends_stalled_long_before_its_time() {
+    let runtime = runtime();
+    let home = tempfile::tempdir().unwrap();
+    let link = a_link_moving_code(&runtime, home.path());
+    let into = home.path().join("given.bundle");
+
+    let started = Instant::now();
+    let stalled = link
+        .read_from_a_stream(
+            &into,
+            Duration::from_millis(300),
+            move |_client, _transfer| {
+                Box::pin(std::future::pending::<Result<(), session::CallError>>())
+            },
+        )
+        .unwrap_err();
+
+    assert!(started.elapsed() < PATIENCE, "{:?}", started.elapsed());
+    assert!(
+        stalled.contains("fetch from the runner stalled"),
+        "{stalled}"
+    );
+    assert!(stalled.contains("did not open"), "{stalled}");
+    assert!(!stalled.contains("send"), "{stalled}");
+}
+
+/// What a runner gives: 4 KiB of a bundle it is still writing, then nothing for two seconds, its
+/// stream held open: a fetch that stalls after its first byte.
+#[cfg(unix)]
+#[derive(Clone)]
+struct GivesThenStalls;
+
+#[cfg(unix)]
+impl purlis_host::Code for GivesThenStalls {
+    fn take(
+        &self,
+        _project: &Path,
+        _repo: &str,
+        _bundle: Option<&Path>,
+        refs: &[CodeRef],
+        _checkout: Option<&str>,
+    ) -> Result<Vec<CodeRef>, Refusal> {
+        Ok(refs.to_vec())
+    }
+
+    fn give(
+        &self,
+        _project: &Path,
+        _repo: &str,
+        _have: &[String],
+        into: &Path,
+    ) -> Result<(Vec<CodeRef>, bool), Refusal> {
+        // A pipe in place of the bundle: the host reads what is written into it, then waits.
+        let made = std::process::Command::new("mkfifo")
+            .arg(into)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let into = into.to_path_buf();
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let mut pipe = std::fs::OpenOptions::new().write(true).open(into).unwrap();
+            pipe.write_all(&[b'x'; 4096]).unwrap();
+            pipe.flush().unwrap();
+            std::thread::sleep(Duration::from_secs(2));
+        });
+        Ok((Vec::new(), true))
+    }
+}
+
+/// **A fetch that stalls after its first byte ends as stalled, named a fetch** (#8497): long
+/// before its ten minutes, half a minute (here, its test's bound) after the last byte came.
+#[cfg(unix)]
+#[test]
+fn a_fetch_that_stalls_after_its_first_byte_ends_stalled_long_before_its_time() {
+    let runtime = runtime();
+    let home = tempfile::tempdir().unwrap();
+    let link = a_link_moving_code_with(&runtime, home.path(), GivesThenStalls);
+    let into = home.path().join("given.bundle");
+
+    let started = Instant::now();
+    let stalled = link
+        .read_from_a_stream(
+            &into,
+            Duration::from_millis(300),
+            move |client, transfer| {
+                Box::pin(async move { client.give_code(PROJECT, REPO, transfer, Vec::new()).await })
+            },
+        )
+        .unwrap_err();
+
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(
+        stalled.contains("fetch from the runner stalled"),
+        "{stalled}"
+    );
+    assert!(stalled.contains("after 4 KiB"), "{stalled}");
+}

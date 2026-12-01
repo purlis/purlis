@@ -175,3 +175,101 @@ async fn a_moving_send_past_its_bound_is_refused_too_large() {
         "{refused:?}"
     );
 }
+
+/// What a runner writes on a fetch's stream: nothing while it bundles, for `bundles_for`, then
+/// `bytes` of bundle, then nothing more for ever, the stream held open.
+async fn gives_after(
+    mut far: tokio::io::DuplexStream,
+    bundles_for: Duration,
+    bytes: usize,
+    then_ends: bool,
+) {
+    use tokio::io::AsyncWriteExt;
+    tokio::time::sleep(bundles_for).await;
+    far.write_all(&vec![7u8; bytes]).await.unwrap();
+    if then_ends {
+        return;
+    }
+    std::future::pending::<()>().await;
+}
+
+/// **A fetch waits for its first byte however long the runner bundles** (#8497): the runner
+/// opens the stream and then runs `git bundle`, so a large repository's first byte comes long
+/// after, and the stall clock starts only once it has.
+#[tokio::test(start_paused = true)]
+async fn a_fetch_waits_for_its_first_byte_however_long_the_runner_bundles() {
+    let (mut near, far) = tokio::io::duplex(64 * 1024);
+    let _runner = tokio::spawn(gives_after(far, Duration::from_secs(300), 4 * 1024, true));
+    let mut into = Vec::new();
+
+    let copied = copy_fetched(&mut near, &mut into, 64 * 1024, STALLS_AFTER)
+        .await
+        .expect("a fetch whose runner bundles a while is not given up");
+
+    assert_eq!(copied, 4 * 1024);
+    assert_eq!(into, vec![7u8; 4 * 1024]);
+}
+
+/// **A fetch where nothing comes for the stall bound after its first byte ends, named a fetch**
+/// (#8497): half a minute after the last byte, never at the end of its whole time, and in words
+/// that never call it a send.
+#[tokio::test(start_paused = true)]
+async fn a_fetch_where_nothing_comes_after_its_first_byte_ends_stalled_naming_a_fetch() {
+    let (mut near, far) = tokio::io::duplex(64 * 1024);
+    let _runner = tokio::spawn(gives_after(far, Duration::from_secs(300), 4 * 1024, false));
+    let mut into = Vec::new();
+    let began = tokio::time::Instant::now();
+
+    let stalled = copy_fetched(&mut near, &mut into, 64 * 1024, STALLS_AFTER)
+        .await
+        .expect_err("a fetch where nothing comes ends");
+
+    assert!(
+        matches!(
+            stalled,
+            Unread::Stalled {
+                after: 4096,
+                direction: Direction::Fetch,
+                ..
+            }
+        ),
+        "{stalled:?}"
+    );
+    let said = stalled.to_string();
+    assert!(said.contains("fetch"), "{said}");
+    assert!(!said.contains("send"), "{said}");
+    assert!(said.contains("30 seconds"), "{said}");
+    let took = began.elapsed();
+    let first_byte = Duration::from_secs(300);
+    assert!(
+        took >= first_byte + STALLS_AFTER
+            && took < first_byte + STALLS_AFTER + Duration::from_secs(10),
+        "{took:?}"
+    );
+}
+
+/// **A send's stall still names a send** (#8497).
+#[tokio::test(start_paused = true)]
+async fn a_sends_stall_names_a_send() {
+    let (_held_open, mut input) = tokio::io::duplex(1024);
+    let stalled = copy_moving(
+        &mut input,
+        &mut Vec::new(),
+        1024,
+        STALLS_AFTER,
+        &Moved::default(),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(
+            stalled,
+            Unread::Stalled {
+                direction: Direction::Send,
+                ..
+            }
+        ),
+        "{stalled:?}"
+    );
+    assert!(stalled.to_string().contains("code send"), "{stalled}");
+}
