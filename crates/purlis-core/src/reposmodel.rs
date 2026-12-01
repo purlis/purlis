@@ -866,10 +866,15 @@ impl FirstReadings {
 /// phase 2's M1 (map #7990). A finished row that would go now (`Due` or `Proposed`) counts in
 /// `finished_can_go`, a held one in `finished_held`, and a set-aside one in `set_aside`; each
 /// is in `finished` too. A removing row is in no count, and its bytes are out of the totals
-/// (R-033); a set-aside row's bytes are in `set_aside_bytes`, not `bytes`.
+/// (R-033); a set-aside row's bytes are in `set_aside_bytes`, not `bytes`. `bytes` is `None`
+/// while any folder it adds up is not measured or failed to be, so it is never a partial
+/// figure (D28.20); a gone registration has no folder, and adds nothing.
 pub fn tally<'a>(rows: impl IntoIterator<Item = &'a FolderRow>) -> (Counts, Totals) {
     let mut counts = Counts::default();
-    let mut totals = Totals::default();
+    let mut totals = Totals {
+        bytes: Some(0.0),
+        ..Totals::default()
+    };
     for row in rows {
         let count = match &row.state {
             FolderState::NotRead => continue,
@@ -908,11 +913,21 @@ pub fn tally<'a>(rows: impl IntoIterator<Item = &'a FolderRow>) -> (Counts, Tota
         match row.size {
             Size::Known { .. } if removing => {}
             Size::Known { total, .. } if set_aside => totals.set_aside_bytes += total,
-            Size::Known { total, .. } => *totals.bytes.get_or_insert(0.0) += total,
-            Size::NoFolder | Size::NotMeasured | Size::Failed if !removing => {
-                totals.unmeasured += 1;
+            Size::Known { total, .. } => {
+                if let Some(bytes) = &mut totals.bytes {
+                    *bytes += total;
+                }
             }
-            Size::NoFolder | Size::NotMeasured | Size::Failed => {}
+            // A gone registration has no folder to measure.
+            Size::NoFolder => {}
+            Size::NotMeasured | Size::Failed if removing => {}
+            Size::NotMeasured | Size::Failed => {
+                totals.unmeasured += 1;
+                // Never a partial figure (D28.20): unknown while a folder of it is.
+                if !set_aside {
+                    totals.bytes = None;
+                }
+            }
         }
     }
     (counts, totals)

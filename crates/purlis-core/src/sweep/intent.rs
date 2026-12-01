@@ -370,14 +370,27 @@ impl StateRecords {
     /// `deleted`, by its folder, in the order of their ids: whether it is the person's own act,
     /// and, where purlis set it aside, its note and whether its path is gone (J-7). It only
     /// reads: a set-aside mark whose path is gone is reported, and recovery settles it (A4.2's
-    /// R-629). A mark that cannot be read is [`Records::unreadable_marks`]' to answer.
+    /// R-629). A mark that cannot be read, where it names its folder, reads as that folder's
+    /// open removal, never the person's (review of #8604).
     pub fn view_marks(&self, ws: &str) -> io::Result<Vec<(Folder, crate::reposmodel::Marked)>> {
         Ok(self
             .marks()?
             .into_iter()
             .filter_map(|(_, read)| match read {
                 MarkFile::Lines(lines) => self.view_mark(&lines),
-                MarkFile::Unreadable(_) => None,
+                // A mark that cannot be read is an open removal of the folder it names, as
+                // far as the view knows: Removing, never Due. One that names no folder is
+                // recovery's to set aside.
+                MarkFile::Unreadable(folder) => folder.map(|folder| {
+                    (
+                        folder,
+                        crate::reposmodel::Marked {
+                            by_you: false,
+                            set_aside: None,
+                            path_gone: false,
+                        },
+                    )
+                }),
             })
             .filter(|(folder, _)| folder.ws == ws)
             .collect())
