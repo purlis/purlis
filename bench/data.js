@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796167023090,
+  "lastUpdate": 1796167405846,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -65226,6 +65226,48 @@ window.BENCHMARK_DATA = {
             "value": 101.780373,
             "unit": "ms",
             "extra": "median of 5 runs: 100.734, 101.285, 101.780, 101.920, 102.036 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d072493ab64da3bfdc9fe71ffccb8253fb0f1e1d",
+          "message": "Replaces #8576. Closes #8543 (#8590)\n\n* Renew the second (CI files) token instead of losing it after eight hours (#8543)\n\nGitHub's tokens on purlis's registration expire after 8 h with a refresh\ntoken. The everyday sign-in kept the pair and renewed it; the second,\nworkflow-scoped sign-in kept the access token alone, so it died eight\nhours after Allow CI files and the next held CI push was refused and\nasked again.\n\nKeep the second sign-in as a pair (legacy bare items still read), renew\nit in for_ci_push five minutes ahead under the refresh locks, end it\nwith a worded reason (CiPushCredential::Ended) when GitHub refuses, and\nend nothing when the forge cannot be reached.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SA91E9BXJYGG7T3G6QFV2E\nPurlis-Persona: steward\n\n* Second token: fail closed on a damaged item, read afresh under the locks, renew on a 401 before deleting (#8543)\n\nRound 2 of #8576's Fable security review:\n- an item starting with { that is not the pair, or has an empty access token, is an error and never sent as a token\n- a renewal forgets this process's memory and reads the pair afresh under the locks\n- a 401 deletes only a token the item still holds; a pair with a refresh token is renewed once and the held push sent once more; only a refused renewal or a second 401 deletes it\n- an expired token with nothing to renew it says it expired\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SGN5FSMGMG13HC9RRPVDW2\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T22:15:55Z",
+          "tree_id": "2332f374cf9dfc1cde81f269a908769ce135d171",
+          "url": "https://github.com/purlis/purlis/commit/d072493ab64da3bfdc9fe71ffccb8253fb0f1e1d"
+        },
+        "date": 1796167393890,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.4893025,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.472, 0.489, 0.489, 0.503, 0.505 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 17.355425500000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.758, 17.165, 17.355, 17.404, 17.417 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 107.086825,
+            "unit": "ms",
+            "extra": "median of 5 runs: 105.636, 106.115, 107.087, 107.270, 107.771 ms"
           }
         ]
       }
