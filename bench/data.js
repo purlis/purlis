@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796088628045,
+  "lastUpdate": 1796091636465,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -63756,6 +63756,48 @@ window.BENCHMARK_DATA = {
             "value": 102.058798,
             "unit": "ms",
             "extra": "median of 5 runs: 100.314, 101.786, 102.059, 102.399, 102.476 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8974117d748ffe5fcadb7c65acc8b43c04bad626",
+          "message": "Every runner's browsers come back or end after a restart, draining runners and chatless pools included (#8484, #8485) (#8504)\n\n* A restarted window takes back or ends the browsers on a draining runner (#8484)\n\nRouting handed the put back only each pool's current runner's browsers, and\nlet go of the hosts it asked on draining runners before the put back read\ntheirs. Now a host kept with the chats that stayed on a draining runner, or\nasked by the restart, hands its browsers over named by that runner\n(<pool>/<runner>), and an asked host is kept until they are read. The\nwindow's browsers take one back, or close it, over that runner's own link;\nits chip and its pool's trust stay the pool's. ADR 0068 amended (D-8484-1);\nchangelog fragment added.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QC34CMTFH2ZRJB0KHYW25M\nPurlis-Persona: steward\n\n* A restarted window asks every pool for its browsers, even with no chat back there (#8485)\n\nA pool's host was made only as a chat was routed to it, so a browser left on\na runner none of whose chats came back was never asked for, and ran on with\nno row or tab. Before closing what nothing took back, routing now holds the\nproject on every pool the settings run a workspace on and on each of its\ndraining runners, all at once, so what each left is taken back or ended with\nthe rest. ADR 0068 amended (D-8485-1); changelog fragment widened.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QC34CMTFH2ZRJB0KHYW25M\nPurlis-Persona: steward\n\n* ADR 0068 amended and a changelog fragment for #8484 and #8485\n\nThe two commits before this one name these files, but a new file has to be\nnamed to be committed, and they were left out: D-8484-1 and D-8485-1, and the\nfragment saying every runner's browsers come back after a restart.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QC34CMTFH2ZRJB0KHYW25M\nPurlis-Persona: steward\n\n* Review of #8484 and #8485: no browser handed to a runner it is not on, and draining runners asked at once\n\nA host moved off a runner that began to drain during the put back holds that\nrunner's name on its link, so neither name reaches a browser there: its\nbrowsers are no longer handed over under the pool's name, where a close\nwould have reached the pool's new runner and ended nothing; a warning names\nthem. Each pool's draining runners are now asked at once too, as its pools\nare. The take-back and end tests also run where no chat came back on the\ndraining runner, which a review asked for; there the window's connection\nkeeps the runner's link, so the asked hosts are still let go of after the\nput back reads them. A doc line rewrapped.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QC34CMTFH2ZRJB0KHYW25M\nPurlis-Persona: steward\n\n* ADR 0068's #8484 amendment records the case left open\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QC34CMTFH2ZRJB0KHYW25M\nPurlis-Persona: steward\n\n* A restart asks a pool no chat came back on only where its runner runs, never waking it (#8485 review)\n\nHolding the project on every routed pool dialled each one's relay, which\nresumes a suspended Docker runner (#2051) and then keeps it from\nsuspending, and waited on an idle cluster runner on the put back's path.\nRouting now asks such a pool only where runnerlinks::runs_now says its\nrunner runs, read without waking it: a Docker runner's container runs, or\na cluster Claim's Idle condition is not true (Kubectl::is_idle, read only).\nA pool a chat came back on is held already; draining runners were already\nasked only where they run. Tests: no link is made to a runner that does\nnot run, the put back does not wait on one, the idle read writes nothing,\nand a browser on a draining runner whose chat is open again is kept under\nit through take_back_from. Fragment and D-8485-1 say what is covered.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QC34CMTFH2ZRJB0KHYW25M\nPurlis-Persona: steward\n\n* The case left open names its follow-up, #8506\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QC34CMTFH2ZRJB0KHYW25M\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T01:46:02Z",
+          "tree_id": "671bb49093cc1e47b29cb5f584d5df30edca4ec1",
+          "url": "https://github.com/purlis/purlis/commit/8974117d748ffe5fcadb7c65acc8b43c04bad626"
+        },
+        "date": 1796091628187,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6997095,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.670, 0.685, 0.700, 0.715, 0.727 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.480507000000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.302, 16.481, 16.481, 16.552, 16.611 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.9967555,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.718, 101.081, 101.997, 102.121, 102.149 ms"
           }
         ]
       }
