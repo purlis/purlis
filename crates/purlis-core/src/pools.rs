@@ -57,21 +57,30 @@ pub fn add(
     pool: &Pool,
     desktop: &Pinned,
 ) -> Result<Kept, Refused> {
-    // Named after the pool, unless a runner left behind on another engine has that name (#8473).
-    let name = runners::name_for_a_new_runner(config_root, pool.name(), pool.name())?;
-    add_named(config_root, docker, pool, desktop, &name)
+    add_with(
+        config_root,
+        docker,
+        pool,
+        desktop,
+        &crate::dockerpool::remade_name,
+    )
 }
 
-/// [`add`], its runner made under `name`.
-fn add_named(
+/// [`add`], a name for its runner drawn by `draw` where the pool's is taken
+/// ([`runners::name_for_a_new_runner`]).
+fn add_with(
     config_root: &Path,
     docker: &Docker,
     pool: &Pool,
     desktop: &Pinned,
-    name: &str,
+    draw: &runners::Draw<'_>,
 ) -> Result<Kept, Refused> {
     // Held across the whole add, so a removal of this pool, or another add of it, waits.
     let locked = runners::lock(config_root);
+    // Named after the pool, unless a runner left behind on another engine has that name
+    // (#8473): read under the lock, which a removal that leaves one behind writes under.
+    let name = runners::name_for_a_new_runner(config_root, pool.name(), pool.name(), draw)?;
+    let name = name.as_str();
     runners::record_pool_locked(config_root, pool, &locked)?;
     let made = docker
         .declared(pool.image())
@@ -1003,6 +1012,26 @@ pub fn follow(
     image: &crate::dockerpool::Image,
     desktop: &Pinned,
 ) -> Result<Option<Kept>, Refused> {
+    follow_with(
+        config_root,
+        docker,
+        name,
+        image,
+        desktop,
+        &crate::dockerpool::remade_name,
+    )
+}
+
+/// [`follow`], a name for the new runner drawn by `draw` where its own is taken
+/// ([`runners::name_for_a_new_runner`]).
+fn follow_with(
+    config_root: &Path,
+    docker: &Docker,
+    name: &str,
+    image: &crate::dockerpool::Image,
+    desktop: &Pinned,
+    draw: &runners::Draw<'_>,
+) -> Result<Option<Kept>, Refused> {
     let locked = runners::lock(config_root);
     let pool = runners::pools(config_root)?
         .into_iter()
@@ -1026,6 +1055,7 @@ pub fn follow(
         config_root,
         name,
         &crate::dockerpool::successor_name(name, image),
+        draw,
     )?;
     // What a follow that stopped short of keeping its runner left goes first (#2869).
     clear_leftovers_locked(

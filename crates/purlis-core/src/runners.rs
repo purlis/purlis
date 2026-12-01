@@ -902,7 +902,7 @@ impl Roster {
 }
 
 /// **The name a new runner of `pool` is made under** (#8473): `wanted`, unless a runner left
-/// behind on another engine ([`left`]) has that name, when it is one drawn for the pool
+/// behind on another engine ([`left`]) has that name, when it is one `draw` draws for the pool
 /// ([`crate::dockerpool::remade_name`]). One name is one runner across `runners.json` and
 /// `runners-left.json`, so [`Roster::of`] never reads one runner for another. Where the runners
 /// left behind can't be read, a drawn name is used, as nothing says `wanted` is free.
@@ -910,12 +910,16 @@ pub fn name_for_a_new_runner(
     config_root: &Path,
     pool: &str,
     wanted: &str,
+    draw: &Draw<'_>,
 ) -> Result<String, Refused> {
     match left::read(config_root) {
         Ok(left) if !left.iter().any(|one| one.name() == wanted) => Ok(wanted.to_owned()),
-        _ => crate::dockerpool::remade_name(pool).map_err(|why| Refused::Other(why.0)),
+        _ => draw(pool).map_err(|why| Refused::Other(why.0)),
     }
 }
+
+/// What draws a name for a runner of a pool ([`crate::dockerpool::remade_name`]).
+pub type Draw<'a> = dyn Fn(&str) -> Result<String, crate::dockerpool::Refused> + 'a;
 
 /// The pools added under `config_root`, in the order they were added (#2679).
 pub fn pools(config_root: &Path) -> Result<Vec<Pool>, Refused> {
@@ -2171,6 +2175,33 @@ fn to_row(kept: &Kept) -> serde_json::Value {
     row
 }
 
+/// **The desktop tag a runner's names carry, and the home volume where that keeps its earlier
+/// name** (#7192), from a row of `runners.json` or `runners-left.json` (#8473): each `None`
+/// where left out, as for a runner made before names carried one. `None` for a row whose either
+/// is not as purlis writes it: both end up in names handed to Docker.
+pub(crate) fn names_as_kept(
+    fields: &serde_json::Map<String, serde_json::Value>,
+) -> Option<(Option<String>, Option<String>)> {
+    let noted = |key: &str| match fields.get(key) {
+        None => Some(None),
+        Some(value) => value
+            .as_str()
+            .filter(|text| usable_noted(text))
+            .map(|text| Some(text.to_owned())),
+    };
+    let tag = noted("desktop")?;
+    let home_volume = noted("home_volume")?;
+    if tag.as_deref().is_some_and(|tag| {
+        tag.len() != 8 || !tag.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    }) || home_volume
+        .as_deref()
+        .is_some_and(|volume| !crate::dockerpool::is_runner_volume_name(volume))
+    {
+        return None;
+    }
+    Some((tag, home_volume))
+}
+
 /// Whether `text`, an engine's id or a volume's `CreatedAt` as Docker printed it, can be kept
 /// (#4166, #4167): one short line of printable words. It is only ever compared.
 pub(crate) fn usable_noted(text: &str) -> bool {
@@ -2270,19 +2301,7 @@ fn from_row(row: &serde_json::Value) -> Option<Kept> {
     };
     let engine = noted("engine")?;
     let home_created = noted("home_created")?;
-    // The desktop tag its names carry, and the home volume where that keeps its earlier name
-    // (#7192): left out for a runner made before names carried one.
-    let tag = noted("desktop")?;
-    let home_volume = noted("home_volume")?;
-    // Both end up in names handed to Docker: only what purlis writes is read (#7192).
-    if tag.as_deref().is_some_and(|tag| {
-        tag.len() != 8 || !tag.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-    }) || home_volume
-        .as_deref()
-        .is_some_and(|volume| !crate::dockerpool::is_runner_volume_name(volume))
-    {
-        return None;
-    }
+    let (tag, home_volume) = names_as_kept(fields)?;
     if text("pool")? != "docker" {
         return None;
     }

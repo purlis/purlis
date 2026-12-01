@@ -5942,34 +5942,75 @@ fn a_pool_added_under_a_name_left_behind_makes_its_runner_under_another_name() {
     let ours = desktop();
     let fake = a_docker(&runner_answers());
     leave_runners_behind(config.path(), &["first"]);
+    makes(&fake, DRAWN, IMAGE_OF_FIRST, &runner_answers());
 
-    let name = runners::name_for_a_new_runner(config.path(), "first", "first").unwrap();
-    assert_ne!(name, "first", "not the name left behind");
-    assert!(name.starts_with("first-"), "{name}");
-    makes(&fake, &name, IMAGE_OF_FIRST, &runner_answers());
-    let kept = add_named(
+    let kept = add_with(
         config.path(),
         &fake.docker(),
         &pool("first", Set::default()),
         &ours,
-        &name,
+        &drawn,
     )
     .unwrap();
 
-    assert_eq!(kept.name(), name);
+    assert_eq!(kept.name(), DRAWN, "not the name left behind");
     assert_eq!(kept.pool(), "first", "kept as the pool's runner");
     assert_eq!(
         runners::runner_for(config.path(), "first").unwrap().name(),
-        kept.name()
+        DRAWN
     );
     // The new runner goes for good: gone, while the one left behind stays left behind.
     keep_runners_named(config.path(), &["second"]);
     let roster = runners::Roster::read(config.path()).unwrap();
-    assert_eq!(roster.of(kept.name()), runners::Whereabouts::Gone);
+    assert_eq!(roster.of(DRAWN), runners::Whereabouts::Gone);
     assert!(matches!(
         roster.of("first"),
         runners::Whereabouts::LeftBehind { .. }
     ));
+}
+
+/// **An update whose runner's name was left behind makes it under another name** (#8473): the
+/// pool's runner made beside the old one after an update is named by its image, and that name
+/// can be one a runner left behind on another engine has.
+#[test]
+fn an_update_whose_runners_name_was_left_behind_makes_it_under_another_name() {
+    let config = tempfile::tempdir().unwrap();
+    let ours = desktop();
+    let fake = a_docker(&runner_answers());
+    a_pool_added(config.path(), &fake, &ours);
+    let new_image = crate::dockerpool::Image::pinned(NEW).unwrap();
+    leave_runners_behind(
+        config.path(),
+        &[&crate::dockerpool::successor_name("first", &new_image)],
+    );
+    makes(&fake, DRAWN, NEW, &successor_answers());
+
+    let kept = follow_with(
+        config.path(),
+        &fake.docker(),
+        "first",
+        &new_image,
+        &ours,
+        &drawn,
+    )
+    .unwrap()
+    .expect("a runner made beside the old one");
+
+    assert_eq!(kept.name(), DRAWN, "not the name left behind");
+    assert_eq!(kept.of.as_deref(), Some("first"));
+    assert_eq!(
+        runners::runner_for(config.path(), "first").unwrap().name(),
+        DRAWN
+    );
+}
+
+/// The name a test draws for a runner whose own is taken.
+const DRAWN: &str = "first-0badc0de";
+
+/// Draws [`DRAWN`] for pool `first`.
+fn drawn(pool: &str) -> Result<String, crate::dockerpool::Refused> {
+    assert_eq!(pool, "first");
+    Ok(DRAWN.to_owned())
 }
 
 /// **A runner's name is the pool's where no runner left behind has it** (#8473).
@@ -5977,12 +6018,12 @@ fn a_pool_added_under_a_name_left_behind_makes_its_runner_under_another_name() {
 fn a_new_runner_takes_the_name_it_wants_where_no_runner_left_behind_has_it() {
     let config = tempfile::tempdir().unwrap();
     assert_eq!(
-        runners::name_for_a_new_runner(config.path(), "first", "first").unwrap(),
+        runners::name_for_a_new_runner(config.path(), "first", "first", &drawn).unwrap(),
         "first"
     );
     leave_runners_behind(config.path(), &["second"]);
     assert_eq!(
-        runners::name_for_a_new_runner(config.path(), "first", "first").unwrap(),
+        runners::name_for_a_new_runner(config.path(), "first", "first", &drawn).unwrap(),
         "first"
     );
 }
