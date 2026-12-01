@@ -104,8 +104,9 @@ impl Docker {
         }
     }
 
-    /// **Downloads `image` by its digest**, as making a runner would ([`Docker::pulled`]).
-    pub fn pull(&self, image: &Image) -> Result<(), Refused> {
-        self.pulled(image)
+    /// **Downloads `image` by its digest**, as making a runner would ([`Docker::pulled`]),
+    /// saying apart a download that did not finish in its time.
+    pub fn pull(&self, image: &Image) -> Result<(), super::Pulled> {
+        self.pulled_or_late(image)
     }
 }

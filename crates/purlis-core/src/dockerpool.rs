@@ -2975,11 +2975,15 @@ fn docker_step(args: &[String]) -> &'static str {
 /// the registry is reached from the engine's machine. One still going then is ended and refused,
 /// so a registry that stalls holds up no Add pool, Make it again, follow or doctor's fix for ever.
 ///
+/// **An hour, to end a hang, not to judge a link.** purlis's own image is about 530 MB: at the
+/// half a MiB a second measured through CI's Docker, about 18 minutes. Its right value depends on
+/// the person's link and the image's size, so it is a candidate for a pool's limit (#4288).
+///
 /// A fixed time, not a stall bound like a code send's (`STALLS_AFTER`, #3070): `docker pull`
 /// says nothing of the bytes it has moved where its output is not a terminal, and they are read
 /// only from the engine's own API, which purlis does not speak (ADR 0123, amended 2026-11-14).
 /// #8489 keeps that open.
-pub const PULL_WITHIN: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+pub const PULL_WITHIN: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 /// **How long each `docker` run that only reads may take** (#3546): an inspect, an `info`, a
 /// list, a runner's version. One still running then is ended and refused, saying it did not
@@ -3001,6 +3005,14 @@ pub mod settings;
 /// follow a refusal (a pull after an inspect, a Podman's `info` after Docker's) is run then.
 enum Failed {
     Late(Refused),
+    Refused(Refused),
+}
+
+/// **Why a runner image's download gave no image** (#8489): it did not finish in its time, the
+/// time it had, or it was refused otherwise.
+#[derive(Debug)]
+pub enum Pulled {
+    Late(std::time::Duration),
     Refused(Refused),
 }
 
@@ -3582,10 +3594,23 @@ impl Docker {
     /// **Downloads `image` by its digest, held to its time** ([`PULL_WITHIN`], #8489), as the
     /// contract's `image_pull` step: what a Start or Pool setup's Create reads while it waits.
     fn pulled(&self, image: &Image) -> Result<(), Refused> {
+        self.pulled_or_late(image).map_err(|failed| match failed {
+            Pulled::Late(within) => refused(format!(
+                "the runner image's download did not finish within {}, so purlis ended it: it \
+                 may be slow or stuck. Create it again to carry on: the parts already downloaded \
+                 are kept",
+                crate::askwait::how_long(within)
+            )),
+            Pulled::Refused(why) => why,
+        })
+    }
+
+    /// [`Docker::pulled`], saying apart a download that did not finish in its time.
+    fn pulled_or_late(&self, image: &Image) -> Result<(), Pulled> {
         let mut step =
             purlis_session_protocol::steps::begin(purlis_session_protocol::steps::Name::ImagePull);
         let ran = self.ran_prepared(
-            &self.prepared()?,
+            &self.prepared().map_err(Pulled::Refused)?,
             &["pull".into(), "--quiet".into(), image.as_str().into()],
             None,
             MOST_INSPECTED,
@@ -3598,13 +3623,9 @@ impl Docker {
             }
             Err(Failed::Late(_)) => {
                 step.found(purlis_session_protocol::steps::Cause::TimedOut);
-                Err(refused(format!(
-                    "the runner image's download did not finish within {}, so purlis ended it: \
-                     its registry or the Docker engine may be stuck",
-                    crate::askwait::how_long(self.pulls_within)
-                )))
+                Err(Pulled::Late(self.pulls_within))
             }
-            Err(Failed::Refused(why)) => Err(why),
+            Err(Failed::Refused(why)) => Err(Pulled::Refused(why)),
         }
     }
 

@@ -128,7 +128,8 @@ pub enum Name {
 }
 
 impl Name {
-    /// Every step of the contract, in the order a start meets them.
+    /// Every step of the contract: those of a start in the order it meets them, then each added
+    /// since at the end, as the contract grows.
     pub const ALL: [Name; 24] = [
         Name::SshForwardOpen,
         Name::EnginePinCheck,

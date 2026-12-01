@@ -358,8 +358,8 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     (
         "crates/purlis-core/src/dockerpool.rs",
         "PULL_WITHIN",
-        Internal,
-        "how purlis waits or looks",
+        Candidate,
+        "depends on the setup: the person's link and the image's size (#8489)",
     ),
     (
         "crates/purlis-core/src/dockerpool/contract.rs",
@@ -1088,6 +1088,7 @@ fn the_candidates_are_the_ones_brought_to_the_person() {
         candidates,
         [
             "CARRIED_WITHIN",
+            "PULL_WITHIN",
             "STANDING_WITHIN",
             "SIGN_OUT_WITHIN",
             "REPOS_WAITED_FOR",

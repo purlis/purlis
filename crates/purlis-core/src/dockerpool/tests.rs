@@ -3610,14 +3610,14 @@ fn a_runner_images_download_that_never_ends_is_ended_at_its_time_and_says_so() {
 #[test]
 fn doctors_download_that_never_ends_is_ended_at_its_time_and_says_so() {
     let dir = tempfile::tempdir().unwrap();
-    let docker = a_docker_whose_pull_never_ends(dir.path(), std::time::Duration::from_secs(2));
+    let within = std::time::Duration::from_secs(2);
+    let docker = a_docker_whose_pull_never_ends(dir.path(), within);
     let started = std::time::Instant::now();
     let why = docker.pull(&image()).unwrap_err();
     assert!(started.elapsed() < std::time::Duration::from_secs(20));
     assert!(
-        why.0
-            .contains("the runner image's download did not finish within 2 seconds"),
-        "{why}"
+        matches!(why, Pulled::Late(late) if late == within),
+        "it is said apart as late: {why:?}"
     );
 }
 

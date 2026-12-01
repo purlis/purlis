@@ -311,9 +311,8 @@ describe("PoolSetupTab", () => {
   });
 
   it("says the runner image is downloading while its make is on that step, with the seconds", async () => {
-    let made: (answer: { breaks: string[] }) => void = () => {};
     const calls = core(() => CHOSEN, {
-      pool_setup_create: () => new Promise((resolve) => (made = resolve)),
+      pool_setup_create: () => new Promise(() => {}),
       start_chat_step: (args: unknown) => {
         const asked = (args as { start: string }).start;
         const named = calls.find((call) => call.cmd === "pool_setup_create")?.args as
@@ -331,12 +330,13 @@ describe("PoolSetupTab", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: "Create the pool" }));
     await waitFor(() =>
-      expect(screen.getByRole("status").textContent).toBe("Downloading the runner image…"),
+      expect(screen.getByRole("status").textContent).toBe(
+        "Downloading the runner image to dev-box…",
+      ),
     );
     expect(screen.getByText(/^\d+ s$/)).toBeTruthy();
     const added = calls.find((call) => call.cmd === "pool_setup_create");
     expect((added?.args as { start: string }).start).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/);
-    made({ breaks: [] });
   });
 
   it("keeps what was typed when the pool is refused, and says why", async () => {

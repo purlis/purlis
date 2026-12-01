@@ -19,7 +19,6 @@ import {
   usePools,
   type ReleaseImage,
 } from "../pools";
-import { clockNow } from "../rowClock";
 import { PoolLimits } from "../settings/PoolLimits";
 import { mintStartId } from "../startId";
 import { Button, ButtonRow } from "../ui/button/Button";
@@ -27,7 +26,7 @@ import { CheckLine, CheckList } from "../ui/checks/Checks";
 import { CodeBlock } from "../ui/code/CodeBlock";
 import { Radio, RadioGroup } from "../ui/choice/Radio";
 import { TextField } from "../ui/field/Field";
-import { everyWhileShown } from "../whileShown";
+import { useStepUnderWay } from "../useStepUnderWay";
 import { Action, Options, Recommended, Say, SeeWhat, StepHead } from "./parts";
 import { stepSaid } from "./stepWords";
 
@@ -509,44 +508,28 @@ export function PoolStep({
 
 /**
  * **What a pool's make is doing, from its first second** (#8489): the runner image's download
- * where it is under way, else the make as a whole, with the seconds since Create, read at once
- * and each second while the window is shown, as Start chat reads a start's step. Only the words
- * are in the live region. No bytes: `docker pull` does not say how far it has got.
+ * where it is under way, else the make as a whole, with the seconds since Create, read as Start
+ * chat reads a start's step (`useStepUnderWay`). Only the words are in the live region. No bytes:
+ * `docker pull` does not say how far it has got.
  */
-export function MakingLine({ readStep }: { readStep: () => Promise<StartStep | null> }) {
-  const [startedAt] = useState(() => clockNow());
-  const [step, setStep] = useState<string | undefined>();
-  const [, setBeat] = useState(0);
-  useEffect(() => {
-    let left = false;
-    const ask = () => {
-      void readStep().then(
-        (now) => {
-          if (!left) setStep(now?.name);
-        },
-        () => {},
-      );
-    };
-    ask();
-    const stop = everyWhileShown(1000, () => {
-      setBeat((was) => was + 1);
-      ask();
-    });
-    return () => {
-      left = true;
-      stop();
-    };
-  }, [readStep]);
-  const seconds = Math.max(0, Math.floor((clockNow() - startedAt) / 1000));
+export function MakingLine({
+  pool,
+  readStep,
+}: {
+  /** The pool being made, by the name it is given. */
+  pool: string;
+  readStep: () => Promise<StartStep | null>;
+}) {
+  const { step, seconds } = useStepUnderWay(true, readStep, false);
   return (
     <p className="pool-setup-busy">
       <Loader2 aria-hidden size={18} className="spinning" />
       <span role="status">
-        {step === "image_pull"
-          ? `${stepSaid(step, "")}…`
+        {step?.name === "image_pull"
+          ? `${stepSaid(step.name, pool)}…`
           : "Making the pool and its runner. The first time, this downloads the runner."}
       </span>{" "}
-      <span>{seconds} s</span>
+      <span>{seconds ?? 0} s</span>
     </p>
   );
 }
@@ -616,7 +599,7 @@ function NewPool({
         }
       />
       {adding.making ? (
-        <MakingLine readStep={readStep} />
+        <MakingLine pool={name.trim() === "" ? recommended : name.trim()} readStep={readStep} />
       ) : (
         <>
           {breaks.length > 0 && (
