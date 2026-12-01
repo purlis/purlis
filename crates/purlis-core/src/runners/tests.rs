@@ -528,6 +528,21 @@ fn whether_a_home_is_held_is_unknown_where_the_runners_left_behind_cannot_be_rea
     );
 }
 
+/// **Whether a home is held says nothing where there is no record of runners left behind**
+/// (#8581): `purlis pool left-behind --remove` writes an empty list rather than deleting it, so
+/// a missing file is a config folder wiped or swapped, not a home removed, and a chat's mark is
+/// kept rather than dropped for good.
+#[test]
+fn whether_a_home_is_held_is_unknown_where_there_is_no_record_of_runners_left_behind() {
+    let config = tempfile::tempdir().unwrap();
+
+    assert_eq!(
+        left::holds_home(config.path(), "purlis-runner-first-home"),
+        None
+    );
+    assert!(left::read(config.path()).unwrap().is_empty(), "listed as none");
+}
+
 /// **A runner left behind is removed once Docker answers as its engine again**, and only then
 /// forgotten; until then nothing is removed by name on another engine.
 #[test]
