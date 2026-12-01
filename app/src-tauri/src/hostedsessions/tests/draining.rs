@@ -1503,13 +1503,21 @@ fn a_gone_runner_tells_only_the_chats_lost_on_it_and_only_once() {
             LostChat {
                 with_the_runner: false,
                 pool_forgotten: false,
+                left_behind: false,
                 on: Some(on.to_owned()),
             },
         );
     }
 
-    pool.runner_went(&|on| on == Some("old"), None);
-    pool.runner_went(&|on| on == Some("old"), None);
+    let went = |on: Option<&str>| {
+        if on == Some("old") {
+            purlis_core::runners::Whereabouts::Gone
+        } else {
+            purlis_core::runners::Whereabouts::Kept
+        }
+    };
+    pool.runner_went(&went, None);
+    pool.runner_went(&went, None);
 
     let told_now = |many: usize| {
         let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -1556,6 +1564,7 @@ fn a_host_let_go_of_as_its_runner_left_the_list_still_marks_the_chats_lost_on_it
         LostChat {
             with_the_runner: false,
             pool_forgotten: false,
+            left_behind: false,
             on: Some(OLD.to_owned()),
         },
     );
@@ -1633,6 +1642,7 @@ fn a_chat_lost_on_a_host_that_named_no_runner_is_marked_as_its_recorded_runner_g
             LostChat {
                 with_the_runner: false,
                 pool_forgotten: false,
+                left_behind: false,
                 on: None,
             },
         );
@@ -1698,6 +1708,7 @@ fn a_host_let_go_of_marks_a_chat_lost_on_it_whose_host_named_no_runner_by_its_re
         LostChat {
             with_the_runner: false,
             pool_forgotten: false,
+            left_behind: false,
             on: None,
         },
     );
@@ -1872,6 +1883,199 @@ fn a_chat_on_a_link_a_fetch_ends_whose_program_ended_on_its_own_is_an_ordinary_e
     pool.connection
         .links_to_gone_runners_end(pool.config.path());
     assert_eq!(*lock(&read), [(ended, false, false)], "told nothing more");
+}
+
+/// Every end `sessions` tells, with how it ended.
+fn ends_told(sessions: &dyn SessionHost) -> Arc<Mutex<Vec<(u32, purlis_core::session::Exit)>>> {
+    let told: Arc<Mutex<Vec<(u32, purlis_core::session::Exit)>>> = Arc::default();
+    let into = Arc::clone(&told);
+    sessions.when_one_ends(Arc::new(move |id, exit| lock(&into).push((id, exit))));
+    told
+}
+
+/// **A chat lost on a draining runner's host and started again elsewhere is lost there no more**
+/// (#8473): put back under its number on the pool's runner now, it runs on, so the old runner's
+/// going later tells it nothing, and least of all that its conversation went with that runner.
+#[test]
+fn a_chat_lost_on_a_draining_runner_and_started_again_elsewhere_is_told_nothing_as_it_goes() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let sessions = Arc::new(routed(&pool, &root));
+    let told = ends_told(&*sessions);
+    let chat = started(&*sessions).expect("it starts on the runner");
+    until("the runner runs it", || pool.old.ran().len() == 1);
+    pool.follows();
+    started(&*sessions).expect("a start during a drain just works");
+    until("the pool's runner now runs it", || {
+        pool.new.ran().len() == 1
+    });
+
+    // Its link goes, and it is lost with its host on the draining runner's.
+    pool.connection.links_to_pool_end("builds");
+    until("it is lost with its host", || {
+        sessions.lost_with_its_host(chat)
+    });
+    // Put back under its number, on the pool's runner now.
+    sessions
+        .open_named(Some(chat), &by_its_names(), Default::default(), &|_| {})
+        .expect("it starts again");
+    until("the pool's runner runs it again", || {
+        pool.new.ran().len() == 2
+    });
+    assert!(!sessions.lost_with_its_host(chat), "it runs");
+
+    the_runner_leaves_the_list(&pool, OLD);
+    let _ = sessions.fetches_back_from("builds", "app");
+    pool.connection
+        .links_to_gone_runners_end(pool.config.path());
+    std::thread::sleep(Duration::from_millis(100));
+
+    let went = purlis_core::session::Exit::Signal(ITS_RUNNER_WENT.to_owned());
+    assert!(
+        !lock(&told).contains(&(chat, went)),
+        "a chat that runs elsewhere is not told its runner went: {:?}",
+        lock(&told)
+    );
+}
+
+/// Moves `runner` from the runners kept in `config` to those left behind on another Docker
+/// engine, as a pool made again on the engine trusted now does (#6270, `runners-left.json`).
+fn the_runner_is_left_behind(config: &Path, runner: &str) {
+    let path = purlis_core::machine::dir(config).join(purlis_core::machine::RUNNERS_FILE);
+    let mut kept: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    kept["runners"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|row| row["name"] != runner);
+    write_private(&path, &kept.to_string());
+    let left = serde_json::json!({
+        "version": 1,
+        "runners": [{
+            "name": runner,
+            "pool": OLD,
+            "container": "a".repeat(64),
+            "image": IMAGE,
+            "user": "10001:10001",
+            "home": "/home/purlis",
+            "engine": "ABCD:EFGH",
+            "since": 1,
+        }],
+    });
+    write_private(
+        &purlis_core::machine::dir(config).join(purlis_core::runners::left::FILE),
+        &left.to_string(),
+    );
+}
+
+/// **A live chat on a runner left behind on another engine ends as left behind, and not with its
+/// runner** (#8473): the pool was made again on the engine trusted now, and the old runner's home,
+/// with the chat's conversation, stays on the engine before. Its link ends all the same: purlis
+/// never links to a runner left behind.
+#[test]
+fn a_live_chat_on_a_runner_left_behind_ends_as_left_behind_and_not_with_its_runner() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let to_it = pool.connection.to_a_pool("builds");
+    let sessions = routed(&pool, &root);
+    let on_the_old = started(&sessions).expect("it starts");
+    pool.follows();
+    started(&sessions).expect("it starts");
+
+    the_runner_is_left_behind(pool.config.path(), OLD);
+    pool.connection
+        .links_to_gone_runners_end(pool.config.path());
+
+    assert_eq!(to_it.links_of(&root).len(), 1, "only the pool's runner's");
+    until("its link ended", || sessions.lost_with_its_host(on_the_old));
+    assert!(sessions.lost_left_behind(on_the_old), "left behind");
+    assert!(
+        !sessions.lost_with_its_runner(on_the_old),
+        "its conversation did not go with its runner"
+    );
+}
+
+/// **A chat lost earlier on a runner since left behind is told so, once; one on a runner gone for
+/// good is told its runner went** (#8473, #4421).
+#[test]
+fn a_chat_lost_on_a_runner_since_left_behind_is_told_so_and_one_on_a_gone_runner_is_not() {
+    let root = tempfile::tempdir().unwrap();
+    let config = tempfile::tempdir().unwrap();
+    keep_runners(config.path(), true);
+    let window = Arc::new(Connection::default());
+    window.runners_in(config.path().to_path_buf());
+    let chats = HostedSessions::on_a_runner(window.to_a_pool("builds"), root.path());
+    let told = ends_told(&chats);
+    for (id, on) in [(1, OLD), (2, "builds-gone")] {
+        lock(&chats.lost).insert(
+            id,
+            LostChat {
+                with_the_runner: false,
+                pool_forgotten: false,
+                left_behind: false,
+                on: Some(on.to_owned()),
+            },
+        );
+    }
+
+    the_runner_is_left_behind(config.path(), OLD);
+    window.links_to_gone_runners_end(config.path());
+    window.links_to_gone_runners_end(config.path());
+
+    until("both are told", || lock(&told).len() >= 2);
+    std::thread::sleep(Duration::from_millis(50));
+    let mut told = lock(&told).clone();
+    told.sort_by_key(|(id, _)| *id);
+    assert_eq!(
+        told,
+        [
+            (
+                1,
+                purlis_core::session::Exit::Signal(ITS_RUNNER_LEFT_BEHIND.to_owned())
+            ),
+            (
+                2,
+                purlis_core::session::Exit::Signal(ITS_RUNNER_WENT.to_owned())
+            ),
+        ],
+        "each once, in its own words"
+    );
+    assert!(chats.lost_left_behind(1) && !chats.lost_with_its_runner(1));
+    assert!(chats.lost_with_its_runner(2) && !chats.lost_left_behind(2));
+}
+
+/// **A host a branch fetch lets go of, as its draining runner was left behind on another engine,
+/// ends its chats as left behind** (#8473, #4528): nothing is fetched from a runner purlis never
+/// links to again, and its chats' conversations are still there.
+#[test]
+fn a_host_that_stayed_on_a_runner_left_behind_ends_its_chats_as_left_behind() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let chats = HostedSessions::on_a_runner(pool.connection.to_a_pool("builds"), &root);
+    let told = ends_told(&chats);
+    let chat = started(&chats).expect("it starts on the runner");
+    until("the runner runs it", || pool.old.ran().len() == 1);
+    pool.follows();
+    assert!(
+        chats.stays_on_a_draining_runner(),
+        "its chats stay where they run"
+    );
+    assert!(!chats.runner_is_gone(), "the runner drains, and is kept");
+
+    the_runner_is_left_behind(pool.config.path(), OLD);
+    assert!(chats.runner_is_gone(), "the fetch lets go of its host");
+
+    until("its chat is told its program ended", || {
+        !lock(&told).is_empty()
+    });
+    assert!(chats.lost_left_behind(chat), "left behind");
+    assert!(
+        !chats.lost_with_its_runner(chat),
+        "not lost with its runner"
+    );
 }
 
 /// **A host cannot say a runner went** (#4421): that word is the window's, and a host's signal is

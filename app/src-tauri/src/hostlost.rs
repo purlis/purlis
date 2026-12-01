@@ -58,6 +58,10 @@ pub struct LostChat {
     /// Its pool was forgotten on this machine (#7187, Pool forgotten): the chat ended, and the
     /// runner may be there still, though no longer reached from here.
     pub pool_forgotten: bool,
+    /// Its host was a pool's runner purlis left behind on another Docker engine (#8473, Runner left
+    /// behind): the chat ended, and its conversation is still in that runner's home there, though
+    /// purlis no longer reaches it.
+    pub left_behind: bool,
     /// **What it had left running of its own, which ended with its host** (#5752, spec #5743),
     /// in purlis's words ("1 background shell, 1 monitor"), from the record of its last turn's
     /// end ([`ended_with_it`]). None where it had nothing running: only then was nothing lost.
@@ -112,6 +116,7 @@ pub struct LostRun {
     pub resumable: bool,
     pub with_the_runner: bool,
     pub pool_forgotten: bool,
+    pub left_behind: bool,
 }
 
 /// The chats of a project whose program ended with their session host, by session, until the
@@ -157,6 +162,7 @@ pub fn chat_lost_with_the_host(
         resumable: lost.resumable,
         with_the_runner: lost.with_the_runner,
         pool_forgotten: lost.pool_forgotten,
+        left_behind: lost.left_behind,
         ended: ended_with_it(held.chats(), session),
     }))
 }
@@ -230,12 +236,14 @@ mod tests {
             resumable: true,
             with_the_runner: false,
             pool_forgotten: false,
+            left_behind: false,
         };
         let failed = LostRun {
             left_in: LeftIn::Failed,
             resumable: false,
             with_the_runner: false,
             pool_forgotten: false,
+            left_behind: false,
         };
         lost.note(3, hibernated);
         lost.note(4, failed);

@@ -647,6 +647,14 @@ the window offers "Start again on this pool", which makes a runner again. A part
 (#4149, #7187).
 _Avoid_: removed (that is purlis's own Remove), lost, dead
 
+**Runner left behind** (a runner):
+A runner purlis no longer keeps whose container and home stay on the Docker engine that made
+them: its pool was made again on the engine trusted now (#6270), or a removal found Docker
+answering as another engine. Its chats end and say so: their conversations are still in its
+home, though purlis never links to it again, and `purlis pool left-behind` lists it. Never said
+to be **Runner gone**. A part of **Runner** (#2587, #8473).
+_Avoid_: gone, lost, orphaned
+
 **Pool forgotten** (a pool):
 The person forgot the pool on this machine, whatever state it was in. Its chats and browsers end,
 and the window says so; what may be left on the machine, runners, browsers and logins, is listed

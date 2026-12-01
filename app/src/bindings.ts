@@ -1364,6 +1364,12 @@ export const commands = {
 	 */
 	pool_forgotten: boolean,
 	/**
+	 *  Its host was a pool's runner purlis left behind on another Docker engine (#8473, Runner left
+	 *  behind): the chat ended, and its conversation is still in that runner's home there, though
+	 *  purlis no longer reaches it.
+	 */
+	left_behind: boolean,
+	/**
 	 *  **What it had left running of its own, which ended with its host** (#5752, spec #5743),
 	 *  in purlis's words ("1 background shell, 1 monitor"), from the record of its last turn's
 	 *  end ([`ended_with_it`]). None where it had nothing running: only then was nothing lost.
@@ -12856,6 +12862,12 @@ export type LostChat = {
 	 *  runner may be there still, though no longer reached from here.
 	 */
 	pool_forgotten: boolean,
+	/**
+	 *  Its host was a pool's runner purlis left behind on another Docker engine (#8473, Runner left
+	 *  behind): the chat ended, and its conversation is still in that runner's home there, though
+	 *  purlis no longer reaches it.
+	 */
+	left_behind: boolean,
 	/**
 	 *  **What it had left running of its own, which ended with its host** (#5752, spec #5743),
 	 *  in purlis's words ("1 background shell, 1 monitor"), from the record of its last turn's

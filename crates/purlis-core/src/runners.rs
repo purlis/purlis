@@ -826,6 +826,61 @@ pub fn read(config_root: &Path) -> Result<Vec<Kept>, Refused> {
     Ok(load(config_root)?.runners)
 }
 
+/// **Where a runner this machine paired is now, as the gone-runner rules read it** (#8473).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Whereabouts {
+    /// `runners.json` keeps it.
+    Kept,
+    /// It is kept no more, and is left behind on the Docker engine that made it
+    /// ([`left`], #2587): a pool made again on the engine trusted now (#6270), or a removal
+    /// that found Docker answering as another engine. Its home, with its chats' conversations,
+    /// is still there, though purlis never links to it again.
+    LeftBehind,
+    /// It is in neither list: gone for good, its home with it (#4168, #4350).
+    Gone,
+}
+
+/// **The runners this machine keeps and those it left behind**, read once, so each runner a
+/// gone-runner rule asks about is judged by one reading ([`Self::of`]).
+#[derive(Debug, Clone, Default)]
+pub struct Roster {
+    kept: std::collections::BTreeSet<String>,
+    left: std::collections::BTreeSet<String>,
+}
+
+impl Roster {
+    /// The roster under `config_root`. None where it says nothing: `runners.json` can't be read
+    /// or keeps no runner, or `runners-left.json` can't be read, which may hold any runner
+    /// `runners.json` no longer lists.
+    pub fn read(config_root: &Path) -> Option<Roster> {
+        let kept: std::collections::BTreeSet<String> = read(config_root)
+            .ok()?
+            .iter()
+            .map(|kept| kept.name().to_owned())
+            .collect();
+        if kept.is_empty() {
+            return None;
+        }
+        let left = left::read(config_root)
+            .ok()?
+            .iter()
+            .map(|left| left.name().to_owned())
+            .collect();
+        Some(Roster { kept, left })
+    }
+
+    /// Where the runner `name` is.
+    pub fn of(&self, name: &str) -> Whereabouts {
+        if self.kept.contains(name) {
+            Whereabouts::Kept
+        } else if self.left.contains(name) {
+            Whereabouts::LeftBehind
+        } else {
+            Whereabouts::Gone
+        }
+    }
+}
+
 /// The pools added under `config_root`, in the order they were added (#2679).
 pub fn pools(config_root: &Path) -> Result<Vec<Pool>, Refused> {
     Ok(load(config_root)?.pools)

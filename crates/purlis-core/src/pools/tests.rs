@@ -5858,3 +5858,102 @@ fn a_chat_whose_recorded_runner_is_kept_no_more_has_its_runner_gone() {
     assert!(!gone(4), "its pool is not kept here");
     assert!(!gone(5), "no record of it");
 }
+
+/// Writes `<config>/runners-left.json` keeping each of `runners` as left behind on another engine,
+/// as a removal that found Docker answering as another engine does (#2587, #6270).
+fn leave_runners_behind(config: &std::path::Path, runners: &[&str]) {
+    use std::os::unix::fs::PermissionsExt as _;
+    const IMAGE: &str = "ghcr.io/purlis/purlis-runner@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let rows: Vec<serde_json::Value> = runners
+        .iter()
+        .map(|name| {
+            serde_json::json!({
+                "name": name,
+                "pool": "first",
+                "container": "b".repeat(64),
+                "image": IMAGE,
+                "user": "10001:10001",
+                "home": "/home/purlis",
+                "engine": "ABCD:EFGH",
+                "since": 1,
+            })
+        })
+        .collect();
+    let path = crate::machine::dir(config).join(crate::runners::left::FILE);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        serde_json::json!({ "version": 1, "runners": rows }).to_string(),
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+/// **A chat whose runner was left behind on another engine is not said to have lost its
+/// runner** (#8473): a pool made again on the engine trusted now (#6270) forgets the old runner's
+/// row, and keeps it in `runners-left.json`, its home there still. Its runner is left behind; one
+/// in neither list is gone, as before.
+#[test]
+fn a_chat_whose_runner_was_left_behind_on_another_engine_is_not_said_gone() {
+    use crate::runners::Whereabouts;
+
+    let config = tempfile::tempdir().unwrap();
+    let plane = std::path::Path::new("/planes/a");
+    let chat = |runner: &str| crate::machine::ChatOnPool {
+        pool: "first".to_owned(),
+        workspace: "ide".to_owned(),
+        runner: Some(runner.to_owned()),
+    };
+    crate::machine::update(config.path(), |store| {
+        store.remember(plane, 1);
+        store.keep_chat_on_pool(plane, 1, chat("first-old"));
+        store.keep_chat_on_pool(plane, 2, chat("first-gone"));
+        store.keep_chat_on_pool(plane, 3, chat("first-new"));
+    })
+    .unwrap();
+    keep_runners_named(config.path(), &["first-new"]);
+    leave_runners_behind(config.path(), &["first-old"]);
+
+    let at = |number| where_chat_s_runner_is(config.path(), plane, number);
+    assert_eq!(
+        at(1),
+        Some(Whereabouts::LeftBehind),
+        "its home is on the engine before"
+    );
+    assert!(
+        !chat_s_runner_gone(config.path(), plane, 1),
+        "a runner left behind is not gone"
+    );
+    // The guard: a runner in neither list is gone for good, as #4528 has it.
+    assert_eq!(at(2), Some(Whereabouts::Gone));
+    assert!(chat_s_runner_gone(config.path(), plane, 2));
+    assert_eq!(at(3), Some(Whereabouts::Kept));
+    assert_eq!(at(4), None, "no record of it");
+}
+
+/// **A list of runners left behind that can't be read says nothing** (#8473): a runner missing
+/// from `runners.json` may be in it, so it is not said gone.
+#[test]
+fn a_list_of_runners_left_behind_that_cannot_be_read_says_nothing_of_a_runner() {
+    let config = tempfile::tempdir().unwrap();
+    let plane = std::path::Path::new("/planes/a");
+    crate::machine::update(config.path(), |store| {
+        store.remember(plane, 1);
+        store.keep_chat_on_pool(
+            plane,
+            1,
+            crate::machine::ChatOnPool {
+                pool: "first".to_owned(),
+                workspace: "ide".to_owned(),
+                runner: Some("first-old".to_owned()),
+            },
+        );
+    })
+    .unwrap();
+    keep_runners_named(config.path(), &["first-new"]);
+    let left = crate::machine::dir(config.path()).join(crate::runners::left::FILE);
+    std::fs::write(&left, "not json").unwrap();
+
+    assert_eq!(where_chat_s_runner_is(config.path(), plane, 1), None);
+    assert!(!chat_s_runner_gone(config.path(), plane, 1));
+}

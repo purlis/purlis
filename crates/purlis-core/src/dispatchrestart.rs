@@ -64,6 +64,7 @@ use crate::active::Place;
 use crate::dispatchrecord::{self, ChatRef, EndedBy, Ending, Outcome, Report};
 use crate::handback::{self, For, Handback};
 use crate::reopen::{self, Chat, Mode, Owed};
+use crate::runners::Whereabouts;
 use crate::wakeline::tasks::{News, Reported, Restored, Standing};
 
 /// What a task brought back at a launch is told, as its first message: purlis's own sentence,
@@ -86,6 +87,9 @@ pub struct AtLaunch {
     pub not_resumed: Vec<Chat>,
     /// Those of them whose runner went while nothing was listening (#4528), by chat id.
     with_its_runner: Vec<String>,
+    /// Those of them whose runner was left behind on another engine meanwhile (#8473), by chat
+    /// id.
+    left_behind: Vec<String>,
     /// The chats of [`Self::back`] that are no task owing a report and whose runner went while
     /// nothing was listening (#8471), by the number they were recorded under, which is what their
     /// runner is recorded by: each comes back ended with it, unstarted.
@@ -102,15 +106,14 @@ pub struct AtLaunch {
 
 impl AtLaunch {
     /// **Why `chat`, one of [`Self::not_resumed`], did not come back** ([`end_at_launch`]): its
-    /// runner went first (#4528), then no conversation to resume, then no profile to start on.
+    /// runner went first (#4528) or was left behind (#8473), then no conversation to resume,
+    /// then no profile to start on.
     pub fn why_not_back(&self, chat: &Chat) -> NotBack {
-        if chat
-            .identity
-            .id
-            .as_ref()
-            .is_some_and(|id| self.with_its_runner.contains(id))
-        {
+        let id = chat.identity.id.as_ref();
+        if id.is_some_and(|id| self.with_its_runner.contains(id)) {
             NotBack::WithItsRunner
+        } else if id.is_some_and(|id| self.left_behind.contains(id)) {
+            NotBack::LeftBehind
         } else if chat.resume.is_none() {
             NotBack::NoConversation
         } else {
@@ -280,22 +283,25 @@ pub fn at_launch(
     at_launch_beside(root, record, running, &|_| false)
 }
 
-/// [`at_launch_beside`], **knowing which tasks' runners went while nothing was listening**
-/// (#4528): `runner_gone` says it of a chat, by the runner this machine recorded it on and the
-/// runners it keeps now. Such a task, unless the session host still runs it, is not told to carry
-/// on, whatever it could be resumed by: its conversation went with that runner. It ends with its
-/// runner ([`NotBack::WithItsRunner`]).
+/// [`at_launch_beside`], **knowing where each task's runner is now** (#4528, #8473): `runner_of`
+/// says it of a chat, by the runner this machine recorded it on and the runners it keeps or left
+/// behind now, and `None` where nothing says. A task whose runner went while nothing was
+/// listening, unless the session host still runs it, is not told to carry on, whatever it could
+/// be resumed by: its conversation went with that runner, and it ends with it
+/// ([`NotBack::WithItsRunner`]). One whose runner was left behind on another engine ends so too
+/// ([`NotBack::LeftBehind`]): its conversation is there, where purlis never links again.
 pub fn at_launch_where(
     root: &Path,
     record: &reopen::Record,
     running: &[dispatchrecord::Record],
     left_running: &dyn Fn(&Chat) -> bool,
-    runner_gone: &dyn Fn(&Chat) -> bool,
+    runner_of: &dyn Fn(&Chat) -> Option<Whereabouts>,
 ) -> AtLaunch {
     let mut carry_on = Vec::new();
     let mut listed = Vec::new();
     let mut not_resumed = Vec::new();
     let mut with_its_runner = Vec::new();
+    let mut left_behind = Vec::new();
     let mut back_without_its_runner = Vec::new();
     let mut back = Vec::new();
     let mut restored = Vec::new();
@@ -314,14 +320,22 @@ pub fn at_launch_where(
         let id = chat.identity.id.clone().unwrap_or_default();
         let told = chat.resume.is_some() && chat.profile.is_some();
         let left = matches!(stands, Vouched::Under | Vouched::Alone) && left_running(chat);
-        let gone = matches!(stands, Vouched::Under | Vouched::Alone) && !left && runner_gone(chat);
+        let off = if matches!(stands, Vouched::Under | Vouched::Alone) && !left {
+            runner_of(chat).filter(|now| *now != Whereabouts::Kept)
+        } else {
+            None
+        };
+        let gone = off.is_some();
         let standing = match stands {
             Vouched::No | Vouched::Persons => {
                 // A chat no task of which is owed (#8471): its conversation went with its runner
                 // too, unless the session host still runs it. Its record's mark says so at every
-                // launch after the first, when the record of it on its pool is gone.
+                // launch after the first, when the record of it on its pool is gone. One whose
+                // runner was left behind on another engine is not started again either (#8473):
+                // nothing here can resume it.
+                let off_its_runner = || runner_of(chat).is_some_and(|now| now != Whereabouts::Kept);
                 if let Some(number) = chat.number.filter(|_| {
-                    !left_running(chat) && (chat.ended_with_its_runner || runner_gone(chat))
+                    !left_running(chat) && (chat.ended_with_its_runner || off_its_runner())
                 }) {
                     back_without_its_runner.push(number);
                 }
@@ -333,8 +347,10 @@ pub fn at_launch_where(
             }
             Vouched::Alone if left => None,
             Vouched::Under | Vouched::Alone if gone || !told => {
-                if gone {
-                    with_its_runner.push(id);
+                match off {
+                    Some(Whereabouts::Gone) => with_its_runner.push(id),
+                    Some(Whereabouts::LeftBehind) => left_behind.push(id),
+                    Some(Whereabouts::Kept) | None => {}
                 }
                 not_resumed.push(chat.clone());
                 if stands == Vouched::Under {
@@ -372,6 +388,7 @@ pub fn at_launch_where(
         },
         not_resumed,
         with_its_runner,
+        left_behind,
         back_without_its_runner,
         carry_on,
         listed,
@@ -389,7 +406,7 @@ pub fn at_launch_beside(
     running: &[dispatchrecord::Record],
     left_running: &dyn Fn(&Chat) -> bool,
 ) -> AtLaunch {
-    at_launch_where(root, record, running, left_running, &|_| false)
+    at_launch_where(root, record, running, left_running, &|_| None)
 }
 
 /// One task the launch restored, as the news of the chat that asked it is made from it.
@@ -547,6 +564,9 @@ pub enum NotBack {
     /// **Its pool's runner went while nothing was listening** (#4528): its project was not held
     /// as the runner went, and its conversation went with it, so nothing can bring it back.
     WithItsRunner,
+    /// **Its pool's runner was left behind on another Docker engine meanwhile** (#8473): its
+    /// conversation is in that runner's home there, which purlis never links to again.
+    LeftBehind,
 }
 
 /// What a dispatch record says of a task a launch did not bring back: purlis's own words.
@@ -563,6 +583,7 @@ pub fn not_brought_back(why: NotBack) -> String {
         }
         // The words a gone runner is said in (#4420): a record keeps them, and Reopen reads them.
         NotBack::WithItsRunner => return handback::ENDED_WITH_ITS_RUNNER.to_owned(),
+        NotBack::LeftBehind => return handback::ENDED_LEFT_BEHIND.to_owned(),
     };
     format!("{}: {said}", dispatchrecord::ENDED_WITHOUT_A_REPORT)
 }
@@ -648,6 +669,7 @@ pub fn end_at_launch(
         to_workspace: asked_from.clone(),
         summary: match why {
             NotBack::WithItsRunner => handback::ENDED_WITH_ITS_RUNNER,
+            NotBack::LeftBehind => handback::ENDED_LEFT_BEHIND,
             _ => handback::UNREPORTED,
         }
         .to_owned(),
@@ -911,6 +933,8 @@ pub fn report_of(record: &dispatchrecord::Record) -> Option<Handback> {
             name,
             if record.ended_with_its_runner() {
                 handback::ENDED_WITH_ITS_RUNNER
+            } else if record.ended_left_behind() {
+                handback::ENDED_LEFT_BEHIND
             } else {
                 handback::UNREPORTED
             }

@@ -7517,7 +7517,11 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
     `"unreported"` where the chat went without reporting and purlis said so in its place
     (with the report's text exactly `ended without a report because its pool's runner is gone,
     and its conversation went with it` where its pool's runner went for good, which also ends its
-    Reopen: the conversation went with that runner, #4420),
+    Reopen: the conversation went with that runner, #4420; and exactly `ended without a report
+    because its pool's runner was left behind on another Docker engine, and its conversation
+    stays in that runner's home there` where purlis left that runner behind on another engine
+    (`<config>/runners-left.json`), which ends its Reopen too: purlis never links to that runner
+    again, #8473),
     `"person"` where the person stopped or closed it, whatever it reported in the one turn its
     stop gave it, and `"limit"` where purlis stopped it at its time limit, or with the task
     above it that reached one (#1512), with `ended_way` as for the person's. Written by the
