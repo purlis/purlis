@@ -2575,6 +2575,43 @@ fn a_plain_chat_whose_left_behind_runner_was_removed_comes_back_ended_with_its_r
     );
 }
 
+/// **An open window stops naming a left-behind home once `purlis pool left-behind --remove`
+/// removed it** (#8581): the CLI tells the app nothing, so the pane's read judges the mark against
+/// the runners left behind as it is asked, and a restart is refused as for a runner gone.
+#[test]
+fn an_open_window_names_no_home_once_the_runner_left_behind_was_removed() {
+    let config = tempfile::tempdir().unwrap();
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, steward) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    let at_quit = quits(&held);
+    chat_recorded_on_a_runner(config.path(), &plane.root, steward, &["first-new"]);
+    let home = its_runner_left_behind(config.path());
+    let first = Pretend::default();
+    let next = planes_on(&first).keeping_pools_in(Some(config.path().to_path_buf()));
+    let (_again, held, _opened) = reopens(
+        &plane,
+        (host, planes, held),
+        &next,
+        Ok(at_quit),
+        Choice::ReopenAll,
+    );
+    let said = crate::hostlost::said(&held, &id, steward).expect("it ended");
+    assert_eq!(said.left_behind_in.as_deref(), Some(home.as_str()));
+
+    its_left_behind_runner_removed(config.path());
+
+    let said = crate::hostlost::said(&held, &id, steward).expect("it ended");
+    assert_eq!(said.left_behind_in, None, "its home is gone: {said:?}");
+    assert!(said.with_the_runner, "ended with its runner: {said:?}");
+    assert!(!said.resumable, "with no Resume");
+    assert_eq!(
+        held.chats().unresumable(steward),
+        Some(crate::chats::Unresumable::RunnerGoneBeforeThisLaunch)
+    );
+}
+
 /// The runners left behind under `config` as `purlis pool left-behind --remove` leaves them once
 /// it has removed each: none (#8531).
 fn its_left_behind_runner_removed(config: &Path) {
