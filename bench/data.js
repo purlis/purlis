@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796140397731,
+  "lastUpdate": 1796151568126,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -64722,6 +64722,48 @@ window.BENCHMARK_DATA = {
             "value": 102.1939135,
             "unit": "ms",
             "extra": "median of 5 runs: 101.389, 101.906, 102.194, 102.608, 103.104 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "ae1b42e468ff8a6341d1057ceee2ecdf6dd886aa",
+          "message": "Main fix: snow 0.10.3 for RUSTSEC-2026-0626 (#8563)\n\nsnow 0.10.0's HandshakeState rollback after an error did not restore the\nCipherState (RUSTSEC-2026-0626, GHSA-hxgq-9wwm-g797); patched in >= 0.10.2.\npurlis-session-protocol's host-link handshake is the only user. cargo deny\ncheck advisories bans licenses sources is clean with the new lock.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8S9T5X8ZBQXRT6F6JMWV9GF\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T18:18:57Z",
+          "tree_id": "c588ec19ebe1db5613c32fc5e8680b8cdb99fc7f",
+          "url": "https://github.com/purlis/purlis/commit/ae1b42e468ff8a6341d1057ceee2ecdf6dd886aa"
+        },
+        "date": 1796151559757,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.627175,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.594, 0.616, 0.627, 0.665, 0.667 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4701075,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.303, 16.383, 16.470, 16.498, 16.614 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.1549745,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.344, 101.904, 102.155, 102.368, 102.411 ms"
           }
         ]
       }
