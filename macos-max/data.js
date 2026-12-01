@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796100153549,
+  "lastUpdate": 1796101881618,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -2710,6 +2710,78 @@ window.BENCHMARK_DATA = {
             "value": 40.5,
             "unit": "ms",
             "extra": "median of 10 switches: 36, 41, 38, 43, 38, 44, 39, 44, 40, 43 ms; worst 44 ms; commit 8688bebab468dfa6c42b815fcfc249eb88041ed9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "41acfb17d65d396a7c8114d042c7f62a257b392b",
+          "message": "Draining tests ask only a runner that drains, so the put back names a pool's browser one way (#8513) (#8518)\n\nrestarted() told routing that builds/builds drains even before the pool\nfollowed, when that is the pool's own runner and nothing drains. The\nrestart then asked the one runner on two links at once (#8504 asks the\npool's runner and its draining runners together), and whichever held the\nproject first named the browser. It now reads what drains from the pool's\nrunners.json, as draining_to_ask does.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QTC12C0NM2YVWYKZ302W8S\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T04:26:07Z",
+          "tree_id": "02fc9d772483717e63f08f8daa3d28025578c6da",
+          "url": "https://github.com/purlis/purlis/commit/41acfb17d65d396a7c8114d042c7f62a257b392b"
+        },
+        "date": 1796101872323,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 40, 41, 45, 40, 40, 46, 41, 38, 39 ms; worst 47 ms; commit 41acfb17d65d396a7c8114d042c7f62a257b392b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 44, 42, 44, 44, 42, 45, 44, 44, 44 ms; worst 54 ms; commit 41acfb17d65d396a7c8114d042c7f62a257b392b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 52,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 51, 52, 51, 52, 52, 53, 51, 54, 50 ms; worst 58 ms; commit 41acfb17d65d396a7c8114d042c7f62a257b392b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 54, 50, 47, 57, 53, 51, 46, 51, 45 ms; worst 57 ms; commit 41acfb17d65d396a7c8114d042c7f62a257b392b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 43, 41, 40, 38, 35, 39, 41, 40, 38 ms; worst 47 ms; commit 41acfb17d65d396a7c8114d042c7f62a257b392b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 41, 40, 40, 39, 40, 41, 42, 38, 39 ms; worst 42 ms; commit 41acfb17d65d396a7c8114d042c7f62a257b392b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 47, 43, 43, 42, 43, 42, 45, 43, 45 ms; worst 47 ms; commit 41acfb17d65d396a7c8114d042c7f62a257b392b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 42, 40, 43, 41, 43, 41, 44, 40, 42 ms; worst 58 ms; commit 41acfb17d65d396a7c8114d042c7f62a257b392b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
