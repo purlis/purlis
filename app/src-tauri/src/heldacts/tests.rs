@@ -392,3 +392,44 @@ fn a_waiting_held_act_is_one_ask_in_the_registry_that_names_what_and_where_and_o
         listed.says
     );
 }
+
+/// [`state_with_clock`] with chat 4's tag asked and the project's record kept in `dir`, the
+/// launch's lost asks already told: the record names the ask.
+fn recorded_ask(dir: &std::path::Path) -> (HeldActState, Arc<AtomicU64>) {
+    std::fs::create_dir_all(purlis_core::plane::state_dir(dir)).unwrap();
+    let (state, _, now) = state_with_clock();
+    state.keep_record_in(Arc::new(crate::heldlost::Record::new(
+        dir.to_path_buf(),
+        Arc::new(|session| (session == 4).then(|| "chat-four".to_owned())),
+    )));
+    assert!(state.told_lost(|_| None).is_empty());
+    ask_for_a_tag(&state);
+    state.keep_record();
+    assert!(
+        crate::heldlost::path_of(dir).exists(),
+        "the ask is recorded"
+    );
+    (state, now)
+}
+
+#[test]
+fn an_ask_that_expires_as_the_asks_are_listed_leaves_the_record_so_no_restart_tells_it_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, now) = recorded_ask(dir.path());
+    now.fetch_add(purlis_core::heldact::MOST_WAIT, Ordering::Relaxed);
+    assert!(state.waiting().is_empty(), "it expired");
+    assert!(
+        crate::heldlost::take(dir.path()).is_empty(),
+        "its chat was told nobody answered, so a restart tells it nothing more"
+    );
+}
+
+#[test]
+fn an_ask_that_expires_at_a_press_leaves_the_record_though_the_press_goes_no_further() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, now) = recorded_ask(dir.path());
+    let digest = state.waiting()[0].digest.clone();
+    now.fetch_add(purlis_core::heldact::MOST_WAIT, Ordering::Relaxed);
+    assert!(state.press(1, &digest, None).is_err(), "nothing waits");
+    assert!(crate::heldlost::take(dir.path()).is_empty());
+}

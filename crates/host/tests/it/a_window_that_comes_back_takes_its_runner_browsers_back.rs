@@ -372,6 +372,67 @@ async fn host_a_keeps_at_most_1024_notes_letting_go_of_the_one_kept_longest() {
     );
 }
 
+#[tokio::test]
+async fn a_window_noting_past_its_share_never_lets_go_of_another_windows_notes() {
+    let hosts = hosts();
+    let other = hosts.window(ANOTHER_NAME).await;
+    let program = other
+        .start_program(StartProgram::of(PROJECT, ProgramKind::Browser))
+        .await
+        .unwrap();
+    other.note_program(&program, a_note()).await.unwrap();
+    let noisy = hosts.window(NAME).await;
+
+    // Far past every note host A keeps, all of them after the other window's.
+    for n in 0..1100 {
+        noisy
+            .note_program(&format!("01J9GONE{n:018}"), a_note())
+            .await
+            .unwrap();
+    }
+
+    assert_eq!(
+        hosts.desktop.relayed_notes_kept(),
+        1024,
+        "the bound across every window still holds"
+    );
+    crashes(other).await;
+    let back = hosts.window(ANOTHER_NAME).await;
+    assert_eq!(
+        browsers_of(&back).await[0].note,
+        Some(a_note()),
+        "the noisy window let go of its own notes, never the other's"
+    );
+}
+
+#[tokio::test]
+async fn a_window_with_no_notes_takes_room_from_the_window_holding_the_most() {
+    let hosts = hosts();
+    let noisy = hosts.window(NAME).await;
+    for n in 0..1024 {
+        noisy
+            .note_program(&format!("01J9GONE{n:018}"), a_note())
+            .await
+            .unwrap();
+    }
+    let other = hosts.window(ANOTHER_NAME).await;
+    let program = other
+        .start_program(StartProgram::of(PROJECT, ProgramKind::Browser))
+        .await
+        .unwrap();
+
+    other.note_program(&program, a_note()).await.unwrap();
+
+    assert_eq!(hosts.desktop.relayed_notes_kept(), 1024);
+    crashes(other).await;
+    let back = hosts.window(ANOTHER_NAME).await;
+    assert_eq!(
+        browsers_of(&back).await[0].note,
+        Some(a_note()),
+        "kept, though host A was full: the window past its share gave up its oldest"
+    );
+}
+
 /// A runner that answers `programs_of` with a note of its own beside each program.
 #[derive(Clone)]
 struct NotesItsOwn(Hosting);

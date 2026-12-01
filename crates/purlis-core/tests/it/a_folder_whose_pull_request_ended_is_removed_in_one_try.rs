@@ -198,6 +198,7 @@ fn a_task_folder_whose_tip_is_the_head_of_a_request_merged_through_the_queue_goe
             number: 9,
             head,
             head_ref: "refs/pull/9/head".to_owned(),
+            base: Some("main".to_owned()),
         },
     );
 

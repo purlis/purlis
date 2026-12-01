@@ -213,6 +213,77 @@ pub enum BranchPolicy {
     KeepAll,
 }
 
+/// **What becomes of a removed folder's branch** (design §3.1's mapping; D2.4, D2.10, D9.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ItsBranch {
+    /// Deleted by the one delete function at its judged tip
+    /// ([`crate::worktree::standing::drop_carried`]), and why that loses nothing.
+    Deleted(String),
+    /// Kept, and why.
+    Kept(BranchKept),
+    /// The folder is on no branch.
+    None,
+}
+
+/// **Why a removed folder's branch is kept** (design §3.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BranchKept {
+    /// Every branch was asked to be kept ([`BranchPolicy::KeepAll`]).
+    Asked,
+    /// One commit already on its base makes its whole change, and its base changed it since.
+    InHistory,
+    /// Its request closed without merging: its commits have not reached its base (D9.1).
+    ClosedUnmerged(u64),
+    /// Its request merged into another base than its own (R-065).
+    MergedElsewhere(u64),
+}
+
+impl BranchKept {
+    /// The spelling on disk: `asked`, `in_history`, `closed_unmerged`, `merged_elsewhere`.
+    pub fn spelled(self) -> &'static str {
+        match self {
+            Self::Asked => "asked",
+            Self::InHistory => "in_history",
+            Self::ClosedUnmerged(_) => "closed_unmerged",
+            Self::MergedElsewhere(_) => "merged_elsewhere",
+        }
+    }
+
+    /// The reason, as a clause, as prune says it.
+    pub fn why(self) -> String {
+        match self {
+            Self::Asked => "its branches were asked to be kept".to_owned(),
+            Self::InHistory => "its base has changed it since".to_owned(),
+            Self::ClosedUnmerged(number) => format!(
+                "its pull request {number} closed without merging, so its commits have not \
+                 reached its base"
+            ),
+            Self::MergedElsewhere(number) => {
+                format!("its pull request {number} merged into another base than its own")
+            }
+        }
+    }
+}
+
+/// **What becomes of the branch of a folder whose commits stand as `commits`**, under
+/// `policy` (design §3.1's table).
+pub fn its_branch(commits: finished::Commits, policy: BranchPolicy) -> ItsBranch {
+    use finished::Commits;
+    let kept = match (commits, policy) {
+        (Commits::NoBranch, _) => return ItsBranch::None,
+        (_, BranchPolicy::KeepAll) => BranchKept::Asked,
+        (Commits::InHistory, _) => BranchKept::InHistory,
+        (Commits::InClosedRequestOnOrigin(number), _) => BranchKept::ClosedUnmerged(number),
+        (Commits::InRequestMergedElsewhere(number), _) => BranchKept::MergedElsewhere(number),
+        (Commits::OnBase | Commits::Carried | Commits::InMergedRequest(_), _) => {
+            return commits
+                .why_its_branch_goes()
+                .map_or(ItsBranch::Kept(BranchKept::InHistory), ItsBranch::Deleted);
+        }
+    };
+    ItsBranch::Kept(kept)
+}
+
 /// **What a run answers** (design §3.1).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Swept {
@@ -448,12 +519,21 @@ pub struct Mark {
 /// on a [`crate::forge::budget::VirtualClock`] reads its marks' ages back. Ids sort by their
 /// millisecond; two minted in the same one are in no order.
 pub fn mark_id(time: &dyn Time) -> io::Result<ulid::Ulid> {
+    minted(time.wall())
+}
+
+/// [`mark_id`] at a run's time, `now`. A time before the epoch is an error.
+pub fn mark_id_at(now: jiff::Timestamp) -> io::Result<ulid::Ulid> {
+    let wall = u64::try_from(now.as_millisecond())
+        .map_err(|_| io::Error::other("a time before 1970 cannot name a mark"))?;
+    minted(wall)
+}
+
+/// A ULID at `wall` milliseconds, its random part from the system's randomness.
+fn minted(wall: u64) -> io::Result<ulid::Ulid> {
     let mut random = [0; size_of::<u128>()];
     getrandom::fill(&mut random).map_err(io::Error::other)?;
-    Ok(ulid::Ulid::from_parts(
-        time.wall(),
-        u128::from_le_bytes(random),
-    ))
+    Ok(ulid::Ulid::from_parts(wall, u128::from_le_bytes(random)))
 }
 
 /// **One line of Removed** (design §3.6).
@@ -691,20 +771,24 @@ pub mod said {
     }
 }
 
-/// **A run**: reads every folder of `asked.scope` and answers what it proposes and keeps
-/// (design §3.1). Until phase 2's A1 it answers `Mode::Propose` and `Mode::Prune { dry_run:
-/// true, .. }` only, and any other mode as `Propose`, with a warning: nothing is removed and
-/// nothing is written through `asked.records`. In `Mode::Prune` it says each folder that would
-/// go, and each repo it could not list, through `say`, as prune's dry run says them. `now` is
-/// the time of the run, read from A1 on.
+/// **A run** (design §3.1): reads every folder of `asked.scope`, then proposes what may go
+/// (`Mode::Propose`, prune's dry run) or removes it (`Mode::Prune`, `Mode::You { judge:
+/// Judge::Finished }`, and `Mode::Auto`, which removes as the person's act does until its own
+/// guards come, D-1), one folder at a time in link order; and answers what went, what it
+/// proposes, what it keeps and what failed. `Mode::You { judge: Judge::AllButCommits }`
+/// proposes, with a warning, until Put away is built.
+///
+/// Only `Mode::Prune` keeps prune's extras (C3): a gone folder's record cleared, and the
+/// branches whose folder is gone deleted; and it says, through `say`, each line prune prints
+/// between its header and its summary. `now` is the run's time: every removal's id and line
+/// are read from it, never from the clock.
 pub fn run(
     plane: &std::path::Path,
     asked: &Asked<'_>,
     now: jiff::Timestamp,
     say: &mut dyn FnMut(crate::repocmd::Say),
 ) -> Swept {
-    let _ = now;
-    reading::run_through(plane, asked, say, &reading::Checked)
+    reading::run_through(plane, asked, now, say, &reading::Checked)
 }
 
 /// How many times each of [`Records`]' calls was made.
@@ -872,6 +956,7 @@ mod memory;
 mod reading;
 #[cfg(unix)]
 pub mod removed;
+mod removing;
 mod schedule;
 #[cfg(unix)]
 pub mod small;

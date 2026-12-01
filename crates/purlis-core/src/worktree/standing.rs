@@ -175,10 +175,13 @@ fn own_git(tree: &Path) -> Option<OwnGit> {
         Vec::new()
     } else {
         let named = format!("--max-count={}", super::NAMED + 1);
+        // `--all` is every ref, this HEAD and every other worktree's, less the hidden refs that
+        // keep a removed branch's commits (R-168): those are lost with the folder all the same.
+        // `--exclude` is read only before the `--all` it narrows.
+        let hidden = without_hidden_refs();
         let mut args = vec!["log", "--format=%h %s", &named];
         args.extend(seen.iter().copied());
-        // `--all` is every ref, this HEAD and every other worktree's.
-        args.extend(["--not", "--all", "--"]);
+        args.extend(["--not", &hidden, "--all", "--"]);
         answered(&args)?.lines().map(str::to_owned).collect()
     };
     own.reflog_only = reflog_only;
@@ -217,6 +220,26 @@ pub fn at_risk(plane: &Path, ws: &str, repo: &str, piece: &str) -> Result<Option
     }))
 }
 
+/// **[`AtRisk::ignored`] alone**, read as [`at_risk`] reads it and with its checks, but by its one
+/// `git status` and nothing else at_risk asks: the reading [`crate::measure::build_outputs`]
+/// needs. `Ok(None)` for a piece whose folder is not there; `Ok(Some(None))` where git would not
+/// say.
+pub fn ignored(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+) -> Result<Option<Option<Vec<String>>>, Refusal> {
+    relocation_refusal(plane)?;
+    let path = path_for(plane, ws, repo, piece)?;
+    let path = within_workspace(plane, ws, &path)?;
+    clone_dir(plane, ws, repo)?;
+    if path.symlink_metadata().is_err() {
+        return Ok(None);
+    }
+    Ok(Some(uncommitted(&path).map(|(_, ignored)| ignored)))
+}
+
 /// What `git status` reports in `tree`: the uncommitted paths as it prints them, **each
 /// untracked file by its own path** (`--untracked-files=all`; a new folder is not one line),
 /// and apart from them the ignored ones (its `!! ` lines, without the mark). An ignored path is
@@ -252,8 +275,9 @@ fn uncommitted(tree: &Path) -> Option<(Vec<String>, Vec<String>)> {
     ))
 }
 
-/// Deletes `branch` in `repo`'s clone **where git finds it merged, and only then**
-/// (`git branch -d`: merged into the clone's HEAD, or into its upstream). Whether it went.
+/// Deletes `branch` in `repo`'s clone **where its tip reached its recorded base, its upstream or
+/// the clone's HEAD, and only then** ([`reached`], what `git branch -d` asked and the recorded
+/// base besides), by the one delete function at that tip ([`drop_carried`]). Whether it went.
 ///
 /// For a branch purlis cut whose folder has just been removed. A branch holding a commit that
 /// is nowhere else stays, as ADR 0072 §4 says of every branch: deleting one that holds work is
@@ -265,29 +289,290 @@ pub fn drop_if_merged(plane: &Path, ws: &str, repo: &str, branch: &str) -> bool 
     let Ok(clone) = clone_dir(plane, ws, repo) else {
         return false;
     };
-    git::run(&clone, &["branch", "-d", "--", branch], git::READ).is_ok_and(|seen| seen.ok())
-}
-
-/// Deletes `branch`, **read as losing nothing**, in `repo`'s clone with `git branch -D` (ADR
-/// 0110): [`Landed::Carried`], whose every file reads in its base as it has it though git's `-d`
-/// never finds a squash-landed branch merged; or inside a merged request's head, or on its base
-/// with its folder gone (#5439). git takes the branch's section of the clone's config with it. The local branch only; a remote branch
-/// is the forge's. Whether it went.
-///
-/// **Only at `judged`**, the commit [`tip`] read before it was judged so: a branch that has
-/// moved since (a chat's commit amid the removal) holds what the judge never read, and stays
-/// (#8048).
-pub fn drop_carried(plane: &Path, ws: &str, repo: &str, branch: &str, judged: &str) -> bool {
-    if name::branch_name_ok(branch).is_err() {
-        return false;
-    }
-    let Ok(clone) = clone_dir(plane, ws, repo) else {
+    let (Some(at), Some(id)) = (tip(plane, ws, repo, branch), removal_id()) else {
         return false;
     };
-    if tip(plane, ws, repo, branch).as_deref() != Some(judged) {
-        return false;
+    reached(&clone, branch, &at)
+        && drop_in_clone(&clone, branch, &at, id, &mut patiently()) == Dropped::Deleted
+}
+
+/// Where a branch's commits are kept once purlis deletes it: `refs/purlis/removed/<id>`, one
+/// ref per removal, for Restore (design §3.4 step 13, D9.6). Only [`drop_carried`] and Restore
+/// write it.
+pub const REMOVED: &str = "refs/purlis/removed/";
+
+/// What [`drop_carried`] did with a branch (design §3.4 step 13).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Dropped {
+    /// Deleted at the judged tip, its commit kept under [`REMOVED`]`<id>`; or already so.
+    Deleted,
+    /// Kept, and why, as a clause: "`lane` is open in another folder".
+    Kept(String),
+    /// Something else deleted it, and no hidden ref of this removal holds it.
+    Gone,
+    /// git's lock on the ref was held through every retry: the delete is still owed.
+    Pending,
+}
+
+/// How long [`drop_carried`] waits between two tries of a held ref lock, in milliseconds, and
+/// how many times: about 2 s in all (design §3.4 step 13).
+const LOCK_WAIT_MS: u64 = 100;
+const LOCK_WAITS: u32 = 20;
+
+/// **The one delete function** (design §3.1, §3.4 step 13; D9.6, D10.4): every branch purlis
+/// deletes, `branch` of `repo`'s clone, goes through here, and only at `judged`, the commit
+/// [`tip`] read before the branch was judged as losing nothing. Which branches may go is the
+/// caller's judgement (D9.1); this keeps them safe to delete:
+///
+/// - **open anywhere, kept**: any entry of `git worktree list` on the branch, the clone's own
+///   checkout included, keeps it, as `git branch -D` would (`update-ref -d` would not);
+/// - **both refs or neither**: one `git update-ref --stdin` transaction creates
+///   [`REMOVED`]`<id>` at `judged` and deletes `refs/heads/<branch>` at `judged`, so a branch
+///   moved since (a chat's commit amid the removal, #8048) keeps both refs as they are;
+/// - **its config section** goes after the delete, as `git branch -D` takes it;
+/// - **a held ref lock** (`<ref>.lock`) is waited on for about 2 s, then [`Dropped::Pending`].
+///
+/// Run again with the same `id` after it deleted, it answers [`Dropped::Deleted`] and writes
+/// nothing. **Anything it cannot read keeps the branch.** The local branch only; a remote
+/// branch is the forge's.
+pub fn drop_carried(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    branch: &str,
+    judged: &str,
+    id: ulid::Ulid,
+) -> Dropped {
+    drop_carried_with(plane, ws, repo, branch, judged, id, &mut patiently())
+}
+
+/// The wait [`drop_carried`] gives a held ref lock: [`LOCK_WAIT_MS`] at a time, [`LOCK_WAITS`]
+/// times, on the system's clock.
+pub(crate) fn patiently() -> impl FnMut() -> bool {
+    use crate::forge::budget::Time;
+    let clock = crate::forge::budget::SystemClock::new();
+    let mut waits = 0;
+    move || {
+        waits += 1;
+        if waits > LOCK_WAITS {
+            return false;
+        }
+        clock.wait_until(clock.monotonic() + LOCK_WAIT_MS);
+        true
     }
-    git::run(&clone, &["branch", "-D", "--", branch], git::READ).is_ok_and(|seen| seen.ok())
+}
+
+/// **Deletes `branch` at `tip` by the one delete function, under a new removal's id**; whether
+/// it went. For a caller with no removal of its own to name it by.
+pub fn drop_at(plane: &Path, ws: &str, repo: &str, branch: &str, tip: &str) -> bool {
+    removal_id()
+        .is_some_and(|id| drop_carried(plane, ws, repo, branch, tip, id) == Dropped::Deleted)
+}
+
+/// `--exclude=refs/purlis/removed/*`: what leaves the hidden refs out of a `--all` it is
+/// written **before** (R-168); after the `--all`, git excludes nothing.
+pub fn without_hidden_refs() -> String {
+    format!("--exclude={REMOVED}*")
+}
+
+/// **A new removal's id** for [`drop_carried`]'s hidden ref, until a removal's mark gives it
+/// (A2.1): a ULID at the system clock's time. `None` where no randomness could be had, and the
+/// branch is then kept.
+pub fn removal_id() -> Option<ulid::Ulid> {
+    crate::sweep::mark_id(&crate::forge::budget::SystemClock::new()).ok()
+}
+
+/// **Whether `branch`'s commit `tip` reached a branch it may be deleted against**: its recorded
+/// base alone where one is recorded (D9.1, D10.4); for a branch with none, its upstream, else
+/// the clone's HEAD, as git's `branch -d` asks. Asked at `tip`, never at whatever the branch is
+/// at now. `false` wherever git does not answer "is an ancestor".
+pub(crate) fn reached(clone: &Path, branch: &str, tip: &str) -> bool {
+    let inside = |into: &str| {
+        git::run(
+            clone,
+            &["merge-base", "--is-ancestor", tip, into],
+            git::READ,
+        )
+        .is_ok_and(|seen| seen.ok())
+    };
+    match super::recorded_base_of(clone, branch) {
+        super::RecordedBase::Base(base) => return inside(&name::as_ref(&base)),
+        // What cannot be read says nothing the branch reached (fail closed).
+        super::RecordedBase::Unread => return false,
+        super::RecordedBase::None => {}
+    }
+    let upstream = format!("{}@{{upstream}}", name::as_ref(branch));
+    let has_upstream = git::run(
+        clone,
+        &["rev-parse", "--verify", "-q", &upstream],
+        git::READ,
+    )
+    .is_ok_and(|seen| seen.ok());
+    inside(if has_upstream { &upstream } else { "HEAD" })
+}
+
+/// [`drop_carried`], with `wait` called each time a ref lock is held: it waits, and says
+/// whether to try again. The seam a test holds a lock through without waiting.
+pub fn drop_carried_with(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    branch: &str,
+    judged: &str,
+    id: ulid::Ulid,
+    wait: &mut dyn FnMut() -> bool,
+) -> Dropped {
+    match clone_dir(plane, ws, repo) {
+        Ok(clone) => drop_in_clone(&clone, branch, judged, id, wait),
+        Err(why) => Dropped::Kept(why.to_string()),
+    }
+}
+
+/// [`drop_carried`] in the clone at `clone`, for a caller that holds the clone's path and not
+/// the plane's names of it: the same function, by its one body.
+pub(crate) fn drop_in_clone(
+    clone: &Path,
+    branch: &str,
+    judged: &str,
+    id: ulid::Ulid,
+    wait: &mut dyn FnMut() -> bool,
+) -> Dropped {
+    // The transaction is git's input, one line per ref: a name or a tip that could carry a
+    // second line, or a tip that is not a whole commit id, never reaches it.
+    if name::branch_name_ok(branch).is_err() || branch.chars().any(char::is_whitespace) {
+        return Dropped::Kept(format!("'{branch}' cannot be a branch's name"));
+    }
+    let whole = matches!(judged.len(), 40 | 64) && judged.chars().all(|c| c.is_ascii_hexdigit());
+    if !whole {
+        return Dropped::Kept(format!("`{branch}` was judged at no whole commit id"));
+    }
+    let heads = name::as_ref(branch);
+    let hidden = format!("{REMOVED}{id}");
+    loop {
+        match open_in_a_folder(clone, &heads) {
+            Ok(false) => {}
+            Ok(true) => return Dropped::Kept(format!("`{branch}` is open in another folder")),
+            Err(why) => return Dropped::Kept(why),
+        }
+        let (at, kept) = match two_refs(clone, &heads, &hidden) {
+            Ok(both) => both,
+            Err(why) => return Dropped::Kept(why),
+        };
+        match (at.as_deref(), kept.is_some()) {
+            // Deleted before, by this removal: only its config may be left.
+            (None, true) => {
+                forget_branch_config(clone, branch);
+                return Dropped::Deleted;
+            }
+            (None, false) => return Dropped::Gone,
+            (Some(_), true) => {
+                return Dropped::Kept(format!(
+                    "`{branch}` is back, and {hidden} already holds a commit of it"
+                ));
+            }
+            // At `judged` or not, the transaction below is what pins it.
+            (Some(_), false) => {}
+        }
+        let transaction = format!("create {hidden} {judged}\ndelete {heads} {judged}\n");
+        let ran = match git::run_with_input(
+            clone,
+            &["update-ref", "--stdin"],
+            transaction.into_bytes(),
+            git::READ,
+        ) {
+            Ok(ran) => ran,
+            Err(why) => return Dropped::Kept(why.to_string()),
+        };
+        if ran.code == Some(0) {
+            forget_branch_config(clone, branch);
+            return Dropped::Deleted;
+        }
+        let said = String::from_utf8_lossy(&ran.err);
+        if !said.contains(".lock': File exists") {
+            // Read again on the next turn: a branch that moved under the transaction is said
+            // so, and anything else keeps it with git's words.
+            return match two_refs(clone, &heads, &hidden) {
+                Ok((Some(at), None)) if at != judged => {
+                    Dropped::Kept(format!("`{branch}` moved after it was judged"))
+                }
+                _ => Dropped::Kept(format!(
+                    "git would not delete `{branch}`: {}",
+                    said.lines().next().unwrap_or("").trim()
+                )),
+            };
+        }
+        if !wait() {
+            return Dropped::Pending;
+        }
+    }
+}
+
+/// Whether any folder of the clone at `clone`, the clone's own checkout included, is on the
+/// branch whose full ref is `heads`; `Err` where git would not list them.
+fn open_in_a_folder(clone: &Path, heads: &str) -> Result<bool, String> {
+    let listed = git::run(clone, &["worktree", "list", "--porcelain"], git::READ)
+        .map_err(|why| why.to_string())?;
+    if !listed.ok() {
+        return Err(format!(
+            "git would not list the folders of the clone: {}",
+            listed.err.lines().next().unwrap_or("").trim()
+        ));
+    }
+    Ok(listed
+        .out
+        .lines()
+        .any(|line| line.strip_prefix("branch ") == Some(heads)))
+}
+
+/// The commits the refs `heads` and `hidden` are at, each `None` where it is not there; `Err`
+/// where git would not say.
+fn two_refs(
+    clone: &Path,
+    heads: &str,
+    hidden: &str,
+) -> Result<(Option<String>, Option<String>), String> {
+    let listed = git::run(
+        clone,
+        &[
+            "for-each-ref",
+            "--format=%(objectname) %(refname)",
+            heads,
+            hidden,
+        ],
+        git::READ,
+    )
+    .map_err(|why| why.to_string())?;
+    if !listed.ok() {
+        return Err(format!(
+            "git would not read the branch's refs: {}",
+            listed.err.lines().next().unwrap_or("").trim()
+        ));
+    }
+    // A pattern also matches the refs below it (`refs/heads/a/b` for `refs/heads/a`): only the
+    // ref itself is read.
+    let at = |name: &str| {
+        listed.out.lines().find_map(|line| {
+            let (sha, named) = line.split_once(' ')?;
+            (named == name).then(|| sha.to_owned())
+        })
+    };
+    Ok((at(heads), at(hidden)))
+}
+
+/// Takes the `branch.<branch>` section of the clone's config, as `git branch -D` does; one
+/// already gone is nothing to do. A failure is logged: the branch is deleted all the same.
+fn forget_branch_config(clone: &Path, branch: &str) {
+    let section = format!("branch.{branch}");
+    match git::run(clone, &["config", "--remove-section", &section], git::READ) {
+        Ok(ran) if ran.ok() || ran.err.contains("no such section") => {}
+        Ok(ran) => tracing::warn!(
+            "purlis: the config of the deleted branch {branch} was left: {}",
+            ran.err.lines().next().unwrap_or("").trim()
+        ),
+        Err(why) => {
+            tracing::warn!("purlis: the config of the deleted branch {branch} was left: {why}");
+        }
+    }
 }
 
 /// The commit `branch` of `repo`'s clone is at, or `None` where git does not say.
@@ -651,6 +936,48 @@ fn carried(changed: &[String], differs: &[String]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::carried;
+
+    #[test]
+    fn a_clone_whose_folders_git_will_not_list_keeps_the_branch() {
+        // drop_in_clone's first read: `git worktree list` failing is not "open nowhere".
+        let dir = tempfile::tempdir().unwrap();
+        let clone = dir.path();
+        assert!(crate::testgit::run(clone, &["init", "-q", "-b", "main", "."]).ok());
+        let commit = [
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "a",
+        ];
+        assert!(crate::testgit::run(clone, &commit).ok());
+        assert!(crate::testgit::run(clone, &["branch", "lane"]).ok());
+        let tip = crate::testgit::run(clone, &["rev-parse", "lane"])
+            .out
+            .trim()
+            .to_owned();
+        std::fs::write(clone.join(".git/HEAD"), "bogus\n").unwrap();
+
+        let answer = super::drop_in_clone(
+            clone,
+            "lane",
+            &tip,
+            ulid::Ulid::from_parts(1_780_000_000_000, 7),
+            &mut || false,
+        );
+
+        let super::Dropped::Kept(why) = &answer else {
+            panic!("{answer:?}");
+        };
+        assert!(why.contains("would not list the folders"), "{why}");
+        assert!(clone.join(".git/refs/heads/lane").is_file());
+    }
 
     fn paths(names: &[&str]) -> Vec<String> {
         names.iter().map(|name| (*name).to_owned()).collect()
