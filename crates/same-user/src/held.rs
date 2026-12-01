@@ -1,0 +1,168 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **A directory held by its descriptor, reached without a link** (A3a, #8146): a folder that is
+//! not this user's alone to keep (a branch folder's parent, a project's state folder), opened one
+//! part at a time from a folder already judged, each part `O_NOFOLLOW`, so a link put anywhere on
+//! the way is refused by the kernel at the open and never followed. What is done in it after,
+//! a listing, a rename out of it, opening a folder below it, is done through the descriptor, so a
+//! folder put in its place by path is never the one acted on.
+//!
+//! Nothing here judges who owns the folder or who else may reach it: [`PrivateDirectory`] is for
+//! that, and [`HeldDirectory::private_dir`] opens one below a held folder.
+
+use std::fs::File;
+use std::io;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Component, Path, PathBuf};
+
+use nix::fcntl::OFlag;
+use nix::sys::stat::Mode;
+
+use super::{PrivateDirectory, plain_name, private_at, refused_open};
+
+/// The flags every folder here is opened with: a directory, never through a link.
+fn dir_flags() -> OFlag {
+    OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC
+}
+
+/// A directory held open by the one descriptor it was reached by (see the module).
+#[derive(Debug)]
+pub struct HeldDirectory {
+    opened: File,
+    path: PathBuf,
+}
+
+impl HeldDirectory {
+    /// `anchor`, then each part of `below` in turn, every one opened `O_NOFOLLOW` through the
+    /// descriptor of the one above it. `below` is relative and holds plain names only: `..`, `.`
+    /// and a root are refused, as is a link anywhere, `anchor` itself included.
+    pub fn open_below(anchor: &Path, below: &Path) -> io::Result<HeldDirectory> {
+        let opened = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_DIRECTORY | nix::libc::O_CLOEXEC)
+            .open(anchor)
+            .map_err(|err| refused_open(anchor, "a directory", err))?;
+        let mut held = HeldDirectory {
+            opened,
+            path: anchor.to_path_buf(),
+        };
+        for part in below.components() {
+            let Component::Normal(name) = part else {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!(
+                        "{} is not a plain path below {}",
+                        below.display(),
+                        anchor.display()
+                    ),
+                ));
+            };
+            let name = name.to_str().ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("{} is not a name purlis spells", below.display()),
+                )
+            })?;
+            held = held.open_dir(name)?;
+        }
+        Ok(held)
+    }
+
+    /// The folder `name` in this one, opened `O_NOFOLLOW` through this one's descriptor: a link
+    /// there is refused, and so is anything not a directory, each with the system's own error
+    /// (`ELOOP`, `ENOTDIR`), so a walk tells them from a folder it may not open.
+    pub fn open_dir(&self, name: &str) -> io::Result<HeldDirectory> {
+        plain_name(name)?;
+        let path = self.path.join(name);
+        let opened = nix::fcntl::openat(&self.opened, name, dir_flags(), Mode::empty())
+            .map_err(io::Error::from)?;
+        Ok(HeldDirectory {
+            opened: File::from(opened),
+            path,
+        })
+    }
+
+    /// The folder `name` in this one as a [`PrivateDirectory`], with its checks, made where
+    /// `make` and it is not there.
+    pub fn private_dir(&self, name: &str, make: bool) -> io::Result<PrivateDirectory> {
+        private_at(&self.opened, &self.path, name, make)
+    }
+
+    /// The device and inode of the folder held.
+    pub fn identity(&self) -> io::Result<(u64, u64)> {
+        let found = self.opened.metadata()?;
+        Ok((found.dev(), found.ino()))
+    }
+
+    /// The names in this folder, `.` and `..` aside, listed through the held descriptor, sorted.
+    /// A name that is not UTF-8 is passed by.
+    pub fn names(&self) -> io::Result<Vec<String>> {
+        names_of(&self.opened)
+    }
+
+    /// The path the folder was reached by, for what is said of it.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(crate) fn fd(&self) -> &File {
+        &self.opened
+    }
+}
+
+impl PrivateDirectory {
+    /// **Moves `name` out of `from` into this directory as `to`**, by one `renameat` between the
+    /// two held descriptors: what moves is what is at `name` in the folder `from` holds, a link
+    /// moved as itself and never followed. The system's own error comes back untouched, so a
+    /// caller tells `EXDEV`, a move to another disk, by [`io::Error::raw_os_error`].
+    pub fn rename_from(&self, from: &HeldDirectory, name: &str, to: &str) -> io::Result<()> {
+        plain_name(name)?;
+        plain_name(to)?;
+        nix::fcntl::renameat(from.fd(), name, &self.opened, to).map_err(io::Error::from)
+    }
+
+    /// Removes the empty folder `name` from this directory, relative to the held descriptor:
+    /// one with anything in it is the system's `ENOTEMPTY`, and a link of that name is refused.
+    pub fn remove_dir(&self, name: &str) -> io::Result<()> {
+        plain_name(name)?;
+        nix::unistd::unlinkat(&self.opened, name, nix::unistd::UnlinkatFlags::RemoveDir)
+            .map_err(io::Error::from)
+    }
+}
+
+/// The names in the folder `dir` holds, through its descriptor.
+pub(crate) fn names_of(dir: &File) -> io::Result<Vec<String>> {
+    let mut listed =
+        nix::dir::Dir::openat(dir, ".", dir_flags(), Mode::empty()).map_err(io::Error::from)?;
+    let mut names = Vec::new();
+    for entry in listed.iter() {
+        let entry = entry.map_err(io::Error::from)?;
+        if let Ok(name) = entry.file_name().to_str()
+            && name != "."
+            && name != ".."
+        {
+            names.push(name.to_owned());
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_anywhere_below_the_anchor_is_refused_at_the_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join("a/b")).unwrap();
+        std::fs::create_dir_all(root.join("elsewhere/b")).unwrap();
+        std::os::unix::fs::symlink(root.join("elsewhere"), root.join("l")).unwrap();
+        assert!(HeldDirectory::open_below(&root, Path::new("a/b")).is_ok());
+        assert!(HeldDirectory::open_below(&root, Path::new("l/b")).is_err());
+        assert!(HeldDirectory::open_below(&root, Path::new("a/../a")).is_err());
+        assert!(HeldDirectory::open_below(&root.join("l"), Path::new("b")).is_err());
+    }
+}
