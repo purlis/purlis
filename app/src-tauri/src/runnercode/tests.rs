@@ -1497,7 +1497,7 @@ fn only_a_refused_send_is_made_again_whole_and_a_second_refusal_keeps_the_first(
     let refused = |why: &str| NotSent {
         why: why.to_owned(),
         refused: true,
-        stalled: false,
+        cause: None,
     };
 
     let mut tries = Vec::new();
