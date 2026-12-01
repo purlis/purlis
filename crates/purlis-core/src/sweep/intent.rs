@@ -258,7 +258,9 @@ impl StateRecords {
             }
             return Ok(Some(removing));
         }
-        match PrivateDirectory::open_existing(&self.state).and_then(|s| s.open_dir(DIR, false)) {
+        // Read as Removed is read: `removing/` itself must be this user's alone and no link;
+        // `<state>` is the app state's, and is judged where it is made.
+        match PrivateDirectory::open_existing(&self.state.join(DIR)) {
             Ok(dir) => Ok(Some(dir)),
             Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(why) => Err(why),

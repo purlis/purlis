@@ -11,8 +11,9 @@
 //! - with no data home at all, the person's prune does the same, with "purlis has no data folder
 //!   on this machine";
 //! - a chat that hides its identity, so it looks like the person's terminal, is refused under its
-//!   sandbox with `StateUnwritable`'s words: its prune and its `worktree remove` write their
-//!   record first, the sandbox stops that write, and nothing is removed. macOS applies the
+//!   sandbox: its prune and its `worktree remove` write their record first and the sandbox
+//!   stops that write (`StateUnwritable`), or purlis sees the sandbox hold it first and answers
+//!   as for a chat with no app; either way nothing is removed. macOS applies the
 //!   profile with Seatbelt, Linux with purlis's own wrap; a macOS process that is itself
 //!   sandboxed cannot apply one, so there that half says so and passes, and on CI a skip fails.
 
@@ -296,8 +297,12 @@ fn a_chat_that_hides_its_identity_gains_nothing() {
         };
         let text = said(&out);
         assert!(!out.status.success(), "{args:?}: {text}");
+        // Refused before anything moves: by its record, which the sandbox will not let it
+        // write (StateUnwritable), or earlier still where purlis sees the sandbox hold it and
+        // answers as for a chat with no app (Linux's wrap). Either way it gains nothing.
         assert!(
-            text.contains("purlis could not write its own records: "),
+            text.contains("purlis could not write its own records: ")
+                || text.contains(purlis_core::hookwire::reach::NO_APP_ANSWERED),
             "{args:?}: {text}"
         );
         assert!(one.is_dir(), "{args:?}: nothing removed");
