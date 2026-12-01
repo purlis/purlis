@@ -466,11 +466,25 @@ fn routed_as_the_app(
     .every_start_on("builds")
 }
 
-/// [`routed_as_the_app`], as a restarted `window` routes the chats, asking pool `builds`'s draining
-/// runner for what it left there (#4271).
-fn restarted(window: &Arc<Connection>, root: &Path) -> crate::routedsessions::RoutedSessions {
-    routed_as_the_app(window, root)
-        .taking_back_from(Arc::new(|_| vec![Ok::<_, String>(format!("{OLD}/{OLD}"))]))
+/// [`routed_as_the_app`], as a restarted `window` routes the chats, asking each runner `pool` keeps
+/// as draining for what it left there (#4271), read from its `runners.json` as
+/// [`crate::runnerlinks::draining_to_ask`] reads it. Before the pool follows none drains, so none is
+/// asked: naming the pool's own runner as draining would reach it on two links at once, and which
+/// one holds the project first would name its browsers (#8513).
+fn restarted(
+    pool: &Pool,
+    window: &Arc<Connection>,
+    root: &Path,
+) -> crate::routedsessions::RoutedSessions {
+    let config = pool.config.path().to_path_buf();
+    routed_as_the_app(window, root).taking_back_from(Arc::new(move |of| {
+        purlis_core::runners::draining(&config)
+            .unwrap()
+            .into_iter()
+            .filter(|kept| kept.pool() == of)
+            .map(|kept| Ok::<_, String>(format!("{of}/{}", kept.name())))
+            .collect()
+    }))
 }
 
 /// Each browser left, as the pool and the draining runner it is taken back or ended on.
@@ -519,7 +533,7 @@ fn a_browser_left_on_a_draining_runner(
     pool.follows();
 
     let window = pool.window_restarts(runtime);
-    let sessions = restarted(&window, root);
+    let sessions = restarted(pool, &window, root);
     if let Some(stayed) = stayed {
         until("the draining runner gives its chat back", || {
             sessions.left_running_in(stayed, None)
@@ -725,7 +739,7 @@ fn a_browser_left_on_a_pool_no_chat_comes_back_on_reaches_the_put_back() {
     let program = a_runner_browser(&pool.connection, &root);
 
     let window = pool.window_restarts(&runtime);
-    let sessions = restarted(&window, &root);
+    let sessions = restarted(&pool, &window, &root);
     sessions.close_what_was_not_reattached();
 
     assert_eq!(
@@ -745,7 +759,7 @@ fn a_browser_left_on_a_draining_runner_no_chat_comes_back_on_reaches_the_put_bac
     pool.follows();
 
     let window = pool.window_restarts(&runtime);
-    let sessions = restarted(&window, &root);
+    let sessions = restarted(&pool, &window, &root);
     sessions.close_what_was_not_reattached();
 
     assert_eq!(
