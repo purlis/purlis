@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796131978338,
+  "lastUpdate": 1796135222589,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -64596,6 +64596,48 @@ window.BENCHMARK_DATA = {
             "value": 101.9794655,
             "unit": "ms",
             "extra": "median of 5 runs: 101.334, 101.432, 101.979, 102.642, 103.357 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e48c23058e633bd20f209ec0fd6c733a46fdc883",
+          "message": "A branch folder's .git is held from the Edit tool by one glob, so chats stay under auto mode's limit (#8541)\n\n* A branch folder's .git is held from the Edit tool by one glob per .worktrees folder (#8532)\n\nEach branch folder's .git had a pair of Edit deny rules per spelling. A plane with 339 folders\nwrote 1,356 of them (206 KB), which took a chat's settings past the size Claude Code's auto mode\ncan send to its safety check, so every command asked the person. The sandbox still pins each\nfolder's .git by its own plain path; only the Edit tool's rules are folded into\n<…>/.worktrees/*/*/.git, a superset. A clone's own .git keeps its exact rules.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n* Review follow-ups for #8532: names_for keeps its doc comment, and the clone test checks the pin that is no branch folder's\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n* The git-folder pin test reads a branch folder's .git as held by its .worktrees glob (#8532)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T13:36:32Z",
+          "tree_id": "7426aed378389f3774b33cf665d55d6b2589702a",
+          "url": "https://github.com/purlis/purlis/commit/e48c23058e633bd20f209ec0fd6c733a46fdc883"
+        },
+        "date": 1796135216049,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7069585,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.680, 0.701, 0.707, 0.717, 0.724 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.592937,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.250, 16.334, 16.593, 16.635, 16.719 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.680291,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.313, 101.537, 101.680, 101.904, 102.223 ms"
           }
         ]
       }
