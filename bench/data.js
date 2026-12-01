@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796095750738,
+  "lastUpdate": 1796098659889,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -63882,6 +63882,48 @@ window.BENCHMARK_DATA = {
             "value": 101.587207,
             "unit": "ms",
             "extra": "median of 5 runs: 101.373, 101.436, 101.587, 101.852, 102.457 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "8688bebab468dfa6c42b815fcfc249eb88041ed9",
+          "message": "Runners: a restart's check of whether a cluster runner runs is held to its time (#8508) (#8514)\n\n* A restart's check of whether a cluster runner runs is held to its time (#8508)\n\nrunnerlinks::runs_now read a cluster runner's Idle condition through a\nkubectl with no time set, inside the scope the put back joins, so a\ncluster API that did not answer held every pool's take_back as long as\nkubectl waited. The read now goes through a_cluster_runner_runs, held to\npools::VOUCHED_NOW_WITHIN (10 s), the limit every other kubectl read on\nthe link path has; one that does not answer in it counts as a runner that\ndoes not run, so it is neither asked nor woken. A Docker runner's inspect\nwas already held to READS_WITHIN.\n\nTest: a kubectl stand-in that never answers; the put back ends within the\nbound, the check answers false, and the runner is not asked. Seen red\nfirst, waiting the stand-in's full 120 s.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QPVVQ8FEJ9XH7TT2W9THWG\nPurlis-Persona: steward\n\n* Review of #8508: the changelog line claims nothing of Docker's forward, and the helper's doc reads plainly\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QPVVQ8FEJ9XH7TT2W9THWG\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T03:38:16Z",
+          "tree_id": "48efb3a676ddf3e50c61ba83d006d6af381f767c",
+          "url": "https://github.com/purlis/purlis/commit/8688bebab468dfa6c42b815fcfc249eb88041ed9"
+        },
+        "date": 1796098650351,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.4549375,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.453, 0.454, 0.455, 0.466, 0.473 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.7800365,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.468, 16.720, 16.780, 16.838, 16.844 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.91711649999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.514, 101.656, 101.917, 101.997, 102.795 ms"
           }
         ]
       }
