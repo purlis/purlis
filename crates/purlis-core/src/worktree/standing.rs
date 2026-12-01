@@ -45,6 +45,9 @@ pub struct AtRisk {
     /// The folder's own git state, which goes with it and nothing else holds (#1472). `None`
     /// where git would not say, which is never read as none.
     pub own: Option<OwnGit>,
+    /// [`own_state`]'s part of `own` alone, its refs and settings, read once with it: what the
+    /// finished test keeps a folder for (C39). `None` where git would not say.
+    pub own_state: Option<OwnGit>,
 }
 
 impl AtRisk {
@@ -77,6 +80,17 @@ impl OwnGit {
     /// Whether there is none.
     pub fn is_empty(&self) -> bool {
         self.refs.is_empty() && !self.config && self.reflog_only.is_empty()
+    }
+
+    /// Each piece of it by its name alone: a ref by its whole name, its settings as
+    /// `config.worktree`. A commit only its HEAD's reflog holds is not named: [`own_state`]
+    /// does not read those.
+    pub fn named(&self) -> Vec<String> {
+        let mut out = self.refs.clone();
+        if self.config {
+            out.push("config.worktree".to_owned());
+        }
+        out
     }
 
     /// Each piece of it, in words, one line each: what a question before a removal names.
@@ -148,10 +162,9 @@ pub(crate) fn own_state(tree: &Path) -> Option<OwnGit> {
     })
 }
 
-/// [`own_state`] and the commits only the folder's HEAD reflog reaches, or `None` where git
-/// would not say: what [`at_risk`] names, for Tidy and Discard.
-fn own_git(tree: &Path) -> Option<OwnGit> {
-    let mut own = own_state(tree)?;
+/// `own`, the folder's [`own_state`], and the commits only the folder's HEAD reflog reaches,
+/// or `None` where git would not say: what [`at_risk`] names, for Tidy and Discard.
+fn own_git(tree: &Path, mut own: OwnGit) -> Option<OwnGit> {
     let answered = |args: &[&str]| answered(tree, args);
     let most = format!("--max-count={REFLOG_READ}");
     // A HEAD with no reflog at all (`core.logAllRefUpdates` off) has nothing in it; one there
@@ -203,6 +216,7 @@ pub fn at_risk(plane: &Path, ws: &str, repo: &str, piece: &str) -> Result<Option
         _ => None,
     };
     let unmerged = unique_commits(&path, branch.as_deref())?;
+    let own_state = own_state(&path);
     let (changes, ignored) = match uncommitted(&path) {
         Some((changes, ignored)) => (Some(changes), Some(ignored)),
         None => (None, None),
@@ -216,8 +230,29 @@ pub fn at_risk(plane: &Path, ws: &str, repo: &str, piece: &str) -> Result<Option
         },
         unmerged,
         branch,
-        own: own_git(&path),
+        own: own_state.clone().and_then(|state| own_git(&path, state)),
+        own_state,
     }))
+}
+
+/// **[`AtRisk::ignored`] alone**, read as [`at_risk`] reads it and with its checks, but by its one
+/// `git status` and nothing else at_risk asks: the reading [`crate::measure::build_outputs`]
+/// needs. `Ok(None)` for a piece whose folder is not there; `Ok(Some(None))` where git would not
+/// say.
+pub fn ignored(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+) -> Result<Option<Option<Vec<String>>>, Refusal> {
+    relocation_refusal(plane)?;
+    let path = path_for(plane, ws, repo, piece)?;
+    let path = within_workspace(plane, ws, &path)?;
+    clone_dir(plane, ws, repo)?;
+    if path.symlink_metadata().is_err() {
+        return Ok(None);
+    }
+    Ok(Some(uncommitted(&path).map(|(_, ignored)| ignored)))
 }
 
 /// What `git status` reports in `tree`: the uncommitted paths as it prints them, **each

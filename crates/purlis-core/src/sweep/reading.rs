@@ -18,11 +18,10 @@ use std::path::{Path, PathBuf};
 
 use crate::dispatchplace::{self, InFolder};
 use crate::finished::{self, Commits, NotFinished};
-use crate::piececlaim;
 use crate::repocmd::Say;
 use crate::worktree::{self, Located, git, standing};
 
-use super::{Asked, Because, Folder, Kept, Mode, PruneKept, Removal, Swept};
+use super::{Asked, Because, Folder, Heard, Kept, ListedFolder, Mode, PruneKept, Removal, Swept};
 
 /// **Where a folder's git runs**: inside its checked clone and folder, with the run's
 /// isolation. The real one is [`Checked`]; a test's records what it is asked.
@@ -88,11 +87,21 @@ struct Item {
     judged: bool,
 }
 
+/// **How one folder was judged.**
+enum Judged {
+    /// It may go but for links, and its commits stand so.
+    Goes(Commits),
+    /// It is finished but for links, and an open chat holds it: never a candidate (D28.6,
+    /// C93). `by` names the chat, `why` says it as prune says it.
+    Held { by: String, why: String },
+    /// It stays, and why.
+    Stays(PruneKept),
+}
+
 /// What reading one folder found.
 struct Read {
-    /// How its commits stand where it may go but for links, else why it stays; `None` for a
-    /// folder outside the scope.
-    judged: Option<Result<Commits, PruneKept>>,
+    /// How it was judged; `None` for a folder outside the scope.
+    judged: Option<Judged>,
     /// Its branch's commit, read before the judge.
     tip: Option<String>,
     /// Where its links point, read at its real path; `None` where they could not be read or
@@ -112,9 +121,12 @@ pub(super) struct Candidate {
 }
 
 /// **A workspace read**: what may go, the links between its folders, the folders that are
-/// there, and what stays and why.
+/// there, what an open chat holds that is otherwise finished, and what stays and why.
 pub(super) struct Reading {
     pub(super) candidates: Vec<Candidate>,
+    /// Finished folders an open chat holds, each by the chat's name and prune's clause: never
+    /// a candidate, and listed as `Removal::Held` (D28.6).
+    pub(super) held: Vec<(Folder, String, String)>,
     pub(super) links: Vec<finished::Link>,
     pub(super) remaining: Vec<finished::Folder>,
     pub(super) kept: Vec<(Folder, PruneKept)>,
@@ -134,6 +146,7 @@ pub(crate) fn run_through(
     asked: &Asked<'_>,
     now: jiff::Timestamp,
     say: &mut dyn FnMut(Say),
+    heard: &mut dyn FnMut(Heard),
     broker: &dyn Broker,
 ) -> Swept {
     let (act, prune) = match &asked.mode {
@@ -173,13 +186,28 @@ pub(crate) fn run_through(
     };
     let mut swept = Swept::default();
     for ws in asked.scope.workspaces() {
-        let Some(reading) = read_workspace(plane, ws, asked, prune.as_ref(), say, broker) else {
+        let Some(reading) = read_workspace(plane, ws, asked, prune.as_ref(), say, heard, broker)
+        else {
             continue;
         };
         let repos = reading.repos.clone();
+        let mut reading = reading;
+        let held = std::mem::take(&mut reading.held);
         let mut kept = match act {
             AfterReading::Propose => {
                 let (proposed, kept) = propose(reading, prune.as_ref(), say);
+                let answers = proposed
+                    .iter()
+                    .map(|folder| (folder.clone(), Ok(Removal::Proposed(because.clone()))))
+                    .chain(
+                        kept.iter()
+                            .map(|(folder, why)| (folder.clone(), Err(Kept::from(why.clone())))),
+                    )
+                    .collect();
+                heard(Heard::Read {
+                    ws: ws.to_owned(),
+                    answers,
+                });
                 swept.proposed.extend(
                     proposed
                         .into_iter()
@@ -191,9 +219,26 @@ pub(crate) fn run_through(
                 let settled = super::removing::settle(plane, asked, now, reading, say, broker);
                 swept.removed.extend(settled.removed);
                 swept.failed.extend(settled.failed);
+                // What stays is told; a folder removed is gone from the next listing, and one
+                // that failed has no answer until it is read again.
+                heard(Heard::Read {
+                    ws: ws.to_owned(),
+                    answers: settled
+                        .kept
+                        .iter()
+                        .map(|(folder, why)| (folder.clone(), Err(Kept::from(why.clone()))))
+                        .collect(),
+                });
                 settled.kept
             }
         };
+        // A finished folder an open chat holds is listed as finished and held (D28.6): never
+        // proposed for removal and never removed. Under prune `judge` keeps a held folder
+        // before reading it, so prune never has one here.
+        swept.proposed.extend(
+            held.into_iter()
+                .map(|(folder, by, _)| (folder, Removal::Held { by })),
+        );
         kept.sort_by(|a, b| a.0.cmp(&b.0));
         let kept: Vec<(Folder, Kept)> = kept
             .into_iter()
@@ -234,6 +279,7 @@ fn read_workspace(
     asked: &Asked<'_>,
     prune: Option<&(bool, Option<String>)>,
     say: &mut dyn FnMut(Say),
+    heard: &mut dyn FnMut(Heard),
     broker: &dyn Broker,
 ) -> Option<Reading> {
     let listed = match finished::folders(plane, ws) {
@@ -246,6 +292,26 @@ fn read_workspace(
     for (repo, why) in &listed.unread {
         say(Say::Fail(format!("{repo}: {why}").into()));
     }
+    heard(Heard::Listed {
+        ws: ws.to_owned(),
+        repos: listed.repos.clone(),
+        folders: listed
+            .pieces
+            .iter()
+            .flat_map(|(repo, pieces)| {
+                pieces.iter().map(move |piece| ListedFolder {
+                    folder: Folder {
+                        ws: ws.to_owned(),
+                        repo: repo.clone(),
+                        piece: piece.piece.clone(),
+                    },
+                    branch: piece.branch.clone(),
+                    path: piece.path.clone(),
+                    gone: piece.prunable.is_some(),
+                })
+            })
+            .collect(),
+    });
     let repo = prune.and_then(|(_, repo)| repo.as_ref());
     let as_folder = |at: &finished::Folder| Folder {
         ws: ws.to_owned(),
@@ -330,9 +396,9 @@ fn read_workspace(
             // into any other, so the workspace's folders that are there are kept (fail closed).
             if let Err(why) = ran {
                 read = Read {
-                    judged: item
-                        .judged
-                        .then(|| Err(PruneKept::NotFinished(NotFinished::Unread(why.clone())))),
+                    judged: item.judged.then(|| {
+                        Judged::Stays(PruneKept::NotFinished(NotFinished::Unread(why.clone())))
+                    }),
                     tip: None,
                     links: None,
                 };
@@ -343,6 +409,7 @@ fn read_workspace(
 
     let mut there: Vec<(finished::Folder, PathBuf, Option<Vec<PathBuf>>)> = Vec::new();
     let mut candidates: Vec<Candidate> = Vec::new();
+    let mut held: Vec<(Folder, String, String)> = Vec::new();
     for (item, read) in items.iter().zip(reads) {
         if let Some(at) = path_of(&item.folder) {
             there.push((plain(&item.folder), at.to_owned(), read.links));
@@ -350,7 +417,7 @@ fn read_workspace(
         match read.judged {
             // A branch goes only at the tip read before its judge: with none, the folder is
             // kept whole, so it never leaves without the branch that holds its commits.
-            Some(Ok(commits)) if commits != Commits::NoBranch && read.tip.is_none() => {
+            Some(Judged::Goes(commits)) if commits != Commits::NoBranch && read.tip.is_none() => {
                 kept.push((
                     item.folder.clone(),
                     PruneKept::NotFinished(NotFinished::Unread(
@@ -358,13 +425,14 @@ fn read_workspace(
                     )),
                 ));
             }
-            Some(Ok(commits)) => candidates.push(Candidate {
+            Some(Judged::Goes(commits)) => candidates.push(Candidate {
                 folder: item.folder.clone(),
                 commits,
                 gone: item.gone,
                 tip: read.tip,
             }),
-            Some(Err(why)) => kept.push((item.folder.clone(), why)),
+            Some(Judged::Held { by, why }) => held.push((item.folder.clone(), by, why)),
+            Some(Judged::Stays(why)) => kept.push((item.folder.clone(), why)),
             None => {}
         }
     }
@@ -375,9 +443,18 @@ fn read_workspace(
         let (gone, stay): (Vec<Candidate>, Vec<Candidate>) =
             candidates.drain(..).partition(|one| one.gone);
         kept.extend(stay.into_iter().map(|one| (one.folder, why.clone())));
+        kept.extend(held.drain(..).map(|(folder, _, _)| (folder, why.clone())));
         candidates = gone;
         Vec::new()
     });
+    // A held folder another links into is not finished: `linked` must be read and empty.
+    let (held, linked_into): (Vec<_>, Vec<_>) = held
+        .into_iter()
+        .partition(|(folder, _, _)| finished::linking_into(&links, &plain(folder)).is_empty());
+    kept.extend(linked_into.into_iter().map(|(folder, _, _)| {
+        let by = finished::linking_into(&links, &plain(&folder));
+        (folder, PruneKept::NotFinished(NotFinished::LinkedInto(by)))
+    }));
     let remaining: Vec<finished::Folder> = listed
         .folders
         .iter()
@@ -392,6 +469,7 @@ fn read_workspace(
         .collect();
     Some(Reading {
         candidates,
+        held,
         links,
         remaining,
         kept,
@@ -491,9 +569,12 @@ fn read_one(
 ) -> Read {
     let judged = item.judged.then(|| {
         if item.gone {
-            gone_folder(plane, listed, &item.folder, prune, forge)
+            match gone_folder(plane, listed, &item.folder, prune, forge) {
+                Ok(commits) => Judged::Goes(commits),
+                Err(why) => Judged::Stays(why),
+            }
         } else {
-            why_kept(plane, listed, &item.folder, asked, forge)
+            judge(plane, listed, &item.folder, asked, prune, forge)
         }
     });
     let links = path.and_then(finished::link_targets);
@@ -534,66 +615,80 @@ fn gone_folder(
     }
 }
 
-/// How `folder`'s commits stand where it may go but for links, else why it stays.
-fn why_kept(
+/// **How `folder` is judged**: how its commits stand where it may go but for links; finished
+/// but held by an open chat, by the chat's name; or why it stays. Under `prune`, a held folder
+/// is kept before anything else is read of it, as prune always has.
+fn judge(
     plane: &Path,
     listed: &finished::Listed,
     folder: &Folder,
     asked: &Asked<'_>,
+    prune: bool,
     forge: finished::Forge<'_>,
-) -> Result<Commits, PruneKept> {
+) -> Judged {
     if asked.asker.stands_in == Some(&plain(folder)) {
-        return Err(PruneKept::StandsIn);
+        return Judged::Stays(PruneKept::StandsIn);
     }
     match dispatchplace::held_in_folder(plane, &folder.ws, &folder.repo, &folder.piece) {
         Some(InFolder::Task(record)) if record.running() => {
-            return Err(PruneKept::TaskNotEnded(crate::shown::short(
+            return Judged::Stays(PruneKept::TaskNotEnded(crate::shown::short(
                 &record.task.unwrap_or(record.worker.chat.name),
             )));
         }
-        Some(InFolder::Unread(id)) => return Err(PruneKept::UnreadDispatchRecord(id)),
+        Some(InFolder::Unread(id)) => return Judged::Stays(PruneKept::UnreadDispatchRecord(id)),
         _ => {}
     }
     // Read again for each folder: a chat opened during the run keeps its folder.
     let open = (asked.open)();
-    // Before anything else of the chats: nothing they say can be judged until they are known.
-    if open.unknown {
-        return Err(PruneKept::HeldOpen(
-            "purlis does not know yet which chats are open".to_owned(),
-        ));
-    }
-    if open.unnamed {
-        return Err(PruneKept::HeldOpen(
-            "a chat with no id is open, so which folders it holds cannot be told".to_owned(),
-        ));
-    }
-    if let Some(at) = real_path(plane, folder)
-        && open.stand_at.iter().any(|stands| stands.starts_with(&at))
-    {
-        return Err(PruneKept::HeldOpen("an open chat stands in it".to_owned()));
-    }
     let at = Located {
         workspace: folder.ws.clone(),
         repo: folder.repo.clone(),
         piece: folder.piece.clone(),
     };
-    if let Some(why) = piececlaim::held_open(
+    let holder = finished::held::held(
         plane,
         &at,
+        real_path(plane, folder).as_deref(),
+        &open,
         asked.asker.who.chat.as_deref(),
-        open.live.as_deref(),
-    ) {
-        return Err(PruneKept::HeldOpen(why));
+    );
+    let held_by = match holder {
+        None => None,
+        // Who holds it cannot be told: kept, and nothing else is read (D28.14).
+        Some(finished::held::Holder::NotKnown(why)) => {
+            return Judged::Stays(PruneKept::HeldOpen(why));
+        }
+        Some(finished::held::Holder::Chat { why, .. }) if prune => {
+            return Judged::Stays(PruneKept::HeldOpen(why));
+        }
+        Some(finished::held::Holder::Chat { by, why }) => Some((by, why)),
+    };
+    // git's lock on its registration keeps it from every cleanup (C45).
+    let locked = listed
+        .of(&folder.repo)
+        .ok()
+        .and_then(|pieces| pieces.iter().find(|p| p.piece == folder.piece))
+        .is_some_and(|p| p.locked.is_some());
+    let commits = if locked {
+        Err(PruneKept::Locked)
+    } else {
+        finished::own(
+            plane,
+            &folder.ws,
+            &folder.repo,
+            &folder.piece,
+            listed.of(&folder.repo).as_deref().map_err(String::as_str),
+            forge,
+        )
+        .map_err(PruneKept::NotFinished)
+    };
+    match (commits, held_by) {
+        (Ok(commits), None) => Judged::Goes(commits),
+        (Ok(_), Some((by, why))) => Judged::Held { by, why },
+        // Held and not finished: the chat is what keeps it (Working, rule 4).
+        (Err(_), Some((_, why))) => Judged::Stays(PruneKept::HeldOpen(why)),
+        (Err(why), None) => Judged::Stays(why),
     }
-    finished::own(
-        plane,
-        &folder.ws,
-        &folder.repo,
-        &folder.piece,
-        listed.of(&folder.repo).as_deref().map_err(String::as_str),
-        forge,
-    )
-    .map_err(PruneKept::NotFinished)
 }
 
 /// What prune's dry run says of a folder that would go: "Would remove api · done, and delete

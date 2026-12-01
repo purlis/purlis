@@ -96,11 +96,13 @@ fn plain_git_s_claim_is_taken_by_the_first_live_chat_and_refused_to_a_second() {
             id: "01A".to_owned(),
             chat: Some(4),
             back: true,
+            title: None,
         },
         crate::piececlaim::Live {
             id: "01B".to_owned(),
             chat: Some(9),
             back: true,
+            title: None,
         },
     ];
     let chat = |number: u32, id: &str, harnessed: bool| Asker {
@@ -200,11 +202,13 @@ fn a_holder_not_back_since_a_restart_is_answered_no_and_not_held() {
                 id: "01A".to_owned(),
                 chat: Some(4),
                 back: holder_back,
+                title: None,
             },
             crate::piececlaim::Live {
                 id: "01B".to_owned(),
                 chat: Some(9),
                 back: true,
+                title: None,
             },
         ]),
         unsandboxed: true,

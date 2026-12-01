@@ -122,11 +122,15 @@ pub enum Name {
     /// From its page, or the login's start in the runner's terminal, until the runner says it is
     /// signed in ([`sign_in::DONE`], `profilestore/sign_in/driven.rs`).
     ProfileSignInDone,
+    /// A runner image's download by its digest, where the engine lacks it (#8489): as a runner is
+    /// made, and in doctor's fix (`dockerpool.rs`, `Docker::declared` and `Docker::pull`).
+    ImagePull,
 }
 
 impl Name {
-    /// Every step of the contract, in the order a start meets them.
-    pub const ALL: [Name; 23] = [
+    /// Every step of the contract: those of a start in the order it meets them, then each added
+    /// since at the end, as the contract grows.
+    pub const ALL: [Name; 24] = [
         Name::SshForwardOpen,
         Name::EnginePinCheck,
         Name::ContainerCheck,
@@ -150,6 +154,7 @@ impl Name {
         Name::ProfileSignInStart,
         Name::ProfileSignInAddress,
         Name::ProfileSignInDone,
+        Name::ImagePull,
     ];
 
     /// The step's word, as its line says it.
@@ -178,6 +183,7 @@ impl Name {
             Name::ProfileSignInStart => "profile_sign_in_start",
             Name::ProfileSignInAddress => "profile_sign_in_address",
             Name::ProfileSignInDone => "profile_sign_in_done",
+            Name::ImagePull => "image_pull",
         }
     }
 }

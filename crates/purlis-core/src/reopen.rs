@@ -377,6 +377,13 @@ pub struct Chat {
     /// Removed only with the chat. `false` is every other chat, and every record written before
     /// this field — not a format change, for [`Self::pinned`]'s reason.
     pub ended_with_its_runner: bool,
+    /// **The home volume of its pool's runner, where a launch put it back with that runner left
+    /// behind on another Docker engine** (#8509, #8473): its conversation is still there, though
+    /// purlis never links to that runner again, so it holds [`Self::ended_with_its_runner`] too,
+    /// and is said to be left behind rather than gone, launch after launch. `None` is every
+    /// other chat, and every record written before this field — not a format change, for
+    /// [`Self::pinned`]'s reason.
+    pub left_behind_in: Option<String>,
 }
 
 /// **A chat's hibernation as the record keeps it** ([`Chat::hibernated`]): its cause and when.
@@ -1972,6 +1979,10 @@ struct ChatOnDisk {
     /// [`Chat::ended_with_its_runner`]. Absent for every other chat.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     ended_with_its_runner: bool,
+    /// Where a launch put it back with its runner left behind, its home volume — see
+    /// [`Chat::left_behind_in`]. Absent for every other chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    left_behind_in: Option<String>,
 }
 
 /// The pieces of own work a record holds, each that reads whole and is of its shape, the latest
@@ -2286,6 +2297,7 @@ impl From<&Chat> for ChatOnDisk {
             kept_tmp: chat.kept_tmp.clone(),
             hibernated: chat.hibernated,
             ended_with_its_runner: chat.ended_with_its_runner,
+            left_behind_in: chat.left_behind_in.clone(),
         }
     }
 }
@@ -2379,6 +2391,7 @@ impl From<ChatOnDisk> for Chat {
             kept_tmp: chat.kept_tmp,
             hibernated: chat.hibernated,
             ended_with_its_runner: chat.ended_with_its_runner,
+            left_behind_in: chat.left_behind_in,
         }
     }
 }

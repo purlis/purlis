@@ -326,18 +326,29 @@ pub fn at_launch_where(
             None
         };
         let gone = off.is_some();
+        // Where a plain chat put back unstarted had its runner left behind, its home (#8509).
+        let mut left_behind_in = None;
         let standing = match stands {
             Vouched::No | Vouched::Persons => {
                 // A chat no task of which is owed (#8471): its conversation went with its runner
                 // too, unless the session host still runs it. Its record's mark says so at every
                 // launch after the first, when the record of it on its pool is gone. One whose
                 // runner was left behind on another engine is not started again either (#8473):
-                // nothing here can resume it.
-                let off_its_runner = || runner_of(chat).is_some_and(|now| now != Whereabouts::Kept);
-                if let Some(number) = chat.number.filter(|_| {
-                    !left_running(chat) && (chat.ended_with_its_runner || off_its_runner())
-                }) {
-                    back_without_its_runner.push(number);
+                // nothing here can resume it. It is marked with that runner's home, where its
+                // conversation still is, so it is said to be left behind, and not gone, at this
+                // launch and every one after (#8509).
+                if let Some(number) = chat.number.filter(|_| !left_running(chat)) {
+                    if chat.ended_with_its_runner {
+                        back_without_its_runner.push(number);
+                        left_behind_in.clone_from(&chat.left_behind_in);
+                    } else if let Some(off) =
+                        runner_of(chat).filter(|now| *now != Whereabouts::Kept)
+                    {
+                        back_without_its_runner.push(number);
+                        if let Whereabouts::LeftBehind { home } = off {
+                            left_behind_in = Some(home);
+                        }
+                    }
                 }
                 None
             }
@@ -371,7 +382,12 @@ pub fn at_launch_where(
         if let Some(standing) = standing {
             restored.push(UnderItsAsker::of(record, chat, standing));
         }
-        back.push(chat.clone());
+        // The mark goes only with a chat put back unstarted: one the session host still runs is
+        // reattached hot, its pane its terminal (#8509).
+        back.push(Chat {
+            left_behind_in,
+            ..chat.clone()
+        });
     }
     let news = news_of(root, &back, running, restored);
     // A tab left showing a chat that is not coming back shows its own chat again.

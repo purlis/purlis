@@ -22,6 +22,12 @@ fn held(by: &str) -> Kept {
     Kept::Held(by.to_owned())
 }
 
+fn held_by(title: &str) -> Removal {
+    Removal::Held {
+        by: title.to_owned(),
+    }
+}
+
 /// The facts of a folder whose first reading found `finished` and `kept`.
 fn read(finished: Option<Removal>, kept: Vec<Kept>) -> Facts {
     Facts {
@@ -60,21 +66,20 @@ fn the_first_matching_rule_wins_in_section_2_2s_order() {
     };
     assert_eq!(state(&gone), FolderState::Unfinished);
 
-    // A held finished folder: Finished(Held), never Proposed and never Due.
-    let held_finished = read(Some(proposed()), vec![held("“Fix it” holds it")]);
+    // A finished folder an open chat holds: the sweep answers Finished(Held) by the chat's
+    // title (D28.6, D28.14), never Proposed and never Due.
+    let held_finished = read(Some(held_by("Fix it")), vec![]);
     assert_eq!(
         state(&held_finished),
-        FolderState::Finished(Removal::Held {
-            by: "“Fix it” holds it".to_owned()
-        })
+        FolderState::Finished(held_by("Fix it"))
     );
-    let held_due = read(Some(Removal::Due), vec![held("a chat")]);
-    assert_eq!(
-        state(&held_due),
-        FolderState::Finished(Removal::Held {
-            by: "a chat".to_owned()
-        })
+    // A hold the sweep could not name a chat for (who is open is not known) keeps it: it is
+    // not Finished at all (D28.14).
+    let not_known = read(
+        Some(proposed()),
+        vec![held("purlis does not know yet which chats are open")],
     );
+    assert_eq!(state(&not_known), FolderState::Unfinished);
 
     // A finished folder whose task still runs: Unfinished in phase 1 (Working is F1's).
     let task_runs = read(
@@ -149,10 +154,11 @@ fn table() -> Vec<Row> {
                 gone: true,
                 mark: Some(a_mark()),
                 needs_you: vec![a_conflict()],
+                ..Facts::default()
             },
             FolderState::NotRead,
         ),
-        f1(
+        one(
             "1a: set aside on an open mark",
             Facts {
                 mark: Some(Marked {
@@ -165,7 +171,6 @@ fn table() -> Vec<Row> {
                 why: set_aside.why.clone(),
                 path: set_aside.path.clone(),
             }),
-            FolderState::Unfinished,
         ),
         f1(
             "1: removing, by the person",
@@ -203,10 +208,13 @@ fn table() -> Vec<Row> {
         ),
         one(
             "2: finished and held, never due",
-            read(Some(Removal::Due), vec![held("“Fix it” holds it")]),
-            FolderState::Finished(Removal::Held {
-                by: "“Fix it” holds it".to_owned(),
-            }),
+            read(Some(held_by("Fix it")), vec![]),
+            FolderState::Finished(held_by("Fix it")),
+        ),
+        one(
+            "6: unfinished, a hold no chat is named for though finished",
+            read(Some(Removal::Due), vec![held("an open chat has no id")]),
+            FolderState::Unfinished,
         ),
         one(
             "2 over 3: finished drops a needs-you fact",
@@ -386,25 +394,17 @@ fn every_kept() -> Vec<Kept> {
 /// that holds is the answer.
 fn phase_one_rules(facts: &Facts) -> Vec<(bool, FolderState)> {
     let reading = facts.reading.as_ref();
-    let kept_only_by_holders =
-        reading.is_some_and(|r| r.kept.iter().all(|k| matches!(k, Kept::Held(_))));
+    let kept_by_nothing = reading.is_some_and(|r| r.kept.is_empty());
     let finished = reading.and_then(|r| r.finished.clone());
-    let holder = reading.and_then(|r| {
-        r.kept.iter().find_map(|k| match k {
-            Kept::Held(by) => Some(by.clone()),
-            _ => None,
-        })
-    });
-    let finished_state = match (&finished, holder) {
-        (_, Some(by)) => FolderState::Finished(Removal::Held { by }),
-        (Some(removal), None) => FolderState::Finished(removal.clone()),
-        (None, None) => FolderState::Unfinished,
+    let finished_state = match &finished {
+        Some(removal) => FolderState::Finished(removal.clone()),
+        None => FolderState::Unfinished,
     };
     vec![
         (reading.is_none(), FolderState::NotRead),
         (facts.mark.is_some(), FolderState::Unfinished),
         (facts.gone, FolderState::Unfinished),
-        (finished.is_some() && kept_only_by_holders, finished_state),
+        (finished.is_some() && kept_by_nothing, finished_state),
         (true, FolderState::Unfinished),
     ]
 }
@@ -424,8 +424,8 @@ fn assert_one_state(facts: &Facts) {
             let reading = facts.reading.as_ref().expect("a finished folder was read");
             assert!(!facts.gone && facts.mark.is_none(), "{facts:?}");
             assert!(reading.finished.is_some(), "{facts:?}");
-            let held = reading.kept.iter().any(|k| matches!(k, Kept::Held(_)));
-            if held {
+            assert!(reading.kept.is_empty(), "nothing else keeps it: {facts:?}");
+            if matches!(reading.finished, Some(Removal::Held { .. })) {
                 assert!(
                     matches!(removal, Removal::Held { .. }),
                     "never due: {facts:?}"
@@ -453,6 +453,7 @@ fn every_swept_and_kept_answer_puts_a_folder_in_exactly_one_state() {
                         gone,
                         mark: mark.clone(),
                         needs_you,
+                        ..Facts::default()
                     };
                     assert_one_state(&facts);
                     // The sweep's own answer, where nothing else is known, is its state.
@@ -531,8 +532,225 @@ proptest! {
             gone,
             mark: marked.then(a_mark),
             needs_you: if needs { vec![a_conflict()] } else { vec![] },
+            ..Facts::default()
         };
         assert_one_state(&facts);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// R-035: rule 2's sub-status, each from its facts.
+
+/// Which sub-status `removal` is, by name: so the table below is seen to name every one.
+fn sub_status(removal: &Removal) -> &'static str {
+    match removal {
+        Removal::Due => "Due",
+        Removal::Proposed(_) => "Proposed",
+        Removal::NotWorkedIn { .. } => "NotWorkedIn",
+        Removal::Young { .. } => "Young",
+        Removal::Held { .. } => "Held",
+        Removal::OtherDisk => "OtherDisk",
+        Removal::Retrying(_) => "Retrying",
+        Removal::Failed(_) => "Failed",
+        Removal::SetAside { .. } => "SetAside",
+    }
+}
+
+#[test]
+fn each_finished_sub_status_is_reached_from_its_facts() {
+    let due = || read(Some(Removal::Due), vec![]);
+    let set_aside = SetAsideNote {
+        why: SetAsideWhy::CouldNotDelete(FailWhy::InUse),
+        path: "/trash/01J".to_owned(),
+    };
+    let rows: Vec<(&str, Facts, Removal)> = vec![
+        ("the sweep finds it due", due(), Removal::Due),
+        (
+            "the sweep proposes it",
+            read(Some(Removal::Proposed(Because::Listed)), vec![]),
+            Removal::Proposed(Because::Listed),
+        ),
+        (
+            "restored, and nobody has worked in it since",
+            Facts {
+                young: Some(Young {
+                    worked_in: false,
+                    until: at(86_400),
+                    restored: true,
+                }),
+                ..due()
+            },
+            Removal::NotWorkedIn { restored: true },
+        ),
+        (
+            "cut within the grace, and worked in",
+            Facts {
+                young: Some(Young {
+                    worked_in: true,
+                    until: at(86_400),
+                    restored: false,
+                }),
+                ..due()
+            },
+            Removal::Young {
+                until: at(86_400),
+                restored: false,
+            },
+        ),
+        (
+            "an open chat holds it",
+            read(Some(held_by("Fix the login form")), vec![]),
+            held_by("Fix the login form"),
+        ),
+        (
+            "no trash place on its disk",
+            Facts {
+                other_disk: true,
+                ..due()
+            },
+            Removal::OtherDisk,
+        ),
+        (
+            "its removal failed, and the sweep tries again",
+            Facts {
+                failures: Some(Failures {
+                    count: 2,
+                    last: FailWhy::GitBusy,
+                    retrying: true,
+                }),
+                ..due()
+            },
+            Removal::Retrying(2),
+        ),
+        (
+            "its removal failed, and the sweep has stopped",
+            Facts {
+                failures: Some(Failures {
+                    count: 3,
+                    last: FailWhy::DiskFull,
+                    retrying: false,
+                }),
+                ..due()
+            },
+            Removal::Failed(FailWhy::DiskFull),
+        ),
+        (
+            "its mark set it aside",
+            Facts {
+                mark: Some(Marked {
+                    by_you: false,
+                    set_aside: Some(set_aside.clone()),
+                }),
+                ..due()
+            },
+            Removal::SetAside {
+                why: set_aside.why.clone(),
+                path: set_aside.path.clone(),
+            },
+        ),
+    ];
+    let mut named: Vec<&str> = rows.iter().map(|(_, _, then)| sub_status(then)).collect();
+    named.sort_unstable();
+    named.dedup();
+    assert_eq!(named.len(), 9, "every sub-status has its row: {named:?}");
+    for (what, facts, then) in rows {
+        assert_eq!(state(&facts), FolderState::Finished(then), "{what}");
+    }
+}
+
+#[test]
+fn a_folder_with_an_unread_link_is_not_finished() {
+    // `linked` read and empty is part of rule 2: where the links could not be read, any other
+    // folder may link into it, so it is not finished, whatever else its facts say.
+    let unread = Kept::Not(NotFinished::Unread(crate::finished::unread_links(&[
+        "api · next".to_owned(),
+    ])));
+    for finished in [Removal::Due, proposed(), held_by("Fix it")] {
+        let facts = read(Some(finished.clone()), vec![unread.clone()]);
+        assert_eq!(state(&facts), FolderState::Unfinished, "{finished:?}");
+    }
+    let linked = read(
+        Some(Removal::Due),
+        vec![Kept::Linked(vec!["api · next".to_owned()])],
+    );
+    assert_eq!(state(&linked), FolderState::Unfinished);
+}
+
+// ---------------------------------------------------------------------------------------------
+// R-036: a held finished folder never goes.
+
+#[test]
+fn a_held_finished_folder_is_never_due_or_listed_and_counts_as_held() {
+    // Held whatever else its facts say: none of them lets it fall through to what would go.
+    let held = read(Some(held_by("Fix it")), vec![]);
+    let with_every_other_fact = Facts {
+        young: Some(Young {
+            worked_in: true,
+            until: at(60),
+            restored: false,
+        }),
+        other_disk: true,
+        failures: Some(Failures {
+            count: 1,
+            last: FailWhy::GitBusy,
+            retrying: true,
+        }),
+        ..held.clone()
+    };
+    for facts in [&held, &with_every_other_fact] {
+        let got = state(facts);
+        assert_eq!(got, FolderState::Finished(held_by("Fix it")), "{facts:?}");
+        let FolderState::Finished(removal) = got else {
+            unreachable!()
+        };
+        assert_ne!(removal, Removal::Due);
+        assert!(!removal.goes_now(), "never in can_go_finished or Remove N");
+    }
+
+    let rows = [
+        a_row("api", 0, state(&held)),
+        a_row("api", 1, FolderState::Finished(Removal::Due)),
+    ];
+    let (counts, _) = tally(&rows);
+    assert_eq!(counts.finished_held, 1);
+    assert_eq!(counts.finished_can_go, 1);
+    assert_eq!(counts.finished, 2);
+}
+
+#[test]
+fn only_a_folder_that_may_go_now_goes_now() {
+    for (removal, goes) in [
+        (Removal::Due, true),
+        (proposed(), true),
+        (held_by("Fix it"), false),
+        (Removal::NotWorkedIn { restored: true }, false),
+        (
+            Removal::Young {
+                until: at(60),
+                restored: true,
+            },
+            false,
+        ),
+        (
+            Removal::SetAside {
+                why: SetAsideWhy::Unexpected,
+                path: "/trash/x".to_owned(),
+            },
+            false,
+        ),
+        (Removal::NotWorkedIn { restored: false }, true),
+        (
+            Removal::Young {
+                until: at(60),
+                restored: false,
+            },
+            true,
+        ),
+        (Removal::OtherDisk, true),
+        (Removal::Retrying(1), true),
+        (Removal::Failed(FailWhy::GitBusy), true),
+    ] {
+        assert_eq!(removal.goes_now(), goes, "{removal:?}");
     }
 }
 
@@ -952,6 +1170,7 @@ fn the_fixture_model() -> ReposModel {
         }),
         merge_watch: MergeWatchState::Ok { read_at: at(0) },
         generation: 7,
+        view_is_mounted: false,
     }
 }
 

@@ -202,6 +202,8 @@ export const commands = {
 	 */
 	windowHoldsPlanes: (held: WindowTabs) => __TAURI_INVOKE<void>("window_holds_planes", { held }),
 	projectReadOnly: __WINDOW_ONLY_RESULT,
+	/**  **The Repos view's model of the project, as known** (R-308, class `Model`). */
+	reposModel: (plane: PlaneId) => typedError<ReposModel, string>(__TAURI_INVOKE("repos_model", { plane })),
 	projectHarnessDeclarations: __WINDOW_ONLY_RESULT,
 	openHarnessDeclaration: __WINDOW_ONLY_RESULT,
 	/**
@@ -2910,7 +2912,7 @@ export const SKILL_STUDIO_IN = "skills.studio:" as const;
 
 export const SPECIMEN_BUSY = "purlis is drawing another theme specimen, and draws one at a time: ask again in a moment" as const;
 
-export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done"] as const;
+export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done","image_pull"] as const;
 
 export const TASK_SCREENS_KEPT_FOR_DAYS = 30 as const;
 
@@ -9696,7 +9698,12 @@ export type MergeShown = {
 };
 
 /**  **How the merge watch stands** (design §4.3). */
-export type MergeWatchState = { kind: "ok"; read_at: string } | { kind: "failing"; since: string; why: string };
+export type MergeWatchState = 
+/**
+ *  No merge watch has run: the window shows it as not read. Phase 1 answers this until
+ *  phase 2's C2 starts the watch (D28.11).
+ */
+{ kind: "not_yet" } | { kind: "ok"; read_at: string } | { kind: "failing"; since: string; why: string };
 
 /**  What a merge did, for the window to report. */
 export type Merged = {
@@ -10653,6 +10660,9 @@ export type OpenedRepo = {
 	 */
 	protection_said: string | null,
 };
+
+/**  Which start an opening was (#8408): a new chat's, a put-back's at a launch, or a Retry's. */
+export type OpeningStart = "new" | "put_back" | "retry";
 
 /**  **Where a link that opens without asking opens.** */
 export type OpensIn = 
@@ -14116,6 +14126,11 @@ export type ReposModel = {
 	merge_watch: MergeWatchState,
 	/**  One counter per plane, stepping by one with each event (design §7.2). */
 	generation: number,
+	/**
+	 *  [`crate::sweep::view_is_mounted`], carried so the window reads it from the model and
+	 *  keeps no constant of its own (R-625, D24.4).
+	 */
+	view_is_mounted: boolean,
 };
 
 /**  A row's pull request, from the RequestCache (design §4.3). */
@@ -17571,11 +17586,11 @@ export type SlowMoment =
  */
 { kind: "core_command"; command: string; ms: number; at: number | null } | 
 /**
- *  A new chat's opening that took `ms`, begun at `at`, while `hot` chats were open, and the
- *  phases it passed through in the order it ran them (H12). The core writes it; the window
- *  only reads it back.
+ *  A chat's opening that took `ms`, begun at `at`, while `hot` chats were open, the phases
+ *  it passed through in the order it ran them (H12), and which start it was (#8408). The
+ *  core writes it; the window only reads it back.
  */
-{ kind: "opening"; ms: number; at: number | null; hot: number; phases: StallTook[] } | 
+{ kind: "opening"; ms: number; at: number | null; hot: number; phases: StallTook[]; start?: OpeningStart } | 
 /**
  *  The window labelled `window` was visible (`visible`) or not at `at`: once as it starts
  *  watching, then at each `visibilitychange` (#7891). On macOS WebKit fires one for a window
@@ -19082,7 +19097,18 @@ export type Unresumable =
  *  A launch put it back ended with its runner (#8471): it has no program, so its pane has
  *  no screen to show.
  */
-"runner_gone_before_this_launch";
+"runner_gone_before_this_launch" | 
+/**
+ *  Its pool's runner was left behind on another Docker engine while it was open (#8473,
+ *  #8509): its conversation is still in that runner's home there, which purlis never links
+ *  to again. Its pane keeps what it showed.
+ */
+"runner_left_behind" | 
+/**
+ *  A launch put it back with its runner left behind (#8509): it has no program, so its pane
+ *  has no screen to show, and says where its conversation is.
+ */
+"runner_left_behind_before_this_launch";
 
 /**  Why a chat's tokens are a dash: true in every case that leads to it. */
 export type Unsaid = 

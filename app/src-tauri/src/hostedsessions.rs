@@ -948,14 +948,7 @@ impl Connection {
         within: Duration,
     ) -> Result<Arc<HostLink>, String> {
         let window = self.wait(within)?;
-        if self.to_a_pool.is_some() {
-            let mut was = lock(&self.window_was);
-            if *was != Some(window.id) {
-                lock(&self.projects).clear();
-                lock(&self.left_on_draining).clear();
-                *was = Some(window.id);
-            }
-        }
+        self.forgets_links_over_an_earlier(&window);
         if let Some(link) = lock(&self.projects).get(root) {
             return Ok(Arc::clone(link));
         }
@@ -1066,6 +1059,54 @@ impl Connection {
             .or_default()
             .push(Arc::clone(&link));
         Some(link)
+    }
+
+    /// **`root`'s link ends, and the next ask dials anew** (#8507): one held only for a restart's
+    /// question, so its runner is left to suspend.
+    fn lets_go_of(&self, root: &Path) {
+        let link = lock(&self.projects).remove(root);
+        if let Some(link) = link {
+            link.end();
+        }
+    }
+
+    /// **Whether the window keeps a name for `root`'s link to the runners of `pool`** (#8507),
+    /// read without minting one: a link of the project was opened there from this machine, and
+    /// only a link under that name takes back what was started there. No, where the window names
+    /// no links, or the names could not be read.
+    pub(crate) fn names_a_link_to(&self, root: &Path, pool: &str) -> bool {
+        let Some(config) = lock(&self.window().names_in).clone() else {
+            return false;
+        };
+        purlis_core::windownames::kept(&config, &root.join(RELAYED_NAMES).join(pool))
+            .unwrap_or_else(|why| {
+                tracing::warn!("purlis: the window's names of its links could not be read: {why}");
+                false
+            })
+    }
+
+    /// **A connection to a pool forgets every link opened over an earlier window link** (#2007):
+    /// the host that relayed them was started again, and they lead nowhere now.
+    fn forgets_links_over_an_earlier(&self, window: &HostLink) {
+        if self.to_a_pool.is_some() {
+            let mut was = lock(&self.window_was);
+            if *was != Some(window.id) {
+                lock(&self.projects).clear();
+                lock(&self.left_on_draining).clear();
+                *was = Some(window.id);
+            }
+        }
+    }
+
+    /// [`Self::links_of`], none opened over an earlier window link (#8506): opens none.
+    pub(crate) fn links_open(&self, root: &Path) -> Vec<Arc<HostLink>> {
+        match self.wait(Duration::ZERO) {
+            Ok(window) => {
+                self.forgets_links_over_an_earlier(&window);
+                self.links_of(root)
+            }
+            Err(_) => Vec::new(),
+        }
     }
 
     /// Link `id` left on a draining runner is let go of.
@@ -1330,6 +1371,46 @@ fn stalled_said(why: String) -> NotSent {
         cause: Some(purlis_session_protocol::steps::Cause::Stalled),
         ..NotSent::from(why)
     }
+}
+
+/// **The bundle at `file`, where there is one, written on `stream`, and the stream shut** (#3070):
+/// given up as stalled once nothing of it has moved for `stalls_after`, but never once every byte
+/// of it has gone: the shut is bounded by the send's time alone (#8501).
+async fn write_the_bundle<S: tokio::io::AsyncWrite + Unpin>(
+    stream: &mut S,
+    file: Option<PathBuf>,
+    most: u64,
+    stalls_after: Duration,
+    moved: &purlis_session_protocol::code::Moved,
+) -> Result<(), NotSent> {
+    if let Some(file) = file {
+        let mut file = tokio::fs::File::open(&file)
+            .await
+            .map_err(|why| format!("the bundle could not be read: {why}"))?;
+        // Runs as long as it keeps moving, up to its time; ends once nothing has
+        // moved for its stall bound (#3070).
+        purlis_session_protocol::code::copy_moving(&mut file, stream, most, stalls_after, moved)
+            .await
+            .map_err(|why| {
+                use purlis_session_protocol::code::Unread;
+                use purlis_session_protocol::steps::Cause;
+                NotSent {
+                    cause: match why {
+                        Unread::Stalled { .. } => Some(Cause::Stalled),
+                        // The stream broke under it: its link ended (#8495).
+                        Unread::Io(_) => Some(Cause::Ended),
+                        Unread::TooLarge { .. } => None,
+                    },
+                    ..NotSent::from(why.to_string())
+                }
+            })?;
+    }
+    // The host reads a send to its end, so the shut is what has it take the send: never given up
+    // on while the send's time runs (#8501). Every byte has gone, so a slow shut is no stall, and
+    // the send's own bound, its time and the grace after it, holds it.
+    tokio::io::AsyncWriteExt::shutdown(stream)
+        .await
+        .map_err(|why| ended_said(format!("the code stream broke: {why}")))
 }
 
 /// What a transfer says to a host before [`MOVES_CODE`].
@@ -2634,9 +2715,13 @@ impl HostLink {
             return Err(moves_no_code());
         }
         let (project, repo) = (project.to_owned(), repo.to_owned());
-        self.read_from_a_stream(into, move |client, transfer| {
-            Box::pin(async move { client.give_code(&project, &repo, transfer, have).await })
-        })
+        self.read_from_a_stream(
+            into,
+            purlis_session_protocol::code::STALLS_AFTER,
+            move |client, transfer| {
+                Box::pin(async move { client.give_code(&project, &repo, transfer, have).await })
+            },
+        )
         .map(|(heads, read)| (heads, read > 0))
     }
 
@@ -2660,13 +2745,17 @@ impl HostLink {
             return Err("the runner is too old to record its chats' turns".to_owned());
         }
         let (project, repo) = (project.to_owned(), repo.to_owned());
-        self.read_from_a_stream(into, move |client, transfer| {
-            Box::pin(async move {
-                client
-                    .give_code_with_turns(&project, &repo, transfer, have)
-                    .await
-            })
-        })
+        self.read_from_a_stream(
+            into,
+            purlis_session_protocol::code::STALLS_AFTER,
+            move |client, transfer| {
+                Box::pin(async move {
+                    client
+                        .give_code_with_turns(&project, &repo, transfer, have)
+                        .await
+                })
+            },
+        )
         .map(|(heads, read)| (heads, read > 0))
     }
 
@@ -2703,9 +2792,13 @@ impl HostLink {
     ) -> Result<(Vec<session::CodeRef>, bool), String> {
         self.moves_chats()?;
         let (project, repo) = (project.to_owned(), repo.to_owned());
-        self.read_from_a_stream(into, move |client, transfer| {
-            Box::pin(async move { client.give_work(&project, &repo, transfer, have).await })
-        })
+        self.read_from_a_stream(
+            into,
+            purlis_session_protocol::code::STALLS_AFTER,
+            move |client, transfer| {
+                Box::pin(async move { client.give_work(&project, &repo, transfer, have).await })
+            },
+        )
         .map(|(heads, read)| (heads, read > 0))
     }
 
@@ -2719,19 +2812,23 @@ impl HostLink {
     ) -> Result<String, String> {
         self.moves_chats()?;
         let (project, carried) = (project.to_owned(), carried.clone());
-        self.read_from_a_stream(into, move |client, transfer| {
-            Box::pin(async move {
-                client
-                    .give_conversation(
-                        &project,
-                        transfer,
-                        &carried.workspace,
-                        &carried.profile,
-                        &carried.conversation,
-                    )
-                    .await
-            })
-        })
+        self.read_from_a_stream(
+            into,
+            purlis_session_protocol::code::STALLS_AFTER,
+            move |client, transfer| {
+                Box::pin(async move {
+                    client
+                        .give_conversation(
+                            &project,
+                            transfer,
+                            &carried.workspace,
+                            &carried.profile,
+                            &carried.conversation,
+                        )
+                        .await
+                })
+            },
+        )
         .map(|(file, _)| file)
     }
 
@@ -2940,49 +3037,9 @@ impl HostLink {
                         ))
                     })?
                     .map_err(|_| ended_said(no_code_stream()))?;
-                if let Some(file) = file {
-                    let mut file = tokio::fs::File::open(&file)
-                        .await
-                        .map_err(|why| format!("the bundle could not be read: {why}"))?;
-                    // Runs as long as it keeps moving, up to its time; ends once nothing has
-                    // moved for its stall bound (#3070).
-                    purlis_session_protocol::code::copy_moving(
-                        &mut file,
-                        &mut stream,
-                        most,
-                        stalls_after,
-                        &moved,
-                    )
-                    .await
-                    .map_err(|why| {
-                        use purlis_session_protocol::code::Unread;
-                        use purlis_session_protocol::steps::Cause;
-                        NotSent {
-                            cause: match why {
-                                Unread::Stalled { .. } => Some(Cause::Stalled),
-                                // The stream broke under it: its link ended (#8495).
-                                Unread::Io(_) => Some(Cause::Ended),
-                                Unread::TooLarge { .. } => None,
-                            },
-                            ..NotSent::from(why.to_string())
-                        }
-                    })?;
-                }
-                // Its last bytes, held by the link until the runner takes them, are held to the
-                // same bound.
-                tokio::time::timeout(
-                    stalls_after,
-                    tokio::io::AsyncWriteExt::shutdown(&mut stream),
-                )
-                .await
-                .map_err(|_| {
-                    stalled_said(format!(
-                        "the code send stalled: its last bytes were not taken within {} \
-                         seconds, so it was given up",
-                        stalls_after.as_secs()
-                    ))
-                })?
-                .map_err(|why| ended_said(format!("the code stream broke: {why}")))
+                write_the_bundle(&mut stream, file, most, stalls_after, &moved).await?;
+                // Held until the host answers: let go of, the host could read its end early.
+                Ok::<_, NotSent>(stream)
             };
             // The host's answer comes as soon as it refuses, stream or none: a refusal is
             // said at once, never after the bound on a transfer.
@@ -3001,7 +3058,7 @@ impl HostLink {
                     Ok(Ok(answer))
                 }
                 written = &mut writing => {
-                    written?;
+                    let _held = written?;
                     match tokio::time::timeout_at(graced, &mut asked).await {
                         Ok(answered) => answered.map(Ok).map_err(code_not_sent),
                         Err(_) => Ok(Err(None)),
@@ -3044,10 +3101,12 @@ impl HostLink {
 
     /// One transfer the host writes: `ask` names it, and the bytes the host writes on the code
     /// stream it opens for it go into `into`, at most the link's bound. Answers the host's
-    /// answer and how many bytes came.
+    /// answer and how many bytes came. Given up as stalled where its stream is not open within
+    /// `stalls_after`, or nothing comes for as long after its first byte (#8497).
     fn read_from_a_stream<T: Send + 'static>(
         &self,
         into: &Path,
+        stalls_after: Duration,
         ask: impl FnOnce(Arc<Client>, u64) -> Transferred<T>,
     ) -> Result<(T, u64), String> {
         let transfer = self.next_transfer();
@@ -3057,16 +3116,31 @@ impl HostLink {
         let into = into.to_path_buf();
         self.transfer(transfer, purlis_host::TRANSFER_WITHIN, async move {
             let reading = async move {
-                let mut stream = stream.await.map_err(|_| no_code_stream())?;
+                // Every host opens a fetch's stream before it bundles (#8497), so one not open
+                // within the stall bound is a link gone quiet, never a large repository.
+                let mut stream = tokio::time::timeout(stalls_after, stream)
+                    .await
+                    .map_err(|_| {
+                        format!(
+                            "the fetch from the runner stalled: the runner did not open its \
+                             stream within {} seconds, so it was given up",
+                            stalls_after.as_secs()
+                        )
+                    })?
+                    .map_err(|_| no_code_stream())?;
                 let mut file = tokio::fs::File::create(&into)
                     .await
                     .map_err(|why| format!("the bundle could not be kept: {why}"))?;
-                // No stall bound here (#3070): the host opens this stream and then bundles, so
-                // a large repository's first byte may come long after it opened.
-                let read =
-                    purlis_session_protocol::code::copy_held_to(&mut stream, &mut file, most)
-                        .await
-                        .map_err(|why| why.to_string())?;
+                // Its stall clock starts at the first byte (#8497): the host bundles before it,
+                // so a large repository's first byte may come long after the stream opened.
+                let read = purlis_session_protocol::code::copy_fetched(
+                    &mut stream,
+                    &mut file,
+                    most,
+                    stalls_after,
+                )
+                .await
+                .map_err(|why| why.to_string())?;
                 tokio::io::AsyncWriteExt::flush(&mut file)
                     .await
                     .map_err(|why| format!("the bundle could not be kept: {why}"))?;
@@ -3110,18 +3184,28 @@ impl HostLink {
     ///
     /// **The person's Cancel of the start it is for ends it at once** (#8496): the transfer is
     /// stopped and its stream let go of, which the host reads as the stream's end, so a send cut
-    /// short of the length it named is never taken (1.103's `CodeHeld.bytes`).
+    /// short of the length it named is never taken (1.103's `CodeHeld.bytes`). One whose outcome
+    /// lands as the Cancel is seen keeps it (#8512). A fetch obeys it too.
     fn transfer<T: Send + 'static, E: From<String> + From<Cancelled> + Send + 'static>(
         &self,
         transfer: u64,
         within: Duration,
         moving: impl std::future::Future<Output = Result<T, E>> + Send + 'static,
     ) -> Result<T, E> {
+        self.transfer_until(transfer, Instant::now() + within + ANSWER_WITHIN, moving)
+    }
+
+    /// [`Self::transfer`], waited for until `until`.
+    fn transfer_until<T: Send + 'static, E: From<String> + From<Cancelled> + Send + 'static>(
+        &self,
+        transfer: u64,
+        until: Instant,
+        moving: impl std::future::Future<Output = Result<T, E>> + Send + 'static,
+    ) -> Result<T, E> {
         let (moved, outcome) = std::sync::mpsc::channel();
         let moving = self.runtime.spawn(async move {
             let _ = moved.send(moving.await);
         });
-        let until = Instant::now() + within + ANSWER_WITHIN;
         let out_of_time = || E::from("the host did not finish moving the code in time".to_owned());
         let outcome = loop {
             let left = until.saturating_duration_since(Instant::now());
@@ -3130,7 +3214,13 @@ impl HostLink {
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break Err(out_of_time()),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) if was_cancelled() => {
                     moving.abort();
-                    break Err(E::from(Cancelled));
+                    // An outcome that lands as Cancel comes is kept (#8512): the runner may have
+                    // taken the send whole. The abort drops the transfer, and its sender with it,
+                    // at its next wait, so this waits for no more than the step it is in, and
+                    // never longer than any answer is waited for.
+                    break outcome
+                        .recv_timeout(ANSWER_WITHIN)
+                        .unwrap_or_else(|_| Err(E::from(Cancelled)));
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) if left.is_zero() => {
                     break Err(out_of_time());
@@ -3138,6 +3228,9 @@ impl HostLink {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             }
         };
+        // However it ended, nothing of it is left running: one out of its time would otherwise
+        // wait on, holding its stream (a fetch at its first read, say).
+        moving.abort();
         lock(&self.shared.transfers).remove(&transfer);
         outcome
     }
@@ -6282,6 +6375,22 @@ impl SessionHost for HostedSessions {
                 true
             }
             None => false,
+        }
+    }
+
+    fn stayed_on(&self) -> Option<String> {
+        let link = lock(&self.stays_on).clone()?;
+        Some(format!(
+            "{}/{}",
+            self.connection.pool()?,
+            link.reached_runner()?
+        ))
+    }
+
+    /// Only the project's own link, never one it stays on: those hold its chats.
+    fn let_go_of_its_link(&self) {
+        if lock(&self.stays_on).is_none() {
+            self.connection.lets_go_of(&self.root);
         }
     }
 
