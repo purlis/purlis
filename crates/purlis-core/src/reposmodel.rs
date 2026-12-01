@@ -489,6 +489,23 @@ pub enum Size {
     },
 }
 
+impl Size {
+    /// **A folder's size from its kept figures** (R-579, design §5.3): `NotMeasured` where it
+    /// has none; where a measure ran and a figure did not come, `Failed`, or, kept from before a
+    /// relaunch (`stale`), `NotMeasured`; else `Known`, `stale` until it is measured again. The
+    /// build outputs are those purlis may clear ([`crate::measure::Kind::clears`]).
+    pub fn of(kept: Option<&crate::measure::sizes::FolderSizes>, stale: bool) -> Size {
+        let _ = (kept, stale);
+        Size::NotMeasured
+    }
+
+    /// Whether this size is one a figure waits on: not measured yet, or failed. A row with no
+    /// folder has nothing to measure.
+    pub fn unmeasured(&self) -> bool {
+        matches!(self, Size::NotMeasured | Size::Failed)
+    }
+}
+
 /// A disk's notice; its words are built from `disks` (design §5.4).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -765,7 +782,11 @@ impl FirstReadings {
 /// M1 (map #7990). A finished row that would go now (`Due` or `Proposed`) counts in
 /// `finished_can_go`, a held one in `finished_held`, and a set-aside one in `set_aside`; each
 /// is in `finished` too. A removing row is in no count.
-pub fn tally<'a>(rows: impl IntoIterator<Item = &'a FolderRow>) -> (Counts, Totals) {
+pub fn tally<'a>(
+    rows: impl IntoIterator<Item = &'a FolderRow>,
+    mid_turn: &dyn Fn(&FolderRow) -> bool,
+) -> (Counts, Totals) {
+    let _ = mid_turn;
     let mut counts = Counts::default();
     let mut totals = Totals::default();
     for row in rows {

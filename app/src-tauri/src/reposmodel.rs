@@ -70,7 +70,7 @@ fn workspace(seen: &Seen, ws: &str) -> WorkspaceRepos {
         }
     };
     let (counts, totals) =
-        reposmodel::tally(repos.iter().flat_map(|repo: &RepoFolders| &repo.folders));
+        reposmodel::tally(repos.iter().flat_map(|repo: &RepoFolders| &repo.folders), &|_| false);
     WorkspaceRepos {
         workspace: ws.to_owned(),
         read,
@@ -91,7 +91,7 @@ fn repo_folders(seen: &Seen, listing: &Listing, repo: &str) -> RepoFolders {
         .filter(|listed| listed.folder.repo == repo)
         .filter_map(|listed| row(seen, listed))
         .collect();
-    let (_, subtotal) = reposmodel::tally(&folders);
+    let (_, subtotal) = reposmodel::tally(&folders, &|_| false);
     RepoFolders {
         repo: repo.to_owned(),
         clone: CloneState::Cloned,
