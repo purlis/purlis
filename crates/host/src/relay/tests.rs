@@ -292,6 +292,20 @@ async fn a_window_with_views(
     (client, pushed, window, host)
 }
 
+/// What `waiting` answers, which it must answer at once: in paused time, without the clock
+/// moving on. Awaited plainly, an end held until `PARKED_FOR` would be told all the same as the
+/// paused clock jumps there, and look told at once.
+async fn at_once<T>(waiting: impl std::future::Future<Output = T>) -> T {
+    let now = tokio::time::Instant::now();
+    let answered = waiting.await;
+    assert_eq!(
+        tokio::time::Instant::now(),
+        now,
+        "answered at once, not when a limit ran out"
+    );
+    answered
+}
+
 /// Whether `waiting` is still waiting once everything else that can run has run.
 async fn still_waits<T>(waiting: &mut tokio::task::JoinHandle<T>) -> bool {
     for _ in 0..16 {
@@ -320,7 +334,11 @@ async fn a_views_end_waits_while_a_stream_of_its_link_settles() {
         "no end while a stream settles"
     );
     drop(settling);
-    assert_eq!(ending.await.unwrap(), Some(7), "told as it settles");
+    assert_eq!(
+        at_once(ending).await.unwrap(),
+        Some(7),
+        "told as it settles"
+    );
     assert!(joining.lock().of.is_empty(), "and the view is let go of");
 }
 
@@ -341,7 +359,11 @@ async fn a_views_end_waits_for_its_own_streams_last_byte_and_no_other_views() {
 
     assert!(still_waits(&mut ending).await, "its own stream still flows");
     drop(its_own);
-    assert_eq!(ending.await.unwrap(), Some(7), "told at its last byte");
+    assert_eq!(
+        at_once(ending).await.unwrap(),
+        Some(7),
+        "told at its last byte"
+    );
 }
 
 /// #8488: a view's stream joined to the window's link flows until the other host closes it and
@@ -371,7 +393,11 @@ async fn a_views_end_waits_until_its_stream_sent_the_window_its_last_byte() {
         "open on the window's link, and the other host still draws"
     );
     drawing.shutdown().await.unwrap();
-    assert_eq!(ending.await.unwrap(), Some(7), "told once it is all sent");
+    assert_eq!(
+        at_once(ending).await.unwrap(),
+        Some(7),
+        "told once it is all sent"
+    );
     let mut all = Vec::new();
     drawn.read_to_end(&mut all).await.unwrap();
     assert!(all.ends_with(b"last screen"), "{all:?}");
@@ -384,7 +410,7 @@ async fn an_end_said_before_its_attachs_answer_is_told_after_it() {
     let joining = Joining::default();
 
     assert_eq!(
-        joining.ours_once_settled(1, ViewEnd::ProgramEnded).await,
+        at_once(joining.ours_once_settled(1, ViewEnd::ProgramEnded)).await,
         None,
         "not the window's yet"
     );
@@ -392,7 +418,7 @@ async fn an_end_said_before_its_attachs_answer_is_told_after_it() {
 
     assert_eq!(early, Some(ViewEnd::ProgramEnded), "kept for its answer");
     assert_eq!(
-        joining.ours_once_settled(1, ViewEnd::ProgramEnded).await,
+        at_once(joining.ours_once_settled(1, ViewEnd::ProgramEnded)).await,
         Some(7)
     );
     assert!(joining.lock().ended_early.is_empty());
