@@ -502,9 +502,9 @@ fn orphans_liveness(record: &Record) -> purlis_core::dispatchliveness::Liveness 
 }
 
 /// **The dispatch of chat `asker`'s task `number` whose chat never started** (#8371), as its
-/// list names it ([`orphans_number`]): its record's id and its task's name, for a cancel to
-/// end it. `None` where no such task of its is listed under that number.
-pub(crate) fn never_started(held: &Held, asker: u32, number: u32) -> Option<(String, String)> {
+/// list names it ([`orphans_number`]), for a cancel to end it. `None` where no such task of
+/// its is listed under that number.
+pub(crate) fn never_started(held: &Held, asker: u32, number: u32) -> Option<NeverStarted> {
     if number == purlis_core::dispatched::NO_NUMBER_KNOWN {
         return None;
     }
@@ -512,11 +512,26 @@ pub(crate) fn never_started(held: &Held, asker: u32, number: u32) -> Option<(Str
     let open = crate::dispatches::open_chats(held);
     let (numbers, _) = held.chats().numbers_held();
     orphaned(held, &me, &open, |record| {
-        (orphans_number(&numbers, record) == number).then(|| (record.id.clone(), name_of(record)))
+        (orphans_number(&numbers, record) == number).then(|| NeverStarted {
+            id: record.id.clone(),
+            name: name_of(record),
+            by_person: record.asker.by_person,
+        })
     })
     .into_iter()
     .flatten()
     .next()
+}
+
+/// A dispatch whose chat never started, as [`never_started`] finds it.
+pub(crate) struct NeverStarted {
+    /// Its record's id.
+    pub id: String,
+    /// Its task's name.
+    pub name: String,
+    /// The person asked for it from the asking chat's tab (#1438): that chat cancels nothing
+    /// of it.
+    pub by_person: bool,
 }
 
 /// What `each` makes of the tasks of the chat `me` orphaned by a restart ([`orphaned_for`]):
@@ -554,14 +569,24 @@ fn orphaned<T>(
 /// [`purlis_core::dispatched::NO_NUMBER_KNOWN`], since the number its chat had may be another
 /// chat's now. The ones a launch could not start again are named by
 /// [`crate::unstarted::orphans_of`], and are not among these.
-pub(crate) fn orphans_of(held: &Held, asker: u32) -> Vec<(u32, String)> {
+///
+/// Each with its liveness, as its list row says it ([`orphans_liveness`]): one whose chat never
+/// started is never said to be a restart's orphan (#8564 round 2).
+pub(crate) fn orphans_of(
+    held: &Held,
+    asker: u32,
+) -> Vec<(u32, String, purlis_core::dispatchliveness::Liveness)> {
     let Some(me) = crate::dispatches::chat_ref(held, asker) else {
         return Vec::new();
     };
     let open = crate::dispatches::open_chats(held);
     let (numbers, _) = held.chats().numbers_held();
     orphaned(held, &me, &open, |record| {
-        (orphans_number(&numbers, record), name_of(record))
+        (
+            orphans_number(&numbers, record),
+            name_of(record),
+            orphans_liveness(record),
+        )
     })
 }
 

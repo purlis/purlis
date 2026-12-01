@@ -40,6 +40,18 @@ fn rows(held: &Held, id: &PlaneId, asker: u32) -> Vec<Row> {
 /// The record a worktree task's dispatch writes as it is let through, before its folder is
 /// cut and its chat starts (#1472): its worker has the number its start was dealt and no id.
 fn its_record_before_its_cut(held: &Held, asker: u32, number: u32, name: &str) -> String {
+    its_record_before_its_cut_asked(held, asker, number, name, false)
+}
+
+/// [`its_record_before_its_cut`], asked for by the person from the asking chat's tab where
+/// `by_person` (#1438).
+fn its_record_before_its_cut_asked(
+    held: &Held,
+    asker: u32,
+    number: u32,
+    name: &str,
+    by_person: bool,
+) -> String {
     let asking = crate::dispatches::chat_ref(held, asker).expect("the asking chat's ref");
     let record = dispatchrecord::open(
         held.root(),
@@ -48,7 +60,7 @@ fn its_record_before_its_cut(held: &Held, asker: u32, number: u32, name: &str) -
             asker: dispatchrecord::Asker {
                 chat: asking,
                 workspace: Some("alpha".to_owned()),
-                by_person: false,
+                by_person,
                 session_record: None,
             },
             persona: Some("steward".to_owned()),
@@ -192,4 +204,171 @@ fn a_task_still_starting_is_listed_under_the_number_its_name_is_refused_for_and_
     // Its start gave up: it is listed no more, and the name is free.
     drop(slot);
     assert_eq!(state_of_81(&held), None);
+}
+
+/// A task of chat `asker`'s whose start is under way, as its slot is reserved: the person
+/// asked for it from `asker`'s tab where `by_person`.
+fn a_starting_task(asker: u32, by_person: bool) -> Chat {
+    Chat {
+        name: "81".to_owned(),
+        label: Some("tidy up".to_owned()),
+        persona: Some("steward".to_owned()),
+        from: Some(HandedFrom {
+            id: None,
+            chat: asker,
+            name: "steward 1".to_owned(),
+            workspace: Place::PlaneRoot,
+            report: Owed::Due,
+            mode: Mode::Task,
+            depth: 1,
+            root: None,
+            above: None,
+            by_person,
+            long: false,
+            policy: None,
+        }),
+        ..Default::default()
+    }
+}
+
+/// #8564 round 2: a task the person asked for from the steward's tab whose chat never started
+/// is listed as theirs, and the steward cannot cancel it: its dispatch runs on.
+#[test]
+fn a_never_started_task_the_person_asked_for_is_theirs_and_not_cancelled_by_the_chat() {
+    let (_plane, _host, _planes, id, held, steward) = a_steward();
+    let record = its_record_before_its_cut_asked(&held, steward, 77, "tidy up", true);
+
+    let listed = rows(&held, &id, steward);
+    let row = listed
+        .iter()
+        .find(|row| row.name == "tidy up")
+        .unwrap_or_else(|| panic!("listed: {listed:?}"));
+    assert!(row.by_person, "{row:?}");
+
+    let refused = asks(&held, &id, steward, What::Cancel { of: 77 });
+    assert_eq!(
+        refused,
+        Answer::No {
+            why: purlis_core::dispatched::asked_by_the_person(77)
+        }
+    );
+    let record = dispatchrecord::read(held.root(), &record).expect("its record");
+    assert!(record.running(), "its dispatch runs on");
+}
+
+/// #8564 round 2: a task the person asked for whose start is under way is listed as theirs,
+/// and the steward cannot cancel it, nor keep a cancel for once it has started.
+#[test]
+fn a_starting_task_the_person_asked_for_is_theirs_and_not_cancelled_by_the_chat() {
+    let (_plane, _host, _planes, id, held, steward) = a_steward();
+    let _slot = held.chats().reserve(81, a_starting_task(steward, true));
+
+    let row_of_81 = |held: &Held| {
+        rows(held, &id, steward)
+            .into_iter()
+            .find(|row| row.chat == 81)
+            .expect("listed")
+    };
+    assert!(row_of_81(&held).by_person);
+
+    let refused = asks(&held, &id, steward, What::Cancel { of: 81 });
+    assert_eq!(
+        refused,
+        Answer::No {
+            why: purlis_core::dispatched::asked_by_the_person(81)
+        }
+    );
+    assert_eq!(row_of_81(&held).state, "being started", "no cancel kept");
+}
+
+/// #8564 round 2: a turn's roster says of a task whose chat never started what its list row
+/// says, and never that a restart orphaned it.
+#[test]
+fn a_turn_s_roster_says_a_never_started_task_never_started() {
+    let (_plane, _host, _planes, id, held, steward) = a_steward();
+    its_record_before_its_cut(&held, steward, 77, "tidy up");
+
+    let working = super::working(&held, &id, steward, purlis_core::awareness::Tell::Turn);
+    let task = working
+        .open_tasks
+        .iter()
+        .find(|task| task.name == "tidy up")
+        .unwrap_or_else(|| panic!("in its roster: {:?}", working.open_tasks));
+    assert_eq!(
+        task.liveness.as_ref().map(|live| live.restart),
+        Some(Restart::NotStarted)
+    );
+    let said = purlis_core::awareness::update(&working, &jiff::Zoned::now()).expect("a roster");
+    assert!(
+        said.contains("chat 77 'tidy up' its chat never started"),
+        "{said}"
+    );
+    assert!(!said.contains("orphaned by restart"), "{said}");
+}
+
+/// #8564 round 2: a cancel kept while a task's start is under way is carried out once it has
+/// started, though the chat that cancelled it was started again meanwhile: for the chat
+/// started in its place, which its record then names.
+#[test]
+fn a_cancel_kept_while_starting_holds_across_a_restart_of_the_asking_chat() {
+    let (plane, _host, _planes, id, held, steward) = a_steward();
+    let again = a_chat_as(&held, &plane.root, Some("steward"), &plane.root);
+    let number = held.chats().next_number();
+    let slot = held
+        .chats()
+        .reserve(number, a_starting_task(steward, false));
+    let cancelled = asks(&held, &id, steward, What::Cancel { of: number });
+    assert!(
+        matches!(&cancelled, Answer::Task(answered) if matches!(**answered, Answered::Cancelling { .. })),
+        "{cancelled:?}"
+    );
+
+    held.followed(steward, again);
+    let _ = held.close_chat(steward);
+    let moved = held.chats().starting_tasks_of(again);
+    assert_eq!(
+        moved.iter().map(|task| task.number).collect::<Vec<_>>(),
+        vec![number],
+        "its slot names the chat started in its place"
+    );
+
+    // Its chat starts, as the slot it was reserved under says.
+    let mut its_chat = a_starting_task(again, false);
+    let start = purlis_core::start::Start {
+        profile: Some("work".to_owned()),
+        persona: Some("steward".to_owned()),
+        name: "81".to_owned(),
+        cwd: Some(plane.root.clone()),
+        ..Default::default()
+    };
+    let ready = purlis_core::start::ready(&start, &plane.root).expect("it starts");
+    its_chat.program = ready.program.clone();
+    its_chat.cwd = ready.cwd.clone();
+    its_chat.profile = Some("work".to_owned());
+    drop(slot);
+    let started = held
+        .chats()
+        .start_ready(&its_chat, &ready, STARTING)
+        .expect("it runs");
+    assert_eq!(started, number, "started under the number it was dealt");
+    crate::dispatched::started(&held, started);
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let state = rows(&held, &id, again)
+            .into_iter()
+            .find(|row| row.chat == number)
+            .map(|row| row.state);
+        if state
+            .as_deref()
+            .is_some_and(|state| state.contains("cancel"))
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "cancelled once started: {state:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }

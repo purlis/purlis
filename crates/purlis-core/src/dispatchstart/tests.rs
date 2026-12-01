@@ -171,10 +171,13 @@ fn an_answer_kept_briefly_is_answered_again_within_it_and_decided_again_after() 
 }
 
 /// #8412: a held start that later started its task is recorded as that start, kept as long
-/// as any start is; one decided without starting is forgotten, so the token is decided
-/// afresh. A start of the token under way is never written over nor let go by either.
+/// as any start is, and forgetting the held start never lets it go (#8564 round 2): a run of
+/// the same dispatch would start it again. One decided without starting is forgotten, so the
+/// token is decided afresh. A start of the token under way is never written over nor let go
+/// by either.
 #[test]
 fn a_held_start_recorded_is_answered_again_and_one_forgotten_is_decided_afresh() {
+    let started = |answer: &&str| answer.starts_with("started");
     let starts: Starts<&str> = Starts::default();
     let Begun::Fresh(held) = starts.begin(3, "t", Duration::ZERO) else {
         panic!("nothing was kept for it yet");
@@ -182,18 +185,23 @@ fn a_held_start_recorded_is_answered_again_and_one_forgotten_is_decided_afresh()
     held.answered("held", Duration::from_secs(60));
 
     starts.record(3, "t", "started chat 9", KEPT_FOR);
-    assert!(matches!(
-        starts.begin(3, "t", Duration::ZERO),
-        Begun::Known("started chat 9")
-    ));
+    starts.forget(3, "t", started);
+    assert!(
+        matches!(
+            starts.begin(3, "t", Duration::ZERO),
+            Begun::Known("started chat 9")
+        ),
+        "a start is kept however the held one ends"
+    );
 
-    starts.forget(3, "t");
+    starts.record(3, "t", "kept blocked", KEPT_FOR);
+    starts.forget(3, "t", started);
     let Begun::Fresh(again) = starts.begin(3, "t", Duration::ZERO) else {
         panic!("decided afresh once forgotten");
     };
     // Under way: neither records nor forgetting touches it.
     starts.record(3, "t", "started chat 10", KEPT_FOR);
-    starts.forget(3, "t");
+    starts.forget(3, "t", started);
     assert!(matches!(
         starts.begin(3, "t", Duration::ZERO),
         Begun::StillStarting
@@ -204,7 +212,7 @@ fn a_held_start_recorded_is_answered_again_and_one_forgotten_is_decided_afresh()
         Begun::Known("its own answer")
     ));
     // Another chat's token is its own.
-    starts.forget(4, "t");
+    starts.forget(4, "t", started);
     assert!(matches!(
         starts.begin(3, "t", Duration::ZERO),
         Begun::Known(_)

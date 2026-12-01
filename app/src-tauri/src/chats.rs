@@ -7853,25 +7853,25 @@ impl Chats {
     }
 
     /// **The tasks chat `asker` dispatched whose start is still under way** (#8371), lowest
-    /// number first, each with the name its slot was reserved under and its persona: what a
-    /// dispatch of the same name is refused for ([`Self::deciding_over`]), so its list lists
-    /// them and a cancel takes their numbers too.
-    pub fn starting_tasks_of(&self, asker: u32) -> Vec<(u32, String, Option<String>)> {
+    /// number first, each with the name its slot was reserved under, its persona, and whether
+    /// the person asked for it: what a dispatch of the same name is refused for
+    /// ([`Self::deciding_over`]), so its list lists them and a cancel takes their numbers too.
+    pub fn starting_tasks_of(&self, asker: u32) -> Vec<StartingTask> {
         let open = lock(&self.open);
-        let mut starting: Vec<(u32, String, Option<String>)> = lock(&self.reserved)
+        let mut starting: Vec<StartingTask> = lock(&self.reserved)
             .iter()
-            .filter(|(number, chat)| {
-                !open.contains_key(number) && task_of(asker, **number, chat).is_some()
-            })
-            .map(|(number, chat)| {
-                (
-                    *number,
-                    purlis_core::reopen::shown_name(chat, None),
-                    chat.persona.clone(),
-                )
+            .filter(|(number, _)| !open.contains_key(number))
+            .filter_map(|(number, chat)| {
+                let from = task_of(asker, *number, chat)?;
+                Some(StartingTask {
+                    number: *number,
+                    name: purlis_core::reopen::shown_name(chat, None),
+                    persona: chat.persona.clone(),
+                    by_person: from.by_person,
+                })
             })
             .collect();
-        starting.sort_by_key(|(number, ..)| *number);
+        starting.sort_by_key(|task| task.number);
         starting
     }
 
@@ -11061,6 +11061,18 @@ fn ran_as_started(
         Some(applied) => RunSandbox::By(applied.backend_word().unwrap_or("proxy").to_owned()),
         None => RunSandbox::Off,
     }
+}
+
+/// **A task whose start is under way** (#8371), as [`Chats::starting_tasks_of`] lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartingTask {
+    /// The number its start was dealt.
+    pub number: u32,
+    /// The name its slot was reserved under.
+    pub name: String,
+    pub persona: Option<String>,
+    /// The person asked for it from the asking chat's tab (#1438): the chat owns nothing of it.
+    pub by_person: bool,
 }
 
 /// **Whether chat `number`, recorded as `chat`, is a task of chat `asker`**, and its lineage

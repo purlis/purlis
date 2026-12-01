@@ -227,7 +227,10 @@ pub(crate) fn kept_for_its_token(answer: &Answer) -> std::time::Duration {
 /// afresh rather than told it is held while nothing is.
 fn its_token_decided_afresh(held: &Held, wanted: &Wanted) {
     if let Some(token) = &wanted.start {
-        held.starts().forget(wanted.chat, token);
+        // A run of the same dispatch since may have started it: that start stays its token's.
+        held.starts().forget(wanted.chat, token, |answer| {
+            matches!(answer, purlis_core::hookwire::Answer::Dispatched { .. })
+        });
     }
 }
 
@@ -549,6 +552,14 @@ pub fn answer(
                             .with_orphans(
                                 crate::unstarted::orphans_of(held, asks.chat)
                                     .into_iter()
+                                    .map(|(chat, name)| {
+                                        // A launch could not start it again (#3900).
+                                        (
+                                            chat,
+                                            name,
+                                            purlis_core::dispatchliveness::Liveness::orphaned(),
+                                        )
+                                    })
                                     .chain(crate::finished::orphans_of(held, asks.chat)),
                             ),
                         _ => working,

@@ -493,3 +493,40 @@ fn a_dispatch_given_up_on_memory_run_again_with_its_token_is_decided_afresh() {
         "it waits again: the given-up one is not answered for it"
     );
 }
+
+/// #8564 round 2: a dispatch waits on memory; once that answer has run out, the same dispatch
+/// run again with memory free starts its task. The queued one, decided as memory frees, is
+/// refused, and that never lets the start go: its token still answers the task it started,
+/// so a third run starts nothing more.
+#[test]
+fn a_queued_dispatch_refused_after_a_fresh_run_started_it_keeps_that_start_for_its_token() {
+    let (_plane, _host, _planes, id, held, asking) = short_with_a_steward();
+    let tickets = Tickets::default();
+    let token = "0123456789abcdef0123456789abcdef";
+    let said = dispatch_with_its_token(&held, &id, &tickets, asking, None, "tidy up", token);
+    assert!(matches!(said, Answer::WaitingOnMemory { .. }), "{said:?}");
+    // Its brief answer has run out ([`purlis_core::dispatchstart::ANSWERED_AGAIN_FOR`]).
+    held.starts().forget(asking, token, |answer| {
+        matches!(answer, Answer::Dispatched { .. })
+    });
+    memory_is(&held, Memory::Enough);
+    let fresh = dispatch_with_its_token(&held, &id, &tickets, asking, None, "tidy up", token);
+    let Answer::Dispatched { chat: started, .. } = fresh else {
+        panic!("the fresh run starts it: {fresh:?}");
+    };
+
+    memory_freed(&held, &id, Instant::now(), &nothing_opens);
+    assert!(
+        held.held_dispatches().on_memory_listed().is_empty(),
+        "the queued one was decided"
+    );
+    let before = held.chats().open_now().len();
+
+    let again = dispatch_with_its_token(&held, &id, &tickets, asking, None, "tidy up", token);
+
+    let Answer::Dispatched { chat, .. } = &again else {
+        panic!("answered the task it started: {again:?}");
+    };
+    assert_eq!(*chat, started);
+    assert_eq!(held.chats().open_now().len(), before, "no second task");
+}
