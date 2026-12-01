@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796092202745,
+  "lastUpdate": 1796095178981,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -2494,6 +2494,78 @@ window.BENCHMARK_DATA = {
             "value": 41,
             "unit": "ms",
             "extra": "median of 10 switches: 37, 34, 42, 40, 45, 43, 39, 42, 44, 40 ms; worst 45 ms; commit 8974117d748ffe5fcadb7c65acc8b43c04bad626, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c2c42342d4fd8513cd4a14008823cc89471baa17",
+          "message": "A code send names a dropped link ended, and a Cancel ends it at once (#8495, #8496) (#8510)\n\n* A link that drops mid-send ends its code_send line with cause ended (#8495)\n\nA send whose link ends under it (the host's answer cut off, the code stream\nbroken, or never opened) ends its start's code_send line refused, cause ended,\nas one that stalls says stalled. NotSent's stalled flag becomes a typed cause.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QKE6SKB2NX2ARYMJVRWP3C\nPurlis-Persona: steward\n\n* Cancel during a start's code send ends the send at once (#8496)\n\nA start's transfer looks for the person's Cancel as it waits, as the start's\nother waits do (LOOKS_FOR_A_CANCEL_EVERY): on it the transfer is stopped and\nits stream let go of, and its code_send line ends cancelled. The host reads the\nstream's end short of the length 1.103's CodeHeld.bytes named, so the runner\ntakes nothing; a test pins all three.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QKE6SKB2NX2ARYMJVRWP3C\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T02:37:12Z",
+          "tree_id": "8eb37e3929af3a3b9959650d74e29c5421231acc",
+          "url": "https://github.com/purlis/purlis/commit/c2c42342d4fd8513cd4a14008823cc89471baa17"
+        },
+        "date": 1796095167025,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 44, 37, 42, 41, 41, 42, 42, 39, 42 ms; worst 47 ms; commit c2c42342d4fd8513cd4a14008823cc89471baa17, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 46, 41, 44, 43, 42, 45, 43, 42, 44 ms; worst 55 ms; commit c2c42342d4fd8513cd4a14008823cc89471baa17, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 51, 47, 49, 51, 58, 50, 51, 51, 49 ms; worst 58 ms; commit c2c42342d4fd8513cd4a14008823cc89471baa17, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 52, 50, 46, 51, 63, 49, 45, 51, 50 ms; worst 63 ms; commit c2c42342d4fd8513cd4a14008823cc89471baa17, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 44, 44, 41, 39, 44, 41, 41, 38 ms; worst 46 ms; commit c2c42342d4fd8513cd4a14008823cc89471baa17, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 40, 39, 38, 38, 38, 38, 39, 38, 44 ms; worst 44 ms; commit c2c42342d4fd8513cd4a14008823cc89471baa17, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 40, 42, 42, 44, 42, 44, 43, 43 ms; worst 46 ms; commit c2c42342d4fd8513cd4a14008823cc89471baa17, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 34, 42, 42, 40, 41, 40, 45, 40, 42 ms; worst 58 ms; commit c2c42342d4fd8513cd4a14008823cc89471baa17, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
