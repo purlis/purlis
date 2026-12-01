@@ -230,6 +230,26 @@ pub trait Recorded: Send + Sync {
     fn branch_owner(&self, _host: &str, _repo_id: u64, _branch: &str) -> Option<String> {
         None
     }
+    /// **Whether `chat` holds the pull request head `branch` at `oid` in a branch folder of its
+    /// own** (#8356), asked at each update-branch or rebase of a head the record names no tip of
+    /// the chat's on: the branch the person pushed for the chat from their own terminal. Yes only
+    /// where a clone of `project` serves the repo with forge id `repo_id` on `host`, a branch
+    /// folder of it that `chat` holds by its claim has `branch` checked out at exactly `oid`
+    /// ([`purlis_core::piececlaim::holds_branch_at`]: a name the chat originated, cut by purlis),
+    /// and the app's record, read whole, names no other chat as the branch's owner. Any doubt,
+    /// a record that cannot be read among them, is no. Asked only for the merge form of a head
+    /// write.
+    fn holds_head(
+        &self,
+        _project: &Path,
+        _chat: &str,
+        _host: &str,
+        _repo_id: u64,
+        _branch: &str,
+        _oid: &str,
+    ) -> bool {
+        false
+    }
 }
 
 /// The stub until G lands: nothing is recorded, so no chat has a route.
@@ -728,8 +748,9 @@ pub struct ForgeRoutes {
     root: PathBuf,
     helper_exe: PathBuf,
     seams: Seams,
-    /// Held for the whole of [`Self::start_for`], so the check of who a run belongs to and the
-    /// insert of its route are one step. **Lock order: `starting`, then `live`, then
+    /// Held by [`Self::start_for`] from the check of who a run belongs to to the insert of its
+    /// route, so the two are one step. The run's repos are read from the forge before it is
+    /// taken (#8406). **Lock order: `starting`, then `live`, then
     /// `sessions`.** Nothing under it starts a route (the seams are called, none re-enter), and
     /// `stop` and the others never take it.
     starting: Mutex<()>,
@@ -801,8 +822,18 @@ impl ForgeRoutes {
         peer: Option<String>,
         chain: Option<&str>,
     ) -> io::Result<Started> {
-        // One start at a time: the check below and the insert at the end are atomic against
-        // another start, so two peers asking for one run cannot both pass the check.
+        let pin = (self.seams.pin)(project);
+        // **No repo on a pinned forge is enrolled** (D3g): a chat has no route to a forge an
+        // administrator pinned, and its authority is made for no name of it. Read before the
+        // start lock: it asks the forge about every repo (seconds each), and chats put back after
+        // a relaunch must not wait for one another's reads (#8406). It reads only the record and
+        // the forge, never `live`, so a start that waits for the lock below loses nothing by it.
+        let repos = self.unpinned(project, pin.as_ref());
+        // One check-to-insert at a time: the check below and the insert at the end are atomic
+        // against another start, so two peers asking for one run cannot both pass the check.
+        // Two starts of one run each read first, so the one that takes the lock last wins with
+        // its own read, which may have begun before the other's; both began inside their own
+        // call, seconds apart at most.
         let _starting = self.starting.lock().unwrap_or_else(PoisonError::into_inner);
         // **A runner never takes another route**: a run live for another peer or a desktop chat
         // is refused before anything of it is stopped.
@@ -818,10 +849,6 @@ impl ForgeRoutes {
         // The same run starting again replaces its route, or ends it where nothing is recorded
         // now: the old sentinel stops working either way.
         self.stop(run);
-        let pin = (self.seams.pin)(project);
-        // **No repo on a pinned forge is enrolled** (D3g): a chat has no route to a forge an
-        // administrator pinned, and its authority is made for no name of it.
-        let repos = self.unpinned(project, pin.as_ref());
         if repos.is_empty() {
             return Ok(Started::Route(None));
         }
@@ -859,7 +886,9 @@ impl ForgeRoutes {
             let forgets = recorded.clone();
             let tips = recorded.clone();
             let listed = recorded.clone();
+            let holds = recorded.clone();
             let (tip_chat, tip_project) = (chat.clone(), project.clone());
+            let (held_chat, held_project) = (chat.clone(), project.clone());
             let (list_chat, list_project) = (chat.clone(), project.clone());
             // A branch is this chat's to move only from the tip it last put there, read from the
             // app's record at each update: a push of another chat through the route moves it, so
@@ -870,6 +899,11 @@ impl ForgeRoutes {
                 }))
                 .with_recorded(Arc::new(move |host, repo_id| {
                     listed.own_branches(&list_project, &list_chat, host, repo_id)
+                }))
+                // A head the person pushed for this chat, held in a branch folder of the chat's
+                // own at the forge's very tip, is the chat's to update-branch (#8356).
+                .with_held_heads(Arc::new(move |host, repo_id, branch, oid| {
+                    holds.holds_head(&held_project, &held_chat, host, repo_id, branch, oid)
                 }))
                 .with_created(Box::new(move |created| {
                     recorded.record_created(&project, &chat, created);

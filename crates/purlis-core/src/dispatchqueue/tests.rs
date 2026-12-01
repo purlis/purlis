@@ -131,6 +131,78 @@ fn a_full_queue_refuses_one_more() {
     assert!(matches!(refused, Unqueued::Full));
 }
 
+fn note(text: &str) -> Queued {
+    Queued::Note {
+        text: Some(text.to_owned()),
+        ack: None,
+    }
+}
+
+/// #8260: a lane whose app has not answered for a while keeps its newest note, where it was
+/// refused before and went silent. Its older plain notes are folded into it, the note says how
+/// many, and an acknowledgement and a tell are kept.
+#[test]
+fn a_full_queue_keeps_the_newest_note_and_folds_the_older_ones_into_it() {
+    let (_root, socket, token) = project(3, "tok-three");
+    let ack = Queued::Note {
+        text: None,
+        ack: Some(7),
+    };
+    queue(&socket, 3, &token, ack.clone(), 1).expect("queued");
+    queue(&socket, 3, &token, tell(4, "a tell"), 1).expect("queued");
+    for n in 2..MOST_QUEUED {
+        queue(&socket, 3, &token, note(&format!("note {n}")), 1).expect("queued");
+    }
+
+    queue(&socket, 3, &token, note("the newest"), 2).expect("folded, not refused");
+
+    let left = messages(waiting(&socket, 3));
+    assert_eq!(left.len(), 3, "{left:?}");
+    assert_eq!(left[0].what, ack);
+    assert_eq!(left[1].what, tell(4, "a tell"));
+    let Queued::Note {
+        text: Some(text),
+        ack: None,
+    } = &left[2].what
+    else {
+        panic!("{:?}", left[2].what);
+    };
+    assert!(text.starts_with("the newest"), "{text}");
+    assert!(
+        text.contains(&folded_said(MOST_QUEUED - 2)),
+        "it says how many it stands for: {text}"
+    );
+    // And it numbers past every one it folded: nothing is read as delivered already.
+    assert!(left[2].seq > left[1].seq);
+}
+
+/// #8260: only a note folds older notes; a queue full of what is not a note still refuses one.
+#[test]
+fn a_full_queue_with_no_note_to_fold_still_refuses_a_note() {
+    let (_root, socket, token) = project(3, "tok-three");
+    for n in 0..MOST_QUEUED {
+        queue(&socket, 3, &token, tell(4, &n.to_string()), 1).expect("queued");
+    }
+
+    let refused = queue(&socket, 3, &token, note("a note"), 1).expect_err("full");
+
+    assert!(matches!(refused, Unqueued::Full));
+    assert_eq!(messages(waiting(&socket, 3)).len(), MOST_QUEUED);
+}
+
+/// #8260: what an asking chat's list says of a task whose notes wait for the app.
+#[test]
+fn the_notes_a_chat_has_waiting_are_counted_with_the_oldest_s_time() {
+    let (_root, socket, token) = project(3, "tok-three");
+    assert_eq!(notes_waiting(&socket, 3), None);
+    queue(&socket, 3, &token, tell(4, "not a note"), 5).expect("queued");
+    assert_eq!(notes_waiting(&socket, 3), None);
+    queue(&socket, 3, &token, note("one"), 20).expect("queued");
+    queue(&socket, 3, &token, note("two"), 30).expect("queued");
+
+    assert_eq!(notes_waiting(&socket, 3), Some((2, 20)));
+}
+
 #[test]
 fn a_copy_of_a_delivered_message_is_refused_and_numbers_never_go_back() {
     let (_root, socket, token) = project(3, "tok-three");
@@ -349,4 +421,53 @@ fn only_a_harness_that_runs_purlis_s_tools_outside_its_sandbox_has_tools_that_qu
         tool_path(Some("a-harness-purlis-does-not-know")),
         ToolPath::KeptOut
     );
+}
+
+/// #8339 round 2: an acknowledgement with no words keeps its shape. It folds no older note,
+/// since it would have to gain a text to say so: on a full queue it is refused as one more
+/// message, and the notes it would have folded still wait.
+#[test]
+fn an_acknowledgement_with_no_words_folds_nothing_and_gains_no_text() {
+    let (_root, socket, token) = project(3, "tok-three");
+    for n in 0..MOST_QUEUED {
+        queue(&socket, 3, &token, note(&format!("note {n}")), 1).expect("queued");
+    }
+    let ack = Queued::Note {
+        text: None,
+        ack: Some(7),
+    };
+
+    let refused = queue(&socket, 3, &token, ack, 2).expect_err("full");
+
+    assert!(matches!(refused, Unqueued::Full));
+    let left = messages(waiting(&socket, 3));
+    assert_eq!(left.len(), MOST_QUEUED, "nothing folded");
+    assert!(
+        left.iter().all(|one| matches!(
+            &one.what,
+            Queued::Note {
+                text: Some(_),
+                ack: None
+            }
+        )),
+        "{left:?}"
+    );
+}
+
+/// #8339 round 2: a queue that has not changed is not read again for its count of notes. A
+/// file changed in place, which purlis never does, shows it: the count stays what was read,
+/// until a message queued moves the folder, and it is all read again.
+#[test]
+fn the_notes_waiting_of_an_unchanged_queue_are_not_read_again() {
+    let (_root, socket, token) = project(3, "tok-three");
+    queue(&socket, 3, &token, note("one"), 20).expect("queued");
+    queue(&socket, 3, &token, note("two"), 30).expect("queued");
+    assert_eq!(notes_waiting(&socket, 3), Some((2, 20)));
+    let oldest = messages(waiting(&socket, 3)).remove(0).path;
+
+    std::fs::write(&oldest, b"not a message").expect("written in place");
+    assert_eq!(notes_waiting(&socket, 3), Some((2, 20)), "not read again");
+
+    queue(&socket, 3, &token, note("three"), 40).expect("queued");
+    assert_eq!(notes_waiting(&socket, 3), Some((2, 30)), "read again");
 }

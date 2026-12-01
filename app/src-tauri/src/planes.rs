@@ -373,6 +373,9 @@ pub struct Held {
     lanes: crate::inputlanes::Lanes,
     /// The chats the person is stopping (#1448).
     stopping: crate::stopping::Stopping,
+    /// What each start token a chat's dispatch carried was answered (#8264): a dispatch asked
+    /// again starts its task once ([`purlis_core::dispatchstart`]).
+    starts: purlis_core::dispatchstart::Starts<purlis_core::hookwire::Answer>,
     /// The window, for each step of a stop.
     stops: crate::stopping::Teller,
     /// The window, for a change in how a chat stands that no file and no hook says (#1484).
@@ -1184,6 +1187,11 @@ impl Held {
     /// The chats the person is stopping (#1448).
     pub fn stopping(&self) -> &crate::stopping::Stopping {
         &self.stopping
+    }
+
+    /// What each dispatch's start token was answered (#8264).
+    pub fn starts(&self) -> &purlis_core::dispatchstart::Starts<purlis_core::hookwire::Answer> {
+        &self.starts
     }
 
     /// **Tells the window that what a chat's row says has changed** (#1484), where the change
@@ -6664,6 +6672,7 @@ impl Planes {
             smart: Arc::clone(&self.smart),
             lanes,
             stopping: crate::stopping::Stopping::default(),
+            starts: purlis_core::dispatchstart::Starts::default(),
             stops: Arc::clone(&self.stops),
             changes: Arc::clone(&self.changes),
             forges: Arc::clone(&self.forges),

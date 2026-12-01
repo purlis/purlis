@@ -193,6 +193,67 @@ pub struct Relay {
     claims_on: String,
     /// What each new link to the other host sends first while this host is stopped (#2051).
     stop_first: Option<crate::reach::StopFirst>,
+    /// The window's note of each program it relays (#3380), kept here and never sent on: the
+    /// host's, which every relay it makes shares ([`Relay::claiming`]).
+    notes: KeptNotes,
+}
+
+/// **The window's notes of the programs a host's relays send on** (#3380), which every relay of
+/// one host shares, as it shares [`Claimed`]: a window's link that ends takes its relay with it,
+/// and the window's next link is relayed by another.
+pub(crate) type KeptNotes = Arc<Mutex<Notes>>;
+
+/// **The window's notes of the programs a host's relays send on for it** (#3380, session
+/// protocol 1.102): what a window that comes back after a crash takes a runner's browser back
+/// by. A link between hosts keeps no note of a program (the grants table's `note_program` row),
+/// so the window's own host keeps it, as that window's: by the runner the relay reaches, the
+/// relay's name for the window's link ([`taken_back_as`]) and the program, read back only into
+/// what that runner answers a link of that same window to `programs_of`. Notes come only from
+/// here: a note in the runner's own answer is never passed on. At most [`MOST_NOTES_KEPT`]: one
+/// more lets go of the one kept longest. A program closed or stopped through a relay, or one the
+/// runner says has ended, has its note let go of.
+#[derive(Default)]
+pub(crate) struct Notes {
+    kept: HashMap<NoteOf, (u64, session::ProgramNote)>,
+    /// How many notes were kept: the order each was kept in.
+    count: u64,
+}
+
+/// The most window notes the desktop's host keeps, across every relay it makes (#3380): far past
+/// the browsers a device runs at once, so only a window that never closes what ended reaches it.
+const MOST_NOTES_KEPT: usize = 1024;
+
+/// Whose a kept note is: the runner (as [`Relay::claiming`] names it), the window, the program.
+type NoteOf = (String, String, String);
+
+impl Notes {
+    /// How many it keeps.
+    pub(crate) fn len(&self) -> usize {
+        self.kept.len()
+    }
+
+    fn keep(&mut self, key: NoteOf, note: session::ProgramNote) {
+        if !self.kept.contains_key(&key)
+            && self.kept.len() >= MOST_NOTES_KEPT
+            && let Some(oldest) = self
+                .kept
+                .iter()
+                .min_by_key(|(_, (order, _))| *order)
+                .map(|(key, _)| key.clone())
+        {
+            self.kept.remove(&oldest);
+        }
+        self.count += 1;
+        self.kept.insert(key, (self.count, note));
+    }
+
+    fn of(&self, key: &NoteOf) -> Option<session::ProgramNote> {
+        self.kept.get(key).map(|(_, note)| note.clone())
+    }
+
+    fn forget(&mut self, key: &NoteOf) {
+        self.kept.remove(key);
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -232,6 +293,7 @@ impl Relay {
             claimed: Arc::default(),
             claims_on: String::new(),
             stop_first: None,
+            notes: Arc::default(),
         }
     }
 
@@ -243,16 +305,27 @@ impl Relay {
     }
 
     /// This relay, holding the names its client links take in `claimed`, which other relays of
-    /// the same host share (#2744): a name another of their links holds is refused here too.
+    /// the same host share (#2744): a name another of their links holds is refused here too. The
+    /// window's notes of what it relays are kept in `notes`, which they share too (#3380).
     ///
     /// **A name is held per runner** (#4248): the runner each link reaches, `runner`, is what its
     /// name takes back chats on, so a window's link to a draining runner and its link to the
     /// pool's runner now share the one name the window keeps, and two links never hold it on one
     /// runner.
-    pub fn claiming(mut self, claimed: Claimed, runner: &str) -> Relay {
+    pub(crate) fn claiming(mut self, claimed: Claimed, notes: KeptNotes, runner: &str) -> Relay {
         self.claimed = claimed;
+        self.notes = notes;
         self.claims_on = runner.to_owned();
         self
+    }
+
+    /// Whose the note of `program` is, relayed for `window` on this relay's runner.
+    fn note_of(&self, window: &str, program: &str) -> NoteOf {
+        (
+            self.claims_on.clone(),
+            window.to_owned(),
+            program.to_owned(),
+        )
     }
 
     /// What the relay keeps for `peer`'s link, made with its first command. A link that has
@@ -501,6 +574,9 @@ fn taken_back_as(name: &Secret) -> String {
         .collect()
 }
 
+/// **What a command on a client link that has ended is told**: the relay sends it nowhere, so
+/// nothing of it ran on the other host, and it stays [`session::NOT_STARTED`] (#3833). A command
+/// already sent on when a link ends is [`refused`]'s.
 fn ended() -> Refusal {
     Refusal {
         code: session::NOT_STARTED.into(),
@@ -1139,6 +1215,7 @@ impl Upstream {
             });
         }
         let _in_flight = Counted::start(&self.calls);
+        let _ = HANDED_ON.try_with(|handed_on| handed_on.store(true, Ordering::SeqCst));
         self.client.call(command).await.map_err(|why| refused(&why))
     }
 
@@ -1616,9 +1693,29 @@ fn heard_by_the_window_alone(pushed: &Pushed) -> bool {
     pushed.heard_with().is_some_and(the_windows_power)
 }
 
+tokio::task_local! {
+    /// Set as the command the task relays is handed to a link to the other host (#3833): from
+    /// then on it may reach that host and run there, whatever the link does after.
+    static HANDED_ON: Arc<std::sync::atomic::AtomicBool>;
+}
+
+/// **Runs `relayed`, a relay's call, telling `handed_on` whether its command was handed to a
+/// link to the other host** (#3833): what a start given up on is refused with turns on that, not
+/// on how the link stands when it is given up on.
+pub(crate) async fn noting_whether_handed_on<T>(
+    handed_on: Arc<std::sync::atomic::AtomicBool>,
+    relayed: impl std::future::Future<Output = T>,
+) -> T {
+    HANDED_ON.scope(handed_on, relayed).await
+}
+
+/// **What the relay says of a command it sent on**: the other host's own refusal as it said it;
+/// else [`session::NOT_ANSWERED`] (#3833), since the command was handed to the link and may have
+/// reached the other host and run there, so a start refused so is never read as one that did not
+/// begin.
 fn refused(why: &CallError) -> Refusal {
     why.refusal().cloned().unwrap_or_else(|| Refusal {
-        code: session::NOT_STARTED.into(),
+        code: session::NOT_ANSWERED.into(),
         why: format!("the host this one relays to did not answer: {why}"),
     })
 }
@@ -1828,11 +1925,68 @@ impl session::Host for Relay {
                 Ok(answer)
             }
             Command::ProgramsOf { project } => {
-                relayed
+                let answer = relayed
                     .up(peer)
                     .await?
                     .programs_of(project, peer.version())
-                    .await
+                    .await?;
+                // Each with the note the window kept of it here, and only that (#3380): notes
+                // come only from the relay the window wrote them to. One whose program the other
+                // host says has ended goes: nothing takes that program back.
+                let Answer::Programs(mut programs) = answer else {
+                    return Ok(answer);
+                };
+                let mut notes = lock(&self.notes);
+                for program in &mut programs {
+                    let of = self.note_of(&client.window, &program.program);
+                    program.note = notes.of(&of);
+                    if program.exit.is_some() {
+                        notes.forget(&of);
+                    }
+                }
+                Ok(Answer::Programs(programs))
+            }
+            Command::NoteProgram { program, note } => {
+                // Kept here, for the window alone, and never sent on (#3380).
+                if peer.scope() != Scope::LocalUi {
+                    return Err(Refusal {
+                        code: session::NOT_ALLOWED.into(),
+                        why: format!(
+                            "a program's note is kept for purlis's window only, and this link is \
+                             `{}`",
+                            peer.scope()
+                        ),
+                    });
+                }
+                if !note.fits() {
+                    return Err(Refusal {
+                        code: session::TOO_LARGE.into(),
+                        why: format!(
+                            "a program's note is at most {} bytes, and this one is {}",
+                            session::ProgramNote::MOST,
+                            note.bytes()
+                        ),
+                    });
+                }
+                lock(&self.notes).keep(self.note_of(&client.window, &program), note);
+                Ok(Answer::Done)
+            }
+            command @ (Command::Close { .. } | Command::Stop { .. }) => {
+                let program = match &command {
+                    Command::Close { program } | Command::Stop { chat: program } => program.clone(),
+                    _ => unreachable!("matched above"),
+                };
+                let answer = relayed.up(peer).await?.call(command).await;
+                // Nothing takes a closed or stopped program back: its note goes, and one the
+                // other host no longer has goes too.
+                if answer.is_ok()
+                    || answer
+                        .as_ref()
+                        .is_err_and(|refusal| refusal.code == session::NO_SUCH_CHAT)
+                {
+                    lock(&self.notes).forget(&self.note_of(&client.window, &program));
+                }
+                answer
             }
             command => relayed.up(peer).await?.call(command).await,
         }

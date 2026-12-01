@@ -929,6 +929,12 @@ struct OpenChat {
     /// `null` for a chat offered Hibernate, and for one offered none.
     #[specta(optional)]
     hibernate_greyed: Option<crate::hibernation::Why>,
+    /// **Why it may never be started on its conversation again** (#8486), where it may not:
+    /// its row offers no Restart chat, and its ended band no Resume. `runner_gone_before_this_launch`
+    /// also has no program, so its pane says how it ended in place of a terminal. `null` for
+    /// every other chat.
+    #[specta(optional)]
+    unresumable: Option<chats::Unresumable>,
     /// The persona it adopted.
     persona: Option<String>,
     /// What its harness cannot tell charter, said on the chat — none where it tells all.
@@ -1064,6 +1070,7 @@ fn drawn_of(held: &planes::Held, open: chats::Open) -> OpenChat {
         clones_come_back,
         hibernates,
         hibernate_greyed,
+        unresumable: held.chats().unresumable(open.session),
         ..OpenChat::from(open)
     }
 }
@@ -3445,6 +3452,7 @@ impl From<chats::Open> for OpenChat {
             clones_come_back: None,
             hibernates: None,
             hibernate_greyed: None,
+            unresumable: None,
             workspace: open.workspace,
             persona: open.persona,
             in_front: open.in_front,

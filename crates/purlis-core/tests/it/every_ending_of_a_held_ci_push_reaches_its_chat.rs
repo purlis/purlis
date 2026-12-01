@@ -484,3 +484,28 @@ fn the_chats_next_push_is_answered_with_how_its_last_ask_ended_first() {
     let third = handoff.ask(&chat, &s.requested());
     assert!(!third.contains("but it failed"), "{third}");
 }
+
+#[test]
+fn an_approved_push_purlis_does_not_send_ends_failed_in_purlis_words_and_the_chat_is_told() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let why = "the branch is no longer at 0123456789ab, so nothing was pushed";
+    s.forge
+        .with(|f| f.push_fails = Some(PushError::NotSent(why.to_owned())));
+    let id = s.ask(10);
+    let refused = s.press_twice(id).unwrap_err();
+    assert!(matches!(refused, NotDone::NotSent(_)), "{refused:?}");
+    let said = refused.to_string();
+    assert!(
+        said.starts_with("purlis did not send the push: ")
+            && said.ends_with("The ask has ended, and the chat was told"),
+        "{said}"
+    );
+    assert!(s.held.shown(id).is_none(), "the ask ends");
+    assert_eq!(
+        s.told(),
+        vec![Answer::Failed {
+            why: format!("purlis did not send the push: {why}")
+        }]
+    );
+}

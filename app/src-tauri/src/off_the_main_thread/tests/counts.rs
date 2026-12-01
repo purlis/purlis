@@ -295,7 +295,18 @@ const ALLOWED_LEVELS: [Starts; 2] = [Starts { cold: 3, warm: 3 }, Starts { cold:
 /// is an exact count, as [`CEILINGS`] are: read once and passed down to everything that asks.
 const READS: &[(&str, [Reads; 2])] = &[(
     "sandbox_state",
-    [Reads { plane: 1, locks: 1 }, Reads { plane: 1, locks: 1 }],
+    [
+        Reads {
+            plane: 1,
+            locks: 1,
+            denials: 0,
+        },
+        Reads {
+            plane: 1,
+            locks: 1,
+            denials: 0,
+        },
+    ],
 )];
 
 /// [`READS`] of `sandbox_state` where you set and confirmed a level of your own on this machine,
@@ -305,20 +316,31 @@ const READS: &[(&str, [Reads; 2])] = &[(
 const READS_WITH_A_LEVEL_OF_YOURS: [(purlis_core::sandbox::personal::Choice, Reads); 2] = [
     (
         purlis_core::sandbox::personal::Choice::Floor,
-        Reads { plane: 1, locks: 1 },
+        Reads {
+            plane: 1,
+            locks: 1,
+            denials: 0,
+        },
     ),
     (
         purlis_core::sandbox::personal::Choice::On,
-        Reads { plane: 1, locks: 1 },
+        Reads {
+            plane: 1,
+            locks: 1,
+            denials: 0,
+        },
     ),
 ];
 
 /// What one ask read of the manifest ([`Tally::plane_reads`]) and of the locks
-/// ([`Tally::locks_reads`]).
+/// ([`Tally::locks_reads`]), and how many times it built what the sandbox denies a chat
+/// ([`Tally::denial_builds`]): none where there is nothing to judge against it, no folder you
+/// let chats write and nothing the project expects (#8323), as on both fixtures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Reads {
     plane: usize,
     locks: usize,
+    denials: usize,
 }
 
 impl Reads {
@@ -326,6 +348,7 @@ impl Reads {
         Self {
             plane: tally.plane_reads,
             locks: tally.locks_reads,
+            denials: tally.denial_builds,
         }
     }
 }
@@ -630,6 +653,39 @@ fn a_burst_of_sandbox_state_asks_reads_the_project_once_after_the_read_running()
         tally.plane_reads, read_once.plane_reads,
         "{ASKS} asks read the manifest {} times; one read reads it {}",
         tally.plane_reads, read_once.plane_reads
+    );
+}
+
+#[test]
+fn the_sandbox_state_judges_against_the_ground_only_what_there_is_to_judge() {
+    // #8323: the ground a grant is judged on resolves every denial, and the state is asked on
+    // every plane change. Where there is something to judge, it is still judged against the
+    // ground: a folder you let chats write is (once, for Settings' count of folders), and a
+    // socket the project expects is (twice: its ground holds the denials and the cache home's).
+    // [`READS`] holds the zero where there is nothing.
+    primed();
+    let (_, ask) = MEASURED
+        .iter()
+        .find(|(name, _)| *name == "sandbox_state")
+        .expect("sandbox_state is measured");
+    let project = Fixture::SandboxOn.made();
+    let root = project.path();
+    let (app, plane) = app_holding(root);
+    let elsewhere = tempfile::tempdir().expect("a folder");
+    purlis_core::sandbox::local::grant_write(root, elsewhere.path()).expect("a folder you let");
+    let granted = ask(app.handle(), &plane);
+    let manifest = root.join("charter.toml");
+    let text = std::fs::read_to_string(&manifest).expect("the manifest");
+    let expects = format!(
+        "[sandbox]\n{} = [\"/var/run/docker.sock\"]\n",
+        purlis_core::sandbox::services::EXPECTS
+    );
+    std::fs::write(&manifest, text.replacen("[sandbox]\n", &expects, 1)).expect("expects");
+    let expected = ask(app.handle(), &plane);
+    assert_eq!(
+        (granted.denial_builds, expected.denial_builds),
+        (1, 3),
+        "a folder you let chats write, then a socket the project expects as well"
     );
 }
 

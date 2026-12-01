@@ -79,6 +79,8 @@ const OPERATOR: Image = Image {
         ".github/actions/rust-toolchain/**",
         "tools/operator-image-*",
         "tools/image-registry*",
+        "runner-image/base.json",
+        "tools/fixture-images*",
         ".github/workflows/operator-image.yml",
     ],
     package: "purlis-cluster-operator",
@@ -345,20 +347,16 @@ fn the_workflow_grants_nothing_and_each_job_only_what_it_needs() {
             Some(pairs(&[("contents", "read")])),
             "{file}: the compile runs dependencies' build scripts and holds no write permission"
         );
-        // The runner image is built on a base another workflow attests, and checks that
-        // provenance before anything is built on it (#8248).
-        let image_job: &[(&str, &str)] = if image.released {
-            &[
+        // The runner image is built on a base another workflow attests, and the operator image
+        // of a pull request takes its CA bundle from that base: each checks that provenance
+        // before anything is built on it (#8248, ADR 0078 as amended 2026-11-30).
+        assert_eq!(
+            job_named(&jobs, "image", file).permissions(),
+            Some(pairs(&[
                 ("attestations", "read"),
                 ("contents", "read"),
                 ("packages", "write"),
-            ]
-        } else {
-            &[("contents", "read"), ("packages", "write")]
-        };
-        assert_eq!(
-            job_named(&jobs, "image", file).permissions(),
-            Some(pairs(image_job)),
+            ])),
             "{file}"
         );
         assert_eq!(

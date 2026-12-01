@@ -234,7 +234,27 @@ async fn a_named_link_to<H: session::Host>(
 }
 
 /// The link [`a_link_to`] speaks over, bare: for a test that speaks the protocol itself.
-async fn a_bare_link_to<H: session::Host>(
+pub(crate) async fn a_bare_link_to<H: session::Host>(
+    hosting: H,
+    closed: impl FnOnce() + Send + 'static,
+) -> Result<Link, String> {
+    let (a, b) = tokio::io::duplex(1 << 20);
+    a_bare_link_over_then(a, b, hosting, closed).await
+}
+
+/// [`a_bare_link_to`], the window speaking over `windows_end` and the host over `hosts_end`:
+/// two ends a test joins as it likes, a line it can cut among them.
+pub(crate) async fn a_bare_link_over<H: session::Host>(
+    windows_end: tokio::io::DuplexStream,
+    hosts_end: tokio::io::DuplexStream,
+    hosting: H,
+) -> Result<Link, String> {
+    a_bare_link_over_then(windows_end, hosts_end, hosting, || {}).await
+}
+
+async fn a_bare_link_over_then<H: session::Host>(
+    windows_end: tokio::io::DuplexStream,
+    hosts_end: tokio::io::DuplexStream,
     hosting: H,
     closed: impl FnOnce() + Send + 'static,
 ) -> Result<Link, String> {
@@ -244,15 +264,14 @@ async fn a_bare_link_to<H: session::Host>(
     static HELD: std::sync::LazyLock<Credentials> =
         std::sync::LazyLock::new(|| Credentials::mint().expect("credentials"));
 
-    let (a, b) = tokio::io::duplex(1 << 20);
     let (client, served) = tokio::join!(
         link::connect(
-            a,
+            windows_end,
             session::speaks(),
             Scope::LocalUi,
             HELD.of(Scope::LocalUi)
         ),
-        link::serve_any(b, session::speaks(), &HELD)
+        link::serve_any(hosts_end, session::speaks(), &HELD)
     );
     let served = served.map_err(|why| why.to_string())?;
     tokio::spawn(async move {
@@ -3766,7 +3785,7 @@ impl<H: session::Host + Clone + Send + Sync + 'static> purlis_session_protocol::
 }
 
 /// The desktop's host, relaying to `runner_host` as the runner it keeps as `builds`.
-fn a_desktop_relaying_to(runner_host: Hosting) -> Hosting {
+pub(crate) fn a_desktop_relaying_to(runner_host: Hosting) -> Hosting {
     let (desktop, runner) = (
         Arc::new(KeptKey::new("01JA0DESKT0P00000000000000")),
         Arc::new(KeptKey::new("01JB0RUNNER0000000000000000")),
@@ -4817,4 +4836,43 @@ fn a_start_outside_any_start_names_none() {
         session::ProgramKind::Harness,
     ));
     assert_eq!(asked.start, None);
+}
+
+/// The outcome the start's step ends on, for `answer`.
+fn start_step_said(answer: Result<Answer, session::Refusal>) -> &'static str {
+    use purlis_session_protocol::steps::{Name, Times, begin};
+    let times = Times::default();
+    let _ = start_step_ends(begin(Name::StartProgramCall).timed(&times), answer);
+    let taken = times.taken();
+    assert_eq!(taken.len(), 1, "{taken:?}");
+    taken[0].outcome
+}
+
+fn refused_as(code: &str) -> Result<Answer, session::Refusal> {
+    Err(session::Refusal {
+        code: code.into(),
+        why: "said".into(),
+    })
+}
+
+/// **A start its host's relay had no answer to ends `gave_up`, never `refused`** (#3833, in line
+/// with #7236): the relay sent it on, so the runner may have started it, and a start that worked
+/// is never logged as refused. A runner's own refusal, `not_started` among them, stays `refused`.
+#[test]
+fn a_start_the_relay_had_no_answer_to_ends_as_given_up_and_a_refused_one_as_refused() {
+    assert_eq!(
+        start_step_said(refused_as(session::NOT_ANSWERED)),
+        "gave_up"
+    );
+    assert_eq!(start_step_said(refused_as(session::NOT_STARTED)), "refused");
+    assert_eq!(start_step_said(Ok(Answer::Done)), "done");
+}
+
+/// **A start refused as not answered may have run** (#3833): it is not among the refusals that
+/// say nothing started, so its runner counts as one a chat may have run on without the sandbox
+/// (D-2050-27) and its start stays asked to run (#4781). `not_started` keeps its one meaning.
+#[test]
+fn a_start_refused_as_not_answered_may_have_run_and_one_refused_not_started_did_not() {
+    assert!(!says_nothing_started(session::NOT_ANSWERED));
+    assert!(says_nothing_started(session::NOT_STARTED));
 }

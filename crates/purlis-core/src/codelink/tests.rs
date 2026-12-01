@@ -215,6 +215,40 @@ fn the_same_uncommitted_work_sent_again_sends_nothing() {
     );
 }
 
+/// **A bundle cut short is refused, and the runner's refs stay where they were** (#3070). This
+/// is the guard only before 1.103: from 1.103 a host takes nothing from a stream shorter than the
+/// length its client named, and git never sees it. Where no length reaches the host (one before
+/// 1.103, or a relay before it on the way, which drops the field), git's own check of the pack
+/// refuses what a send given up on leaves.
+#[test]
+fn a_bundle_cut_short_is_refused_and_the_runners_refs_stay_where_they_were() {
+    let world = World::new();
+    let first = world.push_fix(&[]);
+    let held_before = held_refs(&world.runner_repo()).unwrap();
+    let have: Vec<String> = first.iter().map(|one| one.oid.clone()).collect();
+    let newer = commit(&world.desktop, "fix.txt", "fixed again\n");
+    let into = world.bundle_path("cut.bundle");
+    let sent = bundle_branch(&world.desktop, None, "fix", &have, &into, &world.scratch()).unwrap();
+    assert_eq!(sent.bundled, Bundled::Wrote);
+    // Its last bytes never came: the pack's tail and its checksum.
+    let whole = std::fs::metadata(&into).unwrap().len();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&into)
+        .unwrap()
+        .set_len(whole - 10)
+        .unwrap();
+    let fix = Ref {
+        name: "refs/heads/fix".into(),
+        oid: newer,
+    };
+
+    let refused = receive(&world.runner_repo(), Some(&into), &[fix], None);
+
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(held_refs(&world.runner_repo()).unwrap(), held_before);
+}
+
 #[test]
 fn a_bundle_that_carries_a_ref_it_did_not_name_is_refused_and_nothing_moves() {
     let world = World::new();

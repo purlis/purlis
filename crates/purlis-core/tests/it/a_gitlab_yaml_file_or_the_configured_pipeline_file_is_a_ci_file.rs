@@ -219,14 +219,24 @@ fn a_pipeline_file_that_is_not_utf8_is_never_read_so_it_is_held_by_its_name() {
 }
 
 #[test]
-fn a_yaml_change_too_large_to_show_is_refused_in_words_not_held_on_a_diff_nobody_can_read() {
+fn a_yaml_change_too_large_to_show_is_still_held_and_named_as_not_shown_never_passed() {
     purlis_core::unsteered!();
     let dir = clone(PLAIN);
     let root = std::fs::canonicalize(dir.path()).unwrap();
     let big = format!("# {}\nbuild:\n  script: [x]\n", "x".repeat(2 * 1024 * 1024));
     let tip = change(&root, "ci/build.yml", &big);
-    let PushCheck::Refuse(why) = check(&root, None, &tip) else {
-        panic!("refused")
+    let PushCheck::Hold(diff) = check(&root, None, &tip) else {
+        panic!("held")
     };
-    assert!(why.contains("more than purlis can show"), "{why}");
+    assert_eq!(diff.files, vec!["ci/build.yml"]);
+    let file = diff
+        .changes
+        .iter()
+        .find(|f| f.path == "ci/build.yml")
+        .unwrap();
+    assert!(file.ci && !file.shown, "{file:?}");
+    assert!(
+        purlis_core::heldact::too_large_to_show(file).contains("too large to show here"),
+        "{file:?}"
+    );
 }

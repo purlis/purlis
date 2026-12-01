@@ -61,6 +61,8 @@ struct Taken {
     claimed: Arc<std::sync::Mutex<Option<CodeRefs>>>,
     /// How many times the runner was asked which heads it holds.
     heads_asked: Arc<std::sync::atomic::AtomicUsize>,
+    /// How long each take of a bundle took the runner's git (#3070).
+    took: Arc<std::sync::Mutex<Vec<std::time::Duration>>>,
 }
 
 impl Taken {
@@ -103,7 +105,10 @@ impl purlis_host::Code for Counting {
         checkout: Option<&str>,
     ) -> Result<CodeRefs, Refusal> {
         self.count(bundle);
-        self.moves.take(project, repo, bundle, refs, checkout)
+        let began = std::time::Instant::now();
+        let took = self.moves.take(project, repo, bundle, refs, checkout);
+        self.taken.took.lock().unwrap().push(began.elapsed());
+        took
     }
 
     fn give(
@@ -1492,6 +1497,8 @@ fn only_a_refused_send_is_made_again_whole_and_a_second_refusal_keeps_the_first(
     let refused = |why: &str| NotSent {
         why: why.to_owned(),
         refused: true,
+        cause: None,
+        cancelled: false,
     };
 
     let mut tries = Vec::new();
@@ -1541,4 +1548,99 @@ fn only_a_refused_send_is_made_again_whole_and_a_second_refusal_keeps_the_first(
         Err("this runner takes no more code".to_owned())
     );
     assert_eq!(tries, 1, "a send that left nothing out is not made again");
+}
+
+/// **A large first send to a pool's runner, measured** (#3070): a project whose own repository
+/// holds `PURLIS_MEASURE_MIB` MiB (400 unless told) of bytes that do not compress, in 1 MiB files,
+/// sent whole through this machine's host and its relay to the runner's, real git at both ends.
+/// Prints how long the bundle, the bytes and the runner's take each took, and the longest the
+/// start's step line saw no byte move while bytes were still to go: what the stall bound is
+/// held against. Run by hand: `cargo test -p purlis-app --lib -- --ignored
+/// a_large_first_send_is_measured --nocapture`.
+#[test]
+#[ignore = "a measurement, run by hand"]
+// Its numbers are what it is run for, read with `--nocapture`.
+#[allow(clippy::disallowed_macros)]
+fn a_large_first_send_is_measured() {
+    use purlis_session_protocol::steps::{self, StartId};
+    let mib: usize = std::env::var("PURLIS_MEASURE_MIB")
+        .ok()
+        .and_then(|said| said.parse().ok())
+        .unwrap_or(400);
+    let world = World::new();
+    // Bytes that do not compress, so the bundle is as large as the repository.
+    let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut chunk = vec![0u8; 1 << 20];
+    std::fs::create_dir_all(world.root.join("large")).unwrap();
+    for at in 0..mib {
+        for word in chunk.chunks_mut(8) {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            word.copy_from_slice(&seed.to_le_bytes()[..word.len()]);
+        }
+        std::fs::write(world.root.join(format!("large/{at:04}.bin")), &chunk).unwrap();
+    }
+    git(&world.root, &["add", "large"]);
+    git(&world.root, &["commit", "-q", "-m", "large"]);
+
+    let bundled_at = std::time::Instant::now();
+    let probe = world.root.parent().unwrap().join("probe.bundle");
+    git(
+        &world.root,
+        &["bundle", "create", probe.to_str().unwrap(), "main"],
+    );
+    let bundled = bundled_at.elapsed();
+    let bundle_mib = std::fs::metadata(&probe).unwrap().len() >> 20;
+    std::fs::remove_file(&probe).unwrap();
+
+    let start = StartId::mint();
+    let watching = {
+        let start = start.clone();
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop = Arc::clone(&done);
+        let watcher = std::thread::spawn(move || {
+            let mut longest = std::time::Duration::ZERO;
+            let mut last = (0u64, std::time::Instant::now());
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                if let Some(now) = steps::now_for(&start)
+                    && let Some((moved, of)) = now.moved
+                {
+                    if moved != last.0 {
+                        last = (moved, std::time::Instant::now());
+                    } else if moved < of {
+                        longest = longest.max(last.1.elapsed());
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            longest
+        });
+        (done, watcher)
+    };
+    // A start's hold sends the project's own code to the runner: the first send.
+    let began = std::time::Instant::now();
+    {
+        let _starting = steps::starting(start.clone());
+        world
+            .sessions
+            .link_of_a_start_in_a_test()
+            .expect("held, its code sent");
+    }
+    let whole = began.elapsed();
+    watching.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    let longest_quiet = watching.1.join().unwrap();
+    let took = world.taken.took.lock().unwrap().clone();
+    let take: std::time::Duration = took.iter().sum();
+
+    eprintln!(
+        "measured #3070: {mib} MiB repository, {bundle_mib} MiB bundle ({} MiB carried), \
+         git bundle {bundled:?}, whole send {whole:?}, runner's take {take:?}, \
+         longest with nothing moving mid-send {longest_quiet:?}",
+        world.taken.bytes() >> 20
+    );
+    assert!(
+        world.taken.bytes() >> 20 >= (mib as u64) * 9 / 10,
+        "it all went"
+    );
 }

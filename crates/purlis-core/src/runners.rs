@@ -1246,6 +1246,23 @@ pub fn longest_login_of(config_root: &Path, name: &str) -> std::time::Duration {
         .unwrap_or(crate::profilestore::sign_in::driven::LONGEST)
 }
 
+/// **How long a link to pool `name`'s runner waits for one answer**: its "Longest wait for a
+/// runner's answer" as it stands (#4470, spec #4275), or that limit's default where no pool's
+/// limit can be read, so raising the limit moves every wait a link holds to it.
+#[must_use]
+pub fn longest_answer_of(config_root: &Path, name: &str) -> std::time::Duration {
+    answer_wait_in(&chosen_limits_of(config_root, name).unwrap_or_default())
+}
+
+/// [`longest_answer_of`], from a pool's limits already read: a link reads them once, for its
+/// wait and for what that wait running out offers (#8494).
+#[must_use]
+pub fn answer_wait_in(chosen: &crate::poollimits::Chosen) -> std::time::Duration {
+    chosen
+        .wait(crate::poollimits::LimitId::AnswerWait)
+        .unwrap_or(crate::poollimits::ANSWER_WAIT)
+}
+
 /// **Sets pool `name`'s limit `id` to `value`**, or, `None`, back to purlis's default (spec
 /// #4275), of either kind, under the file's lock. It applies as the limit says
 /// ([`crate::poollimits::TakesEffect`]). A value [`crate::poollimits::Limit::check`] refuses, or no such pool, is
