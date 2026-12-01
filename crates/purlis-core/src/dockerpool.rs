@@ -2753,7 +2753,8 @@ pub struct Docker {
     settings_in: Option<std::path::PathBuf>,
     /// How long each run that only reads may take (an inspect, a version, a list): [`READS_WITHIN`]
     /// unless a caller holds it to another time ([`Docker::within`]). A run that changes
-    /// something (a make, a start, a removal) takes as long as it takes, but a pull.
+    /// something (a make, a start, a removal) takes as long as it takes; a pull is held to
+    /// `pulls_within`.
     reads_within: std::time::Duration,
     /// How long a download of a runner image may take: [`PULL_WITHIN`] unless a caller holds it
     /// to another time ([`Docker::pulls_within`]).
