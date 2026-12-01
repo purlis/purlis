@@ -121,6 +121,15 @@ struct Left {
     host: Arc<dyn SessionHost>,
 }
 
+/// A host a restart asked of a pool no workspace runs on now that left browsers (#8533): its
+/// pool, its draining runner where it is one's, as `<pool>/<runner>`, and the browsers it left.
+struct HeldForItsBrowsers {
+    pool: String,
+    runner: Option<String>,
+    programs: Vec<String>,
+    host: Arc<dyn SessionHost>,
+}
+
 /// What every pool's chats share with the router: what is told to each as it is made.
 #[derive(Default)]
 struct Shared {
@@ -134,6 +143,9 @@ struct Shared {
     /// What each pool no workspace runs on now, and each of its draining runners, left of the
     /// window's browsers as a restart asked them (#8507), until the put back takes it.
     moved_off: Mutex<Vec<crate::host::LeftBrowser>>,
+    /// **Each host of those that left a browser, held until the put back has said which it took
+    /// back** (#8533): one whose every browser it ended is let go of then.
+    moved_off_held: Mutex<Vec<HeldForItsBrowsers>>,
     /// The chats that stayed on a draining runner, and how they are found in `left`.
     stayed: Mutex<HashMap<u32, u64>>,
     /// **The chats that stayed on a host a fetch let go of as its runner went** (#8472), and that
@@ -651,7 +663,7 @@ impl RoutedSessions {
             return;
         }
         match made_for(&self.shared, &self.to_a_pool, pool, pool) {
-            Ok((_, host)) => self.read_what_was_left(pool, None, host.as_ref()),
+            Ok((_, host)) => self.read_what_was_left(pool, None, host),
             Err(why) => {
                 tracing::warn!("purlis: pool {pool}'s runner was not asked what it left: {why}");
             }
@@ -669,15 +681,16 @@ impl RoutedSessions {
                 return;
             }
             lock(&self.shared.asked).remove(runner);
-            self.read_what_was_left(pool, Some(runner), host.as_ref());
+            self.read_what_was_left(pool, Some(runner), host);
         }
     }
 
     /// **The browsers `host` left on a pool no workspace runs on now are kept for the put back**
     /// (#8507), read as it is asked, so a runner not reached adds its own wait alone. A host that
     /// left none is let go of now, so its runner may suspend; one that left a browser keeps the
-    /// link that browser goes on over.
-    fn read_what_was_left(&self, pool: &str, runner: Option<&str>, host: &dyn SessionHost) {
+    /// link that browser goes on over until the put back says whether it took it back (#8533,
+    /// [`SessionHost::browsers_put_back`]).
+    fn read_what_was_left(&self, pool: &str, runner: Option<&str>, host: Arc<dyn SessionHost>) {
         let left: Vec<_> = host
             .browsers_left()
             .into_iter()
@@ -689,8 +702,27 @@ impl RoutedSessions {
             .collect();
         if left.is_empty() {
             host.let_go_of_its_link();
+            return;
         }
+        lock(&self.shared.moved_off_held).push(HeldForItsBrowsers {
+            pool: pool.to_owned(),
+            runner: runner.map(str::to_owned),
+            programs: left.iter().map(|one| one.browser.program.clone()).collect(),
+            host,
+        });
         lock(&self.shared.moved_off).extend(left);
+    }
+
+    /// **Whether the routing holds a host of `pool` now** (#8533): one a chat came back on or
+    /// started on, the pool's own, one left on a draining runner, or one that asks a draining
+    /// runner. A link to that pool's runners may be what a live chat runs over, so none is let go of.
+    fn holds_a_host_of(&self, pool: &str) -> bool {
+        let of_the_pool = |named: &str| named.split('/').next() == Some(pool);
+        lock(&self.shared.pools).contains_key(pool)
+            || lock(&self.shared.left).iter().any(|left| left.pool == pool)
+            || lock(&self.shared.asked)
+                .keys()
+                .any(|named| of_the_pool(named))
     }
 
     /// **Chat `number` is held on the host `made`, of the draining `runner`** (#4271), as a chat
@@ -2019,6 +2051,26 @@ impl SessionHost for RoutedSessions {
         // Each pool no workspace runs on now, as a restart read it (#8507).
         left.extend(std::mem::take(&mut *lock(&self.shared.moved_off)));
         left
+    }
+
+    /// **Each pool no workspace runs on now whose every browser the put back ended is let go of**
+    /// (#8533), as one that left nothing was as it was read: nothing of the window's runs there
+    /// now, so its runner may suspend. One it took a browser back from keeps the link that
+    /// browser goes on over. Never one the routing holds a host of by now, which a live chat may
+    /// run over (#8524's review): the pool's runner, or the draining one, a chat came back on or
+    /// started on during the put back.
+    fn browsers_put_back(&self, kept: &[crate::host::LeftBrowser]) {
+        let held = std::mem::take(&mut *lock(&self.shared.moved_off_held));
+        for one in held {
+            let took_one_back = kept.iter().any(|kept| {
+                kept.pool.as_deref() == Some(one.pool.as_str())
+                    && kept.runner == one.runner
+                    && one.programs.contains(&kept.browser.program)
+            });
+            if !took_one_back && !self.holds_a_host_of(&one.pool) {
+                one.host.let_go_of_its_link();
+            }
+        }
     }
 }
 

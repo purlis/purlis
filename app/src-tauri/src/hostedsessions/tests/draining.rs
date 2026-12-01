@@ -971,13 +971,23 @@ fn moved_off(
     window: &Arc<Connection>,
     root: &Path,
 ) -> crate::routedsessions::RoutedSessions {
+    moved_off_routing(pool, window, root, Arc::new(|_, _| Ok(None)))
+}
+
+/// [`moved_off`], each chat routed by `runs_on`.
+fn moved_off_routing(
+    pool: &Pool,
+    window: &Arc<Connection>,
+    root: &Path,
+    runs_on: crate::routedsessions::RunsOn,
+) -> crate::routedsessions::RoutedSessions {
     let connection = Arc::clone(window);
     let place = root.to_path_buf();
     let config = pool.config.path().to_path_buf();
     crate::routedsessions::RoutedSessions::new(
         root,
         Box::new(HostedSessions::new(Arc::clone(window), root)),
-        Arc::new(|_, _| Ok(None)),
+        runs_on,
         Arc::new(Default::default),
         Arc::new(move |name| {
             Ok(Box::new(HostedSessions::on_a_pools_runner(
@@ -1194,6 +1204,213 @@ fn a_chat_taken_back_on_a_moved_off_pools_draining_runner_keeps_its_link() {
     sessions
         .input(stayed, b"still there\n")
         .expect("typed into on the draining runner");
+}
+
+/// The put back of a restarted `window`, with no chat open to take a browser back: every browser
+/// `sessions` left is ended where it runs, and the routing is told none was taken back (#8533).
+fn a_put_back_that_ends_every_browser(
+    sessions: &crate::routedsessions::RoutedSessions,
+    window: &Arc<Connection>,
+    root: &Path,
+) {
+    use crate::chatbrowsers::{AsPersona, Back, ChatBrowsers, Driver};
+    let driver: Arc<dyn Driver> =
+        Arc::new(crate::browsers::WindowBrowsers::new(Arc::clone(window)));
+    let kept = crate::chatbrowsers::take_back_from(
+        sessions.browsers_left(),
+        &Back {
+            open: &|_| None,
+            as_persona: &|_| AsPersona::default(),
+            may_log_in: &|_, _| Ok(()),
+        },
+        &ChatBrowsers::default(),
+        Some(&driver),
+        root,
+    );
+    assert_eq!(placed(&kept), [], "nothing is taken back");
+    sessions.browsers_put_back(&kept);
+}
+
+/// The ids of the links `window` holds the project at `root` on to `named`'s runner.
+fn link_ids(window: &Arc<Connection>, named: &str, root: &Path) -> Vec<u64> {
+    window
+        .to_a_pool(named)
+        .links_of(root)
+        .iter()
+        .map(|link| link.id())
+        .collect()
+}
+
+/// **A pool no workspace runs on any more, whose one browser the put back ended, is let go of**
+/// (#8533), as one that left nothing is: no link to its runner is kept open, which would keep it
+/// from suspending until the window quits. Its runner draining or not.
+#[test]
+fn a_moved_off_pool_whose_one_browser_the_put_back_ended_keeps_no_link_open() {
+    let runtime = a_runtime();
+    for drains in [false, true] {
+        let pool = Pool::on(&runtime);
+        let (_dir, root) = a_project();
+        a_runner_browser(&pool.connection, &root);
+        if drains {
+            pool.follows();
+        }
+        let window = pool.window_restarts(&runtime);
+        let sessions = moved_off(&pool, &window, &root);
+        sessions.close_what_was_not_reattached();
+        let reached = if drains { "builds/builds" } else { "builds" };
+        assert_eq!(
+            link_ids(&window, reached, &root).len(),
+            1,
+            "the browser's runner is reached as the put back reads it, draining {drains}"
+        );
+
+        a_put_back_that_ends_every_browser(&sessions, &window, &root);
+
+        until("it is ended on the pool's runner", || {
+            pool.old_browsers.started()[0].shown().stopped
+        });
+        for named in ["builds", "builds/builds"] {
+            assert_eq!(
+                link_ids(&window, named, &root),
+                [] as [u64; 0],
+                "no link to {named} is kept open, its runner draining {drains}"
+            );
+        }
+    }
+}
+
+/// **A pool no workspace runs on any more keeps the link a browser the put back took back goes
+/// on over** (#8533, #8507): only one whose every browser was ended is let go of.
+#[test]
+fn a_moved_off_pool_whose_browser_the_put_back_took_back_keeps_its_link() {
+    let runtime = a_runtime();
+    for drains in [false, true] {
+        let pool = Pool::on(&runtime);
+        let (_dir, root) = a_project();
+        a_runner_browser(&pool.connection, &root);
+        if drains {
+            pool.follows();
+        }
+        let window = pool.window_restarts(&runtime);
+        let sessions = moved_off(&pool, &window, &root);
+        sessions.close_what_was_not_reattached();
+        let reached = if drains { "builds/builds" } else { "builds" };
+        let before = link_ids(&window, reached, &root);
+        assert_eq!(before.len(), 1, "draining {drains}");
+
+        let left = sessions.browsers_left();
+        sessions.browsers_put_back(&left);
+
+        assert_eq!(
+            link_ids(&window, reached, &root),
+            before,
+            "the link it goes on over is kept, its runner draining {drains}"
+        );
+    }
+}
+
+/// **A pool no workspace runs on any more whose runner a live chat came back on keeps its link**
+/// (#8533, #8524's review), though the put back ended the browser left beside it: that link is
+/// the one the chat runs over.
+#[test]
+fn a_moved_off_pool_whose_runner_a_live_chat_came_back_on_keeps_its_link() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let config = pool.config.path().to_path_buf();
+    purlis_core::machine::update(&config, |store| store.remember(&root, 1)).unwrap();
+    let their_shell = Opening {
+        size: SIZE,
+        ..Opening::default()
+    };
+    let came_back = routed_as_the_app(&pool.connection, &root)
+        .every_start_in("w")
+        .keeping_chats_on_this_machine(config.clone(), root.clone())
+        .open(None, &their_shell, &|_| {})
+        .expect("it starts on the runner");
+    until("its record is kept", || {
+        purlis_core::machine::read(&config)
+            .store
+            .recent(&root)
+            .is_some_and(|entry| entry.chats_on_pools.contains_key(&came_back))
+    });
+    a_runner_browser(&pool.connection, &root);
+
+    let window = pool.window_restarts(&runtime);
+    let sessions = moved_off(&pool, &window, &root)
+        .keeping_chats_on_this_machine(config.clone(), root.clone());
+    until("the pool's runner gives its chat back", || {
+        sessions.left_running_in(came_back, Some("w"))
+    });
+    sessions.reattach(came_back, &|_| {}).expect("taken back");
+    let before = link_ids(&window, "builds", &root);
+    assert_eq!(before.len(), 1, "the chat came back over one link");
+    sessions.close_what_was_not_reattached();
+
+    a_put_back_that_ends_every_browser(&sessions, &window, &root);
+
+    until("the browser is ended on the pool's runner", || {
+        pool.old_browsers.started()[0].shown().stopped
+    });
+    assert_eq!(
+        link_ids(&window, "builds", &root),
+        before,
+        "the link the chat runs over is kept"
+    );
+    sessions
+        .input(came_back, b"still there\n")
+        .expect("typed into on the pool's runner");
+}
+
+/// **A pool no workspace runs on any more that a chat was started on during the put back keeps
+/// its link** (#8533): the pool's runner was read for its browser alone, but by the time the put
+/// back has ended it, the chat runs over that same link.
+#[test]
+fn a_moved_off_pool_a_chat_started_on_during_the_put_back_keeps_its_link() {
+    use purlis_core::machine::StartChoice;
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    a_runner_browser(&pool.connection, &root);
+    let window = pool.window_restarts(&runtime);
+    let sessions = moved_off_routing(
+        &pool,
+        &window,
+        &root,
+        Arc::new(|_, start| match start {
+            Some(StartChoice::Pool(pool)) => Ok(Some(pool.clone())),
+            _ => Ok(None),
+        }),
+    );
+    sessions.close_what_was_not_reattached();
+    let before = link_ids(&window, "builds", &root);
+    assert_eq!(before.len(), 1, "the put back reads the pool's runner");
+    let started = sessions
+        .open_named(
+            None,
+            &Named {
+                runs_on: Some(StartChoice::Pool("builds".to_owned())),
+                ..by_its_names()
+            },
+            Default::default(),
+            &|_| {},
+        )
+        .expect("it starts on the pool it chose")
+        .number;
+
+    a_put_back_that_ends_every_browser(&sessions, &window, &root);
+
+    until("the browser is ended on the pool's runner", || {
+        pool.old_browsers.started()[0].shown().stopped
+    });
+    assert_eq!(
+        link_ids(&window, "builds", &root),
+        before,
+        "the link the chat started over is kept"
+    );
+    sessions
+        .input(started, b"still there\n")
+        .expect("typed into on the pool's runner");
 }
 
 /// **A restart never wakes a pool's runner that does not run now** (#8485, #2051): one no chat came

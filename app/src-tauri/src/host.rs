@@ -1072,6 +1072,13 @@ pub trait SessionHost: Send + Sync {
     fn browsers_left(&self) -> Vec<LeftBrowser> {
         Vec::new()
     }
+
+    /// **The put back took back `kept` of the browsers [`Self::browsers_left`] answered, and
+    /// ended the rest** (#8533): a link held only for what was ended may be let go of now.
+    /// Nothing, where a host holds no such link.
+    fn browsers_put_back(&self, kept: &[LeftBrowser]) {
+        let _ = kept;
+    }
 }
 
 /// **A browser left in a session host from before this window** (#2025), and the pool whose
