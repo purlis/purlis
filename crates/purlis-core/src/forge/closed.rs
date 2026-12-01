@@ -25,11 +25,12 @@
 use serde_json::Value;
 
 use super::backend::{malformed, read_reply};
-use super::pr::{Closed, Polled};
+use super::pr::{Asking, Closed, Polled};
 use super::transport::{Call, Reply};
 use super::{ForgeError, Kind, LIST_TIMEOUT, quote};
 
-/// The closed-list request for the repo at `path`. `since` adds GitLab's `updated_after`;
+/// The closed-list request for the repo at `path`, its ETag kept without the page: a `304` is
+/// read from its status alone, and a changed page can be megabytes (design §4.5). `since` adds GitLab's `updated_after`;
 /// GitHub's list has no such filter, and the paging rule covers what one would. A GitHub path
 /// that is not `owner/name` is an error, never a request for some other route.
 pub fn call(kind: Kind, path: &str, since: Option<jiff::Timestamp>) -> Result<Call, ForgeError> {
@@ -50,7 +51,8 @@ pub fn call(kind: Kind, path: &str, since: Option<jiff::Timestamp>) -> Result<Ca
                     quote(name)
                 ),
                 LIST_TIMEOUT,
-            ))
+            )
+            .tag_only())
         }
         Kind::GitLab => {
             let mut api = format!(
@@ -60,8 +62,16 @@ pub fn call(kind: Kind, path: &str, since: Option<jiff::Timestamp>) -> Result<Ca
             if let Some(since) = since {
                 api.push_str(&format!("&updated_after={}", quote(&since.to_string())));
             }
-            Ok(Call::get(api, LIST_TIMEOUT))
+            Ok(Call::get(api, LIST_TIMEOUT).tag_only())
         }
+    }
+}
+
+/// `call` as `asking` sends it: [`Asking::Whole`] with no `If-None-Match`.
+pub fn asked(call: Call, asking: Asking) -> Call {
+    match asking {
+        Asking::IfChanged => call,
+        Asking::Whole => call.unconditional(),
     }
 }
 

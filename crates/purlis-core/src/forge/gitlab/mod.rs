@@ -772,13 +772,14 @@ impl Requests for GitLab {
         self.0.ask(caller, &call, &doing).map(|_| ())
     }
 
-    fn recently_closed(
+    fn recently_closed_as(
         &self,
         caller: &Caller,
         path: &str,
+        asking: super::pr::Asking,
     ) -> Result<super::pr::Polled<Vec<super::pr::Closed>>, ForgeError> {
         let doing = format!("reading the requests that closed lately in {path}");
-        let call = super::closed::call(Kind::GitLab, path, None)?;
+        let call = super::closed::asked(super::closed::call(Kind::GitLab, path, None)?, asking);
         let reply = self.0.sent(caller, &call, &doing)?;
         super::closed::read(Kind::GitLab, &reply, &doing)
     }

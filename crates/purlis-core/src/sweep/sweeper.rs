@@ -213,6 +213,8 @@ pub struct Run<'a> {
     /// Whether the sweeper is being stopped: from then on who is open reads as not known, so
     /// every folder not yet judged is kept without reading it, and the run ends soon.
     pub stopped: &'a (dyn Fn() -> bool + Sync),
+    /// The RequestCache it answers from (R-087, R-222).
+    pub cache: &'a crate::finished::RequestCache,
 }
 
 /// **Who is open, not known** (R-069): every folder is kept, and no claim is judged.
@@ -235,7 +237,6 @@ pub fn run_once(pending: &Pending, with: &Run<'_>) -> Swept {
 /// sweeper's thread keeps for `repos_model` (V2.4).
 pub fn run_once_heard(pending: &Pending, with: &Run<'_>, heard: &(dyn Fn(Heard) + Sync)) -> Swept {
     let who = Who::here(None, None, None);
-    let cache = crate::finished::RequestCache::empty();
     let open = || {
         if (with.stopped)() {
             not_known()
@@ -257,9 +258,10 @@ pub fn run_once_heard(pending: &Pending, with: &Run<'_>, heard: &(dyn Fn(Heard) 
         },
         who: &who,
         isolation: with.isolation,
-        // Fresh only for phase 2's acts, which bring the forge they ask; before them every run
-        // is cache only, from a cache phase 2's C2 fills.
-        forge: pending.forges(crate::finished::Forges::none(), &cache),
+        // A fresh run answers from the cache and asks no forge on a miss until C3.1 brings the
+        // one it asks; a cache-only run answers from the cache alone, which the merge watches
+        // fill (C2).
+        forge: pending.forges(crate::finished::Forges::unasked(), with.cache),
         records: with.records,
         limits: with.limits,
         trigger: pending.trigger,
@@ -307,6 +309,8 @@ pub struct Real {
     pub open: Arc<dyn WhoIsOpen>,
     pub isolation: git::Isolated,
     pub state: PathBuf,
+    /// The RequestCache its runs answer from (R-222, R-087): the app's merge watches fill it.
+    pub cache: Arc<crate::finished::RequestCache>,
 }
 
 impl Steps for Real {
@@ -330,6 +334,7 @@ impl Steps for Real {
                 isolation: &self.isolation,
                 limits: &limits,
                 stopped,
+                cache: &self.cache,
             },
             heard,
         )
@@ -432,7 +437,14 @@ pub struct Built {
     /// The steps it runs, given the app state, once it holds the lock.
     pub steps: Box<dyn Fn(PathBuf) -> Box<dyn Steps> + Send>,
     pub limits: Limits,
+    /// Told each workspace's listing as it is heard (C2): the app's merge watches learn from it
+    /// which clones have branch folders. It must only take note and return: it runs on the
+    /// sweep's own threads, inside the run's count.
+    pub listed: Option<Listed>,
 }
+
+/// What a sweeper tells each workspace's listing to: its name and the listing ([`Built::listed`]).
+pub type Listed = Arc<dyn Fn(&str, &Listing) + Send + Sync>;
 
 /// **One project's sweeper**: its thread, stopped and joined when dropped.
 pub struct Sweeper {
@@ -610,9 +622,20 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
             }
             let steps =
                 steps.get_or_insert_with(|| (built.steps)(state.clone().unwrap_or_default()));
+            let listed = built.listed.as_deref();
             let heard = |one: Heard| {
                 let at = wall(time);
-                lock(&shared.seen).heard(one, at);
+                let ws = match &one {
+                    Heard::Listed { ws, .. } => Some(ws.clone()),
+                    Heard::Read { .. } => None,
+                };
+                let mut seen = lock(&shared.seen);
+                seen.heard(one, at);
+                let listing = ws.and_then(|ws| Some((seen.listings.get(&ws)?.clone(), ws)));
+                drop(seen);
+                if let (Some(listed), Some((listing, ws))) = (listed, listing) {
+                    listed(&ws, &listing);
+                }
             };
             let swept = counts.enter(|| {
                 steps.recover(&limiter);

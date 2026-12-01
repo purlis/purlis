@@ -31,8 +31,8 @@ use serde_json::Value;
 use super::checks::{Annotation, Checks, FailedCheck};
 use super::cli::Cli;
 use super::pr::{
-    AutoMerge, Changes, Closed, Gate, HeadAt, Image, MergeAs, MergedAt, Opened, Pinned, Polled, Pr,
-    Ready, Request, Review, State,
+    Asking, AutoMerge, Changes, Closed, Gate, HeadAt, Image, MergeAs, MergedAt, Opened, Pinned,
+    Polled, Pr, Ready, Request, Review, State,
 };
 use super::transport::{Call, NoAnswer, Reply, Transport};
 use super::{Forge, ForgeError, Kind, Raised};
@@ -803,6 +803,18 @@ pub trait Requests {
         &self,
         caller: &Caller,
         path: &str,
+    ) -> Result<Polled<Vec<Closed>>, ForgeError> {
+        self.recently_closed_as(caller, path, Asking::IfChanged)
+    }
+
+    /// [`Requests::recently_closed`], asked as `asking` says: `Whole` sends no `If-None-Match`,
+    /// so the answer is the page itself even where an ETag is kept: a merge watch's first read
+    /// in its life, which must see the list whatever an earlier run stored (C2).
+    fn recently_closed_as(
+        &self,
+        caller: &Caller,
+        path: &str,
+        asking: Asking,
     ) -> Result<Polled<Vec<Closed>>, ForgeError>;
 
     /// The newest request whose head is `branch`, in any state (ADR 0060).
