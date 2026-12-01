@@ -146,6 +146,10 @@ impl Emitter {
 
     /// Whether a measure pass runs: one event a second while it does (R-306). Phase 2's D2 sets
     /// it.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "phase 2's D2 sets it; until then its tests do")
+    )]
     pub(crate) fn measuring(&self, on: bool) {
         self.state().measuring = on;
     }

@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use purlis_core::dispatchplace::OpenChats;
 use purlis_core::forge::budget::VirtualClock;
-use purlis_core::forklock::counting::{self, Carried};
+use purlis_core::forklock::counting::Carried;
 use purlis_core::reposmodel::changed::ReposModelChanged;
 use purlis_core::reposmodel::{
     CloneState, FolderRow, FolderState, MergeWatchState, ReadState, RepoFolders, ReposModel,
