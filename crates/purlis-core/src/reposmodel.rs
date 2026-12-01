@@ -811,7 +811,9 @@ impl FirstReadings {
 ///   other read folder that is there, is not being removed, and that no chat is mid-turn in,
 ///   as `mid_turn` says.
 ///
-/// Each is `None` while any row it needs is unmeasured, and `bytes` while any read row is.
+/// Each is `None` while any row it needs is unmeasured, and `bytes` while any read row is. While
+/// any row is not read yet, every `can_go` figure is `None` (never "0 B can go" during the open
+/// sweep), and `bytes` is `None` unless that row's kept size is known.
 /// `dormant` and its figures are phase 4's E1 and E2.
 ///
 /// [`Kind::Harness`]: crate::measure::Kind::Harness
@@ -824,9 +826,16 @@ pub fn tally<'a>(
     let mut bytes = Some(0.0);
     let mut finished = Some(0.0);
     let mut outputs = Some(0.0);
+    let mut not_read = false;
     for row in rows {
         let count = match &row.state {
-            FolderState::NotRead => continue,
+            // Not read yet (C94): in no count. What can go is not known until it is, and its
+            // bytes are known only where a kept size says them.
+            FolderState::NotRead => {
+                not_read = true;
+                bytes = add(bytes, known_total(&row.size));
+                continue;
+            }
             FolderState::NeedsYou(_) => Some(&mut counts.needs_you),
             FolderState::Working => Some(&mut counts.working),
             FolderState::Unfinished => Some(&mut counts.unfinished),
@@ -877,11 +886,24 @@ pub fn tally<'a>(
             _ => outputs = add(outputs, figures.map(|(_, outputs)| outputs)),
         }
     }
+    if not_read {
+        finished = None;
+        outputs = None;
+    }
     totals.bytes = bytes;
     totals.can_go_finished = finished;
     totals.can_go_build_outputs = outputs;
     totals.can_go = add(finished, outputs);
     (counts, totals)
+}
+
+/// A size's whole figure: `Some(0)` for a row with no folder, `None` while not measured.
+fn known_total(size: &Size) -> Option<f64> {
+    match size {
+        Size::NoFolder => Some(0.0),
+        Size::NotMeasured | Size::Failed => None,
+        Size::Known { total, .. } => Some(*total),
+    }
 }
 
 /// `sum` and `one`, unknown while either is.
