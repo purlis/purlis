@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796088035633,
+  "lastUpdate": 1796089056372,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -2278,6 +2278,78 @@ window.BENCHMARK_DATA = {
             "value": 42.5,
             "unit": "ms",
             "extra": "median of 10 switches: 56, 39, 43, 43, 39, 43, 41, 42, 40, 43 ms; worst 56 ms; commit 15a9b735e418c7263b028ad27ffe86502ca42ba3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d699bc55ec2533577058afcfdd26051f51777863",
+          "message": "A large first send to a runner shows its progress and ends only when it stalls (#3070) (#8491)\n\n* A large first send to a runner shows its progress and ends only when it stalls (#3070)\n\nA send that keeps moving runs to the pool's longest code send; one where nothing\nmoves for 30 s (STALLS_AFTER) ends, its step's line naming the cause stalled.\nStart chat says how many MiB have gone (steps::Step::moving, steps::now_for).\nMeasured: 400 MiB first send 40 s, 800 MiB 79 s, in-process debug.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PYVDYQQ8YA80D7S1F8ZYM9\nPurlis-Persona: steward\n\n* Review of #8491: a stalled send names its cause mid-send, and a send given up on is never taken short (1.102)\n\n- A start's code_send line ends refused, cause stalled, when the send stalls\n  mid-stream (send_in_its_step; a test holds the stream open and unread).\n- CodeHeld.bytes (session protocol 1.102): the window names its bundle's\n  length, and a host takes nothing from a stream that ends short of it, since\n  Yamux reads a send's reset as its end. A codelink test pins git refusing a\n  bundle cut short with the runner's refs untouched (for hosts before 1.102).\n- The fetch back has no stall bound (the runner bundles before its first\n  byte); the stream-open bound is a start's send's alone; the shutdown is under\n  the stall bound; whether all has gone is said from the bytes, not rounded MiB.\n- STALLS_AFTER's floor (~4.3 KiB/s) written down; ADR 0078 amended.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PYVDYQQ8YA80D7S1F8ZYM9\nPurlis-Persona: steward\n\n* CodeHeld.bytes is session protocol 1.103, after #8483's 1.102 (#3070)\n\ncarried here word for word so the versions doc stays whole on this branch;\nthe rebase onto it keeps one copy. Fixture id 226 does not collide (#8483 adds\nno frame).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PYVDYQQ8YA80D7S1F8ZYM9\nPurlis-Persona: steward\n\n* Re-review nits of #8491: pin all-sent and the stream-open bound; name a relay dropping the length (#3070)\n\n- startstep: 412 MiB of 412.5 is not all sent; the last half MiB is.\n- held_for_a_start: only a start's send bounds the wait for its stream.\n- codelink's cut-bundle test and ADR 0078: git's check is the guard only\n  where no length reaches the host (an older host, or an older relay that\n  drops the field).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PYVDYQQ8YA80D7S1F8ZYM9\nPurlis-Persona: steward\n\n* StartChat's StartingWithALargeSend baselines, from #8491's own stories run (#3070)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PYVDYQQ8YA80D7S1F8ZYM9\nPurlis-Persona: steward\n\n* STALLS_AFTER is sorted among the limits on a runner's path (#3070)\n\nInternal: how purlis waits or looks (#7187's 30 s rule). mib_said's local MIB\nconst, a unit and no limit, is inlined so the scan does not read it as one.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PYVDYQQ8YA80D7S1F8ZYM9\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T00:40:23Z",
+          "tree_id": "f296b6a2aefa3102236079b41228c278bb5c70c5",
+          "url": "https://github.com/purlis/purlis/commit/d699bc55ec2533577058afcfdd26051f51777863"
+        },
+        "date": 1796089048049,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 39, 42, 39, 41, 44, 44, 41, 39, 45 ms; worst 47 ms; commit d699bc55ec2533577058afcfdd26051f51777863, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 45, 44, 43, 43, 45, 45, 42, 42, 43 ms; worst 54 ms; commit d699bc55ec2533577058afcfdd26051f51777863, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 51, 50, 45, 52, 47, 52, 44, 52, 46, 50 ms; worst 52 ms; commit d699bc55ec2533577058afcfdd26051f51777863, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 34, 54, 49, 49, 50, 49, 47, 48, 51, 48 ms; worst 54 ms; commit d699bc55ec2533577058afcfdd26051f51777863, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 40, 41, 41, 41, 38, 43, 40, 40, 45 ms; worst 45 ms; commit d699bc55ec2533577058afcfdd26051f51777863, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 41, 40, 38, 40, 37, 40, 38, 36, 42 ms; worst 42 ms; commit d699bc55ec2533577058afcfdd26051f51777863, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 43, 40, 43, 42, 36, 42, 43, 41, 44 ms; worst 44 ms; commit d699bc55ec2533577058afcfdd26051f51777863, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 40, 38, 44, 40, 44, 39, 44, 40, 43 ms; worst 44 ms; commit d699bc55ec2533577058afcfdd26051f51777863, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
