@@ -3063,3 +3063,59 @@ fn an_ask_that_may_be_asked_twice_is_asked_again_and_succeeds_and_any_other_is_a
     );
     assert_eq!(the_task_asks(&asked).len(), 3, "asked once");
 }
+
+/// #8370: a wait the app answers later than the command waits, while it answers other asks at
+/// once, is said to be still running, as a wait that ran out is: never "the app did not
+/// answer". A wait asks nothing twice that matters, so it is asked again, for where the task
+/// stands now, as a read is.
+#[test]
+fn a_wait_the_app_answers_too_late_says_the_task_is_still_running() {
+    let tmp = daily();
+    let (app, _reading, asked) = an_app_answering_tasks(&tmp, |what| match what {
+        What::Wait { within_secs, .. } if *within_secs > 0 => {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            waited(Waited::Ended)
+        }
+        _ => waited(Waited::Running {
+            state: "running".to_owned(),
+        }),
+    });
+
+    let out = purlis_patient(
+        &root(&tmp),
+        Some(&app),
+        ASKING,
+        &["dispatch", "wait", "9", "--timeout", "2"],
+        "",
+        Some(PATIENCE_MS),
+    );
+
+    assert_eq!(text(&out.stderr), "");
+    assert_eq!(
+        text(&out.stdout),
+        "purlis dispatch: 'check the queue' (chat 9) has not reported after 2 seconds: it is \
+         running. It is still running, and its report reaches this chat as context when it \
+         lands. `purlis dispatch wait 9` waits again, and `purlis dispatch list` shows where it \
+         stands.\n"
+    );
+    assert_eq!(out.status.code(), Some(0), "a wait that runs out is an answer");
+    let asks: Vec<What> = the_task_asks(&asked)
+        .into_iter()
+        .map(|(_, ask)| ask.what)
+        .collect();
+    assert_eq!(
+        asks.first(),
+        Some(&What::Wait {
+            of: 9,
+            within_secs: 2
+        })
+    );
+    assert_eq!(
+        asks.last(),
+        Some(&What::Wait {
+            of: 9,
+            within_secs: 0
+        }),
+        "asked again where it stands: {asks:?}"
+    );
+}
