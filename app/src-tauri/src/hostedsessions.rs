@@ -54,7 +54,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -191,6 +191,9 @@ struct SendHeld {
     moved: purlis_session_protocol::code::Moved,
     /// The bundle's bytes in all, as measured here before it goes.
     bytes: u64,
+    /// How long a Cancel that comes once every byte of the send has gone waits for the host's
+    /// answer (#8527): the host has the whole send, and takes it whatever the window does.
+    answered_after_a_cancel: Duration,
 }
 
 impl SendHeld {
@@ -205,8 +208,16 @@ impl SendHeld {
             opens_within: None,
             moved: purlis_session_protocol::code::Moved::default(),
             bytes: 0,
+            answered_after_a_cancel: ANSWER_WITHIN,
         }
     }
+}
+
+/// **That every byte of a send has gone to the host** (#8527), set as the last byte goes, and how
+/// long a Cancel after it waits for the host's answer.
+struct AllGone {
+    gone: Arc<AtomicBool>,
+    answered_within: Duration,
 }
 
 /// **How often a chat's start looks whether the person cancelled it** (#4264). A start has no limit
@@ -221,12 +232,25 @@ const UNTIL_THE_HOST_SAYS: Duration = Duration::from_secs(24 * 60 * 60);
 /// What a start the person cancelled says: never shown, since its dialog has closed.
 pub(crate) const START_CANCELLED: &str = "the person cancelled this start";
 
-/// **The person's Cancel ended a transfer of a start** (#8496): said as [`START_CANCELLED`].
-pub(crate) struct Cancelled;
+/// **The person's Cancel ended a transfer of a start** (#8496).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Cancelled {
+    /// Before the host had all of it: it takes none of it. Said as [`START_CANCELLED`].
+    Midway,
+    /// Once every byte of a send had gone, and the host did not answer within the wait for it
+    /// after the Cancel (#8527): the host has the whole send, so it may have taken it.
+    AfterItAllWent,
+}
 
 impl From<Cancelled> for String {
-    fn from(Cancelled: Cancelled) -> Self {
-        START_CANCELLED.to_owned()
+    fn from(cancelled: Cancelled) -> Self {
+        match cancelled {
+            Cancelled::Midway => START_CANCELLED.to_owned(),
+            Cancelled::AfterItAllWent => format!(
+                "{START_CANCELLED} after all of its code had gone to the runner, which may have \
+                 taken it"
+            ),
+        }
     }
 }
 
@@ -1307,6 +1331,10 @@ pub(crate) struct NotSent {
     pub(crate) cause: Option<purlis_session_protocol::steps::Cause>,
     /// The person cancelled the start it was for (#8496): its step's line says `cancelled`.
     pub(crate) cancelled: bool,
+    /// Every byte of it had gone to the host when the person cancelled, and the host did not
+    /// answer within the wait for it (#8527): the host may have taken it, so its step's line says
+    /// `gave_up`, never `cancelled`.
+    pub(crate) reached: bool,
 }
 
 impl From<String> for NotSent {
@@ -1316,6 +1344,7 @@ impl From<String> for NotSent {
             refused: false,
             cause: None,
             cancelled: false,
+            reached: false,
         }
     }
 }
@@ -1336,6 +1365,7 @@ impl From<Cancelled> for NotSent {
     fn from(cancelled: Cancelled) -> Self {
         NotSent {
             cancelled: true,
+            reached: cancelled == Cancelled::AfterItAllWent,
             ..NotSent::from(String::from(cancelled))
         }
     }
@@ -1354,6 +1384,7 @@ fn code_not_sent(why: session::CallError) -> NotSent {
         refused,
         cause: ended.then_some(purlis_session_protocol::steps::Cause::Ended),
         cancelled: false,
+        reached: false,
     }
 }
 
@@ -1375,13 +1406,15 @@ fn stalled_said(why: String) -> NotSent {
 
 /// **The bundle at `file`, where there is one, written on `stream`, and the stream shut** (#3070):
 /// given up as stalled once nothing of it has moved for `stalls_after`, but never once every byte
-/// of it has gone: the shut is bounded by the send's time alone (#8501).
+/// of it has gone: the shut is bounded by the send's time alone (#8501). `all_gone` is set as the
+/// last byte goes, before the shut (#8527).
 async fn write_the_bundle<S: tokio::io::AsyncWrite + Unpin>(
     stream: &mut S,
     file: Option<PathBuf>,
     most: u64,
     stalls_after: Duration,
     moved: &purlis_session_protocol::code::Moved,
+    all_gone: &AtomicBool,
 ) -> Result<(), NotSent> {
     if let Some(file) = file {
         let mut file = tokio::fs::File::open(&file)
@@ -1405,6 +1438,9 @@ async fn write_the_bundle<S: tokio::io::AsyncWrite + Unpin>(
                 }
             })?;
     }
+    // From here the host may take the send whatever the window does (#8527): the shut, or a
+    // stream let go of, which Yamux reads as its end, ends it at the length it was told.
+    all_gone.store(true, Ordering::SeqCst);
     // The host reads a send to its end, so the shut is what has it take the send: never given up
     // on while the send's time runs (#8501). Every byte has gone, so a slow shut is no stall, and
     // the send's own bound, its time and the grace after it, holds it.
@@ -2636,6 +2672,12 @@ impl HostLink {
     ) -> Result<T, NotSent> {
         step.moving(&held.moved, held.bytes);
         let sent = self.write_on_a_stream(file, held, ask);
+        // The person's Cancel once the send had all gone, which the host may have taken: a wait
+        // given up on (#8527), never a Cancel of a send that did not happen.
+        if sent.as_ref().is_err_and(|not_sent| not_sent.reached) {
+            step.gave_up();
+            return sent;
+        }
         // The person's Cancel, not a refusal of the send (#8496).
         if sent.as_ref().is_err_and(|not_sent| not_sent.cancelled) {
             step.cancelled();
@@ -2986,6 +3028,7 @@ impl HostLink {
             opens_within: None,
             moved: purlis_session_protocol::code::Moved::default(),
             bytes: size,
+            answered_after_a_cancel: ANSWER_WITHIN,
         })
     }
 
@@ -3017,13 +3060,20 @@ impl HostLink {
             stalls_after,
             opens_within,
             moved,
+            answered_after_a_cancel,
             ..
         } = held;
         let asked = ask(Arc::clone(&self.client), transfer);
         let file = file.map(Path::to_path_buf);
         let graced = tokio::time::Instant::now() + within + ANSWER_WITHIN;
+        let all_gone = AllGone {
+            gone: Arc::new(AtomicBool::new(false)),
+            answered_within: answered_after_a_cancel,
+        };
+        let gone = Arc::clone(&all_gone.gone);
         // Past `graced`, so this send's own clock says it ran out, not this bound.
-        let sent = self.transfer::<_, NotSent>(transfer, within + ANSWER_WITHIN, async move {
+        let until = Instant::now() + within + ANSWER_WITHIN + ANSWER_WITHIN;
+        let sent = self.transfer_until::<_, NotSent>(transfer, until, Some(all_gone), async move {
             let writing = async move {
                 // Nothing moves while the runner has yet to open the stream either (#3070).
                 let opens_within = opens_within.unwrap_or(within + ANSWER_WITHIN);
@@ -3037,7 +3087,7 @@ impl HostLink {
                         ))
                     })?
                     .map_err(|_| ended_said(no_code_stream()))?;
-                write_the_bundle(&mut stream, file, most, stalls_after, &moved).await?;
+                write_the_bundle(&mut stream, file, most, stalls_after, &moved, &gone).await?;
                 // Held until the host answers: let go of, the host could read its end early.
                 Ok::<_, NotSent>(stream)
             };
@@ -3192,14 +3242,25 @@ impl HostLink {
         within: Duration,
         moving: impl std::future::Future<Output = Result<T, E>> + Send + 'static,
     ) -> Result<T, E> {
-        self.transfer_until(transfer, Instant::now() + within + ANSWER_WITHIN, moving)
+        self.transfer_until(
+            transfer,
+            Instant::now() + within + ANSWER_WITHIN,
+            None,
+            moving,
+        )
     }
 
     /// [`Self::transfer`], waited for until `until`.
+    ///
+    /// **A send whose every byte has gone is not stopped by a Cancel** (#8527): the host has the
+    /// whole of it and takes it whatever the window does, so the Cancel waits for its answer, at
+    /// most `all_gone`'s wait, and keeps it. With no answer by then, it is said as a Cancel after
+    /// the code had all gone ([`Cancelled::AfterItAllWent`]), never as a send that did not happen.
     fn transfer_until<T: Send + 'static, E: From<String> + From<Cancelled> + Send + 'static>(
         &self,
         transfer: u64,
         until: Instant,
+        all_gone: Option<AllGone>,
         moving: impl std::future::Future<Output = Result<T, E>> + Send + 'static,
     ) -> Result<T, E> {
         let (moved, outcome) = std::sync::mpsc::channel();
@@ -3213,6 +3274,14 @@ impl HostLink {
                 Ok(outcome) => break outcome,
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break Err(out_of_time()),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) if was_cancelled() => {
+                    if let Some(all_gone) = all_gone
+                        .as_ref()
+                        .filter(|all_gone| all_gone.gone.load(Ordering::SeqCst))
+                    {
+                        break outcome
+                            .recv_timeout(all_gone.answered_within)
+                            .unwrap_or_else(|_| Err(E::from(Cancelled::AfterItAllWent)));
+                    }
                     moving.abort();
                     // An outcome that lands as Cancel comes is kept (#8512): the runner may have
                     // taken the send whole. The abort drops the transfer, and its sender with it,
@@ -3220,7 +3289,7 @@ impl HostLink {
                     // never longer than any answer is waited for.
                     break outcome
                         .recv_timeout(ANSWER_WITHIN)
-                        .unwrap_or_else(|_| Err(E::from(Cancelled)));
+                        .unwrap_or_else(|_| Err(E::from(Cancelled::Midway)));
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) if left.is_zero() => {
                     break Err(out_of_time());
