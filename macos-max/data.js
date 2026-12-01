@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796165498922,
+  "lastUpdate": 1796166846234,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -4364,6 +4364,78 @@ window.BENCHMARK_DATA = {
             "value": 41.5,
             "unit": "ms",
             "extra": "median of 10 switches: 39, 40, 43, 41, 44, 41, 40, 42, 44, 42 ms; worst 44 ms; commit 8eb20d429a276c6fd4fe6936b32cd99eb262c2fb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "0dc0ed1e533cf18b4d1f147f09fdd9f2e16faa8e",
+          "message": "C1: recently_closed lists a repo's closed requests on GitHub and GitLab (#8154) (#8556)\n\n* C1: record purlis/purlis's closed-list page and a 304 beside it (R-601)\n\nThe first page of GitHub's closed pull requests, newest update first, as the merge watch\nreads it, trimmed to the fields it reads, with its ETag, and a conditional re-read GitHub answered 304, with a\nspot of the 304 rate beside it (R-231's day stays C2.2's).\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8PYHJHG580Z4KN4KGG5AY1K\nPurlis-Persona: steward\n\n* C1: record gitlab-org/cli's closed-list page and a 304 beside it (R-601)\n\nThe page of every state the merge watch asks (R-212), recorded by the\nperson on 2026-12-01: 28 merged, 4 closed and 68 open of 100, with its\nETag, trimmed to the fields it reads; and GitLab's 304 to a conditional re-read, with R-231's measurement.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8PYHJHG580Z4KN4KGG5AY1K\nPurlis-Persona: steward\n\n* C1: tests for recently_closed on each backend (R-211, R-212, R-535, R-601)\n\nA 304 reads Unchanged and a fork's or deleted fork's request is not own;\na failed or unreadable page is an error, never nothing closed; each\nbackend lists a merged request of its recorded page over the native\ntransport and reads the 304 after it; GitLab asks updated_after only\nwhen given a time; the contract case on both forges; the fixtures are\nrecorded pages with an ETag, a merged and a closed-unmerged entry and no\ncredential.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8PYHJHG580Z4KN4KGG5AY1K\nPurlis-Persona: steward\n\n* C1: recently_closed lists a repo's closed requests on GitHub and GitLab (#8154)\n\nOne page of the requests that closed lately, newest update first, over\neach forge's REST route: GitHub's state=closed pulls, GitLab's every\nstate kept to merged and closed, with updated_after when given a time.\nA 304 is Polled::Unchanged; own is a request from the repo itself. A\nfailed or unreadable page fails closed. No default body on the trait\n(C-17).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8PYHJHG580Z4KN4KGG5AY1K\nPurlis-Persona: steward\n\n* C1: test that a malformed closed list is said as every read says it (#6960)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8PYHJHG580Z4KN4KGG5AY1K\nPurlis-Persona: steward\n\n* C1: the closed list's malformed JSON names the CLI and its first line, as ask does\n\nask's error moves to backend::malformed, which both now call (#6960).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8PYHJHG580Z4KN4KGG5AY1K\nPurlis-Persona: steward\n\n* C1: test that a fork inside the repo's own organisation is not own\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8PYHJHG580Z4KN4KGG5AY1K\nPurlis-Persona: steward\n\n* C1: a GitHub request is own only when its head repository is the base\n\nComparing owners counted a fork inside the same organisation as the\nrepo's own, though its branch is not in the repo.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8PYHJHG580Z4KN4KGG5AY1K\nPurlis-Persona: steward\n\n* C1: rename contributors' handles in the GitLab fixture's branch names\n\nEach leading handle or set of initials becomes user-a to user-f, the same\nfor the same person, and the source line says so. No other field of the\ntrimmed page names a person.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8PYHJHG580Z4KN4KGG5AY1K\nPurlis-Persona: steward\n\n* C1: the GitLab expectation follows the fixture's renamed branches\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8PYHJHG580Z4KN4KGG5AY1K\nPurlis-Persona: steward\n\n* C1: test that a GitHub repo named without its owner is an error and asks nothing\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8PYHJHG580Z4KN4KGG5AY1K\nPurlis-Persona: steward\n\n* C1: closed::call refuses a GitHub path that is not owner/name\n\nIt asked repos/x//pulls before. The request builder now answers a\nResult, and both backends pass its error on.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8PYHJHG580Z4KN4KGG5AY1K\nPurlis-Persona: steward\n\n* MUTATION (to be reverted): GitLab's closed list keeps open requests\n\nA deliberate break, so CI shows each_backend_lists_a_merged_request red\nfor it. The next commit reverts it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8PYHJHG580Z4KN4KGG5AY1K\nPurlis-Persona: steward\n\n* Revert the mutation: GitLab's closed list leaves open requests out again\n\nCI ran each_backend_lists_a_merged_request red on 7939100 (100 entries\nwhere 32 are expected): https://github.com/purlis/purlis/actions/runs/46699796665/job/142840106053\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8PYHJHG580Z4KN4KGG5AY1K\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T21:21:49Z",
+          "tree_id": "d15b276b7081ea50d2a7403d0590b3dc51560fe2",
+          "url": "https://github.com/purlis/purlis/commit/0dc0ed1e533cf18b4d1f147f09fdd9f2e16faa8e"
+        },
+        "date": 1796166836958,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 40, 42, 42, 46, 45, 38, 39, 41, 40 ms; worst 46 ms; commit 0dc0ed1e533cf18b4d1f147f09fdd9f2e16faa8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 46, 42, 42, 40, 41, 41, 41, 43, 42 ms; worst 53 ms; commit 0dc0ed1e533cf18b4d1f147f09fdd9f2e16faa8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 48, 49, 50, 51, 58, 51, 50, 50, 47 ms; worst 58 ms; commit 0dc0ed1e533cf18b4d1f147f09fdd9f2e16faa8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 48.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 47, 49, 47, 50, 65, 48, 45, 50, 49 ms; worst 65 ms; commit 0dc0ed1e533cf18b4d1f147f09fdd9f2e16faa8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 43, 38, 38, 39, 40, 42, 41, 39, 38 ms; worst 44 ms; commit 0dc0ed1e533cf18b4d1f147f09fdd9f2e16faa8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 41, 42, 37, 41, 38, 40, 39, 38, 40 ms; worst 42 ms; commit 0dc0ed1e533cf18b4d1f147f09fdd9f2e16faa8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 64, 41, 38, 44, 38, 44, 41, 43, 41, 43 ms; worst 64 ms; commit 0dc0ed1e533cf18b4d1f147f09fdd9f2e16faa8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 36, 44, 43, 43, 42, 40, 43, 43, 42 ms; worst 44 ms; commit 0dc0ed1e533cf18b4d1f147f09fdd9f2e16faa8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
