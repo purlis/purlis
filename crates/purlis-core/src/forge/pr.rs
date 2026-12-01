@@ -177,14 +177,19 @@ pub(super) fn is_object_name(sha: &str) -> bool {
     matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// How `charter change land` has its own landing commit made: a merge commit or a squash, with
-/// the subject and body charter writes, which carry the `Charter-Change:` trailer where the
-/// forge lets charter write the message (ADR 0060 §4).
+/// How a landing commit is made: a merge commit or a squash, and its subject and body.
+///
+/// `purlis change land` writes both, carrying the `Charter-Change:` trailer where the forge lets
+/// it write the message (ADR 0060 §4). A merge on the person's press writes neither (#8559): a
+/// `None` is left out of the forge's request, so the forge writes its own default text or the
+/// project's template, as its own Merge button would.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergeAs {
     pub squash: bool,
-    pub title: String,
-    pub message: String,
+    /// The commit's subject, or `None` for the forge's own.
+    pub title: Option<String>,
+    /// The commit's body, or `None` for the forge's own.
+    pub message: Option<String>,
 }
 
 /// **Where an open request stands, as a merge ask needs it** ([`super::backend::Requests::head`]):
