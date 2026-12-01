@@ -118,7 +118,7 @@ pub struct Built {
 /// What the thread is told, in order.
 #[derive(Debug)]
 enum Told {
-    Swept(BTreeMap<Folder, Vec<String>>),
+    Swept(BTreeMap<Folder, Vec<String>>, Vec<String>),
     Dirtied(Folder),
     ViewOpen(bool),
     Pressure(bool),
@@ -201,8 +201,10 @@ impl Worker {
     }
 
     /// **What the sweep read**: each folder's `--ignored` reading. The first is the launch pass.
-    pub fn swept(&self, ignored: &BTreeMap<Folder, Vec<String>>) {
-        self.tell(Told::Swept(ignored.clone()));
+    /// `whole` names the workspaces it read every folder of: a folder of one of them it did not
+    /// read is gone, and forgotten, so one cut again under its name is measured anew.
+    pub fn swept(&self, ignored: &BTreeMap<Folder, Vec<String>>, whole: &[String]) {
+        self.tell(Told::Swept(ignored.clone(), whole.to_vec()));
     }
 
     /// **Something moved in `folder`**, for `cause`: it is measured again after 30 s of quiet.
@@ -310,8 +312,20 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
         telling.when_due(now, &built, shared);
         for told in std::mem::take(&mut *lock(&shared.told)) {
             match told {
-                Told::Swept(readings) => {
+                Told::Swept(readings, whole) => {
                     let mut kept = lock(&shared.kept);
+                    let gone: Vec<Folder> = kept
+                        .readings
+                        .keys()
+                        .filter(|folder| {
+                            whole.contains(&folder.ws) && !readings.contains_key(*folder)
+                        })
+                        .cloned()
+                        .collect();
+                    for folder in &gone {
+                        forget(&mut kept, &mut queue, folder);
+                        telling.owed = true;
+                    }
                     if launched {
                         // A folder read for the first time since (a cut, say) is measured at
                         // the pace; the others keep their figures until something marks them.
@@ -346,10 +360,16 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
             let at = Timestamp::read(time);
             let wall = time.wall();
             let mut kept = lock(&shared.kept);
-            for (folder, measured) in measured {
+            for (folder, outcome) in measured {
                 queue.measured(&folder, at);
-                let Some(measured) = measured else {
-                    continue;
+                let measured = match outcome {
+                    Outcome::Measured(measured) => measured,
+                    Outcome::Unread => continue,
+                    Outcome::Gone => {
+                        forget(&mut kept, &mut queue, &folder);
+                        telling.owed = true;
+                        continue;
+                    }
                 };
                 if let Some(sizes) = &mut kept.sizes {
                     sizes.set(folder.clone(), measured.sizes(wall));
@@ -427,15 +447,14 @@ fn save(built: &Built, shared: &Shared) {
 }
 
 /// **Measures each of `due`**, at most the queue's width at once, each `du` holding one place of
-/// `limiter` and entering `counts`: each folder and its figures, `None` for one with no reading
-/// or no longer there.
+/// `limiter` and entering `counts`: how each went.
 fn measure_each(
     built: &Built,
     shared: &Shared,
     limiter: &Limiter,
     counts: &Carried,
     due: &[Folder],
-) -> Vec<(Folder, Option<super::Measured>)> {
+) -> Vec<(Folder, Outcome)> {
     let readings = lock(&shared.kept).readings.clone();
     std::thread::scope(|scope| {
         let each: Vec<_> = due
@@ -443,16 +462,18 @@ fn measure_each(
             .map(|folder| {
                 let ignored = readings.get(folder);
                 scope.spawn(move || {
-                    let measured = ignored.and_then(|ignored| {
-                        let (path, outputs) = super::outputs(&built.plane, folder, ignored)?;
-                        // A folder gone since it was read is not measured.
-                        path.symlink_metadata().ok()?;
-                        Some(counts.enter(|| {
+                    let outcome = match ignored
+                        .and_then(|ignored| super::outputs(&built.plane, folder, ignored))
+                    {
+                        None => Outcome::Unread,
+                        // A folder gone since it was read is not measured: it is forgotten.
+                        Some((path, _)) if path.symlink_metadata().is_err() => Outcome::Gone,
+                        Some((path, outputs)) => Outcome::Measured(counts.enter(|| {
                             let _place = limiter.take();
                             super::folder(&*built.measure, &path, &outputs)
-                        }))
-                    });
-                    (folder.clone(), measured)
+                        })),
+                    };
+                    (folder.clone(), outcome)
                 })
             })
             .collect();
@@ -463,4 +484,24 @@ fn measure_each(
             })
             .collect()
     })
+}
+
+/// **How one folder's measure went.**
+enum Outcome {
+    Measured(super::Measured),
+    /// The sweep has not read it yet (no `--ignored` reading): it stays not measured until it
+    /// has.
+    Unread,
+    /// It is no longer there.
+    Gone,
+}
+
+/// Forgets `folder` everywhere the worker keeps it: it is gone.
+fn forget(kept: &mut Kept, queue: &mut Queue, folder: &Folder) {
+    queue.forget(folder);
+    kept.readings.remove(folder);
+    kept.fresh.remove(folder);
+    if let Some(sizes) = &mut kept.sizes {
+        sizes.forget(folder);
+    }
 }

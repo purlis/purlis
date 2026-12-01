@@ -148,7 +148,7 @@ impl Steps for Recording {
         Swept::default()
     }
 
-    fn measure(&self, _: &Swept, limiter: &Limiter) {
+    fn measure(&self, _: &Pending, _: &Swept, limiter: &Limiter) {
         self.0
             .lock()
             .unwrap()

@@ -128,6 +128,8 @@ fn labels<R: Runtime>(app: &AppHandle<R>, going: Option<&str>) -> Vec<String> {
 /// Tells every window which windows there are now.
 pub(crate) fn tell_windows_changed<R: Runtime>(app: &AppHandle<R>, going: Option<&str>) {
     let _ = app.emit(WINDOWS_CHANGED, labels(app, going));
+    // And the measure workers, which pause while every window is hidden (D2, R-254).
+    crate::measure::windows_changed_but(app, going);
 }
 
 /// Writes the arrangement down, as a window's own report of its tabs does.

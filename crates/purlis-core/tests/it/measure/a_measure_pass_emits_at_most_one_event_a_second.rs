@@ -64,7 +64,7 @@ fn a_measure_pass_emits_at_most_one_event_a_second() {
     .unwrap();
     clock.until_waiting(begun + 1);
 
-    then_idle(&clock, || worker.swept(&readings(&names)));
+    then_idle(&clock, || worker.swept(&readings(&names), &[]));
     assert_eq!(
         measure.1.load(Ordering::SeqCst),
         FOLDERS,

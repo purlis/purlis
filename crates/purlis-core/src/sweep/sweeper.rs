@@ -340,8 +340,8 @@ pub trait Steps: Send + Sync {
     ) -> Swept;
     /// **The measure pass** (D2): hands the measure worker what the sweep read of each folder,
     /// its `--ignored` reading, so its `du` runs through the same limiter and starts no git.
-    fn measure(&self, swept: &Swept, limiter: &Limiter) {
-        let _ = (swept, limiter);
+    fn measure(&self, pending: &Pending, swept: &Swept, limiter: &Limiter) {
+        let _ = (pending, swept, limiter);
     }
 }
 
@@ -385,9 +385,14 @@ impl Steps for Real {
         )
     }
 
-    fn measure(&self, swept: &Swept, _: &Limiter) {
+    fn measure(&self, pending: &Pending, swept: &Swept, _: &Limiter) {
         if let Some(worker) = &self.measure {
-            worker.swept(&swept.ignored);
+            // A run of every folder read each of its workspaces whole.
+            let whole: Vec<String> = match &pending.scope {
+                Scope::Every { ws } => ws.clone(),
+                Scope::Folders(_) => Vec::new(),
+            };
+            worker.swept(&swept.ignored, &whole);
         }
     }
 }
@@ -685,7 +690,7 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
             let swept = counts.enter(|| {
                 steps.recover(&limiter);
                 let swept = steps.sweep(&pending, &limiter, &stopped, &heard);
-                steps.measure(&swept, &limiter);
+                steps.measure(&pending, &swept, &limiter);
                 swept
             });
             schedule.ran(&swept, Timestamp::read(time));

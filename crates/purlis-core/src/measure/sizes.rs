@@ -112,6 +112,11 @@ impl Sizes {
         self.folders.insert(folder, sizes);
     }
 
+    /// Forgets `folder`'s figures: it is gone.
+    pub fn forget(&mut self, folder: &Folder) {
+        self.folders.remove(folder);
+    }
+
     /// Marks `folder` as due to be measured again, keeping its figures until it is.
     pub fn mark_dirty(&mut self, folder: &Folder) {
         if let Some(sizes) = self.folders.get_mut(folder) {

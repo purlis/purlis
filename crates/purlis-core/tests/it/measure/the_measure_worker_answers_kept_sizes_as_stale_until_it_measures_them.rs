@@ -53,7 +53,7 @@ fn the_measure_worker_answers_kept_sizes_as_stale_until_it_measures_them() {
     );
     assert_eq!(measure.walked().len(), 0, "before any du");
 
-    then_idle(&clock, || worker.swept(&readings(&["lane"])));
+    then_idle(&clock, || worker.swept(&readings(&["lane"]), &[]));
 
     assert!(
         matches!(

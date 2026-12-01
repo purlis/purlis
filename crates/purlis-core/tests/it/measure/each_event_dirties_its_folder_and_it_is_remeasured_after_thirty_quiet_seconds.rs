@@ -23,7 +23,7 @@ fn each_event_dirties_its_folder_and_it_is_remeasured_after_thirty_quiet_seconds
     let shown = Shown::new();
     let worker = worker(&p.plane, &clock, &measure, &shown, Carried::default(), None);
     then_idle(&clock, || worker.set_view_open(true));
-    then_idle(&clock, || worker.swept(&readings(&["lane", "other"])));
+    then_idle(&clock, || worker.swept(&readings(&["lane", "other"]), &[]));
     assert_eq!(measure.walks_of(&p.plane, "lane"), 1, "the launch pass");
     assert_eq!(measure.walks_of(&p.plane, "other"), 1, "the launch pass");
 

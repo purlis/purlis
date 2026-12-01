@@ -24,7 +24,7 @@ fn du_reads_one_walk_per_folder_under_a_twenty_chat_event_script() {
     let shown = Shown::new();
     let worker = worker(&p.plane, &clock, &measure, &shown, Carried::default(), None);
     then_idle(&clock, || worker.set_view_open(true));
-    then_idle(&clock, || worker.swept(&readings(&PIECES)));
+    then_idle(&clock, || worker.swept(&readings(&PIECES), &[]));
     for piece in PIECES {
         assert_eq!(
             measure.walks_of(&p.plane, piece),

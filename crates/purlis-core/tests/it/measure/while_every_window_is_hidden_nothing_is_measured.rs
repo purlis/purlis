@@ -36,7 +36,7 @@ fn while_every_window_is_hidden_nothing_is_measured() {
         let scope = counting::carried();
         let worker = worker(&p.plane, &clock, &measure, &shown, scope.clone(), None);
         let first = scope.snapshot();
-        then_idle(&clock, || worker.swept(&readings(&["lane", "other"])));
+        then_idle(&clock, || worker.swept(&readings(&["lane", "other"]), &[]));
         then_idle(&clock, || {
             worker.dirtied(folder("lane"), Cause::ToolCallEnded)
         });

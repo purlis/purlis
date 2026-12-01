@@ -3146,15 +3146,32 @@ impl Held {
             .unwrap_or_default()
     }
 
-    /// **The folders a chat is mid-turn in** (design §7.1's `can_go_build_outputs`): each open
-    /// chat's working folder, where it is in its turn now (`Held::mid_turn_in`'s reading).
-    pub fn mid_turn_folders(&self) -> Vec<PathBuf> {
-        self.chats
-            .open_now()
-            .into_iter()
-            .filter(|open| self.board().glance(open.session).in_its_turn())
-            .filter_map(|open| open.cwd)
-            .collect()
+    /// **The branch folders a chat is mid-turn in** (design §7.1's `can_go_build_outputs`), read
+    /// as [`Self::mid_turn_in`] reads who is in a turn: each open chat in its turn, at the folder
+    /// its harness last said it works in, else where it was started. A chat in its turn that is
+    /// in no branch folder, or whose folder is not known, may be writing in any of them:
+    /// [`crate::reposmodel::MidTurn::everywhere`].
+    pub fn mid_turn_folders(&self) -> crate::reposmodel::MidTurn {
+        let mut mid_turn = crate::reposmodel::MidTurn::default();
+        for open in self.chats.open_now() {
+            if !self.board().glance(open.session).in_its_turn() {
+                continue;
+            }
+            let at = self.chats.folder_now(open.session).or(open.cwd);
+            let folder = at
+                .as_deref()
+                .and_then(|at| purlis_core::worktree::locate(&self.root, at))
+                .filter(|at| !at.piece.is_empty())
+                .and_then(|at| {
+                    purlis_core::worktree::path_for(&self.root, &at.workspace, &at.repo, &at.piece)
+                        .ok()
+                });
+            match folder {
+                Some(folder) => mid_turn.folders.push(folder),
+                None => mid_turn.everywhere = true,
+            }
+        }
+        mid_turn
     }
 
     /// Tells its sweeper `trigger` for `scope`, which it runs on its own thread; `None` where it

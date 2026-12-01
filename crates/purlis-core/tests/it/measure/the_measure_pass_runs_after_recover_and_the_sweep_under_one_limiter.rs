@@ -74,9 +74,9 @@ impl Steps for Probing {
         }
     }
 
-    fn measure(&self, swept: &Swept, _: &Limiter) {
+    fn measure(&self, _: &Pending, swept: &Swept, _: &Limiter) {
         self.probe.said("measure");
-        self.worker.swept(&swept.ignored);
+        self.worker.swept(&swept.ignored, &[]);
     }
 }
 

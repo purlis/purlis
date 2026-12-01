@@ -606,7 +606,9 @@ fn read_one(
                 Some(read) => read,
                 // Kept before its files were read (a running task, git's lock, a holder not
                 // known, the stand): its one `status --ignored` alone, so the measure has its
-                // build outputs too. prune measures nothing, and reads none.
+                // build outputs too and starts no git of its own (D28.17 as amended: the open
+                // read's budget counts it, `the_open_read_starts_at_most_k_…_kept_early`).
+                // prune measures nothing, and reads none.
                 None if !prune => ignored_alone(plane, &item.folder),
                 None => None,
             };
@@ -718,7 +720,8 @@ fn judged(
     );
     let held_by = match holder {
         None => None,
-        // Who holds it cannot be told: kept, and nothing else is read (D28.14).
+        // Who holds it cannot be told: kept, and nothing else of it is judged (D28.14). Its
+        // `--ignored` paths alone are read after, for the measure (D28.17, amended).
         Some(finished::held::Holder::NotKnown(why)) => {
             return Judged::Stays(PruneKept::HeldOpen(why));
         }

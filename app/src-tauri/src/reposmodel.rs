@@ -45,18 +45,29 @@ pub(crate) fn assembled(seen: Option<&Seen>) -> ReposModel {
 pub(crate) struct Measured {
     /// Each folder's size, as measured.
     pub(crate) sizes: BTreeMap<Folder, Size>,
-    /// The folders a chat is mid-turn in, by its working folder.
-    pub(crate) mid_turn: Vec<PathBuf>,
+    /// The folders a chat is mid-turn in.
+    pub(crate) mid_turn: MidTurn,
+}
+
+/// **Where chats are mid-turn**: in these branch folders, or, for a chat in its turn in none of
+/// them (at a clone, the workspace or the plane root), possibly in any.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct MidTurn {
+    pub(crate) folders: Vec<PathBuf>,
+    pub(crate) everywhere: bool,
 }
 
 impl Measured {
-    /// Whether a chat is mid-turn in `row`'s folder: one works at it or below it.
+    /// Whether a chat may be mid-turn in `row`'s folder: one works at it or below it, or one in
+    /// its turn is somewhere that could be any folder.
     fn mid_turn_in(&self, row: &FolderRow) -> bool {
-        row.path.as_deref().is_some_and(|path| {
-            self.mid_turn
-                .iter()
-                .any(|cwd| cwd.starts_with(Path::new(path)))
-        })
+        self.mid_turn.everywhere
+            || row.path.as_deref().is_some_and(|path| {
+                self.mid_turn
+                    .folders
+                    .iter()
+                    .any(|at| at.starts_with(Path::new(path)))
+            })
     }
 }
 

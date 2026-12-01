@@ -560,7 +560,11 @@ fn no_limit_literal_outside_limits() {
             "a number outside Limits::default; take it from sweep::Limits (R-002):\n{}",
             found.join("\n")
         );
-        assert!(!rest.is_empty(), "{file} holds Limits::default");
+        // `sweep.rs` holds `Limits::default`; every other file holds no number at all.
+        assert!(
+            !rest.is_empty() || file != "src/sweep.rs",
+            "{file} holds Limits::default"
+        );
     }
 
     let fields = [

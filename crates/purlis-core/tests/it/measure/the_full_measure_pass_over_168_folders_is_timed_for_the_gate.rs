@@ -48,7 +48,7 @@ fn the_full_measure_pass_over_168_folders_is_timed_for_the_gate() {
     );
     println!("fixture built: the pass starts");
 
-    then_idle(&clock, || worker.swept(&readings(&names)));
+    then_idle(&clock, || worker.swept(&readings(&names), &[]));
 
     assert_eq!(measure.walked().len(), 168);
     println!("the pass ended: 168 folders walked");

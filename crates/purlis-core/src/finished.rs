@@ -251,7 +251,11 @@ pub fn read(
         Err(why) => return unread(why.to_string()),
     };
     let Some(changes) = risk.changes else {
-        return unread(format!("git would not say what {repo} · {piece} holds"));
+        // Its ignored paths were read with the rest: the measure still has them.
+        return Read {
+            ignored: risk.ignored,
+            ..unread(format!("git would not say what {repo} · {piece} holds"))
+        };
     };
     let hidden = crate::guest::hidden_by_purlis(&found.path);
     let changes: Vec<String> = changes

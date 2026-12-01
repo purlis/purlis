@@ -8,6 +8,7 @@
 use purlis_core::forge::budget::VirtualClock;
 use purlis_core::sweep::{Folder, Timestamp};
 
+mod a_folder_gone_is_forgotten_and_one_cut_again_is_measured_anew;
 mod a_measure_pass_emits_at_most_one_event_a_second;
 mod a_trash_deletion_still_reads_free_space_while_hidden;
 mod du_reads_one_walk_per_folder_under_a_twenty_chat_event_script;

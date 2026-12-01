@@ -67,12 +67,22 @@ pub(crate) fn shown() -> &'static Arc<Shown> {
 /// **A window was shown or hidden**: the one place the signal is set, from whether any of the
 /// app's windows is visible now. Called wherever the app shows or hides one.
 pub(crate) fn windows_changed<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    windows_changed_but(app, None);
+}
+
+/// **A window was made or is going** (`windows::tell_windows_changed`): as
+/// [`windows_changed`], leaving out the window `going`.
+pub(crate) fn windows_changed_but<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    going: Option<&str>,
+) {
     use tauri::Manager;
     note_windows(
         shown(),
         app.windows()
             .iter()
             .filter(|(label, _)| crate::windows::is_charter_window(label))
+            .filter(|(label, _)| Some(label.as_str()) != going)
             .map(|(_, window)| window.is_visible().unwrap_or(true)),
     );
 }

@@ -441,7 +441,10 @@ fn a_row_carries_the_size_its_worker_measured_and_a_mid_turn_folder_is_out_of_ca
     };
     let measured = super::Measured {
         sizes: [(folder("quiet"), known(2e9)), (folder("busy"), known(5e9))].into(),
-        mid_turn: vec![std::path::PathBuf::from("/plane/.worktrees/api/busy/app")],
+        mid_turn: super::MidTurn {
+            folders: vec![std::path::PathBuf::from("/plane/.worktrees/api/busy/app")],
+            everywhere: false,
+        },
     };
 
     let model = super::assembled_with(Some(&seen), &measured);
@@ -458,4 +461,16 @@ fn a_row_carries_the_size_its_worker_measured_and_a_mid_turn_folder_is_out_of_ca
         "the folder a chat is mid-turn in is out"
     );
     assert_eq!(alpha.totals.bytes, Some(70e9));
+
+    // A chat in its turn at the plane's root may be writing in any folder: none's outputs can
+    // go.
+    let anywhere = super::Measured {
+        mid_turn: super::MidTurn {
+            folders: Vec::new(),
+            everywhere: true,
+        },
+        ..measured
+    };
+    let model = super::assembled_with(Some(&seen), &anywhere);
+    assert_eq!(model.workspaces[0].totals.can_go_build_outputs, Some(0.0));
 }
