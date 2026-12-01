@@ -27,6 +27,8 @@ use serde::Serialize;
 
 use crate::sweep::{BranchFate, Folder, Kept, Removal, RemovedWhy, SetAsideWhy};
 
+pub mod changed;
+
 /// **The model the Repos view draws** (design §7.1).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]

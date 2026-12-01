@@ -1,0 +1,243 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+use jiff::Timestamp;
+
+use super::*;
+use crate::reposmodel::{
+    CloneState, Counts, FolderState, MergeWatchState, ReadState, RepoFolders, RowKind, RowWords,
+    Size, Totals, WorkspaceRepos, row_id,
+};
+use crate::sweep::{Because, Removal};
+
+fn at(seconds: i64) -> Timestamp {
+    Timestamp::from_second(1_764_000_000 + seconds).expect("a time")
+}
+
+/// `repo`'s row of `branch`, in `state`.
+fn a_row(repo: &str, branch: &str, state: FolderState) -> FolderRow {
+    FolderRow {
+        id: row_id(RowKind::Branch, repo, Some(branch), None).expect("an id"),
+        kind: RowKind::Branch,
+        repo: repo.to_owned(),
+        piece: Some(format!("{branch}-0000")),
+        branch: Some(branch.to_owned()),
+        path: Some(format!("/plane/.worktrees/{repo}/{branch}")),
+        title: None,
+        state,
+        reasons: vec![],
+        size: Size::NotMeasured,
+        untouched_since: None,
+        owner: None,
+        last_commit: None,
+        request: None,
+        ahead: None,
+        behind: None,
+        changed: None,
+        settling: None,
+        busy: None,
+        words: RowWords::default(),
+        working: None,
+    }
+}
+
+fn proposed() -> FolderState {
+    FolderState::Finished(Removal::Proposed(Because::NotChosenYet))
+}
+
+/// A workspace of one repo, `api`, holding `rows`.
+fn workspace(name: &str, read: ReadState, rows: Vec<FolderRow>) -> WorkspaceRepos {
+    WorkspaceRepos {
+        workspace: name.to_owned(),
+        read,
+        totals: Totals {
+            folders: u32::try_from(rows.len()).expect("few"),
+            ..Totals::default()
+        },
+        counts: Counts::default(),
+        repos: vec![RepoFolders {
+            repo: "api".to_owned(),
+            clone: CloneState::Cloned,
+            subtotal: Totals::default(),
+            head: None,
+            folders: rows,
+        }],
+        removed: vec![],
+        earlier: 0,
+        notices: vec![],
+    }
+}
+
+fn model(workspaces: Vec<WorkspaceRepos>) -> ReposModel {
+    ReposModel {
+        workspaces,
+        disks: vec![],
+        proposal: None,
+        merge_watch: MergeWatchState::NotYet,
+        generation: 0,
+        view_is_mounted: false,
+    }
+}
+
+fn read() -> ReadState {
+    ReadState::Read { at: at(5) }
+}
+
+fn gone(workspace: &str, row: &FolderRow) -> RowGone {
+    RowGone {
+        workspace: workspace.to_owned(),
+        id: row.id.clone(),
+        removed: None,
+    }
+}
+
+fn upserted(workspace: &str, row: &FolderRow) -> RowUpserted {
+    RowUpserted {
+        workspace: workspace.to_owned(),
+        row: row.clone(),
+    }
+}
+
+/// Every key anywhere in `value`.
+fn keys(value: &serde_json::Value, into: &mut Vec<String>) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, inner) in map {
+                into.push(key.clone());
+                keys(inner, into);
+            }
+        }
+        serde_json::Value::Array(items) => items.iter().for_each(|item| keys(item, into)),
+        _ => {}
+    }
+}
+
+#[test]
+fn a_row_upserted_then_gone_in_one_window_is_only_in_rows_gone() {
+    // R-302: the emitter compares the model it last sent with the one now, so a key is in one
+    // list, by its last state.
+    let (a, b) = (
+        a_row("api", "a", FolderState::Unfinished),
+        a_row("api", "b", FolderState::Unfinished),
+    );
+    let sent = model(vec![workspace("alpha", read(), vec![a.clone(), b.clone()])]);
+
+    // `a` changed, then went, inside one window.
+    let now = model(vec![workspace("alpha", read(), vec![b.clone()])]);
+    let moved = changes(Some(&sent), &now).expect("a row went");
+    assert_eq!(moved.rows_upserted, vec![]);
+    assert_eq!(moved.rows_gone, vec![gone("alpha", &a)]);
+
+    // `b` went, then came back finished, inside one window.
+    let b_back = a_row("api", "b", proposed());
+    let now = model(vec![workspace("alpha", read(), vec![a.clone(), b_back.clone()])]);
+    let moved = changes(Some(&sent), &now).expect("a row changed");
+    assert_eq!(moved.rows_upserted, vec![upserted("alpha", &b_back)]);
+    assert_eq!(moved.rows_gone, vec![]);
+
+    // The head arrives whole: every count and total, the read state, and no row.
+    let now = model(vec![workspace(
+        "alpha",
+        ReadState::Reading { done: 1, of: 2 },
+        vec![b.clone()],
+    )]);
+    let event = changes(Some(&sent), &now)
+        .expect("a row went")
+        .numbered("/projects/ours".to_owned(), 7);
+    assert_eq!(
+        event.head,
+        ReposModel {
+            generation: 7,
+            ..model(vec![WorkspaceRepos {
+                totals: Totals {
+                    folders: 1,
+                    ..Totals::default()
+                },
+                ..workspace("alpha", ReadState::Reading { done: 1, of: 2 }, vec![])
+            }])
+        }
+    );
+    assert_eq!((event.plane.as_str(), event.generation), ("/projects/ours", 7));
+    assert_eq!(event.removed_upserted, vec![]);
+    assert_eq!(event.removed_gone, Vec::<String>::new());
+    assert_eq!(event.acts, vec![]);
+
+    // On the wire: `{ id, removed }` with `removed` null, and no `private` anywhere.
+    let wire = serde_json::to_value(&event).expect("it serializes");
+    assert_eq!(
+        wire["rows_gone"],
+        serde_json::json!([{ "workspace": "alpha", "id": a.id, "removed": null }])
+    );
+    let mut every = Vec::new();
+    keys(&wire, &mut every);
+    assert!(!every.iter().any(|key| key == "private"), "{every:?}");
+    assert!(
+        [
+            "plane",
+            "generation",
+            "rows_upserted",
+            "rows_gone",
+            "removed_upserted",
+            "removed_gone",
+            "head",
+            "acts"
+        ]
+        .iter()
+        .all(|key| wire.get(key).is_some()),
+        "{wire}"
+    );
+}
+
+#[test]
+fn nothing_moved_is_no_event_and_the_first_sends_every_row_in_order() {
+    let (a, b) = (
+        a_row("api", "a", proposed()),
+        a_row("api", "b", FolderState::Unfinished),
+    );
+    let now = model(vec![workspace("alpha", read(), vec![a.clone(), b.clone()])]);
+    assert_eq!(changes(Some(&now), &now), None, "an event says something");
+    // The generation the window was told is not a change.
+    let numbered = ReposModel {
+        generation: 4,
+        ..now.clone()
+    };
+    assert_eq!(changes(Some(&numbered), &now), None);
+
+    let first = changes(None, &now).expect("the first event");
+    assert_eq!(
+        first.rows_upserted,
+        vec![upserted("alpha", &a), upserted("alpha", &b)]
+    );
+    assert_eq!(first.rows_gone, vec![]);
+}
+
+#[test]
+fn the_head_alone_moving_is_an_event_with_no_rows() {
+    let a = a_row("api", "a", FolderState::NotRead);
+    let sent = model(vec![workspace(
+        "alpha",
+        ReadState::Reading { done: 0, of: 1 },
+        vec![a.clone()],
+    )]);
+    let now = model(vec![workspace("alpha", read(), vec![a])]);
+    let moved = changes(Some(&sent), &now).expect("the head moved");
+    assert_eq!((moved.rows_upserted, moved.rows_gone), (vec![], vec![]));
+    assert_eq!(moved.head.workspaces[0].read, read());
+}
+
+#[test]
+fn one_repos_row_in_two_workspaces_is_two_keys() {
+    // Each workspace holds a clone of its own: `api`'s branch `a` is a row in each.
+    let a = a_row("api", "a", FolderState::Unfinished);
+    let sent = model(vec![
+        workspace("alpha", read(), vec![a.clone()]),
+        workspace("beta", read(), vec![a.clone()]),
+    ]);
+    let now = model(vec![
+        workspace("alpha", read(), vec![a.clone()]),
+        workspace("beta", read(), vec![]),
+    ]);
+    let moved = changes(Some(&sent), &now).expect("beta's row went");
+    assert_eq!(moved.rows_gone, vec![gone("beta", &a)]);
+    assert_eq!(moved.rows_upserted, vec![]);
+}
