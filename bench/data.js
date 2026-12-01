@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796088487398,
+  "lastUpdate": 1796088628045,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -63714,6 +63714,48 @@ window.BENCHMARK_DATA = {
             "value": 101.779263,
             "unit": "ms",
             "extra": "median of 5 runs: 100.893, 101.320, 101.779, 101.976, 104.572 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e5cd90cb43c8b8482f177d830fcf9989be049be3",
+          "message": "Runners: a chat lost on a host too old to name its runner is marked when its recorded runner goes (#8470) (#8503)\n\nA lost chat whose host named no runner (LostChat.on is None) is marked Runner gone by its\nchatsOnPools record, through #8464's pools::chat_s_runner_gone, when the window ends links to\ngone runners and when a branch fetch lets go of a host whose draining runner left the list.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QDKWS0FK90QMH2Y49T992R\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T00:44:39Z",
+          "tree_id": "5b4aa90807ba117a421b0924e0c972f71ff3b2aa",
+          "url": "https://github.com/purlis/purlis/commit/e5cd90cb43c8b8482f177d830fcf9989be049be3"
+        },
+        "date": 1796088613940,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7202685,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.694, 0.715, 0.720, 0.722, 0.738 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3136435,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.280, 16.286, 16.314, 16.586, 16.656 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.058798,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.314, 101.786, 102.059, 102.399, 102.476 ms"
           }
         ]
       }
