@@ -138,6 +138,12 @@ pub(crate) fn watch_moved(folders: &[PathBuf]) {
     }
 }
 
+/// **The branch watch heard `branches` move** (`branchwatch.rs`, FD-11): each branch folder
+/// is marked in the worker of its project.
+pub(crate) fn branches_moved(branches: &[crate::branchwatch::WatchedBranch]) {
+    let _ = branches;
+}
+
 /// **Chat `session` of `held` did something that moves its folder** (R-252): its turn ended
 /// (each tool call of the turn has, and no hook the app hears tells them one by one), or the
 /// chat ended. Its folder is the one its harness last said it works in.

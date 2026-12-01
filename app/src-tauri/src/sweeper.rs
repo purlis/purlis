@@ -190,6 +190,8 @@ fn measure_worker(
         limits: purlis_core::sweep::Limits::default(),
         // The window's `repos-model-changed` is V2.5's emitter, which takes this.
         changed: None,
+        // Linux's watch covers only the folders git knows (`branchwatch.rs`): the timer too.
+        timer_fallback: cfg!(target_os = "linux"),
     };
     #[cfg(test)]
     let started = match counts.cloned() {

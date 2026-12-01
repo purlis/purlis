@@ -113,6 +113,9 @@ pub struct Built {
     /// [`Limits::coalesce_measuring`] on the injected clock, however many folders a pass
     /// measures. The app's `repos-model-changed` emitter (V2.5) is its caller's.
     pub changed: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// **The timer as the fallback** (R-252, D5.4): on Linux the watch covers only the folders
+    /// git knows, so every [`Limits::timer`] each folder is marked, measured at the pace.
+    pub timer_fallback: bool,
 }
 
 /// What the thread is told, in order.
@@ -307,9 +310,21 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
     let mut queue = Queue::new(built.limits.clone());
     let mut launched = false;
     let mut telling = Telling::default();
+    // Linux's fallback (D5.4): every folder marked once per timer period.
+    let mut timer = built
+        .timer_fallback
+        .then(|| Timestamp::read(time).after(built.limits.timer));
     while !stopped() {
         let now = Timestamp::read(time);
         telling.when_due(now, &built, shared);
+        if let Some(at) = timer
+            && at <= now
+        {
+            for folder in lock(&shared.kept).readings.keys() {
+                queue.dirtied(folder.clone(), now);
+            }
+            timer = Some(now.after(built.limits.timer));
+        }
         for told in std::mem::take(&mut *lock(&shared.told)) {
             match told {
                 Told::Swept(readings, whole) => {
@@ -383,7 +398,7 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
             continue;
         }
         let woken = || stopped() || told() || built.shown.every_hidden();
-        let next = [queue.next_due(now), telling.due(&built.limits)]
+        let next = [queue.next_due(now), telling.due(&built.limits), timer]
             .into_iter()
             .flatten()
             .min();

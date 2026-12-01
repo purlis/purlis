@@ -135,3 +135,75 @@ fn the_hidden_signal_follows_the_windows_both_ways() {
     super::note_windows(&shown, []);
     assert!(shown.every_hidden(), "no window at all is none shown");
 }
+
+/// A `Measure` that counts its walks, answering 4 KiB a path.
+#[derive(Default)]
+struct Counted(std::sync::atomic::AtomicUsize);
+
+impl Measure for Counted {
+    fn kb(&self, paths: &[PathBuf]) -> Vec<Option<u64>> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        vec![Some(4); paths.len()]
+    }
+}
+
+#[test]
+fn a_move_the_branch_watch_hears_marks_its_folder_in_its_projects_worker() {
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+
+    use purlis_core::forge::budget::VirtualClock;
+    use purlis_core::measure::worker::{Built, Shown, Worker};
+
+    let dir = tempfile::tempdir().unwrap();
+    let plane = std::fs::canonicalize(dir.path()).unwrap();
+    std::fs::write(plane.join("charter.toml"), "schema = 1\n").unwrap();
+    let lane = purlis_core::worktree::path_for(&plane, "alpha", "api", "lane").unwrap();
+    std::fs::create_dir_all(lane.join("target")).unwrap();
+    std::fs::write(lane.join("Cargo.toml"), "[package]\n").unwrap();
+    let clock = Arc::new(VirtualClock::new(1_764_000_000_000, 0));
+    let walks = Arc::new(Counted::default());
+    let begun = clock.waits_begun();
+    let worker = Arc::new(
+        Worker::start(Built {
+            plane: plane.clone(),
+            data: None,
+            time: Arc::clone(&clock) as _,
+            measure: Arc::clone(&walks) as _,
+            volume: Arc::new(purlis_core::measure::FixedVolume::new(1, 2)),
+            shown: Shown::new(),
+            limits: purlis_core::sweep::Limits::default(),
+            changed: None,
+            timer_fallback: false,
+        })
+        .unwrap(),
+    );
+    super::started(&worker);
+    clock.until_waiting(begun + 1);
+    let lane_folder = purlis_core::sweep::Folder {
+        ws: "alpha".to_owned(),
+        repo: "api".to_owned(),
+        piece: "lane".to_owned(),
+    };
+    let idle = |act: &dyn Fn()| {
+        let begun = clock.waits_begun();
+        act();
+        clock.until_waiting(begun + 1);
+    };
+    idle(&|| worker.set_view_open(true));
+    idle(&|| worker.swept(&[(lane_folder.clone(), vec!["target/".to_owned()])].into(), &[]));
+    assert_eq!(walks.0.load(Ordering::SeqCst), 1, "the launch pass");
+
+    idle(&|| {
+        super::branches_moved(&[crate::branchwatch::WatchedBranch {
+            plane: crate::planes::PlaneId::saved_in_the_host(&plane),
+            workspace: "alpha".to_owned(),
+            repo: "api".to_owned(),
+            piece: Some("lane".to_owned()),
+        }]);
+    });
+    assert_eq!(clock.waiting_for(), [30_000], "the folder is due after its quiet");
+    idle(&|| clock.advance(30_000));
+
+    assert_eq!(walks.0.load(Ordering::SeqCst), 2, "marked by the move, measured after its quiet");
+}

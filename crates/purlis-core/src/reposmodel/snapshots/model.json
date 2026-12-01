@@ -15,7 +15,7 @@
         "dormant": null,
         "dormant_can_go": null,
         "dormant_can_go_count": 0,
-        "set_aside_bytes": 0.0,
+        "set_aside_bytes": 15059523809.52381,
         "unmeasured": 0,
         "upper_bound": false
       },
@@ -37,7 +37,7 @@
             "kind": "cloned"
           },
           "subtotal": {
-            "bytes": 180714285714.2858,
+            "bytes": 159630952380.9523,
             "folders": 112,
             "can_go": null,
             "can_go_finished": null,
@@ -45,7 +45,7 @@
             "dormant": null,
             "dormant_can_go": null,
             "dormant_can_go_count": 0,
-            "set_aside_bytes": 0.0,
+            "set_aside_bytes": 10541666666.666666,
             "unmeasured": 0,
             "upper_bound": false
           },
@@ -5420,7 +5420,7 @@
             "kind": "cloned"
           },
           "subtotal": {
-            "bytes": 72285714285.7142,
+            "bytes": 64755952380.95231,
             "folders": 45,
             "can_go": null,
             "can_go_finished": null,
@@ -5428,7 +5428,7 @@
             "dormant": null,
             "dormant_can_go": null,
             "dormant_can_go_count": 0,
-            "set_aside_bytes": 0.0,
+            "set_aside_bytes": 4517857142.857142,
             "unmeasured": 0,
             "upper_bound": false
           },

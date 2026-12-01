@@ -808,8 +808,11 @@ impl FirstReadings {
 /// - `can_go_finished`, the measured size of every Finished folder whose
 ///   [`Removal::goes_now`] is true, so a held or restored folder not worked in since is out;
 /// - `can_go_build_outputs`, the build outputs ([`Kind::Harness`] never among them) of every
-///   other read folder that is there, is not being removed, and that no chat is mid-turn in,
-///   as `mid_turn` says.
+///   other read folder that is there, is not being removed or set aside, and that no chat is
+///   mid-turn in, as `mid_turn` says.
+///
+/// A removing row's bytes are out of every total, and its size is not waited on; a set-aside
+/// row's bytes are `set_aside_bytes`, never `bytes` (R-033).
 ///
 /// Each is `None` while any row it needs is unmeasured, and `bytes` while any read row is. While
 /// any row is not read yet, every `can_go` figure is `None` (never "0 B can go" during the open
@@ -864,6 +867,11 @@ pub fn tally<'a>(
             *count += 1;
         }
         totals.folders += 1;
+        // A removing row is drawn, but its bytes are out of the totals and its size is not
+        // waited on (R-033, D15.1).
+        if matches!(row.state, FolderState::Removing { .. }) {
+            continue;
+        }
         let figures = match &row.size {
             Size::NoFolder => continue,
             Size::NotMeasured | Size::Failed => None,
@@ -876,15 +884,22 @@ pub fn tally<'a>(
         if figures.is_none() {
             totals.unmeasured += 1;
         }
-        bytes = add(bytes, figures.map(|(total, _)| total));
         match &row.state {
+            // A set-aside entry's bytes are its own figure (R-033): not the folders' bytes, and
+            // nothing in it is a build output that can go.
+            FolderState::Finished(Removal::SetAside { .. }) => {
+                if let Some((total, _)) = figures {
+                    totals.set_aside_bytes += total;
+                }
+                continue;
+            }
             FolderState::Finished(removal) if removal.goes_now() => {
                 finished = add(finished, figures.map(|(total, _)| total));
             }
-            FolderState::Removing { .. } => {}
             _ if mid_turn(row) => {}
             _ => outputs = add(outputs, figures.map(|(_, outputs)| outputs)),
         }
+        bytes = add(bytes, figures.map(|(total, _)| total));
     }
     if not_read {
         finished = None;

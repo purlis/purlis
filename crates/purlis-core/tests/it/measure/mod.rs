@@ -13,6 +13,7 @@ mod a_measure_pass_emits_at_most_one_event_a_second;
 mod a_trash_deletion_still_reads_free_space_while_hidden;
 mod du_reads_one_walk_per_folder_under_a_twenty_chat_event_script;
 mod each_event_dirties_its_folder_and_it_is_remeasured_after_thirty_quiet_seconds;
+mod on_linux_the_timer_marks_every_folder_the_watch_cannot_hear;
 mod prune_dry_run_prints_each_folders_size_from_the_cache;
 mod the_full_measure_pass_over_168_folders_is_timed_for_the_gate;
 mod the_measure_pass_runs_after_recover_and_the_sweep_under_one_limiter;
@@ -138,6 +139,7 @@ pub(super) fn worker(
         shown,
         counts,
         data,
+        false,
     )
 }
 
@@ -149,6 +151,7 @@ pub(super) fn worker_with(
     shown: &Arc<Shown>,
     counts: Carried,
     data: Option<&Path>,
+    timer_fallback: bool,
 ) -> Worker {
     let begun = clock.waits_begun();
     let worker = Worker::start_counted(
@@ -161,6 +164,7 @@ pub(super) fn worker_with(
             shown: Arc::clone(shown),
             limits: Limits::default(),
             changed: None,
+            timer_fallback,
         },
         counts,
     )

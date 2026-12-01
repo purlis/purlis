@@ -44,6 +44,7 @@ fn a_trash_deletion_still_reads_free_space_while_hidden() {
         &shown,
         Carried::default(),
         None,
+        false,
     );
     clock.advance(5 * MINUTE);
     assert_eq!(

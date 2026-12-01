@@ -109,6 +109,7 @@ fn the_measure_pass_runs_after_recover_and_the_sweep_under_one_limiter() {
                 shown: Shown::new(),
                 limits: Limits::default(),
                 changed: None,
+                timer_fallback: false,
             },
             Carried::default(),
         )
