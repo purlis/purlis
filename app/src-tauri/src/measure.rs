@@ -147,7 +147,7 @@ pub(crate) fn chat_moved(held: &crate::planes::Held, session: u32, cause: Cause)
 /// The branch folder of the project at `plane` that `path` is in, by path alone.
 fn folder_at(plane: &Path, path: &Path) -> Option<Folder> {
     let at = purlis_core::worktree::locate(plane, path)?;
-    (!at.piece.is_empty()).then(|| Folder {
+    (!at.piece.is_empty()).then_some(Folder {
         ws: at.workspace,
         repo: at.repo,
         piece: at.piece,

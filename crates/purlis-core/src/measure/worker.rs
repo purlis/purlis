@@ -301,7 +301,7 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
     if let Some(sizes) = &mut sizes {
         sizes.keep_existing(&built.plane);
     }
-    lock(&shared.kept).sizes = Some(sizes.clone().unwrap_or_else(|| Sizes::none()));
+    lock(&shared.kept).sizes = Some(sizes.unwrap_or_else(Sizes::none));
     let mut queue = Queue::new(built.limits.clone());
     let mut launched = false;
     let mut telling = Telling::default();
