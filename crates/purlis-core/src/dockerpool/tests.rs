@@ -3570,6 +3570,84 @@ fn a_pull_is_not_held_to_the_time_of_a_read() {
     );
 }
 
+/// A `docker` that holds no image and whose pull never ends, in `dir`, its pulls held to
+/// `within` (#8489).
+fn a_docker_whose_pull_never_ends(dir: &std::path::Path, within: std::time::Duration) -> Docker {
+    stand_in::program(
+        dir,
+        "docker",
+        "#!/bin/sh\ncase \"$1 $2\" in\n  \
+         'pull '*) exec sleep 60 ;;\n  \
+         *) exit 1 ;;\nesac\n",
+    );
+    Docker::at(dir.join("docker"))
+        .with_settings_in(dir.join("settings"))
+        .pulls_within(within)
+}
+
+/// **A runner image's download that never ends is ended at its time** (#8489): Add pool, Make
+/// it again, a pool's follow and its changes all read the image through [`Docker::declared`],
+/// and a registry that stalls held them for ever.
+#[test]
+fn a_runner_images_download_that_never_ends_is_ended_at_its_time_and_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let docker = a_docker_whose_pull_never_ends(dir.path(), std::time::Duration::from_secs(2));
+    let started = std::time::Instant::now();
+    let why = docker.declared(&image()).unwrap_err();
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "it waited past its time: {:?}",
+        started.elapsed()
+    );
+    assert!(
+        why.0
+            .contains("the runner image's download did not finish within 2 seconds"),
+        "{why}"
+    );
+}
+
+/// **Doctor's download of the runner image is held to the same time** (#8489).
+#[test]
+fn doctors_download_that_never_ends_is_ended_at_its_time_and_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let docker = a_docker_whose_pull_never_ends(dir.path(), std::time::Duration::from_secs(2));
+    let started = std::time::Instant::now();
+    let why = docker.pull(&image()).unwrap_err();
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+    assert!(
+        why.0
+            .contains("the runner image's download did not finish within 2 seconds"),
+        "{why}"
+    );
+}
+
+/// **A download of a runner image is a step of the contract, under way for the Start it is
+/// for** (#8489): what Pool setup's Create reads while it waits, and the log's `image_pull` line.
+#[test]
+fn a_runner_images_download_is_the_image_pull_step_under_way_for_its_start() {
+    use purlis_session_protocol::steps;
+    let dir = tempfile::tempdir().unwrap();
+    let docker = a_docker_whose_pull_never_ends(dir.path(), std::time::Duration::from_secs(3));
+    let id = steps::StartId::mint();
+    // Held for the test's length: a Start that is dropped is over.
+    let _starting = steps::starting(id.clone());
+    let context = steps::current();
+    let pulling = std::thread::spawn(move || context.run(|| docker.declared(&image())));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut seen = None;
+    while seen.is_none() && std::time::Instant::now() < deadline {
+        seen = steps::under_way_for(&id);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(seen, Some("image_pull"));
+    assert!(pulling.join().unwrap().is_err());
+    assert_eq!(
+        steps::under_way_for(&id),
+        None,
+        "it is not under way once it ends"
+    );
+}
+
 /// A `docker` whose every run is logged in `dir/log`, that never answers an inspect or an
 /// `info`, and pulls at once.
 fn a_docker_that_never_answers_a_read(dir: &std::path::Path) -> Docker {

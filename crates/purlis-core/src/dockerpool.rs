@@ -2753,8 +2753,11 @@ pub struct Docker {
     settings_in: Option<std::path::PathBuf>,
     /// How long each run that only reads may take (an inspect, a version, a list): [`READS_WITHIN`]
     /// unless a caller holds it to another time ([`Docker::within`]). A run that changes
-    /// something (a pull, a make, a start, a removal) takes as long as it takes.
+    /// something (a make, a start, a removal) takes as long as it takes, but a pull.
     reads_within: std::time::Duration,
+    /// How long a download of a runner image may take: [`PULL_WITHIN`] unless a caller holds it
+    /// to another time ([`Docker::pulls_within`]).
+    pulls_within: std::time::Duration,
     /// The socket of a pool's forward to an engine on another machine (#6266), where this
     /// `docker` is that pool's: each run's engine.
     forwarded: Option<std::path::PathBuf>,
@@ -2967,6 +2970,16 @@ fn docker_step(args: &[String]) -> &'static str {
     }
 }
 
+/// **How long a download of a runner image may take** (#8489): it is hundreds of megabytes, and
+/// the registry is reached from the engine's machine. One still going then is ended and refused,
+/// so a registry that stalls holds up no Add pool, Make it again, follow or doctor's fix for ever.
+///
+/// A fixed time, not a stall bound like a code send's (`STALLS_AFTER`, #3070): `docker pull`
+/// says nothing of the bytes it has moved where its output is not a terminal, and they are read
+/// only from the engine's own API, which purlis does not speak (ADR 0123, amended 2026-11-14).
+/// #8489 keeps that open.
+pub const PULL_WITHIN: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
 /// **How long each `docker` run that only reads may take** (#3546): an inspect, an `info`, a
 /// list, a runner's version. One still running then is ended and refused, saying it did not
 /// answer, so a wedged engine holds up no pool surface that asks it.
@@ -3153,6 +3166,7 @@ impl Docker {
             program: program.into(),
             settings_in: None,
             reads_within: READS_WITHIN,
+            pulls_within: PULL_WITHIN,
             forwarded: None,
             reach: None,
             tls: None,
@@ -3182,6 +3196,14 @@ impl Docker {
     #[must_use]
     pub fn within(mut self, within: std::time::Duration) -> Docker {
         self.reads_within = within;
+        self
+    }
+
+    /// **This `docker`, each download of a runner image held to `within`** rather than
+    /// [`PULL_WITHIN`] (#8489): one still going when it is up is ended and refused.
+    #[must_use]
+    pub fn pulls_within(mut self, within: std::time::Duration) -> Docker {
+        self.pulls_within = within;
         self
     }
 
@@ -3554,6 +3576,35 @@ impl Docker {
             }))
         })?;
         Ok(ran)
+    }
+
+    /// **Downloads `image` by its digest, held to its time** ([`PULL_WITHIN`], #8489), as the
+    /// contract's `image_pull` step: what a Start or Pool setup's Create reads while it waits.
+    fn pulled(&self, image: &Image) -> Result<(), Refused> {
+        let mut step =
+            purlis_session_protocol::steps::begin(purlis_session_protocol::steps::Name::ImagePull);
+        let ran = self.ran_prepared(
+            &self.prepared()?,
+            &["pull".into(), "--quiet".into(), image.as_str().into()],
+            None,
+            MOST_INSPECTED,
+            Some(self.pulls_within),
+        );
+        match ran {
+            Ok(_) => {
+                step.done();
+                Ok(())
+            }
+            Err(Failed::Late(_)) => {
+                step.found(purlis_session_protocol::steps::Cause::TimedOut);
+                Err(refused(format!(
+                    "the runner image's download did not finish within {}, so purlis ended it: \
+                     its registry or the Docker engine may be stuck",
+                    crate::askwait::how_long(self.pulls_within)
+                )))
+            }
+            Err(Failed::Refused(why)) => Err(why),
+        }
     }
 
     fn json(&self, args: &[&str], what: &str) -> Result<serde_json::Value, Refused> {
