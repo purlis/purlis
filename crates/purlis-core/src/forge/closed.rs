@@ -24,7 +24,7 @@
 
 use serde_json::Value;
 
-use super::backend::read_reply;
+use super::backend::{malformed, read_reply};
 use super::pr::{Closed, Polled};
 use super::transport::{Call, Reply};
 use super::{ForgeError, Kind, LIST_TIMEOUT, quote};
@@ -69,8 +69,7 @@ pub fn read(kind: Kind, reply: &Reply, doing: &str) -> Result<Polled<Vec<Closed>
     if reply.status == Some(304) {
         return Ok(Polled::Unchanged);
     }
-    let page = read_reply(reply)
-        .map_err(|e| ForgeError::new(format!("{doing}: the forge answered malformed JSON: {e}")))?;
+    let page = read_reply(reply).map_err(|e| malformed(kind, reply, doing, &e))?;
     let Some(entries) = page.as_array() else {
         return Err(ForgeError::new(format!(
             "{doing}: the forge answered something other than a list"

@@ -1430,6 +1430,27 @@ fn first_line(out: &str) -> String {
     format!("\"{line}\"")
 }
 
+/// The error for `answer`, which `kind`'s transport handed back as malformed JSON: which CLI said
+/// it, with its version, since a CLI's answer has no HTTP status (#6960), and its first line.
+pub(super) fn malformed(
+    kind: Kind,
+    answer: &Reply,
+    doing: &str,
+    e: &serde_json::Error,
+) -> ForgeError {
+    let version = match answer.status {
+        None => super::cli::version(kind)
+            .map(|version| format!(" ({version})"))
+            .unwrap_or_default(),
+        Some(_) => String::new(),
+    };
+    ForgeError::new(format!(
+        "{doing}: {}{version} answered malformed JSON: {e}; its first line: {}",
+        kind.cli(),
+        first_line(&answer.out)
+    ))
+}
+
 /// A forge and the transports its requests take: what both backends are built on.
 pub(super) struct Asker {
     pub(super) forge: Forge,
@@ -1484,20 +1505,7 @@ impl Asker {
                 format!("{doing} failed: {}", answer.said(kind)),
             ));
         }
-        read_json(&answer.out, answer.status).map_err(|e| {
-            // A CLI's answer has no HTTP status: say which CLI it was (#6960).
-            let version = match answer.status {
-                None => super::cli::version(kind)
-                    .map(|version| format!(" ({version})"))
-                    .unwrap_or_default(),
-                Some(_) => String::new(),
-            };
-            ForgeError::new(format!(
-                "{doing}: {}{version} answered malformed JSON: {e}; its first line: {}",
-                kind.cli(),
-                first_line(&answer.out)
-            ))
-        })
+        read_json(&answer.out, answer.status).map_err(|e| malformed(kind, &answer, doing, &e))
     }
 
     /// Send a write and keep the forge's refusal apart from a transport that could not answer:
