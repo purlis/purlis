@@ -3146,34 +3146,30 @@ impl Hosting {
         Ok(Answer::Done)
     }
 
-    /// Every harness and shell `project` still has, running or ended, at the place the link
-    /// `peer` came on holds it, which it must (#2006): what a window that comes back takes back,
-    /// each with the place of the confinement it runs in. Each confinement it answers is named to
-    /// that link (#2444), which may act on it and hear it from then on. Its browsers too, to a
-    /// link of 1.39 or later (#2025), each with who drives it; and each program with the note
-    /// the window keeps of it here. A link between hosts is answered only what was opened for the
-    /// window it named, and nothing where it named none (#4271).
     /// **Who is open in `project`** (1.104, H1.1): each chat program it has that no client has
     /// closed, running or ended, as held on this link and opened for the window that asks, by
     /// number. A browser is no chat. Its id only where its start named it, so a minted one is
-    /// matched to no claim.
+    /// matched to no claim. A link between hosts that named no window is refused: it could be
+    /// answered no chat, which would read as nobody open rather than as not known.
     fn open_chats_of(&self, project: &str, peer: &Peer) -> Result<Answer, Refusal> {
         let state = self.state();
         let at = held_by(&state, project, link_of(peer))
             .cloned()
             .ok_or_else(|| no_such_project(project))?;
         let asked_for = opened_by(&state, peer);
+        if asked_for == OpenedBy::Relayed(None) {
+            return Err(Refusal {
+                code: session::NOT_ALLOWED.into(),
+                why: "who is open is answered only to a window, and this link named none".into(),
+            });
+        }
         let mut chats: Vec<session::OpenChat> = state
             .programs
             .iter()
             .filter(|(_, hosted)| {
                 hosted.at == at
                     && hosted.kind != ProgramKind::Browser
-                    && match &asked_for {
-                        OpenedBy::ThisHost => true,
-                        OpenedBy::Relayed(None) => false,
-                        OpenedBy::Relayed(Some(_)) => hosted.opened_by == asked_for,
-                    }
+                    && (asked_for == OpenedBy::ThisHost || hosted.opened_by == asked_for)
             })
             .map(|(id, hosted)| session::OpenChat {
                 chat: hosted.named.then(|| id.clone()),
@@ -3186,6 +3182,13 @@ impl Hosting {
         Ok(Answer::OpenChats(chats))
     }
 
+    /// Every harness and shell `project` still has, running or ended, at the place the link
+    /// `peer` came on holds it, which it must (#2006): what a window that comes back takes back,
+    /// each with the place of the confinement it runs in. Each confinement it answers is named to
+    /// that link (#2444), which may act on it and hear it from then on. Its browsers too, to a
+    /// link of 1.39 or later (#2025), each with who drives it; and each program with the note
+    /// the window keeps of it here. A link between hosts is answered only what was opened for the
+    /// window it named, and nothing where it named none (#4271).
     fn programs_of(&self, project: &str, peer: &Peer) -> Result<Answer, Refusal> {
         let knows_browsers = peer.version() >= session::KNOWS_BROWSERS_TAKEN_BACK;
         let mut state = self.state();

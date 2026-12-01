@@ -138,3 +138,32 @@ fn reads_while_a_call_is_under_way_share_its_answer() {
     assert_eq!(first.join().unwrap(), one_chat());
     assert_eq!(second.join().unwrap(), one_chat());
 }
+
+#[test]
+fn a_call_still_unanswered_a_whole_bound_past_its_own_is_given_up_and_the_host_asked_again() {
+    let clock = a_clock();
+    let ask = asking(&clock);
+    let reading = std::thread::spawn({
+        let ask = Arc::clone(&ask);
+        // The host keeps this call for ever.
+        move || ask.open_chats(std::mem::forget)
+    });
+    clock.until_waiting(1);
+    clock.advance(bound());
+    assert_eq!(
+        reading.join().unwrap().unknown_why,
+        Some(HostUnknown::NotAnswered)
+    );
+
+    clock.advance(bound() - 1);
+    let open = ask.open_chats(|_: Said| panic!("asked again before a whole bound has passed"));
+    assert_eq!(open.unknown_why, Some(HostUnknown::NotAnswered));
+
+    clock.advance(1);
+    let open = ask.open_chats(|said: Said| said(Ok(one_chat())));
+    assert_eq!(
+        open,
+        one_chat(),
+        "the host is asked again, and its answer taken"
+    );
+}

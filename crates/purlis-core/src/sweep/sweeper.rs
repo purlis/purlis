@@ -66,8 +66,9 @@ pub type Said = Box<dyn FnOnce(Result<OpenChats, HostUnknown>) + Send>;
 /// **One call at a time.** A read while a call is under way waits for that call's answer, until
 /// that call's own bound. A read once a call has gone unanswered past its bound reads not known at
 /// once and asks nothing more, so a hung host costs the run one bound, not one for each folder
-/// read; once that call is answered or lost, the next read asks again, and a late answer is never
-/// taken for who is open now.
+/// read; once that call is answered or lost, or a whole further bound has passed with no word of
+/// it, as the next run finds it, the next read asks again, and a late answer is never taken for
+/// who is open now. A call the host never answers costs it at most one more call each two bounds.
 pub struct AskTheHost {
     time: Arc<dyn Time>,
     within: u64,
@@ -106,7 +107,10 @@ impl AskTheHost {
         let (asking, new) = {
             let mut held = self.asking.lock().unwrap_or_else(PoisonError::into_inner);
             match &*held {
-                Some(asking) if asking.said().is_none() => {
+                Some(asking)
+                    if asking.said().is_none()
+                        && self.time.monotonic() < asking.by.saturating_add(self.within) =>
+                {
                     if self.time.monotonic() >= asking.by {
                         return not_answered(HostUnknown::NotAnswered);
                     }

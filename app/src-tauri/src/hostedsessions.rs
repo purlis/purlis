@@ -5847,19 +5847,27 @@ impl SessionHost for HostedSessions {
     }
 
     /// Asked over the link the project is held on now, and only that one: nothing is held or
-    /// dialled for it, so a project not held there yet, or since the host's restart, is
+    /// dialled for it. A project not held there yet has not been answered for
+    /// ([`HostUnknown::NotAnswered`]); one whose link has gone since, as at the host's restart, is
     /// [`HostUnknown::LinkLost`] until the window holds it again.
+    ///
+    /// A pool's runner that keeps the project in its own checkout runs its chats there, where
+    /// none stands in or claims a folder of this machine's: it answers no chat, unasked.
     fn ask_who_is_open(&self, said: purlis_core::sweep::sweeper::Said) {
-        let held = lock(&self.held)
+        if self.kept_on_the_runner {
+            return said(Ok(OpenChats::nobody()));
+        }
+        let Some((on, project)) = lock(&self.held)
             .as_ref()
-            .map(|on| (on.on, on.project.clone()));
+            .map(|on| (on.on, on.project.clone()))
+        else {
+            return said(Err(HostUnknown::NotAnswered));
+        };
         let link = lock(&self.stays_on)
             .clone()
             .or_else(|| self.connection.held_link_of(&self.root));
-        match (held, link) {
-            (Some((on, project)), Some(link)) if link.id == on => {
-                link.ask_who_is_open(&project, said);
-            }
+        match link {
+            Some(link) if link.id == on => link.ask_who_is_open(&project, said),
             _ => said(Err(HostUnknown::LinkLost)),
         }
     }

@@ -695,12 +695,6 @@ pub const VERSION: Version = Version {
     minor: 104,
 };
 
-/// The version that first says who is open in a held project ([`Command::OpenChatsOf`], H1.1).
-pub const KNOWS_OPEN_CHATS: Version = Version {
-    major: 1,
-    minor: 104,
-};
-
 /// The version that first keeps the window's notes of the programs it relays to another host
 /// (#3380): no note of a runner's browser is sent to a host before.
 pub const KNOWS_RELAYED_NOTES: Version = Version {
