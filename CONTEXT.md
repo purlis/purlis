@@ -651,8 +651,9 @@ _Avoid_: removed (that is purlis's own Remove), lost, dead
 A runner purlis no longer keeps whose container and home stay on the Docker engine that made
 them: its pool was made again on the engine trusted now (#6270), or a removal found Docker
 answering as another engine. Its chats end and say so: their conversations are still in its
-home, though purlis never links to it again, and `purlis pool left-behind` lists it. Never said
-to be **Runner gone**. A part of **Runner** (#2587, #8473).
+home, though purlis never links to it again, and `purlis pool left-behind` lists it; removing
+that home deletes them. Never said to be **Runner gone**, and no runner made later takes its name.
+A part of **Runner** (#2587, #8473).
 _Avoid_: gone, lost, orphaned
 
 **Pool forgotten** (a pool):

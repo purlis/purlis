@@ -1204,7 +1204,7 @@ pub fn unreported(held: &Held, chat: u32, _deciding: &Deciding<'_>) {
     let sessions = held.chats().sessions();
     let text = if sessions.lost_with_its_runner(chat) {
         purlis_core::handback::ENDED_WITH_ITS_RUNNER
-    } else if sessions.lost_left_behind(chat) {
+    } else if sessions.lost_left_behind(chat).is_some() {
         purlis_core::handback::ENDED_LEFT_BEHIND
     } else {
         purlis_core::handback::UNREPORTED

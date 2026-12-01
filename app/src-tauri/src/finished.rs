@@ -198,8 +198,9 @@ const WENT_WITH_ITS_RUNNER: &str = "It cannot be reopened: its conversation went
 
 /// Why a task whose runner purlis left behind on another Docker engine has no Reopen (#8473).
 const LEFT_BEHIND_WITH_ITS_RUNNER: &str = "It cannot be reopened here: its conversation is in \
-     the home of its pool's runner, which purlis left behind on another Docker engine and no \
-     longer reaches. `purlis pool left-behind` lists it. Dispatch a new task to go on.";
+     the home volume of its pool's runner, which purlis left behind on another Docker engine and \
+     no longer reaches. `purlis pool left-behind` names that volume; removing it deletes the \
+     conversation. Dispatch a new task to go on.";
 
 /// **Why `record`'s task has no Reopen because of where its runner is** (#4420, #8473), or None.
 fn off_its_runner(record: &Record) -> Option<&'static str> {

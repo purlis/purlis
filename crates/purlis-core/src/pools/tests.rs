@@ -5917,8 +5917,10 @@ fn a_chat_whose_runner_was_left_behind_on_another_engine_is_not_said_gone() {
     let at = |number| where_chat_s_runner_is(config.path(), plane, number);
     assert_eq!(
         at(1),
-        Some(Whereabouts::LeftBehind),
-        "its home is on the engine before"
+        Some(Whereabouts::LeftBehind {
+            home: "purlis-runner-first-old-home".to_owned()
+        }),
+        "its home is on the engine before, named"
     );
     assert!(
         !chat_s_runner_gone(config.path(), plane, 1),
@@ -5929,6 +5931,60 @@ fn a_chat_whose_runner_was_left_behind_on_another_engine_is_not_said_gone() {
     assert!(chat_s_runner_gone(config.path(), plane, 2));
     assert_eq!(at(3), Some(Whereabouts::Kept));
     assert_eq!(at(4), None, "no record of it");
+}
+
+/// **A pool added again under the name of a runner left behind on another engine makes its runner
+/// under a name of its own** (#8473): one name is one runner, so a chat on the new runner, gone for
+/// good later, is never read as left behind with the old one's home, nor one on the old one as gone.
+#[test]
+fn a_pool_added_under_a_name_left_behind_makes_its_runner_under_another_name() {
+    let config = tempfile::tempdir().unwrap();
+    let ours = desktop();
+    let fake = a_docker(&runner_answers());
+    leave_runners_behind(config.path(), &["first"]);
+
+    let name = runners::name_for_a_new_runner(config.path(), "first", "first").unwrap();
+    assert_ne!(name, "first", "not the name left behind");
+    assert!(name.starts_with("first-"), "{name}");
+    makes(&fake, &name, IMAGE_OF_FIRST, &runner_answers());
+    let kept = add_named(
+        config.path(),
+        &fake.docker(),
+        &pool("first", Set::default()),
+        &ours,
+        &name,
+    )
+    .unwrap();
+
+    assert_eq!(kept.name(), name);
+    assert_eq!(kept.pool(), "first", "kept as the pool's runner");
+    assert_eq!(
+        runners::runner_for(config.path(), "first").unwrap().name(),
+        kept.name()
+    );
+    // The new runner goes for good: gone, while the one left behind stays left behind.
+    keep_runners_named(config.path(), &["second"]);
+    let roster = runners::Roster::read(config.path()).unwrap();
+    assert_eq!(roster.of(kept.name()), runners::Whereabouts::Gone);
+    assert!(matches!(
+        roster.of("first"),
+        runners::Whereabouts::LeftBehind { .. }
+    ));
+}
+
+/// **A runner's name is the pool's where no runner left behind has it** (#8473).
+#[test]
+fn a_new_runner_takes_the_name_it_wants_where_no_runner_left_behind_has_it() {
+    let config = tempfile::tempdir().unwrap();
+    assert_eq!(
+        runners::name_for_a_new_runner(config.path(), "first", "first").unwrap(),
+        "first"
+    );
+    leave_runners_behind(config.path(), &["second"]);
+    assert_eq!(
+        runners::name_for_a_new_runner(config.path(), "first", "first").unwrap(),
+        "first"
+    );
 }
 
 /// **A list of runners left behind that can't be read says nothing** (#8473): a runner missing

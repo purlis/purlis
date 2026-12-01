@@ -1320,8 +1320,9 @@ fn tasks_report(
         ),
         true if left_behind => format!(
             "⬢ **`{}` {}: {ENDED_LEFT_BEHIND}** ({whence}), on {whose}. purlis says this, not \
-             that chat. purlis no longer reaches that engine: `purlis pool left-behind` lists the \
-             runner. Dispatch a new task for what it had left to do.",
+             that chat. purlis no longer reaches that engine: `purlis pool left-behind` names \
+             that runner's home volume, where its conversation is. Removing that volume deletes \
+             it. Dispatch a new task for what it had left to do.",
             report.from,
             task.outcome.word(),
         ),
@@ -2431,7 +2432,10 @@ mod tests {
             "{said}"
         );
         assert!(
-            said.contains("`purlis pool left-behind` lists the runner"),
+            said.contains(
+                "`purlis pool left-behind` names that runner's home volume, where its \
+                 conversation is. Removing that volume deletes it."
+            ),
             "{said}"
         );
         assert!(!said.contains("went with it"), "{said}");

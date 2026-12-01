@@ -2486,7 +2486,7 @@ fn a_task_whose_program_ends_with_its_session_host_is_not_failed_and_its_pane_sa
             resumable: true,
             with_the_runner: false,
             pool_forgotten: false,
-            left_behind: false,
+            left_behind_in: None,
         }),
         "failed: it never said its turn ended; it has its conversation to resume"
     );
@@ -2605,7 +2605,7 @@ fn a_chat_that_ended_with_a_gone_runner_is_not_resumable() {
             resumable: false,
             with_the_runner: true,
             pool_forgotten: false,
-            left_behind: false,
+            left_behind_in: None,
         })
     );
 }
@@ -2635,7 +2635,7 @@ fn a_chat_idle_when_its_session_host_ends_is_hibernated_and_resume_starts_it_on_
             resumable: true,
             with_the_runner: false,
             pool_forgotten: false,
-            left_behind: false,
+            left_behind_in: None,
         })
     );
     held.chats().ask_restart(steward).expect("Resume asks");

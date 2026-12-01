@@ -353,7 +353,9 @@ impl RoutedSessions {
         self.shared.dealt.fetch_max(number, Ordering::Relaxed);
         lock(&self.shared.chats).insert(number, pool.to_owned());
         lock(&self.shared.stayed).remove(&number);
-        lock(&self.shared.let_go).remove(&number);
+        // The host a fetch let go of under this number is told of the start too (#8473), once
+        // it is made: it is no longer one `started_on` finds.
+        let let_go = lock(&self.shared.let_go).remove(&number);
         lock(&self.shared.unkept).remove(&number);
         // A chat's fresh runner is its own record's, not the pool's kept chats' (#4569): it goes
         // with the chat, and nothing is owed from it once it went.
@@ -366,6 +368,9 @@ impl RoutedSessions {
         match start(host.as_ref(), number) {
             Ok(started) if started.number() == number => {
                 self.started_on(number, Some(&host));
+                if let Some(let_go) = let_go.filter(|let_go| !Arc::ptr_eq(let_go, &host)) {
+                    let_go.started_elsewhere(number);
+                }
                 Ok(started)
             }
             Ok(started) => {
@@ -1242,8 +1247,9 @@ impl SessionHost for RoutedSessions {
                     .is_some_and(|host| host.lost_with_its_host(id));
                 // No runner is left to ask for one lost with its runner (#8472), nor one purlis
                 // left behind on another engine, which it never links to again (#8473).
-                let with_its_runner = host
-                    .is_some_and(|host| host.lost_with_its_runner(id) || host.lost_left_behind(id));
+                let with_its_runner = host.is_some_and(|host| {
+                    host.lost_with_its_runner(id) || host.lost_left_behind(id).is_some()
+                });
                 if its_runner_went || with_its_runner || !not_known {
                     chats_kept.leave(id);
                 }
@@ -1375,7 +1381,7 @@ impl SessionHost for RoutedSessions {
         }
     }
 
-    fn lost_left_behind(&self, id: u32) -> bool {
+    fn lost_left_behind(&self, id: u32) -> Option<String> {
         match self.host_of(id) {
             Some(host) => host.lost_left_behind(id),
             None => self.here.lost_left_behind(id),

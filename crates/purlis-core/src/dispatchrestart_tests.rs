@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+
+/// The home volume a runner left behind keeps its conversations in, as a test names it.
+const HOME_LEFT: &str = "purlis-runner-builds-home";
 use crate::dispatchrecord::{Asker, Opening, Worker};
 use crate::harness::SessionId;
 use crate::reopen::{HandedFrom, Identity};
@@ -1775,7 +1778,11 @@ fn a_launch_that_finds_a_tasks_runner_left_behind_ends_it_as_left_behind() {
         &record,
         &dispatchrecord::list(&root),
         &|_| false,
-        &|chat| (chat.number == Some(TASK)).then_some(Whereabouts::LeftBehind),
+        &|chat| {
+            (chat.number == Some(TASK)).then_some(Whereabouts::LeftBehind {
+                home: HOME_LEFT.to_owned(),
+            })
+        },
     );
 
     assert_eq!(numbers(&launch.not_resumed), [TASK], "not told to carry on");
@@ -1882,7 +1889,9 @@ fn a_launch_that_finds_a_plain_chats_runner_left_behind_does_not_start_it_again(
     let record = recorded(vec![the_steward()]);
 
     let launch = at_launch_where(&root, &record, &[], &|_| false, &|chat| {
-        (chat.number == Some(STEWARD)).then_some(Whereabouts::LeftBehind)
+        (chat.number == Some(STEWARD)).then_some(Whereabouts::LeftBehind {
+            home: HOME_LEFT.to_owned(),
+        })
     });
 
     assert_eq!(launch.back, record, "it comes back");

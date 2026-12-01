@@ -16,8 +16,8 @@ import { READS, readAgain, useRead } from "./reads";
  * named (#5752). A chat whose host was a pool's runner, gone for good, says that instead:
  * its conversation went with the runner's home, so nothing can be resumed (#4350). One whose
  * runner purlis left behind on another Docker engine says that (#8473): its conversation is still
- * in that runner's home there, which purlis no longer reaches, and `purlis pool left-behind` lists
- * it. It offers
+ * in that runner's home volume there, which it names, and removing that volume deletes it. It
+ * offers
  *
  * - **Resume**: the chat's restart on its conversation (`onRestart`), one click, where it has a
  *   conversation to resume;
@@ -105,10 +105,10 @@ function offItsRunner(lost: LostChat, That: string): { label: string; said: stri
       label: "Pool forgotten",
       said: `${That} ended because its pool was forgotten on this machine. Its runner may still be there, but purlis no longer reaches it from here.`,
     };
-  if (lost.left_behind)
+  if (lost.left_behind_in !== null)
     return {
       label: "Runner left behind",
-      said: `${That} ended because purlis left its pool's runner behind on another Docker engine. Its conversation is still in that runner's home there, which purlis no longer reaches: \`purlis pool left-behind\` lists it.`,
+      said: `${That} ended because purlis left its pool's runner behind on another Docker engine. Its conversation is still there, in that runner's home, the volume ${lost.left_behind_in}, which purlis no longer reaches. Removing that volume deletes the conversation; \`purlis pool left-behind\` lists it.`,
     };
   if (lost.with_the_runner)
     return {

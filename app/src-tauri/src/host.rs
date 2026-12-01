@@ -801,12 +801,13 @@ pub trait SessionHost: Send + Sync {
         false
     }
 
-    /// Whether the host session `id`'s program ended with was a pool's runner purlis left behind
-    /// on another Docker engine (#8473): its home, with the conversation, is still there, though
-    /// purlis never links to it again. Never, where chats run in the window's own process.
-    fn lost_left_behind(&self, id: u32) -> bool {
+    /// **The home volume of the runner session `id`'s program ended with, where purlis left that
+    /// runner behind on another Docker engine** (#8473): the conversation is still in it, though
+    /// purlis never links to that runner again. None otherwise, and where chats run in the
+    /// window's own process.
+    fn lost_left_behind(&self, id: u32) -> Option<String> {
         let _ = id;
-        false
+        None
     }
 
     /// **Chat `id` started on another host of its project** (#8473): it runs there, so it is lost

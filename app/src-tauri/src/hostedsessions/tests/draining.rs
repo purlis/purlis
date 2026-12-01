@@ -11,6 +11,8 @@ use super::*;
 const IMAGE: &str = "ghcr.io/purlis/purlis-runner@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const OLD: &str = "builds";
 const NEW: &str = "builds-01234567";
+/// The home volume of the runner [`OLD`], as `runners-left.json` keeps it once it is left behind.
+const HOME_LEFT: &str = "purlis-runner-builds-home";
 
 /// `runners.json` under `config`: pool `builds`, its runner `builds`, and once it `followed`, that
 /// one draining beside a runner of the pool's image.
@@ -1503,7 +1505,7 @@ fn a_gone_runner_tells_only_the_chats_lost_on_it_and_only_once() {
             LostChat {
                 with_the_runner: false,
                 pool_forgotten: false,
-                left_behind: false,
+                left_behind_in: None,
                 on: Some(on.to_owned()),
             },
         );
@@ -1564,7 +1566,7 @@ fn a_host_let_go_of_as_its_runner_left_the_list_still_marks_the_chats_lost_on_it
         LostChat {
             with_the_runner: false,
             pool_forgotten: false,
-            left_behind: false,
+            left_behind_in: None,
             on: Some(OLD.to_owned()),
         },
     );
@@ -1642,7 +1644,7 @@ fn a_chat_lost_on_a_host_that_named_no_runner_is_marked_as_its_recorded_runner_g
             LostChat {
                 with_the_runner: false,
                 pool_forgotten: false,
-                left_behind: false,
+                left_behind_in: None,
                 on: None,
             },
         );
@@ -1708,7 +1710,7 @@ fn a_host_let_go_of_marks_a_chat_lost_on_it_whose_host_named_no_runner_by_its_re
         LostChat {
             with_the_runner: false,
             pool_forgotten: false,
-            left_behind: false,
+            left_behind_in: None,
             on: None,
         },
     );
@@ -1990,9 +1992,39 @@ fn a_live_chat_on_a_runner_left_behind_ends_as_left_behind_and_not_with_its_runn
 
     assert_eq!(to_it.links_of(&root).len(), 1, "only the pool's runner's");
     until("its link ended", || sessions.lost_with_its_host(on_the_old));
-    assert!(sessions.lost_left_behind(on_the_old), "left behind");
+    assert_eq!(
+        sessions.lost_left_behind(on_the_old).as_deref(),
+        Some(HOME_LEFT),
+        "left behind, in its home"
+    );
     assert!(
         !sessions.lost_with_its_runner(on_the_old),
+        "its conversation did not go with its runner"
+    );
+}
+
+/// **A chat on a pool removed while Docker answered as another engine ends as left behind**
+/// (#8473): the removal kept its runner in `runners-left.json`, its home there still, so it did not
+/// end with its runner.
+#[test]
+fn a_chat_of_a_pool_removed_on_another_engine_ends_as_left_behind() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let sessions = routed(&pool, &root);
+    let chat = started(&sessions).expect("it starts");
+
+    the_runner_is_left_behind(pool.config.path(), OLD);
+    pool.connection.pool_removed("builds", false);
+
+    until("its link ended", || sessions.lost_with_its_host(chat));
+    assert_eq!(
+        sessions.lost_left_behind(chat).as_deref(),
+        Some(HOME_LEFT),
+        "left behind, in its home"
+    );
+    assert!(
+        !sessions.lost_with_its_runner(chat),
         "its conversation did not go with its runner"
     );
 }
@@ -2014,7 +2046,7 @@ fn a_chat_lost_on_a_runner_since_left_behind_is_told_so_and_one_on_a_gone_runner
             LostChat {
                 with_the_runner: false,
                 pool_forgotten: false,
-                left_behind: false,
+                left_behind_in: None,
                 on: Some(on.to_owned()),
             },
         );
@@ -2042,8 +2074,9 @@ fn a_chat_lost_on_a_runner_since_left_behind_is_told_so_and_one_on_a_gone_runner
         ],
         "each once, in its own words"
     );
-    assert!(chats.lost_left_behind(1) && !chats.lost_with_its_runner(1));
-    assert!(chats.lost_with_its_runner(2) && !chats.lost_left_behind(2));
+    assert_eq!(chats.lost_left_behind(1).as_deref(), Some(HOME_LEFT));
+    assert!(!chats.lost_with_its_runner(1));
+    assert!(chats.lost_with_its_runner(2) && chats.lost_left_behind(2).is_none());
 }
 
 /// **A host a branch fetch lets go of, as its draining runner was left behind on another engine,
@@ -2071,7 +2104,11 @@ fn a_host_that_stayed_on_a_runner_left_behind_ends_its_chats_as_left_behind() {
     until("its chat is told its program ended", || {
         !lock(&told).is_empty()
     });
-    assert!(chats.lost_left_behind(chat), "left behind");
+    assert_eq!(
+        chats.lost_left_behind(chat).as_deref(),
+        Some(HOME_LEFT),
+        "left behind, in its home"
+    );
     assert!(
         !chats.lost_with_its_runner(chat),
         "not lost with its runner"

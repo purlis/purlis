@@ -933,7 +933,15 @@ fn a_workspace_reaches_only_a_runner_whose_pool_and_runner_are_both_kept() {
     // the pool's runner.
     record_pool(config.path(), &pool("first", Set::default())).unwrap();
     let locked = lock(config.path());
-    keep_for_its_pool(config.path(), &made(), &kept.pinned, &OURS, &locked).unwrap();
+    keep_for_its_pool(
+        config.path(),
+        "first",
+        &made(),
+        &kept.pinned,
+        &OURS,
+        &locked,
+    )
+    .unwrap();
     drop(locked);
     assert_eq!(
         runner_for(config.path(), "first").unwrap().pinned,
@@ -971,6 +979,7 @@ fn a_pools_runner_of_another_image_is_not_its_runner() {
     let locked = lock(config.path());
     keep_for_its_pool(
         config.path(),
+        "first",
         &made(),
         &answered("01JB0RUNNER0000000000000000"),
         &OURS,

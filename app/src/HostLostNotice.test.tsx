@@ -29,7 +29,7 @@ const FAILED: LostChat = {
   resumable: true,
   with_the_runner: false,
   pool_forgotten: false,
-  left_behind: false,
+  left_behind_in: null,
   ended: null,
 };
 const HIBERNATED: LostChat = { ...FAILED, left_in: "hibernated" };
@@ -83,11 +83,11 @@ describe("the Notice of a chat lost with its session host", () => {
   });
 
   it("says a chat whose runner was left behind on another engine is not lost, with no Resume (#8473)", async () => {
-    core({ ...HIBERNATED, resumable: false, left_behind: true });
+    core({ ...HIBERNATED, resumable: false, left_behind_in: "purlis-runner-builds-home" });
     render(<HostLostNotice plane={PLANE} session={7} onRestart={() => {}} />);
     const said = await screen.findByRole("status", { name: "Runner left behind" });
     expect(said).toHaveTextContent(
-      "This chat ended because purlis left its pool's runner behind on another Docker engine. Its conversation is still in that runner's home there, which purlis no longer reaches: `purlis pool left-behind` lists it. Start a new chat to go on.",
+      "This chat ended because purlis left its pool's runner behind on another Docker engine. Its conversation is still there, in that runner's home, the volume purlis-runner-builds-home, which purlis no longer reaches. Removing that volume deletes the conversation; `purlis pool left-behind` lists it. Start a new chat to go on.",
     );
     expect(said).not.toHaveTextContent("no longer keeps");
     expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();

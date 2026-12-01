@@ -827,7 +827,7 @@ pub fn read(config_root: &Path) -> Result<Vec<Kept>, Refused> {
 }
 
 /// **Where a runner this machine paired is now, as the gone-runner rules read it** (#8473).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Whereabouts {
     /// `runners.json` keeps it.
     Kept,
@@ -835,7 +835,10 @@ pub enum Whereabouts {
     /// ([`left`], #2587): a pool made again on the engine trusted now (#6270), or a removal
     /// that found Docker answering as another engine. Its home, with its chats' conversations,
     /// is still there, though purlis never links to it again.
-    LeftBehind,
+    LeftBehind {
+        /// Its home volume, where its chats' conversations are, on that engine.
+        home: String,
+    },
     /// It is in neither list: gone for good, its home with it (#4168, #4350).
     Gone,
 }
@@ -845,7 +848,8 @@ pub enum Whereabouts {
 #[derive(Debug, Clone, Default)]
 pub struct Roster {
     kept: std::collections::BTreeSet<String>,
-    left: std::collections::BTreeSet<String>,
+    /// Each runner left behind, by name, with its home volume.
+    left: std::collections::BTreeMap<String, String>,
 }
 
 impl Roster {
@@ -864,20 +868,52 @@ impl Roster {
         let left = left::read(config_root)
             .ok()?
             .iter()
-            .map(|left| left.name().to_owned())
+            .map(|left| (left.name().to_owned(), left.volume()))
             .collect();
         Some(Roster { kept, left })
+    }
+
+    /// **The roster after a removal** (#8473): every runner of the removed pool is kept no more,
+    /// so each is gone, unless the removal left it behind on another engine, as one does where
+    /// Docker answered as another engine (#2587). A list left behind that can't be read leaves
+    /// each gone, as before it was read.
+    pub fn after_a_removal(config_root: &Path) -> Roster {
+        let left = left::read(config_root)
+            .unwrap_or_default()
+            .iter()
+            .map(|left| (left.name().to_owned(), left.volume()))
+            .collect();
+        Roster {
+            kept: std::collections::BTreeSet::new(),
+            left,
+        }
     }
 
     /// Where the runner `name` is.
     pub fn of(&self, name: &str) -> Whereabouts {
         if self.kept.contains(name) {
             Whereabouts::Kept
-        } else if self.left.contains(name) {
-            Whereabouts::LeftBehind
+        } else if let Some(home) = self.left.get(name) {
+            Whereabouts::LeftBehind { home: home.clone() }
         } else {
             Whereabouts::Gone
         }
+    }
+}
+
+/// **The name a new runner of `pool` is made under** (#8473): `wanted`, unless a runner left
+/// behind on another engine ([`left`]) has that name, when it is one drawn for the pool
+/// ([`crate::dockerpool::remade_name`]). One name is one runner across `runners.json` and
+/// `runners-left.json`, so [`Roster::of`] never reads one runner for another. Where the runners
+/// left behind can't be read, a drawn name is used, as nothing says `wanted` is free.
+pub fn name_for_a_new_runner(
+    config_root: &Path,
+    pool: &str,
+    wanted: &str,
+) -> Result<String, Refused> {
+    match left::read(config_root) {
+        Ok(left) if !left.iter().any(|one| one.name() == wanted) => Ok(wanted.to_owned()),
+        _ => crate::dockerpool::remade_name(pool).map_err(|why| Refused::Other(why.0)),
     }
 }
 
@@ -1578,13 +1614,16 @@ pub fn keep(
 /// ([`crate::pools::add`]).
 pub fn keep_for_its_pool(
     config_root: &Path,
+    pool: &str,
     made: &Made,
     answered: &Pinned,
     ours: &Pinned,
     _locked: &Locked,
 ) -> Result<Kept, Refused> {
     let mut held = load(config_root)?;
-    let kept = keep_in(&mut held, made, answered, ours, true, None)?;
+    // Made under a name of its own (#8473): kept `of` the pool, as a runner made again is.
+    let of = (made.runner.name() != pool).then_some(pool);
+    let kept = keep_in(&mut held, made, answered, ours, true, of)?;
     write(config_root, &held)?;
     Ok(kept)
 }

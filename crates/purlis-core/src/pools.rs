@@ -57,12 +57,25 @@ pub fn add(
     pool: &Pool,
     desktop: &Pinned,
 ) -> Result<Kept, Refused> {
+    // Named after the pool, unless a runner left behind on another engine has that name (#8473).
+    let name = runners::name_for_a_new_runner(config_root, pool.name(), pool.name())?;
+    add_named(config_root, docker, pool, desktop, &name)
+}
+
+/// [`add`], its runner made under `name`.
+fn add_named(
+    config_root: &Path,
+    docker: &Docker,
+    pool: &Pool,
+    desktop: &Pinned,
+    name: &str,
+) -> Result<Kept, Refused> {
     // Held across the whole add, so a removal of this pool, or another add of it, waits.
     let locked = runners::lock(config_root);
     runners::record_pool_locked(config_root, pool, &locked)?;
     let made = docker
         .declared(pool.image())
-        .and_then(|(user, home)| Runner::new(pool.name(), pool.image().clone(), user, &home))
+        .and_then(|(user, home)| Runner::new(name, pool.image().clone(), user, &home))
         .map(|runner| runner.of_desktop(&desktop.device))
         .map(|runner| {
             runner
@@ -81,7 +94,7 @@ pub fn add(
         .pair(&made, desktop)
         .map_err(|why| Refused::Other(why.0))
         .and_then(|answered| {
-            runners::keep_for_its_pool(config_root, &made, &answered, desktop, &locked)
+            runners::keep_for_its_pool(config_root, pool.name(), &made, &answered, desktop, &locked)
         })
         .map(|kept| noted_where_made(config_root, docker, kept, &locked));
     match kept {
@@ -1009,7 +1022,11 @@ pub fn follow(
     if let Ok(kept) = runners::runner_for(config_root, name) {
         on_its_engine(docker, &kept)?;
     }
-    let successor = crate::dockerpool::successor_name(name, image);
+    let successor = runners::name_for_a_new_runner(
+        config_root,
+        name,
+        &crate::dockerpool::successor_name(name, image),
+    )?;
     // What a follow that stopped short of keeping its runner left goes first (#2869).
     clear_leftovers_locked(
         config_root,

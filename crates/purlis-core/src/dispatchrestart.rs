@@ -349,7 +349,7 @@ pub fn at_launch_where(
             Vouched::Under | Vouched::Alone if gone || !told => {
                 match off {
                     Some(Whereabouts::Gone) => with_its_runner.push(id),
-                    Some(Whereabouts::LeftBehind) => left_behind.push(id),
+                    Some(Whereabouts::LeftBehind { .. }) => left_behind.push(id),
                     Some(Whereabouts::Kept) | None => {}
                 }
                 not_resumed.push(chat.clone());
