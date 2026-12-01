@@ -838,6 +838,8 @@ pub enum Whereabouts {
     LeftBehind {
         /// Its home volume, where its chats' conversations are, on that engine.
         home: String,
+        /// Its container's id, which no runner made later has, whatever its name (#8581).
+        container: String,
     },
     /// It is in neither list: gone for good, its home with it (#4168, #4350).
     Gone,
@@ -848,8 +850,8 @@ pub enum Whereabouts {
 #[derive(Debug, Clone, Default)]
 pub struct Roster {
     kept: std::collections::BTreeSet<String>,
-    /// Each runner left behind, by name, with its home volume.
-    left: std::collections::BTreeMap<String, String>,
+    /// Each runner left behind, by name, with its home volume and its container's id.
+    left: std::collections::BTreeMap<String, (String, String)>,
 }
 
 impl Roster {
@@ -868,7 +870,7 @@ impl Roster {
         let left = left::read(config_root)
             .ok()?
             .iter()
-            .map(|left| (left.name().to_owned(), left.volume()))
+            .map(Roster::row)
             .collect();
         Some(Roster { kept, left })
     }
@@ -881,7 +883,7 @@ impl Roster {
         let left = left::read(config_root)
             .unwrap_or_default()
             .iter()
-            .map(|left| (left.name().to_owned(), left.volume()))
+            .map(Roster::row)
             .collect();
         Roster {
             kept: std::collections::BTreeSet::new(),
@@ -889,12 +891,23 @@ impl Roster {
         }
     }
 
+    /// One runner left behind as the roster keeps it: by name, its home and its container.
+    fn row(left: &left::Left) -> (String, (String, String)) {
+        (
+            left.name().to_owned(),
+            (left.volume(), left.made.container.as_str().to_owned()),
+        )
+    }
+
     /// Where the runner `name` is.
     pub fn of(&self, name: &str) -> Whereabouts {
         if self.kept.contains(name) {
             Whereabouts::Kept
-        } else if let Some(home) = self.left.get(name) {
-            Whereabouts::LeftBehind { home: home.clone() }
+        } else if let Some((home, container)) = self.left.get(name) {
+            Whereabouts::LeftBehind {
+                home: home.clone(),
+                container: container.clone(),
+            }
         } else {
             Whereabouts::Gone
         }
@@ -905,7 +918,10 @@ impl Roster {
 /// behind on another engine ([`left`]) has that name, when it is one `draw` draws for the pool
 /// ([`crate::dockerpool::remade_name`]). One name is one runner across `runners.json` and
 /// `runners-left.json`, so [`Roster::of`] never reads one runner for another. Where the runners
-/// left behind can't be read, a drawn name is used, as nothing says `wanted` is free.
+/// left behind can't be read, a drawn name is used, as nothing says `wanted` is free. A name
+/// `purlis pool left-behind --remove` forgot is free again, though a chat's mark may still name
+/// its home: the mark names its container too, which no new runner has, and is judged by it
+/// ([`left::holds_home`], #8581).
 pub fn name_for_a_new_runner(
     config_root: &Path,
     pool: &str,

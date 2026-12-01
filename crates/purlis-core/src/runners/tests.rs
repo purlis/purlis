@@ -490,12 +490,12 @@ fn a_home_removed_with_its_runner_left_behind_is_held_no_more() {
     fake.set("engine", "engine-b\n");
     remove(config.path(), &fake.docker(), "first", None).unwrap();
     assert_eq!(
-        left::holds_home(config.path(), "purlis-runner-first-home"),
+        left::holds_home(config.path(), "purlis-runner-first-home", None),
         Some(true),
         "held while left behind"
     );
     assert_eq!(
-        left::holds_home(config.path(), "purlis-runner-other-home"),
+        left::holds_home(config.path(), "purlis-runner-other-home", None),
         Some(false),
         "no other home is"
     );
@@ -504,7 +504,7 @@ fn a_home_removed_with_its_runner_left_behind_is_held_no_more() {
     left::remove(config.path(), &fake.docker()).unwrap();
 
     assert_eq!(
-        left::holds_home(config.path(), "purlis-runner-first-home"),
+        left::holds_home(config.path(), "purlis-runner-first-home", None),
         Some(false)
     );
 }
@@ -523,8 +523,58 @@ fn whether_a_home_is_held_is_unknown_where_the_runners_left_behind_cannot_be_rea
     }
 
     assert_eq!(
-        left::holds_home(config.path(), "purlis-runner-first-home"),
+        left::holds_home(config.path(), "purlis-runner-first-home", None),
         None
+    );
+}
+
+/// **A home name a new runner reuses after `--remove` is not held for a chat marked with the old
+/// one** (#8581): `purlis pool left-behind --remove` forgets the runner, so its pool's own name is
+/// free again, and a new runner of it left behind too has the same home name on a volume holding
+/// another conversation. A mark names the container it was left in, and only that one holds it.
+#[test]
+fn a_home_name_reused_after_its_runner_was_removed_is_not_held_for_the_old_mark() {
+    let config = tempfile::tempdir().unwrap();
+    kept_on_engine_a(config.path());
+    let fake = FakeDocker::new(&inspected());
+    fake.set("engine", "engine-b\n");
+    remove(config.path(), &fake.docker(), "first", None).unwrap();
+    let old = made().container.as_str().to_owned();
+    fake.set("engine", "engine-a\n");
+    left::remove(config.path(), &fake.docker()).unwrap();
+    let again = other_made("first", &"c".repeat(64));
+    keep(
+        config.path(),
+        &again,
+        &answered("01JB0RUNNER0000000000000001"),
+        &OURS,
+    )
+    .unwrap();
+    note_locked(
+        config.path(),
+        "first",
+        |kept| kept.engine = Some("engine-a".to_owned()),
+        &lock(config.path()),
+    )
+    .unwrap();
+    fake.set("engine", "engine-b\n");
+    remove(config.path(), &fake.docker(), "first", None).unwrap();
+    let home = "purlis-runner-first-home";
+
+    assert_eq!(
+        left::holds_home(config.path(), home, Some(&old)),
+        Some(false),
+        "the old conversation went with --remove"
+    );
+    assert_eq!(
+        left::holds_home(config.path(), home, Some(again.container.as_str())),
+        Some(true),
+        "the new runner's is there"
+    );
+    assert_eq!(
+        left::holds_home(config.path(), home, None),
+        Some(true),
+        "a mark from before containers were noted is judged by its home"
     );
 }
 
@@ -537,10 +587,13 @@ fn whether_a_home_is_held_is_unknown_where_there_is_no_record_of_runners_left_be
     let config = tempfile::tempdir().unwrap();
 
     assert_eq!(
-        left::holds_home(config.path(), "purlis-runner-first-home"),
+        left::holds_home(config.path(), "purlis-runner-first-home", None),
         None
     );
-    assert!(left::read(config.path()).unwrap().is_empty(), "listed as none");
+    assert!(
+        left::read(config.path()).unwrap().is_empty(),
+        "listed as none"
+    );
 }
 
 /// **A runner left behind is removed once Docker answers as its engine again**, and only then

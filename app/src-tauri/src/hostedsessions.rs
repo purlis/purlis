@@ -580,7 +580,7 @@ fn tell_lost_on_a_gone_runner(
                     chat.with_the_runner = true;
                     Some((*id, ITS_RUNNER_WENT))
                 }
-                Whereabouts::LeftBehind { home } => {
+                Whereabouts::LeftBehind { home, .. } => {
                     chat.left_behind_in = Some(home);
                     Some((*id, ITS_RUNNER_LEFT_BEHIND))
                 }
@@ -2235,7 +2235,7 @@ impl HostLink {
     pub(crate) fn end_off_its_runner(&self, now: Whereabouts) {
         match now {
             Whereabouts::Gone => self.end_with_its_runner(),
-            Whereabouts::LeftBehind { home } => {
+            Whereabouts::LeftBehind { home, .. } => {
                 *lock(&self.left_behind_in) = Some(home);
                 self.end();
             }
