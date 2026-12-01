@@ -46,9 +46,10 @@ pub fn state(root: &Path) -> Option<PathBuf> {
 }
 
 /// **The hidden ref of a removal** (R-158): `refs/purlis/removed/<id>`, derived from the mark's
-/// id alone. Nothing reads a ref's name from a line.
+/// id alone. Nothing reads a ref's name from a line. The namespace is spelled once, as
+/// [`crate::worktree::standing::REMOVED`], where the one delete function writes it.
 pub fn hidden_ref(id: ulid::Ulid) -> String {
-    format!("refs/purlis/removed/{id}")
+    format!("{}{id}", crate::worktree::standing::REMOVED)
 }
 
 /// Whether the clocks agree (design §3.6, *The clock that expires things*): R1.2 builds the

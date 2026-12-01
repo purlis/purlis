@@ -422,6 +422,38 @@ A chat's brokered clone keeps `run_network` and its deadline for now.
   neither CLI: an auth failure says which host to sign in to, and the card goes to Settings › You
   › Accounts.
 
+## A removed branch's commit is kept under `refs/purlis/removed/<id>`
+
+Every branch purlis deletes goes through one function (`worktree::standing::drop_carried`, map
+#7990's A1), which keeps the branch's commit under `refs/purlis/removed/<id>`, `<id>` the
+removal's ULID, so a removed folder can come back without the forge: by hand now
+(`git branch <name> refs/purlis/removed/<id>`), and by Restore folder once it ships (R1.1).
+
+- **Written by** the sweep's removal, prune, `purlis worktree remove`, Discard and, once they ship,
+  the dormant delete and Restore: all through that function, or Restore's own: one `git update-ref --stdin` transaction that creates the
+  hidden ref and deletes the branch, both at the commit the branch was judged at, or neither.
+  A branch open in any folder, the clone's own checkout included, is never deleted. The
+  branch's `branch.<name>` section of the clone's config goes with it.
+- **A chat's own git that may write under `refs/purlis/` is refused** by the Bash guard's arm
+  A9c, broad and simple: a git that may write a ref (`update-ref`, `branch`, `tag`, `fetch`,
+  `push`, `replace`, `symbolic-ref`, `notes`, `config`, `pull`, `remote`, and a subcommand that
+  is not git's own, which may be an alias) any of whose words, a message aside, names the
+  namespace in any letter case or is a refspec whose destination is a pattern that may name it
+  (`refs/*`); any `-c` value that does; a read, a grep or a commit message naming it goes on; an alias given on git's own line that runs a shell or comes through
+  `--config-env` (one given with `-c` that runs git is read as the words it stands for, and
+  judged by the same rules); a remote's refspec or refmap given through `--config-env`; `git fast-import`; and
+  `update-ref` with `--stdin` or any prefix of it. **It is a mistake guard, not a boundary**: a
+  sandboxed chat may write its clone's `.git/refs/` as ordinary git work does, so a git the guard
+  cannot read (a script, an alias in a config file, another program) still could. The boundary
+  is #8423's.
+- **Never pushed.** A default push and `push --all` do not send `refs/purlis/`; nothing purlis
+  runs uses `push --mirror`.
+- **No loss reading counts it.** A commit only a hidden ref holds is lost with its folder:
+  `unique_commits` reads `--branches --remotes`, and every `--not --all` reading names
+  `--exclude=refs/purlis/removed/*` before its `--all` (after it, git excludes nothing).
+- **Expired by its own age** at 30 days, read from its ULID, never from a log, once that expiry
+  ships (R1.2). Until then a hidden ref stays until it is deleted by hand.
+
 ## The person's own clone
 
 **Get a project from your forge** (#1815) clones a URL the person pasted into a folder they
