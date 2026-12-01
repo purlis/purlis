@@ -134,9 +134,13 @@ impl Standing {
                 Some(Cause::HostKeyChanged) => State::HostKeyChanged,
                 Some(Cause::KeyChanged) => State::KeyChanged,
                 Some(Cause::Gone) => State::RunnerGone,
-                Some(Cause::Unreachable | Cause::Handshake | Cause::TimedOut | Cause::Ended) => {
-                    State::Unreachable
-                }
+                Some(
+                    Cause::Unreachable
+                    | Cause::Handshake
+                    | Cause::TimedOut
+                    | Cause::Ended
+                    | Cause::Stalled,
+                ) => State::Unreachable,
             }
         };
         Some(Standing {

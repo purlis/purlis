@@ -1,6 +1,8 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import type { SentSoFar } from "../bindings";
+
 /**
  * **A start's steps in plain words** (#7865): what the status bar's last link and a chat's start
  * say for each step of the step contract (`crates/session-protocol/src/steps.rs`, `Name`), never
@@ -39,4 +41,15 @@ const SAID: Record<string, string> = {
 export function stepSaid(step: string, pool: string): string {
   const said = SAID[step];
   return said === undefined ? step : said.replace("{pool}", pool);
+}
+
+/**
+ * **How much of a step's send has gone** (#3070): a large first send to a runner says how far it
+ * has got, so a send that takes minutes is seen moving. A send of a MiB or less says nothing.
+ * Only one whose every byte has gone says so: the MiB are rounded, the bytes are not.
+ */
+export function sentSaid(sent: SentSoFar | null): string | undefined {
+  if (sent === null || sent.of_mib < 2) return undefined;
+  if (sent.all) return `${sent.of_mib} MiB sent, the runner is taking it in`;
+  return `${sent.mib} of ${sent.of_mib} MiB`;
 }

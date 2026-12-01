@@ -20,9 +20,12 @@
 //! the bytes move; which refs a host takes from a bundle, and where, is the binary's (`purlis
 //! serve`'s, from `purlis_core::codelink`), and so is every git call.
 
+use std::time::Duration;
+
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 use crate::link::LinkError;
+pub use crate::steps::Moved;
 
 /// What opens a code stream (1.34). A view's opens with [`crate::view::VIEW`].
 pub const CODE: u8 = 0x02;
@@ -77,6 +80,13 @@ pub enum Unread {
          taken"
     )]
     TooLarge { most: u64 },
+    /// Nothing of it moved for `quiet`, after `after` bytes had (#3070).
+    #[error(
+        "the code send stalled: nothing moved for {} seconds, after {} of it, so it was given up",
+        quiet.as_secs(),
+        mib_said(*after)
+    )]
+    Stalled { after: u64, quiet: Duration },
     #[error("the bundle's stream broke: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -95,6 +105,83 @@ where
         return Err(Unread::TooLarge { most });
     }
     Ok(copied)
+}
+
+/// **How long a send may go with nothing moving before it is given up as stalled** (#3070):
+/// #7187's rule that nothing on the remote path is silent for longer than half a minute.
+///
+/// **Measured, 2026-12-01** (`runnercode::tests::a_large_first_send_is_measured`, debug build,
+/// in-process through the window's host and its relay, real git at both ends): a first send of
+/// 400 MiB that does not compress took 40 s in all (8 s of `git bundle`, 3 s of the runner's
+/// take), and 800 MiB 79 s (18 s, 5 s); sampled every 50 ms, no byte stopped moving mid-send in
+/// either. A send that keeps moving runs to the pool's longest code send, whose 10 minutes hold
+/// 1 GiB at the half a second a MiB measured through `docker exec` on CI (`poollimits`).
+///
+/// **Its floor: a link slower than about 4 KiB a second is cut as stalled.** Yamux gives a stream
+/// more window only once half of its 256 KiB is read, so a sender waits on each 128 KiB of it; at
+/// under 128 KiB in 30 seconds (about 4.3 KiB/s) a live but slow link waits past this bound and
+/// the send ends. No link a runner is reached over runs that slow; a bound on each write is kept
+/// so a dead one ends.
+pub const STALLS_AFTER: Duration = Duration::from_secs(30);
+
+/// [`copy_held_to`], counting each byte into `moved` as it goes, and given up as
+/// [`Unread::Stalled`] once nothing has moved for `stalls_after` (#3070).
+pub async fn copy_moving<R, W>(
+    input: &mut R,
+    output: &mut W,
+    most: u64,
+    stalls_after: Duration,
+    moved: &Moved,
+) -> Result<u64, Unread>
+where
+    R: AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    use tokio::io::AsyncWriteExt;
+    let stalled = |after: u64| Unread::Stalled {
+        after,
+        quiet: stalls_after,
+    };
+    let mut buffer = vec![0u8; 64 * 1024];
+    let mut copied: u64 = 0;
+    loop {
+        // Each read and each write is one wait: a byte moving either way starts it again.
+        let read = tokio::time::timeout(stalls_after, input.read(&mut buffer))
+            .await
+            .map_err(|_| stalled(copied))??;
+        if read == 0 {
+            break;
+        }
+        // One byte past the bound is refused, so a bundle exactly at it is taken.
+        if copied.saturating_add(read as u64) > most {
+            return Err(Unread::TooLarge { most });
+        }
+        let mut written = 0;
+        while written < read {
+            let wrote = tokio::time::timeout(stalls_after, output.write(&buffer[written..read]))
+                .await
+                .map_err(|_| stalled(copied))??;
+            if wrote == 0 {
+                return Err(Unread::Io(std::io::ErrorKind::WriteZero.into()));
+            }
+            written += wrote;
+            copied += wrote as u64;
+            moved.add(wrote as u64);
+        }
+    }
+    tokio::time::timeout(stalls_after, output.flush())
+        .await
+        .map_err(|_| stalled(copied))??;
+    Ok(copied)
+}
+
+/// `bytes`, as a person reads a size.
+fn mib_said(bytes: u64) -> String {
+    if bytes < 1 << 20 {
+        format!("{} KiB", bytes.div_ceil(1 << 10))
+    } else {
+        format!("{} MiB", bytes >> 20)
+    }
 }
 
 #[cfg(test)]
