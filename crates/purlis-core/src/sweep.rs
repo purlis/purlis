@@ -53,6 +53,9 @@ pub struct Asked<'a> {
     pub limits: &'a Limits,
     /// What caused the run, written into each Removed line.
     pub trigger: Trigger,
+    /// **The size cache a dry run says each folder's size from** (R-157, design §5.3): none
+    /// says no size, and nothing is ever measured for it.
+    pub sizes: Option<&'a crate::measure::sizes::Sizes>,
 }
 
 /// **Who asks a prune or a sweep**, as an open chat's hold on a folder is judged. It moved here

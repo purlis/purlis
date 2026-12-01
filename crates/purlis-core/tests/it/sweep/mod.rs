@@ -141,6 +141,7 @@ fn swept_asking(
         records,
         limits: &limits,
         trigger: Trigger::ProjectOpened,
+        sizes: None,
     };
     let mut said = Vec::new();
     let answer = sweep::run(

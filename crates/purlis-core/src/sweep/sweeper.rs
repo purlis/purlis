@@ -237,6 +237,7 @@ pub fn run_once_heard(pending: &Pending, with: &Run<'_>, heard: &(dyn Fn(Heard) 
         records: with.records,
         limits: with.limits,
         trigger: pending.trigger,
+        sizes: None,
     };
     super::run_heard(
         with.plane,

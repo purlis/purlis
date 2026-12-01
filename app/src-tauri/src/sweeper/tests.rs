@@ -508,3 +508,89 @@ fn a_folder_kept_not_known_before_the_put_back_is_judged_after_it() {
     );
     drop(project.dir);
 }
+
+/// A `Measure` that keeps each folder it walks, answering 4 KiB a path.
+#[derive(Default)]
+struct Walked(std::sync::Mutex<Vec<PathBuf>>);
+
+impl purlis_core::measure::Measure for Walked {
+    fn kb(&self, paths: &[PathBuf]) -> Vec<Option<u64>> {
+        self.0.lock().unwrap().push(paths[0].clone());
+        vec![Some(4); paths.len()]
+    }
+}
+
+/// Waits until `done`, yielding meanwhile, a bounded number of times: the workers run on their
+/// own threads and the launch pass touches no clock.
+fn until(what: &str, done: impl Fn() -> bool) {
+    for _ in 0..5_000_000u64 {
+        if done() {
+            return;
+        }
+        std::thread::yield_now();
+    }
+    panic!("never came: {what}");
+}
+
+#[test]
+fn one_measure_worker_runs_per_held_project() {
+    let (one, two, not_held) = (a_project(), a_project(), a_project());
+    let (clock, scope) = (a_clock(), a_scope());
+    let walked = Arc::new(Walked::default());
+    let data = tempfile::tempdir().unwrap();
+    let measuring = |project: &Project| {
+        crate::sweeper::counted_measuring(
+            Arc::clone(&clock) as _,
+            scope.clone(),
+            project.state.clone(),
+            None,
+            crate::sweeper::Measuring {
+                measure: Arc::clone(&walked) as _,
+                volume: Arc::new(purlis_core::measure::FixedVolume::new(1, 2)),
+                shown: purlis_core::measure::worker::Shown::new(),
+                data: Some(data.path().to_owned()),
+            },
+        )
+    };
+    // Each project's sweeper holds its own app state's lock: a registry each, as two windows
+    // of one app share none.
+    let (planes_one, planes_two) = (
+        a_registry().telling_sweeper(measuring(&one)),
+        a_registry().telling_sweeper(measuring(&two)),
+    );
+    let (first, second) = (planes_one.open(&one.root), planes_two.open(&two.root));
+    let folder_of = |project: &Project| {
+        std::fs::canonicalize(
+            purlis_core::worktree::path_for(&project.root, "alpha", "api", "on-base").unwrap(),
+        )
+        .unwrap()
+    };
+    let walks_of = |project: &Project| {
+        let at = folder_of(project);
+        walked
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|one| std::fs::canonicalize(one).is_ok_and(|one| one == at))
+            .count()
+    };
+
+    until("each held project's launch pass", || walked.0.lock().unwrap().len() >= 2);
+
+    assert_eq!(walks_of(&not_held), 0, "a project not held has no worker");
+    assert_eq!(walked.0.lock().unwrap().len(), 2, "one worker each, one walk each");
+    assert_eq!((walks_of(&one), walks_of(&two)), (1, 1), "each its own folder");
+    for (planes, plane) in [(&planes_one, &first), (&planes_two, &second)] {
+        let held = planes.held(plane).expect("held");
+        assert!(
+            matches!(
+                held.measure_sizes().get(&on_base()),
+                Some(purlis_core::reposmodel::Size::Known { stale: false, .. })
+            ),
+            "its own worker's figures: {:?}",
+            held.measure_sizes()
+        );
+    }
+    drop((one.dir, two.dir, not_held.dir));
+}

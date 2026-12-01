@@ -130,6 +130,7 @@ fn swept(f: &support::Fixture, mode: Mode, records: &dyn sweep::Records) -> (Swe
             records,
             limits: &limits,
             trigger,
+            sizes: None,
         },
         at(),
         &mut |line: Say| said.push(spoken(&line)),

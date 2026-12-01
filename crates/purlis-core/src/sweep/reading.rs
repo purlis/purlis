@@ -201,7 +201,7 @@ pub(crate) fn run_through(
         let held = std::mem::take(&mut reading.held);
         let mut kept = match act {
             AfterReading::Propose => {
-                let (proposed, kept) = propose(reading, prune.as_ref(), say);
+                let (proposed, kept) = propose(reading, prune.as_ref(), asked.sizes, say);
                 let answers = proposed
                     .iter()
                     .map(|folder| (folder.clone(), Ok(Removal::Proposed(because.clone()))))
@@ -255,7 +255,13 @@ pub(crate) fn run_through(
         if let Some((keep_branches, _)) = &prune {
             for (folder, why) in &kept {
                 say(Say::Info(
-                    format!("Kept {}: {}", plain(folder).named(), why.why()).into(),
+                    format!(
+                        "Kept {}{}: {}",
+                        plain(folder).named(),
+                        sized(asked.sizes, folder),
+                        why.why()
+                    )
+                    .into(),
                 ));
             }
             if !keep_branches {
@@ -496,6 +502,7 @@ fn read_workspace(
 fn propose(
     reading: Reading,
     prune: Option<&(bool, Option<String>)>,
+    sizes: Option<&crate::measure::sizes::Sizes>,
     say: &mut dyn FnMut(Say),
 ) -> (Vec<Folder>, Vec<(Folder, PruneKept)>) {
     let Reading {
@@ -526,7 +533,13 @@ fn propose(
             crate::hookwire::alive::beat();
             if let Some((keep_branches, _)) = prune {
                 say(Say::Info(
-                    would_go(&plain(&one.folder), one.commits, *keep_branches).into(),
+                    would_go(
+                        &plain(&one.folder),
+                        &sized(sizes, &one.folder),
+                        one.commits,
+                        *keep_branches,
+                    )
+                    .into(),
                 ));
             }
             remaining.retain(|f| *f != plain(&one.folder));
@@ -743,10 +756,26 @@ fn judged(
     }
 }
 
+/// ` (2.0 GB)`: `folder`'s whole size as `sizes` keeps it, for a dry run's line; nothing where
+/// it keeps none (R-157).
+fn sized(sizes: Option<&crate::measure::sizes::Sizes>, folder: &Folder) -> String {
+    sizes
+        .and_then(|sizes| sizes.get(folder))
+        .and_then(|kept| kept.total)
+        .map_or_else(String::new, |total| {
+            format!(" ({})", crate::browserfiles::bytes_said(total))
+        })
+}
+
 /// What prune's dry run says of a folder that would go: "Would remove api · done, and delete
 /// its branch".
-fn would_go(folder: &finished::Folder, commits: Commits, keep_branches: bool) -> String {
-    let named = folder.named();
+fn would_go(
+    folder: &finished::Folder,
+    size: &str,
+    commits: Commits,
+    keep_branches: bool,
+) -> String {
+    let named = format!("{}{size}", folder.named());
     if keep_branches {
         return format!("Would remove {named}");
     }
