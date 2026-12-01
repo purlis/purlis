@@ -250,7 +250,17 @@ pub fn engine(through: &Docker, host: &str, image: &Image) -> Result<Passed, Fin
             if !runs_the_runner_image(&platform) && !own_image {
                 return Err(unbuilt(owned(&RUNNER_PLATFORMS)));
             }
-            if let Err(why) = through.pull(image) {
+            if let Err(failed) = through.pull(image) {
+                let why = match failed {
+                    // One that ran out of time is said so, not as a registry out of reach (#8489).
+                    crate::dockerpool::Pulled::Late(within) => {
+                        return Err(Finding::ImageLate {
+                            host: host.to_owned(),
+                            within,
+                        });
+                    }
+                    crate::dockerpool::Pulled::Refused(why) => why,
+                };
                 // A download that fills the disk is the disk's, said as #6205 says it.
                 return Err(if crate::dockerpool::names_a_full_disk(&why.0) {
                     Finding::DiskFull {

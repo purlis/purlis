@@ -336,6 +336,7 @@ mod nothing_escapes_while_a_writer_races;
 mod old_forge_routes_are_replaced_by_the_sign_in;
 mod one_function_deletes_every_branch;
 mod one_login_end_to_end;
+mod one_reading_of_a_folder;
 mod only_attendance_compares_permission_mode_with_bypass;
 mod only_the_resolver_builds_the_native_transport;
 mod only_the_updater_and_report_name_charters_own_address;

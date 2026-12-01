@@ -68,6 +68,9 @@ pub struct Live {
     /// Whether its program runs here now. Not yet: it is restoring after a restart, or waiting
     /// to start again, and whether it still works cannot be told.
     pub back: bool,
+    /// Its title, as the window shows it, where the app knows it: chat-chosen text, so it is
+    /// data, said only through [`crate::finished::held`]'s cleaning (D28.14).
+    pub title: Option<String>,
 }
 
 /// What a chat would do in a branch folder, as a refusal names it.
@@ -269,38 +272,77 @@ pub fn held_open(
     me: Option<&str>,
     live: Option<&[Live]>,
 ) -> Option<String> {
+    claim_hold(plane, at, me, live).map(Hold::why)
+}
+
+/// **How a chat's claim holds a branch folder** ([`claim_hold`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Hold {
+    /// A chat known to be open holds it by its claim: the reason as a clause, and the chat by
+    /// its number and its title, where the app said them.
+    Chat {
+        why: String,
+        number: Option<u32>,
+        title: Option<String>,
+    },
+    /// A chat may hold it, and which, or whether it is open, cannot be told: the reason as a
+    /// clause.
+    NotKnown(String),
+}
+
+impl Hold {
+    /// The reason, as a clause: [`held_open`]'s answer.
+    pub(crate) fn why(self) -> String {
+        match self {
+            Self::Chat { why, .. } | Self::NotKnown(why) => why,
+        }
+    }
+}
+
+/// [`held_open`], with the holding chat where it is known open (R-026).
+pub(crate) fn claim_hold(
+    plane: &Path,
+    at: &Located,
+    me: Option<&str>,
+    live: Option<&[Live]>,
+) -> Option<Hold> {
     let (events, unread) = pieces::events_read(plane, &at.workspace);
     if !unread.is_empty() {
-        return Some(format!(
+        return Some(Hold::NotKnown(format!(
             "a chat may hold it, and purlis could not read the workspace's claims in {}: check \
              those files can be read, then try again",
             crate::finished::quoted(&unread)
-        ));
+        )));
     }
     let holder = holder_in(plane, at, &events)?;
     let chat = |number: Option<u32>| match number {
         Some(number) => format!("chat {number}"),
         None => "a chat".to_owned(),
     };
+    let open = live.and_then(|live| live.iter().find(|one| one.id == holder.id));
+    let known = |why: String| Hold::Chat {
+        why,
+        number: open.and_then(|one| one.chat).or(holder.number),
+        title: open.and_then(|one| one.title.clone()),
+    };
     if me == Some(holder.id.as_str()) {
-        return Some(
+        return Some(known(
             "this chat holds it and has declared neither done nor abandoned: run `purlis \
              worktree done` in it first"
                 .to_owned(),
-        );
+        ));
     }
-    match live {
-        None => Some(format!(
+    match (live, open) {
+        (None, _) => Some(Hold::NotKnown(format!(
             "{} holds it, and whether that chat is still open cannot be told without the purlis \
              app: run this from a chat, or `purlis worktree done` in the folder",
             chat(holder.number)
-        )),
-        Some(live) => live.iter().find(|one| one.id == holder.id).map(|one| {
-            format!(
-                "{} holds it and has declared neither done nor abandoned",
-                chat(one.chat.or(holder.number))
-            )
-        }),
+        ))),
+        (Some(_), Some(one)) => Some(known(format!(
+            "{} holds it and has declared neither done nor abandoned",
+            chat(one.chat.or(holder.number))
+        ))),
+        (Some(_), None) => None,
     }
 }
 

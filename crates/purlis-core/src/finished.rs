@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use crate::hookwire::alive;
 use crate::worktree::{self, git, standing};
 
+pub(crate) mod held;
 pub mod merged;
 pub use merged::{Forge, Forges, Found, Request, RequestCache};
 
@@ -101,6 +102,10 @@ pub enum NotFinished {
     Ignored(Vec<String>),
     /// Other folders link into it, each as `<repo> · <piece>`.
     LinkedInto(Vec<String>),
+    /// Git state of its own, each piece named (`refs/bisect/bad`, `config.worktree`): a ref
+    /// only it has, or settings of its alone ([`standing::own_state`], D0.12, C39). Git deletes
+    /// them with the folder.
+    OwnState(Vec<String>),
     /// More than one of the others, each said (#4500): a refusal names every reason at once,
     /// so a second try does not meet a new one.
     Several(Vec<NotFinished>),
@@ -135,11 +140,57 @@ impl NotFinished {
                  branch of origin"
             ),
             Self::LinkedInto(by) => format!("{} links into it", by.join(" and ")),
+            Self::OwnState(held) => format!("it has git state of its own ({})", named(held)),
             Self::Several(each) => each
                 .iter()
                 .map(Self::why)
                 .collect::<Vec<_>>()
                 .join(", and "),
+        }
+    }
+}
+
+/// **Whether [`read`] asks the forge of a folder something else keeps** (design §2.1, C43).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    /// Always: its commits are read whatever else keeps it, so "its commits are in, but it is
+    /// kept" can be said (build outputs, dormancy).
+    Always,
+    /// Only where nothing else keeps it: a prune of many dirty folders asks the forge of none
+    /// of them (#4500). [`own`]'s.
+    WhenNothingElseKeeps,
+}
+
+/// **One reading of a folder** (design §2.1, C43): how its commits stand, and everything else
+/// that keeps it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Read {
+    pub commits: Result<Commits, NotFinished>,
+    pub others: Vec<NotFinished>,
+}
+
+impl Read {
+    /// As [`own`] answers: `Ok` where its commits stand and nothing else keeps it, else every
+    /// reason, one or [`NotFinished::Several`], its uncommitted changes first and then its
+    /// commits, as they have always been said.
+    pub fn folded(self) -> Result<Commits, NotFinished> {
+        let Self {
+            commits,
+            mut others,
+        } = self;
+        let commits = match commits {
+            Ok(commits) if others.is_empty() => return Ok(commits),
+            Ok(_) => None,
+            Err(why) => Some(why),
+        };
+        if let Some(why) = commits {
+            let after = usize::from(matches!(others.first(), Some(NotFinished::Uncommitted(_))));
+            others.insert(after, why);
+        }
+        if others.len() == 1 {
+            Err(others.remove(0))
+        } else {
+            Err(NotFinished::Several(others))
         }
     }
 }
@@ -157,10 +208,97 @@ pub fn by_its_request(found: Result<Found, String>) -> Result<Commits, NotFinish
     }
 }
 
-/// **How the folder `piece` of `repo` stands by its own files and commits**: `Ok` with how
-/// its commits stand where nothing in it would be lost with it, else every reason it is not
-/// finished (#4500): one, or [`NotFinished::Several`]. A branch neither on its base nor carried is asked of `forge`: its tip may be
-/// inside a merged request's head. Links into it, its task and its chat are read apart.
+/// **How the folder `piece` of `repo` stands by its own files, commits and git state**, read
+/// once (design §2.1, C43): how its commits stand, and everything else in it that keeps it.
+/// A branch neither on its base nor carried is asked of `forge`, as `ask` says: its tip may be
+/// inside a merged request's head. Links into it, its task, its chat and git's lock on it are
+/// read apart.
+///
+/// `listed` is git's list of the repo's folders ([`worktree::list`]), read by the caller, so a
+/// reading of many folders lists each repo once (R-055); `Err` where git would not list them.
+pub fn read(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    listed: Result<&[worktree::Piece], &str>,
+    forge: Forge<'_>,
+    ask: Ask,
+) -> Read {
+    let unread = |why: String| Read {
+        commits: Err(NotFinished::Unread(why)),
+        others: Vec::new(),
+    };
+    let found = match listed {
+        Err(why) => return unread(why.to_owned()),
+        Ok(listed) => match listed
+            .iter()
+            .find(|p| p.piece == piece && p.prunable.is_none())
+        {
+            Some(found) => found,
+            None => return unread(format!("git has no folder '{piece}' of {repo}")),
+        },
+    };
+    let risk = match standing::at_risk(plane, ws, repo, piece) {
+        Ok(Some(risk)) => risk,
+        Ok(None) => return unread(format!("{repo} · {piece} is not there")),
+        Err(why) => return unread(why.to_string()),
+    };
+    let Some(changes) = risk.changes else {
+        return unread(format!("git would not say what {repo} · {piece} holds"));
+    };
+    let hidden = crate::guest::hidden_by_purlis(&found.path);
+    let changes: Vec<String> = changes
+        .iter()
+        .map(|line| line.get(3..).unwrap_or(line).to_owned())
+        .filter(|path| !crate::guest::is_purlis_own(&hidden, path))
+        .collect();
+    // Every reason is read, not the first (#4500): a removal refused for one and then, on its
+    // next try, for another takes the person two tries.
+    let mut others = Vec::new();
+    if !changes.is_empty() {
+        others.push(NotFinished::Uncommitted(changes));
+    }
+    let commits = match found.branch.as_deref() {
+        Some(branch) => match standing::landed(plane, ws, repo, piece, branch) {
+            standing::Landed::Yes { .. } => Ok(Commits::OnBase),
+            standing::Landed::Carried { .. } => Ok(Commits::Carried),
+            _ if standing::change_in_history(plane, ws, repo, piece, branch) => {
+                Ok(Commits::InHistory)
+            }
+            // Under `WhenNothingElseKeeps` the forge is asked only where nothing else keeps
+            // the folder (on review, #4500): a prune of many dirty folders would ask it of
+            // each, and the commits are said beside the changes all the same.
+            _ if ask == Ask::WhenNothingElseKeeps && !others.is_empty() => Err(NotFinished::Ahead),
+            _ => by_its_request(merged::holding(plane, ws, repo, branch, forge)),
+        },
+        None if detached_on_its_base(plane, ws, repo, &found.path) => Ok(Commits::NoBranch),
+        None => Err(NotFinished::Ahead),
+    };
+    match crate::piececmd::ignored_kept(plane, ws, repo, piece) {
+        Some(Ok(kept)) if kept.is_empty() => {}
+        Some(Ok(kept)) => others.push(NotFinished::Ignored(kept)),
+        Some(Err(why)) => others.push(NotFinished::Unread(why)),
+        None => others.push(NotFinished::Unread(format!(
+            "{repo} · {piece} is not there"
+        ))),
+    }
+    // Git state of the folder's own (C39): git deletes it with the folder, so every cleanup
+    // that reads this keeps it. Where git would not say, that is not "nothing".
+    match risk.own_state {
+        Some(own) if own.is_empty() => {}
+        Some(own) => others.push(NotFinished::OwnState(own.named())),
+        None => others.push(NotFinished::Unread(format!(
+            "git would not say what state of its own {repo} · {piece} holds"
+        ))),
+    }
+    Read { commits, others }
+}
+
+/// [`read`], asking the forge only where nothing else keeps it, folded: `Ok` with how its
+/// commits stand where nothing in it would be lost with it, else every reason it is not
+/// finished (#4500), one or [`NotFinished::Several`]. Links into it, its task and its chat
+/// are read apart.
 ///
 /// `listed` is git's list of the repo's folders ([`worktree::list`]), read by the caller, so a
 /// reading of many folders lists each repo once (R-055); `Err` where git would not list them.
@@ -172,60 +310,16 @@ pub fn own(
     listed: Result<&[worktree::Piece], &str>,
     forge: Forge<'_>,
 ) -> Result<Commits, NotFinished> {
-    let unread = |why: String| NotFinished::Unread(why);
-    let found = listed
-        .map_err(|why| unread(why.to_owned()))?
-        .iter()
-        .find(|p| p.piece == piece && p.prunable.is_none())
-        .ok_or_else(|| unread(format!("git has no folder '{piece}' of {repo}")))?;
-    let risk = standing::at_risk(plane, ws, repo, piece)
-        .map_err(|why| unread(why.to_string()))?
-        .ok_or_else(|| unread(format!("{repo} · {piece} is not there")))?;
-    let Some(changes) = risk.changes else {
-        return Err(unread(format!(
-            "git would not say what {repo} · {piece} holds"
-        )));
-    };
-    let hidden = crate::guest::hidden_by_purlis(&found.path);
-    let changes: Vec<String> = changes
-        .iter()
-        .map(|line| line.get(3..).unwrap_or(line).to_owned())
-        .filter(|path| !crate::guest::is_purlis_own(&hidden, path))
-        .collect();
-    // Every reason is read, not the first (#4500): a removal refused for one and then, on its
-    // next try, for another takes the person two tries.
-    let mut not = Vec::new();
-    if !changes.is_empty() {
-        not.push(NotFinished::Uncommitted(changes));
-    }
-    let commits = match found.branch.as_deref() {
-        Some(branch) => match standing::landed(plane, ws, repo, piece, branch) {
-            standing::Landed::Yes { .. } => Ok(Commits::OnBase),
-            standing::Landed::Carried { .. } => Ok(Commits::Carried),
-            _ if standing::change_in_history(plane, ws, repo, piece, branch) => {
-                Ok(Commits::InHistory)
-            }
-            // Asked of the forge only where nothing else keeps the folder (on review, #4500):
-            // a prune of many dirty folders would ask it of each, and the commits are said
-            // beside the changes all the same.
-            _ if !not.is_empty() => Err(NotFinished::Ahead),
-            _ => by_its_request(merged::holding(plane, ws, repo, branch, forge)),
-        },
-        None if detached_on_its_base(plane, ws, repo, &found.path) => Ok(Commits::NoBranch),
-        None => Err(NotFinished::Ahead),
-    };
-    let commits = commits.map_err(|why| not.push(why)).ok();
-    match crate::piececmd::ignored_kept(plane, ws, repo, piece) {
-        Some(Ok(kept)) if kept.is_empty() => {}
-        Some(Ok(kept)) => not.push(NotFinished::Ignored(kept)),
-        Some(Err(why)) => not.push(unread(why)),
-        None => not.push(unread(format!("{repo} · {piece} is not there"))),
-    }
-    match (commits, not.len()) {
-        (Some(commits), 0) => Ok(commits),
-        (_, 1) => Err(not.remove(0)),
-        _ => Err(NotFinished::Several(not)),
-    }
+    read(
+        plane,
+        ws,
+        repo,
+        piece,
+        listed,
+        forge,
+        Ask::WhenNothingElseKeeps,
+    )
+    .folded()
 }
 
 /// **How `branch` of `repo` stands, a branch purlis cut whose folder is gone** (#5439): `Ok`
