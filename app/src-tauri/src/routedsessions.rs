@@ -115,7 +115,8 @@ struct Joined {
 }
 
 /// **One [`Said`](purlis_core::sweep::sweeper::Said) for each of `hosts` hosts**, joined into
-/// `said`: told once every one has said, with the chats of all of them.
+/// `said`: told once every one has said, with the chats of all of them, or as soon as one cannot
+/// say, with its cause.
 fn joined(
     hosts: usize,
     said: purlis_core::sweep::sweeper::Said,
@@ -138,7 +139,9 @@ fn joined(
                     (Ok(so_far), Ok(more)) => Ok(both(so_far, more)),
                 };
                 joined.left -= 1;
-                (joined.left == 0)
+                // Not known once any host cannot say: told then, with its cause, rather than
+                // once a host that never answers has, which would read only as not answered.
+                (joined.left == 0 || joined.answer.is_err())
                     .then(|| joined.said.take().map(|said| (said, joined.answer.clone())))
                     .flatten()
             };
@@ -1166,8 +1169,8 @@ impl SessionHost for RoutedSessions {
     }
 
     /// **Who is open, from this machine's host and every pool's** (H1.1): one answer once each
-    /// has said, the chats of all of them; any that could not say makes it not known, by the
-    /// first cause told.
+    /// has said, the chats of all of them; the first that cannot say makes it not known at once,
+    /// by its cause, whatever the others have not said yet.
     fn ask_who_is_open(&self, said: purlis_core::sweep::sweeper::Said) {
         let pools = self.pools();
         let one = joined(pools.len() + 1, said);
