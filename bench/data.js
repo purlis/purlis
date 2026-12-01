@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796164137521,
+  "lastUpdate": 1796165220529,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -65016,6 +65016,48 @@ window.BENCHMARK_DATA = {
             "value": 101.881112,
             "unit": "ms",
             "extra": "median of 5 runs: 100.136, 100.330, 101.881, 102.004, 102.303 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "50fe9169bb3506610d3bc404531b41961df77e5f",
+          "message": "A press merges with the forge's own commit text (#8566)\n\n* A press merges with the forge's own commit text (#8559)\n\nMergeAs's title and message are optional. A backend leaves a None out of\nits request (GitHub commit_title/commit_message, GitLab\nmerge_commit_message/squash_commit_message), and ByForge's merge and\nenqueue on the person's press pass neither, so the forge writes its\ndefault text or the project's template as its own Merge button would.\npurlis change land still writes its subject and Charter-Change trailer.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8S8ZHMGCHMSYYH78Y2QCS8G\nPurlis-Persona: steward\n\n* The app's recorded press merge sends no commit text (#8559)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T20:40:47Z",
+          "tree_id": "8c93c485b03e0507edba75a7ca67c7a57ddaee01",
+          "url": "https://github.com/purlis/purlis/commit/50fe9169bb3506610d3bc404531b41961df77e5f"
+        },
+        "date": 1796165207564,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5616545000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.559, 0.559, 0.562, 0.562, 0.564 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.274611999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.227, 16.271, 16.275, 16.294, 16.416 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.408988,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.812, 102.084, 102.409, 103.247, 103.478 ms"
           }
         ]
       }
