@@ -1491,6 +1491,8 @@ fn the_routing_says_every_method_of_a_chats_host() {
     // (`FetchingBack`), and what a fresh runner's end asks, and a fetch asks of each host, is that
     // host's own. `link_down` and `link_now` (#7134) are each host's own too: the routing answers
     // for them by pool, as `runners_down` and `link_pool_now`.
+    // `stayed_on` (#8506) is what the routing asks each host it left on a draining runner, as it
+    // names that host's browsers.
     let its_own = [
         "link_down",
         "link_now",
@@ -1501,6 +1503,7 @@ fn the_routing_says_every_method_of_a_chats_host() {
         "programs_have_ended",
         "reaches_runner",
         "let_go_of_runner",
+        "stayed_on",
     ];
     let unsaid: Vec<&String> = every
         .iter()
