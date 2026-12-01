@@ -13,7 +13,7 @@ or end, the browsers each pool's current runner answers.
    on over. Left open: a host the window moved off a runner that began to drain during the put
    back itself holds that runner's name on its link, so a browser there is reached by neither
    name; it is not handed over under the pool's, where it would be closed on the wrong runner,
-   and a warning names it. *D-8484-1, decided in implementation.*
+   and a warning names it (#8506). *D-8484-1, decided in implementation.*
 2. **A restarted window asks every pool its workspaces run on, and each of its draining runners,
    even when no chat comes back there** (#8485). A pool's host was made only as a chat was routed
    to it, so a browser left on a runner whose chats did not come back (one pinned past its chat,
