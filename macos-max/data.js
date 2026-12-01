@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796135842237,
+  "lastUpdate": 1796138582461,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -3646,6 +3646,78 @@ window.BENCHMARK_DATA = {
             "value": 41,
             "unit": "ms",
             "extra": "median of 10 switches: 59, 38, 40, 43, 39, 43, 40, 44, 39, 42 ms; worst 59 ms; commit e48c23058e633bd20f209ec0fd6c733a46fdc883, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "54d0fe1ef1e5922023c66046cb4313b60c43d4f4",
+          "message": "A runner image's download is held to its time, and Pool setup says while it runs (#8489) (#8534)\n\n* A runner image's download is held to its time, and Pool setup says while it runs (#8489)\n\nDocker::declared pulled a runner image with no time bound, so a registry\nthat stalled held Add pool, Make it again, a follow and applied changes\nfor ever. It and doctor's pull are now one pull, held to PULL_WITHIN\n(15 min) and timed as the contract step image_pull. Pool setup's Create\nnames a Start, reads that step and says \"Downloading the runner image…\"\nwith the seconds since Create. No bytes: docker pull gives none off a\nTTY, and the engine API is the operator's call (#8489).\n\nPart of #8489.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8REQQH18DM0CPAPSQKN94VS\nPurlis-Persona: steward\n\n* dockerpool: say plainly that a pull is held to its own time\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8REQQH18DM0CPAPSQKN94VS\nPurlis-Persona: steward\n\n* Review of #8534: an hour for the download, words that carry on, a story, a shared step read\n\n- PULL_WITHIN is 60 minutes and a candidate limit: purlis's own image is\n  about 530 MB, past 15 minutes at 0.5 MiB/s. It is there to end a hang.\n- The download's words say it may be slow or stuck, and that Create again\n  carries on from the parts already downloaded.\n- Doctor's download that runs out of time is Finding::ImageLate, said in\n  its own words, not as a registry out of reach.\n- useStepUnderWay holds Start chat's step read, and Pool setup's line\n  uses it, naming the pool.\n- PoolSetupTab › DownloadingTheRunnerImage, on a pinned clock.\n- A test no longer resolves a make after its mocks are gone.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8REQQH18DM0CPAPSQKN94VS\nPurlis-Persona: steward\n\n* PoolSetupTab › DownloadingTheRunnerImage: baselines from #8534's stories run\n\nDrawn by run 46646413538 and reviewed by eye: the busy line names the\ndownload and the pool, 0 s on the pinned clock, Create disabled.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8REQQH18DM0CPAPSQKN94VS\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T14:27:42Z",
+          "tree_id": "a8b7ce49df070bd56aece7ed87793fbb2d427745",
+          "url": "https://github.com/purlis/purlis/commit/54d0fe1ef1e5922023c66046cb4313b60c43d4f4"
+        },
+        "date": 1796138571014,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 40, 38, 41, 43, 42, 42, 44, 44 ms; worst 46 ms; commit 54d0fe1ef1e5922023c66046cb4313b60c43d4f4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 45, 44, 45, 43, 43, 42, 41, 43, 45 ms; worst 54 ms; commit 54d0fe1ef1e5922023c66046cb4313b60c43d4f4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 47, 50, 51, 50, 51, 51, 51, 51, 52 ms; worst 54 ms; commit 54d0fe1ef1e5922023c66046cb4313b60c43d4f4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 48.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 49, 50, 48, 45, 50, 48, 52, 48, 50 ms; worst 52 ms; commit 54d0fe1ef1e5922023c66046cb4313b60c43d4f4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 41, 38, 40, 40, 42, 40, 38, 41, 39 ms; worst 44 ms; commit 54d0fe1ef1e5922023c66046cb4313b60c43d4f4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 40, 40, 39, 40, 39, 39, 40, 39, 39 ms; worst 40 ms; commit 54d0fe1ef1e5922023c66046cb4313b60c43d4f4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 41, 42, 41, 45, 42, 44, 42, 45 ms; worst 46 ms; commit 54d0fe1ef1e5922023c66046cb4313b60c43d4f4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 35, 39, 43, 37, 43, 39, 43, 40, 42 ms; worst 58 ms; commit 54d0fe1ef1e5922023c66046cb4313b60c43d4f4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
