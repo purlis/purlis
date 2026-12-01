@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796120891897,
+  "lastUpdate": 1796122182732,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -64260,6 +64260,48 @@ window.BENCHMARK_DATA = {
             "value": 101.936374,
             "unit": "ms",
             "extra": "median of 5 runs: 100.751, 101.737, 101.936, 102.341, 102.908 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "db9d9765118a1a5406077c4dca93db23e08584a6",
+          "message": "worktree push says why the remote named no default, and names trust for an untrusted clone (#8461) (#8479)\n\n* worktree push says why the remote named no default, and names trust for an untrusted clone (#8461)\n\npushed() called remote_default, which drops asked_default's reason, so a\npush from a GitLab subgroup clone said only that origin did not say which\nbranch is its default. It now gives the reason, passed through plain() and\ncut to MAX_GIT_LINE. For a chat's push from a clone the person has not\ntrusted (vouch::trusted), whose git reaches the forge with no sign-in, it\nsays so and names Trust these clones in the window's Asks.\n\nRefs #8461\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PY48GS804T9MCZ181EM47B\nPurlis-Persona: steward\n\n* List the push refusal's Trust these clones among the controls that link nowhere yet (#8461)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T09:45:18Z",
+          "tree_id": "215e775982e7056e6aaa65dec2b5a44c16179526",
+          "url": "https://github.com/purlis/purlis/commit/db9d9765118a1a5406077c4dca93db23e08584a6"
+        },
+        "date": 1796122173023,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.35404250000000004,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.330, 0.347, 0.354, 0.371, 0.372 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.258527,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.098, 16.249, 16.259, 16.259, 16.277 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.875306,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.352, 101.033, 101.875, 102.160, 102.351 ms"
           }
         ]
       }
