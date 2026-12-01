@@ -241,9 +241,10 @@ pub fn arm(
     out
 }
 
-/// **The variable a chat started with no forge route carries** (#8359): why it has none and what
-/// the person does about it ([`NoRoute::said`]), read by purlis's own refusals in the chat (a
-/// chat cannot read the config home the cause is read from). Purlis's words alone.
+/// **The variable a chat started with no forge route carries** (#8359): why it has none, as
+/// [`NoRoute::code`], read back by purlis's own refusals in the chat ([`NoRoute::from_code`]),
+/// which say the cause and the person's fix (a chat cannot read the config home the cause is
+/// read from). A code a chat wrote itself says only what purlis's own words would.
 pub const NO_ROUTE_VAR: &str = "PURLIS_FORGE_NONE";
 
 /// **Why a chat was started with no forge route** (#8359), as the records read at its start: what
@@ -272,6 +273,37 @@ impl NoRoute {
             Self::Unconfirmed(unconfirmed)
         } else {
             Self::Unknown
+        }
+    }
+
+    /// The cause as a short ASCII code, what a chat's line carries ([`NO_ROUTE_VAR`]): a
+    /// sentence there, with its spaces and `›`, did not survive every way a line is started
+    /// (a pool runner's, #8359). [`Self::from_code`] reads it back.
+    pub fn code(self) -> String {
+        match self {
+            Self::NotSignedIn => "not-signed-in".to_owned(),
+            Self::Untrusted(n) => format!("untrusted-{n}"),
+            Self::Unconfirmed(n) => format!("unconfirmed-{n}"),
+            Self::Unknown => "unknown".to_owned(),
+        }
+    }
+
+    /// The cause [`Self::code`] wrote, or `None` for anything else, which the reader takes as
+    /// no cause said.
+    pub fn from_code(code: &str) -> Option<Self> {
+        let count = |rest: &str| rest.parse::<usize>().ok().filter(|n| *n > 0);
+        match code.trim() {
+            "not-signed-in" => Some(Self::NotSignedIn),
+            "unknown" => Some(Self::Unknown),
+            other => {
+                if let Some(rest) = other.strip_prefix("untrusted-") {
+                    count(rest).map(Self::Untrusted)
+                } else if let Some(rest) = other.strip_prefix("unconfirmed-") {
+                    count(rest).map(Self::Unconfirmed)
+                } else {
+                    None
+                }
+            }
         }
     }
 

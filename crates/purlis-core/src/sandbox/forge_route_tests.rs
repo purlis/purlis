@@ -607,7 +607,7 @@ fn a_wired_chat_has_no_gh_guard_and_no_cause_on_its_line() {
     );
 }
 
-/// **A chat with no route carries why on its line** (#8359), for purlis's own refusals in it,
+/// **A chat with no route carries why on its line** (#8359), as a short code, for purlis's own refusals in it,
 /// which cannot read the config home.
 #[cfg(feature = "forge-wiring")]
 #[test]
@@ -621,7 +621,7 @@ fn a_chat_with_no_route_carries_why_on_its_line() {
         .map(|(_, said)| said.clone());
     assert_eq!(
         said,
-        Some(crate::forgelock::NoRoute::NotSignedIn.said()),
+        Some(crate::forgelock::NoRoute::NotSignedIn.code()),
         "{:?}",
         line.env
     );

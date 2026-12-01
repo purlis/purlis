@@ -4952,6 +4952,10 @@ pub struct Applied {
     forge: Option<Box<crate::forgewire::Inputs>>,
     /// The persona's tools for this chat (#1407), written as its line is decided.
     tools: Option<Box<tools::Resolved>>,
+    /// Why the chat has no forge route, read at its start (#8359): its line carries the cause's
+    /// short code ([`crate::forgelock::NoRoute::code`]), never the sentence, for purlis's own
+    /// refusals in it.
+    no_route: Option<crate::forgelock::NoRoute>,
     /// purlis's own program the wrap starts the chat under on Linux, as it was checked and held
     /// ([`program::checked_wrap`], #1040); none until then, and the line is refused.
     wrap: Option<PathBuf>,
@@ -5498,8 +5502,10 @@ impl Applied {
             let mut gained = tools::armed(&resolved, self.harness);
             // A chat with no forge route carries why (#8359), for purlis's own refusals in it,
             // which cannot read the config home the cause was read from.
-            if let Some((_, said)) = resolved.guards.iter().find(|(name, _)| name == "gh") {
-                gained.push((forgelock::NO_ROUTE_VAR.to_owned(), said.clone()));
+            if let Some(cause) = self.no_route
+                && resolved.guards.iter().any(|(name, _)| name == "gh")
+            {
+                gained.push((forgelock::NO_ROUTE_VAR.to_owned(), cause.code()));
             }
             line.env
                 .retain(|(key, _)| !gained.iter().any(|(set, _)| set == key));
@@ -8016,7 +8022,9 @@ fn guard_forges_in(
     // which [`tools::guard_forges`] sets whole.
     #[cfg(feature = "forge-wiring")]
     if let Some(config_root) = local::config_home() {
-        let said = crate::forgelock::no_route_in(root, &config_root).said();
+        let cause = crate::forgelock::no_route_in(root, &config_root);
+        applied.no_route = Some(cause);
+        let said = cause.said();
         let resolved = applied.tools.take().map(|boxed| *boxed);
         applied.tools = tools::guard_gh(resolved, root, persona, &said).map(Box::new);
     }
@@ -8225,6 +8233,7 @@ pub(crate) fn applied_of(
         forge_relative: forge_folders_relative(machine),
         forge: None,
         tools: None,
+        no_route: None,
         wrap: None,
     })
 }

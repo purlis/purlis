@@ -423,10 +423,14 @@ const NO_ROUTE: &str = "this chat has no forge route, so purlis does not push or
 /// as its start read them ([`crate::forgelock::NO_ROUTE_VAR`], shown as one line), or
 /// [`NO_ROUTE`] where its start said nothing.
 fn no_route_said(env: &dyn Fn(&str) -> Option<String>) -> String {
-    match env(crate::forgelock::NO_ROUTE_VAR).filter(|said| !said.trim().is_empty()) {
-        Some(said) => format!(
-            "{} So purlis does not push or open a request for it, and nothing was pushed.",
-            shown::one_line(&said, TEXT_LIMIT)
+    match env(crate::forgelock::NO_ROUTE_VAR)
+        .as_deref()
+        .and_then(crate::forgelock::NoRoute::from_code)
+    {
+        Some(cause) => format!(
+            "this chat has no forge route: {} So purlis does not push or open a request for it, \
+             and nothing was pushed.",
+            shown::one_line(&cause.remedy(), TEXT_LIMIT)
         ),
         None => NO_ROUTE.to_owned(),
     }

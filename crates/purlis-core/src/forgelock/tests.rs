@@ -436,3 +436,33 @@ fn a_config_home_with_no_account_reads_as_not_signed_in() {
         NoRoute::NotSignedIn
     );
 }
+
+/// #8359: a chat's line carries the cause as a short ASCII code, read back whole, and nothing
+/// else reads as a cause.
+#[test]
+fn a_no_route_cause_goes_through_a_chats_line_as_a_code_and_back() {
+    use crate::forgelock::NoRoute;
+    for cause in [
+        NoRoute::NotSignedIn,
+        NoRoute::Untrusted(1),
+        NoRoute::Untrusted(12),
+        NoRoute::Unconfirmed(3),
+        NoRoute::Unknown,
+    ] {
+        let code = cause.code();
+        assert!(
+            code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'),
+            "{code}"
+        );
+        assert_eq!(NoRoute::from_code(&code), Some(cause), "{code}");
+    }
+    for other in [
+        "",
+        "untrusted-0",
+        "untrusted-x",
+        "Untrusted-2",
+        "a sentence with spaces",
+    ] {
+        assert_eq!(NoRoute::from_code(other), None, "{other}");
+    }
+}
