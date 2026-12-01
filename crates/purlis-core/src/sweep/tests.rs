@@ -387,6 +387,7 @@ fn limits_default_holds_every_number_the_design_fixes() {
             measure_at_most_every: 2 * minute,
             working_tree_reread: 10 * minute,
             readers: 8,
+            host_answer_within: Duration::from_secs(2),
         }
     );
     assert_eq!(
@@ -582,6 +583,7 @@ fn no_limit_literal_outside_limits() {
         "measure_at_most_every",
         "working_tree_reread",
         "readers",
+        "host_answer_within",
     ];
     let mut files = Vec::new();
     for place in SETTINGS {
