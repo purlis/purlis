@@ -142,16 +142,25 @@ pub(crate) fn begin(held: &Held, record: &Record) -> Begun {
 /// **Chat `chat`, put back unstarted, ended with its runner** (#8471): its pool's runner went
 /// while its project was not held, and its conversation with it. Said as the window says a chat
 /// whose program ended with a runner gone for good (#4350): its run ended, and its pane says it
-/// ended with its runner, with no Resume.
+/// ended with its runner, with no Resume. One whose runner was left behind on another engine
+/// (#8473) says that instead, naming that runner's home, as its record's mark does (#8509).
 fn ended_with_its_runner(held: &Held, chat: &Chat) {
     let Some(session) = chat.number else {
         return;
     };
-    tracing::info!(
-        "purlis: chat '{}' is put back ended: its pool's runner is gone, and its conversation \
-         went with it",
-        chat.label.as_deref().unwrap_or(&chat.name)
-    );
+    if chat.left_behind_in.is_some() {
+        tracing::info!(
+            "purlis: chat '{}' is put back ended: its pool's runner was left behind on another \
+             Docker engine, with its conversation",
+            chat.label.as_deref().unwrap_or(&chat.name)
+        );
+    } else {
+        tracing::info!(
+            "purlis: chat '{}' is put back ended: its pool's runner is gone, and its \
+             conversation went with it",
+            chat.label.as_deref().unwrap_or(&chat.name)
+        );
+    }
     {
         let board = held.hooks().shared_board();
         let mut board = crate::hooks::held_board(&board);
@@ -168,11 +177,12 @@ fn ended_with_its_runner(held: &Held, chat: &Chat) {
         crate::hostlost::LostRun {
             left_in: crate::hostlost::LeftIn::Failed,
             resumable: false,
-            with_the_runner: true,
-            pool_forgotten: false,
             // One whose runner was left behind on another engine is put back so too, unstarted
-            // (#8473): its own words at a launch need a mark of its own on the record (#8509).
-            left_behind_in: None,
+            // (#8473), and its record's mark names that runner's home, where its conversation
+            // still is (#8509): it is said to be left behind, as at runtime, and not gone.
+            with_the_runner: chat.left_behind_in.is_none(),
+            pool_forgotten: false,
+            left_behind_in: chat.left_behind_in.clone(),
         },
     );
 }
