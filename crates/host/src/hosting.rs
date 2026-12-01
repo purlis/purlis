@@ -1014,6 +1014,9 @@ struct Hosted {
     process: Option<u32>,
     /// Where it started, where its start said: what its project's saver asks.
     cwd: Option<PathBuf>,
+    /// Whether its id is its chat's own, as its start named it (ADR 0066), not one minted here:
+    /// only such an id can be matched to a claim (`open_chats_of`, H1.1).
+    named: bool,
     ended: bool,
     /// How it ended, once it has: what a window that comes back is told (#2006).
     exit: Option<Exit>,
@@ -2475,6 +2478,8 @@ impl Hosting {
         // window's launch says where it runs, never where it reports (#2000).
         let channel = self.channel(&at);
         let mut start = start;
+        // Whether that id is its chat's own, as the start named it, before it is set below.
+        let named = start.program.is_some();
         // The id it runs under, as its composition names it.
         start.program = Some(program.clone());
         let started_by = peer.scope();
@@ -2652,6 +2657,7 @@ impl Hosting {
                         .and_then(|launch| launch.cwd.as_ref())
                         .map(PathBuf::from)
                         .or(cwd),
+                    named,
                     ended: false,
                     exit: None,
                     stopping: Arc::clone(&stopping),
@@ -2901,6 +2907,8 @@ impl Hosting {
                 process,
                 // A browser writes no project's files: its project's saver does not wait for it.
                 cwd: None,
+                // No chat's: `open_chats_of` answers no browser.
+                named: false,
                 ended: false,
                 exit: None,
                 stopping,
@@ -3145,6 +3153,39 @@ impl Hosting {
     /// link of 1.39 or later (#2025), each with who drives it; and each program with the note
     /// the window keeps of it here. A link between hosts is answered only what was opened for the
     /// window it named, and nothing where it named none (#4271).
+    /// **Who is open in `project`** (1.104, H1.1): each chat program it has that no client has
+    /// closed, running or ended, as held on this link and opened for the window that asks, by
+    /// number. A browser is no chat. Its id only where its start named it, so a minted one is
+    /// matched to no claim.
+    fn open_chats_of(&self, project: &str, peer: &Peer) -> Result<Answer, Refusal> {
+        let state = self.state();
+        let at = held_by(&state, project, link_of(peer))
+            .cloned()
+            .ok_or_else(|| no_such_project(project))?;
+        let asked_for = opened_by(&state, peer);
+        let mut chats: Vec<session::OpenChat> = state
+            .programs
+            .iter()
+            .filter(|(_, hosted)| {
+                hosted.at == at
+                    && hosted.kind != ProgramKind::Browser
+                    && match &asked_for {
+                        OpenedBy::ThisHost => true,
+                        OpenedBy::Relayed(None) => false,
+                        OpenedBy::Relayed(Some(_)) => hosted.opened_by == asked_for,
+                    }
+            })
+            .map(|(id, hosted)| session::OpenChat {
+                chat: hosted.named.then(|| id.clone()),
+                number: hosted.number,
+                cwd: hosted.cwd.as_ref().map(|cwd| cwd.display().to_string()),
+                ended: hosted.ended,
+            })
+            .collect();
+        chats.sort_by_key(|chat| chat.number);
+        Ok(Answer::OpenChats(chats))
+    }
+
     fn programs_of(&self, project: &str, peer: &Peer) -> Result<Answer, Refusal> {
         let knows_browsers = peer.version() >= session::KNOWS_BROWSERS_TAKEN_BACK;
         let mut state = self.state();
@@ -4502,6 +4543,7 @@ impl session::Host for Hosting {
             Command::LogIn { program, login } => self.log_in(&program, *login).await,
             Command::FillSecret { program, fill } => self.fill_secret(&program, *fill).await,
             Command::ProgramsOf { project } => self.programs_of(&project, peer),
+            Command::OpenChatsOf { project } => self.open_chats_of(&project, peer),
             // Only the window's link reaches this: the grants refuse every other.
             Command::NoteProgram { program, note } => self.note_program(&program, note, peer),
             // Only the window's link reaches this: the grants refuse every other.
