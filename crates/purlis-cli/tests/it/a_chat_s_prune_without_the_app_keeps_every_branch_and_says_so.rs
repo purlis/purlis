@@ -100,6 +100,8 @@ impl Project {
             .env("USER", "tester")
             .env("NO_COLOR", "1")
             .env(purlis_core::datahome::HOME_VAR, data)
+            // Fenced to this test's own folder, wherever the temporary folder is.
+            .env(purlis_core::fence::VAR, &self.base)
             .envs(IDENTITY)
             .envs(extra.iter().copied());
         command
