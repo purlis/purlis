@@ -148,6 +148,7 @@ pub fn raise<R: Runtime>(app: &AppHandle<R>, label: &str) {
         let _ = window.show();
         let _ = window.set_focus();
     }
+    crate::measure::windows_changed(app);
 }
 
 /// Makes a split window, from the main window's own entry in `tauri.conf.json` so it has the
@@ -353,6 +354,7 @@ pub fn close_requested<R: Runtime>(window: &tauri::Window<R>, api: &tauri::Close
     if window.label() == MAIN || !is_charter_window(window.label()) {
         api.prevent_close();
         let _ = window.hide();
+        crate::measure::windows_changed(window.app_handle());
         return;
     }
     let app = window.app_handle();

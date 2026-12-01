@@ -3402,6 +3402,7 @@ fn quit_cancelled(quitting: tauri::State<'_, Quitting>) {
 #[specta::specta]
 fn hide_window(window: tauri::Window) {
     let _ = window.hide();
+    crate::measure::windows_changed(window.app_handle());
 }
 
 /// Whether the window is on screen. The scenario tests ask; nothing in the UI does.
