@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796085099921,
+  "lastUpdate": 1796086708065,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -2134,6 +2134,78 @@ window.BENCHMARK_DATA = {
             "value": 41.5,
             "unit": "ms",
             "extra": "median of 10 switches: 58, 34, 41, 42, 44, 40, 39, 43, 42, 41 ms; worst 58 ms; commit 889a70dd78cf3b0de9b24b0619f79af2cb08459a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "ccb0530840f60369ad90054b9d0ebd0a72b636eb",
+          "message": "Forge report survives a Protection line; the forge spec resets GitLab per try (#8500) (#8502)\n\n* Opening a repo keeps the forges' line said with the Protection row's (#8500)\n\nWhen open_repo answered both forge_said and protection_said, the window set\nits report twice in one callback, so only the Protection line ever rendered:\nthe forges' line was never drawn, never kept under Results, and gone. The\nProtection line now carries it as Said.after, which the kept results file\nfirst, as a workspace's ready line is filed before its clone's (#3649).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8Q9M38Z8KFG33P67Y9GJS8Z\nPurlis-Persona: steward\n\n* Scenario: opened-repo-forges holds when it is tried again (#8500)\n\nThe local project outlives a try. Try 1 of run 46505120670 wrote the GitLab\nblock (the plane's charter.toml was rewritten at 21:12:28, as the lab repo\nopened), so the in-run retry's GitLab repo found the forge Tracked, nothing was\nsaid, and the retry could only fail. Each try now takes any GitLab block out\nfirst with remove_project_forge, the command Settings > Project > Forges'\nRemove sends, and checks GitHub is still tracked.\n\nThe sentence is also read where it stays. The line said aloud carries only the\nnewest result. Every result is kept on the status bar's card (#6004), so the\nspec reads both, and a failure names what each said.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8Q9M38Z8KFG33P67Y9GJS8Z\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T23:16:48Z",
+          "tree_id": "c58c6d1a026be8ebffb05af358899e2c5e3d2e35",
+          "url": "https://github.com/purlis/purlis/commit/ccb0530840f60369ad90054b9d0ebd0a72b636eb"
+        },
+        "date": 1796086698094,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 43, 41, 39, 42, 38, 44, 43, 38, 44 ms; worst 48 ms; commit ccb0530840f60369ad90054b9d0ebd0a72b636eb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 44, 45, 44, 44, 44, 44, 43, 42, 48 ms; worst 54 ms; commit ccb0530840f60369ad90054b9d0ebd0a72b636eb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 50, 46, 51, 66, 52, 46, 52, 51, 49 ms; worst 66 ms; commit ccb0530840f60369ad90054b9d0ebd0a72b636eb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 48,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 48, 47, 48, 52, 57, 47, 51, 49, 44 ms; worst 57 ms; commit ccb0530840f60369ad90054b9d0ebd0a72b636eb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 39, 39, 38, 37, 41, 39, 39, 38 ms; worst 46 ms; commit ccb0530840f60369ad90054b9d0ebd0a72b636eb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 42, 41, 39, 39, 39, 40, 38, 39, 40 ms; worst 42 ms; commit ccb0530840f60369ad90054b9d0ebd0a72b636eb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 39, 40, 43, 42, 44, 42, 43, 41, 42 ms; worst 44 ms; commit ccb0530840f60369ad90054b9d0ebd0a72b636eb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 45, 38, 43, 40, 41, 41, 44, 40, 43 ms; worst 45 ms; commit ccb0530840f60369ad90054b9d0ebd0a72b636eb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
