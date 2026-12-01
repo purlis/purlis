@@ -52,7 +52,7 @@
 //! again as it did when its own worker told it. A quit stops the host's saving before the
 //! window's own save at quit runs; a window that is gone without a quit leaves it saving.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -2020,12 +2020,21 @@ pub(crate) type TellEnd = Box<dyn FnOnce(Ending) + Send>;
 /// The most ends of programs nobody waits for yet a window keeps (#2006).
 const MOST_UNCLAIMED_ENDS: usize = 1024;
 
+/// The most ends of views with no pane yet a link keeps (#8535): an end heard before its
+/// attach's answer is one at a time, so only ends of views closed just before they came (which
+/// no pane ever takes) fill it.
+const MOST_EARLY_VIEW_ENDS: usize = 1024;
+
 #[derive(Default)]
 struct Views {
     /// Each view being drawn, by the number the host gave it.
     drawing: HashMap<u32, Drawing>,
     /// A view's stream that came before its pane was registered.
     waiting: HashMap<u32, Reader>,
+    /// Each view the host said ended for good before its pane was registered (#8535): the host
+    /// may say so before it answers the attach, and the end is applied as the view is drawn. A
+    /// host never numbers two views of one link alike, so no later view takes it.
+    ended_early: HashSet<u32>,
 }
 
 /// The folder name of each clone a host holds in a workspace, and the `origin` URL it names
@@ -3310,8 +3319,12 @@ impl HostLink {
     /// `program`: what it is a view of, whose Start its first frame names (taken only where a
     /// first frame's step begins here, so a view drawn again keeps it for the next).
     fn draw_into(&self, view: u32, sink: Draws, program: Option<&str>) {
+        // A view the host ended before its first frame: its step is let go of as refused,
+        // outside the lock (#7864), as an end heard later lets it go.
+        let mut never_drawn = None;
         let waiting = {
             let mut views = lock(&self.shared.views);
+            let ended = views.ended_early.remove(&view);
             // A view drawn again before its first frame keeps the step it began with (#7864).
             let first = views
                 .drawing
@@ -3323,18 +3336,25 @@ impl HostLink {
                     )
                     .of_start(program.and_then(|program| self.start_of(program)).as_ref())
                 });
+            let first = if ended {
+                never_drawn = Some(first);
+                None
+            } else {
+                Some(first)
+            };
             views.drawing.insert(
                 view,
                 Drawing {
                     sink,
-                    ended: false,
+                    ended,
                     drained: false,
                     finished: false,
-                    first: Some(first),
+                    first,
                 },
             );
             views.waiting.remove(&view)
         };
+        drop(never_drawn);
         if let Some(reader) = waiting {
             self.runtime
                 .spawn(draw_from(reader, Arc::clone(&self.shared)));
@@ -3353,6 +3373,7 @@ impl HostLink {
             step.cancelled();
         }
         views.waiting.remove(&view);
+        views.ended_early.remove(&view);
     }
 
     /// Tell `hears` what confinement `id`'s proxy does (#1999).
@@ -3494,6 +3515,7 @@ fn everything_ended_with_the_host(shared: &Shared, link: u64) {
     let views: Vec<u32> = {
         let mut views = lock(&shared.views);
         views.waiting.clear();
+        views.ended_early.clear();
         views.drawing.keys().copied().collect()
     };
     for view in views {
@@ -4066,14 +4088,24 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                 // A view the host ended before its first frame: its `view_first_frame` step is
                 // let go of as refused, outside the lock (#7864).
                 let mut never_drawn = None;
-                let drained = lock(&shared.views)
-                    .drawing
-                    .get_mut(&view)
-                    .is_some_and(|drawing| {
-                        drawing.ended = true;
-                        never_drawn = drawing.first.take();
-                        drawing.drained
-                    });
+                let drained = {
+                    let mut views = lock(&shared.views);
+                    match views.drawing.get_mut(&view) {
+                        Some(drawing) => {
+                            drawing.ended = true;
+                            never_drawn = drawing.first.take();
+                            drawing.drained
+                        }
+                        // Ended before its attach was answered (#8535): kept until it is drawn.
+                        None => {
+                            if views.ended_early.len() >= MOST_EARLY_VIEW_ENDS {
+                                views.ended_early.clear();
+                            }
+                            views.ended_early.insert(view);
+                            false
+                        }
+                    }
+                };
                 drop(never_drawn);
                 if drained {
                     finish_view(&shared, view);
