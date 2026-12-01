@@ -13,8 +13,9 @@ use super::super::support;
 use super::{another_clone, cut, proposed};
 
 /// **`k`**: the processes the open read starts per folder, measured on this fixture by the
-/// run of 2026-11-30 (V1.2, #8129).
-const K: usize = 34;
+/// run of 2026-11-30 (V1.2, #8129): 34. Lowered to 23 by D2 (#8162, 2026-12-01): a folder's
+/// reading takes its ignored paths from its one `at_risk`, where it read a second.
+const K: usize = 23;
 
 /// The fixture's folders: 168, as the smart-ide case holds, in two repos.
 const FOLDERS: usize = 168;

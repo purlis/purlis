@@ -107,6 +107,9 @@ struct Read {
     /// Where its links point, read at its real path; `None` where they could not be read or
     /// it has no path to read ([`finished::linkable`] names those).
     links: Option<Vec<PathBuf>>,
+    /// Its `git status --ignored` reading, for the measure (design §5.1); `None` where it was
+    /// not read or git would not say.
+    ignored: Option<Vec<String>>,
 }
 
 /// A folder that may go, and how its commits stand.
@@ -132,6 +135,8 @@ pub(super) struct Reading {
     pub(super) kept: Vec<(Folder, PruneKept)>,
     /// The repos of the workspace in the run's scope, for prune's branches whose folder is gone.
     pub(super) repos: Vec<String>,
+    /// Each folder's `git status --ignored` reading, for the measure ([`Swept::ignored`]).
+    pub(super) ignored: Vec<(Folder, Vec<String>)>,
 }
 
 /// **What a run does once it has read**: lists what may go, or removes it.
@@ -192,6 +197,7 @@ pub(crate) fn run_through(
         };
         let repos = reading.repos.clone();
         let mut reading = reading;
+        swept.ignored.extend(std::mem::take(&mut reading.ignored));
         let held = std::mem::take(&mut reading.held);
         let mut kept = match act {
             AfterReading::Propose => {
@@ -379,6 +385,7 @@ fn read_workspace(
                 judged: None,
                 tip: tip.clone(),
                 links: None,
+                ignored: None,
             };
             let ran = broker.in_folder(plane, &item.folder, asked.isolation, &mut || {
                 read = read_one(
@@ -401,6 +408,7 @@ fn read_workspace(
                     }),
                     tip: None,
                     links: None,
+                    ignored: None,
                 };
             }
             read
@@ -410,7 +418,11 @@ fn read_workspace(
     let mut there: Vec<(finished::Folder, PathBuf, Option<Vec<PathBuf>>)> = Vec::new();
     let mut candidates: Vec<Candidate> = Vec::new();
     let mut held: Vec<(Folder, String, String)> = Vec::new();
+    let mut ignored: Vec<(Folder, Vec<String>)> = Vec::new();
     for (item, read) in items.iter().zip(reads) {
+        if let Some(paths) = read.ignored {
+            ignored.push((item.folder.clone(), paths));
+        }
         if let Some(at) = path_of(&item.folder) {
             there.push((plain(&item.folder), at.to_owned(), read.links));
         }
@@ -474,6 +486,7 @@ fn read_workspace(
         remaining,
         kept,
         repos,
+        ignored,
     })
 }
 
@@ -567,6 +580,7 @@ fn read_one(
     prune: bool,
     forge: finished::Forge<'_>,
 ) -> Read {
+    let mut ignored = None;
     let judged = item.judged.then(|| {
         if item.gone {
             match gone_folder(plane, listed, &item.folder, prune, forge) {
@@ -574,7 +588,16 @@ fn read_one(
                 Err(why) => Judged::Stays(why),
             }
         } else {
-            judge(plane, listed, &item.folder, asked, prune, forge)
+            let (judged, read) = judge(plane, listed, &item.folder, asked, prune, forge);
+            ignored = match read {
+                Some(read) => read,
+                // Kept before its files were read (a running task, git's lock, a holder not
+                // known, the stand): its one `status --ignored` alone, so the measure has its
+                // build outputs too. prune measures nothing, and reads none.
+                None if !prune => ignored_alone(plane, &item.folder),
+                None => None,
+            };
+            judged
         }
     });
     let links = path.and_then(finished::link_targets);
@@ -582,7 +605,17 @@ fn read_one(
         judged,
         tip: None,
         links,
+        ignored,
     }
+}
+
+/// `folder`'s `git status --ignored` reading alone ([`standing::ignored`]); `None` where it is
+/// not there or git would not say.
+fn ignored_alone(plane: &Path, folder: &Folder) -> Option<Vec<String>> {
+    standing::ignored(plane, &folder.ws, &folder.repo, &folder.piece)
+        .ok()
+        .flatten()
+        .flatten()
 }
 
 /// How the branch of `folder`, whose folder is already gone, stands where git's record of it
@@ -618,6 +651,9 @@ fn gone_folder(
 /// **How `folder` is judged**: how its commits stand where it may go but for links; finished
 /// but held by an open chat, by the chat's name; or why it stays. Under `prune`, a held folder
 /// is kept before anything else is read of it, as prune always has.
+///
+/// Beside it, the folder's `git status --ignored` reading where its files were read
+/// (`Some`, itself `None` where git would not say); `None` where it was kept before.
 fn judge(
     plane: &Path,
     listed: &finished::Listed,
@@ -625,6 +661,21 @@ fn judge(
     asked: &Asked<'_>,
     prune: bool,
     forge: finished::Forge<'_>,
+) -> (Judged, Option<Option<Vec<String>>>) {
+    let mut ignored = None;
+    let judged = judged(plane, listed, folder, asked, prune, forge, &mut ignored);
+    (judged, ignored)
+}
+
+/// [`judge`]'s answer, setting `ignored` where the folder's files were read.
+fn judged(
+    plane: &Path,
+    listed: &finished::Listed,
+    folder: &Folder,
+    asked: &Asked<'_>,
+    prune: bool,
+    forge: finished::Forge<'_>,
+    ignored: &mut Option<Option<Vec<String>>>,
 ) -> Judged {
     if asked.asker.stands_in == Some(&plain(folder)) {
         return Judged::Stays(PruneKept::StandsIn);
@@ -672,15 +723,16 @@ fn judge(
     let commits = if locked {
         Err(PruneKept::Locked)
     } else {
-        finished::own(
+        let mut read = finished::own_read(
             plane,
             &folder.ws,
             &folder.repo,
             &folder.piece,
             listed.of(&folder.repo).as_deref().map_err(String::as_str),
             forge,
-        )
-        .map_err(PruneKept::NotFinished)
+        );
+        *ignored = Some(read.ignored.take());
+        read.folded().map_err(PruneKept::NotFinished)
     };
     match (commits, held_by) {
         (Ok(commits), None) => Judged::Goes(commits),

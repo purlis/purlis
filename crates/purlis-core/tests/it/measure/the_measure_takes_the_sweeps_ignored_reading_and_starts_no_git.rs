@@ -4,7 +4,8 @@
 //! **The measure takes the sweep's own `--ignored` reading and starts no git** (R-544's later
 //! part, design §5.1, review3 I8; carried from D1, #8149): `sweep::run` hands each folder that
 //! is there its `git status --ignored` reading in `Swept::ignored`, one `status` per folder,
-//! whether `finished::own` read it or the folder was kept before it (git's lock here), and
+//! whether `finished::own` read it (once: `ignored_kept` reads the same one) or the folder was
+//! kept before it (git's lock here), and
 //! `measure::outputs` names the build outputs from it with no process at all.
 
 use purlis_core::forklock::counting;
@@ -48,12 +49,14 @@ fn the_measure_takes_the_sweeps_ignored_reading_and_starts_no_git() {
             swept.ignored
         );
     }
+    // The reading the measure takes, `status --porcelain --untracked-files=all
+    // --ignored=matching`; the links' own `-z` reading (`finished::link_targets`) aside.
     let statuses = sweeping
         .programs
         .iter()
-        .filter(|argv| argv.contains("status --porcelain") && argv.contains("--ignored"))
+        .filter(|argv| argv.ends_with(" status --porcelain --untracked-files=all --ignored=matching"))
         .count();
-    assert_eq!(statuses, 2, "one ignored reading per folder: {:?}", sweeping.programs);
+    assert_eq!(statuses, 2, "one ignored reading per folder, not one more");
 
     let fake = WalkingMeasure::default();
     let ((), measuring) = counting::counted(|| {

@@ -167,6 +167,10 @@ pub enum Ask {
 pub struct Read {
     pub commits: Result<Commits, NotFinished>,
     pub others: Vec<NotFinished>,
+    /// The paths git ignores in the folder, from the reading's one `git status --ignored`;
+    /// `None` where it was not read or git would not say. The measure names the build outputs
+    /// from it ([`crate::measure::outputs`]), so it starts no git of its own (design §5.1).
+    pub ignored: Option<Vec<String>>,
 }
 
 impl Read {
@@ -177,6 +181,7 @@ impl Read {
         let Self {
             commits,
             mut others,
+            ..
         } = self;
         let commits = match commits {
             Ok(commits) if others.is_empty() => return Ok(commits),
@@ -228,6 +233,7 @@ pub fn read(
     let unread = |why: String| Read {
         commits: Err(NotFinished::Unread(why)),
         others: Vec::new(),
+        ignored: None,
     };
     let found = match listed {
         Err(why) => return unread(why.to_owned()),
@@ -275,7 +281,11 @@ pub fn read(
         None if detached_on_its_base(plane, ws, repo, &found.path) => Ok(Commits::NoBranch),
         None => Err(NotFinished::Ahead),
     };
-    match crate::piececmd::ignored_kept(plane, ws, repo, piece) {
+    // From the reading's own `git status --ignored`, never a second one (design §5.1).
+    let kept = worktree::path_for(plane, ws, repo, piece)
+        .ok()
+        .map(|at| crate::piececmd::ignored_kept_of(&at, risk.ignored.clone(), repo, piece));
+    match kept {
         Some(Ok(kept)) if kept.is_empty() => {}
         Some(Ok(kept)) => others.push(NotFinished::Ignored(kept)),
         Some(Err(why)) => others.push(NotFinished::Unread(why)),
@@ -292,7 +302,11 @@ pub fn read(
             "git would not say what state of its own {repo} · {piece} holds"
         ))),
     }
-    Read { commits, others }
+    Read {
+        commits,
+        others,
+        ignored: risk.ignored,
+    }
 }
 
 /// [`read`], asking the forge only where nothing else keeps it, folded: `Ok` with how its
@@ -310,6 +324,19 @@ pub fn own(
     listed: Result<&[worktree::Piece], &str>,
     forge: Forge<'_>,
 ) -> Result<Commits, NotFinished> {
+    own_read(plane, ws, repo, piece, listed, forge).folded()
+}
+
+/// [`own`], unfolded: the reading itself, so its caller keeps [`Read::ignored`] beside the
+/// answer (the sweep hands it to the measure, design §5.1).
+pub fn own_read(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    listed: Result<&[worktree::Piece], &str>,
+    forge: Forge<'_>,
+) -> Read {
     read(
         plane,
         ws,
@@ -319,7 +346,6 @@ pub fn own(
         forge,
         Ask::WhenNothingElseKeeps,
     )
-    .folded()
 }
 
 /// **How `branch` of `repo` stands, a branch purlis cut whose folder is gone** (#5439): `Ok`
