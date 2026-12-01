@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796168145617,
+  "lastUpdate": 1796169543032,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -4508,6 +4508,78 @@ window.BENCHMARK_DATA = {
             "value": 41.5,
             "unit": "ms",
             "extra": "median of 10 switches: 59, 35, 41, 42, 37, 42, 39, 42, 44, 41 ms; worst 59 ms; commit e17a13342a00ca8244d965778b4f12b51d63084b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d072493ab64da3bfdc9fe71ffccb8253fb0f1e1d",
+          "message": "Replaces #8576. Closes #8543 (#8590)\n\n* Renew the second (CI files) token instead of losing it after eight hours (#8543)\n\nGitHub's tokens on purlis's registration expire after 8 h with a refresh\ntoken. The everyday sign-in kept the pair and renewed it; the second,\nworkflow-scoped sign-in kept the access token alone, so it died eight\nhours after Allow CI files and the next held CI push was refused and\nasked again.\n\nKeep the second sign-in as a pair (legacy bare items still read), renew\nit in for_ci_push five minutes ahead under the refresh locks, end it\nwith a worded reason (CiPushCredential::Ended) when GitHub refuses, and\nend nothing when the forge cannot be reached.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SA91E9BXJYGG7T3G6QFV2E\nPurlis-Persona: steward\n\n* Second token: fail closed on a damaged item, read afresh under the locks, renew on a 401 before deleting (#8543)\n\nRound 2 of #8576's Fable security review:\n- an item starting with { that is not the pair, or has an empty access token, is an error and never sent as a token\n- a renewal forgets this process's memory and reads the pair afresh under the locks\n- a 401 deletes only a token the item still holds; a pair with a refresh token is renewed once and the held push sent once more; only a refused renewal or a second 401 deletes it\n- an expired token with nothing to renew it says it expired\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SGN5FSMGMG13HC9RRPVDW2\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T22:15:55Z",
+          "tree_id": "2332f374cf9dfc1cde81f269a908769ce135d171",
+          "url": "https://github.com/purlis/purlis/commit/d072493ab64da3bfdc9fe71ffccb8253fb0f1e1d"
+        },
+        "date": 1796169534531,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 40, 42, 42, 40, 41, 40, 43, 41 ms; worst 46 ms; commit d072493ab64da3bfdc9fe71ffccb8253fb0f1e1d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 45, 43, 43, 44, 43, 42, 45, 43, 45 ms; worst 53 ms; commit d072493ab64da3bfdc9fe71ffccb8253fb0f1e1d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 52, 50, 65, 51, 68, 52, 44, 51, 50 ms; worst 68 ms; commit d072493ab64da3bfdc9fe71ffccb8253fb0f1e1d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 53, 50, 47, 53, 50, 55, 52, 50, 50 ms; worst 55 ms; commit d072493ab64da3bfdc9fe71ffccb8253fb0f1e1d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 41, 39, 55, 39, 38, 39, 38, 42, 41 ms; worst 55 ms; commit d072493ab64da3bfdc9fe71ffccb8253fb0f1e1d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 40, 41, 38, 38, 38, 40, 40, 40, 38 ms; worst 41 ms; commit d072493ab64da3bfdc9fe71ffccb8253fb0f1e1d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 42, 41, 43, 41, 45, 42, 43, 41, 45 ms; worst 48 ms; commit d072493ab64da3bfdc9fe71ffccb8253fb0f1e1d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 38, 40, 43, 36, 42, 39, 43, 39, 44 ms; worst 58 ms; commit d072493ab64da3bfdc9fe71ffccb8253fb0f1e1d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
