@@ -1170,6 +1170,7 @@ fn tidy_at_a_close_or_a_merge_keeps_a_finished_folder_another_live_chat_stands_i
         id: "01OTHERCHAT00000000000000".to_owned(),
         chat: Some(12),
         back: true,
+        title: None,
     };
 
     let stood_id = dispatchrecord::mint();

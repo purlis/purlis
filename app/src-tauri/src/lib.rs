@@ -202,6 +202,7 @@ mod loginasks;
 #[cfg(unix)]
 mod loginitems;
 mod mcpfailed;
+mod measure;
 mod memories;
 pub mod nativecrash;
 mod nativewindow;
@@ -246,6 +247,7 @@ mod removalasks;
 mod repolist;
 mod reportconsent;
 mod reportdrafts;
+mod reposmodel;
 mod restored;
 mod restoring;
 #[cfg(unix)]

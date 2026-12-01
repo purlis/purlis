@@ -212,9 +212,11 @@ pub(crate) type KeptNotes = Arc<Mutex<Notes>>;
 /// so the window's own host keeps it, as that window's: by the runner the relay reaches, the
 /// relay's name for the window's link ([`taken_back_as`]) and the program, read back only into
 /// what that runner answers a link of that same window to `programs_of`. Notes come only from
-/// here: a note in the runner's own answer is never passed on. At most [`MOST_NOTES_KEPT`]: one
-/// more lets go of the one kept longest. A program closed or stopped through a relay, or one the
-/// runner says has ended, has its note let go of.
+/// here: a note in the runner's own answer is never passed on. At most [`MOST_NOTES_KEPT`]
+/// across every window, each window holding a share of its own (#8492): one more lets go of the
+/// oldest note of the window holding the most, the noting window's own when it holds as many as
+/// any, so a window noting past its share never lets go of another window's notes. A program
+/// closed or stopped through a relay, or one the runner says has ended, has its note let go of.
 #[derive(Default)]
 pub(crate) struct Notes {
     kept: HashMap<NoteOf, (u64, session::ProgramNote)>,
@@ -222,8 +224,9 @@ pub(crate) struct Notes {
     count: u64,
 }
 
-/// The most window notes the desktop's host keeps, across every relay it makes (#3380): far past
-/// the browsers a device runs at once, so only a window that never closes what ended reaches it.
+/// The most window notes the desktop's host keeps, across every relay it makes and every window
+/// (#3380): far past the browsers a device runs at once, so only a window that never closes what
+/// ended reaches it. Shared out between windows as they note (#8492).
 const MOST_NOTES_KEPT: usize = 1024;
 
 /// Whose a kept note is: the runner (as [`Relay::claiming`] names it), the window, the program.
@@ -238,16 +241,36 @@ impl Notes {
     fn keep(&mut self, key: NoteOf, note: session::ProgramNote) {
         if !self.kept.contains_key(&key)
             && self.kept.len() >= MOST_NOTES_KEPT
-            && let Some(oldest) = self
-                .kept
-                .iter()
-                .min_by_key(|(_, (order, _))| *order)
-                .map(|(key, _)| key.clone())
+            && let Some(going) = self.to_let_go_of_for(&key.1)
         {
-            self.kept.remove(&oldest);
+            self.kept.remove(&going);
         }
         self.count += 1;
         self.kept.insert(key, (self.count, note));
+    }
+
+    /// **The note to let go of so `window` can keep one more** (#8492): the oldest of the window
+    /// holding the most, across every runner. `window`'s own when it holds as many as any, so
+    /// a window past its share takes room only from itself; otherwise the oldest of those holding
+    /// the most, which are past theirs.
+    fn to_let_go_of_for(&self, window: &str) -> Option<NoteOf> {
+        let mut held: HashMap<&str, usize> = HashMap::new();
+        for (_, of, _) in self.kept.keys() {
+            *held.entry(of.as_str()).or_default() += 1;
+        }
+        let most = held.values().copied().max()?;
+        let its_own = held.get(window).copied().unwrap_or(0) >= most;
+        self.kept
+            .iter()
+            .filter(|((_, of, _), _)| {
+                if its_own {
+                    of == window
+                } else {
+                    held[of.as_str()] == most
+                }
+            })
+            .min_by_key(|(_, (order, _))| *order)
+            .map(|(key, _)| key.clone())
     }
 
     fn of(&self, key: &NoteOf) -> Option<session::ProgramNote> {

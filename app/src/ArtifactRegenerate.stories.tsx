@@ -11,7 +11,7 @@ import { expect, userEvent, waitFor, within } from "storybook/test";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { ArtifactRegenerate as About, ArtifactRegenerated } from "./bindings";
 import { ArtifactRegenerate } from "./ArtifactRegenerate";
-import { expectFocusInSight } from "./stories.testkit";
+import { expectFocusInSight, untilFocused } from "./stories.testkit";
 
 const READY: About = {
   has_command: true,
@@ -79,6 +79,14 @@ export const AsksAgain: Story = {
     // Esc can come while the ask still fades in, and React Aria lets that finish before it goes.
     await waitFor(() => expect(page.queryByRole("alertdialog")).toBeNull());
     await expect(page.queryByTestId("artifact-regenerate-failed")).toBeNull();
+    // The picture is of Regenerate at rest, its focus given back by the ask. The click left it
+    // hovered, and React Aria ends that only on a pointer that comes over something else: in
+    // WebKit the engine's own pointer did so as the ask came and went, or did not, from run to
+    // run (#7923). The pointer leaves it here, as in `Failed`.
+    const regenerate = bar.getByRole("button", { name: "Regenerate" });
+    await userEvent.unhover(regenerate);
+    await waitFor(() => expect(regenerate).not.toHaveAttribute("data-hovered"));
+    await untilFocused(() => regenerate, "Esc gives the focus back to Regenerate");
   },
 };
 

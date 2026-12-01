@@ -456,6 +456,23 @@ pub enum Removal {
     },
 }
 
+impl Removal {
+    /// **Whether a finished folder that stands so may go now** (R-036; D2.6, C93): what
+    /// `can_go_finished` and Remove N's list read, and nothing else. False for a held one, a
+    /// restored one still in its grace (`NotWorkedIn` or `Young` with `restored`, design §2.2:
+    /// until a chat, a task or a commit in it after the Restore), and a set-aside one, which
+    /// only Finish removing takes (design §2.3).
+    pub fn goes_now(&self) -> bool {
+        !matches!(
+            self,
+            Self::Held { .. }
+                | Self::NotWorkedIn { restored: true }
+                | Self::Young { restored: true, .. }
+                | Self::SetAside { .. }
+        )
+    }
+}
+
 /// **Why a finished folder is proposed and not removed** (design §3.8).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -788,7 +805,101 @@ pub fn run(
     now: jiff::Timestamp,
     say: &mut dyn FnMut(crate::repocmd::Say),
 ) -> Swept {
-    reading::run_through(plane, asked, now, say, &reading::Checked)
+    run_heard(plane, asked, now, say, &mut |_| {})
+}
+
+/// **[`run`], telling what it hears as it goes** (V2.4): each workspace's listing as git gave
+/// it, before any of its folders is read, then that workspace's answers once they are read.
+/// The sweeper keeps both, and `repos_model` answers from them without asking git.
+pub fn run_heard(
+    plane: &std::path::Path,
+    asked: &Asked<'_>,
+    now: jiff::Timestamp,
+    say: &mut dyn FnMut(crate::repocmd::Say),
+    heard: &mut dyn FnMut(Heard),
+) -> Swept {
+    reading::run_through(plane, asked, now, say, heard, &reading::Checked)
+}
+
+/// **Whether the Repos view is mounted where the person can open it** (R-625, D24.4): false
+/// until phase 4's X1. Every sentence or control that sends the person to Repos, or offers a
+/// way back only Repos has, reads it, and `ReposModel.view_is_mounted` carries it to the
+/// window, which keeps no constant of its own. A test sets it through
+/// [`view_mounted_for_a_test`]; a release build cannot.
+pub fn view_is_mounted() -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        mounted::SET.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    #[cfg(not(any(test, feature = "test-support")))]
+    {
+        false
+    }
+}
+
+/// **[`view_is_mounted`] answers `mounted` until the guard is dropped**, then false again. One
+/// test at a time holds it: a second waits for the first's guard. A test that reads the value
+/// holds a guard too, `false` where it wants the unset one, so it never sees another test's
+/// `true`. The read itself takes no lock: the holder reads it, on its own thread or on the
+/// door's while it waits for an answer, and a lock there would never be let go.
+#[cfg(any(test, feature = "test-support"))]
+pub fn view_mounted_for_a_test(mounted: bool) -> mounted::Guard {
+    let held = mounted::ONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    mounted::SET.store(mounted, std::sync::atomic::Ordering::SeqCst);
+    mounted::Guard { _held: held }
+}
+
+/// What [`view_mounted_for_a_test`] holds.
+#[cfg(any(test, feature = "test-support"))]
+pub mod mounted {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Mutex, MutexGuard};
+
+    pub(super) static SET: AtomicBool = AtomicBool::new(false);
+    pub(super) static ONE: Mutex<()> = Mutex::new(());
+
+    /// While held, [`super::view_is_mounted`] answers what the test set.
+    pub struct Guard {
+        pub(super) _held: MutexGuard<'static, ()>,
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            SET.store(false, Ordering::SeqCst);
+        }
+    }
+}
+
+/// **What a run tells as it goes** ([`run_heard`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Heard {
+    /// A workspace's folders, as git listed them, none read yet. A workspace git could not list
+    /// at all tells nothing; a repo it could not list is in `repos` with none of its folders.
+    Listed {
+        ws: String,
+        repos: Vec<String>,
+        folders: Vec<ListedFolder>,
+    },
+    /// The answers of a workspace's folders the run judged: each finished, with how it stands,
+    /// or kept, with why.
+    Read {
+        ws: String,
+        answers: Vec<(Folder, Result<Removal, Kept>)>,
+    },
+}
+
+/// **One folder of a workspace's listing** (V2.4): what a row is keyed and drawn by before
+/// the folder is read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedFolder {
+    pub folder: Folder,
+    /// Its branch; `None` for a folder on no branch.
+    pub branch: Option<String>,
+    pub path: std::path::PathBuf,
+    /// Only git's record of it is left.
+    pub gone: bool,
 }
 
 /// How many times each of [`Records`]' calls was made.

@@ -1,0 +1,173 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **The Repos view's model, assembled** (V2.4, design §7.1, §7.3): `repos_model(plane)`
+//! answers the whole model, as known, from what the project's sweeper has heard. The types and
+//! `state()` are core's ([`purlis_core::reposmodel`]); the assembly is the app's (C35).
+//!
+//! No file here sleeps or reads the real clock (R-606).
+
+use purlis_core::reposmodel::{
+    self, CloneState, Facts, FirstReadings, FolderRow, MergeWatchState, ReadState, Reading,
+    RepoFolders, ReposModel, RowKind, RowWords, Size, WorkspaceRepos,
+};
+use purlis_core::sweep::ListedFolder;
+use purlis_core::sweep::sweeper::{Listing, Seen};
+
+use crate::planes::{PlaneId, Planes};
+
+/// **The model, assembled from what the sweeper has seen** (design §7.1): each workspace it
+/// reads, each repo its listing names, and a row per listed folder in its state. Nothing here
+/// asks git or reads a file: what has not been heard is not known.
+///
+/// - **A workspace not listed yet** is `Reading { done: 0, of: 0 }` with no rows: nothing is
+///   known of its folders until git has listed them on the sweeper's thread.
+/// - **A listed folder whose first reading has not ended** is [`FolderState::NotRead`], and
+///   adds nothing to the counts and totals (C94).
+/// - **Phase 1 fills no more** (design §13 V2): sizes are not measured, and the totals' sizes,
+///   `Disk`, `RepoHead`, Removed and the notices are their empty values until phase 2's M1, D2,
+///   D3, F3 and C3. Nothing watches merges before C2, so `merge_watch` is `NotYet` (D28.11).
+///   `generation` is V2.5's, which steps it with each event.
+///
+/// [`FolderState::NotRead`]: purlis_core::reposmodel::FolderState::NotRead
+pub(crate) fn assembled(seen: Option<&Seen>) -> ReposModel {
+    let workspaces = seen.map_or_else(Vec::new, |seen| {
+        seen.workspaces
+            .iter()
+            .map(|ws| workspace(seen, ws))
+            .collect()
+    });
+    ReposModel {
+        workspaces,
+        disks: Vec::new(),
+        proposal: None,
+        merge_watch: MergeWatchState::NotYet,
+        generation: 0,
+        view_is_mounted: purlis_core::sweep::view_is_mounted(),
+    }
+}
+
+/// One workspace, as its last listing and the answers heard since say.
+fn workspace(seen: &Seen, ws: &str) -> WorkspaceRepos {
+    let (read, repos) = match seen.listings.get(ws) {
+        None => (ReadState::Reading { done: 0, of: 0 }, Vec::new()),
+        Some(listing) => {
+            let mut first = FirstReadings::of(
+                listing.folders.iter().map(|listed| listed.folder.clone()),
+                listing.at,
+            );
+            for listed in &listing.folders {
+                if let Some(answer) = seen.answers.get(&listed.folder) {
+                    first.ended(&listed.folder, answer.at);
+                }
+            }
+            let repos = listing
+                .repos
+                .iter()
+                .map(|repo| repo_folders(seen, listing, repo))
+                .collect();
+            (first.state(), repos)
+        }
+    };
+    let (counts, totals) =
+        reposmodel::tally(repos.iter().flat_map(|repo: &RepoFolders| &repo.folders));
+    WorkspaceRepos {
+        workspace: ws.to_owned(),
+        read,
+        totals,
+        counts,
+        repos,
+        removed: Vec::new(),
+        earlier: 0,
+        notices: Vec::new(),
+    }
+}
+
+/// One repo's rows, in the order git listed its folders.
+fn repo_folders(seen: &Seen, listing: &Listing, repo: &str) -> RepoFolders {
+    let folders: Vec<FolderRow> = listing
+        .folders
+        .iter()
+        .filter(|listed| listed.folder.repo == repo)
+        .filter_map(|listed| row(seen, listed))
+        .collect();
+    let (_, subtotal) = reposmodel::tally(&folders);
+    RepoFolders {
+        repo: repo.to_owned(),
+        clone: CloneState::Cloned,
+        subtotal,
+        head: None,
+        folders,
+    }
+}
+
+/// A listed folder's row: its state from what was heard of it, by `state()`. `None` only where
+/// it lacks what its kind is keyed by, which a listed folder never does.
+fn row(seen: &Seen, listed: &ListedFolder) -> Option<FolderRow> {
+    let folder = &listed.folder;
+    let kind = match listed.branch {
+        Some(_) => RowKind::Branch,
+        None => RowKind::Detached,
+    };
+    let id = reposmodel::row_id(
+        kind,
+        &folder.repo,
+        listed.branch.as_deref(),
+        Some(&folder.piece),
+    )?;
+    let facts = Facts {
+        reading: seen
+            .answers
+            .get(folder)
+            .map(|answer| Reading::from(answer.answer.clone())),
+        gone: listed.gone,
+        mark: None,
+        needs_you: Vec::new(),
+        // The grace, the trash places and failed removals have their movers in phase 3.
+        ..Facts::default()
+    };
+    Some(FolderRow {
+        id,
+        kind,
+        repo: folder.repo.clone(),
+        piece: Some(folder.piece.clone()),
+        branch: listed.branch.clone(),
+        path: Some(listed.path.display().to_string()),
+        title: None,
+        state: reposmodel::state(&facts),
+        reasons: Vec::new(),
+        size: if listed.gone {
+            Size::NoFolder
+        } else {
+            Size::NotMeasured
+        },
+        untouched_since: None,
+        owner: None,
+        last_commit: None,
+        request: None,
+        ahead: None,
+        behind: None,
+        changed: None,
+        settling: None,
+        busy: None,
+        words: RowWords::default(),
+        working: None,
+    })
+}
+
+/// **The Repos view's model of the project, as known** (R-308, class `Model`).
+#[tauri::command]
+#[specta::specta]
+pub async fn repos_model(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+) -> Result<ReposModel, String> {
+    let held = planes.held(&plane)?;
+    crate::answer("repos_model", "reading the branch folders", move || {
+        Ok(assembled(held.sweeper_seen().as_ref()))
+    })
+    .await
+}
+
+#[cfg(test)]
+pub(crate) mod tests;
