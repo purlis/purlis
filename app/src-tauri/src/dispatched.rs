@@ -3078,6 +3078,12 @@ pub fn started(held: &Held, task: u32) {
         .then(|| held.chats().handed_from(task))
         .flatten()
         .map(|from| from.chat);
+    if cancelled && asker.is_none() {
+        tracing::info!(
+            "purlis: a task cancelled while it started has no record of the chat that asked \
+             for it, so its cancel could not be carried out"
+        );
+    }
     // On a thread of its own: a start is said here under locks a cancel takes too.
     if let Some(asker) = asker {
         let held = held.weak();
