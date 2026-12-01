@@ -12682,6 +12682,9 @@ mod older_reporting_handoff;
 /// A dispatch waits while the machine is short on memory (#1467).
 mod waits_on_memory;
 
+/// A dispatch whose chat has not started is listed, cancelled and named alike (#8371).
+mod never_started;
+
 /// Tasks across a restart, and a task whose asking chat has gone (#1513).
 mod across_restart;
 
