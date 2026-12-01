@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796151568126,
+  "lastUpdate": 1796156360755,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -64764,6 +64764,48 @@ window.BENCHMARK_DATA = {
             "value": 102.1549745,
             "unit": "ms",
             "extra": "median of 5 runs: 101.344, 101.904, 102.155, 102.368, 102.411 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "016b6e0883540ea75833aefc11d1992ed3130773",
+          "message": "Prose fed to purlis report or dispatch is not read as commands by the vault guard (#8560)\n\n* Prose to purlis report/dispatch is data to the vault guard; xcrun's cache in a Claude Code chat's own temp (#8382, #8383)\n\n#8382: a quoted heredoc body fed to purlis report or dispatch is stdin prose\npurlis keeps or sends and never runs, so heredoc_strip_plan now drops it the way\nit drops a reader's, commit message or gh body: quoted, no executor in its\npipeline. Generated oracle rows 627, 1382 and 2093 move in hl and srh only\n(fixtures/corpora/README.md says why); no verdict moved.\n\n#8383: xcrun reads no TMPDIR and caches in the per-user /var/folders/../T, which\nno chat may write. A Claude Code chat under Claude Code's own sandbox now gets\nxcrun_db in the TMPDIR that sandbox lets it write (claude_wrap::temp_env), as a\nwrapped chat already did through seatbelt::TEMP_ENV.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P66FNJBMTYJYAPBHW4AEMS\nPurlis-Persona: steward\n\n* Changelog fragment for #8382 and #8383\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P66FNJBMTYJYAPBHW4AEMS\nPurlis-Persona: steward\n\n* Drop #8383's xcrun_db on the claude process: a sandbox escape (security review of #8454)\n\nclaude_wrap::temp_env put xcrun_db in a folder the chat may write, on the claude\nprocess itself. xcrun trusts that cache as a name to path table, and every\nunsandboxed child of claude (hooks, MCP servers, plugin scripts, Claude Code's own\ngit calls) inherits the variable, so a chat could choose which binary /usr/bin/git\nruns outside its sandbox. The /tmp/claude-<uid> fallback was shared across chats too.\n\nThis removes temp_env, sandbox_tmp, harness/claude.rs's use of them, their tests and\nthe #8383 changelog entry. #8382 stays as reviewed. A new test holds that the claude\nprocess is started with no xcrun_db.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PVMXY879SSDFTDKYEPPCG1\nPurlis-Persona: steward\n\n* Re-record gseg for generated rows 627, 1382 and 2093 (#8382, PR #8476 round 2)\n\nThe leak guard's replay failed on three rows whose quoted heredoc body is now\npurlis's prose and dropped: gseg, the segments of the stripped text, moved with\nhl and srh. Row 2093 (<<'A' <<B) drops only the quoted body A; the unquoted\nbody B still expands and stays segments. A test pins that per-heredoc reading\nin either order.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8Q0NEHN2Q321E8D8XKW4E8D\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T18:42:30Z",
+          "tree_id": "f2c5ad554174263d856b004cca2c20ff37fb915a",
+          "url": "https://github.com/purlis/purlis/commit/016b6e0883540ea75833aefc11d1992ed3130773"
+        },
+        "date": 1796156350591,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7008099999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.674, 0.679, 0.701, 0.706, 0.715 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.647123999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.167, 16.388, 16.647, 16.711, 16.821 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5315485,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.211, 101.445, 101.532, 102.079, 102.703 ms"
           }
         ]
       }
