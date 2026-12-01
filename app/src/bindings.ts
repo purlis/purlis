@@ -4739,9 +4739,11 @@ export const commands = {
 	poolSetupCommand: (adding: PoolAdding) => typedError<string, string>(__TAURI_INVOKE("pool_setup_command", { adding })),
 	/**
 	 *  **Makes the pool `adding` asks for**, on the Pool step's own button: what `purlis pool add`
-	 *  runs, a team's image held to the contract first.
+	 *  runs, a team's image held to the contract first. `start` is the id the window named as Create
+	 *  was pressed (#8489): the steps it makes are that Start's, so the window reads which one is
+	 *  under way (`start_chat_step`), the runner image's download among them, as Start chat does.
 	 */
-	poolSetupCreate: (adding: PoolAdding) => typedError<PoolSetupCreated, string>(__TAURI_INVOKE("pool_setup_create", { adding })),
+	poolSetupCreate: (adding: PoolAdding, start: string | null) => typedError<PoolSetupCreated, string>(__TAURI_INVOKE("pool_setup_create", { adding, start })),
 	/**
 	 *  **What Sign-ins' button runs, by hand, for the profiles ticked** (#4718, #5174, Q30): `adding`
 	 *  recorded on pool `pool`, each of `taking_off` taken off it, then each of `signing_in` signed in
@@ -6384,7 +6386,7 @@ export const SKILL_STUDIO_IN = "skills.studio:" as const;
 
 export const SPECIMEN_BUSY = "purlis is drawing another theme specimen, and draws one at a time: ask again in a moment" as const;
 
-export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done"] as const;
+export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done","image_pull"] as const;
 
 export const TASK_SCREENS_KEPT_FOR_DAYS = 30 as const;
 
@@ -22569,7 +22571,18 @@ export type Unresumable =
  *  A launch put it back ended with its runner (#8471): it has no program, so its pane has
  *  no screen to show.
  */
-"runner_gone_before_this_launch";
+"runner_gone_before_this_launch" | 
+/**
+ *  Its pool's runner was left behind on another Docker engine while it was open (#8473,
+ *  #8509): its conversation is still in that runner's home there, which purlis never links
+ *  to again. Its pane keeps what it showed.
+ */
+"runner_left_behind" | 
+/**
+ *  A launch put it back with its runner left behind (#8509): it has no program, so its pane
+ *  has no screen to show, and says where its conversation is.
+ */
+"runner_left_behind_before_this_launch";
 
 /**  Why a chat's tokens are a dash: true in every case that leads to it. */
 export type Unsaid = 
