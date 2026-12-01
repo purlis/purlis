@@ -2176,7 +2176,7 @@ export const commands = {
 	poolLimitCheck: __WINDOW_ONLY_RESULT,
 	poolLimitSet: __WINDOW_ONLY_RESULT,
 	poolProfileRemove: __WINDOW_ONLY_RESULT,
-	poolSignInStart: __WINDOW_ONLY_RESULT,
+	poolSignInStart: __WINDOW_ONLY_LIMIT_REFUSED,
 	poolSignInNext: __WINDOW_ONLY_RESULT,
 	poolSignInPaste: __WINDOW_ONLY_RESULT,
 	poolSignInCancel: __WINDOW_ONLY,

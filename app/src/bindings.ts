@@ -4998,7 +4998,7 @@ export const commands = {
 	poolSignInStart: (pool: string, name: string, provider: string | null, terminal: {
 	columns: number,
 	rows: number,
-} | null) => typedError<number, string>(__TAURI_INVOKE("pool_sign_in_start", { pool, name, provider, terminal })),
+} | null) => typedError<number, LimitRefused>(__TAURI_INVOKE("pool_sign_in_start", { pool, name, provider, terminal })),
 	/**
 	 *  **The next step of sign-in `flow`**, waiting a while for one; null while there is none yet.
 	 *  After its last step, the sign-in is let go; signed in, its waits on the pool are too.

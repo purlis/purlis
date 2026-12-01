@@ -175,6 +175,13 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     ),
     (
         "app/src-tauri/src/runnerlinks.rs",
+        "HEARD_AFTER",
+        Internal,
+        "purlis's own tuning: a margin past a sign-in's own deadlines, so the thread that asked \
+         hears its verdict (the pool's answer wait among them) and not a LATE of its own (#8494)",
+    ),
+    (
+        "app/src-tauri/src/runnerlinks.rs",
         "ALL_KEPT_WITHIN",
         Internal,
         "purlis's own tuning",
