@@ -2525,10 +2525,8 @@ impl OpenChats {
             repo: tree.repo.clone(),
             piece: tree.piece.clone(),
         };
-        self.unnamed
-            || self.unknown
-            || self.stand_at.iter().any(|cwd| tree.holds(root, cwd))
-            || crate::piececlaim::held_open(root, &at, None, self.live.as_deref()).is_some()
+        // The one reading every cleanup asks (R-026).
+        crate::finished::held::held(root, &at, tree.folder(root).as_deref(), self, None).is_some()
     }
 }
 
@@ -2602,6 +2600,7 @@ fn kept_for(not: &crate::finished::NotFinished, into: &mut Vec<dispatchrecord::K
         Not::ClosedNotOnOrigin(_) => Kept::ClosedNotOnOrigin,
         Not::Ignored(_) => Kept::Ignored,
         Not::LinkedInto(_) => Kept::LinkedInto,
+        Not::OwnState(_) => Kept::OwnGitState,
     };
     if !into.contains(&kind) {
         into.push(kind);
@@ -2684,6 +2683,7 @@ pub fn tidy_at_open(
                         id: chat.id.clone()?,
                         chat: chat.number,
                         back: false,
+                        title: None,
                     })
                 })
                 .collect(),

@@ -2912,7 +2912,7 @@ export const SKILL_STUDIO_IN = "skills.studio:" as const;
 
 export const SPECIMEN_BUSY = "purlis is drawing another theme specimen, and draws one at a time: ask again in a moment" as const;
 
-export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done"] as const;
+export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done","image_pull"] as const;
 
 export const TASK_SCREENS_KEPT_FOR_DAYS = 30 as const;
 

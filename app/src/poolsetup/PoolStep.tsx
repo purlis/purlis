@@ -9,6 +9,7 @@ import {
   type PoolAdding,
   type PoolSetupShown,
   type PoolSetupStep,
+  type StartStep,
 } from "../bindings";
 import { Notice } from "../Notice";
 import {
@@ -19,12 +20,15 @@ import {
   type ReleaseImage,
 } from "../pools";
 import { PoolLimits } from "../settings/PoolLimits";
+import { mintStartId } from "../startId";
 import { Button, ButtonRow } from "../ui/button/Button";
 import { CheckLine, CheckList } from "../ui/checks/Checks";
 import { CodeBlock } from "../ui/code/CodeBlock";
 import { Radio, RadioGroup } from "../ui/choice/Radio";
 import { TextField } from "../ui/field/Field";
+import { useStepUnderWay } from "../useStepUnderWay";
 import { Action, Options, Recommended, Say, SeeWhat, StepHead } from "./parts";
+import { stepSaid } from "./stepWords";
 
 /** How long typing rests before the name is kept. */
 const KEEP_NAME_MS = 400;
@@ -360,6 +364,15 @@ export function PoolStep({
     void commands.poolSetupName(kept === "" ? null : kept);
   }, []);
   useEffect(() => keep, [keep]);
+  // The Start the last Create named (#8489), and the step its make is on.
+  const pressed = useRef<string>(undefined);
+  const readStep = useCallback(
+    () =>
+      pressed.current === undefined
+        ? Promise.resolve(null)
+        : commands.startChatStep(pressed.current),
+    [],
+  );
   const [offered, setOffered] = useState<ReleaseImage>();
   const [command, setCommand] = useState<string>();
   useEffect(() => {
@@ -442,6 +455,9 @@ export function PoolStep({
     if (using === "") return adding.set({ making: false, refused: IMAGE_NOT_NAMED });
     if (wanted === undefined)
       return adding.set({ making: false, refused: "A limit under Options isn't a whole number." });
+    // This press's Start (#8489): the steps its make takes are read by it while it waits.
+    const start = mintStartId();
+    pressed.current = start;
     adding.set({ making: true });
     // Docker may have changed since this step was read: what is made is held to now.
     const now = await commands.poolSetup(plane);
@@ -452,7 +468,7 @@ export function PoolStep({
       changed();
       return;
     }
-    const answer = await commands.poolSetupCreate(wanted);
+    const answer = await commands.poolSetupCreate(wanted, start);
     if (answer.status === "error") return adding.set({ making: false, refused: answer.error });
     if (answer.data.breaks.length > 0)
       return adding.set({ making: false, breaks: answer.data.breaks });
@@ -468,6 +484,7 @@ export function PoolStep({
   const breaks = adding.breaks ?? [];
   return (
     <NewPool
+      readStep={readStep}
       step={step}
       adding={adding}
       breaks={breaks}
@@ -486,6 +503,34 @@ export function PoolStep({
       command={command}
       create={() => void create()}
     />
+  );
+}
+
+/**
+ * **What a pool's make is doing, from its first second** (#8489): the runner image's download
+ * where it is under way, else the make as a whole, with the seconds since Create, read as Start
+ * chat reads a start's step (`useStepUnderWay`). Only the words are in the live region. No bytes:
+ * `docker pull` does not say how far it has got.
+ */
+export function MakingLine({
+  pool,
+  readStep,
+}: {
+  /** The pool being made, by the name it is given. */
+  pool: string;
+  readStep: () => Promise<StartStep | null>;
+}) {
+  const { step, seconds } = useStepUnderWay(true, readStep, false);
+  return (
+    <p className="pool-setup-busy">
+      <Loader2 aria-hidden size={18} className="spinning" />
+      <span role="status">
+        {step?.name === "image_pull"
+          ? `${stepSaid(step.name, pool)}…`
+          : "Making the pool and its runner. The first time, this downloads the runner."}
+      </span>{" "}
+      <span>{seconds ?? 0} s</span>
+    </p>
   );
 }
 
@@ -519,6 +564,7 @@ function NewPool({
   reading,
   command,
   create,
+  readStep,
 }: {
   step: PoolSetupStep;
   adding: Adding;
@@ -538,6 +584,8 @@ function NewPool({
   reading: boolean;
   command: string | undefined;
   create: () => void;
+  /** The step the last Create's make is on, where one is under way (#8489). */
+  readStep: () => Promise<StartStep | null>;
 }) {
   const said = useShownWhenSaid(breaks.length > 0 ? breaks.join("\n") : adding.refused);
   return (
@@ -551,10 +599,7 @@ function NewPool({
         }
       />
       {adding.making ? (
-        <p className="pool-setup-busy" role="status">
-          <Loader2 aria-hidden size={18} className="spinning" />
-          <span>Making the pool and its runner. The first time, this downloads the runner.</span>
-        </p>
+        <MakingLine pool={name.trim() === "" ? recommended : name.trim()} readStep={readStep} />
       ) : (
         <>
           {breaks.length > 0 && (

@@ -1695,12 +1695,15 @@ pub async fn pool_setup_command(adding: PoolAdding) -> Result<String, String> {
 }
 
 /// **Makes the pool `adding` asks for**, on the Pool step's own button: what `purlis pool add`
-/// runs, a team's image held to the contract first.
+/// runs, a team's image held to the contract first. `start` is the id the window named as Create
+/// was pressed (#8489): the steps it makes are that Start's, so the window reads which one is
+/// under way (`start_chat_step`), the runner image's download among them, as Start chat does.
 #[tauri::command]
 #[specta::specta]
 pub async fn pool_setup_create(
     app: tauri::AppHandle,
     adding: PoolAdding,
+    start: Option<String>,
 ) -> Result<PoolSetupCreated, String> {
     #[cfg(unix)]
     {
@@ -1711,6 +1714,12 @@ pub async fn pool_setup_create(
             .is_some_and(purlis_core::tlsroute::is_tcp);
         let created = crate::answer("pool_setup_create", "adding a pool", move || {
             use purlis_core::poolsetup::asked::{self, Created};
+            use purlis_session_protocol::steps;
+            // Held for the whole make, on the thread that makes it.
+            let _starting = start
+                .as_deref()
+                .and_then(steps::StartId::parse)
+                .map(steps::starting);
             let machine = crate::runnerlinks::Machine::here(&config_root()?)?;
             let desktop = machine.desktop_made()?.pinned();
             let made = asked::create(&machine.config, &machine.docker, &asked, &desktop)
@@ -1732,7 +1741,7 @@ pub async fn pool_setup_create(
     }
     #[cfg(not(unix))]
     {
-        let _ = (app, adding);
+        let _ = (app, adding, start);
         Err(crate::dockerpools::NOT_HERE.to_owned())
     }
 }

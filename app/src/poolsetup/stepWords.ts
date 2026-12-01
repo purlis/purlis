@@ -32,6 +32,7 @@ const SAID: Record<string, string> = {
   profile_sign_in_start: "Starting the sign-in",
   profile_sign_in_address: "Getting the sign-in page",
   profile_sign_in_done: "Waiting for the sign-in to finish",
+  image_pull: "Downloading the runner image to {pool}",
 };
 
 /**

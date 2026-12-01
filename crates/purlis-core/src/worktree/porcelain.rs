@@ -22,6 +22,9 @@ pub struct Row {
     ///
     /// **Callers MUST check this before treating `path` as a directory that exists.**
     pub prunable: Option<String>,
+    /// git's lock on the registration (`git worktree lock`): the reason it gives, or an empty
+    /// string when it gives none. `None` when it is not locked.
+    pub locked: Option<String>,
     pub bare: bool,
 }
 
@@ -44,6 +47,7 @@ pub fn parse(text: &str) -> Vec<Row> {
                 branch: None,
                 detached: false,
                 prunable: None,
+                locked: None,
                 bare: false,
             });
             continue;
@@ -56,6 +60,7 @@ pub fn parse(text: &str) -> Vec<Row> {
             "detached" => row.detached = true,
             "bare" => row.bare = true,
             "prunable" => row.prunable = Some(value.to_string()),
+            "locked" => row.locked = Some(value.to_string()),
             _ => {}
         }
     }
