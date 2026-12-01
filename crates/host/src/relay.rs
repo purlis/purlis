@@ -161,6 +161,19 @@ impl Taken for Dialed {
 /// What a relay takes each client link's links to the other host from.
 type Source = Arc<dyn Fn() -> Box<dyn Taken> + Send + Sync>;
 
+macro_rules! dbg8488 {
+    ($($t:tt)*) => {
+        eprintln!(
+            "[DEBUG-8488] {} {}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0),
+            format!($($t)*)
+        )
+    };
+}
+
 /// The most pushed events the relay holds for a client that has not read them.
 const MOST_PUSHED_QUEUED: usize = 1024;
 
@@ -801,12 +814,15 @@ async fn keep(
             tokio::select! {
                 linked = links.next(), if !no_more => match linked {
                     Some(Linked::Up(link)) => {
+                        dbg8488!("keep: Linked::Up, renewal={}", up.is_some());
                         // A renewal leaves the link before it carrying commands while this is
                         // carried over; after a drop, commands wait for it.
                         if up.is_none() {
                             tell.send_replace(Standing::Linking);
                         }
-                        match carry_over(*link, &client, &tell).await {
+                        let carried = carry_over(*link, &client, &tell).await;
+                        dbg8488!("keep: carry_over -> {}", match &carried { Ok(_) => "Ok", Err(NotCarried::Ended) => "Ended", Err(NotCarried::StopRefused) => "StopRefused" });
+                        match carried {
                             Err(NotCarried::StopRefused) => {
                                 // The runner did not take the stop: no link to it carries the
                                 // window on, the one being renewed neither (#2051).
@@ -841,13 +857,17 @@ async fn keep(
                         }
                     }
                     Some(Linked::Down(down)) => {
+                        dbg8488!("keep: Linked::Down {}", down.why);
                         up = None;
                         retiring = None;
                         told.down(&client, &down);
                         gone = down.ends_its_links().then(|| down.clone());
                         tell.send_replace(Standing::Down(down));
                     }
-                    None => no_more = true,
+                    None => {
+                        dbg8488!("keep: no more links");
+                        no_more = true
+                    }
                 },
                 () = drained => {
                     retiring = None;
@@ -855,6 +875,7 @@ async fn keep(
                 }
                 () = try_now.notified() => links.try_now(),
                 () = link_ended => {
+                    dbg8488!("keep: link ended");
                     up = None;
                     let why = "the link to it ended";
                     tell.send_replace(Standing::Down(Down::because(why)));
@@ -1106,11 +1127,14 @@ impl ClientLink {
             kept.epoch = kept.epoch.checked_add(1)?;
             Some(kept.epoch)
         }) else {
+            dbg8488!("join: ours {view} not kept, dropped");
             return;
         };
         let Ok(mut to) = self.opener.open().await else {
+            dbg8488!("join: ours {view} opener failed");
             return;
         };
+        dbg8488!("join: ours {view} epoch {epoch} opened to the client");
         let header = Header {
             view: ViewId(view),
             epoch: Epoch(epoch),
@@ -1119,7 +1143,8 @@ impl ClientLink {
         if to.write_all(&header.to_bytes()).await.is_err() {
             return;
         }
-        let _ = tokio::io::copy_bidirectional(&mut from, &mut to).await;
+        let copied = tokio::io::copy_bidirectional(&mut from, &mut to).await;
+        dbg8488!("join: ours {view} copy ended {copied:?}");
     }
 }
 
@@ -1269,6 +1294,7 @@ impl Upstream {
             joins.of.insert(theirs, ours);
             joins.parked.remove(&theirs)
         };
+        dbg8488!("joined: theirs {theirs} is ours {ours}, parked={}", parked.is_some());
         if let Some((_, stream, snapshot)) = parked {
             let client = Arc::clone(client);
             tokio::spawn(async move { client.join(stream, ours, snapshot).await });
@@ -1492,6 +1518,7 @@ async fn carry(
     }
     for (ours, program, attach) in attach {
         let attached = upstream.client.call(attach).await;
+        dbg8488!("carry: attach ours {ours} again -> {:?}", attached.as_ref().map(|_| ()).map_err(|why| why.to_string()));
         if closed(&attached) {
             return Err(LinkEnded);
         }
@@ -1548,6 +1575,7 @@ async fn join_views(mut views: Acceptor, client: Arc<ClientLink>, joins: Arc<Mut
                 return;
             };
             let theirs = header.view.0;
+            dbg8488!("join_views: view stream theirs {theirs} accepted");
             // Its attach is answered already, or it waits for that, for so long.
             let parked = {
                 let mut joined = lock(&joins);
@@ -1563,7 +1591,9 @@ async fn join_views(mut views: Acceptor, client: Arc<ClientLink>, joins: Arc<Mut
             let (ours, from) = match parked {
                 Ok(joining) => joining,
                 Err(wait) => {
+                    dbg8488!("join_views: theirs {theirs} parked as {wait}");
                     tokio::time::sleep(PARKED_FOR).await;
+                    dbg8488!("join_views: theirs {theirs} park {wait} over");
                     let mut joins = lock(&joins);
                     if joins
                         .parked
@@ -1859,7 +1889,10 @@ impl session::Host for Relay {
                     history,
                     epoch: 0,
                 };
-                let answer = upstream.call(view.attach()).await?;
+                dbg8488!("call: attach_view sent");
+                let answer = upstream.call(view.attach()).await;
+                dbg8488!("call: attach_view answered ok={}", answer.is_ok());
+                let answer = answer?;
                 let Answer::Attached(attached) = answer else {
                     return Ok(answer);
                 };

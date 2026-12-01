@@ -505,10 +505,12 @@ async fn ran(client: &Client, views: &mut Acceptor, command: &str, until: &str) 
         })
         .await
         .expect("the chat starts on the runner");
-    client
+    eprintln!("[DEBUG-8488] {:?} test: started", std::time::SystemTime::now());
+    let attached = client
         .attach_view(&chat, ViewKind::Terminal)
         .await
         .expect("the runner opens its view");
+    eprintln!("[DEBUG-8488] {:?} test: attached {attached:?}", std::time::SystemTime::now());
     let stream = tokio::time::timeout(PATIENCE, views.accept())
         .await
         .expect("a view within the test's patience")
@@ -768,6 +770,7 @@ fn an_idle_kept_runner_is_suspended_and_its_desktop_runs_it_again() {
             .subscribe(Default::default())
             .await
             .expect("a link opens while its runner comes back");
+        eprintln!("[DEBUG-8488] {:?} test: holding", std::time::SystemTime::now());
         tokio::time::timeout(Duration::from_secs(300), window.hold_project(PROJECT, ""))
             .await
             .expect("the hold waited, and no longer than its time")
