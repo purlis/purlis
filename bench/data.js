@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796158286074,
+  "lastUpdate": 1796158834868,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -64848,6 +64848,48 @@ window.BENCHMARK_DATA = {
             "value": 102.104355,
             "unit": "ms",
             "extra": "median of 5 runs: 101.252, 102.033, 102.104, 102.109, 102.397 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d66e3e43fdc50d219b9a8c1e66a80ecc39c664dd",
+          "message": "Runners: a moved-off pool whose browsers the put back ended is let go of (#8533) (#8546)\n\n* Runners: a moved-off pool whose browsers the put back ended is let go of (#8533)\n\nThe put back now answers which left browsers it took back (SessionHost::browsers_put_back).\nThe routing holds each host it asked a pool no workspace runs on now that left a browser, and\nlets go of its link once none was taken back, unless the routing holds a host of that pool by\nthen, which a live chat may run over (#8524's review). ADR 0068 amended (D-8533-1, D-8533-2).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RS63K71SMBXCAGTNSYGJEM\nPurlis-Persona: steward\n\n* Changelog fragment and ADR 0068 amendment for #8533\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RS63K71SMBXCAGTNSYGJEM\nPurlis-Persona: steward\n\n* Review of #8533: no start slips between the check and the let-go, nothing let go of without a driver\n\nbrowsers_put_back reads whether the routing holds a host of the pool, and lets go, under the\npool's replacing lock a start holds while it makes that host. A put back with no browser driver\nends nothing, so its browsers count as kept. An empty put back is told too. The asked clause of\nholds_a_host_of, always empty by then, is gone, and ADR 0068's amendment says so.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RS63K71SMBXCAGTNSYGJEM\nPurlis-Persona: steward\n\n* Review of #8533: the pool's own host the put back made is let go of too; the guard is per link\n\nThe put back makes a moved-off pool's own host to settle a chat kept there or take one back, and\nthat host held its link until the window quit. browsers_put_back now lets it go, and forgets it,\nonce no chat runs over it. The guard asks whether a chat is held on a host reaching that runner\nunder that name, so a chat on a draining runner keeps its link and the pool's runner now goes.\nA start records its chat as the pool's under the pool's lock, and the let-go waits on a fetch.\nADR 0068's amendment and the changes fragment say only what is true; a fetch's own pin is #8549.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RS63K71SMBXCAGTNSYGJEM\nPurlis-Persona: steward\n\n* Review of #8533: only what the put back made is let go of, on a thread of its own\n\nThe pass let go of every pools host of a moved-off pool, a chat's fresh runner and a move's host\namong them. Now only a host made to look for or settle a kept chat (found_on, left_on) is. The\npass ran on finish_reopen's thread and could wait there on a fetch: it runs on a thread of its\nown. A move counts itself under the pool's lock, and no link a move calls over is let go of.\nADR 0068's amendment says which locks hold for what.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RS63K71SMBXCAGTNSYGJEM\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T18:57:28Z",
+          "tree_id": "b6b8eb78e954100fa7db7cfb542d15ac499cc7ec",
+          "url": "https://github.com/purlis/purlis/commit/d66e3e43fdc50d219b9a8c1e66a80ecc39c664dd"
+        },
+        "date": 1796158827344,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7197695,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.706, 0.714, 0.720, 0.736, 0.764 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.470558000000004,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.316, 16.466, 16.471, 16.497, 16.578 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.049384,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.013, 101.955, 102.049, 103.062, 103.353 ms"
           }
         ]
       }
