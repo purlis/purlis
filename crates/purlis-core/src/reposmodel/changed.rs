@@ -18,6 +18,8 @@
 //!   `removed_upserted`, `removed_gone` and `acts` are empty, and a gone row's `removed` is
 //!   `None`. There is no `private` field (D21.3, D22.3).
 
+use std::collections::{HashMap, HashSet};
+
 use serde::Serialize;
 
 use super::{FolderRow, RemovedEntry, ReposModel};
@@ -80,22 +82,80 @@ pub struct Changes {
 impl Changes {
     /// The event for `plane`, numbered `generation`; its head carries the same number.
     pub fn numbered(self, plane: String, generation: u64) -> ReposModelChanged {
-        let _ = (plane, generation);
-        todo!()
+        ReposModelChanged {
+            plane,
+            generation,
+            rows_upserted: self.rows_upserted,
+            rows_gone: self.rows_gone,
+            removed_upserted: Vec::new(),
+            removed_gone: Vec::new(),
+            head: ReposModel {
+                generation,
+                ..self.head
+            },
+            acts: Vec::new(),
+        }
     }
 }
 
 /// **The head of `model`**: everything that is not a row, as one event sends it whole. Its
 /// `generation` is left at 0, so two heads compare by what they hold.
 pub fn head(model: &ReposModel) -> ReposModel {
-    model.clone()
+    let mut head = model.clone();
+    head.generation = 0;
+    for repo in head.workspaces.iter_mut().flat_map(|ws| &mut ws.repos) {
+        repo.folders = Vec::new();
+    }
+    head
+}
+
+/// Every row of `model`, keyed by its workspace and id, in the model's order.
+fn rows(model: &ReposModel) -> Vec<((&str, &str), &FolderRow)> {
+    model
+        .workspaces
+        .iter()
+        .flat_map(|ws| {
+            ws.repos
+                .iter()
+                .flat_map(|repo| &repo.folders)
+                .map(|row| ((ws.workspace.as_str(), row.id.as_str()), row))
+        })
+        .collect()
 }
 
 /// **What moved from `last`, the model last sent (`None` before the first), to `now`**:
 /// `None` where nothing did, since an event that says nothing is not sent.
 pub fn changes(last: Option<&ReposModel>, now: &ReposModel) -> Option<Changes> {
-    let _ = (last, now);
-    None
+    let before: HashMap<(&str, &str), &FolderRow> =
+        last.map(rows).unwrap_or_default().into_iter().collect();
+    let after = rows(now);
+    let rows_upserted: Vec<RowUpserted> = after
+        .iter()
+        .filter(|(key, row)| before.get(key) != Some(row))
+        .map(|((workspace, _), row)| RowUpserted {
+            workspace: (*workspace).to_owned(),
+            row: (*row).clone(),
+        })
+        .collect();
+    let still: HashSet<(&str, &str)> = after.iter().map(|(key, _)| *key).collect();
+    let rows_gone: Vec<RowGone> = last
+        .map(rows)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(key, _)| !still.contains(key))
+        .map(|((workspace, id), _)| RowGone {
+            workspace: workspace.to_owned(),
+            id: id.to_owned(),
+            removed: None,
+        })
+        .collect();
+    let head = head(now);
+    let head_moved = last.is_none_or(|last| self::head(last) != head);
+    (head_moved || !rows_upserted.is_empty() || !rows_gone.is_empty()).then_some(Changes {
+        rows_upserted,
+        rows_gone,
+        head,
+    })
 }
 
 #[cfg(test)]
