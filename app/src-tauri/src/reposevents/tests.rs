@@ -161,6 +161,7 @@ fn an_emitter(
         Limits::default(),
         source.reads(),
         sends,
+        Arc::default(),
         counts,
     )
     .expect("the emitter starts")
@@ -217,6 +218,58 @@ fn fifty_changes_in_a_quarter_second_emit_one_event() {
     changes_every(&clock, &emitter, &source, 600, 5);
     settled(&clock, &emitter);
     assert_eq!(sent.of(&ours).len(), 3, "one event a second over 3 s");
+}
+
+#[test]
+fn a_change_told_while_an_event_is_read_waits_a_whole_window_after_it_went() {
+    // R-306: at most one event every 250 ms. A read that takes 200 ms of the clock, with a
+    // change told as it starts: that change's window opens when the event went (450 ms), not
+    // when it was told (250 ms), so nothing follows at 500 ms and one event does at 700 ms.
+    use purlis_core::forge::budget::Time;
+    let (clock, sent, ours) = (model::a_clock(), Sent::default(), plane("ours"));
+    let told: Arc<Mutex<std::sync::Weak<Emitter>>> = Arc::default();
+    let reads: super::Reads = {
+        let (clock, told, read) = (Arc::clone(&clock), Arc::clone(&told), AtomicUsize::new(0));
+        Box::new(move || {
+            let n = read.fetch_add(1, Ordering::SeqCst);
+            if n == 0 {
+                let emitter = told
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .upgrade();
+                emitter.expect("the emitter").changed();
+                clock.advance(200);
+            }
+            let mut model = a_model(3, None);
+            model.workspaces[0].earlier = u32::try_from(n).expect("few");
+            model
+        })
+    };
+    let emitter = Arc::new(
+        Emitter::start(
+            ours.clone(),
+            Arc::clone(&clock) as _,
+            Limits::default(),
+            reads,
+            sent.sends(),
+            Arc::default(),
+            Carried::default(),
+        )
+        .expect("the emitter starts"),
+    );
+    *told.lock().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(&emitter);
+    emitter.changed();
+    clock.advance(250);
+    emitter.until_caught_up(450);
+    assert_eq!(clock.monotonic(), 450, "the read took 200 ms");
+    assert_eq!(sent.of(&ours).len(), 1, "the first window's event");
+    clock.advance(50);
+    emitter.until_caught_up(clock.monotonic());
+    assert_eq!(sent.of(&ours).len(), 1, "none 50 ms after the last");
+    clock.advance(200);
+    emitter.until_caught_up(clock.monotonic());
+    emitter.until_idle();
+    assert_eq!(sent.of(&ours).len(), 2, "one a whole window after it");
 }
 
 #[test]
