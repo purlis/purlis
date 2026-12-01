@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796098659889,
+  "lastUpdate": 1796101685947,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -63924,6 +63924,48 @@ window.BENCHMARK_DATA = {
             "value": 101.91711649999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.514, 101.656, 101.917, 101.997, 102.795 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "41acfb17d65d396a7c8114d042c7f62a257b392b",
+          "message": "Draining tests ask only a runner that drains, so the put back names a pool's browser one way (#8513) (#8518)\n\nrestarted() told routing that builds/builds drains even before the pool\nfollowed, when that is the pool's own runner and nothing drains. The\nrestart then asked the one runner on two links at once (#8504 asks the\npool's runner and its draining runners together), and whichever held the\nproject first named the browser. It now reads what drains from the pool's\nrunners.json, as draining_to_ask does.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QTC12C0NM2YVWYKZ302W8S\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T04:26:07Z",
+          "tree_id": "02fc9d772483717e63f08f8daa3d28025578c6da",
+          "url": "https://github.com/purlis/purlis/commit/41acfb17d65d396a7c8114d042c7f62a257b392b"
+        },
+        "date": 1796101679801,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5848405,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.575, 0.582, 0.585, 0.586, 0.609 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5017135,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.404, 16.439, 16.502, 16.584, 16.641 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.54998649999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.992, 101.074, 101.550, 101.935, 102.065 ms"
           }
         ]
       }
