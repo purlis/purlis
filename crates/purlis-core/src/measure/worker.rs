@@ -304,8 +304,10 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
     lock(&shared.kept).sizes = Some(sizes.clone().unwrap_or_else(|| Sizes::none()));
     let mut queue = Queue::new(built.limits.clone());
     let mut launched = false;
+    let mut telling = Telling::default();
     while !stopped() {
         let now = Timestamp::read(time);
+        telling.when_due(now, &built, shared);
         for told in std::mem::take(&mut *lock(&shared.told)) {
             match told {
                 Told::Swept(readings) => {
@@ -354,23 +356,73 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
                 }
                 kept.fresh.insert(folder);
                 kept.generation += 1;
+                telling.owed = true;
             }
-            if built.data.is_some()
-                && let Some(sizes) = &kept.sizes
-                && let Err(why) = sizes.save()
-            {
-                tracing::warn!(%why, "the folder sizes were not kept: the next start measures again");
-            }
+            drop(kept);
+            telling.when_due(at, &built, shared);
             continue;
         }
         let woken = || stopped() || told() || built.shown.every_hidden();
-        let came = match queue.next_due(now) {
+        let next = [queue.next_due(now), telling.due(&built.limits)]
+            .into_iter()
+            .flatten()
+            .min();
+        let came = match next {
             Some(due) => due.wait_on_or(time, &woken),
             None => time.wait_until_or(u64::MAX, &woken),
         };
         if came && !stopped() {
             counts.enter(crate::forklock::counting::note_a_wakeup);
         }
+    }
+    // What was measured since the last tell is kept.
+    if telling.owed {
+        save(&built, shared);
+    }
+}
+
+/// **When the owner was last told sizes moved**, and whether it is owed a tell (R-540): told at
+/// once, then at most once per [`Limits::coalesce_measuring`].
+#[derive(Debug, Default)]
+struct Telling {
+    last: Option<Timestamp>,
+    owed: bool,
+}
+
+impl Telling {
+    /// When the owed tell is due; `None` where none is owed.
+    fn due(&self, limits: &Limits) -> Option<Timestamp> {
+        if !self.owed {
+            return None;
+        }
+        Some(self.last.map_or(Timestamp::ZERO, |last| {
+            last.after(limits.coalesce_measuring)
+        }))
+    }
+
+    /// Tells the owner, and keeps the sizes file, where a tell is owed and due at `now`.
+    fn when_due(&mut self, now: Timestamp, built: &Built, shared: &Shared) {
+        if self.due(&built.limits).is_none_or(|due| due > now) {
+            return;
+        }
+        self.owed = false;
+        self.last = Some(now);
+        save(built, shared);
+        if let Some(changed) = &built.changed {
+            changed();
+        }
+    }
+}
+
+/// Writes the sizes file, where the worker keeps one.
+fn save(built: &Built, shared: &Shared) {
+    if built.data.is_none() {
+        return;
+    }
+    if let Some(sizes) = &lock(&shared.kept).sizes
+        && let Err(why) = sizes.save()
+    {
+        tracing::warn!(%why, "the folder sizes were not kept: the next start measures again");
     }
 }
 

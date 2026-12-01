@@ -20,7 +20,7 @@ use purlis_core::measure::worker::{Built, Shown, Worker};
 use purlis_core::measure::{FixedVolume, Measure};
 use purlis_core::sweep::Limits;
 
-use super::{SECOND, advance_to_its_due, project, readings, then_idle};
+use super::{advance_to_its_due, project, readings, then_idle};
 
 /// The fixture's folders: 168, as the smart-ide case holds (R-569).
 const FOLDERS: usize = 168;
@@ -72,7 +72,7 @@ fn a_measure_pass_emits_at_most_one_event_a_second() {
         [15_220],
         "it waits to tell the rest, a second after its last tell"
     );
-    advance_to_its_due(&clock, SECOND);
+    advance_to_its_due(&clock, 100);
 
     let told = told.lock().unwrap().clone();
     assert_eq!(told.len(), 15, "{told:?}");
