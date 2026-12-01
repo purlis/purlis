@@ -186,3 +186,18 @@ fn a_closed_list_that_failed_or_cannot_be_read_is_an_error_never_nothing_closed(
         assert!(nothing.recently_closed(&caller(), "acme/api").is_err());
     }
 }
+
+#[test]
+fn a_github_repo_named_without_its_owner_is_an_error_and_asks_nothing() {
+    purlis_core::unsteered!();
+    // Were the path read as owner "acme" and an empty name, this is what would be asked.
+    let backend = over(
+        Kind::GitHub,
+        "repos/acme//pulls?state=closed&sort=updated&direction=desc&per_page=100",
+        vec![answered(json!([]))],
+    );
+    for path in ["acme", "acme/", "/api"] {
+        let answer = backend.recently_closed(&caller(), path);
+        assert!(answer.is_err(), "{path:?} read as {answer:?}");
+    }
+}
