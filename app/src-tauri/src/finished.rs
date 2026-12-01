@@ -464,6 +464,7 @@ fn orphaned_for(
 /// which no chat here holds now: a cancel takes it, and ends its dispatch. One orphaned by a
 /// restart is under [`purlis_core::dispatched::NO_NUMBER_KNOWN`], since the number its chat
 /// had may be another chat's now (#3932).
+///
 /// `held` is every chat number held now ([`crate::chats::Chats::numbers_held`]).
 fn orphans_number(held: &std::collections::HashSet<u32>, record: &Record) -> u32 {
     let number = record.worker.chat.chat;

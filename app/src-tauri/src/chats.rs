@@ -7812,25 +7812,26 @@ impl Chats {
         lock(&self.starting_as).insert(session, persona.map(str::to_owned));
     }
 
-    /// Holds a slot for the persona chat that is about to start as `number`, recorded as
-    /// `starting`: from now it counts toward its asking chat's tasks and its lineage, as the
-    /// open chat it is about to be. Made under [`Self::deciding`], in the same hold as the
-    /// decision that allowed it. The slot is let go when what this returns is dropped: by
-    /// then the chat is open and counts for itself, or its start failed and nothing does.
     /// **The tasks chat `asker` dispatched whose start is still under way** (#8371), lowest
-    /// number first, each with the name its slot was reserved under: what a dispatch of the
-    /// same name is refused for ([`Self::deciding_over`]), so its list lists them and a cancel
-    /// takes their numbers too.
-    pub fn starting_tasks_of(&self, asker: u32) -> Vec<(u32, String)> {
+    /// number first, each with the name its slot was reserved under and its persona: what a
+    /// dispatch of the same name is refused for ([`Self::deciding_over`]), so its list lists
+    /// them and a cancel takes their numbers too.
+    pub fn starting_tasks_of(&self, asker: u32) -> Vec<(u32, String, Option<String>)> {
         let open = lock(&self.open);
-        let mut starting: Vec<(u32, String)> = lock(&self.reserved)
+        let mut starting: Vec<(u32, String, Option<String>)> = lock(&self.reserved)
             .iter()
             .filter(|(number, chat)| {
                 !open.contains_key(number) && task_of(asker, **number, chat).is_some()
             })
-            .map(|(number, chat)| (*number, purlis_core::reopen::shown_name(chat, None)))
+            .map(|(number, chat)| {
+                (
+                    *number,
+                    purlis_core::reopen::shown_name(chat, None),
+                    chat.persona.clone(),
+                )
+            })
             .collect();
-        starting.sort_by_key(|(number, _)| *number);
+        starting.sort_by_key(|(number, ..)| *number);
         starting
     }
 
@@ -7853,6 +7854,11 @@ impl Chats {
         (held, starting)
     }
 
+    /// Holds a slot for the persona chat that is about to start as `number`, recorded as
+    /// `starting`: from now it counts toward its asking chat's tasks and its lineage, as the
+    /// open chat it is about to be. Made under [`Self::deciding`], in the same hold as the
+    /// decision that allowed it. The slot is let go when what this returns is dropped: by
+    /// then the chat is open and counts for itself, or its start failed and nothing does.
     pub fn reserve(&self, number: u32, starting: Chat) -> Reserved<'_> {
         lock(&self.reserved).insert(number, starting);
         Reserved {

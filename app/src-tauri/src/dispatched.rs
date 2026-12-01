@@ -2840,10 +2840,10 @@ fn starting_rows(held: &Held, asker: u32) -> Vec<Row> {
     held.chats()
         .starting_tasks_of(asker)
         .into_iter()
-        .map(|(chat, name)| Row {
+        .map(|(chat, name, persona)| Row {
             chat,
             name,
-            persona: None,
+            persona,
             place: Place::PlaneRoot.word().to_owned(),
             state: if held.tasks().cancelled_once_started(chat) {
                 format!("{BEING_STARTED}, cancelled once it has")
@@ -3003,17 +3003,26 @@ pub(crate) fn cancelled_without_a_report(held: &Held, task: u32) {
 ///   nothing started on it): its dispatch ends now, as one that did not start, which frees its
 ///   folder for removal.
 fn cancel_not_open(held: &Held, asker: u32, of: u32) -> Option<Result<Answer, String>> {
-    if let Some((_, name)) = held
+    if let Some((_, name, _)) = held
         .chats()
         .starting_tasks_of(asker)
         .into_iter()
-        .find(|(number, _)| *number == of)
+        .find(|(number, ..)| *number == of)
     {
-        held.tasks()
-            .cancel_once_started
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(of, asker);
+        let kept = || {
+            held.tasks()
+                .cancel_once_started
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
+        kept().insert(of, asker);
+        // Its start may have ended between the look and the keeping, before [`started`]
+        // could find the cancel: where it is no longer starting and the cancel is still kept,
+        // it is carried out here, on the chat as it now stands.
+        let (_, starting) = held.chats().numbers_held();
+        if !starting.contains(&of) && kept().remove(&of).is_some() {
+            return Some(cancel(held, asker, of));
+        }
         return Some(Ok(task(Answered::Cancelling { of, name })));
     }
     let (id, name) = crate::finished::never_started(held, asker, of)?;
