@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796166969568,
+  "lastUpdate": 1796167023090,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -65184,6 +65184,48 @@ window.BENCHMARK_DATA = {
             "value": 101.70142999999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.690, 101.115, 101.701, 102.021, 102.102 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e17a13342a00ca8244d965778b4f12b51d63084b",
+          "message": "Dispatch: a held start's token follows the hold, a start not yet begun is listed and cancelled, a late wait says still running (#8412, #8371, #8370) (#8587)\n\n* Red tests (#8412): a held or memory-waiting dispatch's start token follows what became of it\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8PYTW0N9S2DM505P0H2NMMJ\nPurlis-Persona: steward\n\n* Dispatch start token follows a hold (#8412): a held or memory-waiting start that starts is kept as a start, one decided without starting is forgotten\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8PYTW0N9S2DM505P0H2NMMJ\nPurlis-Persona: steward\n\n* dispatch wait that runs out unanswered says still running (#8370)\n\nA wait the app does not answer in time is asked again as a wait of no time, on a new\nconnection, with the retry policy of list, read and close.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8PYTW0N9S2DM505P0H2NMMJ\nPurlis-Persona: steward\n\n* WIP #8371: a task whose chat never started is listed under its number and not called a restart's orphan\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8PYTW0N9S2DM505P0H2NMMJ\nPurlis-Persona: steward\n\n* Dispatch list, cancel and the name check agree on a task that has not started (#8371)\n\nA task whose start is under way is listed under its number as being started, and a cancel\nof it is carried out once its chat has started. A task whose chat never started (its record\nwritten before its worktree was cut) is listed under the number its start was dealt, said to\nhave never started rather than orphaned by restart, and a cancel ends its dispatch as one\nthat did not start, which frees its folder for removal.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8PYTW0N9S2DM505P0H2NMMJ\nPurlis-Persona: steward\n\n* Changelog fragment for #8412, #8371, #8370\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8PYTW0N9S2DM505P0H2NMMJ\nPurlis-Persona: steward\n\n* Self-review (#8371): a cancel kept as a start ended is carried out at once, a starting row names its persona, reserve keeps its doc\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8PYTW0N9S2DM505P0H2NMMJ\nPurlis-Persona: steward\n\n* #8371: the CLI says a cancelled task whose chat never started ended its dispatch; #8370 test runs on an empty project\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8PYTW0N9S2DM505P0H2NMMJ\nPurlis-Persona: steward\n\n* cargo fmt\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8PYTW0N9S2DM505P0H2NMMJ\nPurlis-Persona: steward\n\n* Round 2 of #8564: person-owned never-started tasks, roster liveness, kept cancels across a restart, kept starts\n\n- A chat can no longer cancel a never-started or still-starting task the person asked for from its tab; its row says by_person.\n- A turn's roster says a never-started task never started, not that a restart orphaned it.\n- A cancel kept while a task starts is keyed by task number and carried out for the asker its record names at start, so a restart of the asking chat no longer loses it.\n- Forgetting a held start's token never drops a Dispatched answer, so a queued dispatch refused after a fresh run started the task cannot open the way to a second start.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB9WXTQZB2EXCXEJM7KMAX\nPurlis-Persona: steward\n\n* Log a cancel kept while starting whose task has no record of its asker (#8564 round 2 self-review)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB9WXTQZB2EXCXEJM7KMAX\nPurlis-Persona: steward\n\n* A never-started task's restart test starts its chat as a window-made one where Claude is wrapped (Linux CI)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T21:50:37Z",
+          "tree_id": "53f9a358b274fbbd4761415cc8c226a26df4cdc6",
+          "url": "https://github.com/purlis/purlis/commit/e17a13342a00ca8244d965778b4f12b51d63084b"
+        },
+        "date": 1796167013502,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.700634,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.692, 0.699, 0.701, 0.710, 0.733 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6439065,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.612, 16.619, 16.644, 16.707, 16.743 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.780373,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.734, 101.285, 101.780, 101.920, 102.036 ms"
           }
         ]
       }
