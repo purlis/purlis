@@ -765,8 +765,14 @@ fn a_marked_folder_reads_removing_and_leaves_the_totals() {
         sized(a_row("api", 0, FolderState::Finished(Removal::Due)), 5.0),
         sized(a_row("api", 1, FolderState::Unfinished), 2.0),
         sized(a_row("api", 2, state(&marked)), 7.0),
+        // Measured or not, a removing row's size is not waited on.
+        a_row("api", 3, state(&marked)),
     ];
     let (counts, totals) = tally(&rows);
+    assert_eq!(
+        totals.unmeasured, 0,
+        "a removing row is not left to measure"
+    );
     assert_eq!(
         totals.bytes,
         Some(7.0 * GB),
@@ -777,6 +783,24 @@ fn a_marked_folder_reads_removing_and_leaves_the_totals() {
         2,
         "and it is in no count"
     );
+}
+
+#[test]
+fn a_set_aside_entry_s_bytes_are_its_own_and_not_the_folders() {
+    // A set-aside entry is no longer a folder at its place: its bytes are in
+    // `set_aside_bytes`, never in the folders' `bytes`.
+    let set_aside = Facts {
+        mark: Some(set_aside_mark(false)),
+        ..read(Some(Removal::Due), vec![])
+    };
+    let rows = [
+        sized(a_row("api", 0, FolderState::Finished(Removal::Due)), 5.0),
+        sized(a_row("api", 1, state(&set_aside)), 3.0),
+    ];
+    let (counts, totals) = tally(&rows);
+    assert_eq!(totals.bytes, Some(5.0 * GB));
+    assert_eq!(totals.set_aside_bytes, 3.0 * GB);
+    assert_eq!(counts.set_aside, 1);
 }
 
 #[test]
@@ -897,7 +921,18 @@ fn a_running_task_or_an_unfinished_held_folder_reads_working() {
         ),
     ] {
         assert_eq!(state(&facts), FolderState::Working, "{what}");
+        let why = reasons(&facts);
+        assert!(
+            why.contains(&ReasonKind::TaskRunning) || why.contains(&ReasonKind::Held),
+            "{what}: what makes it Working is among its reasons: {why:?}"
+        );
     }
+    // A hold the sweep named on a finished folder something else keeps is its reason, beside
+    // what keeps it.
+    assert_eq!(
+        reasons(&read(Some(held_by("Fix it")), vec![Kept::Locked])),
+        [ReasonKind::Held, ReasonKind::Locked]
+    );
 }
 
 // ---------------------------------------------------------------------------------------------

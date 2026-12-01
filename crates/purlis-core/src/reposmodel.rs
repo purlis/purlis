@@ -706,6 +706,14 @@ pub fn reasons(facts: &Facts) -> Vec<ReasonKind> {
         }
         FolderState::Gone => add(ReasonKind::Gone),
         FolderState::NeedsYou(_) | FolderState::Working | FolderState::Unfinished => {
+            // A hold the sweep named on a finished folder something else keeps (rule 4).
+            if facts
+                .reading
+                .as_ref()
+                .is_some_and(|reading| matches!(reading.finished, Some(Removal::Held { .. })))
+            {
+                add(ReasonKind::Held);
+            }
             for kept in facts.reading.iter().flat_map(|reading| &reading.kept) {
                 kept_kinds(kept, facts.open_request, &mut add);
             }
@@ -858,7 +866,7 @@ impl FirstReadings {
 /// phase 2's M1 (map #7990). A finished row that would go now (`Due` or `Proposed`) counts in
 /// `finished_can_go`, a held one in `finished_held`, and a set-aside one in `set_aside`; each
 /// is in `finished` too. A removing row is in no count, and its bytes are out of the totals
-/// (R-033).
+/// (R-033); a set-aside row's bytes are in `set_aside_bytes`, not `bytes`.
 pub fn tally<'a>(rows: impl IntoIterator<Item = &'a FolderRow>) -> (Counts, Totals) {
     let mut counts = Counts::default();
     let mut totals = Totals::default();
@@ -893,14 +901,18 @@ pub fn tally<'a>(rows: impl IntoIterator<Item = &'a FolderRow>) -> (Counts, Tota
         if let Some(count) = count {
             *count += 1;
         }
+        // A removing row is still drawn, so it is one of the folders; its bytes are out of the
+        // totals (D15.1), and its size is not waited on. A set-aside entry's bytes are its own.
         totals.folders += 1;
+        let set_aside = matches!(row.state, FolderState::Finished(Removal::SetAside { .. }));
         match row.size {
-            // A removing row's bytes are out of the totals (D15.1).
-            Size::Known { total, .. } if !removing => {
-                *totals.bytes.get_or_insert(0.0) += total;
+            Size::Known { .. } if removing => {}
+            Size::Known { total, .. } if set_aside => totals.set_aside_bytes += total,
+            Size::Known { total, .. } => *totals.bytes.get_or_insert(0.0) += total,
+            Size::NoFolder | Size::NotMeasured | Size::Failed if !removing => {
+                totals.unmeasured += 1;
             }
-            Size::Known { .. } => {}
-            Size::NoFolder | Size::NotMeasured | Size::Failed => totals.unmeasured += 1,
+            Size::NoFolder | Size::NotMeasured | Size::Failed => {}
         }
     }
     (counts, totals)
