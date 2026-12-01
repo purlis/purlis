@@ -2315,7 +2315,8 @@ impl HostLink {
     /// on the link's runtime what the host answered, whenever it does. A host older than the call
     /// refuses it as a command it does not know: [`HostUnknown::HostTooOld`]. Any other failure
     /// is the link's or the hold's, the project not held on it any more included, as after the
-    /// host's restart: [`HostUnknown::LinkLost`]. The asker bounds the wait.
+    /// host's restart, or the host's refusal of a chat standing in a folder it cannot name:
+    /// [`HostUnknown::LinkLost`]. The asker bounds the wait.
     pub(crate) fn ask_who_is_open(&self, project: &str, said: purlis_core::sweep::sweeper::Said) {
         let client = Arc::clone(&self.client);
         let project = project.to_owned();

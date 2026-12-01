@@ -70,6 +70,14 @@ pub type Said = Box<dyn FnOnce(Result<OpenChats, HostUnknown>) + Send>;
 /// read; once that call is answered or lost, or a whole further bound has passed with no word of
 /// it, as the next run finds it, the next read asks again, and a late answer is never taken for
 /// who is open now. A call the host never answers costs it at most one more call each two bounds.
+///
+/// **A shared answer is never older than a read on the same thread** (R-070). Only reads made
+/// at once, from other threads, share a call, and so take an answer to a call sent before they
+/// began. The sweeper reads who is open from its one thread, each read after the last has
+/// returned, which it does only once that call is answered or past its bound: a read after a
+/// run's mark therefore never joins a call sent before it, and asks again. A second reader on
+/// another thread that needs who is open as of its own read is to ask through an `AskTheHost`
+/// of its own.
 pub struct AskTheHost {
     time: Arc<dyn Time>,
     within: u64,

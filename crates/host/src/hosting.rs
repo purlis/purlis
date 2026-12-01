@@ -3150,7 +3150,8 @@ impl Hosting {
     /// closed, running or ended, as held on this link and opened for the window that asks, by
     /// number. A browser is no chat. Its id only where its start named it, so a minted one is
     /// matched to no claim. A link between hosts that named no window is refused: it could be
-    /// answered no chat, which would read as nobody open rather than as not known.
+    /// answered no chat, which would read as nobody open rather than as not known. So is a
+    /// chat standing in a folder whose path is not UTF-8: it is never sent as another path.
     fn open_chats_of(&self, project: &str, peer: &Peer) -> Result<Answer, Refusal> {
         let state = self.state();
         let at = held_by(&state, project, link_of(peer))
@@ -3171,13 +3172,28 @@ impl Hosting {
                     && hosted.kind != ProgramKind::Browser
                     && (asked_for == OpenedBy::ThisHost || hosted.opened_by == asked_for)
             })
-            .map(|(id, hosted)| session::OpenChat {
-                chat: hosted.named.then(|| id.clone()),
-                number: hosted.number,
-                cwd: hosted.cwd.as_ref().map(|cwd| cwd.display().to_string()),
-                ended: hosted.ended,
+            .map(|(id, hosted)| {
+                // Sent as it is, or not at all: a path sent as some other path would leave the
+                // folder it stands in judged as one no chat stands in.
+                let cwd = match &hosted.cwd {
+                    Some(cwd) => Some(cwd.to_str().map(str::to_owned).ok_or_else(|| Refusal {
+                        code: session::NOT_ALLOWED.into(),
+                        why: format!(
+                            "chat {} stands in a folder whose path is not UTF-8, which this \
+                             protocol cannot name: who is open is not answered",
+                            hosted.number
+                        ),
+                    })?),
+                    None => None,
+                };
+                Ok(session::OpenChat {
+                    chat: hosted.named.then(|| id.clone()),
+                    number: hosted.number,
+                    cwd,
+                    ended: hosted.ended,
+                })
             })
-            .collect();
+            .collect::<Result<_, Refusal>>()?;
         chats.sort_by_key(|chat| chat.number);
         Ok(Answer::OpenChats(chats))
     }
