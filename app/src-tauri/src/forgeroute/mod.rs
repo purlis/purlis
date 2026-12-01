@@ -184,7 +184,9 @@ impl Credentials for AccountCredentials {
 
 /// **Slice G's** store: a project's recorded repos and the account it is bound to on a host.
 pub trait Recorded: Send + Sync {
-    fn repos(&self, project: &Path) -> Vec<AllowedRepo>;
+    /// The repos a chat of `project` may reach now, and the ones its forge could not be asked
+    /// about.
+    fn repos(&self, project: &Path) -> Repos;
     /// `host` is [`forge_host`]'s.
     fn account(&self, project: &Path, host: &str) -> Option<String>;
     /// The tip the chat `chat` itself last put on `branch` of the repo with forge id `repo_id`
@@ -252,12 +254,30 @@ pub trait Recorded: Send + Sync {
     }
 }
 
+/// One read of a project's recorded repos ([`Recorded::repos`]).
+#[derive(Debug, Default)]
+pub struct Repos {
+    /// The repos a chat's route may reach.
+    pub allowed: Vec<AllowedRepo>,
+    /// The recorded repos left out because their forge did not answer the read, even asked once
+    /// more (#8432): a chat started from this read has no route to them.
+    pub left_out: Vec<LeftOut>,
+}
+
+/// A recorded repo its forge did not answer about, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftOut {
+    /// `host/path`.
+    pub repo: String,
+    pub why: String,
+}
+
 /// The stub until G lands: nothing is recorded, so no chat has a route.
 pub struct NothingRecorded;
 
 impl Recorded for NothingRecorded {
-    fn repos(&self, _: &Path) -> Vec<AllowedRepo> {
-        Vec::new()
+    fn repos(&self, _: &Path) -> Repos {
+        Repos::default()
     }
     fn account(&self, _: &Path, _: &str) -> Option<String> {
         None
@@ -757,6 +777,9 @@ pub struct ForgeRoutes {
     live: Mutex<HashMap<String, Live>>,
     sessions: Arc<Mutex<Sessions>>,
     told: Arc<Mutex<Told>>,
+    /// What the newest start of each project left out of its route (#8432), for the doctor's
+    /// row to say; a project whose newest start left nothing out has no entry. Taken alone.
+    left_out: Mutex<HashMap<PathBuf, Vec<LeftOut>>>,
 }
 
 /// How a start ended: it made a route (or had nothing to proxy), or the run was another owner's.
@@ -791,17 +814,14 @@ impl ForgeRoutes {
             live: Mutex::new(HashMap::new()),
             sessions: Arc::new(Mutex::new(Sessions::default())),
             told: Arc::new(Mutex::new(Told::new())),
+            left_out: Mutex::new(HashMap::new()),
         }
     }
 
     /// The project's recorded repos that are not on a forge the pin pins.
-    fn unpinned(
-        &self,
-        project: &Path,
-        pin: &dyn purlis_core::forge::pin::Pin,
-    ) -> Vec<purlis_core::forge::proxy::AllowedRepo> {
+    fn unpinned(&self, project: &Path, pin: &dyn purlis_core::forge::pin::Pin) -> Repos {
         let mut repos = self.seams.recorded.repos(project);
-        repos.retain(|repo| {
+        repos.allowed.retain(|repo| {
             purlis_core::forge::pin::pinned_forge(pin, repo.host(), repo.port()).is_none()
         });
         repos
@@ -828,7 +848,18 @@ impl ForgeRoutes {
         // start lock: it asks the forge about every repo (seconds each), and chats put back after
         // a relaunch must not wait for one another's reads (#8406). It reads only the record and
         // the forge, never `live`, so a start that waits for the lock below loses nothing by it.
-        let repos = self.unpinned(project, pin.as_ref());
+        let Repos {
+            allowed: repos,
+            left_out,
+        } = self.unpinned(project, pin.as_ref());
+        {
+            let mut kept = self.left_out.lock().unwrap_or_else(PoisonError::into_inner);
+            if left_out.is_empty() {
+                kept.remove(project);
+            } else {
+                kept.insert(project.to_path_buf(), left_out);
+            }
+        }
         // One check-to-insert at a time: the check below and the insert at the end are atomic
         // against another start, so two peers asking for one run cannot both pass the check.
         // Two starts of one run each read first, so the one that takes the lock last wins with
@@ -1325,8 +1356,8 @@ impl ForgeRoutes {
         // A project whose every repo is on a pinned forge keeps no token connection either: the
         // pin is the administrator's, and the runner's chat is refused, not left to its tokens.
         let pin = (self.seams.pin)(&project);
-        if !self.seams.recorded.repos(&project).is_empty()
-            && self.unpinned(&project, pin.as_ref()).is_empty()
+        if !self.seams.recorded.repos(&project).allowed.is_empty()
+            && self.unpinned(&project, pin.as_ref()).allowed.is_empty()
         {
             return RunnerForward::Refused;
         }
@@ -1467,11 +1498,27 @@ impl ForgeRoutes {
         }
     }
 
-    /// The doctor's `forge route` row for `project`: the proxy up, and a sign-in for every
-    /// recorded host.
+    /// The doctor's `forge route` row for `project`: the proxy up, a sign-in for every
+    /// recorded host, and every recorded repo answered by its forge, now and at the project's
+    /// newest start (#8432).
     pub fn row(&self, project: &Path) -> RouteRow {
-        let repos = self.seams.recorded.repos(project);
-        if repos.is_empty() {
+        let Repos {
+            allowed: repos,
+            mut left_out,
+        } = self.seams.recorded.repos(project);
+        let started = self
+            .left_out
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(project)
+            .cloned()
+            .unwrap_or_default();
+        for missed in started {
+            if !left_out.iter().any(|have| have.repo == missed.repo) {
+                left_out.push(missed);
+            }
+        }
+        if repos.is_empty() && left_out.is_empty() {
             return RouteRow::ok("no repo is recorded for this project, so no chat has a route");
         }
         let mut hosts: Vec<String> = repos.iter().map(|r| forge_host(r.host())).collect();
@@ -1493,17 +1540,28 @@ impl ForgeRoutes {
             })
             .cloned()
             .collect();
-        if without.is_empty() {
-            RouteRow::ok(&format!(
-                "the proxy is up and signed in on {}",
-                hosts.join(", ")
-            ))
-        } else {
-            RouteRow::problem(
+        if !without.is_empty() {
+            return RouteRow::problem(
                 format!("no usable sign-in on {}", without.join(", ")),
                 "sign in under Accounts in Settings".to_owned(),
-            )
+            );
         }
+        if !left_out.is_empty() {
+            let said: Vec<String> = left_out
+                .iter()
+                .map(|missed| format!("{}: {}", missed.repo, missed.why))
+                .collect();
+            return RouteRow::problem(
+                format!("left out of chats' routes: {}", said.join("; ")),
+                "the forge did not answer, even asked once more; a chat started then has no \
+                 route to these repos, so start it again once the host answers"
+                    .to_owned(),
+            );
+        }
+        RouteRow::ok(&format!(
+            "the proxy is up and signed in on {}",
+            hosts.join(", ")
+        ))
     }
 }
 
