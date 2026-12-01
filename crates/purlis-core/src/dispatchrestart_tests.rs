@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+
+/// The home volume a runner left behind keeps its conversations in, as a test names it.
+const HOME_LEFT: &str = "purlis-runner-builds-home";
 use crate::dispatchrecord::{Asker, Opening, Worker};
 use crate::harness::SessionId;
 use crate::reopen::{HandedFrom, Identity};
@@ -1719,7 +1722,7 @@ fn a_launch_that_finds_a_tasks_runner_gone_ends_it_with_its_runner() {
         &record,
         &dispatchrecord::list(&root),
         &|_| false,
-        &|chat| chat.number == Some(TASK),
+        &|chat| (chat.number == Some(TASK)).then_some(Whereabouts::Gone),
     );
 
     assert_eq!(numbers(&launch.not_resumed), [TASK], "not told to carry on");
@@ -1761,6 +1764,68 @@ fn a_launch_that_finds_a_tasks_runner_gone_ends_it_with_its_runner() {
     );
 }
 
+/// **A launch that finds a task's runner left behind on another engine ends it so, not with its
+/// runner** (#8473): its conversation is in that runner's home there, so it is not told to carry
+/// on, and its asker and its record say where it is, in their own words, which Reopen reads.
+#[test]
+fn a_launch_that_finds_a_tasks_runner_left_behind_ends_it_as_left_behind() {
+    let (_d, root) = project();
+    let made = dispatched(&root);
+    let record = recorded(vec![the_steward(), the_task()]);
+
+    let launch = at_launch_where(
+        &root,
+        &record,
+        &dispatchrecord::list(&root),
+        &|_| false,
+        &|chat| {
+            (chat.number == Some(TASK)).then_some(Whereabouts::LeftBehind {
+                home: HOME_LEFT.to_owned(),
+            })
+        },
+    );
+
+    assert_eq!(numbers(&launch.not_resumed), [TASK], "not told to carry on");
+    assert_eq!(launch.why_not_back(&the_task()), NotBack::LeftBehind);
+    let ended = end_at_launch(
+        &root,
+        &the_task(),
+        Some(STEWARD_ID),
+        launch.why_not_back(&the_task()),
+        at("2026-10-09T09:00:00Z"),
+    )
+    .unwrap()
+    .expect("it is settled");
+    assert_eq!(ended.report.summary, handback::ENDED_LEFT_BEHIND);
+    let record = dispatchrecord::read(&root, &made.id).unwrap();
+    assert!(record.ended_left_behind(), "{record:?}");
+    assert!(!record.ended_with_its_runner(), "its runner is not gone");
+    assert_eq!(
+        report_of(&record).map(|report| report.summary),
+        Some(handback::ENDED_LEFT_BEHIND.to_owned())
+    );
+}
+
+/// **A task whose runner is kept comes back** (#8473): only a runner gone or left behind keeps it
+/// from carrying on.
+#[test]
+fn a_launch_that_finds_a_tasks_runner_kept_brings_it_back() {
+    let (_d, root) = project();
+    dispatched(&root);
+    let record = recorded(vec![the_steward(), the_task()]);
+
+    let launch = at_launch_where(
+        &root,
+        &record,
+        &dispatchrecord::list(&root),
+        &|_| false,
+        &|_| Some(Whereabouts::Kept),
+    );
+
+    assert!(launch.not_resumed.is_empty());
+    assert_eq!(launch.back, record);
+}
+
 /// **A task the session host still runs is no gone runner's** (#4528): whatever the records say,
 /// it is at work, and comes back as it is.
 #[test]
@@ -1774,7 +1839,7 @@ fn a_task_still_running_is_brought_back_whatever_its_runner_record_says() {
         &record,
         &dispatchrecord::list(&root),
         &|chat| chat.number == Some(TASK),
-        &|_| true,
+        &|_| Some(Whereabouts::Gone),
     );
 
     assert!(launch.not_resumed.is_empty());
@@ -1792,7 +1857,7 @@ fn a_launch_that_finds_a_plain_chats_runner_gone_brings_it_back_ended_with_its_r
     let record = recorded(vec![the_steward()]);
 
     let launch = at_launch_where(&root, &record, &[], &|_| false, &|chat| {
-        chat.number == Some(STEWARD)
+        (chat.number == Some(STEWARD)).then_some(Whereabouts::Gone)
     });
 
     assert_eq!(launch.back, record, "it comes back");
@@ -1811,9 +1876,26 @@ fn a_launch_that_finds_a_plain_chats_runner_gone_brings_it_back_ended_with_its_r
         &recorded(vec![no_id.clone()]),
         &[],
         &|_| false,
-        &|chat| chat.number == Some(STEWARD),
+        &|chat| (chat.number == Some(STEWARD)).then_some(Whereabouts::Gone),
     );
     assert!(launch.ended_with_its_runner(&no_id), "judged by its number");
+}
+
+/// **A plain chat whose runner was left behind on another engine is not started again** (#8473):
+/// nothing here can resume its conversation, so it comes back unstarted, as one whose runner went.
+#[test]
+fn a_launch_that_finds_a_plain_chats_runner_left_behind_does_not_start_it_again() {
+    let (_d, root) = project();
+    let record = recorded(vec![the_steward()]);
+
+    let launch = at_launch_where(&root, &record, &[], &|_| false, &|chat| {
+        (chat.number == Some(STEWARD)).then_some(Whereabouts::LeftBehind {
+            home: HOME_LEFT.to_owned(),
+        })
+    });
+
+    assert_eq!(launch.back, record, "it comes back");
+    assert!(launch.ended_with_its_runner(&the_steward()), "unstarted");
 }
 
 /// **A plain chat whose runner is still kept, or that the session host still runs, comes back as
@@ -1823,13 +1905,15 @@ fn a_plain_chat_whose_runner_is_kept_or_still_runs_it_comes_back_as_before() {
     let (_d, root) = project();
     let record = recorded(vec![the_steward()]);
 
-    let kept = at_launch_where(&root, &record, &[], &|_| false, &|_| false);
+    let kept = at_launch_where(&root, &record, &[], &|_| false, &|_| {
+        Some(Whereabouts::Kept)
+    });
     let still_run = at_launch_where(
         &root,
         &record,
         &[],
         &|chat| chat.number == Some(STEWARD),
-        &|_| true,
+        &|_| Some(Whereabouts::Gone),
     );
 
     for launch in [kept, still_run] {
@@ -1850,7 +1934,7 @@ fn a_plain_chat_marked_ended_with_its_runner_comes_back_ended_at_the_next_launch
     };
     let record = recorded(vec![marked.clone()]);
 
-    let launch = at_launch_where(&root, &record, &[], &|_| false, &|_| false);
+    let launch = at_launch_where(&root, &record, &[], &|_| false, &|_| None);
 
     assert_eq!(launch.back, record, "it comes back, mark and all");
     assert!(launch.ended_with_its_runner(&marked));

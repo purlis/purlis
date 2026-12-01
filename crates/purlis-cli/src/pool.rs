@@ -588,16 +588,20 @@ fn left_behind(config: &std::path::Path, remove: bool) -> Result<(), String> {
         }
         for one in &kept {
             crate::voice::info(format!(
-                "Runner {} of pool {} is on Docker engine {}: {}",
+                "Runner {} of pool {} is on Docker engine {}: {}. Its home volume {} holds the \
+                 conversations of the chats that ran on it.",
                 one.name(),
                 one.pool,
                 one.engine,
-                one.how()
+                one.how(),
+                one.volume()
             ));
         }
+        // What --remove and the volume's rm delete (#8473): a conversation can be wanted back.
         crate::voice::info(
             "Run purlis pool left-behind --remove once Docker answers as that engine again, or \
-             run those commands where it does.",
+             run those commands where it does. --remove, or removing a home volume, deletes those \
+             conversations: keep the volume while you want any of them.",
         );
         return Ok(());
     }

@@ -1817,9 +1817,12 @@ impl Talk {
     /// [`crate::askoutcome::Outcome::line`]'s one line. A host is held to a host's rule, so the
     /// line names nothing but a host; one that is not is not kept. **One word an Ask**: a later
     /// answer to the same Ask takes the place of one the chat has not been handed yet, so it is
-    /// told one line, the last answer.
+    /// told one line, the last answer. An ask lost in a restart is never the same Ask as one of
+    /// this run (#8265): a held act's ask numbers start again at 1 each run, so a lost "Ask 1"
+    /// and a new "Ask 1" of the same act, repo and branch are two words, and neither replaces
+    /// the other.
     pub fn outcome_word(&mut self, chat: u32, outcome: crate::askoutcome::Outcome) {
-        use crate::askoutcome::About;
+        use crate::askoutcome::{About, Answer};
         let outcome = match outcome.about {
             About::Host { host } => {
                 let Some(host) = crate::sandbox::hosts::Host::parse(&host)
@@ -1839,8 +1842,10 @@ impl Talk {
         self.network = self.network.wrapping_add(1) % NETWORK_NUMBERS;
         let number = NETWORK_NUMBERS + self.network;
         let said = self.person.entry(chat).or_default();
+        let lost = |answer: &Answer| matches!(answer, Answer::LostInRestart);
         said.retain(|one| {
-            !matches!(one, PersonSaid::Asked { outcome: was, .. } if was.about == outcome.about)
+            !matches!(one, PersonSaid::Asked { outcome: was, .. }
+                if was.about == outcome.about && lost(&was.answer) == lost(&outcome.answer))
         });
         said.push(PersonSaid::Asked { number, outcome });
     }

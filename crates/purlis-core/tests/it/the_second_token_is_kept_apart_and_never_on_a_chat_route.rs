@@ -1063,3 +1063,85 @@ fn a_second_token_the_forge_refused_is_dropped_and_the_everyday_one_kept() {
         EVERYDAY
     );
 }
+
+/// **A restart, as the keyring sees one** (#8265): what this process remembers of the account's
+/// two items is forgotten, so the next read asks the store itself, as a new app's first read does.
+fn restart(scene: &Scene) {
+    let keyring = scene.keyring();
+    let service = accounts::service(&scene.account);
+    keyring.forget(&service, "workflow");
+    keyring.forget(&service, "token");
+}
+
+#[test]
+fn the_second_sign_in_is_there_after_a_restart_and_a_held_push_is_made_with_it() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    scene
+        .tokens
+        .know(SECOND, "octocat", "repo, read:org, workflow");
+    assert_eq!(
+        scene.second_sign_in(SECOND, "repo,read:org,workflow"),
+        Ok(Outcome::Kept)
+    );
+    restart(&scene);
+    let keyring = scene.keyring();
+    assert_eq!(
+        workflow::availability(keyring.as_ref(), &scene.account),
+        Availability::Ready
+    );
+    restart(&scene);
+    let credential = workflow::for_ci_push(&scope(), keyring.as_ref(), &scene.account).unwrap();
+    assert_eq!(token_of(credential), SECOND);
+}
+
+/// A keychain that cannot be read now (locked, or it would ask the person with its dialogs off),
+/// as the first read after a restart may find it: it can tell neither that an item is there nor
+/// that it is not.
+struct Unreadable;
+
+impl purlis_core::secrets::keyring::Store for Unreadable {
+    fn get(
+        &self,
+        _: &str,
+        _: &str,
+    ) -> Result<Option<purlis_core::secrets::keyring::Secret>, purlis_core::secrets::VaultError>
+    {
+        Err(purlis_core::secrets::VaultError::would_ask(
+            "the keychain would have asked",
+        ))
+    }
+
+    fn set(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+    ) -> Result<purlis_core::secrets::keyring::Held, purlis_core::secrets::VaultError> {
+        unreachable!("nothing is written")
+    }
+
+    fn delete(&self, _: &str, _: &str) -> Result<bool, purlis_core::secrets::VaultError> {
+        unreachable!("nothing is deleted")
+    }
+}
+
+#[test]
+fn a_second_sign_in_the_keychain_cannot_read_now_is_unreadable_never_missing() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    // Read as "there is none", it was refused as "needs a second sign-in" though the person
+    // had made it (#8265): a read that fails says it failed.
+    let Availability::Unreadable(why) = workflow::availability(&Unreadable, &scene.account) else {
+        panic!("{:?}", workflow::availability(&Unreadable, &scene.account))
+    };
+    assert!(why.contains("keychain"), "{why}");
+    assert!(
+        why.contains("would have asked"),
+        "the store's own words: {why}"
+    );
+    let Err(said) = workflow::for_ci_push(&scope(), &Unreadable, &scene.account) else {
+        panic!("no credential is handed out of a keychain that cannot be read");
+    };
+    assert!(said.contains("keychain"), "{said}");
+}

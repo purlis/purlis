@@ -637,6 +637,17 @@ impl Record {
                 .as_ref()
                 .is_some_and(|report| report.text == crate::handback::ENDED_WITH_ITS_RUNNER)
     }
+
+    /// **Whether it ended as its pool's runner was left behind on another Docker engine**
+    /// (#8473), its conversation in that runner's home there, which purlis never links to again.
+    /// Only where the app ended it ([`EndedBy::Unreported`]), as [`Self::ended_with_its_runner`].
+    pub fn ended_left_behind(&self) -> bool {
+        self.ended_by == Some(EndedBy::Unreported)
+            && self
+                .report
+                .as_ref()
+                .is_some_and(|report| report.text == crate::handback::ENDED_LEFT_BEHIND)
+    }
 }
 
 /// What the app knows of a dispatch as it starts one.

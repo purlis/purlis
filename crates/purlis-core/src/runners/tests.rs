@@ -398,6 +398,50 @@ fn a_runner_left_on_another_engine_is_remembered_with_the_engine_that_holds_it()
     );
 }
 
+/// **A runner left behind keeps the names its container and home were made under** (#8473,
+/// #7192): a runner a desktop made carries its tag, and one kept from before tags keeps its home's
+/// earlier name, so its home volume read back from the record is the one on that engine, which
+/// the window, `purlis pool left-behind` and its `--remove` all name.
+#[test]
+fn a_runner_left_behind_reads_back_its_tagged_home_volume() {
+    for (tag, home) in [
+        (Some("0a1b2c3d"), None),
+        (Some("0a1b2c3d"), Some("purlis-runner-first-home")),
+    ] {
+        let config = tempfile::tempdir().unwrap();
+        kept_on_engine_a(config.path());
+        let locked = lock(config.path());
+        note_locked(
+            config.path(),
+            "first",
+            |kept| {
+                kept.made.runner = kept
+                    .made
+                    .runner
+                    .clone()
+                    .named_as_kept(tag.map(str::to_owned), home.map(str::to_owned));
+            },
+            &locked,
+        )
+        .unwrap();
+        drop(locked);
+        let made = named(config.path(), "first").unwrap().unwrap().made;
+        let fake = FakeDocker::new(&inspected());
+        fake.set("engine", "engine-b\n");
+
+        remove(config.path(), &fake.docker(), "first", None).unwrap();
+
+        let left = left::read(config.path()).unwrap();
+        assert_eq!(left[0].made, made, "{tag:?} {home:?}");
+        assert_eq!(left[0].volume(), made.runner.volume(), "{tag:?} {home:?}");
+    }
+    // Tagged and kept as made: its home is under its tag.
+    let tagged = made()
+        .runner
+        .named_as_kept(Some("0a1b2c3d".to_owned()), None);
+    assert_eq!(tagged.volume(), "purlis-runner-first-0a1b2c3d-home");
+}
+
 #[test]
 fn the_record_of_runners_left_behind_holds_the_ruled_keys_for_its_user_alone() {
     use std::os::unix::fs::PermissionsExt;
@@ -933,7 +977,15 @@ fn a_workspace_reaches_only_a_runner_whose_pool_and_runner_are_both_kept() {
     // the pool's runner.
     record_pool(config.path(), &pool("first", Set::default())).unwrap();
     let locked = lock(config.path());
-    keep_for_its_pool(config.path(), &made(), &kept.pinned, &OURS, &locked).unwrap();
+    keep_for_its_pool(
+        config.path(),
+        "first",
+        &made(),
+        &kept.pinned,
+        &OURS,
+        &locked,
+    )
+    .unwrap();
     drop(locked);
     assert_eq!(
         runner_for(config.path(), "first").unwrap().pinned,
@@ -971,6 +1023,7 @@ fn a_pools_runner_of_another_image_is_not_its_runner() {
     let locked = lock(config.path());
     keep_for_its_pool(
         config.path(),
+        "first",
         &made(),
         &answered("01JB0RUNNER0000000000000000"),
         &OURS,

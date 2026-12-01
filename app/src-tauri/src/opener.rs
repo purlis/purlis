@@ -540,6 +540,8 @@ pub async fn open_plane(app: tauri::AppHandle, path: String) -> Result<Opened, S
 pub struct ProjectRetried {
     pub ask: Option<Ask>,
     pub started: Vec<StartedAgain>,
+    /// How far the restore this press joined has got, where one was still going (#8409).
+    pub restoring: Option<crate::planes::StillRestoring>,
 }
 
 /// A chat that started on a project's Retry: its id, and the session it runs as.
@@ -569,6 +571,7 @@ pub async fn retry_project(
                 .into_iter()
                 .map(|(id, session)| StartedAgain { id, session })
                 .collect(),
+            restoring: retried.restoring,
         })
     })
     .await

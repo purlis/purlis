@@ -449,6 +449,7 @@ fn a_holder_of_the_lock(
             "alpha",
             Some(&who),
             std::time::Duration::from_secs(1),
+            jiff::Timestamp::now(),
         )
         .unwrap();
         taken.send(()).unwrap();
