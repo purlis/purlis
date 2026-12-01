@@ -37,11 +37,18 @@ fn while_every_window_is_hidden_nothing_is_measured() {
         let worker = worker(&p.plane, &clock, &measure, &shown, scope.clone(), None);
         let first = scope.snapshot();
         then_idle(&clock, || worker.swept(&readings(&["lane", "other"])));
-        then_idle(&clock, || worker.dirtied(folder("lane"), Cause::ToolCallEnded));
+        then_idle(&clock, || {
+            worker.dirtied(folder("lane"), Cause::ToolCallEnded)
+        });
         clock.advance(15 * MINUTE);
         let second = scope.snapshot();
         let hidden = second.since(&first);
-        assert_eq!(du_starts(&hidden), 0, "no du while hidden: {:?}", hidden.programs);
+        assert_eq!(
+            du_starts(&hidden),
+            0,
+            "no du while hidden: {:?}",
+            hidden.programs
+        );
         assert_eq!(hidden.started, 0);
         assert_eq!(measure.walked().len(), 0, "no Measure call while hidden");
 

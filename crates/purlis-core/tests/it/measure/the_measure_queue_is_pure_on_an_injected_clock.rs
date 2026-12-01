@@ -29,7 +29,11 @@ fn the_measure_queue_is_pure_on_an_injected_clock() {
     assert_eq!(queue.due(not_yet), Vec::new(), "29 s after the last mark");
     clock.advance(SECOND);
     let quiet = at(&clock);
-    assert_eq!(queue.next_due(not_yet), Some(quiet), "due 30 s after the last mark");
+    assert_eq!(
+        queue.next_due(not_yet),
+        Some(quiet),
+        "due 30 s after the last mark"
+    );
 
     // The same marks at the same moments, in another queue: the same answers.
     let mut twin = Queue::new(Limits::default());

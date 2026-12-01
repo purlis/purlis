@@ -12,13 +12,9 @@ use purlis_core::forge::budget::VirtualClock;
 use purlis_core::forklock::counting::Carried;
 use purlis_core::measure::worker::{Cause, Shown};
 
-use super::{
-    Recorded, SECOND, advance_to_its_due, folder, project, readings, then_idle, worker,
-};
+use super::{Recorded, SECOND, advance_to_its_due, folder, project, readings, then_idle, worker};
 
-const PIECES: [&str; 10] = [
-    "p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9",
-];
+const PIECES: [&str; 10] = ["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9"];
 
 #[test]
 fn du_reads_one_walk_per_folder_under_a_twenty_chat_event_script() {
@@ -30,7 +26,11 @@ fn du_reads_one_walk_per_folder_under_a_twenty_chat_event_script() {
     then_idle(&clock, || worker.set_view_open(true));
     then_idle(&clock, || worker.swept(&readings(&PIECES)));
     for piece in PIECES {
-        assert_eq!(measure.walks_of(&p.plane, piece), 1, "{piece}: the launch pass");
+        assert_eq!(
+            measure.walks_of(&p.plane, piece),
+            1,
+            "{piece}: the launch pass"
+        );
     }
 
     // Chat n works in folder n % 5: three tool calls end, then the chat, one event a second.
@@ -49,15 +49,31 @@ fn du_reads_one_walk_per_folder_under_a_twenty_chat_event_script() {
     // The last mark was a second ago: 29 s more is the quiet.
     clock.advance(28 * SECOND);
     for piece in &PIECES[..5] {
-        assert_eq!(measure.walks_of(&p.plane, piece), 1, "{piece}: not yet quiet");
+        assert_eq!(
+            measure.walks_of(&p.plane, piece),
+            1,
+            "{piece}: not yet quiet"
+        );
     }
     advance_to_its_due(&clock, SECOND);
 
     for piece in &PIECES[..5] {
-        assert_eq!(measure.walks_of(&p.plane, piece), 2, "{piece}: one walk more");
+        assert_eq!(
+            measure.walks_of(&p.plane, piece),
+            2,
+            "{piece}: one walk more"
+        );
     }
     for piece in &PIECES[5..] {
-        assert_eq!(measure.walks_of(&p.plane, piece), 1, "{piece}: nobody worked in it");
+        assert_eq!(
+            measure.walks_of(&p.plane, piece),
+            1,
+            "{piece}: nobody worked in it"
+        );
     }
-    assert_eq!(measure.walked().len(), 15, "10 at launch and 5 after the script");
+    assert_eq!(
+        measure.walked().len(),
+        15,
+        "10 at launch and 5 after the script"
+    );
 }

@@ -20,9 +20,7 @@ use purlis_core::sweep::{Folder, Heard, Limits, Pending, Swept};
 
 use super::{project, readings};
 
-const PIECES: [&str; 10] = [
-    "p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9",
-];
+const PIECES: [&str; 10] = ["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9"];
 
 /// What the probe saw: each step in order, and the most places in use at once.
 #[derive(Default)]
@@ -119,8 +117,11 @@ fn the_measure_pass_runs_after_recover_and_the_sweep_under_one_limiter() {
     // Two `du` under way when the open sweep starts: it reads with the 6 places left.
     let held = (worker.limiter().take(), worker.limiter().take());
     probe.using(2);
-    let (steps_probe, steps_worker, state_at) =
-        (Arc::clone(&probe), Arc::clone(&worker), state.path().to_owned());
+    let (steps_probe, steps_worker, state_at) = (
+        Arc::clone(&probe),
+        Arc::clone(&worker),
+        state.path().to_owned(),
+    );
     let sweeper = Sweeper::start(Built {
         plane: p.plane.clone(),
         state: Box::new(move || Ok(state_at.clone())),
@@ -136,15 +137,33 @@ fn the_measure_pass_runs_after_recover_and_the_sweep_under_one_limiter() {
         measure: Some(Arc::clone(&worker)),
     })
     .unwrap();
-    let walks = || probe.order.lock().unwrap().iter().filter(|s| *s == "du").count();
+    let walks = || {
+        probe
+            .order
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|s| *s == "du")
+            .count()
+    };
     until(|| walks() == PIECES.len());
     probe.done(2);
     drop(held);
 
     let order = probe.order.lock().unwrap().clone();
-    assert_eq!(order[..3], ["recover", "sweep with 6", "measure"], "{order:?}");
-    assert_eq!(order[3..].iter().filter(|s| *s == "du").count(), PIECES.len());
-    assert!(probe.most.load(Ordering::SeqCst) <= 8, "never more than 8 at once");
+    assert_eq!(
+        order[..3],
+        ["recover", "sweep with 6", "measure"],
+        "{order:?}"
+    );
+    assert_eq!(
+        order[3..].iter().filter(|s| *s == "du").count(),
+        PIECES.len()
+    );
+    assert!(
+        probe.most.load(Ordering::SeqCst) <= 8,
+        "never more than 8 at once"
+    );
     // Every place is back once the walks end.
     assert_eq!(worker.limiter().take_free().count(), 8);
     drop(sweeper);

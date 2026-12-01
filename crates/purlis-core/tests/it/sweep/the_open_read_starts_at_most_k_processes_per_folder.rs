@@ -57,3 +57,132 @@ fn the_open_read_starts_at_most_k_processes_per_folder() {
         per_folder
     );
 }
+
+/// **`k` for a folder kept before its files are read** (D28.17 as amended by instruction 151):
+/// git's lock, a task still running in it, or a holder not known keeps it before
+/// `finished::own`, and the open read still reads its one `status --ignored` for the measure.
+/// Measured on this fixture by the run of 2026-12-01 (D2, #8162): 11, the 8 such a folder
+/// started before and the reading's 3 (the clone's check, its config, the one ).
+const K_KEPT_EARLY: usize = 11;
+
+/// The folders of each early-kept kind.
+const EACH: usize = 4;
+
+#[test]
+fn the_open_read_starts_at_most_k_processes_per_folder_kept_early() {
+    use purlis_core::dispatchplace::OpenChats;
+    use purlis_core::dispatchrecord::{
+        self, Asker, ChatRef, Mode, Opening, Place, Worker, Worktree,
+    };
+    use purlis_core::sweep::{Counting, Scope};
+
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("api");
+    let mut locked = Vec::new();
+    for n in 0..EACH {
+        let piece = format!("locked-{n}");
+        let at = cut(&f.plane, "alpha", "api", &piece);
+        support::git(&f.clone, &["worktree", "lock", at.to_str().unwrap()]);
+        locked.push(piece);
+    }
+    let chat = |id: &str| ChatRef {
+        chat: 1,
+        id: Some(id.to_owned()),
+        name: "a chat".to_owned(),
+        persona: None,
+    };
+    let now = "2026-12-01T10:00:00Z".parse().unwrap();
+    for n in 0..EACH {
+        let piece = format!("running-{n}");
+        cut(&f.plane, "alpha", "api", &piece);
+        dispatchrecord::open(
+            &f.plane,
+            Opening {
+                mode: Mode::Task,
+                asker: Asker {
+                    chat: chat("asker"),
+                    workspace: Some("alpha".to_owned()),
+                    ..Asker::default()
+                },
+                persona: None,
+                worker: Worker {
+                    chat: chat(&format!("worker-{n}")),
+                    ..Worker::default()
+                },
+                task: None,
+                place: Place {
+                    workspace: Some("alpha".to_owned()),
+                    folder: None,
+                    worktree: Some(Worktree {
+                        repo: "api".to_owned(),
+                        piece: piece.clone(),
+                        branch: Some(piece.clone()),
+                        removed: None,
+                        kept: Vec::new(),
+                    }),
+                },
+                brief: "do it".to_owned(),
+                report_owed: true,
+            },
+            now,
+        )
+        .unwrap();
+    }
+    let records = Counting::default();
+    let every = || Scope::Every {
+        ws: vec!["alpha".to_owned()],
+    };
+    let (listing, listed) = counting::counted(|| purlis_core::finished::folders(&f.plane, "alpha"));
+    assert!(listing.is_ok());
+
+    let ((swept, _), tally) = counting::counted(|| {
+        super::swept_with(
+            &f.plane,
+            every(),
+            purlis_core::sweep::Mode::Propose,
+            &records,
+            &OpenChats::nobody,
+        )
+    });
+    assert_eq!(
+        swept.proposed,
+        Vec::new(),
+        "every folder is kept: {:?}",
+        swept.kept
+    );
+    assert_eq!(swept.kept.len(), 2 * EACH);
+    assert_eq!(
+        swept.ignored.len(),
+        2 * EACH,
+        "each carries its reading for the measure"
+    );
+    let per_folder = tally.started - listed.started;
+
+    // A holder not known keeps every folder before its files are read (D28.14).
+    let unknown = || OpenChats {
+        live: None,
+        unknown: true,
+        ..OpenChats::nobody()
+    };
+    let ((swept, _), unknown_tally) = counting::counted(|| {
+        super::swept_with(
+            &f.plane,
+            every(),
+            purlis_core::sweep::Mode::Propose,
+            &records,
+            &unknown,
+        )
+    });
+    assert_eq!(swept.kept.len(), 2 * EACH, "every folder is kept");
+    assert_eq!(swept.ignored.len(), 2 * EACH);
+    let unknown_per_folder = unknown_tally.started - listed.started;
+
+    assert_eq!(
+        per_folder,
+        K_KEPT_EARLY * 2 * EACH,
+        "a folder kept early starts {} processes ({per_folder} in all), and its k is \
+         {K_KEPT_EARLY}: lower it when a change lowers it, never raise it",
+        per_folder as f64 / (2 * EACH) as f64,
+    );
+    assert_eq!(unknown_per_folder, K_KEPT_EARLY * 2 * EACH);
+}

@@ -54,7 +54,9 @@ fn the_measure_takes_the_sweeps_ignored_reading_and_starts_no_git() {
     let statuses = sweeping
         .programs
         .iter()
-        .filter(|argv| argv.ends_with(" status --porcelain --untracked-files=all --ignored=matching"))
+        .filter(|argv| {
+            argv.ends_with(" status --porcelain --untracked-files=all --ignored=matching")
+        })
         .count();
     assert_eq!(statuses, 2, "one ignored reading per folder, not one more");
 

@@ -66,5 +66,8 @@ fn the_measure_worker_answers_kept_sizes_as_stale_until_it_measures_them() {
     );
     assert_eq!(worker.generation(), 1);
     let file = Sizes::load(data.path(), &p.plane);
-    assert_eq!(file.get(&folder("lane")).and_then(|f| f.total), Some(4 * 1024));
+    assert_eq!(
+        file.get(&folder("lane")).and_then(|f| f.total),
+        Some(4 * 1024)
+    );
 }

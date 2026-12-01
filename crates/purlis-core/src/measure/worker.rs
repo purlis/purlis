@@ -401,7 +401,10 @@ fn measure_each(
             })
             .collect();
         each.into_iter()
-            .map(|one| one.join().unwrap_or_else(|why| std::panic::resume_unwind(why)))
+            .map(|one| {
+                one.join()
+                    .unwrap_or_else(|why| std::panic::resume_unwind(why))
+            })
             .collect()
     })
 }

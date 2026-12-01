@@ -46,10 +46,18 @@ fn a_trash_deletion_still_reads_free_space_while_hidden() {
         None,
     );
     clock.advance(5 * MINUTE);
-    assert_eq!(volume.0.load(Ordering::SeqCst), 0, "no read of its own while hidden");
+    assert_eq!(
+        volume.0.load(Ordering::SeqCst),
+        0,
+        "no read of its own while hidden"
+    );
 
     let free = worker.deleted(&p.plane).expect("the disk is read");
 
     assert_eq!(free, (38_000_000_000, 500_000_000_000));
-    assert_eq!(volume.0.load(Ordering::SeqCst), 1, "one read, for the deletion");
+    assert_eq!(
+        volume.0.load(Ordering::SeqCst),
+        1,
+        "one read, for the deletion"
+    );
 }

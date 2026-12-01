@@ -66,7 +66,13 @@ impl Queue {
     pub fn launched(&mut self, folders: impl IntoIterator<Item = Folder>, now: Timestamp) {
         self.launched = true;
         for folder in folders {
-            self.marked.insert(folder, Mark { at: now, launch: true });
+            self.marked.insert(
+                folder,
+                Mark {
+                    at: now,
+                    launch: true,
+                },
+            );
         }
     }
 
@@ -88,7 +94,9 @@ impl Queue {
         let due: Vec<Folder> = self
             .marked
             .iter()
-            .filter(|(folder, mark)| !self.out.contains(*folder) && self.when(folder, **mark) <= now)
+            .filter(|(folder, mark)| {
+                !self.out.contains(*folder) && self.when(folder, **mark) <= now
+            })
             .map(|(folder, _)| folder.clone())
             .take(places)
             .collect();

@@ -13,9 +13,7 @@ use purlis_core::forge::budget::VirtualClock;
 use purlis_core::forklock::counting::Carried;
 use purlis_core::measure::worker::{Cause, Shown};
 
-use super::{
-    Recorded, SECOND, advance_to_its_due, folder, project, readings, then_idle, worker,
-};
+use super::{Recorded, SECOND, advance_to_its_due, folder, project, readings, then_idle, worker};
 
 #[test]
 fn each_event_dirties_its_folder_and_it_is_remeasured_after_thirty_quiet_seconds() {

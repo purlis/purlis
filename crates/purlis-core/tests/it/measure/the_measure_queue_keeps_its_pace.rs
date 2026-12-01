@@ -74,7 +74,11 @@ fn launched_queue(clock: &VirtualClock) -> Queue {
     let mut queue = Queue::new(Limits::default());
     queue.launched([folder("lane")], at(clock));
     let first = queue.due(at(clock));
-    assert_eq!(first, vec![folder("lane")], "the launch pass measures it at once");
+    assert_eq!(
+        first,
+        vec![folder("lane")],
+        "the launch pass measures it at once"
+    );
     queue.measured(&folder("lane"), at(clock));
     queue
 }
@@ -92,14 +96,22 @@ fn the_measure_queue_keeps_its_pace() {
     let mut queue = Queue::new(limits.clone());
     queue.dirtied(folder("early"), at(&clock));
     clock.advance(5 * MINUTE);
-    assert_eq!(queue.due(at(&clock)), Vec::<Folder>::new(), "before the launch pass");
+    assert_eq!(
+        queue.due(at(&clock)),
+        Vec::<Folder>::new(),
+        "before the launch pass"
+    );
     assert_eq!(queue.next_due(at(&clock)), None);
     // The launch pass, after the open sweep: every folder it names at once, 2 at a time.
     let five: Vec<Folder> = ["a", "b", "c", "d", "e"].map(folder).to_vec();
     queue.launched(five.clone(), at(&clock));
     let first = queue.due(at(&clock));
     assert_eq!(first, vec![folder("a"), folder("b")], "2 at a time");
-    assert_eq!(queue.due(at(&clock)), Vec::<Folder>::new(), "both places are out");
+    assert_eq!(
+        queue.due(at(&clock)),
+        Vec::<Folder>::new(),
+        "both places are out"
+    );
     queue.measured(&folder("a"), at(&clock));
     assert_eq!(queue.due(at(&clock)), vec![folder("c")], "one place freed");
     for one in ["b", "c"] {

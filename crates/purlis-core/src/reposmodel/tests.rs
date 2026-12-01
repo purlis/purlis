@@ -1268,7 +1268,11 @@ fn a_fixture_of_sizes() -> Vec<FolderRow> {
         row
     };
     vec![
-        row(0, FolderState::Finished(Removal::Due), known(10.0 * GB, 4.0 * GB)),
+        row(
+            0,
+            FolderState::Finished(Removal::Due),
+            known(10.0 * GB, 4.0 * GB),
+        ),
         row(
             1,
             FolderState::Finished(Removal::Held {
@@ -1427,7 +1431,9 @@ fn every_byte_field_of_the_bindings_is_a_number_and_no_result_is_serialized() {
     }
     let source = std::fs::read_to_string(root.join("src/reposmodel.rs")).unwrap();
     assert!(
-        !source.lines().any(|line| !line.trim_start().starts_with("//") && line.contains("Result<()")),
+        !source
+            .lines()
+            .any(|line| !line.trim_start().starts_with("//") && line.contains("Result<()")),
         "no Result<(), _> is in a serialized struct of the model"
     );
 }

@@ -11,8 +11,8 @@ use purlis_core::sweep::{Folder, Timestamp};
 mod a_trash_deletion_still_reads_free_space_while_hidden;
 mod du_reads_one_walk_per_folder_under_a_twenty_chat_event_script;
 mod each_event_dirties_its_folder_and_it_is_remeasured_after_thirty_quiet_seconds;
-mod the_measure_queue_is_pure_on_an_injected_clock;
 mod the_measure_pass_runs_after_recover_and_the_sweep_under_one_limiter;
+mod the_measure_queue_is_pure_on_an_injected_clock;
 mod the_measure_queue_keeps_its_pace;
 mod the_measure_takes_the_sweeps_ignored_reading_and_starts_no_git;
 mod the_measure_worker_answers_kept_sizes_as_stale_until_it_measures_them;
@@ -126,7 +126,15 @@ pub(super) fn worker(
     counts: Carried,
     data: Option<&Path>,
 ) -> Worker {
-    worker_with(plane, clock, measure, Arc::new(FixedVolume::new(1, 2)), shown, counts, data)
+    worker_with(
+        plane,
+        clock,
+        measure,
+        Arc::new(FixedVolume::new(1, 2)),
+        shown,
+        counts,
+        data,
+    )
 }
 
 pub(super) fn worker_with(
