@@ -10461,6 +10461,13 @@ export type OpenChat = {
 	 *  `null` for a chat offered Hibernate, and for one offered none.
 	 */
 	hibernate_greyed?: Why | null,
+	/**
+	 *  **Why it may never be started on its conversation again** (#8486), where it may not:
+	 *  its row offers no Restart chat, and its ended band no Resume. `runner_gone_before_this_launch`
+	 *  also has no program, so its pane says how it ended in place of a terminal. `null` for
+	 *  every other chat.
+	 */
+	unresumable?: Unresumable | null,
 	/**  The persona it adopted. */
 	persona: string | null,
 	/**  What its harness cannot tell charter, said on the chat — none where it tells all. */
@@ -19013,6 +19020,28 @@ export type UnreadFor =
 "sign-in" | 
 /**  Anything else. The token may or may not be the cause. */
 "other";
+
+/**
+ *  **Why a chat may never be started on its conversation again** (#8486, #8471, #4350): its
+ *  conversation is somewhere purlis no longer reaches. The window offers it no Restart chat, and
+ *  [`Chats::again_on_its_conversation`] refuses one.
+ */
+export type Unresumable = 
+/**
+ *  Its pool's runner went for good while it was open, and its conversation with that
+ *  runner's home. Its pane keeps what it showed.
+ */
+"runner_gone" | 
+/**
+ *  Its pool was forgotten on this machine while it was open (#7187): the runner may be
+ *  there still, though purlis no longer reaches it from here.
+ */
+"pool_forgotten" | 
+/**
+ *  A launch put it back ended with its runner (#8471): it has no program, so its pane has
+ *  no screen to show.
+ */
+"runner_gone_before_this_launch";
 
 /**  Why a chat's tokens are a dash: true in every case that leads to it. */
 export type Unsaid = 

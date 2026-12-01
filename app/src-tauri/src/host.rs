@@ -1239,6 +1239,9 @@ pub(crate) mod pretend {
         /// The sessions whose program ended with a runner gone for good
         /// ([`Pretend::program_ends_with_its_runner`]).
         lost_with_runner: Mutex<Vec<u32>>,
+        /// The sessions whose program ended with their pool forgotten on this machine
+        /// ([`Pretend::program_ends_with_its_pool_forgotten`]).
+        lost_with_pool_forgotten: Mutex<Vec<u32>>,
         /// The sessions reconnecting while the link to their runner is down
         /// ([`Pretend::link_down`], #2496).
         reconnecting: Mutex<Vec<u32>>,
@@ -1747,6 +1750,12 @@ pub(crate) mod pretend {
             self.program_ends_with_its_host(id);
         }
 
+        /// Session `id`'s program ends with its pool forgotten on this machine (#7187).
+        pub fn program_ends_with_its_pool_forgotten(&self, id: u32) {
+            lock(&self.seen.lost_with_pool_forgotten).push(id);
+            self.program_ends_with_its_host(id);
+        }
+
         /// The runner of session `id`, whose program already ended with its host, goes for good
         /// (#4421).
         pub fn its_runner_goes_since(&self, id: u32) {
@@ -2128,6 +2137,9 @@ pub(crate) mod pretend {
         }
         fn lost_with_its_runner(&self, id: u32) -> bool {
             lock(&self.seen.lost_with_runner).contains(&id)
+        }
+        fn lost_with_its_pool_forgotten(&self, id: u32) -> bool {
+            lock(&self.seen.lost_with_pool_forgotten).contains(&id)
         }
         fn reconnecting(&self) -> Vec<u32> {
             lock(&self.seen.reconnecting).clone()

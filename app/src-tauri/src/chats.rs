@@ -848,6 +848,23 @@ thread_local! {
     static PUTTING_BACK_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// **Why a chat may never be started on its conversation again** (#8486, #8471, #4350): its
+/// conversation is somewhere purlis no longer reaches. The window offers it no Restart chat, and
+/// [`Chats::again_on_its_conversation`] refuses one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum Unresumable {
+    /// Its pool's runner went for good while it was open, and its conversation with that
+    /// runner's home. Its pane keeps what it showed.
+    RunnerGone,
+    /// Its pool was forgotten on this machine while it was open (#7187): the runner may be
+    /// there still, though purlis no longer reaches it from here.
+    PoolForgotten,
+    /// A launch put it back ended with its runner (#8471): it has no program, so its pane has
+    /// no screen to show.
+    RunnerGoneBeforeThisLaunch,
+}
+
 /// Every chat the app has open, and which of them is in front.
 pub struct Chats {
     /// The open project's root, as the app holds it (#1410): the project of every chat
@@ -4607,15 +4624,26 @@ impl Chats {
             .get(&session)
             .map(|one| one.chat.clone())
             .ok_or_else(|| format!("purlis did not restart chat {session}: it is not open."))?;
-        // **A chat a launch put back ended with its runner is never started on its conversation
-        // again** (#8471): that conversation went with the runner, so a start would pick nothing
-        // up. Every start again on it comes here: a restart, one without the sandbox or for the
+        // **A chat whose conversation went with its runner is never started on it again**
+        // (#8471, #8486): put back so at a launch, or ended so while open. Nor one whose pool was
+        // forgotten here, whose runner purlis no longer reaches. A start would pick nothing up.
+        // Every start again on it comes here: a restart, one without the sandbox or for the
         // project's settings, a move's, and a wake.
-        if was.ended_with_its_runner {
-            return Err(format!(
-                "purlis did not restart chat {session}: its conversation was on its pool's runner, \
-                 which this machine no longer keeps. Start a new chat to go on."
-            ));
+        match self.unresumable(session) {
+            Some(Unresumable::RunnerGone | Unresumable::RunnerGoneBeforeThisLaunch) => {
+                return Err(format!(
+                    "purlis did not restart chat {session}: its conversation was on its pool's \
+                     runner, which this machine no longer keeps. Start a new chat to go on."
+                ));
+            }
+            Some(Unresumable::PoolForgotten) => {
+                return Err(format!(
+                    "purlis did not restart chat {session}: its pool was forgotten on this \
+                     machine, so purlis no longer reaches the runner its conversation is on. \
+                     Start a new chat to go on."
+                ));
+            }
+            None => {}
         }
         Ok(Chat {
             number: Some(session),
@@ -9400,6 +9428,21 @@ impl Chats {
             .collect();
         marked.sort_unstable_by_key(|(number, _)| *number);
         marked
+    }
+
+    /// **Why chat `session` may never be started on its conversation again**, where it may
+    /// not ([`Unresumable`]): none for every other chat, and for one not open.
+    pub fn unresumable(&self, session: u32) -> Option<Unresumable> {
+        let marked = lock(&self.open)
+            .get(&session)
+            .map(|one| one.chat.ended_with_its_runner)?;
+        if self.sessions.lost_with_its_runner(session) {
+            Some(Unresumable::RunnerGone)
+        } else if self.sessions.lost_with_its_pool_forgotten(session) {
+            Some(Unresumable::PoolForgotten)
+        } else {
+            marked.then_some(Unresumable::RunnerGoneBeforeThisLaunch)
+        }
     }
 
     /// **Marks open chat `session` hibernated, or takes its mark back** (SC-4e, #7634), in the
