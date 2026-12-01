@@ -1275,7 +1275,7 @@ fn going_on(here: &Here, message: Option<&str>, say: &mut dyn FnMut(Say)) -> Res
 /// conflicted, once resolved, then every other tracked change in the folder, which a chat makes
 /// to adapt what the merge broke. Each is looked at and staged as [`stage_resolved`] does. Files
 /// git does not track are left out.
-pub(super) fn stage_the_resolution(here: &Here, conflicted: &[String]) -> Result<(), String> {
+fn stage_the_resolution(here: &Here, conflicted: &[String]) -> Result<(), String> {
     if !conflicted.is_empty() {
         stage_resolved(here, conflicted, ondisk::PutBack::Conflicted(conflicted))?;
     }
@@ -1371,7 +1371,7 @@ fn stage_resolved(
         return Err(not_the_file(&refusal));
     }
     // Staged: where the index cannot be refreshed, whether each is the file on disk cannot
-    // be asked, and every one goes back in conflict.
+    // be asked, and every one is put back as `put_back` says.
     if let Err(said) = ondisk::refresh(&here.folder, false)
         && let Some(refusal) = ondisk::refused_into(&here.folder, &Err(said), put_back)
     {
