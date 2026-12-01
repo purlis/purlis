@@ -244,10 +244,7 @@ impl RoutedSessions {
             Arc::new(move |pool| crate::runnerlinks::runs_now(&config, pool))
         };
         let linked_to = pools_linked_to(connection, &config, &plane);
-        let chats_kept = ChatsKept::in_places(Arc::new(OnThisMachine {
-            config: config.clone(),
-            plane: plane.clone(),
-        }));
+        let kept_in = (config.clone(), plane.clone());
         let to_a_pool: ToAPool = {
             let (connection, plane) = (Arc::clone(connection), plane.clone());
             Arc::new(move |pool| {
@@ -274,7 +271,16 @@ impl RoutedSessions {
             .taking_back_from(draining_of)
             .asking_only_where_it_runs(runs_now)
             .asking_each_pool_linked_to(linked_to)
-            .keeping_chats(chats_kept)
+            .keeping_chats_on_this_machine(kept_in.0, kept_in.1)
+    }
+
+    /// [`Self::new`], with where each runner chat of the project at `plane` runs kept in
+    /// `config`'s store past this window (#4590), as the app keeps it.
+    pub(crate) fn keeping_chats_on_this_machine(self, config: PathBuf, plane: PathBuf) -> Self {
+        self.keeping_chats(ChatsKept::in_places(Arc::new(OnThisMachine {
+            config,
+            plane,
+        })))
     }
 
     /// [`Self::new`], with where each runner chat runs kept past this window (#4590).
@@ -619,9 +625,15 @@ impl RoutedSessions {
     }
 
     /// [`Self::ask_a_pool_moved_off`], of its draining `runner`, `<pool>/<runner>`: asked as any
-    /// draining runner is, and read and let go of as the pool's runner is.
+    /// draining runner is, and read and let go of as the pool's runner is. One a chat came back
+    /// on is that chat's: its link stays, and its browsers are read with the rest of the hosts
+    /// left on a draining runner ([`SessionHost::browsers_left`]).
     fn ask_a_draining_runner_moved_off(&self, pool: &str, runner: &str) {
-        if let Some((_, host)) = self.asking(pool, runner) {
+        if let Some((made, host)) = self.asking(pool, runner) {
+            if lock(&self.shared.left).iter().any(|left| left.made == made) {
+                host.hold_here();
+                return;
+            }
             lock(&self.shared.asked).remove(runner);
             self.read_what_was_left(pool, Some(runner), host.as_ref());
         }

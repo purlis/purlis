@@ -1136,6 +1136,64 @@ fn a_pool_no_workspace_runs_on_that_left_nothing_keeps_no_link_open() {
     }
 }
 
+/// **A chat taken back on a draining runner of a pool no workspace runs on keeps its link**
+/// (#8507): the runner is asked for its browsers through the host the chat came back on, and
+/// though it left none, the link the chat runs over is not let go of.
+#[test]
+fn a_chat_taken_back_on_a_moved_off_pools_draining_runner_keeps_its_link() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let config = pool.config.path().to_path_buf();
+    purlis_core::machine::update(&config, |store| store.remember(&root, 1)).unwrap();
+    let their_shell = Opening {
+        size: SIZE,
+        ..Opening::default()
+    };
+    let stayed = routed_as_the_app(&pool.connection, &root)
+        .every_start_in("w")
+        .keeping_chats_on_this_machine(config.clone(), root.clone())
+        .open(None, &their_shell, &|_| {})
+        .expect("it starts on the runner");
+    until("its record is kept", || {
+        purlis_core::machine::read(&config)
+            .store
+            .recent(&root)
+            .is_some_and(|entry| entry.chats_on_pools.contains_key(&stayed))
+    });
+    pool.follows();
+
+    let window = pool.window_restarts(&runtime);
+    let sessions = moved_off(&pool, &window, &root)
+        .keeping_chats_on_this_machine(config.clone(), root.clone());
+    until("the draining runner gives its chat back", || {
+        sessions.left_running_in(stayed, Some("w"))
+    });
+    sessions.reattach(stayed, &|_| {}).expect("taken back");
+    let ids = || -> Vec<u64> {
+        window
+            .to_a_pool("builds/builds")
+            .links_of(&root)
+            .iter()
+            .map(|link| link.id())
+            .collect()
+    };
+    let before = ids();
+    assert_eq!(before.len(), 1, "the chat came back over one link");
+
+    sessions.close_what_was_not_reattached();
+
+    assert_eq!(placed(&sessions.browsers_left()), []);
+    assert_eq!(
+        ids(),
+        before,
+        "the link the chat runs over is kept, not dialled again"
+    );
+    sessions
+        .input(stayed, b"still there\n")
+        .expect("typed into on the draining runner");
+}
+
 /// **A restart never wakes a pool's runner that does not run now** (#8485, #2051): one no chat came
 /// back on is not asked what it left, so no link to it is made, which would start a suspended
 /// runner and keep it from suspending again. What it runs stays for a window that finds it running.
