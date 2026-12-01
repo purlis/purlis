@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796122182732,
+  "lastUpdate": 1796123274640,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -64302,6 +64302,48 @@ window.BENCHMARK_DATA = {
             "value": 101.875306,
             "unit": "ms",
             "extra": "median of 5 runs: 100.352, 101.033, 101.875, 102.160, 102.351 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "77e3803aee860a491528ed26c639b3319b0702e3",
+          "message": "Put-back and Retry starts write their opening to the slow log; the forge route is its own phase (#8408) (#8480)\n\n* A put-back's and a Retry's start write their opening to the slow log; the forge route is its own phase (#8408)\n\nPut-back starts (start_what_is_coming) and Retry now write an opening row as\nstart_chat does, with a new start field (new, put_back, retry; old lines read\nas new). The forge route is timed as its own phase, route, in the opening row\nand in the starttiming line, so proxy is the confinement alone.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P5DF5K4BJP25FS5SE91JJP\nPurlis-Persona: steward\n\n* Openings go back through the slow log's writer; test-only recording_in; phase docs (#8408 review round)\n\nProduction opening::recording hands its line to slowlog::record (the one\nwriter thread, #8319) again: recording_in, which reads the whole log on the\nstarting thread, is now test-only (test-support), and Chats::recording calls\nit only for a test's own log, writing nothing with none set. starttiming and\nplane-format name route and proxy as time since the previous mark, and the\nopening phase list covers a reattached put-back, a second open_it_as and a\nbuild without forge wiring.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PWSSNGB8EB30WBBASEH7AE\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T09:54:59Z",
+          "tree_id": "9389fb0532aff16c29d3881ff7e94de6052fcf87",
+          "url": "https://github.com/purlis/purlis/commit/77e3803aee860a491528ed26c639b3319b0702e3"
+        },
+        "date": 1796123264903,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7059979999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.671, 0.693, 0.706, 0.712, 0.736 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5949385,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.453, 16.476, 16.595, 16.623, 16.640 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.89918800000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.302, 100.889, 101.899, 101.930, 102.454 ms"
           }
         ]
       }
