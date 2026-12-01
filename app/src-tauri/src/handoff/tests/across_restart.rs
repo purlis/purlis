@@ -2597,12 +2597,12 @@ fn an_open_window_names_no_home_once_the_runner_left_behind_was_removed() {
         Ok(at_quit),
         Choice::ReopenAll,
     );
-    let said = crate::hostlost::said(&held, &id, steward).expect("it ended");
+    let said = crate::hostlost::lost_chat_as_it_stands(&held, &id, steward).expect("it ended");
     assert_eq!(said.left_behind_in.as_deref(), Some(home.as_str()));
 
     its_left_behind_runner_removed(config.path());
 
-    let said = crate::hostlost::said(&held, &id, steward).expect("it ended");
+    let said = crate::hostlost::lost_chat_as_it_stands(&held, &id, steward).expect("it ended");
     assert_eq!(said.left_behind_in, None, "its home is gone: {said:?}");
     assert!(said.with_the_runner, "ended with its runner: {said:?}");
     assert!(!said.resumable, "with no Resume");

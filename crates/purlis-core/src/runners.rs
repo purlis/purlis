@@ -895,7 +895,7 @@ impl Roster {
     fn row(left: &left::Left) -> (String, (String, String)) {
         (
             left.name().to_owned(),
-            (left.volume(), left.made.container.as_str().to_owned()),
+            (left.volume(), left.container().to_owned()),
         )
     }
 

@@ -186,11 +186,16 @@ pub fn chat_lost_with_the_host(
     session: u32,
 ) -> Result<Option<LostChat>, String> {
     let held = planes.held(&plane)?;
-    Ok(said(&held, &plane, session))
+    Ok(lost_chat_as_it_stands(&held, &plane, session))
 }
 
-/// What [`chat_lost_with_the_host`] answers of chat `session` of `held`.
-pub(crate) fn said(held: &crate::planes::Held, plane: &PlaneId, session: u32) -> Option<LostChat> {
+/// What [`chat_lost_with_the_host`] answers of chat `session` of `held`: how it was lost, its
+/// left-behind home judged again as it is asked ([`LostRun::standing_now`], #8581).
+pub(crate) fn lost_chat_as_it_stands(
+    held: &crate::planes::Held,
+    plane: &PlaneId,
+    session: u32,
+) -> Option<LostChat> {
     let chats = held.chats();
     let judged = |lost: LostRun| {
         lost.standing_now(|home| {
@@ -212,7 +217,7 @@ pub(crate) fn said(held: &crate::planes::Held, plane: &PlaneId, session: u32) ->
             with_the_runner: lost.with_the_runner,
             pool_forgotten: lost.pool_forgotten,
             left_behind_in: lost.left_behind_in,
-            ended: ended_with_it(held.chats(), session),
+            ended: ended_with_it(chats, session),
         })
 }
 

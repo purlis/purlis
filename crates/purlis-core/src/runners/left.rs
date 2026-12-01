@@ -53,6 +53,11 @@ impl Left {
         self.made.runner.volume()
     }
 
+    /// Its container's id, which no runner made later has, whatever its name (#8581).
+    pub fn container(&self) -> &str {
+        self.made.container.as_str()
+    }
+
     /// The commands that remove it where Docker answers as its engine.
     pub fn how(&self) -> String {
         format!(
@@ -118,9 +123,10 @@ fn read_if_there(config_root: &Path) -> Result<Option<Vec<Left>>, Refused> {
 /// wiped or swapped, and a chat's mark, dropped on it, would be dropped for good.
 pub fn holds_home(config_root: &Path, home: &str, container: Option<&str>) -> Option<bool> {
     let left = read_if_there(config_root).ok()??;
-    Some(left.iter().any(|one| {
-        one.volume() == home && container.is_none_or(|id| one.made.container.as_str() == id)
-    }))
+    Some(
+        left.iter()
+            .any(|one| one.volume() == home && container.is_none_or(|id| one.container() == id)),
+    )
 }
 
 /// **Keeps `kept` as left behind on the engine that made it**, under `_locked`, before its row

@@ -822,6 +822,14 @@ pub trait SessionHost: Send + Sync {
         None
     }
 
+    /// **The container that runner was left behind in**, beside [`Self::lost_left_behind`]
+    /// (#8581): a name `purlis pool left-behind --remove` freed can be a new runner's, whose home
+    /// has the same name, so the home is judged by this container. None where none is known.
+    fn lost_left_behind_container(&self, id: u32) -> Option<String> {
+        let _ = id;
+        None
+    }
+
     /// **Chat `id` started on another host of its project** (#8473): it runs there, so it is lost
     /// with this host's end no more, and nothing this host hears of a runner going is its. Nothing,
     /// where chats run in the window's own process.

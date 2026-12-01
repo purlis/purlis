@@ -1638,6 +1638,13 @@ impl SessionHost for RoutedSessions {
         }
     }
 
+    fn lost_left_behind_container(&self, id: u32) -> Option<String> {
+        match self.host_of(id) {
+            Some(host) => host.lost_left_behind_container(id),
+            None => self.here.lost_left_behind_container(id),
+        }
+    }
+
     /// Started outside this routing: lost on none of its hosts.
     fn started_elsewhere(&self, id: u32) {
         self.started_on(id, None);

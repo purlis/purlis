@@ -9492,8 +9492,9 @@ impl Chats {
         } else if self.sessions.lost_with_its_pool_forgotten(session) {
             Some(Unresumable::PoolForgotten)
         } else if let Some(home) = self.sessions.lost_left_behind(session) {
-            // Left behind in this window: its container is not known, so its home is asked after.
-            Some(if still(&home, None) {
+            // Left behind in this window: judged by the container it was left in, as a mark is.
+            let container = self.sessions.lost_left_behind_container(session);
+            Some(if still(&home, container.as_deref()) {
                 Unresumable::RunnerLeftBehind
             } else {
                 Unresumable::RunnerGone
@@ -9505,12 +9506,17 @@ impl Chats {
         }
     }
 
-    /// **The container chat `session`'s record names its runner left behind in** (#8581), where
-    /// a launch put it back so: what its home is judged by.
+    /// **The container chat `session`'s runner was left behind in** (#8581): what its home is
+    /// judged by. Its host's word where it was left behind in this window, else its record's, where
+    /// a launch put it back so.
     pub(crate) fn left_behind_container(&self, session: u32) -> Option<String> {
-        lock(&self.open)
-            .get(&session)
-            .and_then(|one| one.chat.left_behind_container.clone())
+        self.sessions
+            .lost_left_behind_container(session)
+            .or_else(|| {
+                lock(&self.open)
+                    .get(&session)
+                    .and_then(|one| one.chat.left_behind_container.clone())
+            })
     }
 
     /// **Marks open chat `session` hibernated, or takes its mark back** (SC-4e, #7634), in the
