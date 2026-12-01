@@ -2032,6 +2032,13 @@ impl SessionHost for RoutedSessions {
         }
     }
 
+    fn start_policy_left(&self, number: u32) -> Option<String> {
+        match self.host_of(number) {
+            Some(host) => host.start_policy_left(number),
+            None => self.here.start_policy_left(number),
+        }
+    }
+
     fn pools_held_left(&self, number: u32) -> Option<Vec<PathBuf>> {
         match self.host_of(number) {
             Some(host) => host.pools_held_left(number),

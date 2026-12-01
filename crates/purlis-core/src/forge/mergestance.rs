@@ -93,6 +93,12 @@ pub struct ChatFloors {
     /// **Whether the person pressed Accept for this project since the chat started**
     /// ([`enforcement::Presses`]): only then does its start no longer floor the route.
     pub pressed: Box<dyn Fn() -> bool + Send + Sync>,
+    /// **What the chat started under, as its host recorded it** (R11, #7729), for a chat the app
+    /// took back after it restarted: `PURLIS_POLICY` as its launch spelled it, which the route
+    /// holds it to as its hook is held. `None` for a chat started now, and for one whose host
+    /// recorded no start: the route takes the policy in force as it is made
+    /// ([`enforcement::at_start`]; the person's ruling of 2026-11-27).
+    pub started: Option<String>,
 }
 
 impl ChatFloors {
@@ -103,6 +109,7 @@ impl ChatFloors {
         Self {
             chain: Box::new(move || chain.clone()),
             pressed: Box::new(|| false),
+            started: None,
         }
     }
 }
@@ -171,7 +178,11 @@ impl PolicyMergeStance {
         let for_mode: PathBuf = root.to_path_buf();
         let for_log = for_mode.clone();
         let for_unaccepted = for_mode.clone();
-        let started = enforcement::at_start(root).for_chat((floors.chain)().as_deref());
+        let started = match &floors.started {
+            // As its hook reads it from `PURLIS_POLICY`: what it does not spell is enforced.
+            Some(recorded) => enforcement::Resolved::parse(recorded),
+            None => enforcement::at_start(root).for_chat((floors.chain)().as_deref()),
+        };
         let floors = std::sync::Arc::new(floors);
         let unaccepted_floors = floors.clone();
         Self {
@@ -434,6 +445,7 @@ template = \"watch\"\n",
             ChatFloors {
                 chain: Box::new(|| None),
                 pressed: Box::new(move || reads.since_started(Some("chat-1"))),
+                started: None,
             },
         );
         commit(root.path(), "[policy]\nguards.merge = \"log\"\n");
@@ -447,6 +459,43 @@ template = \"watch\"\n",
         presses.pressed(["chat-1"], []);
         assert_eq!(stance.mode(), Mode::Log);
         assert_eq!(hook_runs(root.path(), &started, true), Mode::Log);
+    }
+
+    #[test]
+    fn after_an_app_restart_a_reattached_route_holds_merges_unless_its_hook_would_let_them_through()
+    {
+        // Accepted and opted in to `log` now; the chat started under `enforce`, as its host
+        // recorded it, and its hook still reads that start from `PURLIS_POLICY`.
+        let (root, _home) = app_plane("[policy]\nguards.merge = \"log\"\n");
+        press(root.path());
+        let recorded = resolved("[policy]\nguards.merge = \"enforce\"\n");
+        let reattached = |started: Option<String>| {
+            PolicyMergeStance::for_chat(
+                root.path(),
+                ChatFloors {
+                    chain: Box::new(|| None),
+                    pressed: Box::new(|| false),
+                    started,
+                },
+            )
+        };
+        let held = reattached(Some(recorded.spelled()));
+        assert_eq!(held.mode(), Mode::Enforce);
+        assert_eq!(hook_runs(root.path(), &recorded, false), Mode::Enforce);
+        // Started under `log`, as recorded: both let it through.
+        let let_through = enforcement::at_start(root.path());
+        assert_eq!(
+            reattached(Some(let_through.spelled())).mode(),
+            hook_runs(root.path(), &let_through, false)
+        );
+        assert_eq!(hook_runs(root.path(), &let_through, false), Mode::Log);
+        // No recorded start: the policy in force, not the strictest floor.
+        assert_eq!(reattached(None).mode(), Mode::Log);
+        // A recorded start that does not read is enforced, as the hook reads it.
+        assert_eq!(
+            reattached(Some("nonsense".to_owned())).mode(),
+            Mode::Enforce
+        );
     }
 
     #[test]

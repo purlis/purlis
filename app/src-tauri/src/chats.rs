@@ -872,6 +872,21 @@ pub enum Unresumable {
     RunnerLeftBehindBeforeThisLaunch,
 }
 
+/// **What a re-attached chat's host recorded of its start** (#7729, R11), as its Notice reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "#7719's Notice for a re-attached chat reads it")
+)]
+pub enum StartRecorded {
+    /// It started under this policy, as `PURLIS_POLICY` spelled it: its route and its hook are
+    /// held to it until it restarts.
+    Recorded(String),
+    /// Its host recorded none: it started before purlis recorded start rules, and its route reads
+    /// the policy in force (the person's ruling of 2026-11-27).
+    NotRecorded,
+}
+
 /// Every chat the app has open, and which of them is in front.
 pub struct Chats {
     /// The open project's root, as the app holds it (#1410): the project of every chat
@@ -1171,6 +1186,11 @@ pub struct Chats {
     /// 2026-11-26): what the hook's answer ([`Self::pressed_since_started`]) and each chat's forge
     /// route read. **In memory only**: an app restart puts every start's floor back.
     presses: Arc<purlis_core::enforcement::Presses>,
+    /// **What the host recorded of each re-attached chat's start**, by its stable id (#7729,
+    /// R11): `PURLIS_POLICY` as its launch spelled it, or none where its host recorded none. What
+    /// its forge route is held to ([`Self::route_floors`]) and its Notice reads
+    /// ([`Self::start_recorded`]). **In memory only**, as the host's own answer is.
+    reattached_starts: Mutex<HashMap<String, Option<String>>>,
     /// The chats a start is giving a runner of their own to now, by id (#4569).
     fresh_starting: Arc<Mutex<std::collections::HashSet<String>>>,
     /// The chats whose fresh runner's work is on its way back now, by id (#4569).
@@ -1985,6 +2005,7 @@ impl Chats {
             own_work: Mutex::new(HashMap::new()),
             going: crate::goingaway::Going::default(),
             presses: Arc::default(),
+            reattached_starts: Mutex::new(HashMap::new()),
             fresh_starting: Arc::default(),
             fresh_ending: Arc::default(),
             fresh_asked_again: Arc::default(),
@@ -5521,9 +5542,17 @@ impl Chats {
                     .is_some_and(|id| self.own_runner_of(id).is_some())
         };
         // **A chat started afresh starts under the policy as it is now** (#7729): no press has
-        // reached it yet. One reattached is the run it was, and keeps what reached it.
-        if !reattaching && let Some(id) = identity.id.as_deref() {
-            self.started_afresh(id);
+        // reached it yet. One reattached is the run it was, and keeps what reached it; what its
+        // host recorded of its start (R11) is what its route is held to and its Notice says.
+        if let Some(id) = identity.id.as_deref() {
+            if reattaching {
+                let recorded = chat
+                    .number
+                    .and_then(|number| self.sessions.start_policy_left(number));
+                lock(&self.reattached_starts).insert(id.to_owned(), recorded);
+            } else {
+                self.started_afresh(id);
+            }
         }
         // Timed as a phase of its own (#8408): a slow forge read is never the sandbox's.
         #[cfg(feature = "forge-wiring")]
@@ -7554,7 +7583,10 @@ impl Chats {
         let (for_chain, for_press) = (self.presses.clone(), self.presses.clone());
         let (chain_of, press_of, made_with) =
             (id.to_owned(), id.to_owned(), chain.map(str::to_owned));
+        // A re-attached chat's route is held to the start its host recorded (R11).
+        let started = lock(&self.reattached_starts).get(id).cloned().flatten();
         purlis_core::forge::mergestance::ChatFloors {
+            started,
             chain: Box::new(move || {
                 if for_chain.chain_lifted(&chain_of) {
                     None
@@ -7601,9 +7633,28 @@ impl Chats {
         }
     }
 
-    /// **Chat `id` starts afresh**, not reattached: no press reached what it starts under.
+    /// **Chat `id` starts afresh**, not reattached: no press reached what it starts under, and
+    /// it is held to what it starts under now.
     pub(crate) fn started_afresh(&self, id: &str) {
         self.presses.started(id);
+        lock(&self.reattached_starts).remove(id);
+    }
+
+    /// **What the host recorded of chat `session`'s start, where this app took it back after it
+    /// restarted** (#7729, R11): what the chat's Notice says. `None` for a chat started by this
+    /// app, or not open.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "#7719's Notice for a re-attached chat reads it")
+    )]
+    pub fn start_recorded(&self, session: u32) -> Option<StartRecorded> {
+        let id = self.id_of(session)?;
+        lock(&self.reattached_starts)
+            .get(&id)
+            .map(|recorded| match recorded {
+                Some(policy) => StartRecorded::Recorded(policy.clone()),
+                None => StartRecorded::NotRecorded,
+            })
     }
 
     /// Records what `session` owes the chat that handed it off, and writes the record so it

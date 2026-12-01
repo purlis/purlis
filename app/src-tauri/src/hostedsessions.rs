@@ -6677,6 +6677,11 @@ impl SessionHost for HostedSessions {
 
     /// What the window that started it said its sandbox held of the pools: none from a host
     /// before 1.89, or for a chat started with no sandbox.
+    fn start_policy_left(&self, number: u32) -> Option<String> {
+        self.link().ok()?;
+        lock(&self.left).get(&number)?.start_policy.clone()
+    }
+
     fn pools_held_left(&self, number: u32) -> Option<Vec<PathBuf>> {
         self.link().ok()?;
         let held = lock(&self.left).get(&number)?.pools_held.clone()?;

@@ -1031,6 +1031,15 @@ pub trait SessionHost: Send + Sync {
         None
     }
 
+    /// **The policy chat `number`, left running, started under, as its host kept it** (1.104,
+    /// #7729, R11): `PURLIS_POLICY` as its launch spelled it. What its re-attached forge route is
+    /// held to and its Notice says. `None` where its host keeps none (a host before 1.104, or a
+    /// start it composed): no recorded start. Read before it is reattached.
+    fn start_policy_left(&self, number: u32) -> Option<String> {
+        let _ = number;
+        None
+    }
+
     /// Every chat this plane left running in the host that nothing reattached is closed
     /// (#2006): what a put back that settled leaves no tab for, so nothing runs unseen.
     fn close_what_was_not_reattached(&self) {}
@@ -1298,6 +1307,8 @@ pub(crate) mod pretend {
         pools_held_left: Mutex<Vec<(u32, Vec<std::path::PathBuf>)>>,
         /// How each chat left running is sandboxed, as its host recorded it (#2636).
         ran_in: Mutex<Vec<(u32, Option<purlis_session_protocol::session::RunSandbox>)>>,
+        /// The policy each chat left running started under, as its host kept it (#7729).
+        start_policies_left: Mutex<Vec<(u32, String)>>,
         /// The run each chat left running is in, where a test said ([`Pretend::left_in_run`]).
         runs_left: Mutex<Vec<(u32, String)>>,
         /// What each session shows, where a test said ([`Pretend::shows`]): what a view of it
@@ -1553,6 +1564,11 @@ pub(crate) mod pretend {
         /// kept it.
         pub fn left_holding(&self, number: u32, held: Vec<std::path::PathBuf>) {
             lock(&self.seen.pools_held_left).push((number, held));
+        }
+
+        /// Chat `number`, left running, started under `policy`, as its host kept it (#7729).
+        pub fn left_started_under(&self, number: u32, policy: &str) {
+            lock(&self.seen.start_policies_left).push((number, policy.to_owned()));
         }
 
         /// [`Self::leaves_running`], its run sandboxed as `ran` says, as the host recorded it:
@@ -2267,6 +2283,12 @@ pub(crate) mod pretend {
                 .iter()
                 .find(|(one, _)| *one == number)
                 .map(|(_, held)| held.clone())
+        }
+        fn start_policy_left(&self, number: u32) -> Option<String> {
+            lock(&self.seen.start_policies_left)
+                .iter()
+                .find(|(one, _)| *one == number)
+                .map(|(_, policy)| policy.clone())
         }
         fn ran_in(&self, number: u32) -> Option<purlis_session_protocol::session::RunSandbox> {
             lock(&self.seen.ran_in)

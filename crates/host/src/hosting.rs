@@ -1059,6 +1059,10 @@ struct Hosted {
     /// launch said (1.89): kept in memory alone, for a window that takes it back, as
     /// [`Self::prompt_key`] is.
     pools_held: Option<Vec<String>>,
+    /// **The policy it started under, as its window's launch's `PURLIS_POLICY` spelled it** (1.104,
+    /// #7729, R11): kept for a window that takes it back after it restarted, and on its host
+    /// record line. Never from anything the chat sent; none for a start this host composed.
+    start_policy: Option<String>,
 }
 
 /// **Who opened a hosted program** (#2050): a link of this host's own (its window), or a link
@@ -2499,6 +2503,11 @@ impl Hosting {
         };
         // Its prompt key (#3369): the window's launch's, or one minted here for a chat's harness
         // this host composes, as its token is issued here.
+        // **The policy it starts under** (1.104, #7729, R11), as its window's launch spelled it.
+        let start_policy = start
+            .launch
+            .as_ref()
+            .and_then(purlis_session_protocol::session::start_policy_of);
         let prompt_key = match &start.launch {
             Some(launch) => launch.prompt_key.clone(),
             None if start.kind == ProgramKind::Harness => match session::PromptKey::mint() {
@@ -2670,6 +2679,7 @@ impl Hosting {
                         .launch
                         .as_ref()
                         .and_then(|launch| launch.pools_held.clone()),
+                    start_policy: start_policy.clone(),
                 },
             );
             Some(windowless)
@@ -2696,6 +2706,7 @@ impl Hosting {
                 boot: crate::hostrecord::this_boot(),
                 sandbox: Some(sandbox.clone()),
                 ends_strays,
+                policy: start_policy.clone(),
             });
         }
         // A stop thrown while this one was being started: it is listed by now, so either the
@@ -2926,6 +2937,7 @@ impl Hosting {
                 armed_skills: None,
                 skills_not_there: None,
                 pools_held: None,
+                start_policy: None,
             },
         );
         drop(state);
@@ -3209,6 +3221,7 @@ impl Hosting {
                 armed_skills: hosted.armed_skills.clone(),
                 skills_not_there: hosted.skills_not_there.clone(),
                 pools_held: hosted.pools_held.clone(),
+                start_policy: hosted.start_policy.clone(),
             })
             .collect();
         programs.sort_by(|a, b| (a.number, &a.program).cmp(&(b.number, &b.program)));
