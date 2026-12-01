@@ -132,6 +132,8 @@ const UNLINKED: Readonly<Record<string, string>> = {
   "crates/purlis-core/src/forge/readiness.rs: Save": ELSEWHERE,
   "crates/purlis-core/src/forge/readiness.rs: Save application": ELSEWHERE,
   "crates/purlis-core/src/forge/readiness.rs: Save changes": ELSEWHERE,
+  // A chat with no forge route is told why (#8359): untrusted clones name the Asks' press.
+  "crates/purlis-core/src/forgelock.rs: Trust these clones": TRUST_THESE,
   // A chat's `purlis save --pull` in a project that saves through a pull request (#6846); the
   // refusal also raises the person's Inbox row, as the chat's refused update does.
   "crates/purlis-core/src/gitbroker.rs: Update": CHAT,
