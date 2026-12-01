@@ -3,8 +3,8 @@
 
 //! **What `recently_closed` answers on each backend** (R-211; design §4.1, C21): a `304` is
 //! `Unchanged`, every other answer is the list, and only a request from the repo itself is
-//! `own`. A fork's request and a deleted fork's are not, on GitHub by the head repository's
-//! owner and on GitLab by project. A read that fails or cannot be read is an error, never an
+//! `own`. A fork's request and a deleted fork's are not, on GitHub by the head repository and
+//! on GitLab by project. A read that fails or cannot be read is an error, never an
 //! empty list: "nothing closed" is an answer only the forge gives.
 //!
 //! Each backend is asked over the recorded transport, with the replies written here.
@@ -70,7 +70,8 @@ fn mr(iid: u64, branch: &str, source: Value, state: &str) -> Value {
 #[test]
 fn a_304_reads_unchanged_and_a_fork_s_request_is_not_own() {
     purlis_core::unsteered!();
-    // GitHub: the repo's own, a fork's (another owner's repo) and a deleted fork's (no repo).
+    // GitHub: the repo's own, a fork's (another owner's repo), a deleted fork's (no repo) and
+    // one from another repo of the same owner.
     let page = json!([
         pull(
             3,
@@ -85,6 +86,13 @@ fn a_304_reads_unchanged_and_a_fork_s_request_is_not_own() {
             true
         ),
         pull(1, "gone", Value::Null, false),
+        // A fork inside the repo's own organisation: its branch is not in acme/api either.
+        pull(
+            4,
+            "same-owner",
+            json!({"full_name": "acme/api-fork", "owner": {"login": "acme"}}),
+            true
+        ),
     ]);
     let github = over(
         Kind::GitHub,
@@ -100,6 +108,7 @@ fn a_304_reads_unchanged_and_a_fork_s_request_is_not_own() {
             closed(3, "own", true, "2026-11-30T10:00:03Z"),
             closed(2, "forked", false, "2026-11-30T10:00:02Z"),
             closed(1, "gone", false, "2026-11-30T10:00:01Z"),
+            closed(4, "same-owner", false, "2026-11-30T10:00:04Z"),
         ]))
     );
     assert_eq!(
@@ -149,7 +158,7 @@ fn a_closed_list_that_failed_or_cannot_be_read_is_an_error_never_nothing_closed(
                                          "updated_at": "2026-11-30T10:00:00Z"}]));
         let no_time = answered(json!([{"number": 1, "iid": 1, "state": "closed",
                                        "head": {"ref": "b"}, "source_branch": "b",
-                                       "base": {"repo": {"owner": {"login": "acme"}}},
+                                       "base": {"repo": {"full_name": "acme/api"}},
                                        "target_project_id": 1}]));
         let malformed = json!({"code": 0, "out": "[{", "err": "", "status": 200});
         for reply in [refused, not_a_list, no_branch, no_time, malformed] {
