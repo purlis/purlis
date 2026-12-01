@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796130919469,
+  "lastUpdate": 1796131978338,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -64554,6 +64554,48 @@ window.BENCHMARK_DATA = {
             "value": 101.9712925,
             "unit": "ms",
             "extra": "median of 5 runs: 100.628, 101.943, 101.971, 102.176, 102.372 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a7973c075f5a0dacd357f162069b69c1fdc21e5b",
+          "message": "Repos view V2.4: repos_model answers at once from kept readings, starting no process (#8133) (#8540)\n\n* repos_model: V2.4's tests, red against a stub (#8133)\n\nThe tests of R-625, R-308, R-291, R-556 and R-539, and D28.11's NotYet,\nover an app module whose repos_model answers an empty model. Each is red\nfor its own reason: no workspace heard, the head not carrying the view's\nmount, the epoch for a merge watch that never ran. R-307 was seen red by\nleaving repos_model's class out of the table.\n\nSo the tests compile, the core gains what they speak: the sweep tells what\nit hears (Heard::Listed after git's listing, Heard::Read with each\nworkspace's answers) through run_heard, the sweeper keeps it in Seen,\nsweep::view_is_mounted and ReposModel.view_is_mounted (the model snapshot\nmoves by that field only), and MergeWatchState::NotYet (D28.11). A test\ncan hold a run after its listing, as a git that never answers would.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P7SGMMR0EQH95MZWD301TJ\nPurlis-Persona: steward\n\n* repos_model: the stub module and its tests (#8133)\n\nThe two new files of the commit before: app/src-tauri/src/reposmodel.rs,\nwhose repos_model answers an empty model, and its tests.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P7SGMMR0EQH95MZWD301TJ\nPurlis-Persona: steward\n\n* repos_model answers at once from what the sweeper heard (#8133)\n\nThe app assembles the model from the sweeper's Seen alone: each workspace\nit reads, each repo its listing names, a row per listed folder keyed by\nrow_id and put in its state by state(). A folder whose first reading has\nnot ended is NotRead and counts nowhere; a workspace not listed yet reads\nReading { done: 0, of: 0 } with no rows. Nothing asks git or reads a file,\nso a run git holds up does not hold the answer, and repos_model starts no\nprocess, cold or warm (R-539, R-480's phase-1 row). The head carries\nsweep::view_is_mounted() (R-625); merge_watch is NotYet (D28.11);\ngeneration stays 0 until V2.5 steps it.\n\nrepos_model_answers_within_l17_on_the_168_folder_fixture, ignored and run\nby hand, records R-279's evidence: p50 0.44 ms, p99 0.51 ms over 1,000\nasks through the door.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P7SGMMR0EQH95MZWD301TJ\nPurlis-Persona: steward\n\n* repos_model: in the release build, bindings, and R-556 as design 3.2 bounds it (#8133)\n\n- planes::Held::sweeper_seen is no longer test-only: repos_model reads it.\n- The app's test wrapping of the sweeper's steps is one Option<Wraps>, None\n  outside tests.\n- bindings.ts and uiRpc.ts regenerated: reposModel, view_is_mounted and\n  MergeWatchState's not_yet.\n- a_project_open_starts_no_process_on_the_opening_thread counts the\n  processes the Repos view's modules start on the opening thread, every one\n  of them a git run in the project's folders, as design 3.2 says ('from these\n  modules'). Its control: the same reading sees the sweeper's processes in\n  its own scope. Seen red by a mutation that lists worktrees in repos_model.\n  Auto-save's HEAD read on the opening thread, which the first red run found,\n  is #8444, against ADR 0086's row A1, and is not changed here.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P7SGMMR0EQH95MZWD301TJ\nPurlis-Persona: steward\n\n* sweeper: an answer stays only while the listing says the same of its folder (#8133)\n\nReview fix. A folder cut again under the same name on another branch, or\ngone since, kept the answer read of the folder before it, so repos_model\ncould show a new branch with unpushed work as Finished and its workspace as\nRead until the next reading. Now a listing keeps an answer only where it\nsays the same of the folder (branch, path, gone) as the listing it was read\nunder. a_folder_listed_again_unlike_before_is_not_read_until_it_is_read_again,\nseen red first.\n\nR-625's test holds the guard while it reads the unset value, so another\ntest's setting cannot be read there.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P7SGMMR0EQH95MZWD301TJ\nPurlis-Persona: steward\n\n* sweeper: read the clock before taking Seen's lock; say how a test reads view_is_mounted (#8433 review)\n\nReview nits on #8451: the wall time a heard line is stamped with is read\nbefore the lock, not under it; view_mounted_for_a_test says a reading test\nholds a guard too, and why the read takes no lock (its holder reads it, on\nits thread or the door's, and would wait for itself).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P7SGMMR0EQH95MZWD301TJ\nPurlis-Persona: steward\n\n* repos_model is served on a link (#8133)\n\nCI's every_command_is_served_on_a_link_by_name_or_is_the_windows_alone\nnamed repos_model on neither list. It reads, and the linked window draws\nthe Repos view as the window does, so it goes on SERVED_ON_A_LINK (the\nrepos chat's ruling on #8451).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P7SGMMR0EQH95MZWD301TJ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T12:38:25Z",
+          "tree_id": "2b8676b0f028aede64fc119c0d1f16ed0f011c76",
+          "url": "https://github.com/purlis/purlis/commit/a7973c075f5a0dacd357f162069b69c1fdc21e5b"
+        },
+        "date": 1796131969232,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.560081,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.552, 0.553, 0.560, 0.568, 0.578 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.264156,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.208, 16.227, 16.264, 16.291, 16.352 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.9794655,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.334, 101.432, 101.979, 102.642, 103.357 ms"
           }
         ]
       }
