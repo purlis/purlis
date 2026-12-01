@@ -235,26 +235,17 @@ fn taken_back_unless_recorded(
     added: Result<worktree::Added, Refusal>,
 ) -> Result<Cut, Refusal> {
     match added {
-        Ok(added) => {
-            // A cut makes a folder: whoever holds the project reads it (R-046, D28.15).
-            crate::foldermoved::moved(
-                plane,
-                &crate::sweep::Folder {
-                    ws: ws.to_string(),
-                    repo: repo.to_string(),
-                    piece: piece.to_string(),
-                },
-            );
-            Ok(Cut {
-                workspace: ws.to_string(),
-                repo: repo.to_string(),
-                piece: piece.to_string(),
-                path: added.path,
-                branch: added.branch,
-                base: added.base,
-                notes: added.warnings,
-            })
-        }
+        // Not read yet: nobody holds the folder until its chat has started and [`claim`]ed it,
+        // and a read now would propose it (D28.15).
+        Ok(added) => Ok(Cut {
+            workspace: ws.to_string(),
+            repo: repo.to_string(),
+            piece: piece.to_string(),
+            path: added.path,
+            branch: added.branch,
+            base: added.base,
+            notes: added.warnings,
+        }),
         // git made the folder and the branch, and only the record of where it came from is
         // missing (GL-1 review S1). Nothing has used it, so it goes back rather than being
         // left for the operator to find; the refusal still says what happened.
@@ -290,6 +281,17 @@ pub fn claim(plane: &Path, cut: &Cut, who: &Who, now: Timestamp) -> Option<PathB
     if logged.is_none() {
         pieces::mark_claimed(plane, &cut.workspace, &cut.repo, &cut.branch, now);
     }
+    // Its chat holds it now: whoever holds the project reads it (R-046, D28.15). Every cut a
+    // chat starts on is claimed here once it has started (a task's by `handoff`, once its
+    // record is written; the window's by `worktrees`), so this is where a cut is first read.
+    crate::foldermoved::moved(
+        plane,
+        &crate::sweep::Folder {
+            ws: cut.workspace.clone(),
+            repo: cut.repo.clone(),
+            piece: cut.piece.clone(),
+        },
+    );
     logged
 }
 

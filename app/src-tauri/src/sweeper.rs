@@ -106,6 +106,7 @@ fn starting(
                 purlis_core::sweep::Limits::default(),
                 reads,
                 Arc::clone(sends),
+                held.repos_generation(),
                 counts.clone().unwrap_or_default(),
             ) {
                 Ok(events) => held.follow_repos_model(events),

@@ -500,6 +500,8 @@ pub struct Held {
     repos_events: Mutex<Option<Arc<crate::reposevents::Emitter>>>,
     /// Its telling of the folders a cut or a claim moved (D28.15), while it has a sweeper.
     folders_told: Mutex<Option<purlis_core::foldermoved::Telling>>,
+    /// Its Repos view's count of events, the registry's for this project (R-304).
+    repos_generation: Arc<std::sync::atomic::AtomicU64>,
     /// How many folders a cut or a claim had its sweeper read again: for a test to see the
     /// refresh was handed before it waits for the run.
     #[cfg(test)]
@@ -3174,6 +3176,11 @@ impl Held {
     }
 
     /// Its emitter, taken out of the lock: nothing it is asked runs under the plane's lock.
+    /// Its Repos view's count of events, which its emitter numbers from (R-304).
+    pub(crate) fn repos_generation(&self) -> Arc<std::sync::atomic::AtomicU64> {
+        Arc::clone(&self.repos_generation)
+    }
+
     fn repos_events(&self) -> Option<Arc<crate::reposevents::Emitter>> {
         self.repos_events
             .lock()
@@ -3673,6 +3680,9 @@ pub struct Planes {
     /// How each project held is given its sweeper; none where the registry was not told to
     /// ([`Self::telling_sweeper`]), so a test's project starts no thread that runs git.
     sweepers: Option<crate::sweeper::Starts>,
+    /// Each project's count of Repos view events, kept across its holds (R-304): a window
+    /// holding the view is never sent a generation it has seen.
+    repos_generations: Mutex<HashMap<PlaneId, Arc<std::sync::atomic::AtomicU64>>>,
     /// Told when auto-save saved a plane (charter-app#343).
     saves: crate::autosave::Saved,
     /// Ends the session host, for a quit it did not answer in time (#2002).
@@ -4018,6 +4028,7 @@ impl Planes {
             forges: Arc::new(crate::dispatches::forges_of),
             tidies: Arc::new(crate::dispatches::a_thread_for_the_tidy),
             sweepers: None,
+            repos_generations: Mutex::default(),
             saves: Arc::new(|_, _| {}),
             end_the_host: Arc::new(|| {}),
             released: Arc::new(|_| {}),
@@ -6907,6 +6918,14 @@ impl Planes {
             })
             .ok()
         };
+        // Its count goes on from its last hold's (R-304).
+        let repos_generation = Arc::clone(
+            self.repos_generations
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(id.clone())
+                .or_default(),
+        );
         Held {
             id,
             root,
@@ -6924,6 +6943,7 @@ impl Planes {
             sweeper: Mutex::new(None),
             repos_events: Mutex::new(None),
             folders_told: Mutex::new(None),
+            repos_generation,
             #[cfg(test)]
             read_again: std::sync::atomic::AtomicUsize::new(0),
             started_on,

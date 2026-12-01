@@ -11,7 +11,8 @@
 //!   changes is one event. The wait is the shared clock's [`Time::wait_until_or`], never a
 //!   timeout: no file here sleeps or reads the real clock (R-606).
 //! - **Ordered** (R-304): `generation` is one counter per plane, stepping by one per event, and
-//!   `repos_model` answers the last one sent.
+//!   `repos_model` answers the last one sent. The registry keeps it (`Planes`), so a project
+//!   let go of and held again goes on from its last, as a window still holding the view needs.
 //! - **Only to who holds the view** (R-305): [`Viewers`] records each window that asked
 //!   `repos_model`; the one emit site, [`crate::windows::emit_repos_model_changed`], sends to
 //!   those of the plane's window set alone, and to none when no window holds the plane.
@@ -75,11 +76,11 @@ impl Viewers {
 }
 
 /// What the emitter's thread and its owner share.
-#[derive(Default)]
 struct Shared {
     state: Mutex<State>,
     moved: Condvar,
-    generation: AtomicU64,
+    /// The plane's count, kept by the registry across holds.
+    generation: Arc<AtomicU64>,
     /// Held while an event is read, numbered and sent, and while `repos_model` reads its
     /// answer: an answer is never newer than its generation's event and older than the next.
     sending: Mutex<()>,
@@ -108,16 +109,23 @@ pub(crate) struct Emitter {
 
 impl Emitter {
     /// Starts the thread for `plane`, reading the model through `reads` and sending through
-    /// `sends`, its work counted in `counts` (D25.3: a test's scope; the app hands an empty one).
+    /// `sends`, numbering from the plane's count `generation`, its work counted in `counts`
+    /// (D25.3: a test's scope; the app hands an empty one).
     pub(crate) fn start(
         plane: PlaneId,
         time: Arc<dyn Time>,
         limits: Limits,
         reads: Reads,
         sends: Sends,
+        generation: Arc<AtomicU64>,
         counts: Carried,
     ) -> std::io::Result<Emitter> {
-        let shared = Arc::new(Shared::default());
+        let shared = Arc::new(Shared {
+            state: Mutex::default(),
+            moved: Condvar::new(),
+            generation,
+            sending: Mutex::new(()),
+        });
         let thread = {
             let (shared, time) = (Arc::clone(&shared), Arc::clone(&time));
             std::thread::Builder::new()
@@ -157,9 +165,11 @@ impl Emitter {
         self.state().measuring = on;
     }
 
-    /// **`read`'s answer, and the generation of the last event sent**, with no event read or
-    /// sent between them (R-304): a window patching from the answer misses no event and is
-    /// sent none it already holds.
+    /// **`read`'s answer, and the generation of the last event sent before it** (R-304): read
+    /// while no event is being assembled or sent, so every event numbered after the answer's
+    /// generation is assembled after the answer was read. A window patching from the answer
+    /// misses no event; the next may carry a change the answer already holds, which applies
+    /// again by its key to the same row.
     pub(crate) fn answering<T>(&self, read: impl FnOnce() -> T) -> (u64, T) {
         let _sending = lock(&self.shared.sending);
         (self.generation(), read())
@@ -245,6 +255,8 @@ fn emitting(
 ) {
     let stopped = || lock(&shared.state).stopped;
     let mut last: Option<ReposModel> = None;
+    // When the last event went, on the clock: no window opens before it (R-306).
+    let mut sent_at: Option<u64> = None;
     loop {
         // Until something may have changed: a stop, or a change told. No clock is read here.
         let (since, measuring) = {
@@ -261,7 +273,9 @@ fn emitting(
             }
             (state.changed_at.unwrap_or_default(), state.measuring)
         };
-        // One event per window: the first change since the last event opens it (R-306).
+        // One event per window: the first change since the last event opens it, and none
+        // before that event went, so a change told while it was sent waits a window (R-306).
+        let since = sent_at.map_or(since, |sent| since.max(sent));
         let window = if measuring {
             limits.coalesce_measuring
         } else {
@@ -293,6 +307,7 @@ fn emitting(
                     &moved.numbered(plane.as_str().to_owned(), generation),
                 );
                 last = Some(now);
+                sent_at = Some(time.monotonic());
             }
         });
     }
