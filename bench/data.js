@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796084079076,
+  "lastUpdate": 1796085828046,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -63630,6 +63630,48 @@ window.BENCHMARK_DATA = {
             "value": 101.5948315,
             "unit": "ms",
             "extra": "median of 5 runs: 101.218, 101.373, 101.595, 101.646, 102.283 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "15a9b735e418c7263b028ad27ffe86502ca42ba3",
+          "message": "Runners: a plain chat whose runner went while its project was closed comes back ended with it (#8471) (#8493)\n\n* Runners: a plain chat whose runner went while its project was not held comes back ended with it (#8471)\n\nA launch read the runner recorded in chatsOnPools only for tasks (#4528). A plain\nchat on a gone runner was started again on the pool's new runner, resuming nothing.\nNow at_launch_where marks such a chat (AtLaunch::ended_with_its_runner), the launch\nputs it back open with no program, as a hibernated chat is, and notes it lost with\nits runner, so its pane says it ended with its runner with no Resume.\n\nCarries #8464's change until it lands on main.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PYVYXC31QRT5CCMY4V8WKV\nPurlis-Persona: steward\n\n* Review: judge a chat's runner by its recorded number, and refuse its restart (#8471)\n\nThe ended list was keyed by chat id while the runner is recorded by number, so a\nchat recorded with no id was still started. It is now judged by number, on the\nchat as recorded, before begin_put_back mints an id or deals a number. A restart\nof a chat put back without its runner is refused: nothing resumes it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PYVYXC31QRT5CCMY4V8WKV\nPurlis-Persona: steward\n\n* Test: a plain chat ended with its runner stays ended at the launch after (#8471)\n\nRed first: the next launch's settle takes the record of the chat on its\npool out, so nothing says its runner went, and it is started again.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PYVYXC31QRT5CCMY4V8WKV\nPurlis-Persona: steward\n\n* Runners: a chat ended with its runner is marked so on its record, for every launch after (#8471)\n\nThe next launch's settle takes the record of the chat on its pool out, so\nnothing said its runner went and it was started again. The reopen record\nnow holds ended_with_its_runner, set as a launch puts the chat back ended\nand read by at_launch_where at every launch after. The in-memory set is\ngone: the mark on the open chat holds it open and refuses its starts,\nnow a restart without the sandbox and a move's start too.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PYVYXC31QRT5CCMY4V8WKV\nPurlis-Persona: steward\n\n* Review: the runner-gone mark is read back from disk, and every start on a conversation refuses it (#8471)\n\nreopen/tests.rs writes the key where it holds, leaves it out where not,\nand reads a record without it as not ended; each From impl broken was\nseen red. The two-launch test's second launch reads the record the quit\nwrote. The guard moves into again_on_its_conversation, so a wake and a\nrestart for the project's settings refuse such a chat too.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PYVYXC31QRT5CCMY4V8WKV\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T00:04:37Z",
+          "tree_id": "8582f8cb9ba8c8be1dd79a24727445a4cab2cf92",
+          "url": "https://github.com/purlis/purlis/commit/15a9b735e418c7263b028ad27ffe86502ca42ba3"
+        },
+        "date": 1796085818058,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.683422,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.658, 0.680, 0.683, 0.685, 0.697 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.557205000000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.410, 16.547, 16.557, 16.558, 16.654 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.79962699999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.911, 101.477, 101.800, 102.157, 102.184 ms"
           }
         ]
       }
