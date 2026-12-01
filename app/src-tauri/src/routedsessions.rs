@@ -122,11 +122,10 @@ struct Left {
 }
 
 /// A host a restart asked of a pool no workspace runs on now that left browsers (#8533): its
-/// pool, its draining runner where it is one's, as `<pool>/<runner>`, and the browsers it left.
+/// pool, and its draining runner where it is one's, as `<pool>/<runner>`.
 struct HeldForItsBrowsers {
     pool: String,
     runner: Option<String>,
-    programs: Vec<String>,
     host: Arc<dyn SessionHost>,
 }
 
@@ -380,8 +379,12 @@ impl RoutedSessions {
         wanted: Option<u32>,
         start: impl FnOnce(&dyn SessionHost, u32) -> Result<T, String>,
     ) -> Result<T, String> {
+        // The chat is known as the pool's before the lock goes, so a put back that lets go of a
+        // pool no chat runs on never lets go of the link this one starts over (#8533).
+        let replacing = replacing_of(&self.shared, pool);
+        let one_at_a_time = lock(&replacing);
         let host = self
-            .pool_for_a_start(pool)
+            .pool_for_a_start_held(pool)
             .map_err(|why| crate::poolprofiles::unavailable(pool, why))?;
         self.here.hold_here();
         let number = wanted
@@ -389,6 +392,7 @@ impl RoutedSessions {
             .unwrap_or_else(|| self.here.deal());
         self.shared.dealt.fetch_max(number, Ordering::Relaxed);
         lock(&self.shared.chats).insert(number, pool.to_owned());
+        drop(one_at_a_time);
         lock(&self.shared.stayed).remove(&number);
         // The host a fetch let go of under this number is told of the start too (#8473), once
         // it is made: it is no longer one `started_on` finds.
@@ -451,6 +455,11 @@ impl RoutedSessions {
     fn pool_for_a_start(&self, pool: &str) -> Result<Arc<dyn SessionHost>, String> {
         let replacing = replacing_of(&self.shared, pool);
         let _one_at_a_time = lock(&replacing);
+        self.pool_for_a_start_held(pool)
+    }
+
+    /// [`Self::pool_for_a_start`], its pool's `replacing` lock held by the caller.
+    fn pool_for_a_start_held(&self, pool: &str) -> Result<Arc<dyn SessionHost>, String> {
         let host = self.pool(pool)?;
         if !host.stays_on_a_draining_runner() {
             return Ok(host);
@@ -688,7 +697,7 @@ impl RoutedSessions {
     /// **The browsers `host` left on a pool no workspace runs on now are kept for the put back**
     /// (#8507), read as it is asked, so a runner not reached adds its own wait alone. A host that
     /// left none is let go of now, so its runner may suspend; one that left a browser keeps the
-    /// link that browser goes on over until the put back says whether it took it back (#8533,
+    /// link that browser goes on over until the put back says whether it took one back (#8533,
     /// [`SessionHost::browsers_put_back`]).
     fn read_what_was_left(&self, pool: &str, runner: Option<&str>, host: Arc<dyn SessionHost>) {
         let left: Vec<_> = host
@@ -707,19 +716,59 @@ impl RoutedSessions {
         lock(&self.shared.moved_off_held).push(HeldForItsBrowsers {
             pool: pool.to_owned(),
             runner: runner.map(str::to_owned),
-            programs: left.iter().map(|one| one.browser.program.clone()).collect(),
             host,
         });
         lock(&self.shared.moved_off).extend(left);
     }
 
-    /// **Whether the routing holds a host of `pool` now** (#8533): the pool's own, which a chat
-    /// came back on or started on, or one left on a draining runner of it. The link to that
-    /// pool's runners may be what a live chat runs over, so none is let go of. Read under the
-    /// pool's `replacing` lock, which a start holds while it makes the pool's host.
-    fn holds_a_host_of(&self, pool: &str) -> bool {
-        lock(&self.shared.pools).contains_key(pool)
-            || lock(&self.shared.left).iter().any(|left| left.pool == pool)
+    /// **Whether a chat of the routing's may run over the link to `pool`'s runner reached as
+    /// `named`** (#8533, #8524's review): the pool's name, or `<pool>/<runner>` for a draining
+    /// runner. A chat runs over the link of the host it is held on: the pool's own and one left
+    /// on a draining runner under the pool's name (#8506) reach it as the pool, one asked of a
+    /// draining runner as that runner. A chat whose host is not found, and a record of the pool
+    /// the put back neither took back nor settled, count for every link of the pool. Read under the pool's
+    /// `replacing` lock, under which a start makes its host and knows its chat as the pool's.
+    fn a_chat_may_run_over(&self, pool: &str, named: &str) -> bool {
+        let unsettled = self.chats_kept.chats().into_iter().any(|(number, chat)| {
+            chat.pool == pool && lock(&self.shared.chats).get(&number) != Some(&chat.pool)
+        });
+        if unsettled {
+            return true;
+        }
+        let on_the_pool: Vec<u32> = lock(&self.shared.chats)
+            .iter()
+            .filter(|(_, on)| on.as_str() == pool)
+            .map(|(chat, _)| *chat)
+            .collect();
+        on_the_pool.into_iter().any(|chat| {
+            let Some(host) = self.host_of(chat) else {
+                return true;
+            };
+            if lock(&self.shared.pools)
+                .get(pool)
+                .is_some_and(|own| Arc::ptr_eq(own, &host))
+            {
+                return named == pool;
+            }
+            lock(&self.shared.left)
+                .iter()
+                .find(|left| Arc::ptr_eq(&left.host, &host))
+                .is_none_or(|left| left.runner.as_deref().unwrap_or(pool) == named)
+        })
+    }
+
+    /// **`let_go` runs unless a chat may run over the link to `pool`'s runner reached as `named`,
+    /// or a fetch goes over the project's links now** (#8533): checked and done under the fetch
+    /// lock, waiting for one that runs, and the pool's `replacing` lock, so no start comes
+    /// between.
+    fn let_go_unless_used(&self, pool: &str, named: &str, let_go: impl FnOnce()) {
+        // A fetch never takes a pool's `replacing` lock, so this order waits on no start.
+        let _no_fetch_meanwhile = lock(&self.shared.fetching);
+        let replacing = replacing_of(&self.shared, pool);
+        let _no_start_meanwhile = lock(&replacing);
+        if !self.a_chat_may_run_over(pool, named) {
+            let_go();
+        }
     }
 
     /// **Chat `number` is held on the host `made`, of the draining `runner`** (#4271), as a chat
@@ -2053,27 +2102,42 @@ impl SessionHost for RoutedSessions {
     /// **Each pool no workspace runs on now whose every browser the put back ended is let go of**
     /// (#8533), as one that left nothing was as it was read: nothing of the window's runs there
     /// now, so its runner may suspend. One it took a browser back from keeps the link that
-    /// browser goes on over. Never one the routing holds a host of by now, which a live chat may
-    /// run over (#8524's review): the pool's runner a chat came back on or started on during the
-    /// put back, or a draining one a chat stayed on.
+    /// browser goes on over. So does the pool's own host where the put back made it, to settle
+    /// a chat kept there (#4590) or to fetch what one owed: it is let go of, and forgotten, once
+    /// no chat runs on it. Never a link a live chat may run over (#8524's review,
+    /// [`Self::a_chat_may_run_over`]), nor one a fetch goes over now.
     fn browsers_put_back(&self, kept: &[crate::host::LeftBrowser]) {
+        let took_back_from = |pool: &str, runner: Option<&str>| {
+            kept.iter()
+                .any(|kept| kept.pool.as_deref() == Some(pool) && kept.runner.as_deref() == runner)
+        };
         let held = std::mem::take(&mut *lock(&self.shared.moved_off_held));
         for one in held {
-            let took_one_back = kept.iter().any(|kept| {
-                kept.pool.as_deref() == Some(one.pool.as_str())
-                    && kept.runner == one.runner
-                    && one.programs.contains(&kept.browser.program)
-            });
-            if took_one_back {
+            if took_back_from(&one.pool, one.runner.as_deref()) {
                 continue;
             }
-            // A start makes the pool's host under this lock (`pool_for_a_start`), so none
-            // starts over the link between the check and the let-go.
-            let replacing = replacing_of(&self.shared, &one.pool);
-            let _no_start_meanwhile = lock(&replacing);
-            if !self.holds_a_host_of(&one.pool) {
+            let named = one.runner.as_deref().unwrap_or(&one.pool);
+            self.let_go_unless_used(&one.pool, named, || {
                 one.host.let_go_of_its_link();
+            });
+        }
+        let routed = self.routed_pools();
+        let made: Vec<String> = lock(&self.shared.pools)
+            .keys()
+            .filter(|pool| !routed.contains(*pool))
+            .cloned()
+            .collect();
+        for pool in made {
+            if took_back_from(&pool, None) {
+                continue;
             }
+            self.let_go_unless_used(&pool, &pool, || {
+                lock(&self.shared.current).remove(&pool);
+                let own = lock(&self.shared.pools).remove(&pool);
+                if let Some(own) = own {
+                    own.let_go_of_its_link();
+                }
+            });
         }
     }
 }

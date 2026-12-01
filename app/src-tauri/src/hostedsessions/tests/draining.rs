@@ -1362,6 +1362,104 @@ fn a_moved_off_pool_whose_runner_a_live_chat_came_back_on_keeps_its_link() {
         .expect("typed into on the pool's runner");
 }
 
+/// A chat of workspace `w` started on pool `builds`'s runner and kept in this machine's store, as
+/// a window before a restart left it.
+fn a_kept_chat_on_builds(pool: &Pool, root: &Path) -> u32 {
+    let config = pool.config.path().to_path_buf();
+    purlis_core::machine::update(&config, |store| store.remember(root, 1)).unwrap();
+    let their_shell = Opening {
+        size: SIZE,
+        ..Opening::default()
+    };
+    let chat = routed_as_the_app(&pool.connection, root)
+        .every_start_in("w")
+        .keeping_chats_on_this_machine(config.clone(), root.to_path_buf())
+        .open(None, &their_shell, &|_| {})
+        .expect("it starts on the runner");
+    until("its record is kept", || {
+        purlis_core::machine::read(&config)
+            .store
+            .recent(root)
+            .is_some_and(|entry| entry.chats_on_pools.contains_key(&chat))
+    });
+    chat
+}
+
+/// **A workspace moved off a pool where it had a chat: once the put back has settled that chat
+/// and ended the browser left beside it, no link to the pool's runner is kept** (#8533, #4590):
+/// the host the put back made to settle the chat is let go of as one that left nothing is.
+#[test]
+fn a_moved_off_pool_whose_kept_chat_was_settled_and_browser_ended_keeps_no_link_open() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let config = pool.config.path().to_path_buf();
+    let settled = a_kept_chat_on_builds(&pool, &root);
+    a_runner_browser(&pool.connection, &root);
+    let window = pool.window_restarts(&runtime);
+    let sessions = moved_off(&pool, &window, &root)
+        .keeping_chats_on_this_machine(config.clone(), root.clone());
+
+    sessions.close_what_was_not_reattached();
+    a_put_back_that_ends_every_browser(&sessions, &window, &root);
+
+    assert!(
+        purlis_core::machine::read(&config)
+            .store
+            .recent(&root)
+            .is_none_or(|entry| !entry.chats_on_pools.contains_key(&settled)),
+        "the chat kept there is settled"
+    );
+    until("the browser is ended on the pool's runner", || {
+        pool.old_browsers.started()[0].shown().stopped
+    });
+    assert_eq!(
+        link_ids(&window, "builds", &root),
+        [] as [u64; 0],
+        "no link to the pool's runner is kept open"
+    );
+}
+
+/// **A chat that stayed on a moved-off pool's draining runner keeps the link it runs over, and
+/// the pool's runner now, which the put back reached to look for it, is let go of** (#8533): a
+/// chat holds only the link of the host it is held on.
+#[test]
+fn a_chat_on_a_moved_off_pools_draining_runner_keeps_its_link_and_the_pools_runner_now_is_let_go_of()
+ {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let config = pool.config.path().to_path_buf();
+    let stayed = a_kept_chat_on_builds(&pool, &root);
+    pool.follows();
+    let window = pool.window_restarts(&runtime);
+    let sessions = moved_off(&pool, &window, &root)
+        .keeping_chats_on_this_machine(config.clone(), root.clone());
+    until("the draining runner gives its chat back", || {
+        sessions.left_running_in(stayed, Some("w"))
+    });
+    sessions.reattach(stayed, &|_| {}).expect("taken back");
+    let before = link_ids(&window, "builds/builds", &root);
+    assert_eq!(before.len(), 1, "the chat came back over one link");
+    sessions.close_what_was_not_reattached();
+
+    a_put_back_that_ends_every_browser(&sessions, &window, &root);
+
+    assert_eq!(
+        link_ids(&window, "builds/builds", &root),
+        before,
+        "the link the chat runs over is kept"
+    );
+    assert_eq!(
+        link_ids(&window, "builds", &root),
+        [] as [u64; 0],
+        "the pool's runner now holds nothing of the window's"
+    );
+    sessions
+        .input(stayed, b"still there\n")
+        .expect("typed into on the draining runner");
+}
+
 /// **A pool no workspace runs on any more that a chat was started on during the put back keeps
 /// its link** (#8533): the pool's runner was read for its browser alone, but by the time the put
 /// back has ended it, the chat runs over that same link.
