@@ -211,15 +211,12 @@ const AFTER = chatsTree([listed(1), listed(2), listed(3)]);
 
 /** What brings the third chat in: the story's own, as the core's answer would. */
 let arrive = () => {};
-// [DEBUG-8557] what takes the third chat away again, for the measurement's next run
-let depart = () => {};
 
 /** The two rows in the side panel, as tall as a short window's, and a chat on its way. */
 function ArrivingInItsPanel() {
   const [rows, setRows] = useState(BEFORE);
   useEffect(() => {
     arrive = () => setRows(AFTER);
-    depart = () => setRows(BEFORE);
   }, []);
   return (
     <ChatsHere.Provider value={fixedChats(nothingKnown)}>
@@ -255,7 +252,7 @@ async function pointAt(user: Pointer, x: number, y: number) {
  * waits as long as the story takes, however slow the runner, and lets go only when the story
  * says the wait is over. Any other timer runs as it would.
  */
-function parkTheCardsWait(note: (what: string) => void = () => {}) {
+function parkTheCardsWait() {
   const set = window.setTimeout;
   const clear = window.clearTimeout;
   const parked = new Map<number, () => void>();
@@ -264,12 +261,10 @@ function parkTheCardsWait(note: (what: string) => void = () => {}) {
     // An id of the window's own, never run, so a clear of it is a clear.
     const id = set(() => {}, 2 ** 31 - 1);
     parked.set(id, () => (run as (...given: unknown[]) => void)(...args));
-    note(`park ${id} ${(new Error().stack ?? "").split("\n").slice(1, 5).map((l) => l.trim()).join(" < ")}`);
     return id;
   }) as typeof window.setTimeout;
   window.clearTimeout = ((id?: number) => {
-    if (id !== undefined && parked.delete(id))
-      note(`clear ${id} ${(new Error().stack ?? "").split("\n").slice(1, 5).map((l) => l.trim()).join(" < ")}`);
+    if (id !== undefined) parked.delete(id);
     clear(id);
   }) as typeof window.clearTimeout;
   return {
@@ -325,100 +320,80 @@ export const HeldAcrossTheGapToTheCard: Story = {
   // What it holds to is what the pointer does, and its rows at rest are `ScrolledUnderItsHead`'s.
   parameters: { screenshot: false },
   play: async ({ canvasElement }) => {
-    // [DEBUG-8557] the story's path, repeated, counting the runs where the pointer in the gap
-    // (off the list) leaves no wait running, with a trace of what the page heard in those runs.
-    const DEBUG_8557_RUNS = 8;
-    let debug8557Bad = 0;
-    let debug8557Over = 0;
-    const where = (t: EventTarget | null) => {
-      if (!(t instanceof Element)) return String(t === window ? "window" : t === document ? "document" : t);
-      const id = t.getAttribute("data-testid") ?? t.getAttribute("data-session") ?? t.getAttribute("role") ?? "";
-      return `${t.tagName.toLowerCase()}${typeof t.className === "string" && t.className ? "." + t.className.split(" ")[0] : ""}${id ? "[" + id + "]" : ""}`;
-    };
     const user = userEvent.setup();
+    const row = canvasElement.querySelector<HTMLElement>('[role="row"][data-session="1"]');
+    await expect(row).not.toBeNull();
     const inUse = keepTheWindowInUse();
-    const trace: string[] = [];
-    const clock = parkTheCardsWait((what) => trace.push(what));
-    const kinds = ["pointerover", "pointerout", "pointerenter", "pointerleave", "pointermove", "mouseover", "blur", "focus"];
-    const t0 = { at: performance.now() };
-    const hear = (e: Event) =>
-      trace.push(`${Math.round(performance.now() - t0.at)}ms ${e.type} ${where(e.target)}${e.isTrusted ? " TRUSTED" : ""} waiting=${clock.waiting()}`);
-    for (const k of kinds) window.addEventListener(k, hear, true);
+    const clock = parkTheCardsWait();
     try {
-      for (let run = 0; run < DEBUG_8557_RUNS; run++) {
-        trace.length = 0;
-        t0.at = performance.now();
-        const row = canvasElement.querySelector<HTMLElement>('[role="row"][data-session="1"]');
-        await expect(row).not.toBeNull();
-        await user.hover(row as HTMLElement);
-        const card = await waitFor(
-          () => {
-            const up = document.querySelector<HTMLElement>('[data-testid="chat-card-1"]');
-            expect(up).not.toBeNull();
-            expect(aCardIsUp()).toBe(true);
-            return up as HTMLElement;
-          },
-          { timeout: 3000 },
-        );
-        const list = canvasElement.querySelector<HTMLElement>(".chats-list");
-        await expect(list).not.toBeNull();
-        await waitFor(() => expect(list).toHaveAttribute("data-holding"), { timeout: 3000 });
-        arrive();
-        await drawn();
-        await expect(list).toHaveAttribute("data-holding");
-        await expect(rowsIn(canvasElement)).toBe(2);
-        await untilSettled(card);
-        const from = (row as HTMLElement).getBoundingClientRect();
-        const to = card.getBoundingClientRect();
-        await expect(to.left - from.right).toBeGreaterThan(1);
-        const y = from.top + from.height / 2;
-        const gap = (from.right + to.left) / 2;
-        const overTheList =
-          canvasElement.querySelector(".chats-list")?.contains(document.elementFromPoint(gap, y)) ===
-          true;
-        if (overTheList) debug8557Over++;
-        trace.push(`-- to the gap at ${gap},${y} onto ${where(document.elementFromPoint(gap, y))}, waiting=${clock.waiting()} cardUp=${aCardIsUp()}`);
-        await pointAt(user, gap, y);
-        await drawn();
-        trace.push(`-- drawn: waiting=${clock.waiting()} cardUp=${aCardIsUp()} holding=${list?.hasAttribute("data-holding")}`);
-        if (!overTheList && clock.waiting() === 0) {
-          debug8557Bad++;
-          if (debug8557Bad <= 3) console.log(`[DEBUG-8557] bad run ${run}:\n${trace.join("\n")}`);
-        } else if (run === 0) {
-          console.log(`[DEBUG-8557] good run ${run}:\n${trace.join("\n")}`);
-        }
-        await expect(rowsIn(canvasElement)).toBe(2);
-        await pointAt(user, to.left + 8, to.top + 8);
-        await expect(card).toBeVisible();
-        await drawn();
-        await expect(rowsIn(canvasElement)).toBe(2);
-        await pointAt(user, to.left + 8, to.bottom + 40);
-        await drawn();
-        clock.release();
-        await waitFor(() => expect(rowsIn(canvasElement)).toBe(3), { timeout: 2000 });
-        // Back to the start for the next run: no card, no hold, two rows, past the card's skip.
-        await waitFor(() => expect(aCardIsUp()).toBe(false), { timeout: 2000 });
-        depart();
-        await waitFor(() => expect(rowsIn(canvasElement)).toBe(2), { timeout: 2000 });
-        await new Promise((r) => setTimeout(r, 350));
-      }
+      await user.hover(row as HTMLElement);
+      // The card is up, as the list's hold reads it, before anything arrives.
+      const card = await waitFor(
+        () => {
+          const up = document.querySelector<HTMLElement>('[data-testid="chat-card-1"]');
+          expect(up).not.toBeNull();
+          expect(aCardIsUp()).toBe(true);
+          return up as HTMLElement;
+        },
+        { timeout: 3000 },
+      );
+      // The list is held before anything arrives, as it says on itself (`data-holding`, #4020).
+      const list = canvasElement.querySelector<HTMLElement>(".chats-list");
+      await expect(list).not.toBeNull();
+      await waitFor(
+        () =>
+          expect(list, "the list is held while the pointer rests on its row").toHaveAttribute(
+            "data-holding",
+          ),
+        { timeout: 3000 },
+      );
+      // A chat arrives while the pointer is on the list: held. A red run says which side broke.
+      arrive();
+      await drawn();
+      await expect(
+        list,
+        "the hold let go between the card coming up and the chat's arrival",
+      ).toHaveAttribute("data-holding");
+      await expect(rowsIn(canvasElement), "the rows changed while the list was held").toBe(2);
+
+      // The gap between the row and its card. On the tree family (#3198) part of it is the
+      // tree's own inset, which is the list's, and past it the view's inset, which is not; where
+      // the middle of the gap falls is the theme's spacing. Read once the card is in its place:
+      // it arrives from a quarter of a rem nearer the row, so read while it moves, the middle of
+      // the gap fell anywhere within two pixels, on the list or off it from run to run (#8557).
+      await untilSettled(card);
+      const from = (row as HTMLElement).getBoundingClientRect();
+      const to = card.getBoundingClientRect();
+      await expect(to.left - from.right).toBeGreaterThan(1);
+      const y = from.top + from.height / 2;
+      const gap = (from.right + to.left) / 2;
+      const overTheList =
+        canvasElement.querySelector(".chats-list")?.contains(document.elementFromPoint(gap, y)) ===
+        true;
+
+      // Onto the gap: still held. Where the pointer has left the list, the hold waits for it.
+      await pointAt(user, gap, y);
+      await drawn();
+      if (!overTheList) await expect(clock.waiting()).toBeGreaterThan(0);
+      await expect(rowsIn(canvasElement)).toBe(2);
+      // Then onto the card, which is the list's: still held, however long that took.
+      await pointAt(user, to.left + 8, to.top + 8);
+      await expect(card).toBeVisible();
+      await drawn();
+      await expect(rowsIn(canvasElement)).toBe(2);
+
+      // Off the card for anywhere else: once the wait is over, the list lets go, and the chat
+      // that arrived is drawn.
+      await pointAt(user, to.left + 8, to.bottom + 40);
+      await drawn();
+      clock.release();
+      await waitFor(() => expect(rowsIn(canvasElement)).toBe(3), { timeout: 2000 });
     } finally {
-      for (const k of kinds) window.removeEventListener(k, hear, true);
       clock.restore();
       inUse();
     }
-    console.log(
-      `[DEBUG-8557] ${navigator.userAgent.includes("Chrome") ? "chromium" : "webkit"} ${document.documentElement.className}: no wait in the gap ${debug8557Bad} of ${DEBUG_8557_RUNS} (over the list ${debug8557Over})`,
-    );
-    await expect(debug8557Bad).toBe(0);
   },
 };
-
-// [DEBUG-8557] the same path again, so each cell runs it 40 times inside the test's timeout
-export const Debug8557A: Story = { ...HeldAcrossTheGapToTheCard };
-export const Debug8557B: Story = { ...HeldAcrossTheGapToTheCard };
-export const Debug8557C: Story = { ...HeldAcrossTheGapToTheCard };
-export const Debug8557D: Story = { ...HeldAcrossTheGapToTheCard };
 
 /** The two rows drawn with what is said under each: chat 1 at its task limit, with a dispatch
  *  waiting on memory, and chat 2, which has no tab, with a restart it asked for refused. */
