@@ -2020,9 +2020,9 @@ pub(crate) type TellEnd = Box<dyn FnOnce(Ending) + Send>;
 /// The most ends of programs nobody waits for yet a window keeps (#2006).
 const MOST_UNCLAIMED_ENDS: usize = 1024;
 
-/// The most ends of views with no pane yet a link keeps (#8535): an end heard before its
-/// attach's answer is one at a time, so only ends of views closed just before they came (which
-/// no pane ever takes) fill it.
+/// The most ends of views with no pane yet a link keeps (#8535). An end heard before its
+/// attach's answer is taken as the view is drawn, so what stays is the end of a view never
+/// drawn: one closed just before its answer came, or one whose watch failed after it.
 const MOST_EARLY_VIEW_ENDS: usize = 1024;
 
 #[derive(Default)]

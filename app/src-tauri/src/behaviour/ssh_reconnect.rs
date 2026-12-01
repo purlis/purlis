@@ -33,9 +33,9 @@ pub(super) fn the_link_drops(target: &Target) -> Instant {
 }
 
 /// When a link that `kill` ends dropped (#8537): the moment before `kill` runs. The window is
-/// told of the drop while `kill` is still being waited for, in about 10 ms on the parity job, so
-/// a test reading what was told since a later moment can miss it, and a dimmed view is never
-/// told again.
+/// told of the drop within milliseconds, often while `kill` is still being waited for, so a test
+/// reading what was told since a later moment can miss it, and a dimmed view is never told
+/// again.
 fn dropped_by(kill: impl FnOnce()) -> Instant {
     let dropped = Instant::now();
     kill();
