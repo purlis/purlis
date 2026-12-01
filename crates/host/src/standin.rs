@@ -37,6 +37,9 @@ pub struct Seen {
     /// that arrives between a view being asked for and its snapshot being taken.
     pub before_a_view: Vec<u8>,
     watching: Vec<mpsc::UnboundedSender<Bytes>>,
+    /// It ended ([`StandIn::ends`]): a view attached since has its last screen and no live
+    /// bytes, as a terminal's that ended has.
+    ended: bool,
     ends: Option<Box<dyn FnOnce(Exit) + Send>>,
     /// What a note of its strays and a hold wait on before they return ([`StandIn::waits`]).
     gate: Option<Latch>,
@@ -105,6 +108,7 @@ impl StandIn {
         let tell = {
             let mut seen = self.seen();
             seen.watching.clear();
+            seen.ended = true;
             seen.ends.take()
         };
         if let Some(tell) = tell {
@@ -127,7 +131,9 @@ impl StandIn {
         let arrived = std::mem::take(&mut seen.before_a_view);
         seen.written.extend_from_slice(&arrived);
         let (live, mut follows) = mpsc::unbounded_channel();
-        seen.watching.push(live);
+        if !seen.ended {
+            seen.watching.push(live);
+        }
         let lines = lines(&seen.written);
         let from = history.map_or(0, |(most, older)| {
             let from = lines.len().saturating_sub(most);
