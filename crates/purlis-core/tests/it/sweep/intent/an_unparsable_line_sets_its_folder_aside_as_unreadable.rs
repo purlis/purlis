@@ -57,15 +57,26 @@ fn an_unparsable_line_sets_its_folder_aside_as_unreadable() {
     assert!(!one.exists() && !two.exists());
     assert!(answered.failed.is_empty(), "{:?}", answered.failed);
 
-    // An intent record that cannot be read at all holds every folder.
+    // An intent record that cannot be read at all holds every folder: a mark file this user
+    // may not read, while the records can still be written.
     let f = support::plane_with_clone("api");
     let held = cut(&f.plane, "alpha", "api", "held");
     let (s, _) = state();
-    std::fs::create_dir_all(&s.state).unwrap();
-    std::fs::write(s.state.join("removing"), "not a folder").unwrap();
+    let other = purlis_core::sweep::Mark {
+        id: ulid::Ulid::from_parts(1_764_000_000_000, 10),
+        folder: purlis_core::sweep::Folder {
+            ws: "alpha".to_owned(),
+            repo: "api".to_owned(),
+            piece: "elsewhere".to_owned(),
+        },
+    };
+    s.records.step(&other, marked(&other, 1)).unwrap();
+    let file = s.records.file_of(other.id);
+    std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
     let (answered, said) = swept(&f.plane, every(&["alpha"]), Mode::Auto, &s.records);
+    std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
     assert!(held.is_dir(), "{said:?}");
-    assert!(answered.removed.is_empty());
+    assert!(answered.removed.is_empty(), "{answered:?}");
     assert!(matches!(
         answered.proposed.as_slice(),
         [(_, Removal::Proposed(Because::StateUnwritable(_)))]

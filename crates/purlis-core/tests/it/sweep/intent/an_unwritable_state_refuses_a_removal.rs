@@ -1,8 +1,8 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **An unwritable state refuses a removal** (B-11): where the records cannot be written (the
-//! mark's folder is not one), the person's Remove and a terminal prune answer
+//! **An unwritable state refuses a removal** (B-11): where the records read but cannot be
+//! written (the reserve's place is taken by a folder), the person's Remove and a terminal prune answer
 //! `StateUnwritable`, saying "purlis could not write its own records: {why}."; the folder, its
 //! branch and git's registration are in place, and no `git worktree remove` started. It never
 //! falls to the unrecorded path. And a project whose app state cannot be made refuses the
@@ -33,9 +33,11 @@ fn an_unwritable_state_refuses_a_removal() {
     purlis_core::unsteered!();
     let f = support::plane_with_clone("api");
     let folder = cut(&f.plane, "alpha", "api", "one");
+    // The intent record reads, and no mark can be written: the reserve's place is a folder.
     let (s, _) = state();
-    std::fs::create_dir_all(&s.state).unwrap();
-    std::fs::write(s.state.join("removing"), "not a folder").unwrap();
+    std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700)
+        .create(s.state.join("reserve"))
+        .unwrap();
 
     // The person's Remove.
     let (answered, said) = swept(
