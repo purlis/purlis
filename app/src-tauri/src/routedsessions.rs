@@ -96,6 +96,10 @@ pub struct RoutedSessions {
 /// A host, with the number that names it.
 type NumberedHost = (u64, Arc<dyn SessionHost>);
 
+/// A host kept with chats that stayed on a draining runner ([`Left`]): its pool, the runner it
+/// was made for where a restart asked it, and its number and itself.
+type StayedHost = (String, Option<String>, NumberedHost);
+
 /// A host left with chats that stayed on a draining runner.
 struct Left {
     pool: String,
@@ -509,18 +513,22 @@ impl RoutedSessions {
     fn ask_every_runner_of(&self, routed: &BTreeSet<String>) {
         std::thread::scope(|scope| {
             for pool in routed {
+                scope.spawn(move || match self.pool(pool) {
+                    Ok(host) => host.hold_here(),
+                    Err(why) => tracing::warn!(
+                        "purlis: pool {pool}'s runner was not asked what it left: {why}"
+                    ),
+                });
                 scope.spawn(move || {
-                    match self.pool(pool) {
-                        Ok(host) => host.hold_here(),
-                        Err(why) => tracing::warn!(
-                            "purlis: pool {pool}'s runner was not asked what it left: {why}"
-                        ),
-                    }
-                    for runner in (self.draining_of)(pool).into_iter().flatten() {
-                        if let Some((_, host)) = self.asking(pool, &runner) {
-                            host.hold_here();
+                    std::thread::scope(|each| {
+                        for runner in (self.draining_of)(pool).into_iter().flatten() {
+                            each.spawn(move || {
+                                if let Some((_, host)) = self.asking(pool, &runner) {
+                                    host.hold_here();
+                                }
+                            });
                         }
-                    }
+                    });
                 });
             }
         });
@@ -1780,47 +1788,55 @@ impl SessionHost for RoutedSessions {
 
     /// This machine's host's, and each pool's runner's, named by its pool (#3380): what the put
     /// back takes back or ends, so no browser on a runner runs on with no row or tab (#4434). A
-    /// draining runner's, kept with its chats or asked for them, are named by that runner too,
-    /// where they are taken back or ended (#8484). The draining runners asked are let go of here,
-    /// once the put back has read them.
+    /// draining runner's, kept with its chats that stayed after a restart or asked for them, are
+    /// named by that runner too, where they are taken back or ended (#8484). Each draining runner
+    /// asked is let go of here, once the put back has read it: the window's connection to that
+    /// runner keeps the link a browser taken back there goes on over.
     fn browsers_left(&self) -> Vec<crate::host::LeftBrowser> {
-        let mut hosts: Vec<(String, Option<String>, Arc<dyn SessionHost>)> =
-            lock(&self.shared.pools)
-                .iter()
-                .map(|(pool, host)| (pool.clone(), None, Arc::clone(host)))
-                .collect();
-        let kept: Vec<u64> = {
-            let left = lock(&self.shared.left);
-            hosts.extend(left.iter().map(|left| {
+        let mut left = self.here.browsers_left();
+        let named = |pool: &str, runner: Option<&str>, host: &Arc<dyn SessionHost>| {
+            host.browsers_left()
+                .into_iter()
+                .map(|browser| crate::host::LeftBrowser {
+                    pool: Some(pool.to_owned()),
+                    runner: runner.map(str::to_owned),
+                    ..browser
+                })
+                .collect::<Vec<_>>()
+        };
+        for (pool, host) in lock(&self.shared.pools).clone() {
+            left.extend(named(&pool, None, &host));
+        }
+        let stayed: Vec<StayedHost> = lock(&self.shared.left)
+            .iter()
+            .map(|left| {
                 (
                     left.pool.clone(),
                     left.runner.clone(),
-                    Arc::clone(&left.host),
+                    (left.made, Arc::clone(&left.host)),
                 )
-            }));
-            left.iter().map(|left| left.made).collect()
-        };
+            })
+            .collect();
+        for (pool, runner, (_, host)) in &stayed {
+            let browsers = named(pool, runner.as_deref(), host);
+            // Moved off a runner that began to drain during this put back: its link holds the
+            // runner's name, so a browser there is reached by neither name (#8484, left open).
+            if runner.is_none() && !browsers.is_empty() {
+                tracing::warn!(
+                    "purlis: {} browsers left on pool {pool}'s runner, which began to drain as \
+                     the window came back, are neither taken back nor ended",
+                    browsers.len()
+                );
+                continue;
+            }
+            left.extend(browsers);
+        }
         let asked = std::mem::take(&mut *lock(&self.shared.asked));
-        hosts.extend(
-            asked
-                .into_iter()
-                .filter(|(_, (made, _))| !kept.contains(made))
-                .map(|(named, (_, host))| {
-                    let pool = named.split('/').next().unwrap_or_default().to_owned();
-                    (pool, Some(named), host)
-                }),
-        );
-        let mut left = self.here.browsers_left();
-        for (pool, runner, host) in hosts {
-            left.extend(
-                host.browsers_left()
-                    .into_iter()
-                    .map(|browser| crate::host::LeftBrowser {
-                        pool: Some(pool.clone()),
-                        runner: runner.clone(),
-                        ..browser
-                    }),
-            );
+        for (runner, (made, host)) in asked {
+            if !stayed.iter().any(|(_, _, (kept, _))| *kept == made) {
+                let pool = runner.split('/').next().unwrap_or_default();
+                left.extend(named(pool, Some(&runner), &host));
+            }
         }
         left
     }

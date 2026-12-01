@@ -2076,8 +2076,9 @@ mod hosted {
 
         /// **Ends browser `program`, left in the host by a window before this one and taken back
         /// by nothing** (#2025), in the project at `root`, on the runner of `pool` where one is
-        /// named (#3380, #4434), or on its draining `runner` (#8484): closed over the link the project is held on there, or stopped by
-        /// its id where a close did not end it. Its end is never followed: it was never listed.
+        /// named (#3380, #4434), or on its draining `runner` (#8484): closed over the link the
+        /// project is held on there, or stopped by its id where a close did not end it. Its end
+        /// is never followed: it was never listed.
         pub(crate) fn end_left(
             &self,
             root: &Path,
