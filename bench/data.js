@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796102755820,
+  "lastUpdate": 1796102865923,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -64008,6 +64008,48 @@ window.BENCHMARK_DATA = {
             "value": 101.16303500000001,
             "unit": "ms",
             "extra": "median of 5 runs: 99.062, 100.274, 101.163, 101.199, 102.547 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "72810201f44e6f50cce615ff60001eac31b9cda9",
+          "message": "K0's composed story fits WebKit's budget: rows read their inset once per list (#8468) (#8478)\n\n* Temporary: time K0's play step by step and repeat it in WebKit (#8468)\n\nA diagnostic commit, taken out before merge: each step of the composed\nplay logs how long it took, and webkit shard 1 runs the story five times\nover in every WebKit cell, so the run that is red says where the time\ngoes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PZQ22R3VSD7EZ1AR3N9PMT\nPurlis-Persona: steward\n\n* Take back the CI step: a chat may not push CI files (#8468)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PZQ22R3VSD7EZ1AR3N9PMT\nPurlis-Persona: steward\n\n* Temporary: K0's play three more times in every cell (#8468)\n\nTaken out before merge. One run of the stories then shows whether the\nplay passes every time in WebKit.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PZQ22R3VSD7EZ1AR3N9PMT\nPurlis-Persona: steward\n\n* Temporary: time the gaps between K0's plays, one repeat without axe (#8468)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PZQ22R3VSD7EZ1AR3N9PMT\nPurlis-Persona: steward\n\n* K0's rows read their inset once per list, not each (#8468)\n\nEach of the 168 rows called denseRowInset() on every render, and each\ncall adds a probe to the page and reads its computed style: about 340\nforced style recalculations of a large page per draw. In WebKit that\ncost ~6.5 s before the play started and 300-400 ms on every click, Enter\nand Esc, which with axe put the story past its 15 s budget. The list now\nreads it once per draw and hands it to its rows. No assertion changes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PZQ22R3VSD7EZ1AR3N9PMT\nPurlis-Persona: steward\n\n* Take out the diagnostics: K0's step timings and its repeat copies (#8468)\n\nThey showed where WebKit's time went and that the fix holds: on the\nfixed commit, 64 runs of the play in shard 9 (16 cells x 4) all passed,\nthe slowest in 3.9 s, against 10-12 s per run before it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PZQ22R3VSD7EZ1AR3N9PMT\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T04:48:15Z",
+          "tree_id": "ac622a5cbeff1632aebf85b0a5ab0dce50f22524",
+          "url": "https://github.com/purlis/purlis/commit/72810201f44e6f50cce615ff60001eac31b9cda9"
+        },
+        "date": 1796102856180,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.563734,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.538, 0.551, 0.564, 0.564, 0.568 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.239101499999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.121, 16.231, 16.239, 16.308, 16.415 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.8087105,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.664, 100.515, 100.809, 101.287, 102.578 ms"
           }
         ]
       }
