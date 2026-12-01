@@ -1278,25 +1278,53 @@ mod hosted {
         /// The link browser `program` of the project at `at` on a pool was started over, while it
         /// is open (#4248).
         fn link_it_started_over(&self, at: &At, program: &str) -> Option<Arc<HostLink>> {
-            let reached_as = at.reached_as()?;
             let on = *self.projects().get(at)?.on.get(program)?;
-            self.connection
-                .to_a_pool(reached_as)
-                .links_of(&at.root)
+            self.links_reaching(at)
                 .into_iter()
                 .find(|link| link.id() == on)
         }
 
-        /// The link the project at `at` is held on, waiting at most `within`: its root's own on
-        /// this machine's host, or the one its host relays to the pool's runner (#2050).
-        fn link_at(&self, at: &At, within: Duration) -> Result<Arc<HostLink>, String> {
-            match at.reached_as() {
-                Some(reached_as) => self
-                    .connection
-                    .to_a_pool(reached_as)
-                    .of_project(&at.root, within),
-                None => self.connection.of_project(&at.root, within),
+        /// Every link open now for the project at `at` on a pool: those under the name the window
+        /// reaches its runner by, and, on a draining runner, each under the pool's own name that
+        /// reached it (#8506). A host routing moved off a runner that began to drain during the
+        /// put back keeps its link to that runner under the pool's name, and a link under the
+        /// runner's own would be refused it (#4271).
+        fn links_reaching(&self, at: &At) -> Vec<Arc<HostLink>> {
+            let Some(reached_as) = at.reached_as() else {
+                return Vec::new();
+            };
+            let mut links = self.connection.to_a_pool(reached_as).links_of(&at.root);
+            if let (Some(pool), Some((_, runner))) = (
+                at.pool.as_deref(),
+                at.runner.as_deref().and_then(|named| named.split_once('/')),
+            ) {
+                links.extend(
+                    self.connection
+                        .to_a_pool(pool)
+                        .links_of(&at.root)
+                        .into_iter()
+                        .filter(|link| link.reached_runner() == Some(runner)),
+                );
             }
+            links
+        }
+
+        /// The link the project at `at` is held on, waiting at most `within`: its root's own on
+        /// this machine's host, or the one its host relays to the pool's runner (#2050). On a
+        /// draining runner, one open to it already, under either name, before one is dialled
+        /// (#8506).
+        fn link_at(&self, at: &At, within: Duration) -> Result<Arc<HostLink>, String> {
+            let Some(reached_as) = at.reached_as() else {
+                return self.connection.of_project(&at.root, within);
+            };
+            if at.runner.is_some()
+                && let Some(link) = self.links_reaching(at).into_iter().next()
+            {
+                return Ok(link);
+            }
+            self.connection
+                .to_a_pool(reached_as)
+                .of_project(&at.root, within)
         }
 
         /// The link of each pool the window started a browser on that is open now: a runner
@@ -1310,11 +1338,14 @@ mod hosted {
                 .collect();
             pools
                 .iter()
-                .filter_map(|at| at.reached_as().map(|reached_as| (at, reached_as)))
-                .flat_map(|(at, reached_as)| {
-                    self.connection.to_a_pool(reached_as).links_of(&at.root)
+                .flat_map(|at| self.links_reaching(at))
+                // A link left on a draining runner under the pool's name reaches it for both.
+                .fold(Vec::new(), |mut links: Vec<Arc<HostLink>>, link| {
+                    if !links.iter().any(|one| one.id() == link.id()) {
+                        links.push(link);
+                    }
+                    links
                 })
-                .collect()
         }
 
         /// **Who drives `program`, as the host lists it**, kept where this window has not said
@@ -2138,10 +2169,7 @@ mod hosted {
             };
             let mut ended = 0;
             for (at, held) in held {
-                let links = match at.reached_as() {
-                    Some(reached_as) => self.connection.to_a_pool(reached_as).links_of(&at.root),
-                    None => Vec::new(),
-                };
+                let links = self.links_reaching(&at);
                 let Some(link) = self
                     .link_at(&at, Duration::ZERO)
                     .ok()

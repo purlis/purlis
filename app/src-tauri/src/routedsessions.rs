@@ -1846,13 +1846,14 @@ impl SessionHost for RoutedSessions {
             })
             .collect();
         for (pool, runner, (_, host)) in &stayed {
+            // Moved off a runner that began to drain during this put back (#8506): named by the
+            // runner its link reached, and reached over that link, which holds the pool's name.
+            let runner = runner.clone().or_else(|| host.stayed_on());
             let browsers = named(pool, runner.as_deref(), host);
-            // Moved off a runner that began to drain during this put back: its link holds the
-            // runner's name, so a browser there is reached by neither name (#8506).
             if runner.is_none() && !browsers.is_empty() {
                 tracing::warn!(
                     "purlis: {} browsers left on pool {pool}'s runner, which began to drain as \
-                     the window came back, are neither taken back nor ended",
+                     the window came back and named no runner, are neither taken back nor ended",
                     browsers.len()
                 );
                 continue;

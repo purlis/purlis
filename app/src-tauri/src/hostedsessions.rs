@@ -6220,6 +6220,15 @@ impl SessionHost for HostedSessions {
         }
     }
 
+    fn stayed_on(&self) -> Option<String> {
+        let link = lock(&self.stays_on).clone()?;
+        Some(format!(
+            "{}/{}",
+            self.connection.pool()?,
+            link.reached_runner()?
+        ))
+    }
+
     /// While a runner of the pool drains, neither's fetch removes what only the other has
     /// (#4248).
     fn fetch_back(&self, workspace: &str, pool: &str) -> Vec<String> {

@@ -768,6 +768,167 @@ fn a_browser_left_on_a_draining_runner_no_chat_comes_back_on_reaches_the_put_bac
     );
 }
 
+/// A window before this one started a browser on pool `builds`'s runner, and the restarted window
+/// holds the project there: through the person's shell it takes back where `beside_a_shell`, else
+/// as it asks the pool what it left (#8485). Then the runner begins to drain and a chat starts
+/// during the put back, so routing moves the project's next chats to the pool's runner now, and
+/// the host it held stays on the draining runner, its link under the pool's name (#8506).
+fn a_browser_left_as_its_runner_began_to_drain(
+    pool: &Pool,
+    root: &Path,
+    runtime: &tokio::runtime::Runtime,
+    beside_a_shell: bool,
+) -> LeftThere {
+    let program = a_runner_browser(&pool.connection, root);
+    let their_shell = Opening {
+        size: SIZE,
+        ..Opening::default()
+    };
+    let stayed = beside_a_shell.then(|| {
+        routed_as_the_app(&pool.connection, root)
+            .open(None, &their_shell, &|_| {})
+            .expect("it starts on the runner")
+    });
+    let window = pool.window_restarts(runtime);
+    let sessions = restarted(pool, &window, root);
+    match stayed {
+        Some(stayed) => {
+            until("the runner gives its chat back", || {
+                sessions.left_running_in(stayed, None)
+            });
+            sessions.reattach(stayed, &|_| {}).expect("taken back");
+        }
+        None => sessions.close_what_was_not_reattached(),
+    }
+
+    pool.follows();
+    let moved_on = sessions
+        .open(None, &their_shell, &|_| {})
+        .expect("a start during the put back runs on the pool's runner now");
+    until("the pool's runner now runs it", || {
+        pool.new.ran().len() == 1
+    });
+    assert_eq!(sessions.pool_of(moved_on).as_deref(), Some(OLD));
+    if beside_a_shell {
+        sessions.close_what_was_not_reattached();
+    }
+    let left = sessions.browsers_left();
+    LeftThere {
+        window,
+        _sessions: sessions,
+        program,
+        left,
+    }
+}
+
+/// **A browser on a runner that began to drain during the put back reaches it named by that
+/// runner** (#8506): the host routing moved off it holds its link under the pool's name, and the
+/// browser is handed over by the runner it runs on, not left out, nor named by the pool's runner
+/// now.
+#[test]
+fn a_browser_on_a_runner_that_began_to_drain_during_the_put_back_reaches_it_named_by_that_runner() {
+    let runtime = a_runtime();
+    for beside_a_shell in [true, false] {
+        let pool = Pool::on(&runtime);
+        let (_dir, root) = a_project();
+
+        let there =
+            a_browser_left_as_its_runner_began_to_drain(&pool, &root, &runtime, beside_a_shell);
+
+        assert_eq!(
+            placed(&there.left),
+            [(
+                Some("builds"),
+                Some("builds/builds"),
+                there.program.as_str()
+            )],
+            "beside a shell {beside_a_shell}"
+        );
+    }
+}
+
+/// **A browser on a runner that began to drain during the put back, which nothing takes back, is
+/// ended there** (#8506): over the link the host routing moved off it already holds, since a link
+/// of the runner's own name would be refused.
+#[test]
+fn a_browser_on_a_runner_that_began_to_drain_during_the_put_back_is_ended_there() {
+    use crate::chatbrowsers::{AsPersona, Back, ChatBrowsers, Driver};
+    let runtime = a_runtime();
+    for beside_a_shell in [true, false] {
+        let pool = Pool::on(&runtime);
+        let (_dir, root) = a_project();
+        let there =
+            a_browser_left_as_its_runner_began_to_drain(&pool, &root, &runtime, beside_a_shell);
+        let driver: Arc<dyn Driver> = Arc::new(crate::browsers::WindowBrowsers::new(Arc::clone(
+            &there.window,
+        )));
+        assert!(
+            !pool.old_browsers.started()[0].shown().stopped,
+            "it runs on the draining runner until the put back"
+        );
+
+        crate::chatbrowsers::take_back_from(
+            there.left,
+            &Back {
+                open: &|_| None,
+                as_persona: &|_| AsPersona::default(),
+                may_log_in: &|_, _| Ok(()),
+            },
+            &ChatBrowsers::default(),
+            Some(&driver),
+            &root,
+        );
+
+        until(
+            &format!("it is ended on the draining runner, beside a shell {beside_a_shell}"),
+            || pool.old_browsers.started()[0].shown().stopped,
+        );
+    }
+}
+
+/// **A browser on a runner that began to drain during the put back is taken back there** (#8506):
+/// driven over the link the host routing moved off it holds, its chip still naming its pool.
+#[test]
+fn a_browser_on_a_runner_that_began_to_drain_during_the_put_back_is_taken_back_and_driven_there() {
+    use crate::chatbrowsers::Driver as _;
+    let runtime = a_runtime();
+    for beside_a_shell in [true, false] {
+        let pool = Pool::on(&runtime);
+        let (_dir, root) = a_project();
+        let there =
+            a_browser_left_as_its_runner_began_to_drain(&pool, &root, &runtime, beside_a_shell);
+        let browsers = crate::browsers::WindowBrowsers::new(Arc::clone(&there.window));
+        let [left] = there.left.as_slice() else {
+            panic!(
+                "one browser is left beside a shell {beside_a_shell}: {:?}",
+                there.left
+            );
+        };
+
+        browsers.taken_back(
+            &root,
+            left.pool.as_deref(),
+            left.runner.as_deref(),
+            &left.browser.program,
+        );
+        let browsed = browsers.act(
+            &there.program,
+            "c-2",
+            purlis_session_protocol::browsing::Act::Pages,
+            purlis_session_protocol::browsing::BrowserReach::default(),
+        );
+
+        assert_eq!(browsers.pool_of(&there.program).as_deref(), Some("builds"));
+        assert!(
+            browsed
+                .expect("its act reaches it on the draining runner")
+                .settled,
+            "beside a shell {beside_a_shell}"
+        );
+        assert_eq!(pool.old_browsers.started()[0].shown().acts.len(), 1);
+    }
+}
+
 /// **A restart never wakes a pool's runner that does not run now** (#8485, #2051): one no chat came
 /// back on is not asked what it left, so no link to it is made, which would start a suspended
 /// runner and keep it from suspending again. What it runs stays for a window that finds it running.
