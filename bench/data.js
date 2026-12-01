@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796094715440,
+  "lastUpdate": 1796095750738,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -63840,6 +63840,48 @@ window.BENCHMARK_DATA = {
             "value": 102.410654,
             "unit": "ms",
             "extra": "median of 5 runs: 101.532, 101.907, 102.411, 102.477, 102.590 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "054200cdd2c2b662a9139b8b9967910ea83a8582",
+          "message": "Runners: a link that runs out of its pool's answer wait offers to raise it, as a start does (#8494) (#8505)\n\n* Runners: a link that runs out of its pool's answer wait offers to raise it, as a start does (#8494)\n\nA link to a runner held to the pool's \"Longest wait for a runner's answer\"\n(#4470) still said only LATE when that wait ran out. It now says what a\nstart says (ANSWER_LATE and the limit's sentence, with what to raise it\nto) and keeps the hit for the attempt, through one function, answer_late,\nwhich the profile keep's late_said now uses too. Waits of purlis's own\n(the first link, a look's, all of a profile's keeps, a carried redirect)\nstill say LATE and offer nothing. A sign-in's start, heard on a thread of\nits own, says it on the asking thread, and pool_sign_in_start now answers\na LimitRefused, so the sign-in strip draws the raise.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QDKB7NR6GZNYGYMQNVWXWA\nPurlis-Persona: steward\n\n* Runners: a link swallowed on a start's way offers nothing beside its refusal (#8494)\n\nFrom the review: the tidy before a start and a runner's version asked for the\nSign-ins step run their link in an attempt of their own, so a wait they ran\nout of, logged and passed over, is not offered beside an unrelated refusal.\nA link reads its pool's limits once, for its wait and its offer alike, and\nthe asking thread waits a moment past a sign-in's own deadlines, so the\npool's wait is what it hears.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QDKB7NR6GZNYGYMQNVWXWA\nPurlis-Persona: steward\n\n* Runners: the sign-in's start and a passed-over link are tested end to end (#8494)\n\nFrom the review of #8505:\n- HEARD_AFTER is sorted as purlis's own tuning in every_named_limit.\n- copy.rust.test.ts names LimitRefused::from as carrying the words it is handed.\n- passed_over runs a link whose failure is logged in an attempt of its own (the\n  tidy before a start, pool profiles' tidy, the runner's version); a test shows\n  its hit no longer rides beside an unrelated refusal, red without it.\n- sign_in_on's link is a seam (sign_in_over, signing_in_on): a test drives it\n  against a stand-in runner that never answers start_sign_in, with a first link\n  that takes its whole wait; it fails with HEARD_AFTER at zero or the start's\n  wait said as LATE.\n- The wait comes from core's runners::answer_wait_in, which longest_answer_of\n  uses too.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QDKB7NR6GZNYGYMQNVWXWA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T02:46:16Z",
+          "tree_id": "f938f909c58b205d0ace251bd9f5b95781f40e9c",
+          "url": "https://github.com/purlis/purlis/commit/054200cdd2c2b662a9139b8b9967910ea83a8582"
+        },
+        "date": 1796095741275,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6909915,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.683, 0.683, 0.691, 0.692, 0.693 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.738476499999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.635, 16.700, 16.738, 16.788, 16.878 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.587207,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.373, 101.436, 101.587, 101.852, 102.457 ms"
           }
         ]
       }
