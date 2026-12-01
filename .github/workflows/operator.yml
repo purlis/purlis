@@ -42,9 +42,6 @@ on:
       - crates/purlis-core/src/profilestore/sign_in*
       - crates/purlis-cli/src/main.rs
       - crates/purlis-core/tests/it/a_chat_runs_on_a_cluster_runner_through_kubectl_exec.rs
-      # The desktop's host relaying a window to that runner, which those tests drive (#8488).
-      - crates/host/src/relay*
-      - crates/host/src/routing*
       - crates/purlis-core/tests/it/a_chat_mints_on_a_cluster_runner_with_its_desktop_away.rs
       # A short task's runner of its own, from its claim to its release (#4569).
       - crates/purlis-core/src/codelink*
@@ -94,9 +91,6 @@ on:
       - crates/purlis-core/src/profilestore/sign_in*
       - crates/purlis-cli/src/main.rs
       - crates/purlis-core/tests/it/a_chat_runs_on_a_cluster_runner_through_kubectl_exec.rs
-      # The desktop's host relaying a window to that runner, which those tests drive (#8488).
-      - crates/host/src/relay*
-      - crates/host/src/routing*
       - crates/purlis-core/tests/it/a_chat_mints_on_a_cluster_runner_with_its_desktop_away.rs
       # A short task's runner of its own, from its claim to its release (#4569).
       - crates/purlis-core/src/codelink*
