@@ -491,9 +491,11 @@ pub(crate) async fn chats_skills(
     sessions: Vec<u32>,
 ) -> Result<Vec<ChatSkillsOf>, String> {
     let held = planes.held(&plane)?;
-    crate::answer("chats_skills", "reading the open chats' skills", move || {
-        Ok(skills_of_each(&held, &sessions))
-    })
+    crate::answer(
+        "chats_skills",
+        "reading the open chats' skills",
+        move || Ok(skills_of_each(&held, &sessions)),
+    )
     .await
 }
 

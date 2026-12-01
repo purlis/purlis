@@ -374,8 +374,7 @@ export function useChatSkillSets(
     (sessions: readonly number[]) => {
       const read = ++reads.current;
       for (const session of sessions) asked.current.set(session, read);
-      void commands
-        .chatsSkills(plane, [...sessions])
+      void askRead(READS.chatsSkills(plane, [...sessions]))
         .then((said) => {
           if (said.status !== "ok") return;
           for (const one of said.data)
