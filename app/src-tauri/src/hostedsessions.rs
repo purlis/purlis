@@ -165,6 +165,8 @@ fn who_is_open_in(chats: Vec<session::OpenChat>) -> OpenChats {
                         id: chat.chat.clone()?,
                         chat: Some(chat.number),
                         back: true,
+                        // The host keeps no chat's title: only the window shows one.
+                        title: None,
                     })
                 })
                 .collect(),

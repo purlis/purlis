@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use purlis_core::dispatchplace::{HostUnknown, OpenChats};
 use purlis_core::forge::budget::{Time, VirtualClock};
 use purlis_core::sweep::sweeper::WhoIsOpen;
-use purlis_core::sweep::{Folder, Kept, Limits, Swept, Trigger};
+use purlis_core::sweep::{Folder, Kept, Limits, Removal, Swept, Trigger};
 use purlis_host::Hosting;
 use purlis_host::standin::StandIns;
 use purlis_session_protocol::session::{self, Answer, OpenChat};
@@ -294,11 +294,22 @@ fn a_session_host_project_s_open_chats_are_known() {
     assert_eq!(known.unknown_why, None);
     held.hand_to_sweeper(Trigger::ProjectOpened, every_folder());
     let swept = until_run(&clock, &held, 2);
-    assert_eq!(proposed(&swept), [on_base()], "the first folder is judged");
+    // The second is listed as held by the chat standing in it, never as one that may go
+    // (F1.1, D28.6): only the first is judged as finished and free.
+    assert_eq!(proposed(&swept), [on_base(), second()]);
+    let second_stands = swept
+        .proposed
+        .iter()
+        .find(|(at, _)| *at == second())
+        .map(|(_, removal)| removal.clone());
     assert_eq!(
-        swept.kept,
-        [(second(), Kept::Held("an open chat stands in it".to_owned()))]
+        second_stands,
+        Some(Removal::Held {
+            by: "a chat".to_owned()
+        }),
+        "the second folder is held by the chat standing in it"
     );
+    assert!(swept.kept.is_empty(), "{swept:?}");
 
     // The host restarts: not known again until the project is held there and it answers.
     host.restarted();

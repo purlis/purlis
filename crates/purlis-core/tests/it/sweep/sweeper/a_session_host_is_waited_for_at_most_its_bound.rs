@@ -37,6 +37,7 @@ fn one_chat() -> OpenChats {
             id: "01CHAT".to_owned(),
             chat: Some(3),
             back: true,
+            title: None,
         }]),
         stand_at: vec!["/p/f".into()],
         ..OpenChats::nobody()
