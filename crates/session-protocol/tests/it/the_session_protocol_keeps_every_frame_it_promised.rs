@@ -66,7 +66,8 @@
 //! branches and snapshots a runner holds of one repository, which a send after a hold again
 //! leaves out (#7866, id 224), and 1.101's start a relay sent on and had no answer to, refused as
 //! not answered (#3833, id 225), and 1.103's send naming its bundle's length, refused where it
-//! came short (#3070, id 226).
+//! came short (#3070, id 226), and 1.104's chats open in a held project, named, minted and
+//! ended (H1.1, id 227).
 //! 1.35 adds no frame of the
 //! control lane: its origin frame is a browser view's bytes, held by
 //! `a_browser_views_bytes_are_whole_frames_however_they_are_cut.rs` (#2300). Each must read back
