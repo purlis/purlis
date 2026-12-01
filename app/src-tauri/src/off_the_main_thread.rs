@@ -259,6 +259,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "pool_setup_standing",
             "project_harness_declarations",
             "project_read_only",
+            "repos_model",
             "sandbox_kept_blocked",
             "session_record",
             "task_folder_shared",
@@ -1171,6 +1172,10 @@ mod held_open;
 #[cfg(test)]
 #[path = "off_the_main_thread/tests/lane_writes.rs"]
 mod lane_writes;
+
+#[cfg(test)]
+#[path = "off_the_main_thread/tests/repos_model_times.rs"]
+mod repos_model_times;
 
 #[cfg(test)]
 #[path = "off_the_main_thread/tests/startup.rs"]

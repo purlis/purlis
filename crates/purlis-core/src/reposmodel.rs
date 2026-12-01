@@ -39,6 +39,9 @@ pub struct ReposModel {
     /// One counter per plane, stepping by one with each event (design §7.2).
     #[cfg_attr(feature = "specta", specta(type = u32))]
     pub generation: u64,
+    /// [`crate::sweep::view_is_mounted`], carried so the window reads it from the model and
+    /// keeps no constant of its own (R-625, D24.4).
+    pub view_is_mounted: bool,
 }
 
 /// **One filesystem that holds folders** (design §5.4).
@@ -83,8 +86,16 @@ pub struct WaitingTask {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MergeWatchState {
-    Ok { read_at: Timestamp },
-    Failing { since: Timestamp, why: String },
+    /// No merge watch has run: the window shows it as not read. Phase 1 answers this until
+    /// phase 2's C2 starts the watch (D28.11).
+    NotYet,
+    Ok {
+        read_at: Timestamp,
+    },
+    Failing {
+        since: Timestamp,
+        why: String,
+    },
 }
 
 /// **The first sweep's proposal** (design §3.8).
