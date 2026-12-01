@@ -691,6 +691,11 @@ impl Connection {
                 link.end_off_its_runner(at(link.reached_runner()));
             }
         }
+        // Forgetting a pool is not its runner going: none of its chats is said to have ended
+        // with it, though a link's end, heard on another thread, was recorded first (#8488).
+        if forgotten {
+            return;
+        }
         let of_it = lock(&self.pools).get(pool).cloned();
         if let Some(of_it) = of_it {
             of_it.runner_went(&at, None);
