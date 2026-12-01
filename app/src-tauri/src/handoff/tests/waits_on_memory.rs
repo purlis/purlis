@@ -431,3 +431,65 @@ fn a_wait_on_memory_of_a_start_token_already_waiting_is_not_added_twice() {
         "another chat's token and no token are their own"
     );
 }
+
+/// #8412: a dispatch that waited on memory and then started is kept under its start token as
+/// any start is, for [`purlis_core::dispatchstart::KEPT_FOR`]: the same dispatch run again is
+/// answered with the task it started, never "waiting on memory" while that task runs, and
+/// starts nothing more.
+#[test]
+fn a_dispatch_started_once_memory_freed_is_found_by_its_token_and_starts_nothing_more() {
+    let (_plane, _host, _planes, id, held, asking) = short_with_a_steward();
+    let tickets = Tickets::default();
+    let token = "0123456789abcdef0123456789abcdef";
+    let said = dispatch_with_its_token(&held, &id, &tickets, asking, None, "tidy up", token);
+    assert!(matches!(said, Answer::WaitingOnMemory { .. }), "{said:?}");
+    memory_is(&held, Memory::Enough);
+    let started = Mutex::new(None);
+    memory_freed(&held, &id, Instant::now(), &|it| {
+        *started.lock().unwrap() = Some(it.session);
+    });
+    let started = started.into_inner().unwrap().expect("it started");
+    let before = held.chats().open_now().len();
+
+    let again = dispatch_with_its_token(&held, &id, &tickets, asking, None, "tidy up", token);
+
+    let Answer::Dispatched {
+        chat,
+        note: Some(note),
+        ..
+    } = &again
+    else {
+        panic!("answered the task it started: {again:?}");
+    };
+    assert_eq!(*chat, started);
+    assert!(note.contains("nothing more was started"), "{note}");
+    assert_eq!(held.chats().open_now().len(), before, "no second task");
+}
+
+/// #8412: a dispatch that waited on memory past the bound and was given up is no longer
+/// answered "waiting on memory" for its token: run again, it is decided afresh, and waits
+/// again while memory is short.
+#[test]
+fn a_dispatch_given_up_on_memory_run_again_with_its_token_is_decided_afresh() {
+    let (_plane, _host, _planes, id, held, asking) = short_with_a_steward();
+    let tickets = Tickets::default();
+    let token = "0123456789abcdef0123456789abcdef";
+    let said = dispatch_with_its_token(&held, &id, &tickets, asking, None, "tidy up", token);
+    assert!(matches!(said, Answer::WaitingOnMemory { .. }), "{said:?}");
+    memory_freed(
+        &held,
+        &id,
+        Instant::now() + MEMORY_WAIT + std::time::Duration::from_secs(1),
+        &nothing_opens,
+    );
+    assert_eq!(not_started(&held), listed("gave-up-on-memory", "tidy up"));
+
+    let again = dispatch_with_its_token(&held, &id, &tickets, asking, None, "tidy up", token);
+
+    assert!(matches!(again, Answer::WaitingOnMemory { .. }), "{again:?}");
+    assert_eq!(
+        held.held_dispatches().on_memory_listed().len(),
+        1,
+        "it waits again: the given-up one is not answered for it"
+    );
+}
