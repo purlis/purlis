@@ -294,6 +294,12 @@ pub struct Swept {
     /// Each other folder, and why it stays.
     pub kept: Vec<(Folder, Kept)>,
     pub failed: Vec<(Folder, Failure)>,
+    /// **Each folder's `git status --ignored` reading**, as the run read it (design §5.1,
+    /// review3 I8): the paths git ignores there, a folder ignored whole as one entry
+    /// (`target/`). The measure names its build outputs from it
+    /// ([`crate::measure::outputs`]) and so starts no git of its own. Only a folder that is
+    /// there and that git answered for is in it.
+    pub ignored: std::collections::BTreeMap<Folder, Vec<String>>,
 }
 
 impl Swept {

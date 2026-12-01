@@ -113,6 +113,19 @@ pub fn build_outputs_in(folder: &Path, ignored: &[String]) -> Vec<(PathBuf, Kind
         .collect()
 }
 
+/// **Where `folder` is, and its build outputs among `ignored`**, the sweep's own reading of it
+/// ([`crate::sweep::Swept::ignored`]): no git starts. `None` where it names no folder purlis
+/// could hold.
+pub fn outputs(
+    plane: &Path,
+    folder: &crate::sweep::Folder,
+    ignored: &[String],
+) -> Option<(PathBuf, Vec<(PathBuf, Kind)>)> {
+    let path = crate::worktree::path_for(plane, &folder.ws, &folder.repo, &folder.piece).ok()?;
+    let outputs = build_outputs_in(&path, ignored);
+    Some((path, outputs))
+}
+
 /// **How big some paths of one folder are, in KiB, from one walk** (R-243, design §5.4).
 ///
 /// `paths[0]` is the folder; the rest are inside it. The answer has one figure per path, in
