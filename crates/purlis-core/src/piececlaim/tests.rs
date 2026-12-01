@@ -48,6 +48,7 @@ fn live(id: &str, chat: u32) -> Live {
         id: id.to_owned(),
         chat: Some(chat),
         back: true,
+        title: None,
     }
 }
 
@@ -223,6 +224,7 @@ fn a_holder_still_being_brought_back_without_a_number_is_said_so() {
         id: FIRST.to_owned(),
         chat: None,
         back: false,
+        title: None,
     }];
     let Writer::Refused(why) = write_as(&root, Some(SECOND), &coming) else {
         panic!("not refused");
@@ -449,6 +451,7 @@ fn a_holder_of_the_lock(
             "alpha",
             Some(&who),
             std::time::Duration::from_secs(1),
+            jiff::Timestamp::now(),
         )
         .unwrap();
         taken.send(()).unwrap();

@@ -144,13 +144,12 @@ pub(crate) fn send(
                 said
             })
         });
-        sent.map_err(|why| match not_sent.take() {
-            // The host's own words, kept as its refusal where it was one.
-            Some(host) => NotSent {
-                why: why.to_string(),
-                refused: host.refused,
-            },
-            None => NotSent::from(why.to_string()),
+        // The host's own words, kept as its refusal where it was one: that alone decides a send
+        // made again whole. Its cause and a Cancel are said already, on the step's line
+        // (`send_in_its_step`) and in its words, so nothing here carries them (#8498).
+        sent.map_err(|why| NotSent {
+            refused: not_sent.take().is_some_and(|host| host.refused),
+            ..NotSent::from(why.to_string())
         })
     };
     // A send that leaves out what the runner held last may be refused where the runner no

@@ -1748,6 +1748,15 @@ impl Kubectl {
         .map(|_| ())
     }
 
+    /// **Whether the Claim `namespace`/`name`'s runner is idle now** (#8485), as its `Idle`
+    /// condition says, read and nothing written: what a restart asks before it links to a runner
+    /// no chat came back on, which it never wakes. `false` for a Claim that is not there.
+    pub fn is_idle(&self, namespace: &str, name: &str) -> Result<bool, Refused> {
+        Ok(self
+            .claim_json(namespace, name)?
+            .is_some_and(|held| idle_since(&held).is_some()))
+    }
+
     /// **Asks the operator to run the Claim `namespace`/`name`'s idle runner again** (#3980), where
     /// its `Idle` condition says it is suspended: the condition's own time is the word, so this
     /// says nothing of any later suspension. Nothing is written otherwise.

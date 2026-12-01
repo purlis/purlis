@@ -64,7 +64,7 @@ const MOST_PLACES: usize = 8;
 /// command by such a name whatever an alias of it says, so an unsandboxed chat's guard reads no
 /// alias for them ([`alias_of`]).
 #[rustfmt::skip]
-const GITS_OWN: &[&str] = &[
+pub(crate) const GITS_OWN: &[&str] = &[
     "add", "am", "annotate", "apply", "archive", "backfill", "bisect", "blame", "branch",
     "bugreport", "bundle", "cat-file", "check-attr", "check-ignore", "check-mailmap",
     "check-ref-format", "checkout", "checkout-index", "cherry", "cherry-pick", "clean", "clone",

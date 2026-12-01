@@ -8,7 +8,14 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { HeldActAsks, HeldActRow, onceMoreSaid } from "./HeldActAsks";
 import { asksMoved } from "./asks";
 import type { HeldActShown } from "./bindings";
-import { CI_PUSH, EVERY_KIND, FORK, RELEASE, TAG } from "./HeldActAsks.fixtures";
+import {
+  CI_PUSH,
+  CI_PUSH_NEEDS_SIGN_IN,
+  EVERY_KIND,
+  FORK,
+  RELEASE,
+  TAG,
+} from "./HeldActAsks.fixtures";
 
 /**
  * **Held forge acts in Asks** (one login F2; ADR 0128 D8): each ask shows every field the digest
@@ -23,6 +30,77 @@ afterEach(() => {
 
 const PLANE = "/home/dev/plane";
 const noop = () => undefined;
+
+describe("a CI-file push that waits on the second sign-in (#8265)", () => {
+  it("says why, holds the push, and its Allow CI files starts that account's second sign-in", async () => {
+    const sent: { cmd: string; args: Record<string, unknown> }[] = [];
+    mockIPC((cmd, args) => {
+      sent.push({ cmd, args: (args ?? {}) as Record<string, unknown> });
+      if (cmd === "forge_ci_permission_start") return new Promise(() => undefined);
+      return null;
+    });
+    const onPress = vi.fn();
+    render(
+      <ul>
+        <HeldActRow act={CI_PUSH_NEEDS_SIGN_IN} onPress={onPress} onCancel={noop} onDont={noop} />
+      </ul>,
+    );
+    expect(
+      screen.getByText(/waits on the sign-in that allows CI files for octocat on github\.com/),
+    ).toBeTruthy();
+    const push = screen.getByRole("button", { name: "Push the branch" });
+    expect(push).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Allow CI files" }));
+    expect(await screen.findByRole("dialog", { name: /Allow CI files/ })).toBeTruthy();
+    await waitFor(() =>
+      expect(sent.find((one) => one.cmd === "forge_ci_permission_start")?.args).toMatchObject({
+        accountId: "01ACCOUNT",
+      }),
+    );
+    expect(onPress).not.toHaveBeenCalled();
+  });
+
+  it("offers no second sign-in on a push whose sign-in is there", () => {
+    render(
+      <ul>
+        <HeldActRow act={CI_PUSH} onPress={noop} onCancel={noop} onDont={noop} />
+      </ul>,
+    );
+    expect(screen.queryByRole("button", { name: "Allow CI files" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Push the branch" })).toBeEnabled();
+  });
+
+  it("a push no sign-in can make keeps its press, and the press withdraws it with the reason", async () => {
+    const user = userEvent.setup();
+    // The core waits on no sign-in for an account whose everyday sign-in holds the workflow
+    // permission: the row has no ci_sign_in, and only its press can withdraw it.
+    const notOffered: HeldActShown = { ...CI_PUSH, ci_sign_in: null };
+    const withdrawn =
+      "A push that changes CI files is not offered: this account's everyday sign-in already holds the workflow permission, so purlis does not push CI files for it: push this one from your own terminal.";
+    let presses = 0;
+    mockIPC((cmd) => {
+      if (cmd === "held_acts_waiting") return presses > 1 ? [] : [notOffered];
+      if (cmd === "press_held_act") {
+        presses += 1;
+        if (presses === 1) return { step: "asks-once-more", shown: notOffered, nonce: "n" };
+        throw withdrawn;
+      }
+      return undefined;
+    });
+    render(<HeldActAsks plane={PLANE} />);
+    const push = await screen.findByRole("button", { name: "Push the branch" });
+    expect(push).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Allow CI files" })).toBeNull();
+    expect(screen.queryByText(/waits on the sign-in/)).toBeNull();
+    await user.click(push);
+    await screen.findByText(onceMoreSaid(notOffered));
+    await user.click(screen.getByRole("button", { name: "Yes, push the branch" }));
+    expect(await screen.findByText(withdrawn)).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /push the branch/i })).toBeNull(),
+    );
+  });
+});
 
 describe("what an ask shows", () => {
   it.each(EVERY_KIND.map((act) => [act.kind, act] as const))(

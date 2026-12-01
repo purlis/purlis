@@ -42,11 +42,10 @@ import { RowLabel, RowLead, RowTrail } from "./ui/list/Row";
 import { Select } from "./ui/select/Select";
 import { reachableWords, START_WITHOUT_SANDBOX, startAnswer } from "./StartChatApproval";
 import { Reserved } from "./ui/dialog/Reserved";
-import { stepSaid } from "./poolsetup/stepWords";
-import { clockNow } from "./rowClock";
-import { everyWhileShown } from "./whileShown";
+import { sentSaid, stepSaid } from "./poolsetup/stepWords";
+import { useStepUnderWay } from "./useStepUnderWay";
 import { RaiseLimit } from "./RaiseLimit";
-import type { Offered, Shown } from "./bindings";
+import type { Offered, Shown, StartStep } from "./bindings";
 import { SecretAskNotice, type SecretAskGiven } from "./SecretAskNotice";
 import type { VaultEntries } from "./VaultEntryPicker";
 
@@ -297,9 +296,10 @@ export function StartChat({
   readStage?: (runsOn: RunsOnPick | null) => Promise<RunnerStage | undefined>;
   /**
    * The step of the step contract the start in flight is on (`runner_start`), or none, asked
-   * each second while it starts (#7865): said in plain words, with the seconds since Start.
+   * each second while it starts (#7865): said in plain words, with the seconds since Start, and
+   * how much of a large send has gone (#3070).
    */
-  readStep?: () => Promise<string | null>;
+  readStep?: () => Promise<StartStep | null>;
   /**
    * The harness (a profile's `kind`) to start on, when something already knows which one is
    * wanted — a harness started by hand in a shell tab, opened as a chat instead (ADR 0062).
@@ -504,36 +504,7 @@ export function StartChat({
   // words, and the seconds since Start, read at once and each second while the window is shown.
   // The last step said is kept through a read of none, between steps or while a runner works on
   // its own machine. Never a budget: a start takes the time it takes.
-  const [startedAt, setStartedAt] = useState(() => (starting ? clockNow() : undefined));
-  const [lastStep, setLastStep] = useState<string | undefined>();
-  const [wasStarting, setWasStarting] = useState(starting);
-  if (starting !== wasStarting) {
-    setWasStarting(starting);
-    setStartedAt(starting ? clockNow() : undefined);
-    setLastStep(undefined);
-  }
-  const [, setBeat] = useState(0);
-  useEffect(() => {
-    if (startedAt === undefined) return;
-    let left = false;
-    const ask = () => {
-      void (readStep?.() ?? Promise.resolve(null)).then(
-        (name) => {
-          if (!left && name !== null) setLastStep(name);
-        },
-        () => {},
-      );
-    };
-    ask();
-    const stop = everyWhileShown(1000, () => {
-      setBeat((was) => was + 1);
-      ask();
-    });
-    return () => {
-      left = true;
-      stop();
-    };
-  }, [startedAt, readStep]);
+  const { step: lastStep, seconds: stepSeconds } = useStepUnderWay(starting, readStep, true);
   const [stage, setStage] = useState<RunnerStage | undefined>();
   /** Where the start in flight chose to run, which its stage line is read for. */
   const [startedOn, setStartedOn] = useState<RunsOnPick | undefined>();
@@ -545,10 +516,11 @@ export function StartChat({
         ? null
         : runsOn.pool;
   const stepLine =
-    startedAt !== undefined && lastStep !== undefined
+    stepSeconds !== undefined && lastStep !== undefined
       ? {
-          words: `${stepSaid(lastStep, stepPool ?? "this machine")}…`,
-          seconds: Math.max(0, Math.floor((clockNow() - startedAt) / 1000)),
+          words: `${stepSaid(lastStep.name, stepPool ?? "this machine")}…`,
+          sent: sentSaid(lastStep.sent),
+          seconds: stepSeconds,
         }
       : undefined;
   useEffect(() => {
@@ -938,7 +910,10 @@ export function StartChat({
         ) : stepLine !== undefined ? (
           <span className="start-chat-summary" data-testid="start-chat-step">
             {/* Heard once a step, not each second: the seconds are beside the live region. */}
-            <span role="status">{stepLine.words}</span> <span>{stepLine.seconds} s</span>
+            {/* So is how much of a send has gone, which changes as often (#3070). */}
+            <span role="status">{stepLine.words}</span>{" "}
+            {stepLine.sent !== undefined && <span>{stepLine.sent}, </span>}
+            <span>{stepLine.seconds} s</span>
           </span>
         ) : hostSlow ? (
           <span className="start-chat-summary" role="status" data-testid="start-chat-host">

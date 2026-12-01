@@ -259,10 +259,17 @@ export function PoolSignIn({
     };
     void commands
       .poolSignInStart(pool, profile, provider ?? null, inTerminal ? TERMINAL : null)
-      .catch(said)
+      .catch((err: unknown) => ({
+        status: "error" as const,
+        error: { words: String(err), limit: null },
+      }))
       .then((started) => {
         if (started.status === "error") {
-          if (!left) setStep({ at: "not-started", why: started.error });
+          if (left) return;
+          setStep({ at: "not-started", why: started.error.words });
+          // Out of the pool's wait for the runner's answer, what to raise it to came with the
+          // refusal, as a chat's start offers it (#8494).
+          setLimitOffer(started.error.limit ?? undefined);
           return;
         }
         // A strip closed while it started: the sign-in it started is ended at once.

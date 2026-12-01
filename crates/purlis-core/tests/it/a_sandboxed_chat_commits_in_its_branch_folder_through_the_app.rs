@@ -847,6 +847,7 @@ fn a_second_live_chats_commit_in_a_held_branch_folder_is_refused_naming_the_hold
         id: id.to_owned(),
         chat: Some(chat),
         back: true,
+        title: None,
     };
     let both = [live(FIRST, 77), live(SECOND, 91)];
     let identity = git::Isolated::identity(Some("The Person"), Some("person@example.invalid"));

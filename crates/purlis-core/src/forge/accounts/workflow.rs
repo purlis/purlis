@@ -47,7 +47,7 @@ pub const SCOPE: &str = "workflow";
 const ITEM: &str = "workflow";
 
 /// Whether a CI-file push can be performed for an account, and what it needs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Availability {
     /// The second token is kept (GitHub), or the account is GitLab's, whose one token serves.
     Ready,
@@ -57,6 +57,12 @@ pub enum Availability {
     /// GitHub folded `workflow` into the everyday token, so the two cannot be kept apart: a
     /// CI-file push is not offered, and the person pushes it from their own terminal.
     NotOffered,
+    /// The keychain could not be read now (it is locked, or it would ask the person with its
+    /// dialogs off), so purlis cannot tell whether the second token is there, in the store's own
+    /// words. **Never read as [`Availability::NeedsPress`]** (#8265): after a restart this
+    /// process has nothing in memory and the first read asks the keychain itself, and a read
+    /// that failed then was told to the chat and the person as a sign-in never made.
+    Unreadable(String),
 }
 
 /// What a held CI push is to be performed with.
@@ -108,7 +114,12 @@ pub fn availability(keyring: &dyn Store, account: &ForgeAccount) -> Availability
     let present = match keyring.exists(&service(account), ITEM) {
         Presence::Present => true,
         Presence::Absent => false,
-        Presence::Unknown => matches!(keyring.get(&service(account), ITEM), Ok(Some(_))),
+        // The store could not say without the value: it is read, and a read that fails says it
+        // failed, never that the person made no second sign-in (#8265).
+        Presence::Unknown => match keyring.get(&service(account), ITEM) {
+            Ok(found) => found.is_some(),
+            Err(e) => return Availability::Unreadable(unreadable(account, &e)),
+        },
     };
     if present {
         Availability::Ready
@@ -134,16 +145,12 @@ pub fn for_ci_push(
     match availability(keyring, account) {
         Availability::NotOffered => return Ok(CiPushCredential::NotOffered),
         Availability::NeedsPress => return Ok(CiPushCredential::NeedsPress),
+        Availability::Unreadable(why) => return Err(why),
         Availability::Ready => {}
     }
-    let read = keyring.get(&service(account), ITEM).map_err(|e| {
-        format!(
-            "purlis could not read the CI permission for {} on {} from the keychain: {}",
-            account.login,
-            account.host,
-            unechoed(e.message.to_string(), &SecretString::from(""))
-        )
-    })?;
+    let read = keyring
+        .get(&service(account), ITEM)
+        .map_err(|e| unreadable(account, &e))?;
     let Some(secret) = read else {
         return Ok(CiPushCredential::NeedsPress);
     };
@@ -152,6 +159,17 @@ pub fn for_ci_push(
     text.zeroize();
     crate::applog::keep_out(&held);
     Ok(CiPushCredential::Token(held))
+}
+
+/// Why the second token of `account` could not be read, in the store's own words, which name the
+/// item and never a value.
+fn unreadable(account: &ForgeAccount, e: &crate::secrets::VaultError) -> String {
+    format!(
+        "purlis could not read the CI permission for {} on {} from the keychain: {}",
+        account.login,
+        account.host,
+        unechoed(e.message.to_string(), &SecretString::from(""))
+    )
 }
 
 /// **The forge answered 401 to the second token**: it is dead (a classic OAuth token does not

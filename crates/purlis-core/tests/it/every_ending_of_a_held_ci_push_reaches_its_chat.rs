@@ -8,7 +8,7 @@
 //! and its next push of the branch is answered with that line first. A withdrawal for a branch
 //! behind its base names the remedy: `purlis worktree update --merge`, then push again.
 //! A push the forge may take if pressed again, or one the CI-file sign-in is missing for, waits
-//! again and ends nothing. A main the clone lacks is fetched and judged (#8243): its ending is
+//! again and ends nothing; one no sign-in could make is withdrawn, and the chat told why (#8265). A main the clone lacks is fetched and judged (#8243): its ending is
 //! tested in `a_push_compared_with_a_commit_the_clone_lacks_fetches_it_first`.
 
 use std::path::{Path, PathBuf};
@@ -317,7 +317,7 @@ fn an_approved_push_without_the_ci_file_sign_in_waits_until_the_person_makes_it(
     let id = s.ask(10);
     let refused = s.press_twice_with(id, &Second::missing()).unwrap_err();
     assert!(
-        matches!(refused, NotDone::Waits(Refused::NoWorkflowCredential(_))),
+        matches!(refused, NotDone::WorkflowCredential(_)),
         "{refused:?}"
     );
     let said = refused.to_string();
@@ -328,6 +328,67 @@ fn an_approved_push_without_the_ci_file_sign_in_waits_until_the_person_makes_it(
     assert!(s.forge.log().is_empty(), "nothing was pushed");
     // The person makes the sign-in and presses again: it is pushed.
     assert!(matches!(s.press_twice(id), Ok(Pressed::Done(_))));
+}
+
+/// A second sign-in no press can make: GitHub folded `workflow` into the everyday sign-in.
+struct NotOffered;
+
+impl purlis_core::heldact::WorkflowCredential for NotOffered {
+    fn available(&self, host: &str) -> Result<(), purlis_core::heldact::Unavailable> {
+        self.offered(host)
+    }
+
+    fn offered(&self, _: &str) -> Result<(), purlis_core::heldact::Unavailable> {
+        Err(purlis_core::heldact::Unavailable(
+            "this account's everyday sign-in already holds the workflow permission: push this \
+             one from your own terminal"
+                .to_owned(),
+        ))
+    }
+
+    fn secret(
+        &self,
+        host: &str,
+    ) -> Result<purlis_core::secrets::keyring::Secret, purlis_core::heldact::Unavailable> {
+        self.offered(host)
+            .map(|()| purlis_core::secrets::keyring::Secret::new(String::new()))
+    }
+}
+
+#[test]
+fn a_press_where_no_sign_in_could_allow_ci_files_withdraws_the_ask_and_tells_the_chat_why() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let id = s.ask(10);
+    let (rec, trees) = (Rec::acme(), s.trees());
+    let w = purlis_core::heldact::World {
+        forge: s.forge.as_ref(),
+        trees: &trees,
+        workflow: &NotOffered,
+        recorded: &rec,
+    };
+    let (_, digest) = s.held.shown(id).unwrap();
+    let refused = press(&s.held, &w, id, &digest).unwrap_err();
+    assert!(
+        matches!(refused, NotDone::Refused(Refused::NoWorkflowCredential(_))),
+        "{refused:?}"
+    );
+    let said = refused.to_string();
+    assert!(
+        said.contains("withdrawn") && said.contains("own terminal"),
+        "{said}"
+    );
+    assert!(!said.contains("sign-in in the window"), "{said}");
+    assert!(s.held.shown(id).is_none(), "the ask is withdrawn");
+    assert!(s.forge.log().is_empty(), "nothing was pushed");
+    let told = s.told();
+    let [Answer::Withdrawn { why }] = told.as_slice() else {
+        panic!("{told:?}")
+    };
+    assert!(
+        why.contains("not offered") && why.contains("own terminal"),
+        "{why}"
+    );
 }
 
 #[test]
@@ -483,4 +544,29 @@ fn the_chats_next_push_is_answered_with_how_its_last_ask_ended_first() {
     // Told once: the push after that hears only of the ask that waits.
     let third = handoff.ask(&chat, &s.requested());
     assert!(!third.contains("but it failed"), "{third}");
+}
+
+#[test]
+fn an_approved_push_purlis_does_not_send_ends_failed_in_purlis_words_and_the_chat_is_told() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let why = "the branch is no longer at 0123456789ab, so nothing was pushed";
+    s.forge
+        .with(|f| f.push_fails = Some(PushError::NotSent(why.to_owned())));
+    let id = s.ask(10);
+    let refused = s.press_twice(id).unwrap_err();
+    assert!(matches!(refused, NotDone::NotSent(_)), "{refused:?}");
+    let said = refused.to_string();
+    assert!(
+        said.starts_with("purlis did not send the push: ")
+            && said.ends_with("The ask has ended, and the chat was told"),
+        "{said}"
+    );
+    assert!(s.held.shown(id).is_none(), "the ask ends");
+    assert_eq!(
+        s.told(),
+        vec![Answer::Failed {
+            why: format!("purlis did not send the push: {why}")
+        }]
+    );
 }

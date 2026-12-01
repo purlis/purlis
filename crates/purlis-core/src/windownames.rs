@@ -114,6 +114,21 @@ pub fn name_for(config_root: &Path, root: &Path, open: &[std::path::PathBuf]) ->
     Ok(Name(name))
 }
 
+/// **Whether a name is kept for `root`'s link**, in the config home `config_root`, read without
+/// minting one or marking it used (#8507): a link of the root was opened under it from this
+/// machine, and the root's name was not let go of since. Only such a link takes back what was
+/// started under it.
+pub fn kept(config_root: &Path, root: &Path) -> io::Result<bool> {
+    if !crate::machine::charterd(config_root).join(FILE).exists() {
+        return Ok(false);
+    }
+    let (folder, _lock) = locked(config_root)?;
+    Ok(read(&folder)?
+        .names
+        .get(&key_of(root))
+        .is_some_and(|one| is_a_name(&one.name)))
+}
+
 /// **Lets go of the name kept for `root`'s link** (#2738), as the person forgets the project:
 /// a link of the root that opens again names itself anew, and takes nothing back. Every other
 /// root's name is kept. Where no names are kept, nothing is written.

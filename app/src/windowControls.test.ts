@@ -139,6 +139,7 @@ const UNLINKED: Readonly<Record<string, string>> = {
   // on the merge row and its pane, beside the Merge it names (Q269).
   "crates/purlis-core/src/mergehold.rs: Merge": BESIDE,
   "crates/purlis-core/src/personaverbs/select.rs: Allow": CHAT,
+  "crates/purlis-core/src/pieceupdate.rs: Trust these clones": TRUST_THESE,
   // Followed only by `purlis` in a terminal (`follow_while`); the window's own sign-in draws
   // the button beside its own words (Q246).
   "crates/purlis-core/src/profilestore/sign_in/terminal.rs: Open in terminal": CLI,

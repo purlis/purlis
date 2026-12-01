@@ -117,10 +117,10 @@ pub fn refused(why: &Refused) -> String {
             format!("purlis could not find the commit {rev} on the forge: {why}.")
         }
         Refused::NoCiFiles => "This push changes no CI file, so no press is needed.".to_owned(),
-        Refused::NoWorkflowCredential(why) => format!(
-            "A push that changes CI files is not offered: {why}. The person can make that \
-             sign-in in the window."
-        ),
+        // No sign-in can help (#8265): the reason says what the person does instead.
+        Refused::NoWorkflowCredential(why) => {
+            format!("A push that changes CI files is not offered: {why}.")
+        }
         Refused::CiDiff(why) => format!(
             "A push that may change CI files is refused, because its changes could not be \
              shown: {why}"

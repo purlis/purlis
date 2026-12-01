@@ -864,8 +864,12 @@ mod hosted {
             WindowBrowsers::note(self, root, program, note);
         }
 
-        fn taken_back(&self, root: &Path, program: &str) {
-            WindowBrowsers::taken_back(self, root, program);
+        fn taken_back(&self, root: &Path, pool: Option<&str>, runner: Option<&str>, program: &str) {
+            WindowBrowsers::taken_back(self, root, pool, runner, program);
+        }
+
+        fn end_left(&self, root: &Path, pool: Option<&str>, runner: Option<&str>, program: &str) {
+            WindowBrowsers::end_left(self, root, pool, runner, program);
         }
 
         fn driven(&self) -> Result<Vec<String>, String> {
@@ -973,12 +977,19 @@ mod hosted {
         dimmed: bool,
     }
 
-    /// A window note on its way to the host: the project's root, the browser, the note.
+    /// A window note on its way to the host: where it goes, the browser, the note.
     type Noted = (
-        PathBuf,
+        NotedOn,
         String,
         purlis_session_protocol::session::ProgramNote,
     );
+
+    /// Where a window note goes (#3380): the link of the project at its root on this machine's
+    /// host, or the link a runner's browser was started over, which its host relays.
+    enum NotedOn {
+        Root(PathBuf),
+        Relayed(Arc<HostLink>),
+    }
 
     /// Told the program of each browser the window started whose engine ended (#2385), on the
     /// link's own thread: whoever is told does its work elsewhere.
@@ -1001,6 +1012,18 @@ mod hosted {
     struct At {
         root: PathBuf,
         pool: Option<String>,
+        /// The pool's draining runner it is held on, as `<pool>/<runner>` (#8484): a browser a
+        /// window before this one left there, reached by that runner's own name. None on the
+        /// pool's runner now, and on this machine's host.
+        runner: Option<String>,
+    }
+
+    impl At {
+        /// The name the window reaches the runner by: the draining runner's own, else the
+        /// pool's. None on this machine's host.
+        fn reached_as(&self) -> Option<&str> {
+            self.runner.as_deref().or(self.pool.as_deref())
+        }
     }
 
     impl WindowBrowsers {
@@ -1026,12 +1049,17 @@ mod hosted {
         /// in its host** (#2025), on that project's own link: sent after every note given before
         /// it, never waited on. A host before 1.39 keeps none, and is sent none.
         pub(crate) fn note(&self, root: &Path, program: &str, note: &crate::chatbrowsers::Note) {
-            // Kept on this machine's host alone: a runner's browser has none yet (#3380).
-            if self.pool_of(program).is_some() {
-                return;
-            }
             let Some(note) = note.kept() else {
                 return;
+            };
+            // A runner's browser's note is kept by this machine's host, which relays it (#3380),
+            // on the link it was started over: one that is gone keeps none.
+            let on = match self.at_of(program) {
+                Some(at) if at.pool.is_some() => match self.link_it_started_over(&at, program) {
+                    Some(link) => NotedOn::Relayed(link),
+                    None => return,
+                },
+                _ => NotedOn::Root(root.to_path_buf()),
             };
             let mut notes = lock(&self.notes);
             let sender = notes.get_or_insert_with(|| {
@@ -1040,9 +1068,18 @@ mod hosted {
                 let spawned = std::thread::Builder::new()
                     .name("purlis-browser-notes".into())
                     .spawn(move || {
-                        for (root, program, note) in noted {
-                            let sent = connection.of_project(&root, LINK_WITHIN).and_then(|link| {
-                                if link.version() < session::KNOWS_BROWSERS_TAKEN_BACK {
+                        for (on, program, note) in noted {
+                            // A host before 1.39 keeps no note, and one before 1.102 none of a
+                            // browser it relays.
+                            let (link, keeps) = match on {
+                                NotedOn::Root(root) => (
+                                    connection.of_project(&root, LINK_WITHIN),
+                                    session::KNOWS_BROWSERS_TAKEN_BACK,
+                                ),
+                                NotedOn::Relayed(link) => (Ok(link), session::KNOWS_RELAYED_NOTES),
+                            };
+                            let sent = link.and_then(|link| {
+                                if link.version() < keeps {
                                     return Ok(());
                                 }
                                 link.call(Command::NoteProgram {
@@ -1064,17 +1101,24 @@ mod hosted {
                 }
                 sender
             });
-            let _ = sender.send((root.to_path_buf(), program.to_owned(), note));
+            let _ = sender.send((on, program.to_owned(), note));
         }
 
         /// **Browser `program`, left in the host by a window before this one, is this window's
-        /// again** in the project at `root` (#2025): listed among the browsers started there, and
-        /// its end told as for one it started.
-        pub(crate) fn taken_back(&self, root: &Path, program: &str) {
-            // Left on this machine's host: a runner's are not taken back yet (#3380).
+        /// again** in the project at `root` (#2025), on the runner of `pool` where one is named
+        /// (#3380), or on its draining `runner` where it runs on one (#8484): listed among the
+        /// browsers started there, and its end told as for one it started.
+        pub(crate) fn taken_back(
+            &self,
+            root: &Path,
+            pool: Option<&str>,
+            runner: Option<&str>,
+            program: &str,
+        ) {
             let at = At {
                 root: root.to_path_buf(),
-                pool: None,
+                pool: pool.map(str::to_owned),
+                runner: runner.filter(|_| pool.is_some()).map(str::to_owned),
             };
             let link = match self.held(&at) {
                 Ok((link, _)) => link,
@@ -1234,22 +1278,57 @@ mod hosted {
         /// The link browser `program` of the project at `at` on a pool was started over, while it
         /// is open (#4248).
         fn link_it_started_over(&self, at: &At, program: &str) -> Option<Arc<HostLink>> {
-            let pool = at.pool.as_deref()?;
             let on = *self.projects().get(at)?.on.get(program)?;
-            self.connection
-                .to_a_pool(pool)
-                .links_of(&at.root)
+            self.links_reaching(at)
                 .into_iter()
                 .find(|link| link.id() == on)
         }
 
-        /// The link the project at `at` is held on, waiting at most `within`: its root's own on
-        /// this machine's host, or the one its host relays to the pool's runner (#2050).
-        fn link_at(&self, at: &At, within: Duration) -> Result<Arc<HostLink>, String> {
-            match &at.pool {
-                Some(pool) => self.connection.to_a_pool(pool).of_project(&at.root, within),
-                None => self.connection.of_project(&at.root, within),
+        /// Every link open now for the project at `at` on a pool: those under the name the window
+        /// reaches its runner by, and, on a draining runner, each under the pool's own name that
+        /// reached it (#8506). A host routing moved off a runner that began to drain during the
+        /// put back keeps its link to that runner under the pool's name, and a link under the
+        /// runner's own would be refused it (#4271).
+        fn links_reaching(&self, at: &At) -> Vec<Arc<HostLink>> {
+            let Some(reached_as) = at.reached_as() else {
+                return Vec::new();
+            };
+            let mut links = self.connection.to_a_pool(reached_as).links_open(&at.root);
+            // A chat's fresh runner never drains, and is reached by its own name alone (#4569).
+            if let (Some(pool), Some((_, runner))) = (
+                at.pool.as_deref(),
+                at.runner
+                    .as_deref()
+                    .and_then(|named| named.split_once('/'))
+                    .filter(|(_, runner)| !runner.starts_with("fresh-")),
+            ) {
+                links.extend(
+                    self.connection
+                        .to_a_pool(pool)
+                        .links_open(&at.root)
+                        .into_iter()
+                        .filter(|link| link.reached_runner() == Some(runner)),
+                );
             }
+            links
+        }
+
+        /// The link the project at `at` is held on, waiting at most `within`: its root's own on
+        /// this machine's host, or the one its host relays to the pool's runner (#2050). On a
+        /// draining runner, one open to it already, under either name, before one is dialled
+        /// (#8506).
+        fn link_at(&self, at: &At, within: Duration) -> Result<Arc<HostLink>, String> {
+            let Some(reached_as) = at.reached_as() else {
+                return self.connection.of_project(&at.root, within);
+            };
+            if at.runner.is_some()
+                && let Some(link) = self.links_reaching(at).into_iter().next()
+            {
+                return Ok(link);
+            }
+            self.connection
+                .to_a_pool(reached_as)
+                .of_project(&at.root, within)
         }
 
         /// The link of each pool the window started a browser on that is open now: a runner
@@ -1263,9 +1342,14 @@ mod hosted {
                 .collect();
             pools
                 .iter()
-                .filter_map(|at| at.pool.as_deref().map(|pool| (at, pool)))
-                .flat_map(|(at, pool)| self.connection.to_a_pool(pool).links_of(&at.root))
-                .collect()
+                .flat_map(|at| self.links_reaching(at))
+                // A link left on a draining runner under the pool's name reaches it for both.
+                .fold(Vec::new(), |mut links: Vec<Arc<HostLink>>, link| {
+                    if !links.iter().any(|one| one.id() == link.id()) {
+                        links.push(link);
+                    }
+                    links
+                })
         }
 
         /// **Who drives `program`, as the host lists it**, kept where this window has not said
@@ -1506,6 +1590,7 @@ mod hosted {
             let at = At {
                 root: root.to_path_buf(),
                 pool: pool.map(str::to_owned),
+                runner: None,
             };
             let kept = kept.filter(|_| at.pool.is_none());
             // No browser starts on a runner a chat ran on without the sandbox (D-2050-27).
@@ -2024,6 +2109,54 @@ mod hosted {
             Ok(())
         }
 
+        /// **Ends browser `program`, left in the host by a window before this one and taken back
+        /// by nothing** (#2025), in the project at `root`, on the runner of `pool` where one is
+        /// named (#3380, #4434), or on its draining `runner` (#8484): closed over the link the
+        /// project is held on there, or stopped by its id where a close did not end it. Its end
+        /// is never followed: it was never listed.
+        pub(crate) fn end_left(
+            &self,
+            root: &Path,
+            pool: Option<&str>,
+            runner: Option<&str>,
+            program: &str,
+        ) {
+            let Some(pool) = pool else {
+                if self.close(program).is_err() {
+                    let _ = crate::chatbrowsers::Driver::stop(self, program);
+                }
+                return;
+            };
+            let at = At {
+                root: root.to_path_buf(),
+                pool: Some(pool.to_owned()),
+                runner: runner.map(str::to_owned),
+            };
+            let ended = self.link_at(&at, LINK_WITHIN).and_then(|link| {
+                let end = |command| match link.call_refused_within(command, LINK_WITHIN) {
+                    Err(refusal) if refusal.code != session::NO_SUCH_CHAT => Err(refusal.why),
+                    _ => Ok(()),
+                };
+                end(Command::Close {
+                    program: program.to_owned(),
+                })
+                .or_else(|_| {
+                    end(Command::Stop {
+                        chat: program.to_owned(),
+                    })
+                })
+            });
+            if let Err(why) = ended {
+                tracing::warn!(
+                    "purlis: browser {program}, left on {}, could not be ended: {why}",
+                    runner.map_or_else(
+                        || format!("pool {pool}'s runner"),
+                        |runner| format!("pool {pool}'s draining runner {runner}")
+                    )
+                );
+            }
+        }
+
         /// The project at `root` is let go of (#2012): every browser the window started in it is
         /// ended, and the window's hold on it let go of. Answers how many browsers it ended.
         pub(crate) fn let_go(&self, root: &Path) -> usize {
@@ -2040,10 +2173,7 @@ mod hosted {
             };
             let mut ended = 0;
             for (at, held) in held {
-                let links = match &at.pool {
-                    Some(pool) => self.connection.to_a_pool(pool).links_of(&at.root),
-                    None => Vec::new(),
-                };
+                let links = self.links_reaching(&at);
                 let Some(link) = self
                     .link_at(&at, Duration::ZERO)
                     .ok()
