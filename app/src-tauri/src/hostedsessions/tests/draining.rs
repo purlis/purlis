@@ -636,6 +636,85 @@ fn a_browser_left_on_a_draining_runner_is_taken_back_and_driven_there() {
     }
 }
 
+/// **A browser on a draining runner whose chat is open again is kept under it** (#8484): the note
+/// the window kept of it through its host's relay takes it back through the put back's own path,
+/// and it is driven over that runner's own link.
+#[test]
+fn a_browser_on_a_draining_runner_whose_chat_is_open_again_is_kept_under_it() {
+    use crate::chatbrowsers::{AsPersona, Back, ChatBrowsers, Driver, Note, Owner};
+    const CHAT: &str = "01JA0CHT300000000000000000";
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let first = crate::browsers::WindowBrowsers::new(Arc::clone(&pool.connection));
+    let program = first
+        .start(
+            &root,
+            Some("builds"),
+            purlis_session_protocol::browsing::BrowserReach::default(),
+            None,
+        )
+        .expect("it starts on the runner");
+    first.note(
+        &root,
+        &program,
+        &Note::of(Owner::Chat {
+            chat: 3,
+            id: Some(CHAT.into()),
+            name: "b1".into(),
+            open_web: false,
+            rests_on: None,
+            pinned: false,
+        }),
+    );
+    let project = purlis_core::scaffold::planefile::id_to_hold_by(&root).unwrap();
+    let link = pool
+        .connection
+        .to_a_pool("builds")
+        .of_project(&root, Duration::from_secs(5))
+        .unwrap();
+    until("the window's host keeps the note", || {
+        matches!(
+            link.call(session::Command::ProgramsOf { project: project.clone() }),
+            Ok(Answer::Programs(programs)) if programs.iter().any(|one| one.note.is_some())
+        )
+    });
+    std::mem::forget(first);
+    pool.follows();
+    let window = pool.window_restarts(&runtime);
+    let sessions = routed_as_the_app(&window, &root)
+        .taking_back_from(Arc::new(|_| vec![Ok::<_, String>(format!("{OLD}/{OLD}"))]));
+    sessions.close_what_was_not_reattached();
+    let back = Arc::new(crate::browsers::WindowBrowsers::new(Arc::clone(&window)));
+    let driver: Arc<dyn Driver> = back.clone();
+    let chats = ChatBrowsers::default();
+
+    crate::chatbrowsers::take_back_from(
+        sessions.browsers_left(),
+        &Back {
+            open: &|session| (session == 3).then(|| Some(CHAT.to_owned())),
+            as_persona: &|_| AsPersona::default(),
+            may_log_in: &|_, _| Ok(()),
+        },
+        &chats,
+        Some(&driver),
+        &root,
+    );
+    let browsed = back.act(
+        &program,
+        "c-2",
+        purlis_session_protocol::browsing::Act::Pages,
+        purlis_session_protocol::browsing::BrowserReach::default(),
+    );
+
+    assert!(
+        !pool.old_browsers.started()[0].shown().stopped,
+        "kept running"
+    );
+    assert_eq!(back.pool_of(&program).as_deref(), Some("builds"));
+    assert!(browsed.expect("driven on the draining runner").settled);
+}
+
 /// **A pool no chat comes back on is still asked for its browsers** (#8485): a restarted window
 /// hands the put back the browser left on the pool's runner, so it is taken back or ended there.
 #[test]
@@ -672,6 +751,59 @@ fn a_browser_left_on_a_draining_runner_no_chat_comes_back_on_reaches_the_put_bac
     assert_eq!(
         placed(&sessions.browsers_left()),
         [(Some("builds"), Some("builds/builds"), program.as_str())]
+    );
+}
+
+/// **A restart never wakes a pool's runner that does not run now** (#8485, #2051): one no chat came
+/// back on is not asked what it left, so no link to it is made, which would start a suspended
+/// runner and keep it from suspending again. What it runs stays for a window that finds it running.
+#[test]
+fn a_restart_makes_no_link_to_a_pools_runner_that_does_not_run_now() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    a_runner_browser(&pool.connection, &root);
+    let window = pool.window_restarts(&runtime);
+    let linked_before = pool.relays.lock().unwrap().len();
+    let sessions = routed_as_the_app(&window, &root)
+        .asking_only_where_it_runs(Arc::new(|pool| pool != "builds"));
+
+    sessions.close_what_was_not_reattached();
+
+    assert_eq!(placed(&sessions.browsers_left()), []);
+    assert_eq!(
+        pool.relays.lock().unwrap()[linked_before..],
+        [] as [String; 0],
+        "no link was made to the runner that does not run"
+    );
+}
+
+/// **A restart does not wait on a pool's runner that does not run now** (#8485): an idle runner,
+/// whose link would wait for it, is not asked, so the put back's end is not held up by it.
+#[test]
+fn a_restart_does_not_wait_on_a_pools_runner_that_does_not_run_now() {
+    let (_dir, root) = a_project();
+    let sessions = crate::routedsessions::RoutedSessions::new(
+        &root,
+        Box::new(crate::host::NoHost::default()),
+        Arc::new(|_, _| Ok(Some("builds".to_owned()))),
+        Arc::new(Default::default),
+        // A link to it waits as one to an idle runner does.
+        Arc::new(|_| {
+            std::thread::sleep(Duration::from_secs(3));
+            Err("the runner is idle".to_owned())
+        }),
+    )
+    .every_start_on("builds")
+    .asking_only_where_it_runs(Arc::new(|_| false));
+    let began = Instant::now();
+
+    sessions.close_what_was_not_reattached();
+
+    assert!(
+        began.elapsed() < Duration::from_secs(1),
+        "the put back waited {:?} on a runner that does not run",
+        began.elapsed()
     );
 }
 

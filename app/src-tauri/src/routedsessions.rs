@@ -68,6 +68,11 @@ pub type ToAPool = Arc<dyn Fn(&str) -> Result<Box<dyn SessionHost>, String> + Se
 /// `<pool>/<runner>`, and why for each that can't be told.
 pub type DrainingOf = Arc<dyn Fn(&str) -> Vec<Result<String, String>> + Send + Sync>;
 
+/// **Whether pool `pool`'s runner runs now**, read without waking it (#8485): a restart asks a
+/// pool no chat came back on only where it does, so it never starts a suspended runner, nor waits
+/// on an idle one. `false` where that could not be read.
+pub type RunsNow = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 /// The least time between two fetches of the runners' branches the window's focus asks for.
 const FETCH_BACK_AT_MOST_EVERY: Duration = Duration::from_secs(60);
 
@@ -85,6 +90,7 @@ pub struct RoutedSessions {
     fetch_from: OnPools,
     to_a_pool: ToAPool,
     draining_of: DrainingOf,
+    runs_now: RunsNow,
     chats_kept: ChatsKept,
     shared: Arc<Shared>,
     /// The pool every start runs on, whatever it is ([`Self::every_start_on`]).
@@ -171,6 +177,7 @@ impl RoutedSessions {
             on_pools,
             to_a_pool,
             draining_of: Arc::new(|_| Vec::new()),
+            runs_now: Arc::new(|_| true),
             chats_kept: ChatsKept::default(),
             shared: Arc::default(),
             every_start_on: None,
@@ -222,6 +229,10 @@ impl RoutedSessions {
             let config = config.clone();
             Arc::new(move |pool| crate::runnerlinks::draining_to_ask(&config, pool))
         };
+        let runs_now: RunsNow = {
+            let config = config.clone();
+            Arc::new(move |pool| crate::runnerlinks::runs_now(&config, pool))
+        };
         let chats_kept = ChatsKept::in_places(Arc::new(OnThisMachine {
             config: config.clone(),
             plane: plane.clone(),
@@ -250,6 +261,7 @@ impl RoutedSessions {
         RoutedSessions::new(root, here, runs_on, on_pools, to_a_pool)
             .fetching_from(fetch_from)
             .taking_back_from(draining_of)
+            .asking_only_where_it_runs(runs_now)
             .keeping_chats(chats_kept)
     }
 
@@ -263,6 +275,13 @@ impl RoutedSessions {
     /// it asked the pools the settings run a workspace on.
     pub(crate) fn fetching_from(mut self, fetch_from: OnPools) -> Self {
         self.fetch_from = fetch_from;
+        self
+    }
+
+    /// [`Self::new`], a restart asking a pool no chat came back on only where `runs_now` says its
+    /// runner runs (#8485): where it asked every one.
+    pub(crate) fn asking_only_where_it_runs(mut self, runs_now: RunsNow) -> Self {
+        self.runs_now = runs_now;
         self
     }
 
@@ -508,16 +527,25 @@ impl RoutedSessions {
     /// **Every runner of each pool in `routed` is asked what it left, the draining ones too**
     /// (#8485): one no chat came back on holds the project all the same, so what it still runs of
     /// this window's, a browser pinned past its chat among them, is taken back or ended with the
-    /// rest. Each pool is asked at once, so one not reached adds its own wait, never the sum of
-    /// all of theirs; one that cannot be reached is not asked.
+    /// rest. Each is asked at once, so one not reached adds its own wait, never the sum of all of
+    /// theirs. A pool's runner no chat came back on is asked only where it runs now, read without
+    /// waking it: a link would start a suspended runner and keep it from suspending again, or wait
+    /// on an idle one, and a runner that does not run runs no browser. A draining runner is asked
+    /// only where it runs ([`crate::runnerlinks::draining_to_ask`]).
     fn ask_every_runner_of(&self, routed: &BTreeSet<String>) {
         std::thread::scope(|scope| {
             for pool in routed {
-                scope.spawn(move || match self.pool(pool) {
-                    Ok(host) => host.hold_here(),
-                    Err(why) => tracing::warn!(
-                        "purlis: pool {pool}'s runner was not asked what it left: {why}"
-                    ),
+                scope.spawn(move || {
+                    let made = lock(&self.shared.pools).contains_key(pool.as_str());
+                    if !made && !(self.runs_now)(pool) {
+                        return;
+                    }
+                    match self.pool(pool) {
+                        Ok(host) => host.hold_here(),
+                        Err(why) => tracing::warn!(
+                            "purlis: pool {pool}'s runner was not asked what it left: {why}"
+                        ),
+                    }
                 });
                 scope.spawn(move || {
                     std::thread::scope(|each| {
