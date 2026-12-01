@@ -511,10 +511,22 @@ async fn ran(client: &Client, views: &mut Acceptor, command: &str, until: &str) 
         .await
         .expect("the runner opens its view");
     eprintln!("[DEBUG-8488] {:?} test: attached {attached:?}", std::time::SystemTime::now());
-    let stream = tokio::time::timeout(PATIENCE, views.accept())
-        .await
-        .expect("a view within the test's patience")
-        .expect("a view");
+    let Ok(stream) = tokio::time::timeout(PATIENCE, views.accept()).await else {
+        eprintln!("[DEBUG-8488] {:?} test: no view", std::time::SystemTime::now());
+        let ctx = std::env::var("CLUSTER_POOL_TEST_CONTEXT").unwrap_or_default();
+        let _ = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!(
+                "ns=$(kubectl --context {ctx} get pods -A --field-selector metadata.name=ada-idle \
+                 -o jsonpath='{{.items[0].metadata.namespace}}'); echo \"[DEBUG-8488] pod ns $ns\"; \
+                 kubectl --context {ctx} get pods -n \"$ns\" -o wide; \
+                 kubectl --context {ctx} logs -n \"$ns\" pod/ada-idle --all-containers --prefix --timestamps --tail=400; \
+                 kubectl --context {ctx} describe pod -n \"$ns\" ada-idle | tail -30"
+            ))
+            .status();
+        panic!("a view within the test's patience: Elapsed");
+    };
+    let stream = stream.expect("a view");
     let Opened::View(mut reader) = Viewer::default().accept_any(stream).await.unwrap() else {
         panic!("a code stream, where a view was meant");
     };
