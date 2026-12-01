@@ -191,7 +191,12 @@ fn a_move_the_branch_watch_hears_marks_its_folder_in_its_projects_worker() {
         clock.until_waiting(begun + 1);
     };
     idle(&|| worker.set_view_open(true));
-    idle(&|| worker.swept(&[(lane_folder.clone(), vec!["target/".to_owned()])].into(), &[]));
+    idle(&|| {
+        worker.swept(
+            &[(lane_folder.clone(), vec!["target/".to_owned()])].into(),
+            &[],
+        )
+    });
     assert_eq!(walks.0.load(Ordering::SeqCst), 1, "the launch pass");
 
     super::branches_moved(&[crate::branchwatch::WatchedBranch {
@@ -202,8 +207,16 @@ fn a_move_the_branch_watch_hears_marks_its_folder_in_its_projects_worker() {
     }]);
     // A tell after it: the worker takes what it is told in order, so it has had the move.
     idle(&|| worker.set_view_open(true));
-    assert_eq!(clock.waiting_for(), [30_000], "the folder is due after its quiet");
+    assert_eq!(
+        clock.waiting_for(),
+        [30_000],
+        "the folder is due after its quiet"
+    );
     idle(&|| clock.advance(30_000));
 
-    assert_eq!(walks.0.load(Ordering::SeqCst), 2, "marked by the move, measured after its quiet");
+    assert_eq!(
+        walks.0.load(Ordering::SeqCst),
+        2,
+        "marked by the move, measured after its quiet"
+    );
 }

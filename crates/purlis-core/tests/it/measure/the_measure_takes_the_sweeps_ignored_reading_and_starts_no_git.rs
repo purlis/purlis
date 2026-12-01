@@ -8,12 +8,16 @@
 //! kept before it (git's lock here), and
 //! `measure::outputs` names the build outputs from it with no process at all.
 
+use std::sync::Arc;
+
+use purlis_core::forge::budget::VirtualClock;
 use purlis_core::forklock::counting;
-use purlis_core::measure::{self, Kind, WalkingMeasure};
+use purlis_core::measure::worker::Shown;
+use purlis_core::measure::{self, Kind};
 
 use super::super::support::{self, git};
 use super::super::sweep::{cut, proposed};
-use super::folder;
+use super::{Recorded, folder, then_idle, worker};
 
 #[test]
 fn the_measure_takes_the_sweeps_ignored_reading_and_starts_no_git() {
@@ -60,19 +64,57 @@ fn the_measure_takes_the_sweeps_ignored_reading_and_starts_no_git() {
         .count();
     assert_eq!(statuses, 2, "one ignored reading per folder, not one more");
 
-    let fake = WalkingMeasure::default();
-    let ((), measuring) = counting::counted(|| {
-        for (one, ignored) in &swept.ignored {
-            let (path, outputs) = measure::outputs(&f.plane, one, ignored).expect("a folder");
-            assert_eq!(outputs, vec![(path.join("target"), Kind::Target)]);
-            let measured = measure::folder(&fake, &path, &outputs);
-            assert!(measured.build_outputs_kb().is_some_and(|kb| kb >= 64));
-        }
+    for (one, ignored) in &swept.ignored {
+        let (path, outputs) = measure::outputs(&f.plane, one, ignored).expect("a folder");
+        assert_eq!(outputs, vec![(path.join("target"), Kind::Target)]);
+    }
+
+    // The worker itself, handed the sweep's readings, with the real `du`, in a scope of its own.
+    let clock = Arc::new(VirtualClock::new(1_764_000_000_000, 0));
+    let du = Arc::new(Recorded::real());
+    counting::counted(|| {
+        let scope = counting::carried();
+        let worker = worker(&f.plane, &clock, &du, &Shown::new(), scope.clone(), None);
+        let before = scope.snapshot();
+        then_idle(&clock, || worker.swept(&swept.ignored, &[]));
+        let measuring = scope.snapshot().since(&before);
+
+        assert_eq!(du.walked().len(), 2, "one walk per folder");
+        let gits = measuring
+            .programs
+            .iter()
+            .filter(|argv| {
+                argv.split(' ')
+                    .any(|part| part == "git" || part.ends_with("/git"))
+            })
+            .count();
+        assert_eq!(
+            gits, 0,
+            "the measure starts no git: {:?}",
+            measuring.programs
+        );
+        // Exactly one walk per folder: in the background class, or, where this machine refuses
+        // the class (a sandbox denying `setpriority`), the refused wrapper and the same `du`
+        // plain, one of each per folder.
+        let count = |is: &dyn Fn(&str) -> bool| {
+            measuring
+                .programs
+                .iter()
+                .filter(|argv| is(argv.as_str()))
+                .count()
+        };
+        let wrapped = count(&|argv| {
+            argv.starts_with("/usr/sbin/taskpolicy -b du -kxP ")
+                || argv.starts_with("ionice -t -c3 nice -n 19 du -kxP ")
+        });
+        let plain = count(&|argv| argv.starts_with("du -kxP "));
+        assert_eq!(wrapped, 2, "{:?}", measuring.programs);
+        assert!(plain == 0 || plain == wrapped, "{:?}", measuring.programs);
+        assert_eq!(
+            measuring.started,
+            wrapped + plain,
+            "nothing but du: {:?}",
+            measuring.programs
+        );
     });
-    assert_eq!(fake.calls(), 2, "one walk per folder");
-    assert_eq!(
-        measuring.started, 0,
-        "the measure starts no git: {:?}",
-        measuring.programs
-    );
 }

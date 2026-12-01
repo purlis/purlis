@@ -613,5 +613,9 @@ fn a_sizes_file_past_what_a_start_reads_is_never_written() {
         );
     }
     assert!(sizes.save().is_err(), "past 4 MiB, refused");
-    assert_eq!(Sizes::load(data.path(), project.path()).folders().count(), 0, "nothing written");
+    assert_eq!(
+        Sizes::load(data.path(), project.path()).folders().count(),
+        0,
+        "nothing written"
+    );
 }

@@ -185,4 +185,36 @@ fn the_open_read_starts_at_most_k_processes_per_folder_kept_early() {
         per_folder as f64 / (2 * EACH) as f64,
     );
     assert_eq!(unknown_per_folder, K_KEPT_EARLY * 2 * EACH);
+
+    // A chat's stand in each folder: held by it, and still kept before its files are read
+    // (its lock, its running task), with its one reading for the measure.
+    let folders: Vec<std::path::PathBuf> = locked
+        .iter()
+        .chain(
+            &(0..EACH)
+                .map(|n| format!("running-{n}"))
+                .collect::<Vec<_>>(),
+        )
+        .map(|piece| purlis_core::worktree::path_for(&f.plane, "alpha", "api", piece).unwrap())
+        .collect();
+    let standing = || OpenChats {
+        stand_at: folders.clone(),
+        ..OpenChats::nobody()
+    };
+    let ((swept, _), stand_tally) = counting::counted(|| {
+        super::swept_with(
+            &f.plane,
+            every(),
+            purlis_core::sweep::Mode::Propose,
+            &records,
+            &standing,
+        )
+    });
+    assert_eq!(swept.kept.len(), 2 * EACH, "every folder is kept");
+    assert_eq!(swept.ignored.len(), 2 * EACH, "each carries its reading");
+    assert_eq!(
+        stand_tally.started - listed.started,
+        K_KEPT_EARLY * 2 * EACH,
+        "a stand-held folder kept early"
+    );
 }

@@ -151,7 +151,10 @@ pub(crate) fn branches_moved(branches: &[crate::branchwatch::WatchedBranch]) {
         let Some(piece) = &branch.piece else {
             continue;
         };
-        for worker in each.iter().filter(|worker| worker.plane() == branch.plane.root()) {
+        for worker in each
+            .iter()
+            .filter(|worker| worker.plane() == branch.plane.root())
+        {
             worker.dirtied(
                 Folder {
                     ws: branch.workspace.clone(),

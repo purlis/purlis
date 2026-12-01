@@ -1492,9 +1492,16 @@ fn a_removing_rows_bytes_leave_the_totals_and_a_set_aside_rows_stand_apart() {
 
     assert_eq!(totals.bytes, Some(310.0 * GB), "as without them");
     assert_eq!(totals.set_aside_bytes, 7.0 * GB);
-    assert_eq!(totals.unmeasured, 0, "a removing row's size is not waited on");
+    assert_eq!(
+        totals.unmeasured, 0,
+        "a removing row's size is not waited on"
+    );
     assert_eq!(totals.can_go_finished, Some(10.0 * GB));
-    assert_eq!(totals.can_go_build_outputs, Some(56.0 * GB), "as without them");
+    assert_eq!(
+        totals.can_go_build_outputs,
+        Some(56.0 * GB),
+        "as without them"
+    );
     assert_eq!(totals.folders, 9, "each is still drawn");
 }
 

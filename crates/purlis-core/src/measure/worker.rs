@@ -80,7 +80,10 @@ impl Shown {
     /// Sets whether every window is hidden, and wakes each worker that reads it.
     pub fn set_every_hidden(&self, hidden: bool) {
         self.hidden.store(hidden, Ordering::SeqCst);
-        for time in lock(&self.waking).iter().filter_map(std::sync::Weak::upgrade) {
+        for time in lock(&self.waking)
+            .iter()
+            .filter_map(std::sync::Weak::upgrade)
+        {
             time.wake();
         }
     }
