@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796119493209,
+  "lastUpdate": 1796120891897,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -64218,6 +64218,48 @@ window.BENCHMARK_DATA = {
             "value": 101.7577245,
             "unit": "ms",
             "extra": "median of 5 runs: 101.253, 101.253, 101.758, 101.858, 101.949 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a45ee4cb10911613100bc3295086c9456da2b7fb",
+          "message": "CI-file push across a restart (#8265), replacing #8302 (#8477)\n\n* A CI-file push across a restart: asked, its sign-in read right, its reason whole, and a lost ask told (#8265)\n\n- A keychain read that fails is Availability::Unreadable, never NeedsPress.\n- A CI-file push without its second sign-in is asked; the press pushes nothing\n  without it. Only a push no sign-in could make (folded scope) is refused.\n- The window offers Allow CI files on such an ask (HeldActShown::ci_sign_in).\n- A reason git's ng line cuts is also sent whole on side-band channel 2.\n- .charter/held-acts-waiting.json records waiting asks; the next launch tells\n  each chat its ask was lost and to push again.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8KK64P74DDFBS46F87NKG1A\nPurlis-Persona: steward\n\n* The held-acts record, its tests, the fragment and the ADR 0128 amendment (#8265)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8KK64P74DDFBS46F87NKG1A\nPurlis-Persona: steward\n\n* Self-review: a retried put back tells no waiting ask it was lost; box the shown ask (#8265)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8KK64P74DDFBS46F87NKG1A\nPurlis-Persona: steward\n\n* Stories: CiFilePushWaitsOnTheSignIn walks the changed lines' Copy and body before Allow CI files (#8265)\n\nThe row's CodeBlock puts two tab stops (its Copy button and its scrollable\npre) ahead of the row's buttons, so the first Tab never reached Allow CI\nfiles. The component's order is right; the story now walks it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8MBAG4ECR1H0QXDTQFNZDWE\nPurlis-Persona: steward\n\n* Story baselines: CiFilePushWaitsOnTheSignIn in Chromium and WebKit, drawn by #8302's stories run\n\nAssisted-by: claude-code\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n* Notice guard: count the CI-file push's sign-in line among HeldActAsks' status lines (#8265)\n\nAssisted-by: claude-code\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n* Reconcile #8328 with #8254: a NotOffered press withdraws, one HeldAct, the record after expiry, capped (#8265)\n\n- Refused::NoWorkflowCredential now means only NotOffered (no sign-in can\n  help): at press the ask is withdrawn with that reason and the chat told why.\n  A second sign-in not made yet waits at the push (NotDone::WorkflowCredential),\n  whose reasons name their own remedy.\n- About::LostHeldAct is folded into About::HeldAct + Answer::LostInRestart; the\n  record's named comes from said::named.\n- The held-acts record is kept after expire(), at listing and at press, so an\n  expired ask is never told lost by a restart as well.\n- said.rs: the NotOffered sentence no longer offers a sign-in in the window.\n- askoutcome: a held act's word other than the four is said only in a code span.\n- heldlost::take reads at most 1 MiB and 200 entries; keep writes no more.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8MNK9ANSY2P606PW8CGGHRH\nPurlis-Persona: steward\n\n* A not-offered CI-file push keeps its press; withdrawn reasons reach the chat whole; a lost ask and a new one of its number are both told (#8265)\n\n- forgewiring: ci_sign_in waits on no sign-in for an account whose everyday sign-in already\n  holds the workflow permission, so its row's Push stays enabled and the press withdraws it\n  with the reason. WorkflowOver reads the keychain once per check (waits_on).\n- askoutcome: a withdrawn reason is purlis's own sentence and is cut at MOST_WITHDRAWN (600),\n  not at the 200 a typed reason gets; every said::refused reason is tested to fit whole.\n- dispatchtalk: an undelivered LostInRestart word and a live ask's word of the same About no\n  longer replace each other (ask numbers restart at 1 each run).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NMW4P2FNTTD5CN92VJ9CJE\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T08:36:21Z",
+          "tree_id": "c4b54297c55e9452d01fe5a482317a712603bc3a",
+          "url": "https://github.com/purlis/purlis/commit/a45ee4cb10911613100bc3295086c9456da2b7fb"
+        },
+        "date": 1796120881674,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5570565000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.548, 0.551, 0.557, 0.559, 0.568 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.422757,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.364, 16.364, 16.423, 16.429, 16.523 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.936374,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.751, 101.737, 101.936, 102.341, 102.908 ms"
           }
         ]
       }
