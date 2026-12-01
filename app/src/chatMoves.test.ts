@@ -79,6 +79,24 @@ describe("Move to runner and Move here (#2048)", () => {
     expect(moveOffers(undefined, ["builds"])).toEqual([]);
   });
 
+  it("offers no move to a chat whose conversation purlis no longer reaches (#8517)", () => {
+    // A move starts the chat again on its conversation, which the core refuses for such a chat.
+    for (const unresumable of [
+      "runner_gone",
+      "pool_forgotten",
+      "runner_gone_before_this_launch",
+    ] as const) {
+      expect(moveOffers({ harness: "claude-code", pool: "builds", unresumable }, ["big"])).toEqual(
+        [],
+      );
+      expect(moveOffers({ harness: "claude-code", pool: null, unresumable }, ["big"])).toEqual([]);
+    }
+    // Its guard: one whose conversation is still there keeps its rows.
+    expect(moveOffers({ harness: "claude-code", pool: "builds", unresumable: null }, [])).toEqual([
+      null,
+    ]);
+  });
+
   it("says a failed move left the chat where it was, naming where it runs once (#3646)", () => {
     const said = moveSaid({
       ...ready(1),
@@ -165,5 +183,12 @@ describe("Move to a pool… while none is kept (#4484)", () => {
     expect(movesOnceAPoolIsSetUp({ harness: "claude-code", pool: "builds" }, false)).toBe(false);
     expect(movesOnceAPoolIsSetUp({ harness: null, pool: null }, false)).toBe(false);
     expect(movesOnceAPoolIsSetUp(undefined, false)).toBe(false);
+    // Nor a chat whose conversation purlis no longer reaches (#8517): its move would be refused.
+    expect(
+      movesOnceAPoolIsSetUp(
+        { harness: "claude-code", pool: null, unresumable: "pool_forgotten" },
+        false,
+      ),
+    ).toBe(false);
   });
 });

@@ -373,6 +373,36 @@ describe("a chat ended with its pool's runner (#8486)", () => {
     expect(within(ended).queryByRole("button", { name: "Resume" })).toBeNull();
   });
 
+  /** The places the pane's ⋯ offers to move the chat to, under its Move to ▸ (#2048): This
+   *  machine, or a pool. None where it has no such submenu. */
+  const movePlaces = async () => {
+    await userEvent.click(panesMore(NAMED)[0]);
+    const menu = await screen.findByRole("menu");
+    const moveTo = within(menu).queryByRole("menuitem", { name: /^Move to$/ });
+    if (moveTo === null) return [];
+    await userEvent.click(moveTo);
+    const menus = await screen.findAllByRole("menu");
+    return within(menus[menus.length - 1]).queryAllByRole("menuitem", {
+      name: /^(This machine|Pool )/,
+    });
+  };
+
+  it("lists no Move here on its pane's ⋯, which the core would refuse (#8517)", async () => {
+    await anEndedChat([{ ...RUNNER_GONE, pool: "builds" }]);
+    await act(() => emit(...onTheWire("chat-moved", FAILED)));
+    await band();
+
+    expect(await movePlaces()).toEqual([]);
+  });
+
+  it("lists Move here for a chat on a runner whose conversation is still there (#8517)", async () => {
+    await anEndedChat([{ ...CHAT, pool: "builds" }]);
+    await act(() => emit(...onTheWire("chat-moved", FAILED)));
+    await band();
+
+    expect(await movePlaces()).toHaveLength(1);
+  });
+
   it("lists Restart for a chat whose conversation is still there", async () => {
     await anEndedChat();
     await act(() => emit(...onTheWire("chat-moved", FAILED)));
@@ -433,6 +463,63 @@ describe("a chat ended with its pool's runner (#8486)", () => {
         }),
       ).toBeNull(),
     );
+  });
+
+  it("takes its Move here away as the core says its runner went, while it is on screen (#8517)", async () => {
+    let lost = false;
+    const ON_A_POOL: OpenChat = { ...CHAT, pool: "builds" };
+    mockIPC(
+      (cmd) => {
+        // The window's own list of open chats is read once, at the launch: only the rows read
+        // again on the core's word say the conversation went (#8486).
+        if (cmd === "opened_chats") return [ON_A_POOL];
+        const open = [lost ? { ...ON_A_POOL, unresumable: "runner_gone" as const } : ON_A_POOL];
+        if (cmd === "plane_at_launch") return { plane: PLANE, from: PLANE, why: null };
+        if (cmd === "reopened_layout") return aTabForEachChat(open, () => "alpha");
+        if (cmd === "plane_sidebar")
+          return {
+            root: PLANE,
+            personas: [],
+            persona: null,
+            unfiled: [],
+            workspaces: [{ name: "alpha", path: ALPHA, vision: "", todos: [], chats: open }],
+          };
+        if (cmd === "chat_states" || cmd === "chats_that_would_not_start") return [];
+        if (cmd === "running_sessions" || cmd === "owed_restarts" || cmd === "smart_closing")
+          return [];
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    render(<App />);
+    await screen.findByTestId("pane");
+    await settled();
+    await act(() => emit(...onTheWire("chat-moved", WAITING)));
+    await act(() => emit(...onTheWire("chat-moved", FAILED)));
+    expect(await movePlaces()).toHaveLength(1);
+    await userEvent.keyboard("{Escape}{Escape}");
+
+    lost = true;
+    await act(() =>
+      emit("chat-lost-with-the-host", {
+        plane: PLANE,
+        session: 4,
+        left_in: "failed",
+        resumable: false,
+        with_the_runner: true,
+        pool_forgotten: false,
+        ended: null,
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("status", { name: /ended/i })).queryByRole("button", {
+          name: "Resume",
+        }),
+      ).toBeNull(),
+    );
+
+    expect(await movePlaces()).toEqual([]);
   });
 
   it("offers no Resume for a chat whose pool was forgotten", async () => {
