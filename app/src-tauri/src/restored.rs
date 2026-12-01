@@ -93,6 +93,7 @@ pub(crate) fn begin(held: &Held, record: &Record) -> Begun {
         &records,
         &|chat| held.chats().left_running(chat),
         &runner_of,
+        &|_| true,
     );
     for chat in &launch.not_resumed {
         tracing::info!(
