@@ -920,14 +920,7 @@ impl Connection {
         within: Duration,
     ) -> Result<Arc<HostLink>, String> {
         let window = self.wait(within)?;
-        if self.to_a_pool.is_some() {
-            let mut was = lock(&self.window_was);
-            if *was != Some(window.id) {
-                lock(&self.projects).clear();
-                lock(&self.left_on_draining).clear();
-                *was = Some(window.id);
-            }
-        }
+        self.forgets_links_over_an_earlier(&window);
         if let Some(link) = lock(&self.projects).get(root) {
             return Ok(Arc::clone(link));
         }
@@ -1062,6 +1055,30 @@ impl Connection {
                 tracing::warn!("purlis: the window's names of its links could not be read: {why}");
                 false
             })
+    }
+
+    /// **A connection to a pool forgets every link opened over an earlier window link** (#2007):
+    /// the host that relayed them was started again, and they lead nowhere now.
+    fn forgets_links_over_an_earlier(&self, window: &HostLink) {
+        if self.to_a_pool.is_some() {
+            let mut was = lock(&self.window_was);
+            if *was != Some(window.id) {
+                lock(&self.projects).clear();
+                lock(&self.left_on_draining).clear();
+                *was = Some(window.id);
+            }
+        }
+    }
+
+    /// [`Self::links_of`], none opened over an earlier window link (#8506): opens none.
+    pub(crate) fn links_open(&self, root: &Path) -> Vec<Arc<HostLink>> {
+        match self.wait(Duration::ZERO) {
+            Ok(window) => {
+                self.forgets_links_over_an_earlier(&window);
+                self.links_of(root)
+            }
+            Err(_) => Vec::new(),
+        }
     }
 
     /// Link `id` left on a draining runner is let go of.

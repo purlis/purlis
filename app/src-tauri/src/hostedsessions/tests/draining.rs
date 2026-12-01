@@ -929,6 +929,38 @@ fn a_browser_on_a_runner_that_began_to_drain_during_the_put_back_is_taken_back_a
     }
 }
 
+/// **A link opened over an earlier window link is never answered as open** (#8506, #2007): after
+/// the window's host started again, a browser on a draining runner is not driven or ended over a
+/// link that leads nowhere, which the window's browsers would otherwise take before dialling.
+#[test]
+fn a_link_opened_over_an_earlier_window_link_is_not_answered_as_open() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let to_it = pool.connection.to_a_pool("builds");
+    to_it
+        .of_project(&root, Duration::from_secs(5))
+        .expect("the pool's runner is reached");
+    assert_eq!(to_it.links_open(&root).len(), 1);
+
+    let again = Arc::new(
+        runtime
+            .block_on(a_link_to(pool.desktop_host.clone(), || {}))
+            .expect("the window speaks to its host again"),
+    );
+    let dial: Dial = Arc::new({
+        let (handle, host) = (pool.handle.clone(), pool.desktop_host.clone());
+        move |within, naming| open_within(&handle, within, a_named_link_to(host.clone(), naming))
+    });
+    pool.connection.ready(again, dial);
+
+    assert_eq!(
+        to_it.links_open(&root).len(),
+        0,
+        "none opened over the window's earlier link"
+    );
+}
+
 /// The project's chats on a restarted `window`, as the app routes them once every workspace moved
 /// off pool `builds` (#8507): no setting runs a chat there, and the pools the window named a link
 /// of the project to are asked, as the app reads them.

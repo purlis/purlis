@@ -1293,15 +1293,19 @@ mod hosted {
             let Some(reached_as) = at.reached_as() else {
                 return Vec::new();
             };
-            let mut links = self.connection.to_a_pool(reached_as).links_of(&at.root);
+            let mut links = self.connection.to_a_pool(reached_as).links_open(&at.root);
+            // A chat's fresh runner never drains, and is reached by its own name alone (#4569).
             if let (Some(pool), Some((_, runner))) = (
                 at.pool.as_deref(),
-                at.runner.as_deref().and_then(|named| named.split_once('/')),
+                at.runner
+                    .as_deref()
+                    .and_then(|named| named.split_once('/'))
+                    .filter(|(_, runner)| !runner.starts_with("fresh-")),
             ) {
                 links.extend(
                     self.connection
                         .to_a_pool(pool)
-                        .links_of(&at.root)
+                        .links_open(&at.root)
                         .into_iter()
                         .filter(|link| link.reached_runner() == Some(runner)),
                 );
