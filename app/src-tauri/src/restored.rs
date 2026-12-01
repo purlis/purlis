@@ -170,6 +170,9 @@ fn ended_with_its_runner(held: &Held, chat: &Chat) {
             resumable: false,
             with_the_runner: true,
             pool_forgotten: false,
+            // One whose runner was left behind on another engine is put back so too, unstarted
+            // (#8473): its own words at a launch need a mark of its own on the record (#8509).
+            left_behind: false,
         },
     );
 }
