@@ -1022,8 +1022,16 @@ pub struct Limits {
     pub free_space_every: Duration,
     /// The longest a git call inside a mark runs (design §3.4).
     pub git_timeout: Duration,
-    /// The measure queue measures a folder at most this often (design §5.2).
+    /// Under pressure the measure queue measures a folder at most this often (design §5.2).
     pub measure_at_most_every: Duration,
+    /// With the view closed and pressure off, the measure queue measures a folder at most this
+    /// often (design §5.2, C69).
+    pub measure_closed_every: Duration,
+    /// How long a folder is quiet after its last mark before it is measured again (design
+    /// §5.3, C27).
+    pub measure_quiet: Duration,
+    /// How many incremental measures run at once (design §5.2).
+    pub measure_at_once: usize,
     /// How often the shown timer re-reads working trees (design §3.3).
     pub working_tree_reread: Duration,
     /// The most folders read at once: the reading pool and the sweeper's limiter (§3.1, §3.2).
@@ -1056,6 +1064,9 @@ impl Default for Limits {
             free_space_every: MINUTE,
             git_timeout: MINUTE.saturating_mul(2),
             measure_at_most_every: MINUTE.saturating_mul(2),
+            measure_closed_every: MINUTE.saturating_mul(10),
+            measure_quiet: Duration::from_secs(30),
+            measure_at_once: 2,
             working_tree_reread: MINUTE.saturating_mul(10),
             readers: 8,
         }
