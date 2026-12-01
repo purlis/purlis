@@ -1292,6 +1292,13 @@ fn a_fixture_of_sizes() -> Vec<FolderRow> {
     ]
 }
 
+/// [`a_fixture_of_sizes`] once every first reading has ended: its row not read yet left out.
+fn a_read_fixture_of_sizes() -> Vec<FolderRow> {
+    let mut rows = a_fixture_of_sizes();
+    rows.retain(|row| row.state != FolderState::NotRead);
+    rows
+}
+
 /// Whether a chat is mid-turn in `row`: the fixture's fifth.
 fn mid_turn_in_the_fifth(row: &FolderRow) -> bool {
     row.branch.as_deref() == Some("fix-4")
@@ -1299,7 +1306,7 @@ fn mid_turn_in_the_fifth(row: &FolderRow) -> bool {
 
 #[test]
 fn each_can_go_figure_equals_its_definition() {
-    let rows = a_fixture_of_sizes();
+    let rows = a_read_fixture_of_sizes();
     let (_, totals) = tally(&rows, &mid_turn_in_the_fifth);
     // can_go_finished: every Finished folder whose Removal goes now, measured: the due one
     // alone. The held one (20) and the restored one (40) are out.
@@ -1311,7 +1318,7 @@ fn each_can_go_figure_equals_its_definition() {
     assert_eq!(totals.can_go, Some(66.0 * GB), "their sum");
     assert_eq!(totals.bytes, Some(310.0 * GB), "every read row's total");
     assert_eq!(totals.unmeasured, 0, "the gone row has nothing to measure");
-    assert_eq!(totals.folders, 6, "the row not read yet is in no total");
+    assert_eq!(totals.folders, 6);
     assert_eq!(totals.dormant, None, "phase 4's E1");
     assert_eq!(totals.dormant_can_go, None, "phase 4's E2");
     assert_eq!(totals.dormant_can_go_count, 0);
@@ -1320,7 +1327,7 @@ fn each_can_go_figure_equals_its_definition() {
 #[test]
 fn one_unmeasured_row_makes_can_go_unknown() {
     for (n, unmeasured) in [(0, Size::NotMeasured), (3, Size::Failed)] {
-        let mut rows = a_fixture_of_sizes();
+        let mut rows = a_read_fixture_of_sizes();
         rows[n].size = unmeasured.clone();
         let (_, totals) = tally(&rows, &mid_turn_in_the_fifth);
         assert_eq!(totals.unmeasured, 1, "{unmeasured:?}");
@@ -1335,7 +1342,7 @@ fn one_unmeasured_row_makes_can_go_unknown() {
         }
     }
     // The mid-turn row unmeasured is in no can_go figure, but is still unmeasured.
-    let mut rows = a_fixture_of_sizes();
+    let mut rows = a_read_fixture_of_sizes();
     rows[4].size = Size::NotMeasured;
     let (_, totals) = tally(&rows, &mid_turn_in_the_fifth);
     assert_eq!(totals.unmeasured, 1);
@@ -1358,7 +1365,7 @@ fn a_failed_du_reads_failed_and_counts_unmeasured() {
     );
     let size = Size::of(Some(&measured.sizes(1_764_000_000_000)), false);
     assert_eq!(size, Size::Failed);
-    let mut rows = a_fixture_of_sizes();
+    let mut rows = a_read_fixture_of_sizes();
     let (_, before) = tally(&rows, &mid_turn_in_the_fifth);
     rows[3].size = size;
     let (_, after) = tally(&rows, &mid_turn_in_the_fifth);
@@ -1436,4 +1443,26 @@ fn every_byte_field_of_the_bindings_is_a_number_and_no_result_is_serialized() {
             .any(|line| !line.trim_start().starts_with("//") && line.contains("Result<()")),
         "no Result<(), _> is in a serialized struct of the model"
     );
+}
+
+#[test]
+fn one_row_not_read_yet_leaves_can_go_unknown() {
+    // The open sweep has not read every folder: what can go is not known yet, never 0 B.
+    let mut rows = a_fixture_of_sizes();
+    assert_eq!(rows[6].state, FolderState::NotRead);
+    let (_, totals) = tally(&rows, &mid_turn_in_the_fifth);
+    assert_eq!(totals.can_go, None);
+    assert_eq!(totals.can_go_finished, None);
+    assert_eq!(totals.can_go_build_outputs, None);
+    assert_eq!(totals.bytes, None, "the row not read yet has no size known");
+    assert_eq!(totals.folders, 6, "it is still in no count");
+    // Its size kept from a relaunch is known: the bytes are, what can go is still not.
+    rows[6].size = known(1.0 * GB, 0.0);
+    let (_, totals) = tally(&rows, &mid_turn_in_the_fifth);
+    assert_eq!(totals.bytes, Some(311.0 * GB));
+    assert_eq!(totals.can_go, None);
+    // Every row read: as before.
+    rows.pop();
+    let (_, totals) = tally(&rows, &mid_turn_in_the_fifth);
+    assert_eq!(totals.can_go, Some(66.0 * GB));
 }
