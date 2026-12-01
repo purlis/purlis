@@ -109,6 +109,8 @@ pub(super) struct Candidate {
     /// The commit its branch was at before it was judged: the only one its branch is deleted
     /// at (#8048, R-056).
     pub(super) tip: Option<String>,
+    /// The branch it is on, as git's listing names it.
+    pub(super) branch: Option<String>,
 }
 
 /// **A workspace read**: what may go, the links between its folders, the folders that are
@@ -150,6 +152,8 @@ pub(crate) fn run_through(
             },
             Some((*keep_branches, repo.clone())),
         ),
+        // With no data home there is no intent record: Auto only proposes (R-135).
+        Mode::Auto if asked.records.unrecorded().is_some() => (AfterReading::Propose, None),
         // Auto removes as the person's act does until its own guards come (D-1).
         Mode::Auto
         | Mode::You {
@@ -166,16 +170,21 @@ pub(crate) fn run_through(
             (AfterReading::Propose, None)
         }
     };
-    let because = match asked.records.newer_version() {
-        Ok(true) => Because::NewerVersion,
-        Ok(false) => Because::NotChosenYet,
-        Err(why) => Because::StateUnwritable(why.to_string()),
+    let because = match (asked.records.unrecorded(), asked.records.newer_version()) {
+        (Some(_), _) => Because::NoDataFolder,
+        (None, Ok(true)) => Because::NewerVersion,
+        (None, Ok(false)) => Because::NotChosenYet,
+        (None, Err(why)) => Because::StateUnwritable(why.to_string()),
     };
     let mut swept = Swept::default();
     for ws in asked.scope.workspaces() {
-        let Some(reading) = read_workspace(plane, ws, asked, prune.as_ref(), say, broker) else {
+        let Some(mut reading) = read_workspace(plane, ws, asked, prune.as_ref(), say, broker)
+        else {
             continue;
         };
+        swept
+            .proposed
+            .extend(set_aside_unreadable(plane, ws, asked, &mut reading, say));
         let repos = reading.repos.clone();
         let mut kept = match act {
             AfterReading::Propose => {
@@ -190,6 +199,7 @@ pub(crate) fn run_through(
             AfterReading::Remove => {
                 let settled = super::removing::settle(plane, asked, now, reading, say, broker);
                 swept.removed.extend(settled.removed);
+                swept.proposed.extend(settled.proposed);
                 swept.failed.extend(settled.failed);
                 settled.kept
             }
@@ -215,6 +225,65 @@ pub(crate) fn run_through(
         swept.kept.extend(kept);
     }
     swept
+}
+
+/// **Takes out of `reading` each folder whose mark cannot be read** (R-102): it is set aside
+/// as `Unreadable` where it stands, and nothing automatic touches it; the other folders go on
+/// as before. Where the intent record cannot be read at all, every folder that may go is held,
+/// proposed with why (D26.11).
+fn set_aside_unreadable(
+    plane: &Path,
+    ws: &str,
+    asked: &Asked<'_>,
+    reading: &mut Reading,
+    say: &mut dyn FnMut(Say),
+) -> Vec<(Folder, Removal)> {
+    let unreadable: Vec<Folder> = match asked.records.unreadable_marks(ws) {
+        Ok(marks) => marks.into_iter().filter_map(|mark| mark.folder).collect(),
+        Err(why) => {
+            let why = why.to_string();
+            say(Say::Fail(super::said::state_unwritable(&why).into()));
+            return reading
+                .candidates
+                .drain(..)
+                .map(|one| {
+                    (
+                        one.folder,
+                        Removal::Proposed(Because::StateUnwritable(why.clone())),
+                    )
+                })
+                .collect();
+        }
+    };
+    let (aside, rest): (Vec<Candidate>, Vec<Candidate>) = reading
+        .candidates
+        .drain(..)
+        .partition(|one| unreadable.contains(&one.folder));
+    reading.candidates = rest;
+    aside
+        .into_iter()
+        .map(|one| {
+            let path = worktree::root_of(plane, &one.folder.ws)
+                .join(&one.folder.repo)
+                .join(&one.folder.piece)
+                .display()
+                .to_string();
+            say(Say::Warn(
+                format!(
+                    "Kept {}: purlis cannot read its record of removing it",
+                    plain(&one.folder).named()
+                )
+                .into(),
+            ));
+            (
+                one.folder,
+                Removal::SetAside {
+                    why: super::SetAsideWhy::Unreadable,
+                    path,
+                },
+            )
+        })
+        .collect()
 }
 
 /// Whether `folder` of `ws` is in the run's scope, as prune's `repo` narrows it.
@@ -359,6 +428,7 @@ fn read_workspace(
                 ));
             }
             Some(Ok(commits)) => candidates.push(Candidate {
+                branch: branch_of(&listed, &item.folder),
                 folder: item.folder.clone(),
                 commits,
                 gone: item.gone,

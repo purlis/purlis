@@ -524,6 +524,12 @@ impl PrivateDirectory {
         Ok(file)
     }
 
+    /// Syncs the directory itself (`fsync` of the held descriptor), so a file made in it
+    /// survives a crash by its name.
+    pub fn sync(&self) -> io::Result<()> {
+        nix::unistd::fsync(&self.opened).map_err(io::Error::from)
+    }
+
     /// The path the directory was opened by, for what is said of it.
     pub fn path(&self) -> &Path {
         &self.path

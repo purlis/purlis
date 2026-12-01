@@ -10,12 +10,16 @@
 //!   checked folder, with the run's isolation.
 //! - **Its branch goes only by D9.1's mapping** ([`super::its_branch`]), at the tip read
 //!   before its judge, through the one delete function ([`standing::drop_carried`]).
-//! - **A removal begins only once its first step is recorded** ([`Records::step`]): one that
-//!   cannot be recorded removes nothing.
+//! - **A removal begins only once its mark's lock is taken and its `marked` recorded**
+//!   ([`Records::lock_mark`], [`Records::step`], A2.1): one that cannot be recorded removes
+//!   nothing. A full disk fails it as `DiskFull`; any other write that fails refuses it with
+//!   `StateUnwritable` (B-11), never falling to the unrecorded path.
+//! - **A run that records nothing** ([`Records::unrecorded`], R-061, R-135) takes today's
+//!   path: no mark, every branch kept, and the terminal told it cannot be restored.
 //!
-//! Until A2.1 brings the mark's intent record, its lock and its trash, a removal's id is a
-//! fresh ULID at the run's time, and its [`RemovedLine`] is returned in [`Settled`], never
-//! written.
+//! A mark's id is minted at the run's time. Its [`RemovedLine`] is built from its `marked`
+//! alone ([`super::Marked::removed_line`]) and returned in [`Settled`]: writing it, and the
+//! trash, are A2.2's and A3b's.
 
 use std::io;
 use std::path::Path;
@@ -28,13 +32,15 @@ use crate::worktree::{self, Located, standing};
 
 use super::reading::{Broker, Candidate, Reading, plain};
 use super::{
-    Asked, BranchFate, BranchKept, FailWhy, Failure, Folder, ItsBranch, LastCommit, Mark,
-    PruneKept, RemovedLine, RemovedWhy, Step,
+    Asked, Because, BranchFate, BranchKept, FailWhy, Failure, Folder, ItsBranch, LastCommit, Mark,
+    Marked, Mode, PruneKept, Removal, RemovedLine, RemovedWhy, Step, StepKind, Unrecorded, Writer,
 };
 
 /// **What removing a workspace's finished folders came to.**
 pub(super) struct Settled {
     pub(super) removed: Vec<RemovedLine>,
+    /// Each folder whose removal was refused before anything moved, and why (B-11).
+    pub(super) proposed: Vec<(Folder, Removal)>,
     pub(super) failed: Vec<(Folder, Failure)>,
     /// What the reading kept, and each folder that stayed only because a folder that did not
     /// go links into it.
@@ -59,6 +65,7 @@ pub(super) fn settle(
     } = reading;
     let mut settled = Settled {
         removed: Vec::new(),
+        proposed: Vec::new(),
         failed: Vec::new(),
         kept,
     };
@@ -82,12 +89,15 @@ pub(super) fn settle(
             let went = remove_one(plane, asked, now, &one, say, broker);
             crate::hookwire::alive::beat();
             match went {
-                Ok(line) => {
+                Went::Removed(line) => {
                     // Only a folder that went lets go of what it linked into.
                     remaining.retain(|f| *f != plain(&one.folder));
-                    settled.removed.push(line);
+                    settled.removed.push(*line);
                 }
-                Err(failure) => settled.failed.push((one.folder, failure)),
+                Went::Failed(failure) => settled.failed.push((one.folder, failure)),
+                Went::Refused(because) => settled
+                    .proposed
+                    .push((one.folder, Removal::Proposed(because))),
             }
         }
     }
@@ -110,9 +120,47 @@ fn failed_on(why: &io::Error) -> FailWhy {
     }
 }
 
+/// What became of one folder's removal.
+enum Went {
+    Removed(Box<RemovedLine>),
+    Failed(Failure),
+    /// Refused before anything moved: its records could not be written (B-11).
+    Refused(Because),
+}
+
+/// The removal of `failed` refused or failed by why its records could not be written: a full
+/// disk fails it as `DiskFull` (R-134); anything else refuses it, `StateUnwritable` (B-11).
+fn not_recorded(why: &io::Error, named: &str, tip: &str, say: &mut dyn FnMut(Say)) -> Went {
+    if why.kind() == io::ErrorKind::StorageFull {
+        say(Say::Fail(
+            format!("{named}: its removal could not be recorded ({why})").into(),
+        ));
+        return Went::Failed(Failure {
+            step: StepKind::Marked,
+            why: FailWhy::DiskFull,
+            tip: tip.to_owned(),
+        });
+    }
+    let why = why.to_string();
+    say(Say::Fail(
+        format!("{named}: {}", super::said::state_unwritable(&why)).into(),
+    ));
+    Went::Refused(Because::StateUnwritable(why))
+}
+
+/// Who a mark names as removing its folder.
+fn by(mode: &Mode) -> &'static str {
+    match mode {
+        Mode::Auto => "sweep",
+        Mode::You { .. } => "you",
+        Mode::Prune { .. } => "prune",
+        Mode::Propose => "propose",
+    }
+}
+
 /// **Removes `one`**, held to its claim, inside its checked folder, and its branch where the
-/// mapping deletes it; its Removed line, or why it failed. What it does is said as prune says
-/// it.
+/// mapping deletes it; its Removed line, or why it failed or was refused. What it does is said
+/// as prune says it.
 fn remove_one(
     plane: &Path,
     asked: &Asked<'_>,
@@ -120,11 +168,11 @@ fn remove_one(
     one: &Candidate,
     say: &mut dyn FnMut(Say),
     broker: &dyn Broker,
-) -> Result<RemovedLine, Failure> {
+) -> Went {
     let folder = &one.folder;
     let named = plain(folder).named();
     let tip = one.tip.clone().unwrap_or_default();
-    let failure = |step: Step, why: FailWhy| Failure {
+    let failure = |step: StepKind, why: FailWhy| Failure {
         step,
         why,
         tip: tip.clone(),
@@ -136,15 +184,30 @@ fn remove_one(
         },
         Err(why) => {
             say(Say::Fail(format!("{named}: {why}").into()));
-            return Err(failure(Step::Marked, failed_on(&why)));
+            return Went::Failed(failure(StepKind::Marked, failed_on(&why)));
         }
     };
-    // Recorded first, or not removed at all (fail closed).
-    if let Err(why) = asked.records.step(&mark, Step::Marked) {
-        say(Say::Fail(
-            format!("{named}: its removal could not be recorded ({why})").into(),
-        ));
-        return Err(failure(Step::Marked, failed_on(&why)));
+    let unrecorded = asked.records.unrecorded();
+    let marked = marked_of(plane, asked, now, one, unrecorded.is_some());
+    // The mark's lock, then `marked`: recorded first, or not removed at all (fail closed).
+    let mut _held = None;
+    if unrecorded.is_none() {
+        match asked.records.lock_mark(&mark) {
+            Ok(Some(held)) => _held = Some(held),
+            Ok(None) => {
+                say(Say::Fail(
+                    format!("{named}: another process holds its new mark's lock").into(),
+                ));
+                return Went::Failed(failure(StepKind::Marked, FailWhy::InUse));
+            }
+            Err(why) => return not_recorded(&why, &named, &tip, say),
+        }
+        if let Err(why) = asked
+            .records
+            .step(&mark, Step::Marked(Box::new(marked.clone())))
+        {
+            return not_recorded(&why, &named, &tip, say);
+        }
     }
     let at = Located {
         workspace: folder.ws.clone(),
@@ -152,7 +215,7 @@ fn remove_one(
         piece: folder.piece.clone(),
     };
     let mut lines: Vec<Say> = Vec::new();
-    let mut outcome: Option<Result<Branch, String>> = None;
+    let mut outcome: Option<Result<BranchFate, String>> = None;
     let ran = piececlaim::removing(
         plane,
         &at,
@@ -161,7 +224,9 @@ fn remove_one(
         now,
         || {
             let checked = broker.in_folder(plane, folder, asked.isolation, &mut || {
-                outcome = Some(remove_here(plane, asked, one, &mark, &mut lines));
+                outcome = Some(remove_here(
+                    plane, asked, one, &mark, unrecorded, &mut lines,
+                ));
             });
             match (checked, &outcome) {
                 (Ok(()), Some(Ok(_))) => 0,
@@ -181,43 +246,80 @@ fn remove_one(
     for line in lines {
         say(line);
     }
+    let ts = now.to_string();
     match outcome {
         Err(why) => {
             say(Say::Fail(format!("{named}: {why}").into()));
-            if let Err(why) = asked.records.step(&mark, Step::Released) {
+            if unrecorded.is_none()
+                && let Err(why) = asked.records.step(
+                    &mark,
+                    Step::Released {
+                        ts,
+                        why: why.clone(),
+                    },
+                )
+            {
                 tracing::warn!("purlis: the end of a removal that failed was not recorded: {why}");
             }
-            Err(failure(Step::Removed, FailWhy::Git(why)))
+            Went::Failed(failure(StepKind::Removed, FailWhy::Git(why)))
         }
-        Ok(Branch {
-            name: branch_name,
-            base,
-            fate,
-        }) => {
-            if let Err(why) = asked.records.step(&mark, Step::Removed) {
+        Ok(fate) => {
+            if unrecorded.is_none()
+                && let Err(why) = asked.records.step(&mark, Step::Removed { ts })
+            {
                 tracing::warn!("purlis: a removal was not recorded as done: {why}");
             }
-            Ok(RemovedLine {
-                v: u32::try_from(super::STORE_V).unwrap_or(u32::MAX),
-                id: mark.id,
-                ts: now.to_string(),
-                repo: folder.repo.clone(),
-                title: None,
-                branch_name,
-                piece: folder.piece.clone(),
-                base,
-                last_commit: LastCommit {
-                    sha: tip,
-                    subject: String::new(),
-                    at: String::new(),
-                },
-                checkout_bytes: 0,
-                why: why_of(one.commits),
-                trigger: asked.trigger,
-                branch: fate,
-                bytes_freed: None,
-            })
+            Went::Removed(Box::new(marked.removed_line(mark.id, fate)))
         }
+    }
+}
+
+/// **`one`'s `marked` line** (R-103), read before anything moves: its branch and the base
+/// recorded for it, the tip it is judged at, why it goes and what its branch's fate is to be.
+fn marked_of(
+    plane: &Path,
+    asked: &Asked<'_>,
+    now: jiff::Timestamp,
+    one: &Candidate,
+    unrecorded: bool,
+) -> Marked {
+    let folder = &one.folder;
+    let branch = one.branch.clone().unwrap_or_default();
+    let base = if branch.is_empty() {
+        String::new()
+    } else {
+        worktree::clone_dir(plane, &folder.ws, &folder.repo)
+            .ok()
+            .and_then(|clone| worktree::recorded_base(&clone, &branch))
+            .unwrap_or_default()
+    };
+    let fate = match (unrecorded, super::its_branch(one.commits, asked.branches)) {
+        (false, ItsBranch::Deleted(_)) => BranchFate::Deleted,
+        _ => BranchFate::Kept,
+    };
+    let tip = one.tip.clone().unwrap_or_default();
+    Marked {
+        ts: now.to_string(),
+        ws: folder.ws.clone(),
+        repo: folder.repo.clone(),
+        piece: folder.piece.clone(),
+        branch,
+        judged_tip: tip.clone(),
+        base,
+        fate,
+        last_commit: LastCommit {
+            sha: tip,
+            subject: String::new(),
+            at: String::new(),
+        },
+        checkout_bytes: 0,
+        why: why_of(one.commits),
+        trigger: asked.trigger,
+        title: None,
+        by: by(&asked.mode).to_owned(),
+        writer: Writer {
+            pid: std::process::id(),
+        },
     }
 }
 
@@ -242,13 +344,6 @@ fn why_of(commits: finished::Commits) -> RemovedWhy {
     }
 }
 
-/// A removed folder's branch: its name, the base recorded for it, and what became of it.
-struct Branch {
-    name: String,
-    base: String,
-    fate: BranchFate,
-}
-
 /// **Removes `one` where its git runs now**, its branch kept through the removal, then its
 /// branch by the mapping; its branch, or why the folder stayed.
 fn remove_here(
@@ -256,8 +351,9 @@ fn remove_here(
     asked: &Asked<'_>,
     one: &Candidate,
     mark: &Mark,
+    unrecorded: Option<Unrecorded>,
     lines: &mut Vec<Say>,
-) -> Result<Branch, String> {
+) -> Result<BranchFate, String> {
     use finished::Commits;
     let folder = &one.folder;
     let (ws, repo, piece) = (&folder.ws, &folder.repo, &folder.piece);
@@ -270,19 +366,18 @@ fn remove_here(
         _ => worktree::remove_keeping_branch(plane, ws, repo, piece),
     }
     .map_err(|why| why.to_string())?;
+    // Today's path (R-061, R-135): the branch is kept, and the terminal is told there is no
+    // Restore.
+    if let Some(unrecorded) = unrecorded {
+        lines.push(Say::Done(
+            unrecorded.said(&named, removed.branch.as_deref()).into(),
+        ));
+        return Ok(BranchFate::Kept);
+    }
     lines.push(Say::Done(format!("Removed {named}").into()));
     let Some(branch) = removed.branch else {
-        return Ok(Branch {
-            name: String::new(),
-            base: String::new(),
-            fate: BranchFate::Kept,
-        });
+        return Ok(BranchFate::Kept);
     };
-    // Read before a delete takes the branch's config with it.
-    let base = worktree::clone_dir(plane, ws, repo)
-        .ok()
-        .and_then(|clone| worktree::recorded_base(&clone, &branch))
-        .unwrap_or_default();
     let fate = match super::its_branch(one.commits, asked.branches) {
         ItsBranch::Deleted(_) => {
             let dropped = match one.tip.as_deref() {
@@ -333,11 +428,7 @@ fn remove_here(
         }
         ItsBranch::Kept(BranchKept::Asked) | ItsBranch::None => BranchFate::Kept,
     };
-    Ok(Branch {
-        name: branch,
-        base,
-        fate,
-    })
+    Ok(fate)
 }
 
 /// **prune's branches whose folder is gone, in `repos` of `ws`** (#5439, C3): each local

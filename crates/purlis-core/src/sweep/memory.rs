@@ -16,7 +16,7 @@
 use std::io;
 use std::sync::Mutex;
 
-use super::{Mark, Records, RemovedLine, Step};
+use super::{Mark, Records, RemovedLine, Step, StepKind, UnreadableMark, Unrecorded};
 use crate::filelock::Held;
 
 /// What the fake holds.
@@ -106,8 +106,8 @@ impl Records for Memory {
                 .iter()
                 .rev()
                 .find(|(m, _)| m == mark)
-                .map(|(_, step)| *step);
-            if last != Some(Step::Released) {
+                .map(|(_, step)| step.kind());
+            if last != Some(StepKind::Released) {
                 open.push(mark.clone());
             }
         }
@@ -130,5 +130,13 @@ impl Records for Memory {
 
     fn newer_version(&self) -> io::Result<bool> {
         Ok(false)
+    }
+
+    fn unreadable_marks(&self, _: &str) -> io::Result<Vec<UnreadableMark>> {
+        Ok(Vec::new())
+    }
+
+    fn unrecorded(&self) -> Option<Unrecorded> {
+        None
     }
 }

@@ -26,7 +26,7 @@ use crate::repocmd::Say;
 use crate::worktree;
 
 /// What a prune was asked.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct Asked<'a> {
     pub ws: &'a str,
     /// Only this repo's folders; every repo's where `None`. Links are read across them all.
@@ -36,6 +36,48 @@ pub struct Asked<'a> {
     /// The forge a branch neither on its base nor carried is asked of: its tip may be inside a
     /// merged request's head (#5439).
     pub forge: finished::Forge<'a>,
+    /// The intent record and Removed, or why nothing is recorded ([`records_for`]).
+    pub records: &'a dyn crate::sweep::Records,
+}
+
+/// **The records a prune writes** (R-061, R-135, B-11), for the project at `root`: the
+/// terminal's, and the app's brokered one. A chat's that no app brokered (`a_chat`) records
+/// nothing: the app is not open to broker it. With no
+/// data home at all (`appstate::kept_here` false) nothing is recorded either. Otherwise the
+/// project's app state is made where it is not yet ([`crate::appstate::made`], as today) and
+/// the removal is recorded there; a dry run writes nothing, so it is only read. `Err` with why
+/// where the state cannot be made or written: the prune is refused, `StateUnwritable`, and
+/// never falls to the unrecorded path.
+pub fn records_for(
+    root: &Path,
+    a_chat: bool,
+    dry_run: bool,
+) -> Result<Box<dyn crate::sweep::Records>, String> {
+    use crate::sweep::{NotRecorded, Unrecorded};
+    if dry_run {
+        #[cfg(unix)]
+        if let Some(state) = crate::appstate::dir(root) {
+            return Ok(Box::new(crate::sweep::intent::StateRecords::at(&state)));
+        }
+        return Ok(Box::new(crate::sweep::Counting::default()));
+    }
+    if a_chat {
+        return Ok(Box::new(NotRecorded(Unrecorded::NoApp)));
+    }
+    if !crate::appstate::kept_here(root) {
+        return Ok(Box::new(NotRecorded(Unrecorded::NoDataHome)));
+    }
+    #[cfg(unix)]
+    {
+        let state = crate::appstate::made(root)?;
+        let records =
+            crate::sweep::intent::StateRecords::at(&state).with_project(&crate::names::state(root));
+        records.ready().map_err(|why| why.to_string())?;
+        Ok(Box::new(records))
+    }
+    // Windows records no removal yet (D27.2): it removes as A1 did.
+    #[cfg(not(unix))]
+    Ok(Box::new(crate::sweep::Counting::default()))
 }
 
 /// Who asks, as an open chat's hold on a folder is judged: the sweep's, which prune shares.
@@ -86,7 +128,6 @@ pub fn prune(
     let ask = |_: &str, repo: &str, branch: &str| asked.forge.ask(repo, branch);
     let isolation = worktree::git::isolation().unwrap_or_default();
     let limits = crate::sweep::Limits::default();
-    let records = crate::sweep::Counting::default();
     let swept = crate::sweep::run(
         plane,
         &crate::sweep::Asked {
@@ -108,7 +149,7 @@ pub fn prune(
             who: asker.who,
             isolation: &isolation,
             forge: finished::Forges::asking(&ask),
-            records: &records,
+            records: asked.records,
             limits: &limits,
             trigger: crate::sweep::Trigger::Prune,
         },

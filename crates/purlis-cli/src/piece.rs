@@ -411,8 +411,23 @@ pub fn run(here: &Here, command: WorktreeCommand) -> Result<u8, CliError> {
                     return Ok(code);
                 }
             }
-            // No app took it: never from a chat the app started under the sandbox (#1408,
-            // D-qw322-1), refused before git is run, wherever the chat stands.
+            // No app took it. The person's terminal records its removal first (B-11): a state
+            // that cannot be written refuses it before git is run, so a chat that hides its
+            // identity gains nothing by looking like the terminal.
+            if crate::session::chat_number().is_none()
+                && let Err(why) = purlis_core::prune::records_for(&root, false, false)
+            {
+                say(purlis_core::repocmd::Say::Fail(
+                    format!(
+                        "{} Nothing was removed.",
+                        purlis_core::sweep::said::state_unwritable(&why)
+                    )
+                    .into(),
+                ));
+                return Ok(1);
+            }
+            // Never from a chat the app started under the sandbox (#1408, D-qw322-1), refused
+            // before git is run, wherever the chat stands.
             let target = ws
                 .as_deref()
                 .ok()
@@ -510,8 +525,27 @@ pub fn run(here: &Here, command: WorktreeCommand) -> Result<u8, CliError> {
             if let Some(code) = asked {
                 return Ok(code);
             }
-            // No app took it: never from a chat the app started under the sandbox, which
-            // cannot finish a removal (#1408). A dry run removes nothing, and runs here.
+            // No app took it. Its records are written first (B-11): a state that cannot be
+            // written refuses the prune before anything else is tried, so a chat that hides
+            // its identity, and so looks like the person's terminal, gains nothing by it. A
+            // chat's prune records nothing, and with no data home nothing is either (R-061,
+            // R-135).
+            let records = match purlis_core::prune::records_for(&root, who.chat.is_some(), dry_run)
+            {
+                Ok(records) => records,
+                Err(why) => {
+                    say(purlis_core::repocmd::Say::Fail(
+                        format!(
+                            "{} Nothing was removed.",
+                            purlis_core::sweep::said::state_unwritable(&why)
+                        )
+                        .into(),
+                    ));
+                    return Ok(1);
+                }
+            };
+            // Never from a chat the app started under the sandbox, which cannot finish a
+            // removal (#1408). A dry run removes nothing, and runs here.
             if !dry_run && crate::brokered::removal_held(&root, None) {
                 say(purlis_core::repocmd::Say::Fail(
                     "a sandboxed chat does not remove branch folders without the purlis app, \
@@ -544,6 +578,7 @@ pub fn run(here: &Here, command: WorktreeCommand) -> Result<u8, CliError> {
                             &purlis_core::forge::Caller::command(),
                         ),
                     ),
+                    records: &*records,
                 },
                 &purlis_core::prune::Asker {
                     who: &who,
