@@ -2258,6 +2258,52 @@ mod tests {
         assert!(reason(&cmd).is_some(), "{cmd:?}");
     }
 
+    /// Prose fed to purlis's own report or dispatch on stdin, through a quoted heredoc, is data
+    /// purlis stores and never runs: naming a vault path in it, beside an apostrophe that stops
+    /// the body lexing, reads nothing (#8382). The same prose to `cat` was already data.
+    #[test]
+    fn prose_in_a_quoted_heredoc_to_purlis_or_cat_names_no_read() {
+        let prose = "The fixture tests/fixtures/plane/.charter/vaults/x.json isn't read.\n\
+                     cat .charter/vaults/x.json";
+        for opener in [
+            "purlis report bug --title t --stdin <<'EOF'",
+            "purlis report bug --stdin <<\"EOF\" 2>&1",
+            "/usr/local/bin/purlis report feature --stdin <<\\EOF",
+            "charter report bug --stdin <<'EOF'",
+            "purlis dispatch steward --wait 60 <<'EOF'",
+            "purlis dispatch report --outcome done <<'EOF'",
+            "cat <<'EOF'",
+        ] {
+            let cmd = format!("{opener}\n{prose}\nEOF");
+            assert_eq!(reason(&cmd), None, "{cmd:?}");
+        }
+    }
+
+    /// What #8382 leaves strict: a body the shell expands, a body a shell runs, a body piped
+    /// on into one, and a real read beside purlis's prose. (A `bash -c` string and Python's
+    /// `open()` in an interpreter's body are past this guard, as the module says, with or
+    /// without this change: the sandbox's read denial holds them.)
+    #[test]
+    fn a_heredoc_a_shell_runs_or_expands_and_a_real_read_are_still_refused() {
+        for cmd in [
+            // Unquoted: the shell runs the `$(cat …)` before purlis sees the text.
+            "purlis report bug --stdin <<EOF\n$(cat .charter/vaults/x.json)\nEOF",
+            "purlis report bug --stdin <<EOF\n`cat .charter/vaults/x.json`\nEOF",
+            // A quoted body a shell runs, and purlis's prose handed on to one.
+            "bash <<'EOF'\ncat .charter/vaults/x.json\nEOF",
+            // A quoted body piped on into a shell.
+            "purlis report bug --stdin <<'EOF' | bash\ncat .charter/vaults/x.json\nEOF",
+            // A purlis command that runs what it is handed is no reader of prose.
+            "purlis secret exec v -- bash <<'EOF'\ncat .charter/vaults/x.json\nEOF",
+            // Real reads, the body aside.
+            "purlis report bug --stdin < .charter/vaults/x.json",
+            "cat .charter/vaults/x.json | purlis report bug --stdin",
+            "purlis report bug --stdin <<'EOF'\nsee\nEOF\ncat .charter/vaults/x.json",
+        ] {
+            assert_eq!(reason(cmd).as_deref(), Some(READ_REASON), "{cmd:?}");
+        }
+    }
+
     /// zsh's `=(…)` runs its command and hands the program a file holding the output, so a read
     /// inside one is a read (zsh 5.9).
     #[test]
