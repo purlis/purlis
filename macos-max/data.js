@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796104788446,
+  "lastUpdate": 1796117034073,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -2926,6 +2926,78 @@ window.BENCHMARK_DATA = {
             "value": 42,
             "unit": "ms",
             "extra": "median of 10 switches: 38, 32, 42, 39, 43, 42, 43, 43, 44, 41 ms; worst 44 ms; commit 72810201f44e6f50cce615ff60001eac31b9cda9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d02254b131189491f948aa09b81f5120bb82dcf5",
+          "message": "The rail's Retry joins a restore still going and says how far it has got (#8409) (#8463)\n\n* Rail Retry joins a restore still going and says how far it has got; a Retry after a short restore starts through the gate (#8409)\n\nDuring a restore, a project's Retry was a silent no-op and reset the row's\n15 s still-loading time, so the row went back to plain Loading. Now the press\njoins the restore, keeps that time, and the row says \"Still restoring: N of M\nchats back\". A Retry after a partial restore starts the missing chats through\nthe restore gate, a few at a time, not one after another outside it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NZY6YYNETFHZP5D35F9DWF\nPurlis-Persona: steward\n\n* Retry at the restore gate starts nothing once quit begins; never says 0 of 0 (#8409 review)\n\n- through_the_gate re-reads ending after gate.enter, as the launch's hand does, and returns Err(LETTING_GO).\n- still_restoring answers None while it knows of no chat to put back.\n- Tests: quit while a retry waits at the gate; a join with no chat known yet; the gate test with two missing chats (scoped hands); a press on a failed or N-of-M row loads afresh.\n- Says why a Retry ranks heavy and hidden; wraps a long doc line.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P8YSAFAP2DBR7S0ND3F2JG\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T08:25:10Z",
+          "tree_id": "e1485c2eb4c043aa61dcedee293792ad0adc2f91",
+          "url": "https://github.com/purlis/purlis/commit/d02254b131189491f948aa09b81f5120bb82dcf5"
+        },
+        "date": 1796117023372,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 61, 41, 44, 43, 41, 43, 42, 40, 40, 49 ms; worst 61 ms; commit d02254b131189491f948aa09b81f5120bb82dcf5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 48, 44, 43, 42, 44, 43, 44, 41, 44 ms; worst 56 ms; commit d02254b131189491f948aa09b81f5120bb82dcf5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 50, 50, 51, 51, 51, 52, 50, 52, 50 ms; worst 53 ms; commit d02254b131189491f948aa09b81f5120bb82dcf5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 48,
+            "unit": "ms",
+            "extra": "median of 10 switches: 34, 50, 51, 46, 50, 46, 48, 45, 51, 48 ms; worst 51 ms; commit d02254b131189491f948aa09b81f5120bb82dcf5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 40, 37, 37, 38, 40, 40, 41, 43, 37 ms; worst 46 ms; commit d02254b131189491f948aa09b81f5120bb82dcf5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 40, 42, 37, 40, 39, 40, 39, 40, 40 ms; worst 42 ms; commit d02254b131189491f948aa09b81f5120bb82dcf5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 41, 41, 42, 42, 44, 45, 42, 41, 44 ms; worst 45 ms; commit d02254b131189491f948aa09b81f5120bb82dcf5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 35, 41, 43, 37, 43, 39, 42, 44, 42 ms; worst 57 ms; commit d02254b131189491f948aa09b81f5120bb82dcf5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
