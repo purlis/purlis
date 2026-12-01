@@ -19,7 +19,9 @@ window runs when the put back ends that browser.
    window's link for the project to that pool, which any host of the pool shares. So a runner is
    not let go of where the routing holds a host of its pool by then: one a chat came back on (such
    a pool is never asked through a host of its own), one a chat was started on during the put back
-   by the person's choice of pool, one left on a draining runner, or one that asks a draining
-   runner. This keeps more links than it needs to, a pool's runner beside a draining one a chat
-   came back on among them, and the next restart lets those go. *D-8533-2, decided in
+   by the person's choice of pool, or one left on a draining runner a chat stayed on. The check and
+   the let-go are made under the pool's lock a start holds while it makes the pool's host, so no
+   start slips between them. This keeps more links than it needs to, a pool's runner beside a
+   draining one a chat came back on among them, and the next restart lets those go. A put back
+   with no browser driver ends nothing, so it lets nothing go either. *D-8533-2, decided in
    implementation.*

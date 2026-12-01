@@ -578,6 +578,7 @@ fn owner_in(session: u32, chat: &Chat, name: &str, program: &str) -> Owner {
 pub fn take_back(held: &crate::planes::Held) {
     let left = held.chats().browsers_left();
     if left.is_empty() {
+        held.chats().browsers_put_back(&[]);
         return;
     }
     let open: Vec<(u32, Option<String>)> = held
@@ -609,7 +610,8 @@ pub fn take_back(held: &crate::planes::Held) {
 
 /// [`take_back`]'s work: browsers `left` in the project at `root`, taken back into `browsers`
 /// and `driver` by what `back` says of the chats open now, or ended, each where it runs.
-/// Answers the ones taken back, which go on over the links they were found on (#8533).
+/// Answers the ones taken back, or not ended for want of a driver, which go on over the links
+/// they were found on (#8533).
 pub(crate) fn take_back_from(
     left: Vec<crate::host::LeftBrowser>,
     back: &Back<'_>,
@@ -652,7 +654,8 @@ pub(crate) fn take_back_from(
             &browser.program,
             taken,
         );
-        if taken != TakenBack::NotTaken {
+        // With no driver nothing was ended: it runs on over the link it was found on.
+        if taken != TakenBack::NotTaken || driver.is_none() {
             kept.push(one);
         }
     }

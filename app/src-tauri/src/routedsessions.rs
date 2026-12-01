@@ -713,16 +713,13 @@ impl RoutedSessions {
         lock(&self.shared.moved_off).extend(left);
     }
 
-    /// **Whether the routing holds a host of `pool` now** (#8533): one a chat came back on or
-    /// started on, the pool's own, one left on a draining runner, or one that asks a draining
-    /// runner. A link to that pool's runners may be what a live chat runs over, so none is let go of.
+    /// **Whether the routing holds a host of `pool` now** (#8533): the pool's own, which a chat
+    /// came back on or started on, or one left on a draining runner of it. The link to that
+    /// pool's runners may be what a live chat runs over, so none is let go of. Read under the
+    /// pool's `replacing` lock, which a start holds while it makes the pool's host.
     fn holds_a_host_of(&self, pool: &str) -> bool {
-        let of_the_pool = |named: &str| named.split('/').next() == Some(pool);
         lock(&self.shared.pools).contains_key(pool)
             || lock(&self.shared.left).iter().any(|left| left.pool == pool)
-            || lock(&self.shared.asked)
-                .keys()
-                .any(|named| of_the_pool(named))
     }
 
     /// **Chat `number` is held on the host `made`, of the draining `runner`** (#4271), as a chat
@@ -2057,8 +2054,8 @@ impl SessionHost for RoutedSessions {
     /// (#8533), as one that left nothing was as it was read: nothing of the window's runs there
     /// now, so its runner may suspend. One it took a browser back from keeps the link that
     /// browser goes on over. Never one the routing holds a host of by now, which a live chat may
-    /// run over (#8524's review): the pool's runner, or the draining one, a chat came back on or
-    /// started on during the put back.
+    /// run over (#8524's review): the pool's runner a chat came back on or started on during the
+    /// put back, or a draining one a chat stayed on.
     fn browsers_put_back(&self, kept: &[crate::host::LeftBrowser]) {
         let held = std::mem::take(&mut *lock(&self.shared.moved_off_held));
         for one in held {
@@ -2067,7 +2064,14 @@ impl SessionHost for RoutedSessions {
                     && kept.runner == one.runner
                     && one.programs.contains(&kept.browser.program)
             });
-            if !took_one_back && !self.holds_a_host_of(&one.pool) {
+            if took_one_back {
+                continue;
+            }
+            // A start makes the pool's host under this lock (`pool_for_a_start`), so none
+            // starts over the link between the check and the let-go.
+            let replacing = replacing_of(&self.shared, &one.pool);
+            let _no_start_meanwhile = lock(&replacing);
+            if !self.holds_a_host_of(&one.pool) {
                 one.host.let_go_of_its_link();
             }
         }
