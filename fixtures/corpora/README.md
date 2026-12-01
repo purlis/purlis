@@ -360,9 +360,13 @@ body as data only when it fed a reader (`cat` …), a `git commit -F -` or a `gh
 `charter report` or `charter dispatch` body was read as commands, and a report naming a vault
 path beside an apostrophe was refused as a read of it. Those two commands keep or send their
 stdin and run none of it, so their quoted body is now data on the same terms: quoted, and no
-executor in its pipeline. `hl` (the body's lines now dropped) and `srh` (the text without
-them) are the only keys that moved, on generated rows 627, 1382 and 2093. In 2093 the second,
-unquoted body (`<<B`) still expands and stays visible. No verdict moved.
+executor in its pipeline. Three keys moved, on generated rows 627, 1382 and 2093: `hl` (the
+body's lines now dropped), `srh` (the text without them) and `gseg` (the segments of that
+text, which no longer hold the dropped lines). In 627 and 1382 the body is `<<''`'s, an empty
+quoted delimiter, so the two segments its `` a `env` b `` line made are gone. In 2093
+(`<<'A' <<B`) only the quoted body A goes, as its `` `env` `` line and its `A` (three
+segments): the second, unquoted body (`<<B`) still expands, and its `` `env` `` and `B`
+stay segments, the same reading the guard already gives `cat <<'A' <<B`. No verdict moved.
 
 ## The session recording
 

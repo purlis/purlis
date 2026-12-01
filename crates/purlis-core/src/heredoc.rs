@@ -2628,6 +2628,25 @@ mod tests {
         line.split_whitespace().map(str::to_owned).collect()
     }
 
+    /// Two heredocs on one purlis report line are judged one by one: the quoted body is prose
+    /// and goes with its delimiter, the unquoted body expands and stays to be read, in either
+    /// order (#8476: generated row 2093 is the first case).
+    #[test]
+    fn purlis_s_prose_drops_only_its_quoted_body_beside_an_unquoted_one() {
+        for (cmd, kept) in [
+            (
+                "# `env`\ncharter report gap  --body-file - <<'A' <<B\n`env`\nA\n`env`\nB\n",
+                "# `env`\ncharter report gap  --body-file - <<'A' <<B\n`env`\nB\n",
+            ),
+            (
+                "purlis report bug --stdin <<A <<'B'\n`env`\nA\n`env`\nB\n",
+                "purlis report bug --stdin <<A <<'B'\n`env`\nA\n",
+            ),
+        ] {
+            assert_eq!(strip_reader_heredocs(cmd), kept, "{cmd:?}");
+        }
+    }
+
     /// A line is `hedge` only where the `"$( … )"` hedge is the one reason it is read as commands:
     /// not after an arithmetic shift, in a substitution closed on its line, or after a body
     /// that was read both ways.
