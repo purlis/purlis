@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796158834868,
+  "lastUpdate": 1796161410829,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -64890,6 +64890,48 @@ window.BENCHMARK_DATA = {
             "value": 102.049384,
             "unit": "ms",
             "extra": "median of 5 runs: 101.013, 101.955, 102.049, 103.062, 103.353 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e1df900ee526ac5eb3562fa7357bfbfeceafdc72",
+          "message": "Cost tests: the 20- and 40-pane shapes come from a stored layout (#8403) (#8572)\n\nThe project-switch cost test built its panes by about sixty Start chat\npicker splits, and under ten parallel copies that setup alone ran past\nthe 600 s timeout. The testkit's core now opens each split chat and puts\nit in the first chat's tab of the stored layout (reopened_layout), split\nright of the first pane as the presses left it, so the setup costs the\nsame at any load. Nothing measured moved.\n\n\nAssisted-by: claude-code\nPurlis-Chat: 01M8PZKFX2PAMX8Y7BP5NF2P01\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T19:35:06Z",
+          "tree_id": "864f28e0364027f34eb8f5a61b93d37f8554393a",
+          "url": "https://github.com/purlis/purlis/commit/e1df900ee526ac5eb3562fa7357bfbfeceafdc72"
+        },
+        "date": 1796161401539,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.352827,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.327, 0.340, 0.353, 0.357, 0.363 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3509685,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.206, 16.301, 16.351, 16.391, 16.734 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.005548,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.574, 100.866, 101.006, 101.455, 102.432 ms"
           }
         ]
       }
