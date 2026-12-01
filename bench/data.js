@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796135222589,
+  "lastUpdate": 1796137919360,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -64638,6 +64638,48 @@ window.BENCHMARK_DATA = {
             "value": 101.680291,
             "unit": "ms",
             "extra": "median of 5 runs: 101.313, 101.537, 101.680, 101.904, 102.223 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "54d0fe1ef1e5922023c66046cb4313b60c43d4f4",
+          "message": "A runner image's download is held to its time, and Pool setup says while it runs (#8489) (#8534)\n\n* A runner image's download is held to its time, and Pool setup says while it runs (#8489)\n\nDocker::declared pulled a runner image with no time bound, so a registry\nthat stalled held Add pool, Make it again, a follow and applied changes\nfor ever. It and doctor's pull are now one pull, held to PULL_WITHIN\n(15 min) and timed as the contract step image_pull. Pool setup's Create\nnames a Start, reads that step and says \"Downloading the runner image…\"\nwith the seconds since Create. No bytes: docker pull gives none off a\nTTY, and the engine API is the operator's call (#8489).\n\nPart of #8489.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8REQQH18DM0CPAPSQKN94VS\nPurlis-Persona: steward\n\n* dockerpool: say plainly that a pull is held to its own time\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8REQQH18DM0CPAPSQKN94VS\nPurlis-Persona: steward\n\n* Review of #8534: an hour for the download, words that carry on, a story, a shared step read\n\n- PULL_WITHIN is 60 minutes and a candidate limit: purlis's own image is\n  about 530 MB, past 15 minutes at 0.5 MiB/s. It is there to end a hang.\n- The download's words say it may be slow or stuck, and that Create again\n  carries on from the parts already downloaded.\n- Doctor's download that runs out of time is Finding::ImageLate, said in\n  its own words, not as a registry out of reach.\n- useStepUnderWay holds Start chat's step read, and Pool setup's line\n  uses it, naming the pool.\n- PoolSetupTab › DownloadingTheRunnerImage, on a pinned clock.\n- A test no longer resolves a make after its mocks are gone.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8REQQH18DM0CPAPSQKN94VS\nPurlis-Persona: steward\n\n* PoolSetupTab › DownloadingTheRunnerImage: baselines from #8534's stories run\n\nDrawn by run 46646413538 and reviewed by eye: the busy line names the\ndownload and the pool, 0 s on the pinned clock, Create disabled.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8REQQH18DM0CPAPSQKN94VS\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T14:27:42Z",
+          "tree_id": "a8b7ce49df070bd56aece7ed87793fbb2d427745",
+          "url": "https://github.com/purlis/purlis/commit/54d0fe1ef1e5922023c66046cb4313b60c43d4f4"
+        },
+        "date": 1796137912475,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3637425,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.349, 0.358, 0.364, 0.374, 0.400 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.335514000000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.261, 16.323, 16.336, 16.363, 16.372 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.742795,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.861, 100.629, 100.743, 101.078, 101.558 ms"
           }
         ]
       }
