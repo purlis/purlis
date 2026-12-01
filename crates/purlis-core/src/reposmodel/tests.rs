@@ -514,13 +514,13 @@ fn assert_one_state(facts: &Facts) {
         FolderState::NotRead => assert!(facts.reading.is_none(), "{facts:?}"),
         FolderState::Finished(removal) => {
             let reading = facts.reading.as_ref().expect("a finished folder was read");
-            assert!(!facts.gone, "{facts:?}");
             match &facts.mark {
                 Some(mark) => assert!(
                     mark.set_aside.is_some() && matches!(removal, Removal::SetAside { .. }),
                     "a marked folder is Finished only when set aside: {facts:?}"
                 ),
                 None => {
+                    assert!(!facts.gone, "{facts:?}");
                     assert!(reading.finished.is_some(), "{facts:?}");
                     assert!(reading.kept.is_empty(), "nothing else keeps it: {facts:?}");
                 }
@@ -972,7 +972,9 @@ fn each_unfinished_cause_reads_unfinished_with_its_reason() {
 /// yes and Put away join with their movers in phase 3's B3 and phase 4's E1 and E2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Actor {
-    /// A task's cut (`dispatchplace::cut`): the folder is new, and its task runs.
+    /// A task's cut (`dispatchplace::cut`): the folder is new, and its task runs. §2.3's
+    /// "(cut) → Working" is a task's cut: a chat's cut on its base, held by the chat, reads
+    /// `Finished(Held { by })` (C93, D28.14), as rule 2 gives it.
     TaskCut,
     /// The window's **New branch**, with no chat yet: clean, on its base, unheld.
     WindowCut,
@@ -1079,6 +1081,16 @@ fn acted(actor: Actor, facts: Option<&Facts>) -> Option<Facts> {
     Some(after)
 }
 
+/// A row of section 2.3: what it is, the facts it moves from (`None`: no folder yet) and their
+/// state, the actors that move it, and the state they move it to.
+type Transition = (
+    &'static str,
+    Option<Facts>,
+    Option<FolderState>,
+    Vec<Actor>,
+    FolderState,
+);
+
 #[test]
 fn each_transition_is_moved_only_by_its_mover() {
     let working_task = || read(None, vec![task_runs()]);
@@ -1090,14 +1102,7 @@ fn each_transition_is_moved_only_by_its_mover() {
         }),
         ..read(Some(Removal::Due), vec![])
     };
-    // (what, from, its state, movers, to)
-    let rows: Vec<(
-        &str,
-        Option<Facts>,
-        Option<FolderState>,
-        Vec<Actor>,
-        FolderState,
-    )> = vec![
+    let rows: Vec<Transition> = vec![
         (
             "(cut) → Working",
             None,

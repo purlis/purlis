@@ -37,7 +37,7 @@
             "kind": "cloned"
           },
           "subtotal": {
-            "bytes": null,
+            "bytes": 158124999999.9999,
             "folders": 112,
             "can_go": null,
             "can_go_finished": null,
@@ -5420,7 +5420,7 @@
             "kind": "cloned"
           },
           "subtotal": {
-            "bytes": null,
+            "bytes": 64755952380.95231,
             "folders": 45,
             "can_go": null,
             "can_go_finished": null,
