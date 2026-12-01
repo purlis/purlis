@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use purlis_core::forge::budget::VirtualClock;
 use purlis_core::sweep::sweeper::{Built, Limiter, Lock, Steps, Sweeper};
-use purlis_core::sweep::{Limits, Pending, Swept};
+use purlis_core::sweep::{Heard, Limits, Pending, Swept};
 
 mod a_folder_purlis_may_not_touch_says_so;
 mod a_link_in_another_window_s_records_is_not_followed;
@@ -134,7 +134,13 @@ impl Steps for Recording {
             .push(format!("recover {}", limiter.width));
     }
 
-    fn sweep(&self, pending: &Pending, limiter: &Limiter, _: &(dyn Fn() -> bool + Sync)) -> Swept {
+    fn sweep(
+        &self,
+        pending: &Pending,
+        limiter: &Limiter,
+        _: &(dyn Fn() -> bool + Sync),
+        _: &(dyn Fn(Heard) + Sync),
+    ) -> Swept {
         self.0
             .lock()
             .unwrap()

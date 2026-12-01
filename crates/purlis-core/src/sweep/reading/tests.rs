@@ -203,7 +203,7 @@ fn every_git_call_of_a_run_passes_through_the_checked_folder() {
     };
 
     let (swept, tally) =
-        counting::counted(|| run_through(&plane, &asked, at(), &mut |_| {}, &broker));
+        counting::counted(|| run_through(&plane, &asked, at(), &mut |_| {}, &mut |_| {}, &broker));
 
     assert_eq!(swept.proposed.len(), 6, "{:?}", swept.kept);
     let mut calls = broker.calls.into_inner().unwrap();
@@ -322,7 +322,7 @@ fn a_folder_the_broker_refuses_keeps_its_workspace_s_folders() {
         refused: folder("site", "lane-0"),
     };
 
-    let swept = run_through(&plane, &asked, at(), &mut |_| {}, &broker);
+    let swept = run_through(&plane, &asked, at(), &mut |_| {}, &mut |_| {}, &broker);
 
     assert_eq!(
         swept
@@ -419,7 +419,7 @@ fn a_folder_whose_tip_could_not_be_read_is_kept_whole() {
         asked: Mutex::new(0),
     };
 
-    let swept = run_through(&plane, &asked, at(), &mut |_| {}, &broker);
+    let swept = run_through(&plane, &asked, at(), &mut |_| {}, &mut |_| {}, &broker);
 
     let proposed: Vec<Folder> = swept.proposed.iter().map(|(f, _)| f.clone()).collect();
     assert_eq!(proposed, [folder("site", "lane-0")], "{:?}", swept.kept);
