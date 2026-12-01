@@ -103,6 +103,9 @@ pub enum Refused {
     /// A trash place is not a plain folder of purlis's own, or could not be made.
     #[error("purlis did not use the trash {path}: {why}")]
     Trash { path: String, why: String },
+    /// What the rename moved is not the folder whose identity was read: it was put back.
+    #[error("purlis did not move {path}: {why}")]
+    Swapped { path: String, why: String },
     /// The rename failed for another reason than another disk.
     #[error("purlis could not move {path} to the trash: {why}")]
     Move { path: String, why: String },

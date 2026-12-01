@@ -90,7 +90,8 @@ pub const MOUNTINFO: &str = "/proc/self/mountinfo";
 
 impl MountInfo {
     /// The mount points `text` lists. A line that is not a mount line is passed by.
-    pub fn parse(text: &str) -> Self {
+    pub fn parse(text: &[u8]) -> Self {
+        let text = String::from_utf8_lossy(text);
         let points = text
             .lines()
             .filter_map(|line| line.split(' ').nth(4))
@@ -104,7 +105,7 @@ impl MountInfo {
     /// every ask.
     pub fn of_this_process() -> Self {
         match std::fs::read_to_string(MOUNTINFO) {
-            Ok(text) => Self::parse(&text),
+            Ok(text) => Self::parse(text.as_bytes()),
             Err(why) => Self {
                 points: Err(io::Error::new(
                     why.kind(),

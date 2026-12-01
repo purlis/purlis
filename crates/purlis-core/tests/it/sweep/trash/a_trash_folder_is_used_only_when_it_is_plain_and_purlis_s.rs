@@ -31,6 +31,13 @@ fn moved(l: &Laid, piece: &str, exdev: usize) -> (Result<Landed, Refused>, bool)
     (answer, folder.join("notes.md").is_file())
 }
 
+/// A fresh plane and the trash folder `at` names in it, not yet made.
+fn laid_trash(at: impl Fn(&Laid) -> std::path::PathBuf) -> (Laid, std::path::PathBuf) {
+    let l = laid();
+    let trash = at(&l);
+    (l, trash)
+}
+
 #[test]
 fn a_trash_folder_is_used_only_when_it_is_plain_and_purlis_s() {
     purlis_core::unsteered!();
@@ -68,6 +75,41 @@ fn a_trash_folder_is_used_only_when_it_is_plain_and_purlis_s() {
     assert!(matches!(answer, Err(Refused::Trash { .. })), "{answer:?}");
     assert!(there, "the folder stays where it is");
     assert!(names(&elsewhere).is_empty());
+
+    // `<state>/trash` already there, this user's, but others may reach it: refused, and left as
+    // it was, since purlis made no such folder.
+    for (exdev, trash) in [
+        (0, laid_trash(|l| l.state.join("trash"))),
+        (1, laid_trash(|l| l.project_state.join("trash"))),
+    ] {
+        let (l, trash) = trash;
+        std::fs::create_dir(&trash).unwrap();
+        std::fs::set_permissions(&trash, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (answer, there) = moved(&l, "fix-l", exdev);
+        assert!(matches!(answer, Err(Refused::Trash { .. })), "{answer:?}");
+        assert!(there);
+        assert_eq!(mode(&trash), 0o755, "{trash:?} was changed");
+    }
+
+    // On macOS, a `.metadata_never_index` that is no regular file is no mark of purlis's own.
+    #[cfg(target_os = "macos")]
+    for planted in ["dir", "link"] {
+        let l = laid();
+        let (answer, _) = moved(&l, "fix-n", 0);
+        assert!(matches!(answer, Ok(Landed::Trash { .. })), "{answer:?}");
+        let mark_file = l.state.join("trash").join(trash::NEVER_INDEX);
+        std::fs::remove_file(&mark_file).unwrap();
+        match planted {
+            "dir" => std::fs::create_dir(&mark_file).unwrap(),
+            _ => std::os::unix::fs::symlink("/etc/hosts", &mark_file).unwrap(),
+        }
+        let (answer, there) = moved(&l, "fix-o", 0);
+        assert!(
+            matches!(answer, Err(Refused::Trash { .. })),
+            "{planted}: {answer:?}"
+        );
+        assert!(there, "{planted}");
+    }
 
     // `<state>/trash` a file: refused.
     let l = laid();

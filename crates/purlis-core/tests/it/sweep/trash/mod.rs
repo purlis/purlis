@@ -14,6 +14,7 @@ use purlis_core::sweep::trash::{self, Places, Rename};
 use purlis_same_user::{HeldDirectory, PrivateDirectory};
 
 mod a_folder_holding_a_mount_point_is_kept_with_its_reason;
+mod a_folder_swapped_before_its_move_is_put_back_and_refused;
 mod a_trash_folder_is_used_only_when_it_is_plain_and_purlis_s;
 mod each_exdev_moves_the_entry_to_the_next_trash_place;
 mod no_trash_entry_is_made_under_worktrees;
