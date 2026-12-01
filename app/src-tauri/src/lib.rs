@@ -247,6 +247,7 @@ mod removalasks;
 mod repolist;
 mod reportconsent;
 mod reportdrafts;
+mod reposmodel;
 mod restored;
 mod restoring;
 #[cfg(unix)]
