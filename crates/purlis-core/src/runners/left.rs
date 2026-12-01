@@ -112,8 +112,8 @@ fn read_if_there(config_root: &Path) -> Result<Option<Vec<Left>>, Refused> {
 /// **Whether `home` is the home volume of a runner left behind** (#8531), and, where a chat's
 /// mark names the `container` it was left in, of that runner (#8581): a name `--remove` freed
 /// can be a new runner's, whose home of the same name holds another conversation. `Some(false)`
-/// once none is, as after `purlis pool left-behind --remove` removed it; `None` where the runners left
-/// behind can't be read, so nothing is known. **A missing file is not read as none** (#8581):
+/// once none is, as after `purlis pool left-behind --remove` removed it; `None` where the runners
+/// left behind can't be read, so nothing is known. **A missing file is not read as none** (#8581):
 /// `--remove` writes an empty list rather than deleting it, so no file means a config folder
 /// wiped or swapped, and a chat's mark, dropped on it, would be dropped for good.
 pub fn holds_home(config_root: &Path, home: &str, container: Option<&str>) -> Option<bool> {
