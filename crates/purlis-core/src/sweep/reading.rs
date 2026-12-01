@@ -193,6 +193,12 @@ pub(crate) fn run_through(
         let repos = reading.repos.clone();
         let mut reading = reading;
         let held = std::mem::take(&mut reading.held);
+        // What a held folder answers, told with the rest: the window's model reads a folder by
+        // its last answer, so one a chat came to hold must be heard as held (D28.6, V2.5).
+        let held_answers = || {
+            held.iter()
+                .map(|(folder, by, _)| (folder.clone(), Ok(Removal::Held { by: by.clone() })))
+        };
         let mut kept = match act {
             AfterReading::Propose => {
                 let (proposed, kept) = propose(reading, prune.as_ref(), say);
@@ -203,6 +209,7 @@ pub(crate) fn run_through(
                         kept.iter()
                             .map(|(folder, why)| (folder.clone(), Err(Kept::from(why.clone())))),
                     )
+                    .chain(held_answers())
                     .collect();
                 heard(Heard::Read {
                     ws: ws.to_owned(),
@@ -227,6 +234,7 @@ pub(crate) fn run_through(
                         .kept
                         .iter()
                         .map(|(folder, why)| (folder.clone(), Err(Kept::from(why.clone()))))
+                        .chain(held_answers())
                         .collect(),
                 });
                 settled.kept

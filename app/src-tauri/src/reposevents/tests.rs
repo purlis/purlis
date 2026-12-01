@@ -489,6 +489,7 @@ fn a_live_chat() -> OpenChats {
             id: CHAT.to_owned(),
             chat: Some(1),
             back: true,
+            title: None,
         }]),
         ..OpenChats::nobody()
     }
@@ -760,7 +761,8 @@ fn a_cut_emits_one_repos_model_changed_naming_the_new_row() {
 fn a_cut_or_claim_scoped_run_proposes_nothing_removable_and_writes_no_removed_line() {
     // D28.15's guard: the refresh is handed as `ProjectOpened`, a word that can reach a Removed
     // line. A folder just cut, which its chat stands in, and one just claimed by a live chat,
-    // are each read as held: neither is proposed, and nothing is removed.
+    // are each read as held, `Finished(Held)` (D28.6): neither is proposed, and nothing is
+    // removed.
     let project = model::a_project_of(&[("api", &["claimed"])]);
     let (clock, sent) = (model::a_clock(), Sent::default());
     let open = Open(Arc::new(Mutex::new(a_live_chat())));
@@ -808,8 +810,8 @@ fn a_cut_or_claim_scoped_run_proposes_nothing_removable_and_writes_no_removed_li
     for piece in ["stood-in", "claimed"] {
         let row = row_of(&answer, piece).expect("its row");
         assert!(
-            !matches!(row.state, FolderState::Finished(_)),
-            "{piece} is held, so nothing proposes it: {row:#?}"
+            matches!(row.state, FolderState::Finished(Removal::Held { .. })),
+            "{piece} is held, so nothing proposes it (D28.6): {row:#?}"
         );
         assert!(
             purlis_core::worktree::list(&root, "alpha", "api")
