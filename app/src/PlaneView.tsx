@@ -19,6 +19,7 @@ import {
 import { dequal } from "dequal/lite";
 import { emit } from "@tauri-apps/api/event";
 import { listen } from "./here";
+import { LOST } from "./paneEvents";
 import {
   CHAT_RESTORED,
   isRestoring,
@@ -61,6 +62,7 @@ import {
   type DoctorFix,
   type FinishedTask,
   type LaidOut,
+  type LostChat,
   type OpenChat,
   type OwnWork,
   type StudioLink,
@@ -1231,6 +1233,16 @@ export const PlaneView = memo(function PlaneView({
   /** How many chats a stop has ended: the sidebar is read again for each, since a task chat
    *  with no tab leaves the list without any tab changing (#1448). */
   const [stopsEnded, setStopsEnded] = useState(0);
+  /** **A chat whose program ended with its host, as the core says it** (#8486): its row is
+   *  read again, which says whether its conversation went with its runner, so its Restart chat
+   *  and its band's Resume go as it ends. */
+  const [lostTold, setLostTold] = useState(0);
+  useEffect(() => {
+    const listening = listen<LostChat>(LOST, (event) => {
+      if (event.payload.plane === plane) setLostTold((count) => count + 1);
+    }).catch(() => undefined);
+    return () => void listening.then((stop) => stop?.()).catch(() => undefined);
+  }, [plane]);
   /** This project's save standing (charter-app#302): every project reads its own, so the project
    *  strip can mark the ones with unsaved work and the title bar can show the one in front.
    *  **On the 10 s beat only while in front** (felt speed, round 2): read here, outside this
@@ -2546,6 +2558,7 @@ export const PlaneView = memo(function PlaneView({
   }, [
     change,
     sidebarChanges,
+    lostTold,
     openHere,
     plane,
     replan,
@@ -8221,8 +8234,6 @@ export const PlaneView = memo(function PlaneView({
     },
     [askRestart, askedByNow, bringToFront, restartListed, setRestartingTask],
   );
-  /** Whether a chat has a Restart chat row: not a shell, which has no conversation. */
-  const restartable = useCallback((session: number) => !shells.has(session), [shells]);
   /** Whether a chat has a Hibernate row (#7630): where the core says it is offered, as
    *  `session.rs`'s `KNOWS_HIBERNATE` does: a harness that resumes by id, on a host that can
    *  hibernate it. Never a shell, a chat in this process, or one on an older host. A chat the
@@ -8233,6 +8244,28 @@ export const PlaneView = memo(function PlaneView({
         ...(sidebar ? [...sidebar.workspaces.flatMap((ws) => ws.chats), ...sidebar.unfiled] : []),
         ...reopened,
       ].find((one) => one.session === session),
+    [reopened, sidebar],
+  );
+  /** Whether a chat has a Restart chat row: not a shell, which has no conversation, nor one
+   *  whose conversation went where purlis no longer reaches (#8486): the core refuses it. */
+  const restartable = useCallback(
+    (session: number) => !shells.has(session) && rowOf(session)?.unresumable == null,
+    [rowOf, shells],
+  );
+  /** Whether a chat has a conversation at all, so a Start fresh row: not a shell (#8486). */
+  const conversational = useCallback((session: number) => !shells.has(session), [shells]);
+  /** **The chats a launch put back ended with their runner** (#8471, #8486): each has no
+   *  program, so its pane says how it ended where its terminal would be. */
+  const withoutAScreen = useMemo(
+    () =>
+      new Set(
+        [
+          ...(sidebar ? [...sidebar.workspaces.flatMap((ws) => ws.chats), ...sidebar.unfiled] : []),
+          ...reopened,
+        ]
+          .filter((one) => one.unresumable === "runner_gone_before_this_launch")
+          .map((one) => one.session),
+      ),
     [reopened, sidebar],
   );
   const hibernatable = useCallback(
@@ -10176,6 +10209,7 @@ export const PlaneView = memo(function PlaneView({
             linkable: (session) => filedIn(session) !== OUTSIDE,
             planeUpdated: planeUpdates,
             restartable,
+            conversational,
             hibernatable,
             hibernateGreyed,
             movesTo,
@@ -10256,6 +10290,7 @@ export const PlaneView = memo(function PlaneView({
       filedIn,
       planeUpdates,
       restartable,
+      conversational,
       hibernatable,
       hibernateGreyed,
       movesTo,
@@ -12874,6 +12909,7 @@ export const PlaneView = memo(function PlaneView({
                                 <LayoutPanes
                                   plane={plane}
                                   restoring={restoringChats}
+                                  withoutAScreen={withoutAScreen}
                                   // Each pane holding the chat it SHOWS (#1486): a task, in the pane of the
                                   // session that asked, while the tab is switched to it.
                                   // A zoomed pane is drawn alone, the tree kept whole (#4765).

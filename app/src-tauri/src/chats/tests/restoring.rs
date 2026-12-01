@@ -613,3 +613,87 @@ fn a_chat_ended_with_its_runner_is_not_started_again_by_a_move() {
     assert!(refused.contains("no longer keeps"), "{refused}");
     assert_eq!(host.asked().len(), 2, "nothing started for it");
 }
+
+/// Chats `1` to `3` started, chat `2` on a conversation of its own.
+fn three_started(host: &Pretend) -> (Chats, tempfile::TempDir) {
+    let (chats, project) = chats_on(host, 3);
+    let mut record = a_record_of(3, 1);
+    record.chats[1].resume = Some(purlis_core::harness::SessionId::new("conv-2").unwrap());
+    chats.begin_put_back(&record, &|_| None, &|_| false);
+    chats.finish_put_back(SIZE);
+    (chats, project)
+}
+
+/// **A chat that ended with a gone runner while open is never started on its conversation
+/// again** (#8486), as one a launch put back so is not (#8471): the window is told, to offer no
+/// Restart chat, and the core refuses one asked all the same.
+#[test]
+fn a_chat_that_ended_with_a_gone_runner_while_open_is_refused_a_restart() {
+    let host = Pretend::default();
+    let (chats, _project) = three_started(&host);
+    let started = host.asked().len();
+
+    host.program_ends_with_its_runner(2);
+
+    assert_eq!(
+        chats.unresumable(2),
+        Some(crate::chats::Unresumable::RunnerGone)
+    );
+    chats.ask_restart(2).expect("asked all the same");
+    let refused = chats.restart(2, SIZE).expect_err("nothing resumes it");
+    assert!(refused.contains("no longer keeps"), "{refused}");
+    assert_eq!(host.asked().len(), started, "nothing started for it");
+}
+
+/// **A chat that ended with its pool forgotten is not started on its conversation either**
+/// (#8486): purlis no longer reaches the runner that conversation is on.
+#[test]
+fn a_chat_that_ended_with_its_pool_forgotten_is_refused_a_restart() {
+    let host = Pretend::default();
+    let (chats, _project) = three_started(&host);
+    let started = host.asked().len();
+
+    host.program_ends_with_its_pool_forgotten(2);
+
+    assert_eq!(
+        chats.unresumable(2),
+        Some(crate::chats::Unresumable::PoolForgotten)
+    );
+    chats.ask_restart(2).expect("asked all the same");
+    let refused = chats.restart(2, SIZE).expect_err("nothing resumes it");
+    assert!(refused.contains("pool was forgotten"), "{refused}");
+    assert_eq!(host.asked().len(), started, "nothing started for it");
+}
+
+/// **A chat put back ended with its runner is said so to the window** (#8486): it has no
+/// program, so its pane has no screen to watch.
+#[test]
+fn a_chat_put_back_ended_with_its_runner_is_said_to_have_no_screen() {
+    let host = Pretend::default();
+    let chats = one_put_back_ended_with_its_runner(&host);
+
+    assert_eq!(
+        chats.unresumable(2),
+        Some(crate::chats::Unresumable::RunnerGoneBeforeThisLaunch)
+    );
+    assert_eq!(chats.unresumable(1), None, "a chat started at the launch");
+}
+
+/// **A chat lost with its host alone keeps its Restart chat** (#8486's guard): its conversation
+/// is still where it was, and its restart is not refused for a runner.
+#[test]
+fn a_chat_lost_with_its_host_alone_is_not_said_unresumable() {
+    let host = Pretend::default();
+    let (chats, _project) = three_started(&host);
+
+    host.program_ends_with_its_host(2);
+
+    assert_eq!(chats.unresumable(2), None);
+    chats.ask_restart(2).expect("asked");
+    // This board heard of no conversation, which is a refusal of its own: not the runner's.
+    let restarted = chats.restart(2, SIZE);
+    assert!(
+        !matches!(&restarted, Err(why) if why.contains("runner") || why.contains("pool")),
+        "{restarted:?}"
+    );
+}
