@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796091636465,
+  "lastUpdate": 1796094715440,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -63798,6 +63798,48 @@ window.BENCHMARK_DATA = {
             "value": 101.9967555,
             "unit": "ms",
             "extra": "median of 5 runs: 100.718, 101.081, 101.997, 102.121, 102.149 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c2c42342d4fd8513cd4a14008823cc89471baa17",
+          "message": "A code send names a dropped link ended, and a Cancel ends it at once (#8495, #8496) (#8510)\n\n* A link that drops mid-send ends its code_send line with cause ended (#8495)\n\nA send whose link ends under it (the host's answer cut off, the code stream\nbroken, or never opened) ends its start's code_send line refused, cause ended,\nas one that stalls says stalled. NotSent's stalled flag becomes a typed cause.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QKE6SKB2NX2ARYMJVRWP3C\nPurlis-Persona: steward\n\n* Cancel during a start's code send ends the send at once (#8496)\n\nA start's transfer looks for the person's Cancel as it waits, as the start's\nother waits do (LOOKS_FOR_A_CANCEL_EVERY): on it the transfer is stopped and\nits stream let go of, and its code_send line ends cancelled. The host reads the\nstream's end short of the length 1.103's CodeHeld.bytes named, so the runner\ntakes nothing; a test pins all three.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QKE6SKB2NX2ARYMJVRWP3C\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T02:37:12Z",
+          "tree_id": "8eb37e3929af3a3b9959650d74e29c5421231acc",
+          "url": "https://github.com/purlis/purlis/commit/c2c42342d4fd8513cd4a14008823cc89471baa17"
+        },
+        "date": 1796094709122,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.682544,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.662, 0.677, 0.683, 0.683, 0.705 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5805825,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.331, 16.551, 16.581, 16.648, 16.683 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.410654,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.532, 101.907, 102.411, 102.477, 102.590 ms"
           }
         ]
       }
