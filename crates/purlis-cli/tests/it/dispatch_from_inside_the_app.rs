@@ -3070,7 +3070,10 @@ fn an_ask_that_may_be_asked_twice_is_asked_again_and_succeeds_and_any_other_is_a
 /// stands now, as a read is.
 #[test]
 fn a_wait_the_app_answers_too_late_says_the_task_is_still_running() {
-    let tmp = daily();
+    purlis_core::unsteered!();
+    // A wait reads no persona, so its project is an empty one.
+    let tmp = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(root(&tmp)).expect("a project");
     let (app, _reading, asked) = an_app_answering_tasks(&tmp, |what| match what {
         What::Wait { within_secs, .. } if *within_secs > 0 => {
             std::thread::sleep(std::time::Duration::from_secs(5));
@@ -3117,5 +3120,38 @@ fn a_wait_the_app_answers_too_late_says_the_task_is_still_running() {
             within_secs: 0
         }),
         "asked again where it stands: {asks:?}"
+    );
+}
+
+/// #8371: a cancel of a task whose chat never started, which the app answers by ending its
+/// dispatch, says so: no turn ends, no report comes, and its folder can be removed.
+#[test]
+fn a_cancel_of_a_task_whose_chat_never_started_says_its_dispatch_ended() {
+    purlis_core::unsteered!();
+    // A cancel reads no persona, so its project is an empty one.
+    let tmp = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(root(&tmp)).expect("a project");
+    let (app, _reading, _asked) = an_app_answering_tasks(&tmp, |_| {
+        Answer::Task(Box::new(Answered::Closed {
+            of: 77,
+            name: "tidy up".to_owned(),
+        }))
+    });
+
+    let out = purlis_as(
+        &root(&tmp),
+        Some(&app),
+        ASKING,
+        &["dispatch", "cancel", "77"],
+        "",
+    );
+
+    assert_eq!(text(&out.stderr), "");
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        text(&out.stdout),
+        "purlis dispatch: cancelled 'tidy up' (chat 77): its chat never started, so purlis \
+         ended its dispatch as one that did not start. No report comes from it. A branch \
+         folder cut for it can be removed now.\n"
     );
 }

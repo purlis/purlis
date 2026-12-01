@@ -2117,6 +2117,14 @@ pub fn cancel(of: u32) -> Result<String, CliError> {
              turn ends. `purlis dispatch wait {of}` waits for the report here.",
             purlis_core::personas::one_line(&name)
         )),
+        // **Its chat never started** (#8371): the app ended its dispatch, and there is no
+        // turn to end and no report to come.
+        Answered::Closed { of, name } => Ok(format!(
+            "{SAYS} cancelled '{}' (chat {of}): its chat never started, so purlis ended its \
+             dispatch as one that did not start. No report comes from it. A branch folder cut \
+             for it can be removed now.",
+            purlis_core::personas::one_line(&name)
+        )),
         _ => Err(not_asked_for("cancel")),
     }
 }
