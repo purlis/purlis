@@ -177,11 +177,10 @@ where
 
 /// `bytes`, as a person reads a size.
 fn mib_said(bytes: u64) -> String {
-    const MIB: u64 = 1 << 20;
-    if bytes < MIB {
-        format!("{} KiB", bytes.div_ceil(1024))
+    if bytes < 1 << 20 {
+        format!("{} KiB", bytes.div_ceil(1 << 10))
     } else {
-        format!("{} MiB", bytes / MIB)
+        format!("{} MiB", bytes >> 20)
     }
 }
 

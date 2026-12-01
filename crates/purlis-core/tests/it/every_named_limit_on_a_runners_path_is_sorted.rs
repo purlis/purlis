@@ -793,6 +793,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "what the format or a tool holds",
     ),
     (
+        "crates/session-protocol/src/code.rs",
+        "STALLS_AFTER",
+        Internal,
+        "how purlis waits or looks",
+    ),
+    (
         "crates/session-protocol/src/link.rs",
         "MOST_CONTROL_FRAME_BYTES",
         Security,
