@@ -141,7 +141,27 @@ pub(crate) fn watch_moved(folders: &[PathBuf]) {
 /// **The branch watch heard `branches` move** (`branchwatch.rs`, FD-11): each branch folder
 /// is marked in the worker of its project.
 pub(crate) fn branches_moved(branches: &[crate::branchwatch::WatchedBranch]) {
-    let _ = branches;
+    let each: Vec<Arc<Worker>> = workers()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .filter_map(Weak::upgrade)
+        .collect();
+    for branch in branches {
+        let Some(piece) = &branch.piece else {
+            continue;
+        };
+        for worker in each.iter().filter(|worker| worker.plane() == branch.plane.root()) {
+            worker.dirtied(
+                Folder {
+                    ws: branch.workspace.clone(),
+                    repo: branch.repo.clone(),
+                    piece: piece.clone(),
+                },
+                Cause::WatchMoved,
+            );
+        }
+    }
 }
 
 /// **Chat `session` of `held` did something that moves its folder** (R-252): its turn ended

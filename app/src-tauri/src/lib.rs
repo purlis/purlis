@@ -4810,7 +4810,10 @@ pub fn run() {
                 branchwatch::BranchWatch::new(
                     {
                         let app = app.handle().clone();
-                        std::sync::Arc::new(move |window: &str, branches| {
+                        std::sync::Arc::new(move |window: &str, branches: Vec<_>| {
+                            // The one watch per repo tells the measure workers too: no second
+                            // recursive watch (D2, R-252, C27).
+                            measure::branches_moved(&branches);
                             let _ = app.emit_to(
                                 window,
                                 branchwatch::CHANGED,
