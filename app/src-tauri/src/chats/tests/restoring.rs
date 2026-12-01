@@ -833,3 +833,19 @@ fn a_chat_put_back_left_behind_is_said_so_and_refused_a_restart() {
     assert!(refused.contains("left behind"), "{refused}");
     assert_eq!(host.asked().len(), 2, "nothing started for it");
 }
+
+/// **A home on a chat's record says nothing without the ended mark beside it** (#8509, review): a
+/// chat the launch started is no chat left behind, whatever its record still names.
+#[test]
+fn a_home_without_the_ended_mark_is_no_chat_left_behind() {
+    let host = Pretend::default();
+    let (chats, _project) = chats_on(&host, 2);
+    let mut record = a_record_of(3, 1);
+    record.chats[1].resume = Some(purlis_core::harness::SessionId::new("conv-2").unwrap());
+    record.chats[1].left_behind_in = Some("purlis-runner-builds-home".to_owned());
+    // Nothing says chat 2 ended with its runner: it is started, as every other chat is.
+    chats.begin_put_back(&record, &|_| None, &|_| false);
+    chats.finish_put_back(SIZE);
+
+    assert_eq!(chats.unresumable(2), None);
+}

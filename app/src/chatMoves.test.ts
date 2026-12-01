@@ -85,6 +85,8 @@ describe("Move to runner and Move here (#2048)", () => {
       "runner_gone",
       "pool_forgotten",
       "runner_gone_before_this_launch",
+      "runner_left_behind",
+      "runner_left_behind_before_this_launch",
     ] as const) {
       expect(moveOffers({ harness: "claude-code", pool: "builds", unresumable }, ["big"])).toEqual(
         [],
