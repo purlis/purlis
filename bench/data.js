@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796123970991,
+  "lastUpdate": 1796124395107,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -64428,6 +64428,48 @@ window.BENCHMARK_DATA = {
             "value": 102.7474225,
             "unit": "ms",
             "extra": "median of 5 runs: 100.785, 101.573, 102.747, 102.957, 103.013 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "469da97732c61c7c1e420c23f6e09516fe75d256",
+          "message": "Repos view D1: build_outputs() and one du walk per folder measure it, beside free space and the sizes file (#8149) (#8447)\n\n* D1: red tests for build_outputs, the du walk, free space, the sizes file and the background class (#8149)\n\nThe core's measure and background modules as signatures with stub bodies,\nand a red test per R-ID (R-008, R-233, R-244, R-247, R-249, R-250, R-482,\nR-508/R-544, R-635), each seen failing against the stubs.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P68A83T6DZVAYS7RAFJM2T\nPurlis-Persona: steward\n\n* D1: the red tests' new files (#8149)\n\nThe previous commit took only the tracked files; these are the measure and\nbackground modules' stubs and tests, and the bounded-stores table, that it\nnames.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P68A83T6DZVAYS7RAFJM2T\nPurlis-Persona: steward\n\n* D1: the app's Du and Disk, red (#8149)\n\nThe app's real Measure and Volume as stubs, with\nthe_real_and_fake_measure_agree_on_a_temp_tree (R-243) and the disk's\nanswer, both seen failing.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P68A83T6DZVAYS7RAFJM2T\nPurlis-Persona: steward\n\n* D1: build_outputs(), one du walk per folder, free space, the sizes file and the background class (#8149)\n\n- measure::build_outputs / build_outputs_in: the ignored folders\n  piececmd::regenerated passes, at any depth, with their Kind; .cc-writes\n  is Kind::Harness, never cleared and never in can-go (R-008, R-233).\n  build_outputs reads only the folder's git status --ignored, through the\n  new standing::ignored, not at_risk's eleven git starts.\n- Measure and Volume, with fakes behind e2e-clock; the app's Du and Disk\n  are the real ones (R-243's first part).\n- measure::du: one du -kxP -d <depth> per folder, read as a stream\n  whatever the exit code; a missing line is unmeasured (R-244, R-247).\n- measure::volume: statfs on macOS, statvfs elsewhere (R-249).\n- measure::sizes: <data>/folder-sizes/<project key>/sizes.json, private\n  to the user, no mtime, keep_existing as its retention (R-250), with its\n  tier in docs/plane-format.md (R-486).\n- background::Background: taskpolicy -b, ionice -c3 nice -n 19, or the\n  idle priority class; plain where the wrapper exits 70 or cannot start,\n  and it says so (R-635).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P68A83T6DZVAYS7RAFJM2T\nPurlis-Persona: steward\n\n* D1: review fixes (#8149)\n\n- Tests that could not fail now can: the restart's zero count is a\n  counting scope with a du walk as its positive control in the same\n  scope; each table row answers the store it bounded.\n- Counts are exact: the sweep's reading and build_outputs are 3 git starts\n  each, and one walk is exactly the wrapped du, or a refused wrapper and\n  the same du plain.\n- Background: ionice -t, so a refused I/O class still runs the command;\n  the doc says a command whose own answer is 70 runs twice. The test that\n  mirrored Platform::this()'s cfg chain is gone.\n- Sizes::keep_existing drops only a folder that is not there; Sizes has no\n  Default (an empty dir); the stored form is Stored, not File.\n- The test Measure counts an unreadable folder's own blocks and goes on,\n  as du does.\n- println! in the app's tests (no eprintln!).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P68A83T6DZVAYS7RAFJM2T\nPurlis-Persona: steward\n\n* D1: sizes.json reads past a credential's 64 KiB (#8149 review)\n\npurlis-same-user gains read_private_file_at_most(path, limit), with\nread_private_file's checks; read_private_file calls it with 64 KiB as\nbefore. The sizes file is read to 4 MiB, so a project of 400 folders keeps\nits sizes across a restart, and a kept file that is refused or does not\nread is logged, since every folder is then measured again. Red first:\na_sizes_file_past_64_kib_reads_back_whole read back nothing.\n\nThe background class warns when its wrapper exits 126 or 127, having\nstarted nothing.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P68A83T6DZVAYS7RAFJM2T\nPurlis-Persona: steward\n\n* D1: CI's guards: folder-sizes in PURLIS_KEEPS; the app's FreeSpace (#8149)\n\n- codelink::held keeps folder-sizes/ out of a runner's walk of the data\n  home, as every store plane-format.md names there.\n- The app's Volume is FreeSpace, not Disk, which reposmodel defines\n  (R-280: one definition per type).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P68A83T6DZVAYS7RAFJM2T\nPurlis-Persona: steward\n\n* D1: every_new_store_is_bounded opens unsteered (#8149)\n\nEvery it test sheds the shell's steering first\n(every_test_here_runs_without_the_shells_steering).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P68A83T6DZVAYS7RAFJM2T\nPurlis-Persona: steward\n\n* D1: the Windows private-file reader takes the limit too (#8149)\n\nMain's Windows reader (#8393) now reads to the caller's limit, as the Unix one does, so\nread_private_file_at_most builds on Windows.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8P68A83T6DZVAYS7RAFJM2T\nPurlis-Persona: steward\n\n* D1: same-user builds on Windows after the merge (#8149)\n\n- plain_name is unix-only, as every caller (PrivateDirectory) is: #8413 and #8393 crossed and\n  left it dead on Windows, where -D warnings refuses it.\n- The no-length-cap mutant is re-cut against the Windows reader that takes the limit; it\n  drops the same check, and its test is unchanged.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8P68A83T6DZVAYS7RAFJM2T\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T10:25:15Z",
+          "tree_id": "8b4edee341c642c057f10a2c69218a1db26d2adf",
+          "url": "https://github.com/purlis/purlis/commit/469da97732c61c7c1e420c23f6e09516fe75d256"
+        },
+        "date": 1796124388611,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.35628350000000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.348, 0.353, 0.356, 0.373, 0.374 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3918675,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.294, 16.387, 16.392, 16.624, 16.650 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.2291625,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.231, 101.238, 102.229, 102.745, 103.314 ms"
           }
         ]
       }
