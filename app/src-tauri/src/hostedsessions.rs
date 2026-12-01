@@ -220,6 +220,13 @@ struct AllGone {
     answered_within: Duration,
 }
 
+impl AllGone {
+    /// Whether every byte has gone.
+    fn went(&self) -> bool {
+        self.gone.load(Ordering::SeqCst)
+    }
+}
+
 /// **How often a chat's start looks whether the person cancelled it** (#4264). A start has no limit
 /// of its own: a busy host is still coming up, so it waits until the host answers, its link ends,
 /// which is the host having failed, or the person cancels.
@@ -233,23 +240,28 @@ const UNTIL_THE_HOST_SAYS: Duration = Duration::from_secs(24 * 60 * 60);
 pub(crate) const START_CANCELLED: &str = "the person cancelled this start";
 
 /// **The person's Cancel ended a transfer of a start** (#8496).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Cancelled {
     /// Before the host had all of it: it takes none of it. Said as [`START_CANCELLED`].
     Midway,
-    /// Once every byte of a send had gone, and the host did not answer within the wait for it
-    /// after the Cancel (#8527): the host has the whole send, so it may have taken it.
-    AfterItAllWent,
+    /// Once every byte of a send had gone, and the host did not answer after the Cancel
+    /// (#8527): the host has the whole send, so it may have taken it. `waited` is the pool's
+    /// answer wait it ran out of, in its words, where it was a pool's.
+    AfterItAllWent { waited: Option<String> },
 }
 
 impl From<Cancelled> for String {
     fn from(cancelled: Cancelled) -> Self {
+        let said = format!(
+            "{START_CANCELLED} after all of its code had gone to the runner, which did not answer \
+             in time and may have taken it"
+        );
         match cancelled {
             Cancelled::Midway => START_CANCELLED.to_owned(),
-            Cancelled::AfterItAllWent => format!(
-                "{START_CANCELLED} after all of its code had gone to the runner, which may have \
-                 taken it"
-            ),
+            Cancelled::AfterItAllWent { waited: None } => said,
+            Cancelled::AfterItAllWent {
+                waited: Some(waited),
+            } => format!("{said}: {waited}"),
         }
     }
 }
@@ -1365,7 +1377,7 @@ impl From<Cancelled> for NotSent {
     fn from(cancelled: Cancelled) -> Self {
         NotSent {
             cancelled: true,
-            reached: cancelled == Cancelled::AfterItAllWent,
+            reached: matches!(cancelled, Cancelled::AfterItAllWent { .. }),
             ..NotSent::from(String::from(cancelled))
         }
     }
@@ -2914,6 +2926,16 @@ impl HostLink {
         }
     }
 
+    /// **The pool's answer wait, run out of after `waited`**, in its words and kept for the
+    /// attempt it ended, as every wait for a runner's answer that runs out is (#8527). `None` on
+    /// a link to no pool, which has no such limit.
+    fn answer_waited_out(&self, waited: Duration) -> Option<String> {
+        use purlis_core::poollimits::LimitId::AnswerWait;
+        self.pool.as_ref()?;
+        let hit = self.limits().waited(AnswerWait, waited.as_secs(), None);
+        Some(self.limit_said(hit))
+    }
+
     /// How long this link waits for any answer.
     pub(crate) fn answer_within(&self) -> Duration {
         if self.pool.is_some() {
@@ -3028,7 +3050,8 @@ impl HostLink {
             opens_within: None,
             moved: purlis_session_protocol::code::Moved::default(),
             bytes: size,
-            answered_after_a_cancel: ANSWER_WITHIN,
+            // The pool's answer wait, as any answer from its runner (#8527).
+            answered_after_a_cancel: self.answer_within(),
         })
     }
 
@@ -3071,8 +3094,9 @@ impl HostLink {
             answered_within: answered_after_a_cancel,
         };
         let gone = Arc::clone(&all_gone.gone);
-        // Past `graced`, so this send's own clock says it ran out, not this bound.
-        let until = Instant::now() + within + ANSWER_WITHIN + ANSWER_WITHIN;
+        // Past `graced`, so this send's own clock says it ran out, not this bound, by one answer
+        // wait: a Cancel after the last byte waits that long for the host's answer (#8527).
+        let until = Instant::now() + within + ANSWER_WITHIN + answered_after_a_cancel;
         let sent = self.transfer_until::<_, NotSent>(transfer, until, Some(all_gone), async move {
             let writing = async move {
                 // Nothing moves while the runner has yet to open the stream either (#3070).
@@ -3274,22 +3298,29 @@ impl HostLink {
                 Ok(outcome) => break outcome,
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break Err(out_of_time()),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) if was_cancelled() => {
-                    if let Some(all_gone) = all_gone
-                        .as_ref()
-                        .filter(|all_gone| all_gone.gone.load(Ordering::SeqCst))
-                    {
+                    if let Some(all_gone) = all_gone.as_ref().filter(|all_gone| all_gone.went()) {
                         break outcome
                             .recv_timeout(all_gone.answered_within)
-                            .unwrap_or_else(|_| Err(E::from(Cancelled::AfterItAllWent)));
+                            .unwrap_or_else(|_| {
+                                let waited = self.answer_waited_out(all_gone.answered_within);
+                                Err(E::from(Cancelled::AfterItAllWent { waited }))
+                            });
                     }
                     moving.abort();
                     // An outcome that lands as Cancel comes is kept (#8512): the runner may have
                     // taken the send whole. The abort drops the transfer, and its sender with it,
                     // at its next wait, so this waits for no more than the step it is in, and
                     // never longer than any answer is waited for.
-                    break outcome
-                        .recv_timeout(ANSWER_WITHIN)
-                        .unwrap_or_else(|_| Err(E::from(Cancelled::Midway)));
+                    break outcome.recv_timeout(ANSWER_WITHIN).unwrap_or_else(|_| {
+                        // Its last byte may have gone as it was stopped: the host may take
+                        // that send, so it is never said as one that did not happen (#8527).
+                        let went = all_gone.as_ref().is_some_and(AllGone::went);
+                        Err(E::from(if went {
+                            Cancelled::AfterItAllWent { waited: None }
+                        } else {
+                            Cancelled::Midway
+                        }))
+                    });
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) if left.is_zero() => {
                     break Err(out_of_time());

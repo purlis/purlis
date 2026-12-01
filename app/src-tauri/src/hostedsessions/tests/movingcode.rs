@@ -1006,12 +1006,13 @@ fn a_transfer_out_of_its_time_is_stopped() {
 
 /// A runner that is taking a send when the person presses Cancel (#8527): `taking` is set once
 /// it has the whole send and its end, as only then does a host take one; it answers `after` the
-/// Cancel is `pressed`, or never where `after` is `None`.
+/// Cancel is `pressed`, or, where `after` is `None`, not before the test lets it go (`released`).
 #[derive(Clone)]
 struct TakesAsCancelComes {
     taking: Arc<std::sync::atomic::AtomicBool>,
     pressed: Arc<std::sync::atomic::AtomicBool>,
     after: Option<Duration>,
+    released: Arc<std::sync::atomic::AtomicBool>,
     takes: Arc<std::sync::atomic::AtomicUsize>,
 }
 
@@ -1021,6 +1022,7 @@ impl TakesAsCancelComes {
             taking: Arc::default(),
             pressed: Arc::default(),
             after,
+            released: Arc::default(),
             takes: Arc::default(),
         }
     }
@@ -1059,7 +1061,16 @@ impl purlis_host::Code for TakesAsCancelComes {
         until("the person presses Cancel", || {
             self.pressed.load(Ordering::SeqCst)
         });
-        std::thread::sleep(self.after.unwrap_or(Duration::from_secs(10)));
+        match self.after {
+            Some(after) => std::thread::sleep(after),
+            // Held until the test is done with it, never past its patience.
+            None => {
+                let deadline = Instant::now() + PATIENCE;
+                while !self.released.load(Ordering::SeqCst) && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        }
         self.takes.fetch_add(1, Ordering::SeqCst);
         Ok(refs.to_vec())
     }
@@ -1146,6 +1157,7 @@ fn a_cancel_after_a_send_has_all_gone_whose_runner_does_not_answer_says_it_may_h
         )
     });
     let ended = Instant::now();
+    host.released.store(true, Ordering::SeqCst);
     drop(starting);
     let pressed = presses.join().unwrap();
 
@@ -1153,7 +1165,7 @@ fn a_cancel_after_a_send_has_all_gone_whose_runner_does_not_answer_says_it_may_h
     assert!(not_sent.cancelled, "{not_sent:?}");
     assert!(not_sent.reached, "{not_sent:?}");
     assert!(not_sent.why.contains("may have taken it"), "{not_sent:?}");
-    // Its wait is the one it was given after the Cancel, not the runner's 10 seconds.
+    // Its wait is the one it was given after the Cancel: the runner is still taking it.
     assert!(
         ended.duration_since(pressed) < Duration::from_secs(5),
         "the send ran on {:?} after Cancel",
@@ -1161,4 +1173,39 @@ fn a_cancel_after_a_send_has_all_gone_whose_runner_does_not_answer_says_it_may_h
     );
     let line = code_send_line(&logged);
     assert!(line.contains("gave_up"), "{line}");
+}
+
+/// **A send whose last byte goes as the Cancel is seen is never said cancelled** (#8527): its
+/// transfer is mid-way through writing its last byte when the Cancel is looked at, so it is
+/// stopped, and only then is every byte gone. The runner may take it, so it is said so.
+#[test]
+fn a_send_whose_last_byte_goes_as_the_cancel_is_seen_says_the_runner_may_have_taken_it() {
+    let runtime = runtime();
+    let home = tempfile::tempdir().unwrap();
+    let link = a_link_moving_code(&runtime, home.path());
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let all_gone = AllGone {
+        gone: Arc::default(),
+        answered_within: Duration::from_secs(5),
+    };
+    let gone = Arc::clone(&all_gone.gone);
+
+    let cancelled = cancelled_by(cancel, || {
+        link.transfer_until::<(), NotSent>(
+            link.next_transfer(),
+            Instant::now() + Duration::from_secs(600),
+            Some(all_gone),
+            async move {
+                // One poll that ends past the first look for a Cancel: an abort waits it out.
+                std::thread::sleep(LOOKS_FOR_A_CANCEL_EVERY * 3);
+                gone.store(true, Ordering::SeqCst);
+                std::future::pending::<()>().await;
+                Ok(())
+            },
+        )
+    });
+
+    let not_sent = cancelled.unwrap_err();
+    assert!(not_sent.reached, "{not_sent:?}");
+    assert!(not_sent.why.contains("may have taken it"), "{not_sent:?}");
 }
