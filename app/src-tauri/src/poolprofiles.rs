@@ -485,7 +485,7 @@ fn tidy_once(yours: &Result<Yours, String>, config: &Path, root: &Path, pool: &s
     }
     // An attempt of its own: a wait it ran out of is logged, never offered beside the start's
     // own refusal (#8494).
-    let (tidied, _) = purlis_core::poollimits::attempt(|| {
+    let tidied = crate::runnerlinks::passed_over(|| {
         profilestore::list(config).and_then(|records| {
             let default = default_in(Some(root), &records);
             let to = to_a_runner(config, pool, Waking::Yes, yours)?;
@@ -1528,7 +1528,7 @@ pub async fn pool_profiles(
         let to = to_a_runner(&config, &pool, Waking::No, &yours)?;
         // What is no longer chosen is forgotten first, so the row shows what the runner keeps.
         // An attempt of its own: what it ran out of is logged, and offers nothing (#8494).
-        let (tidied, _) = purlis_core::poollimits::attempt(|| {
+        let tidied = crate::runnerlinks::passed_over(|| {
             tidy(&config, &pool, &records, default.as_deref(), |keep| {
                 crate::runnerlinks::forget_all_but(&to, keep)
             })
@@ -1641,9 +1641,7 @@ pub fn runner_speaks(
     let yours = yours(config, pool).ok()?;
     let to = to_a_runner(config, pool, Waking::No, &yours).ok()?;
     // An attempt of its own: a link that ran out says nothing here, so it offers nothing (#8494).
-    purlis_core::poollimits::attempt(|| crate::runnerlinks::version_over_a_link(&to))
-        .0
-        .ok()
+    crate::runnerlinks::passed_over(|| crate::runnerlinks::version_over_a_link(&to)).ok()
 }
 
 /// **Takes profile `name` off pool `pool`** (#4047): its runner forgets it first, its folder

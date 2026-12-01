@@ -261,7 +261,7 @@ impl ToARunner {
             key: desktop.key,
             pinned: kept.pinned.clone(),
             pool: kept.pool().to_owned(),
-            answer: answer_of(&limits),
+            answer: purlis_core::runners::answer_wait_in(&limits),
             limits,
         })
     }
@@ -319,7 +319,7 @@ impl ToARunner {
             key: desktop.key,
             pinned: kept.pinned.clone(),
             pool: pool.name().to_owned(),
-            answer: answer_of(&limits),
+            answer: purlis_core::runners::answer_wait_in(&limits),
             limits,
         })
     }
@@ -1146,9 +1146,30 @@ pub fn sign_in_on(
     to: &ToARunner,
     start: purlis_session_protocol::session::SignInToStart,
 ) -> Result<Option<purlis_core::profilestore::sign_in::driven::Started>, String> {
+    sign_in_over(to, start, FIRST_LINK_WITHIN, signing_in_over)
+}
+
+/// What a sign-in over the link tells the thread that asked of its start.
+type SaidOfAStart = std::sync::mpsc::Sender<
+    Result<Option<purlis_core::profilestore::sign_in::driven::Started>, Unstarted>,
+>;
+
+/// [`sign_in_on`], its link made by `over` within `first` on a thread of its own, and its start
+/// heard here.
+fn sign_in_over<Over>(
+    to: &ToARunner,
+    start: purlis_session_protocol::session::SignInToStart,
+    first: std::time::Duration,
+    over: impl FnOnce(ToARunner, purlis_session_protocol::session::SignInToStart, SaidOfAStart) -> Over
+    + Send
+    + 'static,
+) -> Result<Option<purlis_core::profilestore::sign_in::driven::Started>, String>
+where
+    Over: std::future::Future<Output = ()>,
+{
     let answer = to.answer;
     let (said, heard) = std::sync::mpsc::channel();
-    let over = to.clone();
+    let to_over = to.clone();
     std::thread::spawn(move || {
         let runtime = match tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1162,12 +1183,12 @@ pub fn sign_in_on(
                 return;
             }
         };
-        runtime.block_on(signing_in_over(over, start, said));
+        runtime.block_on(over(to_over, start, said));
     });
     heard
         // A moment past the thread's own deadlines, so its verdict, the pool's wait among them,
         // is what is said (#8494).
-        .recv_timeout(sign_in_starts_within(answer) + HEARD_AFTER)
+        .recv_timeout(sign_in_starts_within(first, answer) + HEARD_AFTER)
         .map_err(|_| LATE.to_owned())?
         .map_err(|unstarted| said_of_a_start(to, unstarted))
 }
@@ -1206,8 +1227,11 @@ struct OverTheLink {
 /// How long a sign-in over the link waits to start: the link's first word, up or down and why,
 /// then the runner's answer to the start. Never shorter than the first word's own wait, or a link
 /// that is down would be said as a runner that was late. `answer` is the pool's wait for one.
-fn sign_in_starts_within(answer: std::time::Duration) -> std::time::Duration {
-    FIRST_LINK_WITHIN + answer
+fn sign_in_starts_within(
+    first: std::time::Duration,
+    answer: std::time::Duration,
+) -> std::time::Duration {
+    first + answer
 }
 
 /// How long past a sign-in's own deadlines the asking thread waits to hear how its start went.
@@ -1251,9 +1275,23 @@ fn three_pipes() -> std::io::Result<(Pipe, Pipe, Pipe)> {
 async fn signing_in_over(
     to: ToARunner,
     start: purlis_session_protocol::session::SignInToStart,
-    said: std::sync::mpsc::Sender<
-        Result<Option<purlis_core::profilestore::sign_in::driven::Started>, Unstarted>,
-    >,
+    said: SaidOfAStart,
+) {
+    let mut links = to.keep();
+    let first = tokio::time::timeout(FIRST_LINK_WITHIN, links.next())
+        .await
+        .ok();
+    // The sign-in ends with the link: these are held until it does.
+    signing_in_on(to, first, start, said).await;
+    drop(links);
+}
+
+/// [`signing_in_over`], from the link's `first` word: `None` where it did not come in time.
+async fn signing_in_on(
+    to: ToARunner,
+    first: Option<Option<hostlink::Linked>>,
+    start: purlis_session_protocol::session::SignInToStart,
+    said: SaidOfAStart,
 ) {
     use purlis_session_protocol::session::{Client, KNOWS_SIGN_IN_OVER_THE_LINK};
     use std::io::{Read, Write};
@@ -1262,8 +1300,7 @@ async fn signing_in_over(
         None => why.to_string(),
     };
     let answer = to.answer;
-    let mut links = to.keep();
-    let client = match tokio::time::timeout(FIRST_LINK_WITHIN, links.next()).await {
+    let client = match first.ok_or(()) {
         Ok(Some(hostlink::Linked::Up(link))) => Arc::new(Client::new(*link).0),
         Ok(Some(hostlink::Linked::Down(down))) => {
             let _ = said.send(Err(Unstarted::from(with_a_way_on(&to.pool, down).why)));
@@ -1372,7 +1409,6 @@ async fn signing_in_over(
         .ended
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(code);
-    drop(links);
 }
 
 /// **`kept`, as a runner speaking `version` is sent it**: with its settings, read now, only from
@@ -1634,12 +1670,10 @@ pub(crate) fn answer_late(
     )
 }
 
-/// **How long a link of a pool with `limits` waits for one answer**: its "Longest wait for a
-/// runner's answer", or that limit's default ([`purlis_core::runners::longest_answer_of`]).
-fn answer_of(limits: &purlis_core::poollimits::Chosen) -> std::time::Duration {
-    limits
-        .wait(purlis_core::poollimits::LimitId::AnswerWait)
-        .unwrap_or(purlis_core::poollimits::ANSWER_WAIT)
+/// **`work`, whose failure is logged and passed over**, as an attempt of its own (#8494): a wait
+/// of the pool's it ran out of is never offered beside a refusal it had no part in.
+pub(crate) fn passed_over<T>(work: impl FnOnce() -> T) -> T {
+    purlis_core::poollimits::attempt(work).0
 }
 
 /// Whether `why` is a runner that stopped answering, which is asked nothing more.

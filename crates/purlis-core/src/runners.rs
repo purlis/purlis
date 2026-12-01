@@ -1251,8 +1251,14 @@ pub fn longest_login_of(config_root: &Path, name: &str) -> std::time::Duration {
 /// limit can be read, so raising the limit moves every wait a link holds to it.
 #[must_use]
 pub fn longest_answer_of(config_root: &Path, name: &str) -> std::time::Duration {
-    chosen_limits_of(config_root, name)
-        .unwrap_or_default()
+    answer_wait_in(&chosen_limits_of(config_root, name).unwrap_or_default())
+}
+
+/// [`longest_answer_of`], from a pool's limits already read: a link reads them once, for its
+/// wait and for what that wait running out offers (#8494).
+#[must_use]
+pub fn answer_wait_in(chosen: &crate::poollimits::Chosen) -> std::time::Duration {
+    chosen
         .wait(crate::poollimits::LimitId::AnswerWait)
         .unwrap_or(crate::poollimits::ANSWER_WAIT)
 }
