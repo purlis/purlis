@@ -1013,6 +1013,70 @@ fn a_401_on_the_second_sign_in_ends_the_ask_without_a_retry_and_marks_it_refused
 }
 
 #[test]
+fn a_401_to_a_second_token_that_expired_while_held_renews_it_and_the_push_is_made_once_more() {
+    purlis_core::unsteered!();
+    // #8576: the push waited in Asks past the token's eight hours. The forge's 401 is a token to
+    // renew, not a sign-in to end: renewed once, the push is sent once more, and made.
+    let clone = Clone::new();
+    let tip = evil_workflow(&clone, "feature");
+    let (forge, held) = (forge_at(&clone), HeldActs::default());
+    forge.with(|s| s.second_refused_once = Some("Bad credentials (HTTP 401)".to_owned()));
+    let (second, rec) = (
+        Second {
+            renews: true,
+            ..Second::there()
+        },
+        Rec::acme(),
+    );
+    let trees = clone.trees();
+    let world = world(&forge, &trees, &second, &rec);
+
+    let Asked::Held { id, .. } = held.ask(&world, 1, true, &push("feature", &tip), 10) else {
+        panic!("held");
+    };
+    let (_, digest) = held.shown(id).unwrap();
+    press(&held, &world, id, &digest).unwrap();
+    press(&held, &world, id, &digest).unwrap();
+
+    assert_eq!(second.refusals(), 1, "renewed once");
+    let log = forge.log();
+    assert_eq!(log.len(), 1, "{log:?}");
+    assert!(log[0].starts_with("push_tip acme/app feature"), "{log:?}");
+}
+
+#[test]
+fn a_401_to_the_push_sent_once_more_ends_the_ask_without_a_third_try() {
+    purlis_core::unsteered!();
+    let clone = Clone::new();
+    let tip = evil_workflow(&clone, "feature");
+    let (forge, held) = (forge_at(&clone), HeldActs::default());
+    forge.with(|s| s.second_refused = Some("Bad credentials (HTTP 401)".to_owned()));
+    let (second, rec) = (
+        Second {
+            renews: true,
+            ..Second::there()
+        },
+        Rec::acme(),
+    );
+    let trees = clone.trees();
+    let world = world(&forge, &trees, &second, &rec);
+
+    let Asked::Held { id, .. } = held.ask(&world, 1, true, &push("feature", &tip), 10) else {
+        panic!("held");
+    };
+    let (_, digest) = held.shown(id).unwrap();
+    press(&held, &world, id, &digest).unwrap();
+    let refused = press(&held, &world, id, &digest).unwrap_err();
+    assert!(
+        matches!(refused, NotDone::SecondSignInRefused { .. }),
+        "{refused:?}"
+    );
+    // Renewed once, and the renewed one, refused too, marked no longer valid.
+    assert_eq!(second.refusals(), 2);
+    assert!(forge.log().is_empty());
+}
+
+#[test]
 fn a_forge_refusal_that_is_not_the_second_sign_ins_ends_the_ask_failed_with_its_reason() {
     purlis_core::unsteered!();
     let clone = Clone::new();
