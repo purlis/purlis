@@ -37,8 +37,9 @@ pub(super) fn the_link_drops(target: &Target) -> Instant {
 /// a test reading what was told since a later moment can miss it, and a dimmed view is never
 /// told again.
 fn dropped_by(kill: impl FnOnce()) -> Instant {
+    let dropped = Instant::now();
     kill();
-    Instant::now()
+    dropped
 }
 
 #[test]
