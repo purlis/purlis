@@ -443,7 +443,7 @@ pub fn runs_now(config: &Path, pool: &str) -> bool {
         .is_ok_and(|docker| matches!(docker.running(&kept.made), Ok(true)))
 }
 
-/// [`runs_now`] for a cluster runner, the Claim `namespace`/`name`'s, through `kubectl`: **held to
+/// [`runs_now`] for the cluster runner of Claim `namespace`/`name`, through `kubectl`: **held to
 /// [`VOUCHED_NOW_WITHIN`]** (#8508), as every kubectl read before a link is, and as a Docker
 /// runner's inspect is held to `READS_WITHIN`. A cluster that does not answer in it counts as a
 /// runner that does not run, so it is not asked, and a restart's put back does not wait on it.
