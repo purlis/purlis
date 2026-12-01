@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796121460452,
+  "lastUpdate": 1796122474895,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -3214,6 +3214,78 @@ window.BENCHMARK_DATA = {
             "value": 42.5,
             "unit": "ms",
             "extra": "median of 10 switches: 57, 36, 41, 43, 40, 43, 42, 44, 42, 43 ms; worst 57 ms; commit a45ee4cb10911613100bc3295086c9456da2b7fb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "db9d9765118a1a5406077c4dca93db23e08584a6",
+          "message": "worktree push says why the remote named no default, and names trust for an untrusted clone (#8461) (#8479)\n\n* worktree push says why the remote named no default, and names trust for an untrusted clone (#8461)\n\npushed() called remote_default, which drops asked_default's reason, so a\npush from a GitLab subgroup clone said only that origin did not say which\nbranch is its default. It now gives the reason, passed through plain() and\ncut to MAX_GIT_LINE. For a chat's push from a clone the person has not\ntrusted (vouch::trusted), whose git reaches the forge with no sign-in, it\nsays so and names Trust these clones in the window's Asks.\n\nRefs #8461\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PY48GS804T9MCZ181EM47B\nPurlis-Persona: steward\n\n* List the push refusal's Trust these clones among the controls that link nowhere yet (#8461)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T09:45:18Z",
+          "tree_id": "215e775982e7056e6aaa65dec2b5a44c16179526",
+          "url": "https://github.com/purlis/purlis/commit/db9d9765118a1a5406077c4dca93db23e08584a6"
+        },
+        "date": 1796122465814,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 39, 42, 40, 41, 43, 41, 40, 40, 45 ms; worst 46 ms; commit db9d9765118a1a5406077c4dca93db23e08584a6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 45, 44, 57, 43, 46, 45, 43, 43, 43 ms; worst 57 ms; commit db9d9765118a1a5406077c4dca93db23e08584a6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 51, 50, 45, 53, 49, 51, 45, 51, 47, 51 ms; worst 53 ms; commit db9d9765118a1a5406077c4dca93db23e08584a6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 49, 50, 49, 51, 48, 49, 49, 50, 49 ms; worst 51 ms; commit db9d9765118a1a5406077c4dca93db23e08584a6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 38, 43, 41, 42, 42, 40, 40, 43, 40 ms; worst 48 ms; commit db9d9765118a1a5406077c4dca93db23e08584a6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 38, 42, 39, 40, 52, 37, 37, 39, 40 ms; worst 52 ms; commit db9d9765118a1a5406077c4dca93db23e08584a6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 41, 41, 41, 40, 44, 43, 43, 41, 43 ms; worst 44 ms; commit db9d9765118a1a5406077c4dca93db23e08584a6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 35, 42, 40, 44, 42, 49, 43, 44, 41 ms; worst 49 ms; commit db9d9765118a1a5406077c4dca93db23e08584a6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
