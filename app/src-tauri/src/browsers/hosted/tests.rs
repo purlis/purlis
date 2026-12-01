@@ -2441,7 +2441,7 @@ fn a_runner_browser_left_from_before_a_crash_is_taken_back_on_its_pool() {
     let _ = hosts.on_the_runner_now(&back);
 
     back.browsers
-        .taken_back(&hosts.root, Some("builds"), &program);
+        .taken_back(&hosts.root, Some("builds"), None, &program);
     let browsed = back.browsers.act(
         &program,
         "c-2",
@@ -2473,6 +2473,7 @@ fn a_runner_browser_nothing_takes_back_after_a_crash_is_ended_on_its_runner() {
         left.into_iter()
             .map(|browser| crate::host::LeftBrowser {
                 pool: Some("builds".into()),
+                runner: None,
                 browser,
             })
             .collect(),

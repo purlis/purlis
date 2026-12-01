@@ -68,6 +68,11 @@ pub type ToAPool = Arc<dyn Fn(&str) -> Result<Box<dyn SessionHost>, String> + Se
 /// `<pool>/<runner>`, and why for each that can't be told.
 pub type DrainingOf = Arc<dyn Fn(&str) -> Vec<Result<String, String>> + Send + Sync>;
 
+/// **Whether pool `pool`'s runner runs now**, read without waking it (#8485): a restart asks a
+/// pool no chat came back on only where it does, so it never starts a suspended runner, nor waits
+/// on an idle one. `false` where that could not be read.
+pub type RunsNow = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 /// The least time between two fetches of the runners' branches the window's focus asks for.
 const FETCH_BACK_AT_MOST_EVERY: Duration = Duration::from_secs(60);
 
@@ -85,6 +90,7 @@ pub struct RoutedSessions {
     fetch_from: OnPools,
     to_a_pool: ToAPool,
     draining_of: DrainingOf,
+    runs_now: RunsNow,
     chats_kept: ChatsKept,
     shared: Arc<Shared>,
     /// The pool every start runs on, whatever it is ([`Self::every_start_on`]).
@@ -95,6 +101,10 @@ pub struct RoutedSessions {
 
 /// A host, with the number that names it.
 type NumberedHost = (u64, Arc<dyn SessionHost>);
+
+/// A host kept with chats that stayed on a draining runner ([`Left`]): its pool, the runner it
+/// was made for where a restart asked it, and its number and itself.
+type StayedHost = (String, Option<String>, NumberedHost);
 
 /// A host left with chats that stayed on a draining runner.
 struct Left {
@@ -167,6 +177,7 @@ impl RoutedSessions {
             on_pools,
             to_a_pool,
             draining_of: Arc::new(|_| Vec::new()),
+            runs_now: Arc::new(|_| true),
             chats_kept: ChatsKept::default(),
             shared: Arc::default(),
             every_start_on: None,
@@ -218,6 +229,10 @@ impl RoutedSessions {
             let config = config.clone();
             Arc::new(move |pool| crate::runnerlinks::draining_to_ask(&config, pool))
         };
+        let runs_now: RunsNow = {
+            let config = config.clone();
+            Arc::new(move |pool| crate::runnerlinks::runs_now(&config, pool))
+        };
         let chats_kept = ChatsKept::in_places(Arc::new(OnThisMachine {
             config: config.clone(),
             plane: plane.clone(),
@@ -246,6 +261,7 @@ impl RoutedSessions {
         RoutedSessions::new(root, here, runs_on, on_pools, to_a_pool)
             .fetching_from(fetch_from)
             .taking_back_from(draining_of)
+            .asking_only_where_it_runs(runs_now)
             .keeping_chats(chats_kept)
     }
 
@@ -259,6 +275,13 @@ impl RoutedSessions {
     /// it asked the pools the settings run a workspace on.
     pub(crate) fn fetching_from(mut self, fetch_from: OnPools) -> Self {
         self.fetch_from = fetch_from;
+        self
+    }
+
+    /// [`Self::new`], a restart asking a pool no chat came back on only where `runs_now` says its
+    /// runner runs (#8485): where it asked every one.
+    pub(crate) fn asking_only_where_it_runs(mut self, runs_now: RunsNow) -> Self {
+        self.runs_now = runs_now;
         self
     }
 
@@ -499,6 +522,44 @@ impl RoutedSessions {
                 Err(()) => {}
             }
         }
+    }
+
+    /// **Every runner of each pool in `routed` is asked what it left, the draining ones too**
+    /// (#8485): one no chat came back on holds the project all the same, so what it still runs of
+    /// this window's, a browser pinned past its chat among them, is taken back or ended with the
+    /// rest. Each is asked at once, so one not reached adds its own wait, never the sum of all of
+    /// theirs. A pool's runner no chat came back on is asked only where it runs now, read without
+    /// waking it: a link would start a suspended runner and keep it from suspending again, or wait
+    /// on an idle one, and a runner that does not run runs no browser. A draining runner is asked
+    /// only where it runs ([`crate::runnerlinks::draining_to_ask`]).
+    fn ask_every_runner_of(&self, routed: &BTreeSet<String>) {
+        std::thread::scope(|scope| {
+            for pool in routed {
+                scope.spawn(move || {
+                    let made = lock(&self.shared.pools).contains_key(pool.as_str());
+                    if !made && !(self.runs_now)(pool) {
+                        return;
+                    }
+                    match self.pool(pool) {
+                        Ok(host) => host.hold_here(),
+                        Err(why) => tracing::warn!(
+                            "purlis: pool {pool}'s runner was not asked what it left: {why}"
+                        ),
+                    }
+                });
+                scope.spawn(move || {
+                    std::thread::scope(|each| {
+                        for runner in (self.draining_of)(pool).into_iter().flatten() {
+                            each.spawn(move || {
+                                if let Some((_, host)) = self.asking(pool, &runner) {
+                                    host.hold_here();
+                                }
+                            });
+                        }
+                    });
+                });
+            }
+        });
     }
 
     /// **Chat `number` is held on the host `made`, of the draining `runner`** (#4271), as a chat
@@ -1727,13 +1788,15 @@ impl SessionHost for RoutedSessions {
         self.chats_kept.mark_all_recorded();
         self.settle_what_was_kept();
         let routed = self.routed_pools();
+        self.ask_every_runner_of(&routed);
         for (pool, host) in self.named_pools() {
             if routed.contains(&pool) {
                 host.close_what_was_not_reattached();
             }
         }
-        // What a draining runner holds that nothing took back would keep its drain open.
-        let asked = std::mem::take(&mut *lock(&self.shared.asked));
+        // What a draining runner holds that nothing took back would keep its drain open. Each
+        // asked one is kept until the put back has read its browsers (#8484).
+        let asked = lock(&self.shared.asked).clone();
         for (named, (made, host)) in asked {
             let pool = named.split('/').next().unwrap_or_default();
             if routed.contains(pool)
@@ -1752,18 +1815,56 @@ impl SessionHost for RoutedSessions {
     }
 
     /// This machine's host's, and each pool's runner's, named by its pool (#3380): what the put
-    /// back takes back or ends, so no browser on a runner runs on with no row or tab (#4434).
+    /// back takes back or ends, so no browser on a runner runs on with no row or tab (#4434). A
+    /// draining runner's, kept with its chats that stayed after a restart or asked for them, are
+    /// named by that runner too, where they are taken back or ended (#8484). Each draining runner
+    /// asked is let go of here, once the put back has read it: the window's connection to that
+    /// runner keeps the link a browser taken back there goes on over.
     fn browsers_left(&self) -> Vec<crate::host::LeftBrowser> {
         let mut left = self.here.browsers_left();
+        let named = |pool: &str, runner: Option<&str>, host: &Arc<dyn SessionHost>| {
+            host.browsers_left()
+                .into_iter()
+                .map(|browser| crate::host::LeftBrowser {
+                    pool: Some(pool.to_owned()),
+                    runner: runner.map(str::to_owned),
+                    ..browser
+                })
+                .collect::<Vec<_>>()
+        };
         for (pool, host) in lock(&self.shared.pools).clone() {
-            left.extend(
-                host.browsers_left()
-                    .into_iter()
-                    .map(|browser| crate::host::LeftBrowser {
-                        pool: Some(pool.clone()),
-                        ..browser
-                    }),
-            );
+            left.extend(named(&pool, None, &host));
+        }
+        let stayed: Vec<StayedHost> = lock(&self.shared.left)
+            .iter()
+            .map(|left| {
+                (
+                    left.pool.clone(),
+                    left.runner.clone(),
+                    (left.made, Arc::clone(&left.host)),
+                )
+            })
+            .collect();
+        for (pool, runner, (_, host)) in &stayed {
+            let browsers = named(pool, runner.as_deref(), host);
+            // Moved off a runner that began to drain during this put back: its link holds the
+            // runner's name, so a browser there is reached by neither name (#8506).
+            if runner.is_none() && !browsers.is_empty() {
+                tracing::warn!(
+                    "purlis: {} browsers left on pool {pool}'s runner, which began to drain as \
+                     the window came back, are neither taken back nor ended",
+                    browsers.len()
+                );
+                continue;
+            }
+            left.extend(browsers);
+        }
+        let asked = std::mem::take(&mut *lock(&self.shared.asked));
+        for (runner, (made, host)) in asked {
+            if !stayed.iter().any(|(_, _, (kept, _))| *kept == made) {
+                let pool = runner.split('/').next().unwrap_or_default();
+                left.extend(named(pool, Some(&runner), &host));
+            }
         }
         left
     }

@@ -1742,3 +1742,25 @@ fn no_runner_is_told_of_a_port_once_the_sign_in_replaces_the_app_even_on_a_pool_
     let ran = std::fs::read_to_string(dir.path().join("args")).unwrap_or_default();
     assert!(!ran.contains("--mint-port"), "{ran}");
 }
+
+/// **#8485**: whether a Claim's runner is idle is read from its `Idle` condition, and nothing is
+/// written: a restart asks it before it links to a runner no chat came back on, never waking it.
+#[cfg(unix)]
+#[test]
+fn whether_a_claims_runner_is_idle_is_read_and_nothing_is_written() {
+    for (status, idle) in [("True", true), ("False", false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let claim = serde_json::json!({
+            "status": { "conditions": [{
+                "type": "Idle",
+                "status": status,
+                "lastTransitionTime": "2026-12-01T03:00:00Z",
+            }] },
+        });
+        let kubectl = kubectl_answering(dir.path(), &claim.to_string());
+
+        assert_eq!(kubectl.is_idle("purlis-runners", "builds").unwrap(), idle);
+        let args = std::fs::read_to_string(dir.path().join("args")).unwrap();
+        assert!(!args.lines().any(|arg| arg == "patch"), "{args}");
+    }
+}

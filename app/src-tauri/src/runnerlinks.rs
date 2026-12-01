@@ -416,6 +416,33 @@ pub fn cluster_reached(
     }
 }
 
+/// **Whether pool `pool`'s runner runs now**, read without waking it (#8485): a Docker runner's
+/// container runs, or a cluster runner is not idle. A restart asks a pool no chat came back on
+/// only where it does, since a link starts a suspended runner (#2051) and waits on an idle one.
+/// `false` where that cannot be read.
+pub fn runs_now(config: &Path, pool: &str) -> bool {
+    match cluster_reached(config, pool) {
+        Ok(Some((cluster, kept))) => {
+            return crate::clusterpools::kubectl(config).is_ok_and(|kubectl| {
+                matches!(
+                    cluster
+                        .kubectl(&kubectl)
+                        .is_idle(&kept.claimed.namespace, &kept.claimed.name),
+                    Ok(false)
+                )
+            });
+        }
+        Ok(None) => {}
+        Err(_) => return false,
+    }
+    let Ok(kept) = purlis_core::runners::runner_for(config, pool) else {
+        return false;
+    };
+    docker()
+        .and_then(|here| purlis_core::sshroute::pool::docker_of_named(config, &here, pool))
+        .is_ok_and(|docker| matches!(docker.running(&kept.made), Ok(true)))
+}
+
 /// **The draining runners of `pool` a window's restart asks for the chats it left** (#4271), each
 /// as `<pool>/<runner>`. Only one that runs: a link wakes a suspended runner (#2051), which holds
 /// no chat. None whose drain began, which takes no link or has no chat left. Why, for one that
