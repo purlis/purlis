@@ -181,21 +181,6 @@ impl Head {
         let tree = self.repo.find_commit(self.commit).ok()?.tree().ok()?;
         tree.lookup_entry_by_path(at).ok()
     }
-
-    /// The bytes of the file at `at` in `HEAD`'s tree, as `git show HEAD:<at>` prints them:
-    /// `Some(None)` where the tree has no such path, and none where what is there is not a blob
-    /// or cannot be read. A symbolic link's entry is a blob too, and its bytes are the path it
-    /// names, which is what `git show` prints for it.
-    pub(crate) fn file(&self, at: &Path) -> Option<Option<Vec<u8>>> {
-        let Some(entry) = self.entry(at)? else {
-            return Some(None);
-        };
-        if !entry.mode().is_blob_or_symlink() {
-            return None;
-        }
-        let blob = self.repo.find_blob(entry.object_id()).ok()?;
-        Some(Some(blob.detach().data))
-    }
 }
 
 #[cfg(test)]

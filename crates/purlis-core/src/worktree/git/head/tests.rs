@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use super::{open, open_as};
-use crate::enforcement::committed_text;
+use crate::enforcement::manifest_at_head_for_tests as manifest_at_head;
 use crate::forklock::counting::counted;
 
 const OPEN: &str = "[policy]\ntemplate = \"open\"\n";
@@ -70,7 +70,7 @@ fn a_decomposed_folder_below_the_top_reads_what_git_shows() {
     commit(top.path());
 
     assert_eq!(git(&below, &["show", "HEAD:./charter.toml"]), OPEN);
-    assert_eq!(committed_text(&below), Ok(Some(OPEN.to_owned())));
+    assert_eq!(manifest_at_head(&below), Ok(Some(OPEN.to_owned())));
     let head = open(&below).expect("the repository opens");
     assert_eq!(head.path_of(&below.join("charter.toml")), None);
 }
@@ -82,7 +82,7 @@ fn a_repository_with_an_extension_git_does_not_know_is_gits_to_refuse() {
     git(dir.path(), &["config", "extensions.foo", "bar"]);
     assert!(open(dir.path()).is_none(), "read in process");
     assert!(
-        committed_text(dir.path()).is_err(),
+        manifest_at_head(dir.path()).is_err(),
         "git refuses it, which is strict"
     );
 }
@@ -120,7 +120,7 @@ fn a_bad_boolean_in_the_repositorys_config_is_gits_to_refuse() {
     git(dir.path(), &["config", "core.bare", "maybe"]);
     assert!(open(dir.path()).is_none(), "read in process");
     assert!(
-        committed_text(dir.path()).is_err(),
+        manifest_at_head(dir.path()).is_err(),
         "git dies on it, which is strict"
     );
 }
@@ -139,7 +139,7 @@ fn a_git_file_purlis_refuses_is_strict() {
     assert_eq!(git(dir.path(), &["show", "HEAD:./charter.toml"]), OPEN);
     assert!(dir.path().join(".git").is_file());
     assert!(open(dir.path()).is_none(), "read in process");
-    assert!(committed_text(dir.path()).is_err());
+    assert!(manifest_at_head(dir.path()).is_err());
 }
 
 #[test]
@@ -189,7 +189,7 @@ fn a_replaced_commit_and_blob_at_head_are_read_as_committed() {
         &["replace", open_blob.trim(), strict_blob.trim()],
     );
 
-    let (text, tally) = counted(|| committed_text(dir.path()));
+    let (text, tally) = counted(|| manifest_at_head(dir.path()));
     assert_eq!(text, Ok(Some(OPEN.to_owned())));
     assert_eq!(tally.started, 0, "{:?}", tally.programs);
 }
@@ -209,7 +209,7 @@ fn a_linked_worktree_is_read_with_no_program_started() {
             at.to_str().expect("a path"),
         ],
     );
-    let (text, tally) = counted(|| committed_text(&at));
+    let (text, tally) = counted(|| manifest_at_head(&at));
     assert_eq!(text, Ok(Some(OPEN.to_owned())));
     assert_eq!(tally.started, 0, "{:?}", tally.programs);
 }
@@ -232,7 +232,7 @@ fn a_plane_inside_the_git_directory_is_gits_to_refuse() {
     let head = open(&inside).expect("the repository opens");
     assert_eq!(head.path_of(&inside.join("charter.toml")), None);
     assert!(
-        committed_text(&inside).is_err(),
+        manifest_at_head(&inside).is_err(),
         "git refuses it, which is strict"
     );
 }

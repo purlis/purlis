@@ -1,6 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+use super::manifest_at_head_for_tests as manifest_at_head;
 use super::*;
 use crate::sandbox::local::OwnConfigHome;
 use crate::sandbox::policy::Locks;
@@ -1453,7 +1454,7 @@ fn the_committed_file_at_head_is_read_with_no_program_started() {
         "[policy]\ntemplate = \"strict\"\n",
     )
     .expect("an edit not committed");
-    let (text, tally) = crate::forklock::counting::counted(|| committed_text(root.path()));
+    let (text, tally) = crate::forklock::counting::counted(|| manifest_at_head(root.path()));
     assert_eq!(text, Ok(Some(open.to_owned())));
     assert_eq!(tally.started, 0, "{:?}", tally.programs);
     let (_, tally) = crate::forklock::counting::counted(|| in_force(root.path()));
@@ -1509,7 +1510,7 @@ fn a_plane_below_its_repositorys_top_reads_its_own_file_at_head_in_process() {
         let ran = git_in(top.path(), args);
         assert!(ran.status.success(), "{args:?}: {ran:?}");
     }
-    let (text, tally) = crate::forklock::counting::counted(|| committed_text(&below));
+    let (text, tally) = crate::forklock::counting::counted(|| manifest_at_head(&below));
     assert_eq!(text, Ok(Some("[policy]\ntemplate = \"open\"\n".to_owned())));
     assert_eq!(tally.started, 0, "{:?}", tally.programs);
 }
@@ -1523,7 +1524,7 @@ fn under_a_brokered_commands_isolation_git_reads_the_committed_file() {
     let root = a_committed_plane(open);
     let held = crate::worktree::git::Isolated::default();
     let (text, tally) = crate::forklock::counting::counted(|| {
-        crate::worktree::git::isolated(&held, || committed_text(root.path()))
+        crate::worktree::git::isolated(&held, || manifest_at_head(root.path()))
     });
     assert_eq!(text, Ok(Some(open.to_owned())));
     assert!(tally.started > 0, "git was not asked");
@@ -1567,7 +1568,7 @@ fn a_head_whose_tree_is_missing_is_strict_not_a_project_that_says_nothing() {
     let _home = OwnConfigHome::new();
     let root = a_committed_plane("[policy]\ntemplate = \"open\"\n");
     lose_object(root.path(), "HEAD^{tree}");
-    assert!(committed_text(root.path()).is_err());
+    assert!(manifest_at_head(root.path()).is_err());
     assert_reads_strict(root.path());
 }
 
@@ -1576,7 +1577,7 @@ fn a_head_whose_commit_is_missing_is_strict_not_a_project_that_says_nothing() {
     let _home = OwnConfigHome::new();
     let root = a_committed_plane("[policy]\ntemplate = \"open\"\n");
     lose_object(root.path(), "HEAD");
-    assert!(committed_text(root.path()).is_err());
+    assert!(manifest_at_head(root.path()).is_err());
     assert_reads_strict(root.path());
 }
 
@@ -1597,7 +1598,7 @@ fn a_tree_missing_on_the_way_to_a_plane_below_the_top_is_strict() {
         assert!(ran.status.success(), "{args:?}: {ran:?}");
     }
     lose_object(top.path(), "HEAD:below");
-    assert!(committed_text(&below).is_err());
+    assert!(manifest_at_head(&below).is_err());
 }
 
 #[test]
@@ -1641,7 +1642,7 @@ fn a_worktree_whose_commondir_names_another_repository_is_strict() {
     assert!(resolves.status.success(), "{resolves:?}");
     let shown = git_in(&linked, &["show", "HEAD:./charter.toml"]);
     assert_eq!(shown.status.code(), Some(128), "{shown:?}");
-    assert!(committed_text(&linked).is_err());
+    assert!(manifest_at_head(&linked).is_err());
     assert_reads_strict(&linked);
 }
 
@@ -1657,7 +1658,7 @@ fn git_asked_of_a_head_that_reads_and_holds_no_file_says_the_project_says_nothin
     }
     let held = crate::worktree::git::Isolated::default();
     let (text, tally) = crate::forklock::counting::counted(|| {
-        crate::worktree::git::isolated(&held, || committed_text(root.path()))
+        crate::worktree::git::isolated(&held, || manifest_at_head(root.path()))
     });
     assert_eq!(text, Ok(None));
     assert!(tally.started > 0, "git was not asked");
@@ -1799,7 +1800,11 @@ fn log_at_the_level_off_under_a_template_but_open_is_what_a_live_start_runs() {
         Mode::Log
     );
     // The `ENV` round trip, and what an acceptance keeps.
-    assert_eq!(Resolved::parse(&asker), live);
+    // The spelling carries no merge opt-in (`watch` names none, and `parse` reads one as given),
+    // so the trip is compared by what it spells, as main's tests compare it.
+    let parsed = Resolved::parse(&asker);
+    assert_eq!(parsed.spelled(), asker);
+    assert_eq!(parsed.level(), live.level());
     assert_eq!(Resolved::of_kept(&live.as_kept()), live);
     // `open` stays everything off, through the same trips.
     let open = Resolved::of(&said("[policy]\ntemplate = \"open\"\n"), &Locks::none());
