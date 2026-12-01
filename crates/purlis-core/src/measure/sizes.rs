@@ -157,6 +157,13 @@ impl Sizes {
                 .collect(),
         };
         let bytes = serde_json::to_vec(&file).map_err(io::Error::other)?;
+        // Never one it would refuse to read back (D28.13): it is rebuilt by measuring instead.
+        if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > AT_MOST {
+            return Err(io::Error::other(format!(
+                "the folder sizes are {} bytes, past the {AT_MOST} a start reads",
+                bytes.len()
+            )));
+        }
         write(&self.dir, &bytes)
     }
 }

@@ -520,18 +520,6 @@ impl purlis_core::measure::Measure for Walked {
     }
 }
 
-/// Waits until `done`, yielding meanwhile, a bounded number of times: the workers run on their
-/// own threads and the launch pass touches no clock.
-fn until(what: &str, done: impl Fn() -> bool) {
-    for _ in 0..5_000_000u64 {
-        if done() {
-            return;
-        }
-        std::thread::yield_now();
-    }
-    panic!("never came: {what}");
-}
-
 #[test]
 fn one_measure_worker_runs_per_held_project() {
     let (one, two, not_held) = (a_project(), a_project(), a_project());
@@ -576,9 +564,9 @@ fn one_measure_worker_runs_per_held_project() {
             .count()
     };
 
-    until("each held project's launch pass", || {
-        walked.0.lock().unwrap().len() >= 2
-    });
+    // Per project: its worker's first wait, its sweeper's after the open sweep, and its
+    // worker's after the launch pass.
+    clock.until_waiting(6);
 
     assert_eq!(walks_of(&not_held), 0, "a project not held has no worker");
     assert_eq!(

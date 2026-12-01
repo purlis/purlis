@@ -505,10 +505,13 @@ impl Size {
                 Size::Failed
             };
         };
-        let measured_at = i64::try_from(kept.measured_at)
+        // No made-up time (D28.11): a figure whose time does not read is not measured.
+        let Some(measured_at) = i64::try_from(kept.measured_at)
             .ok()
             .and_then(|ms| Timestamp::from_millisecond(ms).ok())
-            .unwrap_or(Timestamp::UNIX_EPOCH);
+        else {
+            return Size::NotMeasured;
+        };
         // Bytes cross as `f64` (design §7.1): exact to 2^53, some 9 PB.
         #[expect(clippy::cast_precision_loss, reason = "bytes are f64 in the bindings")]
         Size::Known {

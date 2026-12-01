@@ -63,7 +63,7 @@ pub enum Cause {
 pub struct Shown {
     hidden: AtomicBool,
     /// The clocks of the workers that read it, woken when it changes.
-    waking: Mutex<Vec<Arc<dyn Time>>>,
+    waking: Mutex<Vec<std::sync::Weak<dyn Time>>>,
 }
 
 impl Shown {
@@ -80,13 +80,16 @@ impl Shown {
     /// Sets whether every window is hidden, and wakes each worker that reads it.
     pub fn set_every_hidden(&self, hidden: bool) {
         self.hidden.store(hidden, Ordering::SeqCst);
-        for time in lock(&self.waking).iter() {
+        for time in lock(&self.waking).iter().filter_map(std::sync::Weak::upgrade) {
             time.wake();
         }
     }
 
+    /// Wakes `time` from now on, as long as anything holds it: a clock let go of is dropped.
     fn wakes(&self, time: &Arc<dyn Time>) {
-        lock(&self.waking).push(Arc::clone(time));
+        let mut waking = lock(&self.waking);
+        waking.retain(|one| one.strong_count() > 0);
+        waking.push(Arc::downgrade(time));
     }
 }
 
@@ -454,7 +457,9 @@ fn save(built: &Built, shared: &Shared) {
     if built.data.is_none() {
         return;
     }
-    if let Some(sizes) = &lock(&shared.kept).sizes
+    // Copied under the lock and written outside it: a reader of the sizes never waits on the disk.
+    let sizes = lock(&shared.kept).sizes.clone();
+    if let Some(sizes) = sizes
         && let Err(why) = sizes.save()
     {
         tracing::warn!(%why, "the folder sizes were not kept: the next start measures again");

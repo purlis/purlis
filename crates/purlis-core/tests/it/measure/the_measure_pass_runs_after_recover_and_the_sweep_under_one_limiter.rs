@@ -116,6 +116,8 @@ fn the_measure_pass_runs_after_recover_and_the_sweep_under_one_limiter() {
         .unwrap(),
     );
     assert_eq!(worker.limiter().width, 8);
+    // Its first wait, for what it is told.
+    clock.until_waiting(1);
     // Two `du` under way when the open sweep starts: it reads with the 6 places left.
     let held = (worker.limiter().take(), worker.limiter().take());
     probe.using(2);
@@ -148,7 +150,9 @@ fn the_measure_pass_runs_after_recover_and_the_sweep_under_one_limiter() {
             .filter(|s| *s == "du")
             .count()
     };
-    until(|| walks() == PIECES.len());
+    // The sweeper's wait after its run, and the worker's after its pass: both have ended.
+    clock.until_waiting(3);
+    assert_eq!(walks(), PIECES.len());
     probe.done(2);
     drop(held);
 
@@ -169,12 +173,4 @@ fn the_measure_pass_runs_after_recover_and_the_sweep_under_one_limiter() {
     // Every place is back once the walks end.
     assert_eq!(worker.limiter().take_free().count(), 8);
     drop(sweeper);
-}
-
-/// Waits until `done` answers true, yielding meanwhile: the sweep and the pass run on their own
-/// threads and touch no clock.
-fn until(done: impl Fn() -> bool) {
-    while !done() {
-        std::thread::yield_now();
-    }
 }

@@ -1497,3 +1497,16 @@ fn a_removing_rows_bytes_leave_the_totals_and_a_set_aside_rows_stand_apart() {
     assert_eq!(totals.can_go_build_outputs, Some(56.0 * GB), "as without them");
     assert_eq!(totals.folders, 9, "each is still drawn");
 }
+
+#[test]
+fn a_kept_size_with_no_time_it_can_say_is_not_measured_never_the_epoch() {
+    // D28.11: no made-up time. A figure whose time does not read is not drawn as 1970's.
+    let kept = crate::measure::sizes::FolderSizes {
+        total: Some(2048),
+        build_outputs: Some(0),
+        measured_at: u64::MAX,
+        dirty: false,
+    };
+    assert_eq!(Size::of(Some(&kept), false), Size::NotMeasured);
+    assert_eq!(Size::of(Some(&kept), true), Size::NotMeasured);
+}

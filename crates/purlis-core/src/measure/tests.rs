@@ -587,3 +587,31 @@ fn a_sizes_file_past_64_kib_reads_back_whole() {
 
     assert_eq!(restarted, sizes, "every folder's figures came back");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_sizes_file_past_what_a_start_reads_is_never_written() {
+    // D28.13: a start reads at most 4 MiB, so a longer file is never written: it would only be
+    // read as none, and logged, at every start.
+    let data = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let mut sizes = Sizes::load(data.path(), project.path());
+    let wide = "w".repeat(200);
+    for n in 0..30_000 {
+        sizes.set(
+            Folder {
+                ws: "alpha".into(),
+                repo: "api".into(),
+                piece: format!("{wide}-{n}"),
+            },
+            FolderSizes {
+                total: Some(1),
+                build_outputs: Some(0),
+                measured_at: 5,
+                dirty: false,
+            },
+        );
+    }
+    assert!(sizes.save().is_err(), "past 4 MiB, refused");
+    assert_eq!(Sizes::load(data.path(), project.path()).folders().count(), 0, "nothing written");
+}
