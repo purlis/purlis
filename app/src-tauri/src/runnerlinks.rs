@@ -24,6 +24,7 @@ use std::sync::Arc;
 
 use purlis_core::clusterpool::Kubectl;
 use purlis_core::dockerpool::{Docker, Missing};
+use purlis_core::pools::VOUCHED_NOW_WITHIN;
 use purlis_core::profilestore::sign_in::callback::CARRIED_WITHIN;
 use purlis_core::runners::{ClusterKept, ClusterPool, Kept};
 use purlis_host::{CommandConnector, NotChecked};
@@ -433,11 +434,10 @@ pub fn runs_now(config: &Path, pool: &str) -> bool {
     match cluster_reached(config, pool) {
         Ok(Some((cluster, kept))) => {
             return crate::clusterpools::kubectl(config).is_ok_and(|kubectl| {
-                matches!(
-                    cluster
-                        .kubectl(&kubectl)
-                        .is_idle(&kept.claimed.namespace, &kept.claimed.name),
-                    Ok(false)
+                a_cluster_runner_runs(
+                    &cluster.kubectl(&kubectl),
+                    &kept.claimed.namespace,
+                    &kept.claimed.name,
                 )
             });
         }
@@ -450,6 +450,15 @@ pub fn runs_now(config: &Path, pool: &str) -> bool {
     docker()
         .and_then(|here| purlis_core::sshroute::pool::docker_of_named(config, &here, pool))
         .is_ok_and(|docker| matches!(docker.running(&kept.made), Ok(true)))
+}
+
+/// [`runs_now`] for the cluster runner of Claim `namespace`/`name`, through `kubectl`: **held to
+/// [`VOUCHED_NOW_WITHIN`]** (#8508), as every kubectl read before a link is, and as a Docker
+/// runner's inspect is held to `READS_WITHIN`. A cluster that does not answer in it counts as a
+/// runner that does not run, so it is not asked, and a restart's put back does not wait on it.
+pub(crate) fn a_cluster_runner_runs(kubectl: &Kubectl, namespace: &str, name: &str) -> bool {
+    let kubectl = kubectl.clone().within(VOUCHED_NOW_WITHIN);
+    matches!(kubectl.is_idle(namespace, name), Ok(false))
 }
 
 /// **The draining runners of `pool` a window's restart asks for the chats it left** (#4271), each
