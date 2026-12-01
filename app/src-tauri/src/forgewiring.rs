@@ -246,10 +246,9 @@ impl WorkflowCredential for WorkflowOver {
         }
     }
 
-    fn refused(&self, _: &str) {
-        if let Some(scope) = HostScope::claim() {
-            self.drop_refused(&scope);
-        }
+    fn refused(&self, _: &str, refused: &Secret, may_renew: bool) -> Option<Secret> {
+        let scope = HostScope::claim()?;
+        self.after_refused(&scope, refused, may_renew)
     }
 }
 
@@ -288,14 +287,36 @@ impl WorkflowOver {
         }
     }
 
-    /// [`WorkflowCredential::refused`] once the host's scope is in hand: the dead second token is
+    /// [`WorkflowCredential::refused`] once the host's scope is in hand (#8576): a pair that can
+    /// still be renewed is renewed and pushed with once more, and only a dead second token is
     /// deleted, and the window told. Best effort: the ask has ended whatever the keychain says,
     /// and the next push reads the item again. The keychain's words name the item, never the
     /// token.
-    fn drop_refused(&self, scope: &HostScope) {
+    fn after_refused(
+        &self,
+        scope: &HostScope,
+        refused: &Secret,
+        may_renew: bool,
+    ) -> Option<Secret> {
+        use accounts::workflow::{AfterRefused, Renewing};
         let keyring = accounts::keyring_at(&self.config_root);
-        if let Err(why) = accounts::workflow::refused(scope, keyring.as_ref(), &self.account) {
-            tracing::warn!(account = %self.account.id, "a refused second sign-in stays: {why}");
+        let renewing = Renewing::by_the_forge();
+        match accounts::workflow::refused(
+            scope,
+            &self.config_root,
+            keyring.as_ref(),
+            &self.account,
+            &refused.to_secret_string(),
+            may_renew.then_some(&renewing),
+        ) {
+            Ok(AfterRefused::PushAgain(token)) => {
+                Some(Secret::new(token.expose_secret().to_owned()))
+            }
+            Ok(AfterRefused::Ended) => None,
+            Err(why) => {
+                tracing::warn!(account = %self.account.id, "a refused second sign-in stays: {why}");
+                None
+            }
         }
     }
 }

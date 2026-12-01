@@ -44,6 +44,18 @@ The two other causes #8543 named are not what happened here:
    GitHub ended the permission and to allow CI files again. **A forge that cannot be reached ends
    nothing:** the token serves while it lasts, and a push after that waits and says why.
 
+4. **A 401 to the second token never deletes a pair that could still serve** (#8576). The item
+   is read afresh, past this process's memory. If it no longer holds the refused token (another
+   process renewed it), the push is sent once more with the token it holds, and nothing is
+   deleted. If it still holds it and has a refresh token, it is renewed once now, whatever its
+   expiry says, and the push is sent once more. Only a token with nothing to renew it, a renewal
+   the forge refuses, or a 401 to the push sent once more deletes it.
+5. **A renewal reads the pair afresh under its locks** (#8576), as the everyday sign-in's does, so
+   a refresh token another process spent is never sent again.
+6. **An item that starts with `{` is the pair or nothing** (#8576): one that does not parse, or
+   whose access token is empty, is an error and is never sent as a token. Only text without the
+   `{` is the bare token of an item written before the pair.
+
 The rest of the record holds. The second token is still read only by the app's held push and
 never on a chat's route. The refresh token is a secret of the same item, kept out of the log as
 the everyday one's is.

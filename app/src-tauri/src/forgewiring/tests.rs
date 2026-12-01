@@ -775,7 +775,13 @@ fn a_refused_second_sign_in_is_deleted_from_the_keychain_so_no_ask_offers_it_aga
         account: account.clone(),
     };
 
-    over.drop_refused(&HostScope::for_a_test());
+    // A bare token has no refresh token: nothing renews it, and the 401 ends it.
+    let again = over.after_refused(
+        &HostScope::for_a_test(),
+        &purlis_core::secrets::keyring::Secret::new("a-second-token".to_owned()),
+        true,
+    );
+    assert!(again.is_none(), "nothing to push with once more");
 
     assert_eq!(
         availability(keyring.as_ref(), &account),

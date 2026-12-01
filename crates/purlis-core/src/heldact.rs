@@ -443,9 +443,15 @@ pub trait WorkflowCredential: Send + Sync {
     }
     /// The credential, for one push.
     fn secret(&self, host: &str) -> Result<Secret, Unavailable>;
-    /// The forge refused the credential `secret` handed out (401): it is dead. Mark it no longer
-    /// valid, so no ask offers it again until the person signs in again. Nothing by default.
-    fn refused(&self, _host: &str) {}
+    /// The forge refused `refused`, a credential [`Self::secret`] handed out (401) (#8576). With
+    /// `may_renew`, a credential that can still be renewed is renewed once now, and the one to
+    /// push with once more is answered; one that cannot, or that is refused after the push sent
+    /// once more (`may_renew` false), is marked no longer valid, so no ask offers it again until
+    /// the person signs in again. A credential another one has replaced since is never marked.
+    /// Nothing, and no retry, by default.
+    fn refused(&self, _host: &str, _refused: &Secret, _may_renew: bool) -> Option<Secret> {
+        None
+    }
 }
 
 /// The stub until slice C lands: no second sign-in has been made.
