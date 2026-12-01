@@ -9547,6 +9547,12 @@ impl Chats {
         self.sessions.browsers_left()
     }
 
+    /// **The put back took back `kept` of [`Self::browsers_left`], and ended the rest** (#8533):
+    /// a link held only for what it ended is let go of.
+    pub(crate) fn browsers_put_back(&self, kept: &[crate::host::LeftBrowser]) {
+        self.sessions.browsers_put_back(kept);
+    }
+
     /// The second half of putting a record back: **starts** what
     /// [`Self::begin_put_back`] registered, a few at a time, the chat in front first, and
     /// answers once every one has been tried, with the ones that started.
