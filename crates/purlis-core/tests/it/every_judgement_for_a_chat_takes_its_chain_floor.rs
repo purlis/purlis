@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use crate::six_unsafe_blocks::rust_files;
+use crate::seven_unsafe_blocks::rust_files;
 
 /// The file that holds the one reader, and writes the record to disk.
 const THE_ONE_READER: &str = "crates/purlis-core/src/reopen.rs";
