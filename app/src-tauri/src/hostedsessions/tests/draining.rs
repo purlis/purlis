@@ -929,6 +929,174 @@ fn a_browser_on_a_runner_that_began_to_drain_during_the_put_back_is_taken_back_a
     }
 }
 
+/// The project's chats on a restarted `window`, as the app routes them once every workspace moved
+/// off pool `builds` (#8507): no setting runs a chat there, and the pools the window named a link
+/// of the project to are asked, as the app reads them.
+fn moved_off(
+    pool: &Pool,
+    window: &Arc<Connection>,
+    root: &Path,
+) -> crate::routedsessions::RoutedSessions {
+    let connection = Arc::clone(window);
+    let place = root.to_path_buf();
+    let config = pool.config.path().to_path_buf();
+    crate::routedsessions::RoutedSessions::new(
+        root,
+        Box::new(HostedSessions::new(Arc::clone(window), root)),
+        Arc::new(|_, _| Ok(None)),
+        Arc::new(Default::default),
+        Arc::new(move |name| {
+            Ok(Box::new(HostedSessions::on_a_pools_runner(
+                connection.to_a_pool(name),
+                &place,
+            )) as Box<dyn SessionHost>)
+        }),
+    )
+    .taking_back_from(Arc::new({
+        let config = config.clone();
+        move |of| {
+            purlis_core::runners::draining(&config)
+                .unwrap()
+                .into_iter()
+                .filter(|kept| kept.pool() == of)
+                .map(|kept| Ok::<_, String>(format!("{of}/{}", kept.name())))
+                .collect()
+        }
+    }))
+    .asking_each_pool_linked_to(crate::routedsessions::pools_linked_to(
+        window, &config, root,
+    ))
+}
+
+/// **A pool no workspace runs on any more is still asked for the browsers it left** (#8507): the
+/// window named a link of the project to it, so a restart hands the put back what its runner
+/// still runs, and what its draining runner does, named by that runner.
+#[test]
+fn a_browser_left_on_a_pool_no_workspace_runs_on_any_more_reaches_the_put_back() {
+    let runtime = a_runtime();
+    for drains in [false, true] {
+        let pool = Pool::on(&runtime);
+        let (_dir, root) = a_project();
+        let program = a_runner_browser(&pool.connection, &root);
+        if drains {
+            pool.follows();
+        }
+
+        let window = pool.window_restarts(&runtime);
+        let sessions = moved_off(&pool, &window, &root);
+        sessions.close_what_was_not_reattached();
+
+        let runner = drains.then_some("builds/builds");
+        assert_eq!(
+            placed(&sessions.browsers_left()),
+            [(Some("builds"), runner, program.as_str())],
+            "its runner drains {drains}"
+        );
+    }
+}
+
+/// **A browser left on a pool no workspace runs on any more, which nothing takes back, is ended
+/// there** (#8507): none runs on with no row or tab.
+#[test]
+fn a_browser_left_on_a_pool_no_workspace_runs_on_any_more_is_ended_there() {
+    use crate::chatbrowsers::{AsPersona, Back, ChatBrowsers, Driver};
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    a_runner_browser(&pool.connection, &root);
+    let window = pool.window_restarts(&runtime);
+    let sessions = moved_off(&pool, &window, &root);
+    sessions.close_what_was_not_reattached();
+    let driver: Arc<dyn Driver> =
+        Arc::new(crate::browsers::WindowBrowsers::new(Arc::clone(&window)));
+
+    crate::chatbrowsers::take_back_from(
+        sessions.browsers_left(),
+        &Back {
+            open: &|_| None,
+            as_persona: &|_| AsPersona::default(),
+            may_log_in: &|_, _| Ok(()),
+        },
+        &ChatBrowsers::default(),
+        Some(&driver),
+        &root,
+    );
+
+    until("it is ended on the pool's runner", || {
+        pool.old_browsers.started()[0].shown().stopped
+    });
+}
+
+/// **A restart never wakes the runner of a pool no workspace runs on any more** (#8507, #2051):
+/// one that does not run now is not asked, so no link to it is made.
+#[test]
+fn a_restart_makes_no_link_to_a_pool_no_workspace_runs_on_whose_runner_does_not_run_now() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    a_runner_browser(&pool.connection, &root);
+    let window = pool.window_restarts(&runtime);
+    let linked_before = pool.relays.lock().unwrap().len();
+    let sessions = moved_off(&pool, &window, &root)
+        .asking_only_where_it_runs(Arc::new(|pool| pool != "builds"));
+
+    sessions.close_what_was_not_reattached();
+
+    assert_eq!(placed(&sessions.browsers_left()), []);
+    assert_eq!(
+        pool.relays.lock().unwrap()[linked_before..],
+        [] as [String; 0],
+        "no link was made to the runner that does not run"
+    );
+}
+
+/// **A restart asks no pool the window never named a link of the project to** (#8507): another
+/// project's pool, or one this one never ran on, holds nothing of it.
+#[test]
+fn a_restart_asks_no_pool_the_project_was_never_linked_to() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let (_elsewhere, another) = a_project();
+    a_runner_browser(&pool.connection, &another);
+    let window = pool.window_restarts(&runtime);
+    let linked_before = pool.relays.lock().unwrap().len();
+    let sessions = moved_off(&pool, &window, &root);
+
+    sessions.close_what_was_not_reattached();
+
+    assert_eq!(placed(&sessions.browsers_left()), []);
+    assert_eq!(
+        pool.relays.lock().unwrap()[linked_before..],
+        [] as [String; 0],
+        "no link was made for a project never linked there"
+    );
+}
+
+/// **A pool no workspace runs on any more that left nothing is let go of** (#8507): the put back
+/// keeps no link to it open, which would keep its runner from suspending.
+#[test]
+fn a_pool_no_workspace_runs_on_that_left_nothing_keeps_no_link_open() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    // Linked to under the window's name for the project there, and nothing started.
+    pool.connection
+        .to_a_pool("builds")
+        .of_project(&root, Duration::from_secs(5))
+        .expect("the pool's runner is reached");
+    let window = pool.window_restarts(&runtime);
+    let sessions = moved_off(&pool, &window, &root);
+    sessions.close_what_was_not_reattached();
+
+    assert_eq!(placed(&sessions.browsers_left()), []);
+    assert_eq!(
+        window.to_a_pool("builds").links_of(&root).len(),
+        0,
+        "no link to the pool's runner is kept open"
+    );
+}
+
 /// **A restart never wakes a pool's runner that does not run now** (#8485, #2051): one no chat came
 /// back on is not asked what it left, so no link to it is made, which would start a suspended
 /// runner and keep it from suspending again. What it runs stays for a window that finds it running.

@@ -14,3 +14,18 @@ open.
    link named no runner, one before 1.48 (#3417), is still left out with a warning: nothing says
    which runner its browsers run on, and a close under the pool's name would reach its runner now.
    *D-8506-1, decided in implementation.*
+
+2. **A restart asks each pool the project was linked to, though no workspace runs on it now**
+   (#8507). Which pools to ask beside those the settings name is read from the names the window
+   keeps for the project's links (`window-names.json`, #2623): one is minted for a project's link
+   to a pool the first time one opens there, and only a link under it takes back what was started
+   over it. So a pool with no name kept for the project holds nothing the window could take back,
+   and is not asked, and no new record is kept. Each such pool is asked as D-8485-1 asks one no
+   chat came back on: only where its runner runs now, read without waking it, with each of its
+   draining runners that runs, all at once with the rest. It is asked through a host of its own,
+   so no chat starts there and none it runs is closed: only its browsers are handed to the put
+   back, and a chat kept there is settled as before (#4590). A pool that left nothing is let go of
+   once the put back has read it, so its runner may suspend; one that left a browser keeps the
+   link that browser goes on over. A name let go of, past the 256 roots kept or as the project is
+   forgotten (#2738), leaves its pool unasked, as it leaves its chats untaken. *D-8507-1, decided
+   in implementation.*
