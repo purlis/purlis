@@ -15,3 +15,7 @@ whose third point gave a fetch back no stall bound. Issue #8497.
 3. **A fetch is said as a fetch.** Its stall reads "the fetch from the runner stalled", never "the
    code send" (`code::Direction`): a fetch brings back code, a moving chat's work or its
    conversation.
+4. **A start's send says its progress in whole MiB, and nothing under 2 MiB** (#8498), as #3070
+   left it. A send that small is gone in about a second over every link measured, so a finer unit
+   would flash and vanish; one that stops moving is ended within 30 seconds and said stalled with
+   the KiB it got to.
