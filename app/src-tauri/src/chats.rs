@@ -2682,6 +2682,12 @@ impl Chats {
         self.sessions.as_ref()
     }
 
+    /// [`Self::sessions`], kept by whoever asks them from another thread (H1.1's sweeper): held
+    /// weakly there, so it never outlives the project.
+    pub fn sessions_kept(&self) -> std::sync::Weak<dyn SessionHost> {
+        Arc::downgrade(&self.sessions)
+    }
+
     /// What the app ships that a chat is armed with: the `charter` binary a hook runs and the
     /// plugin a Claude Code chat loads, when the app knows where each is.
     ///
