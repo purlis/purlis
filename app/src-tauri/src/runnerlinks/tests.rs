@@ -966,6 +966,7 @@ fn a_runner_running(program: &str, args: &[&str], check: Duration, answer: Durat
         },
         pool: "docker".to_owned(),
         answer,
+        limits: purlis_core::poollimits::Chosen::default(),
     }
 }
 
@@ -985,12 +986,76 @@ fn a_link_waits_for_an_answer_as_long_as_its_pools_limit() {
     })
     .unwrap_err();
     let waited = asked.elapsed();
-    assert_eq!(said, LATE);
+    assert!(said.starts_with(ANSWER_LATE), "{said}");
     assert!(waited >= answer, "gave up after {waited:?}");
     assert!(
         waited < answer + Duration::from_secs(10),
         "waited {waited:?}, not the pool's {answer:?}"
     );
+}
+
+/// **A link that runs out of its pool's answer wait says it as a start does, and offers to raise
+/// the limit** (#8494): the start's words ([`ANSWER_LATE`] and the limit's sentence), and the hit
+/// kept for the attempt the window draws the raise from, never read from those words.
+#[test]
+fn a_link_that_runs_out_of_its_pools_answer_wait_offers_to_raise_it_as_a_start_does() {
+    use purlis_core::poollimits::{LimitId, attempt};
+    let to = a_runner_running("/usr/bin/true", &[], Duration::ZERO, Duration::from_secs(2));
+    let (said, refused) = attempt(|| {
+        on_one_link(&to, async |_| {
+            std::future::pending::<()>().await;
+            Ok(())
+        })
+    });
+    assert_eq!(
+        said.unwrap_err(),
+        "the runner did not answer within this pool's limit: it took longer than this pool's \
+         limit of 2 seconds (Longest wait for a runner's answer): raise it to 4 seconds"
+    );
+    let refused = refused.expect("the wait the link ran out of");
+    assert_eq!(refused.pool, "docker");
+    assert_eq!(refused.hits.len(), 1);
+    assert_eq!(refused.hits[0].limit, LimitId::AnswerWait);
+    assert_eq!(refused.hits[0].in_force, 2);
+    assert_eq!(refused.hits[0].suggested, Some(4));
+}
+
+/// **A link's wait of purlis's own still says [`LATE`], and offers nothing** (#8494): raising the
+/// pool's limit would not move it, so the window must not say it would.
+#[test]
+fn a_link_that_runs_out_of_a_wait_of_purlis_own_says_late_and_offers_nothing() {
+    let to = a_runner_running(
+        "/usr/bin/true",
+        &[],
+        Duration::ZERO,
+        Duration::from_secs(30),
+    );
+    let (said, refused) = purlis_core::poollimits::attempt(|| {
+        on_one_link_within(&to, HeldTo::Ours(Duration::from_secs(1)), async |_| {
+            std::future::pending::<()>().await;
+            Ok(())
+        })
+    });
+    assert_eq!(said.unwrap_err(), LATE);
+    assert_eq!(refused, None);
+}
+
+/// **A sign-in over the link whose start the runner did not answer within the pool's wait offers
+/// the raise on the window's thread** (#8494): the start is heard on a thread of its own, so the
+/// hit is kept where the window's attempt runs, and only for the pool's wait.
+#[test]
+fn a_sign_in_whose_start_ran_out_of_the_pools_wait_offers_to_raise_it() {
+    use purlis_core::poollimits::{LimitId, attempt};
+    let to = a_runner_running("/usr/bin/true", &[], Duration::ZERO, Duration::from_secs(2));
+    let (said, refused) = attempt(|| said_of_a_start(&to, Unstarted::AnswerLate));
+    assert!(said.starts_with(ANSWER_LATE), "{said}");
+    assert!(said.contains("raise it to 4 seconds"), "{said}");
+    let refused = refused.expect("the wait the start ran out of");
+    assert_eq!(refused.hits[0].limit, LimitId::AnswerWait);
+
+    let (said, refused) = attempt(|| said_of_a_start(&to, Unstarted::Said(LATE.to_owned())));
+    assert_eq!(said, LATE);
+    assert_eq!(refused, None);
 }
 
 /// **A link that fails is said by why, with a way on, never as a runner that did not answer in
