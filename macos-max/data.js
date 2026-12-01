@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796117034073,
+  "lastUpdate": 1796118418050,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -2998,6 +2998,78 @@ window.BENCHMARK_DATA = {
             "value": 42,
             "unit": "ms",
             "extra": "median of 10 switches: 57, 35, 41, 43, 37, 43, 39, 42, 44, 42 ms; worst 57 ms; commit d02254b131189491f948aa09b81f5120bb82dcf5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "06a38340c2f3af0e889e567368776ebb556feef5",
+          "message": "Runners: a runner left behind on another engine is not Runner gone, and a chat started elsewhere is lost there no more (#8473) (#8511)\n\n* Runners: a runner left behind on another engine is not said gone, and a chat started elsewhere is lost there no more (#8473)\n\nA pool made again on another engine (#6270) keeps its old runner in runners-left.json. The\ngone-runner rules read runners.json alone, so its chats and tasks were told Runner gone. The\ncore's runners::Roster now says kept, left behind or gone, and every rule reads it: their chats\nend as Runner left behind, tasks report in their own words, and Reopen says where the home is.\n\nA chat lost on a draining runner's host and started again on another host kept its lost entry\nthere, and was told RunnerGone as that runner went. RoutedSessions::started_on clears it on\nevery other host when a chat starts.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QGKX4ZJ9EPW1PC48KFDE37\nPurlis-Persona: steward\n\n* Changelog fragment for #8473\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QGKX4ZJ9EPW1PC48KFDE37\nPurlis-Persona: steward\n\n* Runners: settle #8473 onto #8470 and #8471\n\nA plain chat whose runner was left behind is put back unstarted, as #8471 puts one whose runner\nwent; its own words at a launch are #8509. #8471's launch tests take where a runner is.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QGKX4ZJ9EPW1PC48KFDE37\nPurlis-Persona: steward\n\n* Runners: review of #8511: one name is one runner, a removal on another engine leaves behind, and the home is named (#8473)\n\nA. A new runner never takes the name of one left behind (runners::name_for_a_new_runner, used\n   by add and follow), so Roster::of never reads one runner for another; add's runner is then\n   kept of its pool.\nB. Connection::pool_removed judges each link and lost chat by Roster::after_a_removal, so a\n   pool removed while Docker answered as another engine ends its chats as left behind.\nC. Whereabouts::LeftBehind carries the home volume: the Notice names it and says removing it\n   deletes the conversation; the task report and Reopen say purlis pool left-behind names it;\n   the CLI listing names each home and warns that --remove and its rm delete the conversations.\nNit: on_a_pool tells the host a fetch let go of under the number, once the start is made.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QGKX4ZJ9EPW1PC48KFDE37\nPurlis-Persona: steward\n\n* Runners: a runner left behind keeps its tag and home volume, and new names are chosen under the lock (#8473)\n\nrunners-left.json rows now keep desktop and home_volume as runners.json does (#7192), read by\none rule (runners::names_as_kept); rows written before still read. A tagged runner left behind\nnamed, and --remove acted on, an untagged volume that does not exist.\n\nadd and follow take the drawer of a taken name (add_with, follow_with), so the tests go through\nthem; add chooses its runner's name under the runners lock.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QGKX4ZJ9EPW1PC48KFDE37\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T08:32:27Z",
+          "tree_id": "795c68ae98b7e988417fc2b13ff621871c9eab0a",
+          "url": "https://github.com/purlis/purlis/commit/06a38340c2f3af0e889e567368776ebb556feef5"
+        },
+        "date": 1796118408374,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 42, 41, 35, 39, 37, 41, 39, 42, 40 ms; worst 48 ms; commit 06a38340c2f3af0e889e567368776ebb556feef5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 44, 44, 43, 44, 44, 44, 44, 41, 49 ms; worst 53 ms; commit 06a38340c2f3af0e889e567368776ebb556feef5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 50, 45, 51, 67, 53, 45, 52, 51, 50 ms; worst 67 ms; commit 06a38340c2f3af0e889e567368776ebb556feef5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 49, 50, 49, 51, 57, 47, 51, 50, 46 ms; worst 57 ms; commit 06a38340c2f3af0e889e567368776ebb556feef5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 43, 40, 40, 38, 37, 39, 40, 41, 41 ms; worst 48 ms; commit 06a38340c2f3af0e889e567368776ebb556feef5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 41, 41, 38, 40, 39, 40, 37, 38, 39 ms; worst 41 ms; commit 06a38340c2f3af0e889e567368776ebb556feef5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 41, 44, 41, 44, 45, 43, 40, 45 ms; worst 46 ms; commit 06a38340c2f3af0e889e567368776ebb556feef5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 59, 36, 40, 43, 37, 44, 39, 43, 44, 41 ms; worst 59 ms; commit 06a38340c2f3af0e889e567368776ebb556feef5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
