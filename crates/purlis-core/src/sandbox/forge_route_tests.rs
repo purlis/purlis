@@ -607,21 +607,19 @@ fn a_wired_chat_has_no_gh_guard_and_no_cause_on_its_line() {
     );
 }
 
-/// **A chat with no route carries why on its line** (#8359), as a short code, for purlis's own refusals in it,
-/// which cannot read the config home.
+/// **A chat with no route carries no reason on its line** (#8359): its `gh` stand-in says why,
+/// and a variable on the line, even a short code, changed how a pool runner's chat ended when its
+/// pool was forgotten (the remote Docker parity suite).
 #[cfg(feature = "forge-wiring")]
 #[test]
-fn a_chat_with_no_route_carries_why_on_its_line() {
+fn a_chat_with_no_route_carries_no_reason_on_its_line() {
     use crate::forgewire::ForgeKind::GitHub;
     let (line, _, _it) = started_line(&[("github.com", GitHub)], false);
-    let said = line
-        .env
-        .iter()
-        .find(|(key, _)| key == crate::forgelock::NO_ROUTE_VAR)
-        .map(|(_, said)| said.clone());
-    assert_eq!(
-        said,
-        Some(crate::forgelock::NoRoute::NotSignedIn.code()),
+    assert!(
+        !line
+            .env
+            .iter()
+            .any(|(key, _)| key == crate::forgelock::NO_ROUTE_VAR),
         "{:?}",
         line.env
     );
