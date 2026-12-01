@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796096376559,
+  "lastUpdate": 1796100153549,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -2638,6 +2638,78 @@ window.BENCHMARK_DATA = {
             "value": 41.5,
             "unit": "ms",
             "extra": "median of 10 switches: 59, 41, 39, 42, 37, 43, 39, 44, 39, 42 ms; worst 59 ms; commit 054200cdd2c2b662a9139b8b9967910ea83a8582, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "8688bebab468dfa6c42b815fcfc249eb88041ed9",
+          "message": "Runners: a restart's check of whether a cluster runner runs is held to its time (#8508) (#8514)\n\n* A restart's check of whether a cluster runner runs is held to its time (#8508)\n\nrunnerlinks::runs_now read a cluster runner's Idle condition through a\nkubectl with no time set, inside the scope the put back joins, so a\ncluster API that did not answer held every pool's take_back as long as\nkubectl waited. The read now goes through a_cluster_runner_runs, held to\npools::VOUCHED_NOW_WITHIN (10 s), the limit every other kubectl read on\nthe link path has; one that does not answer in it counts as a runner that\ndoes not run, so it is neither asked nor woken. A Docker runner's inspect\nwas already held to READS_WITHIN.\n\nTest: a kubectl stand-in that never answers; the put back ends within the\nbound, the check answers false, and the runner is not asked. Seen red\nfirst, waiting the stand-in's full 120 s.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QPVVQ8FEJ9XH7TT2W9THWG\nPurlis-Persona: steward\n\n* Review of #8508: the changelog line claims nothing of Docker's forward, and the helper's doc reads plainly\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QPVVQ8FEJ9XH7TT2W9THWG\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T03:38:16Z",
+          "tree_id": "48efb3a676ddf3e50c61ba83d006d6af381f767c",
+          "url": "https://github.com/purlis/purlis/commit/8688bebab468dfa6c42b815fcfc249eb88041ed9"
+        },
+        "date": 1796100144081,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 41, 39, 37, 41, 43, 45, 40, 39, 42 ms; worst 49 ms; commit 8688bebab468dfa6c42b815fcfc249eb88041ed9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 43, 43, 44, 44, 43, 44, 44, 41, 44 ms; worst 55 ms; commit 8688bebab468dfa6c42b815fcfc249eb88041ed9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 50, 49, 49, 51, 60, 51, 50, 51, 49 ms; worst 60 ms; commit 8688bebab468dfa6c42b815fcfc249eb88041ed9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 51, 49, 46, 51, 65, 49, 44, 51, 50 ms; worst 65 ms; commit 8688bebab468dfa6c42b815fcfc249eb88041ed9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 40, 40, 40, 37, 37, 38, 42, 40, 41 ms; worst 43 ms; commit 8688bebab468dfa6c42b815fcfc249eb88041ed9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 41, 38, 38, 39, 39, 40, 39, 37, 39 ms; worst 41 ms; commit 8688bebab468dfa6c42b815fcfc249eb88041ed9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 39, 40, 43, 42, 45, 40, 44, 41, 43 ms; worst 45 ms; commit 8688bebab468dfa6c42b815fcfc249eb88041ed9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 41, 38, 43, 38, 44, 39, 44, 40, 43 ms; worst 44 ms; commit 8688bebab468dfa6c42b815fcfc249eb88041ed9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
