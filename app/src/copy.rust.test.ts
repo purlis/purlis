@@ -447,6 +447,9 @@ const NOT_FOLLOWED: Readonly<Record<string, string>> = {
     "curation.rs's StartRefused::from, called where the door is now named: it writes none",
   "app/src-tauri/src/themegallery.rs: crate::curation::StartRefused::from":
     "curation.rs's StartRefused::from, called where the door is now named: it writes none",
+  "app/src-tauri/src/poolprofiles.rs: LimitRefused::from":
+    "carries the sentence it is handed into a pool refusal's words, unchanged, with no offer: " +
+    "it writes none (#8494, a sign-in's start that did not run)",
 };
 
 /**

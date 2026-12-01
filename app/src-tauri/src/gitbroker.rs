@@ -275,6 +275,8 @@ pub fn answer(held: &Held, ask: &GitAsk) -> Answer {
         GitWork::WorktreeUpdate { repo, piece, .. } => format!("worktree update {repo} {piece}"),
         GitWork::WorktreePush { repo, piece, .. } => format!("worktree push {repo} {piece}"),
         GitWork::WorktreeRemove { repo, piece, .. } => format!("worktree remove {repo} {piece}"),
+        GitWork::WorktreeDone { repo, piece } => format!("worktree done {repo} {piece}"),
+        GitWork::WorktreeAbandon { repo, piece, .. } => format!("worktree abandon {repo} {piece}"),
         GitWork::CloneUpdate { repo, .. } => format!("worktree update {repo}"),
         GitWork::WorktreePrune { repo, .. } => match repo {
             Some(repo) => format!("worktree prune {repo}"),

@@ -804,6 +804,26 @@ pub fn chat_on_pool(
     chats_on_pools(config_root, plane).remove(&number)
 }
 
+/// **Whether chat `number`'s runner is gone for good** (#4528): its record names the Docker
+/// runner it started on, its pool is kept here, and the runners kept here list that one no more.
+/// The rule the window ends links to gone runners by (`links_to_gone_runners_end`), read where
+/// nothing was listening as the runner went. A record that names no runner, a pool not kept, and
+/// a list of runners that can't be read or is empty say nothing.
+pub fn chat_s_runner_gone(config_root: &Path, plane: &Path, number: u32) -> bool {
+    let Some(chat) = chat_on_pool(config_root, plane, number) else {
+        return false;
+    };
+    let Some(runner) = chat.runner else {
+        return false;
+    };
+    let Ok(kept) = runners::read(config_root) else {
+        return false;
+    };
+    !kept.is_empty()
+        && runners::runner_for(config_root, &chat.pool).is_ok()
+        && !kept.iter().any(|one| one.name() == runner)
+}
+
 /// Every chat of the plane kept on a pool, by its number (#4590).
 pub fn chats_on_pools(
     config_root: &Path,

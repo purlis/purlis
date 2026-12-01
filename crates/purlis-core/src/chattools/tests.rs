@@ -1439,6 +1439,38 @@ fn an_update_s_arguments_are_its_step_and_at_a_start_a_base() {
     assert!(worktree_update_args(&args(json!({"base": 3}))).is_err());
 }
 
+/// #8356: the tool runs where the chat started, so a chat that moved into a folder it cut from
+/// its workspace names that folder by repo and piece, both or neither.
+#[test]
+fn an_update_names_its_branch_folder_by_repo_and_piece_both_or_neither() {
+    assert_eq!(worktree_update_folder(&args(json!({}))), Ok(None));
+    assert_eq!(
+        worktree_update_folder(&args(
+            json!({"step": "merge", "repo": "purlis", "piece": " p1 "})
+        )),
+        Ok(Some(("purlis".to_owned(), "p1".to_owned())))
+    );
+    for half in [
+        json!({"repo": "purlis"}),
+        json!({"piece": "p1"}),
+        json!({"repo": "purlis", "piece": ""}),
+        json!({"repo": 3, "piece": "p1"}),
+    ] {
+        assert!(
+            worktree_update_folder(&args(half.clone())).is_err(),
+            "{half}"
+        );
+    }
+    // The tool's schema offers both, so a harness that checks its arguments sends them.
+    let tool = TOOLS
+        .iter()
+        .find(|tool| tool.name == WORKTREE_UPDATE)
+        .expect("the tool");
+    let schema = (tool.schema)();
+    assert!(schema["properties"]["repo"].is_object(), "{schema}");
+    assert!(schema["properties"]["piece"].is_object(), "{schema}");
+}
+
 #[test]
 fn a_removal_is_handed_to_the_app_by_the_server_and_never_run_by_call() {
     // #3879: the app removes the folder, only where nothing would be lost.

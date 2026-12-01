@@ -1,0 +1,17 @@
+Test: a_private_file_longer_than_the_cap_is_refused_and_one_at_the_cap_is_read
+
+The length check is dropped: a file one byte over the cap is read (its first cap and one bytes) instead of refused.
+
+diff --git a/crates/same-user/src/windows.rs b/crates/same-user/src/windows.rs
+index 768ef5455c..eae9494fea 100644
+--- a/crates/same-user/src/windows.rs
++++ b/crates/same-user/src/windows.rs
+@@ -580,7 +580,7 @@ pub(crate) fn read_private_file_of(path: &Path, owner: Uid) -> io::Result<String
+     (&mut opened)
+         .take(A_PRIVATE_FILE_IS_AT_MOST + 1)
+         .read_to_string(&mut text)?;
+-    if text.len() as u64 > A_PRIVATE_FILE_IS_AT_MOST {
++    if false && text.len() as u64 > A_PRIVATE_FILE_IS_AT_MOST {
+         return Err(not_private(
+             path,
+             &format!("is longer than {A_PRIVATE_FILE_IS_AT_MOST} bytes"),

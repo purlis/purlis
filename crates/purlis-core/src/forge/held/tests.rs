@@ -741,6 +741,45 @@ fn gitlab_says_so_when_the_branch_moved_between_the_read_and_the_commit() {
 }
 
 #[test]
+fn a_gitlab_commit_made_with_an_id_that_does_not_parse_has_failed_and_was_sent() {
+    let (forge, seen, _) = build(
+        Kind::GitLab,
+        |method, path, _| match (method, path) {
+            ("GET", "projects/acme%2Fapp/repository/branches/ci") => {
+                Some((200, json!({"commit": {"id": sha('1').as_str()}})))
+            }
+            ("POST", "projects/acme%2Fapp/repository/commits") => Some((
+                201,
+                json!({"id": "not a commit", "parent_ids": [sha('1').as_str()]}),
+            )),
+            _ => None,
+        },
+        vec![TipChange {
+            path: ".gitlab-ci.yml".into(),
+            content: Some("a: 1\n".into()),
+            executable: false,
+            added: true,
+        }],
+    );
+    let why = forge
+        .push_tip(
+            &repo("acme/app"),
+            &Base::try_from("ci").unwrap(),
+            &sha('9'),
+            &sha('1'),
+            false,
+            None,
+        )
+        .unwrap_err();
+    // The forge made the commit: that is never purlis's own refusal to send.
+    assert!(matches!(why, PushError::Failed(_)), "{why:?}");
+    assert!(
+        seen.lock().unwrap().iter().any(|(_, m, ..)| m == "POST"),
+        "the commit was sent"
+    );
+}
+
+#[test]
 fn a_credential_source_is_the_only_token_the_person_transport_reads() {
     use crate::forge::credential::{Credential, CredentialError, CredentialSource};
     struct None_;

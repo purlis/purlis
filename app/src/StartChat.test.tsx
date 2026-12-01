@@ -419,7 +419,7 @@ describe("a start already running (GL-1)", () => {
   it("says the step a start is on in plain words, with the seconds since Start from the first", async () => {
     vi.useFakeTimers();
     try {
-      const readStep = vi.fn(async () => "runner_start");
+      const readStep = vi.fn(async () => ({ name: "runner_start", sent: null }));
       render(
         <StartChat
           options={options()}
@@ -449,7 +449,10 @@ describe("a start already running (GL-1)", () => {
     vi.useFakeTimers();
     try {
       const said: (string | null)[] = ["first_link", null, null, "code_send"];
-      const readStep = vi.fn(async () => (said.length > 1 ? said.shift() : said[0]) ?? null);
+      const readStep = vi.fn(async () => {
+        const name = (said.length > 1 ? said.shift() : said[0]) ?? null;
+        return name === null ? null : { name, sent: null };
+      });
       render(
         <StartChat
           options={options()}
@@ -485,7 +488,7 @@ describe("a start already running (GL-1)", () => {
         <StartChat
           options={options()}
           starting
-          readStep={async () => "a_step_from_a_newer_purlis"}
+          readStep={async () => ({ name: "a_step_from_a_newer_purlis", sent: null })}
           onStart={vi.fn()}
           onApprove={vi.fn()}
           onCancel={vi.fn()}
@@ -497,6 +500,44 @@ describe("a start already running (GL-1)", () => {
       const live = within(screen.getByTestId("start-chat-step")).getByRole("status");
       expect(live).toHaveTextContent(/^a_step_from_a_newer_purlis…$/);
       expect(screen.getByTestId("start-chat-step")).toHaveTextContent("… 3 s");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says how much of a large send has gone beside its step, and announces only the step (#3070)", async () => {
+    vi.useFakeTimers();
+    try {
+      const sent = [
+        { mib: 120, of_mib: 412, all: false },
+        { mib: 300, of_mib: 412, all: false },
+      ];
+      const readStep = vi.fn(async () => ({
+        name: "code_send",
+        sent: (sent.length > 1 ? sent.shift() : sent[0]) ?? null,
+      }));
+      render(
+        <StartChat
+          options={options()}
+          starting
+          readStep={readStep}
+          onStart={vi.fn()}
+          onApprove={vi.fn()}
+          onCancel={vi.fn()}
+        />,
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      const line = screen.getByTestId("start-chat-step");
+      expect(line).toHaveTextContent("Sending the code to this machine… 120 of 412 MiB, 0 s");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      expect(line).toHaveTextContent("Sending the code to this machine… 300 of 412 MiB, 1 s");
+      expect(within(line).getByRole("status")).toHaveTextContent(
+        /^Sending the code to this machine…$/,
+      );
     } finally {
       vi.useRealTimers();
     }

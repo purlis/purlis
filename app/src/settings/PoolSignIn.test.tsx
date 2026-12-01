@@ -69,6 +69,8 @@ let said: PoolSignInStep[];
 let waiting: ((step: PoolSignInStep) => void) | undefined;
 /** What each typed call waits on, in turn, where a test holds them; an error refuses it. */
 let typing: Promise<void>[];
+/** What the start is refused with, where a test says: a `throw`n LimitRefused. */
+let startRefused: unknown;
 
 /** The core says `step`. */
 function says(step: PoolSignInStep) {
@@ -85,6 +87,7 @@ beforeEach(() => {
   said = [];
   waiting = undefined;
   typing = [];
+  startRefused = undefined;
   mockIPC((cmd, args) => {
     const a = (args ?? {}) as Record<string, unknown>;
     asked.push({ cmd, args: a });
@@ -107,7 +110,10 @@ beforeEach(() => {
         addable: [{ name: "home", harness: "Codex" }],
       };
     }
-    if (cmd === "pool_sign_in_start") return 7;
+    if (cmd === "pool_sign_in_start") {
+      if (startRefused !== undefined) throw startRefused;
+      return 7;
+    }
     if (cmd === "pool_sign_in_type") return typing.shift() ?? null;
     if (cmd === "pool_sign_in_next") {
       const next = said.shift();
@@ -494,6 +500,44 @@ describe("Signing a profile in on a pool's runner (#4042)", () => {
       "work (Claude Code) did not sign in on builds: the code has expired",
     );
     await userEvent.click(within(opened).getByRole("button", { name: "Open the page again" }));
+    await waitFor(() => expect(calls("pool_sign_in_start")).toHaveLength(2));
+  });
+
+  it("offers to raise the pool's answer wait where the link to the runner ran out of it as it started (#8494)", async () => {
+    const late =
+      "the runner did not answer within this pool's limit: it took longer than this pool's " +
+      "limit of 30 seconds (Longest wait for a runner's answer): raise it to 60 seconds";
+    startRefused = {
+      words: late,
+      limit: {
+        pool: "builds",
+        hits: [
+          {
+            key: "answerWait",
+            plain: "Longest wait for a runner's answer",
+            unit: "seconds",
+            in_force: 30,
+            needed: 30,
+            suggested: 60,
+            team_suggests: false,
+          },
+        ],
+      },
+    };
+    const opened = await strip();
+
+    expect(await within(opened).findByRole("alert")).toHaveTextContent(late);
+    const box = await within(opened).findByRole("textbox", {
+      name: /Longest wait for a runner's answer/,
+    });
+    expect(box).toHaveValue("60");
+    startRefused = undefined;
+    await userEvent.click(
+      within(opened).getByRole("button", { name: "Save to the pool and try again" }),
+    );
+    await waitFor(() =>
+      expect(calls("pool_limit_set")).toEqual([{ pool: "builds", key: "answerWait", value: 60 }]),
+    );
     await waitFor(() => expect(calls("pool_sign_in_start")).toHaveLength(2));
   });
 

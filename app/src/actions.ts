@@ -1096,6 +1096,10 @@ export type Now = {
   /** Whether a chat can be restarted on its conversation: it has a Restart chat row. A shell
    *  has no conversation, and no row. */
   restartable?: (session: number) => boolean;
+  /** Whether a chat has a conversation at all, so a Start fresh row (NO-3): not a shell. Unlike
+   *  {@link restartable}, true for a chat whose conversation went with its runner (#8486), since
+   *  a fresh start needs none. Where not given, {@link restartable} answers. */
+  conversational?: (session: number) => boolean;
   /** Whether a chat has a Hibernate row (SC-4a, #7630): not a shell, which has no conversation
    *  to pick up. Whether it may be hibernated now is the core's answer, in words, when pressed. */
   hibernatable?: (session: number) => boolean;
@@ -4971,7 +4975,7 @@ function chatRows(now: Now): Offer[] {
     // since it started, and greyed with its reason for any other chat with a conversation. It
     // ends the chat's program, so it is asked about first and drawn in the danger colour.
     const files = now.planeUpdated?.[session] ?? [];
-    if (files.length > 0 || restartable) {
+    if (files.length > 0 || (now.conversational?.(session) ?? restartable)) {
       const title = `Start chat ${name} fresh`;
       if (files.length === 0) offers.push(cannot(freshId(session), title, FRESH_UNCHANGED, name));
       // **A task** (#1489, #1609): a fresh start is a new conversation, and a task's brief is

@@ -1038,11 +1038,23 @@ pub trait SessionHost: Send + Sync {
 
     /// **The browsers this plane left in the host from before this window** (#2025), running
     /// or ended, each answered once: what the put back takes back with their chats
-    /// (`crate::chatbrowsers::take_back`). A host in the window's own process outlives no window,
-    /// and one before 1.39 answers no browser, so either has none.
-    fn browsers_left(&self) -> Vec<purlis_session_protocol::session::HeldProgram> {
+    /// (`crate::chatbrowsers::take_back`), each with the pool whose runner it runs on (#3380).
+    /// A host in the window's own process outlives no window, and one before 1.39 answers no
+    /// browser, so either has none.
+    fn browsers_left(&self) -> Vec<LeftBrowser> {
         Vec::new()
     }
+}
+
+/// **A browser left in a session host from before this window** (#2025), and the pool whose
+/// runner it runs on, none for this machine's host (#3380): where it is taken back, or ended.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LeftBrowser {
+    pub pool: Option<String>,
+    /// The draining runner of `pool` it runs on, as `<pool>/<runner>` (#8484): reached by its own
+    /// name, not the pool's, whose runner is another now. None on the pool's runner now.
+    pub runner: Option<String>,
+    pub browser: purlis_session_protocol::session::HeldProgram,
 }
 
 /// One chat as the board has it, read under one hold so the three agree.
@@ -1227,6 +1239,9 @@ pub(crate) mod pretend {
         /// The sessions whose program ended with a runner gone for good
         /// ([`Pretend::program_ends_with_its_runner`]).
         lost_with_runner: Mutex<Vec<u32>>,
+        /// The sessions whose program ended with their pool forgotten on this machine
+        /// ([`Pretend::program_ends_with_its_pool_forgotten`]).
+        lost_with_pool_forgotten: Mutex<Vec<u32>>,
         /// The sessions reconnecting while the link to their runner is down
         /// ([`Pretend::link_down`], #2496).
         reconnecting: Mutex<Vec<u32>>,
@@ -1289,6 +1304,10 @@ pub(crate) mod pretend {
         still_runs: Mutex<Option<String>>,
         /// The draining runner its link reaches, where a test said ([`Pretend::reaches`]).
         reaches: Mutex<Option<String>>,
+        /// Whether its chats stay on a runner that drains ([`Pretend::drains`], #4248).
+        drains: AtomicBool,
+        /// Whether that runner is kept no more ([`Pretend::its_runner_is_gone`], #8472).
+        runner_gone: AtomicBool,
         /// Whether it can't say what it has left ([`Pretend::cannot_say_what_it_left`]).
         says_nothing_left: std::sync::atomic::AtomicBool,
         /// How many times the way to this runner was let go of.
@@ -1407,6 +1426,16 @@ pub(crate) mod pretend {
         /// Its link reaches the runner `runner` from now on.
         pub fn reaches(&self, runner: &str) {
             *lock(&self.seen.reaches) = Some(runner.to_owned());
+        }
+
+        /// Its runner drains from now on: its chats stay there, and new ones go elsewhere.
+        pub fn drains(&self) {
+            self.seen.drains.store(true, Ordering::SeqCst);
+        }
+
+        /// The runner it drains on is kept no more, as a drain that is over (#8472).
+        pub fn its_runner_is_gone(&self) {
+            self.seen.runner_gone.store(true, Ordering::SeqCst);
         }
 
         /// How many times the way to this runner was let go of.
@@ -1721,6 +1750,12 @@ pub(crate) mod pretend {
             self.program_ends_with_its_host(id);
         }
 
+        /// Session `id`'s program ends with its pool forgotten on this machine (#7187).
+        pub fn program_ends_with_its_pool_forgotten(&self, id: u32) {
+            lock(&self.seen.lost_with_pool_forgotten).push(id);
+            self.program_ends_with_its_host(id);
+        }
+
         /// The runner of session `id`, whose program already ended with its host, goes for good
         /// (#4421).
         pub fn its_runner_goes_since(&self, id: u32) {
@@ -1910,6 +1945,12 @@ pub(crate) mod pretend {
         fn reaches_runner(&self, runner: &str) -> bool {
             lock(&self.seen.reaches).as_deref() == Some(runner)
         }
+        fn stays_on_a_draining_runner(&self) -> bool {
+            self.seen.drains.load(Ordering::SeqCst)
+        }
+        fn runner_is_gone(&self) -> bool {
+            self.seen.runner_gone.load(Ordering::SeqCst)
+        }
         fn let_go_of_runner(&self) {
             *lock(&self.seen.let_go) += 1;
         }
@@ -2097,6 +2138,9 @@ pub(crate) mod pretend {
         fn lost_with_its_runner(&self, id: u32) -> bool {
             lock(&self.seen.lost_with_runner).contains(&id)
         }
+        fn lost_with_its_pool_forgotten(&self, id: u32) -> bool {
+            lock(&self.seen.lost_with_pool_forgotten).contains(&id)
+        }
         fn reconnecting(&self) -> Vec<u32> {
             lock(&self.seen.reconnecting).clone()
         }
@@ -2226,8 +2270,15 @@ pub(crate) mod pretend {
         fn unwatch_left(&self, number: u32, view: u32) {
             self.reached(format!("unwatched left {number} {view}"));
         }
-        fn browsers_left(&self) -> Vec<purlis_session_protocol::session::HeldProgram> {
+        fn browsers_left(&self) -> Vec<crate::host::LeftBrowser> {
             std::mem::take(&mut *lock(&self.seen.browsers_left))
+                .into_iter()
+                .map(|browser| crate::host::LeftBrowser {
+                    pool: None,
+                    runner: None,
+                    browser,
+                })
+                .collect()
         }
         fn runs_left(&self) -> Vec<(u32, String)> {
             lock(&self.seen.runs_left)

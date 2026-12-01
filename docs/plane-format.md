@@ -431,6 +431,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`/tmp/purlis-g-<random>/`](#tmppurlis-g-random)
   - [`<data>/app-state/<clone key>/skill-levels/<chat id>.json`](#dataapp-stateclone-keyskill-levelschat-idjson)
   - [`<data>/app-state/<clone key>/removed-folders/<ws>/<yyyy-mm>.jsonl`](#dataapp-stateclone-keyremoved-folderswsyyyy-mmjsonl)
+  - [`<data>/app-state/<clone key>/folders-seen.json`, `sweep-consent.json` and `clock.json`](#dataapp-stateclone-keyfolders-seenjson-sweep-consentjson-and-clockjson)
   - [`<data>/app-state/<clone key>/sweeper.lock`](#dataapp-stateclone-keysweeperlock)
   - [Environment variables that move or key this state](#environment-variables-that-move-or-key-this-state)
   - [What the tmux frame and the status line read that a **hook** wrote](#what-the-tmux-frame-and-the-status-line-read-that-a-hook-wrote)
@@ -2913,6 +2914,7 @@ file `memstore.write` could have written in its new store.
 | `persona` | string or null | required key | `persona.resolve_active()` | stable | `charter/pieces.py:111` |
 | `reason` | string | present only when given | a `done`/`abandoned` reason | stable | `charter/pieces.py:113` |
 | `chat` | string | present only where a chat speaks | the chat's stable id (ADR 0066), naming a branch folder's one live writer (#3901); see below | stable | `pieces::record`, `piececlaim` |
+| `originated` | bool | present, `true`, only on a `claimed` line the app wrote for a chat's cut | every remote of the clone was fetched first, each fetch succeeded, and the branch name was on none of them, so the chat originated the name (#8356); see below | stable | `pieces::record_originated`, `piececmd::add_for_a_chat` |
 
 **Who holds a branch folder** (#3901, `piececlaim::holder`), read from the lines about it in
 `ts` order:
@@ -2931,6 +2933,19 @@ file `memstore.write` could have written in its new store.
   nothing of whether the piece is done;
 - the holder is also released when the app has its chat neither open with its program running
   nor still coming back after a restart; that is the app's, not a line's.
+
+**Whether a chat originated its folder's branch** (#8356, `piececlaim::holds_branch_at`): the
+holder's `claimed` line carries `originated: true` only where the app cut the folder for that
+chat after fetching every remote of its clone, each fetch succeeded, and the name was on none of
+them. A cut whose fetch of some remote failed is still made where it needs no network (from
+`HEAD`, or for a chat that runs unsandboxed), but its line carries no `originated`. A chat's
+`purlis worktree update` never moves the folder onto commits of its branch's own remote copy
+that the folder does not have, whichever base carries them, so a name cut before someone else
+pushed it does not become theirs. The forge route lets that
+chat update a pull request whose head the person pushed for it only where its folder is held by
+such a line, the folder's branch is one purlis cut (its base recorded in the clone's config),
+and the folder is at the forge's very commit. A claim taken any other way (a free folder taken,
+a task's folder) carries no `originated`, and the route refuses as before.
 
 A process killed between a removal's claim and its `removed` or `released` line leaves the
 folder claimed by its chat: it clears when that chat ends, or by `purlis worktree done` in the
@@ -7382,6 +7397,7 @@ down rather than read off the code.
 | `chats[].mid_turn` | bool | default `false` | whether a turn of the chat's own was under way (#5750): set as its harness says a prompt began a turn, cleared as it says the turn ended (`Stop`, or `StopFailure`) and by `/clear`, and written each time it changes. A chat brought back on its conversation with it set is told in its wake line that the restart ended its last turn mid-way. **Not a format change**, for `pinned`'s reason. Clone state, as the record is |
 | `chats[].kept_tmp` | string | default absent (none kept) | the chat's own temporary folder, kept across a quit for its wake line (#5827, spec #5743): the folder its confinement made (#5675), where Claude Code writes its background shells' and monitors' output, **moved aside on the same disk as the quit ends a chat that has work of its own** (`own_work` or `own_pieces`), to `<its name>-kept` beside it ([`purlis_core::ownwork::kept`](../crates/purlis-core/src/ownwork/kept.rs)), so what drops the folder as the chat ends, in the window or in the session host, removes nothing of it; each piece's `output` in it is written pointing into the kept folder. **Removed** once the chat's next run ends (the next quit), or the chat is closed for good, unless another open chat carries it (a restart starts before the chat it replaces ends). Only a folder named `charter-chat-…-kept` that is a folder and not a link is ever removed, as this path is read off disk. The kept folder itself is in the system's temporary folder, not in the plane, and is rebuildable as nothing: what it held was the chat's own scratch. **Not a format change**, for `pinned`'s reason. Clone state, as the record is |
 | `chats[].hibernated` | object | default absent (hot) | **whether the chat is hibernated, by what and since when** (SC-4e, #7634, spec #1391 *Durable hibernation (Q5)*; ADR 0076 as amended 2026-11-25): `{"cause": "idle" \| "operator" \| "host-crash", "at": <secs>}`, `at` in seconds since 1970 on the app's clock ([`purlis_core::reopen::Hibernation`](../crates/purlis-core/src/reopen.rs)). **The durable carrier of the state**: written with the hibernate act's intent, before the chat's program ends, and removed where the act aborts, as the chat wakes or as it closes; written with `host-crash` for a chat of this machine the session host's end left at a turn's end on a harness that resumes by id (#2278), unless it is a task still owing its report or has a task of its own open, which reopen as before (#1513). A chat that quit hibernated (`quit`, `grace`) is not marked: it follows SC-20 (spec ruling 3). **Read at a launch**: a chat that holds it is given no `reopen`, visible or not, and comes back hibernated, with Resume, its kept screen where one was kept (none for `host-crash`), and wakes only by the person or a parent's tell. **Unless its program is still alive** under a session host that survived (a crash between the mark and the program's end): the mark is stale, cleared, and the chat is reattached hot. A chat comes back hibernated only where that host answered that its program is gone: one that cannot say yet, and a chat on a pool or a runner (only this machine's chats hibernate, #7877), is put back hot. Also what the open's sweep keeps a hibernated chat's kept screen by (`hibernatedscreens::on_open`). **Not a format change**, for `pinned`'s reason: its absence reads as not hibernated, which every record written before it says. A value that does not read whole, or names another cause, reads as absent. Clone state, as the record is |
+| `chats[].ended_with_its_runner` | bool | default `false` | **whether a launch put the chat back ended with its pool's runner** (#8471): a plain chat whose runner went while its project was not held, its conversation with it ([`purlis_core::reopen::Chat::ended_with_its_runner`](../crates/purlis-core/src/reopen.rs)). Written as that launch puts it back open with no program, and read at every launch after, since that launch's settle takes the record of it on its pool (`chatsOnPools`) out: a chat that holds it is given no start and comes back ended with its runner, with no Resume, and a restart of it is refused, unless the session host still runs its program. Removed only with the chat; a Reopen of its closed record starts it without it. **Not a format change**, for `pinned`'s reason: its absence reads as not ended, which every record written before it says. Clone state, as the record is |
 | `clone` | object | absent | the clone and the device that wrote this record (V43, amending [ADR 0066](adr/0066-a-chat-is-a-ulid-a-run-is-a-stretch-of-its-conversation-and-a-device-is-random.md)): `{"key": "<16 hex>", "root": "<path>", "device": "<ULID>"}`. The app stamps it onto every record it writes. Absent in a record written before V43, which adopts the clone it is opened in and keeps its ids. Held on the way in: a `key` that is not 16 lowercase hex characters or a `root` that is not absolute reads as the whole key absent |
 | `clone.key` | str | required in `clone` | the clone-key ([ADR 0079](adr/0079-search-runs-on-derived-sqlite-indexes-one-per-project-clone-and-one-per-machine.md) §8): the first 16 hex characters of the SHA-256 of the clone's canonical root path, over the path's bytes. **A launch on another device than `clone.device` reads nothing: the project was copied** (below). **A launch on the same device whose key differs looks for another clone holding these chats**: it reads the `reopen.json` at `root`, then at every project the machine store's recents remember opening (D-V43x), skipping any that is gone or is this very directory (same device and inode, so a firmlink, a bind mount or a hand-edited `root` naming this directory is the same clone). If one holds any of these chats' ids, the project was **copied**, and every chat is given a new `id` and `device` (and no `run`, until it starts) before any starts. Otherwise it was **moved**: the ids are kept and `clone` is rewritten. A copy whose original is unreachable **and** not among the projects this machine remembers reads as a move and keeps its ids, which V43 accepts |
 | `clone.root` | str | required in `clone` | the clone's canonical root when it wrote this, because a key cannot be followed back to a directory. Written only as the exact path: a clone whose root is not UTF-8 writes no `clone` at all, and every launch of it reads as a record from before V43 |
@@ -9961,19 +9977,73 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
 - **Git:** outside every project, in the data home.
 
 ### `<data>/app-state/<clone key>/removed-folders/<ws>/<yyyy-mm>.jsonl`
-- **Format:** JSON Lines, append-only, one file a month per workspace: one line per branch folder
-  the sweep removed (map #7990, design §3.6). **Nothing writes it yet**: the line's shape is fixed
-  in code as `sweep::RemovedLine`, and phase 2's R1 writes and reads the files. A line carries
-  `v`, `id` (the removal's mark, a ULID), `ts`, `repo`, `title`, `branch_name`, `piece`, `base`,
-  `last_commit` (`sha`, `subject`, `at`), `checkout_bytes`, `why` (with its `kind`), `trigger`,
-  `branch` (`kept`, `deleted` or `gone`) and `bytes_freed`. `trigger` is always one of eight words:
-  `pr_merge_seen`, `chat_closed`, `project_opened`, `timer`, `you`, `prune`, `first_sweep` or
-  `setting_changed`. A `pr_merge_seen` line also carries `trigger_request`, the number of the pull
-  request seen merged; no other line has it (D26.10). A line whose `trigger` is another word, a
-  `pr_merge_seen` line without its `trigger_request`, or a line of another trigger with one does
-  not parse. `title` and `bytes_freed` are always written, as `null` where there is none.
-- **Status:** **internal**, not yet written.
+- **Format:** JSON Lines, append-only, one file a month per workspace, named by the UTC month of
+  each line's `ts`: one line per branch folder the sweep removed (map #7990, design §3.6). The
+  line's shape is `sweep::RemovedLine`. A line carries `v`, `id` (the removal's mark, a ULID),
+  `ts`, `repo`, `title`, `branch_name`, `piece`, `base`, `last_commit` (`sha`, `subject`, `at`),
+  `checkout_bytes`, `why` (with its `kind`), `trigger`, `branch` (`kept`, `deleted` or `gone`) and
+  `bytes_freed`. `trigger` is always one of eight words: `pr_merge_seen`, `chat_closed`,
+  `project_opened`, `timer`, `you`, `prune`, `first_sweep` or `setting_changed`. A `pr_merge_seen`
+  line also carries `trigger_request`, the number of the pull request seen merged; no other line
+  has it (D26.10). A line whose `trigger` is another word, a `pr_merge_seen` line without its
+  `trigger_request`, or a line of another trigger with one does not parse. `title` and
+  `bytes_freed` are always written, as `null` where there is none. Three more lines join a
+  removal, each appended to the current month's file whatever month the removal was in:
+  `{"v":1,"freed_for":<id>,"bytes_freed":<n>}` (the size that was deleted, never a change in free
+  space), `{"v":1,"branch_for":<id>,"branch":<fate>}` (its branch, corrected) and
+  `{"v":1,"restored":<id>,"ts":<time>}` (for the view only).
+- **Reading:** `sweep::removed::Removed::read` joins every month file of a workspace into one
+  entry per `id`: a second line with the same `id` is dropped (recovery may write a line again),
+  a join line is applied to its entry and skipped where no entry has its `id`, and only entries
+  whose mark (the ULID's time) is within the last 30 days are shown. The entry carries no
+  trigger. The hidden ref of a removal is `refs/purlis/removed/<id>`, derived from `id` and never
+  read from a line (`sweep::removed::hidden_ref`).
+- **The newline rule:** every append takes the file's `flock`, reads its last byte, and writes
+  `\n` before its line where the file does not end in one, and the whole line in one write; a
+  write or sync that fails part way (a full disk) is taken back to the file's length before it,
+  so no half line stays. A whole line that does not parse (or is not UTF-8), and a torn tail, are
+  skipped and counted; `purlis doctor` shows the row "Removed lines purlis could not read: N"
+  when N is not 0. A month file that cannot be read at all is carried whole with its error, never
+  counted as a line, and doctor names it in a row of its own. A line whose `v` is not this
+  build's `1` (a number above it, a string, a fraction) is another version's: read where it reads
+  as a line of this version's, skipped otherwise, never counted, and it makes the version check
+  answer that a newer purlis manages the project (`sweep::newer_version_in`), which reads `v` by
+  the same rule.
+- **Private:** the folders are `0700` and the files `0600`, this user's alone
+  (`purlis_same_user::PrivateDirectory`); each workspace folder is opened through
+  `removed-folders`' held descriptor and each file through its folder's, never through a link. A
+  read makes and changes nothing, and refuses a folder others may reach or a file another user
+  owns. A month file or a workspace folder that is a link is never read, written or expired
+  through. A chat's sandbox reads it and never writes it. Unix only: Windows has no Removed yet
+  (D27.2).
+- **Status:** **internal**. The store, its reader, its writer and its expiry are built
+  (`sweep::removed`, R1.1 #8139); nothing in a shipped path writes a line yet, since the removal
+  path that does is phase 2's A2, after these readers ship in a stable release (D27.3).
 - **Tier:** Machine, device-bound — this machine's own; nothing rebuilds it.
+- **Written by:** `sweep::removed::Removed::append`, `freed`, `branch_for` and `restored`: only
+  the person's processes (the app, its brokered half, or their own terminal).
+- **Removed by:** `sweep::removed::expire`, which deletes a month's file whole once that month
+  ended more than 30 days ago, and only when the caller says the clocks agree (R1.2 builds that
+  verdict from `clock.json`). No file is rewritten. A file or folder it cannot expire is kept and
+  returned with its error.
+- **Git:** outside every project, in the data home.
+
+### `<data>/app-state/<clone key>/folders-seen.json`, `sweep-consent.json` and `clock.json`
+- **Format:** three small JSON files beside Removed (design §3.6): the folders the sweep has seen,
+  the person's answer to the first sweep, and the sweeper's clock (the last wall time seen and the
+  monotonic time elapsed). Their contents are fixed by the tickets that write them (phase 2's R1.2
+  and phase 3's B1); what is fixed here is how all three are read and written
+  (`sweep::small`): a file that is not there or cannot be read (torn, not JSON, a link, not a
+  regular file, not this user's alone, in a folder others may reach) reads as empty, and every write is a temp file of its own renamed over the file,
+  `0600`, in a folder of this user's alone, so a reader never sees half of one.
+  `setting-hold.json` is not one of them: it reads unreadable as held (design §3.10).
+- **Status:** **internal**, decided, not yet written: the reader and the writer are built
+  (R1.1 #8139); nothing calls them yet.
+- **Tier:** Machine, device-bound — this machine's own; nothing rebuilds them.
+  `folders-seen.json` holds when a chat last stood in each folder, which git does not record, and
+  its entries go with their folders at the daily full sweep; `sweep-consent.json` and
+  `clock.json` are never expired.
+- **Written by:** `sweep::small::write`, from the sweeper.
 - **Git:** outside every project, in the data home.
 
 ### `<data>/app-state/<clone key>/sweeper.lock`
