@@ -9,6 +9,7 @@
 use std::path::Path;
 
 use crate::dispatchplace::OpenChats;
+use crate::piececlaim::{self, Hold};
 use crate::worktree::Located;
 
 /// **Who holds a folder**, where something does.
@@ -23,17 +24,16 @@ pub(crate) enum Holder {
     NotKnown(String),
 }
 
-impl Holder {
-    /// The reason, as a clause, as prune says it.
-    pub(crate) fn why(&self) -> &str {
-        match self {
-            Self::Chat { why, .. } | Self::NotKnown(why) => why,
-        }
-    }
-}
+/// The most characters of a holding chat's title said: a title is chat-chosen text, so it is
+/// cut, at a word, before it is said (D28.14).
+const A_TITLE_SAYS_AT_MOST: usize = 80;
 
 /// **Who holds the folder `at`, at `path`**, among the chats `open`, or `None` where nothing
-/// does. `me` is the asking chat's id, where a chat asks.
+/// does. `me` is the asking chat's id, where a chat asks. `path` is where the folder is; with
+/// none, no chat is read as standing in it.
+///
+/// Not knowing who is open, and an open chat with no id, hold every folder and name no chat.
+/// A chat that stands in it or holds it by its claim is named by its title.
 pub(crate) fn held(
     plane: &Path,
     at: &Located,
@@ -41,8 +41,92 @@ pub(crate) fn held(
     open: &OpenChats,
     me: Option<&str>,
 ) -> Option<Holder> {
-    let _ = (plane, at, path, open, me);
-    None
+    // Before anything else of the chats: nothing they say can be judged until they are known.
+    if open.unknown {
+        return Some(Holder::NotKnown(
+            "purlis does not know yet which chats are open".to_owned(),
+        ));
+    }
+    if open.unnamed {
+        return Some(Holder::NotKnown(
+            "a chat with no id is open, so which folders it holds cannot be told".to_owned(),
+        ));
+    }
+    let claim = piececlaim::claim_hold(plane, at, me, open.live.as_deref());
+    let named = |claim: &Option<Hold>| match claim {
+        Some(Hold::Chat { number, title, .. }) => Some(said(title.as_deref(), *number)),
+        _ => None,
+    };
+    let real = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    if let Some(path) = path {
+        let folder = real(path);
+        if open
+            .stand_at
+            .iter()
+            .any(|cwd| real(cwd).starts_with(&folder))
+        {
+            return Some(Holder::Chat {
+                by: named(&claim).unwrap_or_else(|| "a chat".to_owned()),
+                why: "an open chat stands in it".to_owned(),
+            });
+        }
+    }
+    match claim {
+        None => None,
+        Some(Hold::NotKnown(why)) => Some(Holder::NotKnown(why)),
+        Some(Hold::Chat { why, number, title }) => Some(Holder::Chat {
+            by: said(title.as_deref(), number),
+            why,
+        }),
+    }
+}
+
+/// **A holding chat, as it is said**: its title as one plain line, with nothing a reader would
+/// not see, at most [`A_TITLE_SAYS_AT_MOST`] characters cut at a word; else its number.
+/// The title is chat-chosen text (D28.14): data, never read for meaning.
+fn said(title: Option<&str>, number: Option<u32>) -> String {
+    let words: Vec<String> = title
+        .map(|title| {
+            // A control character (a line end, a tab, a bell) parts words; what draws as
+            // nothing, or turns the text around, goes.
+            let spaced: String = title
+                .chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect();
+            purlis_unicode::unhidden(&spaced, purlis_unicode::Breaks::Marked)
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    if words.is_empty() {
+        return match number {
+            Some(number) => format!("chat {number}"),
+            None => "a chat".to_owned(),
+        };
+    }
+    let mut out = String::new();
+    let mut cut = false;
+    for word in &words {
+        let more = usize::from(!out.is_empty()) + word.chars().count();
+        if out.chars().count() + more > A_TITLE_SAYS_AT_MOST {
+            cut = true;
+            break;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    if out.is_empty() {
+        // One word longer than the whole: cut inside it, as nothing else can be said.
+        out = words[0].chars().take(A_TITLE_SAYS_AT_MOST).collect();
+        cut = true;
+    }
+    if cut {
+        out.push('…');
+    }
+    out
 }
 
 #[cfg(test)]

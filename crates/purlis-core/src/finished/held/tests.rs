@@ -133,11 +133,19 @@ fn a_holding_chat_s_hostile_title_is_said_as_one_short_plain_line() {
     };
 
     assert!(
-        by.chars().all(|c| !c.is_control() && !purlis_unicode::invisible(c)),
+        by.chars()
+            .all(|c| !c.is_control() && !purlis_unicode::invisible(c)),
         "{by:?}"
     );
-    assert!(by.starts_with("Fix it gnp.exe <script>alert(1)</script> word"), "{by:?}");
-    assert!(by.chars().count() <= 81, "{} chars: {by:?}", by.chars().count());
+    assert!(
+        by.starts_with("Fix it gnp.exe <script>alert(1)</script> word"),
+        "{by:?}"
+    );
+    assert!(
+        by.chars().count() <= 81,
+        "{} chars: {by:?}",
+        by.chars().count()
+    );
     assert!(by.ends_with("word…"), "cut at a word: {by:?}");
     // A title of nothing but what cannot be seen names the chat by its number.
     let blank = OpenChats {

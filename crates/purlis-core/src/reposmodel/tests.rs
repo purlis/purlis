@@ -69,7 +69,10 @@ fn the_first_matching_rule_wins_in_section_2_2s_order() {
     // A finished folder an open chat holds: the sweep answers Finished(Held) by the chat's
     // title (D28.6, D28.14), never Proposed and never Due.
     let held_finished = read(Some(held_by("Fix it")), vec![]);
-    assert_eq!(state(&held_finished), FolderState::Finished(held_by("Fix it")));
+    assert_eq!(
+        state(&held_finished),
+        FolderState::Finished(held_by("Fix it"))
+    );
     // A hold the sweep could not name a chat for (who is open is not known) keeps it: it is
     // not Finished at all (D28.14).
     let not_known = read(
@@ -155,7 +158,7 @@ fn table() -> Vec<Row> {
             },
             FolderState::NotRead,
         ),
-        f1(
+        one(
             "1a: set aside on an open mark",
             Facts {
                 mark: Some(Marked {
@@ -168,7 +171,6 @@ fn table() -> Vec<Row> {
                 why: set_aside.why.clone(),
                 path: set_aside.path.clone(),
             }),
-            FolderState::Unfinished,
         ),
         f1(
             "1: removing, by the person",

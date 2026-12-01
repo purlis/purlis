@@ -64,7 +64,13 @@ fn a_finished_folder_an_open_chat_claims_is_listed_held_by_its_title() {
         ws: vec!["alpha".to_owned()],
     };
 
-    let (proposed, _) = swept_with(&f.plane, every(), Mode::Propose, &Counting::default(), &open);
+    let (proposed, _) = swept_with(
+        &f.plane,
+        every(),
+        Mode::Propose,
+        &Counting::default(),
+        &open,
+    );
     assert_eq!(
         proposed.proposed,
         [(
@@ -78,7 +84,10 @@ fn a_finished_folder_an_open_chat_claims_is_listed_held_by_its_title() {
 
     let records = Counting::default();
     let (auto, _) = swept_with(&f.plane, every(), Mode::Auto, &records, &open);
-    assert!(auto.removed.is_empty() && auto.failed.is_empty(), "{auto:?}");
+    assert!(
+        auto.removed.is_empty() && auto.failed.is_empty(),
+        "{auto:?}"
+    );
     assert!(tree.is_dir(), "an Auto run left it");
     assert_eq!(records.calls().step, 0, "{:?}", records.calls());
 

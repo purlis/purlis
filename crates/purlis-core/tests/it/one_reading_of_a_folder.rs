@@ -118,8 +118,8 @@ fn a_dirty_folder_whose_request_merged_reads_its_commits_and_its_uncommitted_fil
 fn own_state(tree: &Path, kind: &str) {
     match kind {
         "settings" => {
-            let admin = String::from_utf8(git(tree, &["rev-parse", "--absolute-git-dir"]).stdout)
-                .unwrap();
+            let admin =
+                String::from_utf8(git(tree, &["rev-parse", "--absolute-git-dir"]).stdout).unwrap();
             std::fs::write(
                 Path::new(admin.trim()).join("config.worktree"),
                 "[mine]\n\tkept = yes\n",
@@ -230,7 +230,10 @@ fn a_folder_with_its_own_git_state_is_kept_by_tidy_remove_and_prune() {
         let lines = lines.join("\n");
         assert!(cut.path.is_dir(), "{kind}: prune left it\n{lines}");
         assert!(
-            lines.contains(&format!("Kept api · {}: it has git state of its own", cut.piece)),
+            lines.contains(&format!(
+                "Kept api · {}: it has git state of its own",
+                cut.piece
+            )),
             "{kind}: prune says why\n{lines}"
         );
     }
@@ -241,7 +244,16 @@ fn a_locked_folder_is_never_finished() {
     purlis_core::unsteered!();
     let f = support::plane_with_clone("api");
     let tree = plain(&f, "locked");
-    git(&f.clone, &["worktree", "lock", "--reason", "on a stick", tree.to_str().unwrap()]);
+    git(
+        &f.clone,
+        &[
+            "worktree",
+            "lock",
+            "--reason",
+            "on a stick",
+            tree.to_str().unwrap(),
+        ],
+    );
     let records = Counting::default();
 
     let (swept, _) = crate::sweep::swept(

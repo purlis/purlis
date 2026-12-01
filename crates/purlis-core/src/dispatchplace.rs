@@ -2507,10 +2507,8 @@ impl OpenChats {
             repo: tree.repo.clone(),
             piece: tree.piece.clone(),
         };
-        self.unnamed
-            || self.unknown
-            || self.stand_at.iter().any(|cwd| tree.holds(root, cwd))
-            || crate::piececlaim::held_open(root, &at, None, self.live.as_deref()).is_some()
+        // The one reading every cleanup asks (R-026).
+        crate::finished::held::held(root, &at, tree.folder(root).as_deref(), self, None).is_some()
     }
 }
 

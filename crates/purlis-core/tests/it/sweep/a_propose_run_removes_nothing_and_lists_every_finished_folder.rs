@@ -94,12 +94,10 @@ fn a_propose_run_removes_nothing_and_lists_every_finished_folder() {
     kept.sort_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(
         kept,
-        [
-            (
-                folder("alpha", "api", "dirty"),
-                Kept::Not(NotFinished::Uncommitted(vec!["README.md".to_owned()]))
-            ),
-        ]
+        [(
+            folder("alpha", "api", "dirty"),
+            Kept::Not(NotFinished::Uncommitted(vec!["README.md".to_owned()]))
+        ),]
     );
     assert!(swept.removed.is_empty() && swept.failed.is_empty());
     let calls = records.calls();

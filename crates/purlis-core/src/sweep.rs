@@ -461,7 +461,13 @@ impl Removal {
     /// `can_go_finished` and Remove N's list read, and nothing else. False for a held one, a
     /// restored one nobody has worked in since, and a set-aside one.
     pub fn goes_now(&self) -> bool {
-        true
+        !matches!(
+            self,
+            Self::Held { .. }
+                | Self::NotWorkedIn { restored: true }
+                | Self::Young { restored: true, .. }
+                | Self::SetAside { .. }
+        )
     }
 }
 
