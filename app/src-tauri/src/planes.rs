@@ -6344,33 +6344,57 @@ impl Planes {
                     // **Its runner went, after its program had ended with its host** (#4421):
                     // nothing ended now, so only this is new. No Resume now, and a task that
                     // waited to be resumed reports, whatever stopped it reporting as it ended.
-                    // Only the window says this: a host's word for it never gets here.
-                    if matches!(&exit, purlis_core::session::Exit::Signal(said)
-                        if said == crate::hostedsessions::ITS_RUNNER_WENT)
-                    {
+                    // Only the window says this: a host's word for it never gets here. A runner
+                    // purlis left behind on another engine is said so, and not as gone (#8473).
+                    let off_its_runner = match &exit {
+                        purlis_core::session::Exit::Signal(said)
+                            if said == crate::hostedsessions::ITS_RUNNER_WENT =>
+                        {
+                            Some(false)
+                        }
+                        purlis_core::session::Exit::Signal(said)
+                            if said == crate::hostedsessions::ITS_RUNNER_LEFT_BEHIND =>
+                        {
+                            Some(true)
+                        }
+                        _ => None,
+                    };
+                    if let Some(left_behind) = off_its_runner {
+                        // The home it was left in, as the host that marked it says (#8473).
+                        let left_behind_in = me
+                            .get()
+                            .and_then(std::sync::Weak::upgrade)
+                            .filter(|_| left_behind)
+                            .and_then(|held| held.chats.sessions().lost_left_behind(session));
                         if let Some(was) = lost.of(session) {
                             let now = crate::hostlost::LostRun {
                                 resumable: false,
-                                with_the_runner: true,
+                                with_the_runner: !left_behind,
                                 pool_forgotten: false,
+                                left_behind_in: left_behind_in.clone(),
                                 ..was
                             };
-                            lost.note(session, now);
+                            lost.note(session, now.clone());
                             tell_lost(crate::hostlost::LostChat {
                                 plane: plane.clone(),
                                 session,
                                 left_in: now.left_in,
                                 resumable: false,
-                                with_the_runner: true,
+                                with_the_runner: !left_behind,
                                 pool_forgotten: false,
-                                // Said as the chat ending with its runner, with nothing to resume.
+                                left_behind_in,
+                                // Said as the chat ending off its runner, with nothing to resume.
                                 ended: None,
                             });
                         }
                         if let Some(held) = me.get().and_then(std::sync::Weak::upgrade)
                             && !held.stopping().is_stopping(session)
                         {
-                            crate::handoff::its_runner_went(&held, session);
+                            if left_behind {
+                                crate::handoff::its_runner_left_behind(&held, session);
+                            } else {
+                                crate::handoff::its_runner_went(&held, session);
+                            }
                             crate::dispatched::moved(&held, session);
                         }
                         return;
@@ -6422,11 +6446,18 @@ impl Planes {
                     let with_the_runner = lost_with
                         .as_ref()
                         .is_some_and(|held| held.chats.sessions().lost_with_its_runner(session));
+                    // Its runner was left behind on another engine (#8473): its conversation is
+                    // in that runner's home, which purlis never links to again, so it is not
+                    // resumed from here, and a task on it reports now, as one gone with its runner.
+                    let left_behind_in = lost_with
+                        .as_ref()
+                        .and_then(|held| held.chats.sessions().lost_left_behind(session));
+                    let left_behind = left_behind_in.is_some();
                     // Its pool was forgotten here (#7187): ended, with nothing to resume from here.
                     let pool_forgotten = lost_with.as_ref().is_some_and(|held| {
                         held.chats.sessions().lost_with_its_pool_forgotten(session)
                     });
-                    let with_the_host = lost_with.is_some() && !with_the_runner;
+                    let with_the_host = lost_with.is_some() && !with_the_runner && !left_behind;
                     if let Some(held) = lost_with {
                         let resumes_by_id = held
                             .chats
@@ -6444,7 +6475,8 @@ impl Planes {
                         if let Some(left_in) =
                             crate::hostlost::after_the_host(state, asking, resumes_by_id, resumable)
                         {
-                            let resumable = resumable && !with_the_runner && !pool_forgotten;
+                            let resumable =
+                                resumable && !with_the_runner && !pool_forgotten && !left_behind;
                             // **Hibernated by its host's end, and marked so** (SC-4e, #7634;
                             // #2278): not failed, and a restart keeps it hibernated, with its
                             // Resume and no kept screen. Not a chat on a pool, a task owing its
@@ -6467,6 +6499,7 @@ impl Planes {
                                     resumable,
                                     with_the_runner,
                                     pool_forgotten,
+                                    left_behind_in: left_behind_in.clone(),
                                 },
                             );
                             tell_lost(crate::hostlost::LostChat {
@@ -6476,6 +6509,7 @@ impl Planes {
                                 resumable,
                                 with_the_runner,
                                 pool_forgotten,
+                                left_behind_in,
                                 ended: crate::hostlost::ended_with_it(&held.chats, session),
                             });
                         }
@@ -6558,7 +6592,9 @@ impl Planes {
                     // then owed. A chat the person is stopping is told of by its stop, below
                     // (#1448), and is not also said to have failed by itself.
                     if let Some(held) = me.get().and_then(std::sync::Weak::upgrade)
-                        && (with_the_runner || (!held.chats.ending() && !every_agent.is_stopped()))
+                        && (with_the_runner
+                            || left_behind
+                            || (!held.chats.ending() && !every_agent.is_stopped()))
                         && !held.stopping().is_stopping(session)
                         && !with_the_host
                     {

@@ -801,6 +801,22 @@ pub trait SessionHost: Send + Sync {
         false
     }
 
+    /// **The home volume of the runner session `id`'s program ended with, where purlis left that
+    /// runner behind on another Docker engine** (#8473): the conversation is still in it, though
+    /// purlis never links to that runner again. None otherwise, and where chats run in the
+    /// window's own process.
+    fn lost_left_behind(&self, id: u32) -> Option<String> {
+        let _ = id;
+        None
+    }
+
+    /// **Chat `id` started on another host of its project** (#8473): it runs there, so it is lost
+    /// with this host's end no more, and nothing this host hears of a runner going is its. Nothing,
+    /// where chats run in the window's own process.
+    fn started_elsewhere(&self, id: u32) {
+        let _ = id;
+    }
+
     /// The sessions that are running, in the order they were opened.
     fn running(&self) -> Vec<u32>;
 
