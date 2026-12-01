@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796083644936,
+  "lastUpdate": 1796084079076,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -63588,6 +63588,48 @@ window.BENCHMARK_DATA = {
             "value": 101.92812599999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.567, 101.886, 101.928, 102.530, 102.635 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "ccb0530840f60369ad90054b9d0ebd0a72b636eb",
+          "message": "Forge report survives a Protection line; the forge spec resets GitLab per try (#8500) (#8502)\n\n* Opening a repo keeps the forges' line said with the Protection row's (#8500)\n\nWhen open_repo answered both forge_said and protection_said, the window set\nits report twice in one callback, so only the Protection line ever rendered:\nthe forges' line was never drawn, never kept under Results, and gone. The\nProtection line now carries it as Said.after, which the kept results file\nfirst, as a workspace's ready line is filed before its clone's (#3649).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8Q9M38Z8KFG33P67Y9GJS8Z\nPurlis-Persona: steward\n\n* Scenario: opened-repo-forges holds when it is tried again (#8500)\n\nThe local project outlives a try. Try 1 of run 46505120670 wrote the GitLab\nblock (the plane's charter.toml was rewritten at 21:12:28, as the lab repo\nopened), so the in-run retry's GitLab repo found the forge Tracked, nothing was\nsaid, and the retry could only fail. Each try now takes any GitLab block out\nfirst with remove_project_forge, the command Settings > Project > Forges'\nRemove sends, and checks GitHub is still tracked.\n\nThe sentence is also read where it stays. The line said aloud carries only the\nnewest result. Every result is kept on the status bar's card (#6004), so the\nspec reads both, and a failure names what each said.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8Q9M38Z8KFG33P67Y9GJS8Z\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T23:16:48Z",
+          "tree_id": "c58c6d1a026be8ebffb05af358899e2c5e3d2e35",
+          "url": "https://github.com/purlis/purlis/commit/ccb0530840f60369ad90054b9d0ebd0a72b636eb"
+        },
+        "date": 1796084071362,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.710933,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.696, 0.708, 0.711, 0.712, 0.723 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.402286,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.294, 16.370, 16.402, 16.465, 16.659 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5948315,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.218, 101.373, 101.595, 101.646, 102.283 ms"
           }
         ]
       }
