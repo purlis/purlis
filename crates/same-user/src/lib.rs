@@ -603,6 +603,8 @@ fn owned_by(path: &Path, found: &std::fs::Metadata, owner: Uid) -> io::Result<()
 }
 
 /// Refuses `name` unless it is one plain file name: not empty, not `.` or `..`, no `/` or NUL.
+/// Unix's [`PrivateDirectory`] alone calls it; Windows has its own in `windows.rs`.
+#[cfg(unix)]
 fn plain_name(name: &str) -> io::Result<()> {
     if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\0']) {
         return Err(io::Error::new(
