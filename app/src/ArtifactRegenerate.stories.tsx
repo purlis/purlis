@@ -69,36 +69,24 @@ export const AsksAgain: Story = {
   beforeEach: () => answers({ ...READY, standing: "changed" }),
   play: async ({ canvasElement }) => {
     const bar = within(canvasElement);
-    // [DEBUG-7923] the story's path, repeated, counting the times it ends with Regenerate hovered
-    const DEBUG_7923_RUNS = 40;
-    let debug7923Hovered = 0;
-    for (let run = 0; run < DEBUG_7923_RUNS; run++) {
-      await userEvent.click(await bar.findByRole("button", { name: "Regenerate" }));
-      const page = within(canvasElement.ownerDocument.body);
-      const ask = await page.findByRole("alertdialog");
-      await expect(ask).toHaveTextContent("/plane/skills/backlog-sync");
-      await expect(page.getByRole("button", { name: "Cancel" })).toHaveFocus();
-      expectFocusInSight();
-      await userEvent.keyboard("{Escape}");
-      // Esc can come while the ask still fades in, and React Aria lets that finish before it goes.
-      await waitFor(() => expect(page.queryByRole("alertdialog")).toBeNull());
-      await expect(page.queryByTestId("artifact-regenerate-failed")).toBeNull();
-      // The picture is of Regenerate at rest, its focus given back by the ask. The click left it
-      // hovered, and React Aria ends that only on a pointer that comes over something else: in
-      // WebKit the engine's own pointer did so as the ask came and went, or did not, from run to
-      // run (#7923). The pointer leaves it here, as in `Failed`.
-      const regenerate = bar.getByRole("button", { name: "Regenerate" });
-      await userEvent.unhover(regenerate);
-      await waitFor(() => expect(regenerate).not.toHaveAttribute("data-hovered"));
-      await untilFocused(() => regenerate, "Esc gives the focus back to Regenerate");
-      await new Promise((r) => setTimeout(r, 50));
-      if (bar.getByRole("button", { name: "Regenerate" }).hasAttribute("data-hovered"))
-        debug7923Hovered++;
-    }
-    console.log(
-      `[DEBUG-7923] ${navigator.userAgent.includes("Chrome") ? "chromium" : "webkit"} ${document.documentElement.className}: hovered ${debug7923Hovered} of ${DEBUG_7923_RUNS}`,
-    );
-    await expect(debug7923Hovered).toBe(0);
+    await userEvent.click(await bar.findByRole("button", { name: "Regenerate" }));
+    const page = within(canvasElement.ownerDocument.body);
+    const ask = await page.findByRole("alertdialog");
+    await expect(ask).toHaveTextContent("/plane/skills/backlog-sync");
+    await expect(page.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    expectFocusInSight();
+    await userEvent.keyboard("{Escape}");
+    // Esc can come while the ask still fades in, and React Aria lets that finish before it goes.
+    await waitFor(() => expect(page.queryByRole("alertdialog")).toBeNull());
+    await expect(page.queryByTestId("artifact-regenerate-failed")).toBeNull();
+    // The picture is of Regenerate at rest, its focus given back by the ask. The click left it
+    // hovered, and React Aria ends that only on a pointer that comes over something else: in
+    // WebKit the engine's own pointer did so as the ask came and went, or did not, from run to
+    // run (#7923). The pointer leaves it here, as in `Failed`.
+    const regenerate = bar.getByRole("button", { name: "Regenerate" });
+    await userEvent.unhover(regenerate);
+    await waitFor(() => expect(regenerate).not.toHaveAttribute("data-hovered"));
+    await untilFocused(() => regenerate, "Esc gives the focus back to Regenerate");
   },
 };
 
