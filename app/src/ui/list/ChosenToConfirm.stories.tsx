@@ -48,10 +48,13 @@ const going = (row: CutRow): Going => ({
   size: { state: "known", total: row.tenths * 1e8, measured_at: MEASURED_AT, stale: false },
 });
 
+/** What a dense row takes around its parts (`denseRowInset`), read once for the whole list. */
+type Around = ReturnType<typeof denseRowInset>;
+
 /** **One folder's row**: its name cut to what its size leaves it, in C81's giving-way order. */
-function FolderRow({ row }: { row: CutRow }) {
+function FolderRow({ row, around }: { row: CutRow; around: Around }) {
   const room = useCutRoom();
-  const { inset, gap } = denseRowInset();
+  const { inset, gap } = around;
   const given = giveWay(
     { name: row.name, trail: [], size: `${(row.tenths / 10).toFixed(1)} GB`, gap },
     Math.max(0, room.width - inset),
@@ -65,6 +68,43 @@ function FolderRow({ row }: { row: CutRow }) {
       </RowLabel>
       <RowTrail>{given.size}</RowTrail>
     </ListRow>
+  );
+}
+
+/**
+ * **The list of folders, by repo**, inside its `CutRoom`. What a dense row takes around its parts
+ * is read here, once each time the list is drawn, never by each row: reading it puts a probe in
+ * the page and asks for its style, and 168 rows asking on every render cost WebKit seconds of
+ * style work on each draw, past the story's budget (#8468).
+ */
+function Folders({
+  chosen,
+  onChosen,
+  onOpen,
+}: {
+  chosen: Selection;
+  onChosen: (chosen: Selection) => void;
+  onOpen: () => void;
+}) {
+  const around = denseRowInset();
+  return (
+    <List
+      aria-label="Folders"
+      size="sm"
+      selectionMode="multiple"
+      selectionBehavior="toggle"
+      selectedKeys={chosen}
+      onSelectionChange={onChosen}
+      onAction={onOpen}
+    >
+      {REPOS.map((repo) => (
+        <ListFoldSection key={repo} id={repo} title={repo} count={inRepo(repo).length} named>
+          {inRepo(repo).map((row) => (
+            <FolderRow key={row.id} row={row} around={around} />
+          ))}
+        </ListFoldSection>
+      ))}
+    </List>
   );
 }
 
@@ -115,29 +155,7 @@ function ChosenToConfirm() {
             <p style={{ margin: 0 }}>253 GB in 168 folders</p>
           </div>
           <CutRoom>
-            <List
-              aria-label="Folders"
-              size="sm"
-              selectionMode="multiple"
-              selectionBehavior="toggle"
-              selectedKeys={chosen}
-              onSelectionChange={setChosen}
-              onAction={open}
-            >
-              {REPOS.map((repo) => (
-                <ListFoldSection
-                  key={repo}
-                  id={repo}
-                  title={repo}
-                  count={inRepo(repo).length}
-                  named
-                >
-                  {inRepo(repo).map((row) => (
-                    <FolderRow key={row.id} row={row} />
-                  ))}
-                </ListFoldSection>
-              ))}
-            </List>
+            <Folders chosen={chosen} onChosen={setChosen} onOpen={open} />
           </CutRoom>
         </div>
         {asking !== null && (
