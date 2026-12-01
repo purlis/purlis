@@ -5853,16 +5853,27 @@ impl SessionHost for HostedSessions {
     ///
     /// A pool's runner that keeps the project in its own checkout runs its chats there, where
     /// none stands in or claims a folder of this machine's: it answers no chat, unasked.
+    ///
+    /// **Never waits on a hold** (review of #8545): [`held_on`] keeps `held` across its call to
+    /// the host, so a hold under way, which a hung host keeps for as long as the hold waits, has
+    /// not been answered ([`HostUnknown::NotAnswered`]) rather than waited for past
+    /// `Limits.host_answer_within`.
     fn ask_who_is_open(&self, said: purlis_core::sweep::sweeper::Said) {
         if self.kept_on_the_runner {
             return said(Ok(OpenChats::nobody()));
         }
-        let Some((on, project)) = lock(&self.held)
-            .as_ref()
-            .map(|on| (on.on, on.project.clone()))
-        else {
+        let held = match self.held.try_lock() {
+            Ok(held) => held,
+            Err(std::sync::TryLockError::Poisoned(held)) => held.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                return said(Err(HostUnknown::NotAnswered));
+            }
+        };
+        let Some((on, project)) = held.as_ref().map(|on| (on.on, on.project.clone())) else {
+            drop(held);
             return said(Err(HostUnknown::NotAnswered));
         };
+        drop(held);
         let link = lock(&self.stays_on)
             .clone()
             .or_else(|| self.connection.held_link_of(&self.root));
