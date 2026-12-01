@@ -129,6 +129,14 @@ pub fn holds_home(config_root: &Path, home: &str, container: Option<&str>) -> Op
     )
 }
 
+/// **Whether `home` is the home volume of a runner left behind** (#8531): `Some(false)` once
+/// none is, as after `purlis pool left-behind --remove` removed it; `None` where the runners left
+/// behind can't be read, so nothing is known.
+pub fn holds_home(config_root: &Path, home: &str) -> Option<bool> {
+    let left = read(config_root).ok()?;
+    Some(left.iter().any(|one| one.volume() == home))
+}
+
 /// **Keeps `kept` as left behind on the engine that made it**, under `_locked`, before its row
 /// in `runners.json` goes: refused, with nothing written, where no engine was noted of it or
 /// the record cannot be read.

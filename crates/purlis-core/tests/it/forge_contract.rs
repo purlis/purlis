@@ -742,8 +742,8 @@ mod cases {
         let sigil = scene.kind.change_sigil();
         MergeAs {
             squash: false,
-            title: format!("api-2: api ({sigil}{})", scene.open),
-            message: "bump the api\n\nCharter-Change: api-2".to_string(),
+            title: Some(format!("api-2: api ({sigil}{})", scene.open)),
+            message: Some("bump the api\n\nCharter-Change: api-2".to_string()),
         }
     }
 
