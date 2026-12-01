@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796085828046,
+  "lastUpdate": 1796088487398,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -63672,6 +63672,48 @@ window.BENCHMARK_DATA = {
             "value": 101.79962699999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.911, 101.477, 101.800, 102.157, 102.184 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d699bc55ec2533577058afcfdd26051f51777863",
+          "message": "A large first send to a runner shows its progress and ends only when it stalls (#3070) (#8491)\n\n* A large first send to a runner shows its progress and ends only when it stalls (#3070)\n\nA send that keeps moving runs to the pool's longest code send; one where nothing\nmoves for 30 s (STALLS_AFTER) ends, its step's line naming the cause stalled.\nStart chat says how many MiB have gone (steps::Step::moving, steps::now_for).\nMeasured: 400 MiB first send 40 s, 800 MiB 79 s, in-process debug.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PYVDYQQ8YA80D7S1F8ZYM9\nPurlis-Persona: steward\n\n* Review of #8491: a stalled send names its cause mid-send, and a send given up on is never taken short (1.102)\n\n- A start's code_send line ends refused, cause stalled, when the send stalls\n  mid-stream (send_in_its_step; a test holds the stream open and unread).\n- CodeHeld.bytes (session protocol 1.102): the window names its bundle's\n  length, and a host takes nothing from a stream that ends short of it, since\n  Yamux reads a send's reset as its end. A codelink test pins git refusing a\n  bundle cut short with the runner's refs untouched (for hosts before 1.102).\n- The fetch back has no stall bound (the runner bundles before its first\n  byte); the stream-open bound is a start's send's alone; the shutdown is under\n  the stall bound; whether all has gone is said from the bytes, not rounded MiB.\n- STALLS_AFTER's floor (~4.3 KiB/s) written down; ADR 0078 amended.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PYVDYQQ8YA80D7S1F8ZYM9\nPurlis-Persona: steward\n\n* CodeHeld.bytes is session protocol 1.103, after #8483's 1.102 (#3070)\n\ncarried here word for word so the versions doc stays whole on this branch;\nthe rebase onto it keeps one copy. Fixture id 226 does not collide (#8483 adds\nno frame).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PYVDYQQ8YA80D7S1F8ZYM9\nPurlis-Persona: steward\n\n* Re-review nits of #8491: pin all-sent and the stream-open bound; name a relay dropping the length (#3070)\n\n- startstep: 412 MiB of 412.5 is not all sent; the last half MiB is.\n- held_for_a_start: only a start's send bounds the wait for its stream.\n- codelink's cut-bundle test and ADR 0078: git's check is the guard only\n  where no length reaches the host (an older host, or an older relay that\n  drops the field).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PYVDYQQ8YA80D7S1F8ZYM9\nPurlis-Persona: steward\n\n* StartChat's StartingWithALargeSend baselines, from #8491's own stories run (#3070)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PYVDYQQ8YA80D7S1F8ZYM9\nPurlis-Persona: steward\n\n* STALLS_AFTER is sorted among the limits on a runner's path (#3070)\n\nInternal: how purlis waits or looks (#7187's 30 s rule). mib_said's local MIB\nconst, a unit and no limit, is inlined so the scan does not read it as one.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PYVDYQQ8YA80D7S1F8ZYM9\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T00:40:23Z",
+          "tree_id": "f296b6a2aefa3102236079b41228c278bb5c70c5",
+          "url": "https://github.com/purlis/purlis/commit/d699bc55ec2533577058afcfdd26051f51777863"
+        },
+        "date": 1796088476852,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.559551,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.548, 0.557, 0.560, 0.572, 0.573 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2748975,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.185, 16.187, 16.275, 16.283, 16.480 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.779263,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.893, 101.320, 101.779, 101.976, 104.572 ms"
           }
         ]
       }
