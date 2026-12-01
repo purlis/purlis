@@ -9,7 +9,11 @@ or end, the browsers each pool's current runner answers.
    that runner, `<pool>/<runner>`. It is taken back, or closed, over that runner's own link, not
    the pool's, whose runner is another now; its chip and its pool's trust are still the pool's.
    A host a restart asked is kept until the put back has read its browsers, then let go of as
-   before. *D-8484-1, decided in implementation.*
+   before; the window's connection to that runner keeps the link a browser taken back there goes
+   on over. Left open: a host the window moved off a runner that began to drain during the put
+   back itself holds that runner's name on its link, so a browser there is reached by neither
+   name; it is not handed over under the pool's, where it would be closed on the wrong runner,
+   and a warning names it. *D-8484-1, decided in implementation.*
 2. **A restarted window asks every pool its workspaces run on, and each of its draining runners,
    even when no chat comes back there** (#8485). A pool's host was made only as a chat was routed
    to it, so a browser left on a runner whose chats did not come back (one pinned past its chat,
