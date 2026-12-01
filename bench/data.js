@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796102865923,
+  "lastUpdate": 1796117342553,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -64050,6 +64050,48 @@ window.BENCHMARK_DATA = {
             "value": 100.8087105,
             "unit": "ms",
             "extra": "median of 5 runs: 99.664, 100.515, 100.809, 101.287, 102.578 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d02254b131189491f948aa09b81f5120bb82dcf5",
+          "message": "The rail's Retry joins a restore still going and says how far it has got (#8409) (#8463)\n\n* Rail Retry joins a restore still going and says how far it has got; a Retry after a short restore starts through the gate (#8409)\n\nDuring a restore, a project's Retry was a silent no-op and reset the row's\n15 s still-loading time, so the row went back to plain Loading. Now the press\njoins the restore, keeps that time, and the row says \"Still restoring: N of M\nchats back\". A Retry after a partial restore starts the missing chats through\nthe restore gate, a few at a time, not one after another outside it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NZY6YYNETFHZP5D35F9DWF\nPurlis-Persona: steward\n\n* Retry at the restore gate starts nothing once quit begins; never says 0 of 0 (#8409 review)\n\n- through_the_gate re-reads ending after gate.enter, as the launch's hand does, and returns Err(LETTING_GO).\n- still_restoring answers None while it knows of no chat to put back.\n- Tests: quit while a retry waits at the gate; a join with no chat known yet; the gate test with two missing chats (scoped hands); a press on a failed or N-of-M row loads afresh.\n- Says why a Retry ranks heavy and hidden; wraps a long doc line.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8P8YSAFAP2DBR7S0ND3F2JG\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T08:25:10Z",
+          "tree_id": "e1485c2eb4c043aa61dcedee293792ad0adc2f91",
+          "url": "https://github.com/purlis/purlis/commit/d02254b131189491f948aa09b81f5120bb82dcf5"
+        },
+        "date": 1796117333422,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.712099,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.699, 0.703, 0.712, 0.736, 0.756 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.556796499999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.173, 16.404, 16.557, 16.652, 16.685 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.3613135,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.780, 101.023, 101.361, 102.413, 102.678 ms"
           }
         ]
       }
