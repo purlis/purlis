@@ -1786,10 +1786,7 @@ fn a_chat_lost_with_its_runner_leaves_its_record_at_once() {
 #[test]
 fn a_host_that_cannot_say_who_is_open_is_told_at_once_with_its_cause() {
     let (told, heard) = std::sync::mpsc::channel();
-    let one = joined(
-        2,
-        Box::new(move |answer| told.send(answer).expect("heard")),
-    );
+    let one = joined(2, Box::new(move |answer| told.send(answer).expect("heard")));
     let _the_pool_never_says = one();
     one()(Err(HostUnknown::LinkLost));
     assert_eq!(heard.try_recv(), Ok(Err(HostUnknown::LinkLost)));
@@ -1799,10 +1796,7 @@ fn a_host_that_cannot_say_who_is_open_is_told_at_once_with_its_cause() {
 #[test]
 fn who_is_open_in_every_host_is_told_once_each_has_said() {
     let (told, heard) = std::sync::mpsc::channel();
-    let one = joined(
-        2,
-        Box::new(move |answer| told.send(answer).expect("heard")),
-    );
+    let one = joined(2, Box::new(move |answer| told.send(answer).expect("heard")));
     let (here, pool) = (one(), one());
     here(Ok(OpenChats::nobody()));
     assert!(heard.try_recv().is_err(), "the pool has not said yet");

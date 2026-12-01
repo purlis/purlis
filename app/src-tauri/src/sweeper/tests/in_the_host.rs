@@ -395,7 +395,9 @@ fn a_hold_the_host_never_answers_keeps_no_read_of_who_is_open_waiting() {
         let sessions = Arc::clone(&host.sessions);
         move || hold_ended.send(sessions.hold().err())
     });
-    holding.recv().expect("the host is asked to hold the project");
+    holding
+        .recv()
+        .expect("the host is asked to hold the project");
 
     // The sweeper's run is not kept by the hold: who is open reads not answered, every folder
     // is kept, and the run ends while the hold is still under way. Were the read to wait on the
