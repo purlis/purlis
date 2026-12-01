@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796118495154,
+  "lastUpdate": 1796118548873,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -64134,6 +64134,48 @@ window.BENCHMARK_DATA = {
             "value": 102.016976,
             "unit": "ms",
             "extra": "median of 5 runs: 101.157, 101.417, 102.017, 102.353, 102.773 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "06a38340c2f3af0e889e567368776ebb556feef5",
+          "message": "Runners: a runner left behind on another engine is not Runner gone, and a chat started elsewhere is lost there no more (#8473) (#8511)\n\n* Runners: a runner left behind on another engine is not said gone, and a chat started elsewhere is lost there no more (#8473)\n\nA pool made again on another engine (#6270) keeps its old runner in runners-left.json. The\ngone-runner rules read runners.json alone, so its chats and tasks were told Runner gone. The\ncore's runners::Roster now says kept, left behind or gone, and every rule reads it: their chats\nend as Runner left behind, tasks report in their own words, and Reopen says where the home is.\n\nA chat lost on a draining runner's host and started again on another host kept its lost entry\nthere, and was told RunnerGone as that runner went. RoutedSessions::started_on clears it on\nevery other host when a chat starts.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QGKX4ZJ9EPW1PC48KFDE37\nPurlis-Persona: steward\n\n* Changelog fragment for #8473\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QGKX4ZJ9EPW1PC48KFDE37\nPurlis-Persona: steward\n\n* Runners: settle #8473 onto #8470 and #8471\n\nA plain chat whose runner was left behind is put back unstarted, as #8471 puts one whose runner\nwent; its own words at a launch are #8509. #8471's launch tests take where a runner is.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QGKX4ZJ9EPW1PC48KFDE37\nPurlis-Persona: steward\n\n* Runners: review of #8511: one name is one runner, a removal on another engine leaves behind, and the home is named (#8473)\n\nA. A new runner never takes the name of one left behind (runners::name_for_a_new_runner, used\n   by add and follow), so Roster::of never reads one runner for another; add's runner is then\n   kept of its pool.\nB. Connection::pool_removed judges each link and lost chat by Roster::after_a_removal, so a\n   pool removed while Docker answered as another engine ends its chats as left behind.\nC. Whereabouts::LeftBehind carries the home volume: the Notice names it and says removing it\n   deletes the conversation; the task report and Reopen say purlis pool left-behind names it;\n   the CLI listing names each home and warns that --remove and its rm delete the conversations.\nNit: on_a_pool tells the host a fetch let go of under the number, once the start is made.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QGKX4ZJ9EPW1PC48KFDE37\nPurlis-Persona: steward\n\n* Runners: a runner left behind keeps its tag and home volume, and new names are chosen under the lock (#8473)\n\nrunners-left.json rows now keep desktop and home_volume as runners.json does (#7192), read by\none rule (runners::names_as_kept); rows written before still read. A tagged runner left behind\nnamed, and --remove acted on, an untagged volume that does not exist.\n\nadd and follow take the drawer of a taken name (add_with, follow_with), so the tests go through\nthem; add chooses its runner's name under the runners lock.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QGKX4ZJ9EPW1PC48KFDE37\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T08:32:27Z",
+          "tree_id": "795c68ae98b7e988417fc2b13ff621871c9eab0a",
+          "url": "https://github.com/purlis/purlis/commit/06a38340c2f3af0e889e567368776ebb556feef5"
+        },
+        "date": 1796118539215,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.686448,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.668, 0.681, 0.686, 0.699, 0.716 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5372025,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.363, 16.453, 16.537, 16.606, 16.700 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.05502,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.614, 101.908, 102.055, 102.133, 102.353 ms"
           }
         ]
       }
