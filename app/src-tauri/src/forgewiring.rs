@@ -226,14 +226,22 @@ impl WorkflowCredential for WorkflowOver {
     }
 
     fn secret(&self, _: &str) -> Result<Secret, Unavailable> {
-        use accounts::workflow::{CiPushCredential, for_ci_push};
+        use accounts::workflow::{CiPushCredential, Renewing, for_ci_push};
         let scope = HostScope::claim()
             .ok_or_else(|| Unavailable("only the app itself may make this push".to_owned()))?;
         let keyring = accounts::keyring_at(&self.config_root);
-        match for_ci_push(&scope, keyring.as_ref(), &self.account) {
+        match for_ci_push(
+            &scope,
+            &self.config_root,
+            keyring.as_ref(),
+            &self.account,
+            &Renewing::by_the_forge(),
+        ) {
             Ok(CiPushCredential::Token(token)) => Ok(Secret::new(token.expose_secret().to_owned())),
             Ok(CiPushCredential::NeedsPress) => Err(Unavailable(NEEDS_SECOND_SIGN_IN.to_owned())),
             Ok(CiPushCredential::NotOffered) => Err(Unavailable(NOT_OFFERED.to_owned())),
+            // Why it was lost, so the person knows the press is not a mistake of theirs (#8543).
+            Ok(CiPushCredential::Ended(why)) => Err(Unavailable(why)),
             Err(why) => Err(Unavailable(why)),
         }
     }
