@@ -3502,22 +3502,10 @@ fn a_containers_latest_run_is_read_in_seconds_and_an_unset_time_is_none() {
 // ---------------------------------------------------------------------------------------------
 // Every run that only reads is held to a time (#3546)
 
-/// A `docker` that never answers what only reads (an inspect, an `info`, a list, an exec) and
-/// pulls in three seconds, in `dir`, its reads held to `within`. A time of seconds, not
-/// milliseconds, where the stand-in must answer in it: a loaded machine starts a shell slowly.
+/// A `docker` that never answers anything, in `dir`, its reads held to `within`: a read is
+/// ended at its time whether or not a loaded machine has started the stand-in's shell yet.
 fn a_wedged_docker(dir: &std::path::Path, within: std::time::Duration) -> Docker {
-    let pulled = dir.join("pulled").display().to_string();
-    stand_in::program(
-        dir,
-        "docker",
-        &format!(
-            "#!/bin/sh\ncase \"$1 $2\" in\n  \
-             'pull '*) sleep 3; touch '{pulled}' ;;\n  \
-             'image inspect') [ -f '{pulled}' ] || exit 1; \
-             echo '[{{\"Config\":{{\"User\":\"10001:10001\",\"Env\":[\"HOME=/home/purlis\"]}}}}]' ;;\n  \
-             *) exec sleep 30 ;;\nesac\n"
-        ),
-    );
+    stand_in::program(dir, "docker", "#!/bin/sh\nexec sleep 30\n");
     Docker::at(dir.join("docker"))
         .with_settings_in(dir.join("settings"))
         .within(within)
@@ -3587,7 +3575,7 @@ fn a_docker_whose_pull_outlasts_a_reads_time(dir: &std::path::Path) -> Docker {
              'pull '*) touch '{at}/waiting.'$$; n=0; \
              until [ -f '{at}/looked.'$$ ]; do \
              n=$((n+1)); [ $n -gt 600 ] && exit 1; sleep 0.05; done; \
-             touch '{at}/pulled' ;;\n  \
+             rm -f '{at}/waiting.'$$; touch '{at}/pulled' ;;\n  \
              'image inspect') [ -f '{at}/pulled' ] || exit 1; \
              echo '[{{\"Config\":{{\"User\":\"10001:10001\",\"Env\":[\"HOME=/home/purlis\"]}}}}]' ;;\n  \
              *) exit 1 ;;\nesac\n"
