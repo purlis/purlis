@@ -497,8 +497,7 @@ pub(crate) fn never_started(held: &Held, asker: u32, number: u32) -> Option<(Str
     let open = crate::dispatches::open_chats(held);
     let (numbers, _) = held.chats().numbers_held();
     orphaned(held, &me, &open, |record| {
-        (orphans_number(&numbers, record) == number)
-            .then(|| (record.id.clone(), name_of(record)))
+        (orphans_number(&numbers, record) == number).then(|| (record.id.clone(), name_of(record)))
     })
     .into_iter()
     .flatten()

@@ -1973,13 +1973,7 @@ pub fn wait(of: u32, within: Option<u32>) -> Result<String, CliError> {
         // a late answer on it is never read as another ask's.
         Err(Failed::NoAnswer(_)) => {
             drop(asking);
-            let waited = asked(
-                What::Wait {
-                    of,
-                    within_secs: 0,
-                },
-                MAY_ASK_TWICE.each,
-            )?;
+            let waited = asked(What::Wait { of, within_secs: 0 }, MAY_ASK_TWICE.each)?;
             let Some((again, _)) = the_app() else {
                 return Err(no_answer_said(&Silence::NotReached).into());
             };

@@ -2940,8 +2940,9 @@ fn cancel(held: &Held, asker: u32, of: u32) -> Result<Answer, String> {
             Ok(owned) => owned,
             Err(why) => {
                 drop(deciding);
-                return cancel_not_open(held, asker, of)
-                    .unwrap_or_else(|| Err(or_finished(held, asker, of, why, "nothing to cancel")));
+                return cancel_not_open(held, asker, of).unwrap_or_else(|| {
+                    Err(or_finished(held, asker, of, why, "nothing to cancel"))
+                });
             }
         };
         // The person is stopping it already: that ends it and tells this chat, and a chat in

@@ -113,7 +113,10 @@ fn a_task_whose_chat_never_started_is_listed_cancelled_and_dispatched_again() {
         }))
     );
     let ended = dispatchrecord::read(held.root(), &record).expect("its record");
-    assert!(!ended.running(), "its dispatch ended, so its folder is free");
+    assert!(
+        !ended.running(),
+        "its dispatch ended, so its folder is free"
+    );
     assert!(ended.did_not_start);
     assert!(
         !rows(&held, &id, steward)

@@ -3101,7 +3101,11 @@ fn a_wait_the_app_answers_too_late_says_the_task_is_still_running() {
          lands. `purlis dispatch wait 9` waits again, and `purlis dispatch list` shows where it \
          stands.\n"
     );
-    assert_eq!(out.status.code(), Some(0), "a wait that runs out is an answer");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "a wait that runs out is an answer"
+    );
     let asks: Vec<What> = the_task_asks(&asked)
         .into_iter()
         .map(|(_, ask)| ask.what)

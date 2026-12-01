@@ -7850,7 +7850,11 @@ impl Chats {
             .filter(|number| !open.contains_key(number))
             .copied()
             .collect();
-        let held = open.keys().copied().chain(starting.iter().copied()).collect();
+        let held = open
+            .keys()
+            .copied()
+            .chain(starting.iter().copied())
+            .collect();
         (held, starting)
     }
 
