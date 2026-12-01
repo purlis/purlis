@@ -208,29 +208,44 @@ mod b1_a_browsers_link_drops_and_returns_the_view_says_why_and_the_page_comes_ba
             view.drew_a_frame()
         });
 
-        let dropped = the_link_drops(&target);
-        until_within(
-            QUIET_LIMIT,
-            "the view says the link is down within the quiet limit",
-            || {
+        // [DEBUG-8537] each drop, again and again: how long until the view is told.
+        let mut took = Vec::new();
+        for round in 0..6 {
+            let at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            eprintln!("[DEBUG-8537] {at} round {round}: the link drops");
+            let dropped = the_link_drops(&target);
+            let deadline = Instant::now() + Duration::from_secs(120);
+            while !view
+                .told_since(dropped)
+                .contains(&Reconnection::Reconnecting)
+                && Instant::now() < deadline
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let told = view
+                .told_since(dropped)
+                .contains(&Reconnection::Reconnecting)
+                .then(|| dropped.elapsed());
+            eprintln!("[DEBUG-8537] round {round}: told down after {told:?}");
+            took.push(told);
+            until_within(START_LIMIT, "the view is back by itself", || {
                 view.told_since(dropped)
-                    .contains(&Reconnection::Reconnecting)
-            },
-        );
-        until_within(START_LIMIT, "the view is back by itself", || {
-            view.told_since(dropped)
-                .ends_with(&[Reconnection::Reconnected])
-        });
-        // Counted from when the view was told it is back: the frame that told it may be the
-        // only one (#7955).
-        until_within(START_LIMIT, "the same browser draws again", || {
-            view.drew_again()
-        });
+                    .ends_with(&[Reconnection::Reconnected])
+            });
+            until_within(START_LIMIT, "the same browser draws again", || {
+                view.drew_again()
+            });
+            std::thread::sleep(Duration::from_secs(3));
+        }
         assert_eq!(
             browsers.pool_of(&program).as_deref(),
             Some(&*target.runner.as_ref().expect("a pool's runner").pool)
         );
         browsers.close(&program).expect("the browser ends");
+        panic!("[DEBUG-8537] each drop told after: {took:?}");
     }
 }
 

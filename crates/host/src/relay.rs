@@ -827,6 +827,11 @@ async fn keep(
             tokio::select! {
                 linked = links.next(), if !no_more => match linked {
                     Some(Linked::Up(link)) => {
+                        eprintln!(
+                            "[DEBUG-8537] {} relay keep: link up (one up already: {})",
+                            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0),
+                            up.is_some()
+                        );
                         // A renewal leaves the link before it carrying commands while this is
                         // carried over; after a drop, commands wait for it.
                         if up.is_none() {
@@ -867,6 +872,7 @@ async fn keep(
                         }
                     }
                     Some(Linked::Down(down)) => {
+                        eprintln!("[DEBUG-8537] {} relay keep: down: {}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0), down.why);
                         up = None;
                         retiring = None;
                         told.down(&client, &down);
@@ -881,6 +887,7 @@ async fn keep(
                 }
                 () = try_now.notified() => links.try_now(),
                 () = link_ended => {
+                    eprintln!("[DEBUG-8537] {} relay keep: the link ended", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0));
                     up = None;
                     let why = "the link to it ended";
                     tell.send_replace(Standing::Down(Down::because(why)));
@@ -1069,10 +1076,36 @@ impl ClientLink {
     /// a client that has stopped reading never holds up linking again, and is not told what
     /// does not fit. It learns its views are back as each draws again (#2496).
     fn tell_now(&self, pushed: Pushed) {
+        let link_down = matches!(pushed, Pushed::LinkDown { .. });
         let Some(target) = self.kept().subscriber.clone() else {
+            if link_down {
+                eprintln!(
+                    "[DEBUG-8537] {} relay LinkDown: no subscriber",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis())
+                        .unwrap_or(0)
+                );
+            }
             return;
         };
-        if let Err(mpsc::error::TrySendError::Closed(_)) = target.try_send(pushed) {
+        let sent = target.try_send(pushed);
+        if link_down {
+            eprintln!(
+                "[DEBUG-8537] {} relay LinkDown queued: {} (room {})",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0),
+                match &sent {
+                    Ok(()) => "ok",
+                    Err(mpsc::error::TrySendError::Full(_)) => "FULL, dropped",
+                    Err(mpsc::error::TrySendError::Closed(_)) => "closed",
+                },
+                target.capacity()
+            );
+        }
+        if let Err(mpsc::error::TrySendError::Closed(_)) = sent {
             self.kept().subscriber = None;
         }
     }

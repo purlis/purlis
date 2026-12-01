@@ -2279,6 +2279,22 @@ mod hosted {
                 Arc::clone(&followed.tell)
             })
             .collect();
+        if !matches!(heard, Reconnect::Drawn(_)) {
+            let on = lock(dimming)
+                .views
+                .keys()
+                .filter(|(on, _)| *on == link)
+                .count();
+            eprintln!(
+                "[DEBUG-8537] {} browsers heard {} on link {link}: told {} of {on} views",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0),
+                if dim { "down" } else { "back" },
+                told.len()
+            );
+        }
         for tell in told {
             tell(now);
         }
