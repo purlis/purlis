@@ -23,9 +23,9 @@ use crate::counts::counted;
 use crate::dispatchplace::{self, InFolder};
 use crate::finished::{self, Commits, Folder};
 use crate::hookwire::alive;
-use crate::piececlaim::{self, Live};
-use crate::pieces::Who;
+use crate::piececlaim;
 use crate::repocmd::Say;
+use crate::sweep::{Kept, PruneKept};
 use crate::worktree::{self, Located, standing};
 
 /// What a prune was asked.
@@ -41,19 +41,8 @@ pub struct Asked<'a> {
     pub forge: finished::Forge<'a>,
 }
 
-/// Who asks, as an open chat's hold on a folder is judged.
-#[derive(Debug, Clone, Copy)]
-pub struct Asker<'a> {
-    pub who: &'a Who,
-    /// The chats the app has open; `None` where no app said, and every held folder is kept.
-    pub live: Option<&'a [Live]>,
-    /// For a chat's prune the app runs: each folder's git is run in the checked clone and
-    /// folder, as a chat's removal is ([`crate::gitbroker::in_a_checked_folder`]).
-    pub brokered: bool,
-    /// The branch folder the asking chat stands in, which is never pruned for it: removing it
-    /// would take the chat's folder from under it.
-    pub stands_in: Option<&'a Folder>,
-}
+/// Who asks, as an open chat's hold on a folder is judged: the sweep's, which prune shares.
+pub use crate::sweep::Asker;
 
 /// A folder that may go, and how its commits stand.
 struct Candidate {
@@ -74,6 +63,9 @@ pub fn prune(
     now: Timestamp,
     say: &mut dyn FnMut(Say),
 ) -> u8 {
+    if asked.dry_run {
+        return dry_run(asked, asker, plane, now, say);
+    }
     let ws = asked.ws;
     say(Say::Info(format!("workspace: {ws}").into()));
     let listed = match finished::folders(plane, ws) {
@@ -96,7 +88,7 @@ pub fn prune(
         say(Say::Fail(format!("{repo}: {why}").into()));
         code = 1;
     }
-    let mut kept: Vec<(Folder, String)> = Vec::new();
+    let mut kept: Vec<(Folder, PruneKept)> = Vec::new();
     let mut candidates: Vec<Candidate> = Vec::new();
     let in_scope: Vec<&(Folder, bool)> = listed
         .folders
@@ -109,7 +101,7 @@ pub fn prune(
         let judged = if *gone {
             gone_folder(plane, ws, folder, asked.forge)
         } else if asker.stands_in == Some(folder) {
-            Err("this chat stands in it".to_owned())
+            Err(PruneKept::StandsIn)
         } else {
             why_kept(plane, ws, folder, asker, asked.forge)
         };
@@ -127,7 +119,18 @@ pub fn prune(
         }
     }
     // Links are read across the whole workspace: a folder of another repo may link in too.
-    let links = finished::links(plane, ws);
+    // Where a folder could not be read, it may link into any other, so none that is still
+    // there goes; one already gone has nothing to link into.
+    let links = finished::links(plane, ws).unwrap_or_else(|unread| {
+        let why = PruneKept::NotFinished(finished::NotFinished::Unread(finished::unread_links(
+            &unread,
+        )));
+        let (gone, there): (Vec<Candidate>, Vec<Candidate>) =
+            candidates.drain(..).partition(|one| one.gone);
+        kept.extend(there.into_iter().map(|one| (one.folder, why.clone())));
+        candidates = gone;
+        Vec::new()
+    });
     let mut remaining: Vec<Folder> = listed
         .folders
         .iter()
@@ -151,11 +154,8 @@ pub fn prune(
         }
         for at in ready.into_iter().rev() {
             let one = candidates.remove(at);
-            let went = asked.dry_run || remove_one(plane, ws, &one, asked, asker, now, say);
+            let went = remove_one(plane, ws, &one, asked, asker, now, say);
             alive::beat();
-            if asked.dry_run {
-                say(Say::Info(would_go(&one, asked.keep_branches).into()));
-            }
             if went {
                 // Only a folder that went lets go of what it linked into.
                 remaining.retain(|f| f != &one.folder);
@@ -167,10 +167,14 @@ pub fn prune(
     }
     for one in candidates {
         let by = finished::linking_into(&links, &one.folder);
-        kept.push((one.folder, finished::NotFinished::LinkedInto(by).why()));
+        kept.push((
+            one.folder,
+            PruneKept::NotFinished(finished::NotFinished::LinkedInto(by)),
+        ));
     }
     kept.sort_by(|a, b| a.0.cmp(&b.0));
     for (folder, why) in &kept {
+        let why = Kept::from(why.clone()).why();
         say(Say::Info(format!("Kept {}: {why}", folder.named()).into()));
     }
     if !asked.keep_branches {
@@ -184,22 +188,121 @@ pub fn prune(
         }
     }
     say(Say::Info(
-        if asked.dry_run {
-            format!(
-                "Would remove {} and keep {}. Nothing was removed.",
-                counted(removed, "finished folder", "finished folders"),
-                kept.len()
-            )
-        } else {
-            format!(
-                "Removed {}, kept {}.",
-                counted(removed, "finished folder", "finished folders"),
-                kept.len()
-            )
-        }
+        format!(
+            "Removed {}, kept {}.",
+            counted(removed, "finished folder", "finished folders"),
+            kept.len()
+        )
         .into(),
     ));
     code
+}
+
+/// **A dry run** (R-565, D7.3): a front end over [`crate::sweep::run`] in `Mode::Prune {
+/// dry_run: true, .. }`, which says what would go; then each folder kept and why, from its
+/// `Swept`, and the branches whose folder is gone that would be deleted, as before. `1` where
+/// anything could not be read.
+fn dry_run(
+    asked: &Asked<'_>,
+    asker: &Asker<'_>,
+    plane: &Path,
+    now: Timestamp,
+    say: &mut dyn FnMut(Say),
+) -> u8 {
+    let ws = asked.ws;
+    say(Say::Info(format!("workspace: {ws}").into()));
+    let repos = match crate::repos::clones(plane, ws) {
+        Ok(clones) => clones
+            .repos
+            .into_iter()
+            .map(|repo| repo.name)
+            .collect::<Vec<_>>(),
+        Err(why) => {
+            say(Say::Fail(why.to_string().into()));
+            return 1;
+        }
+    };
+    if let Some(repo) = asked.repo
+        && !repos.iter().any(|name| name == repo)
+    {
+        say(Say::Fail(
+            format!("'{repo}' is not a repo of workspace '{ws}'. Nothing was removed.").into(),
+        ));
+        return 1;
+    }
+    let failed = std::cell::Cell::new(false);
+    let mut said = |line: Say| {
+        failed.set(failed.get() || matches!(line, Say::Fail(_)));
+        say(line);
+    };
+    let live = asker.live.map(<[piececlaim::Live]>::to_vec);
+    let open = move || crate::dispatchplace::OpenChats {
+        live: live.clone(),
+        stand_at: Vec::new(),
+        unnamed: false,
+        unknown: false,
+    };
+    let ask = |_: &str, repo: &str, branch: &str| asked.forge.ask(repo, branch);
+    let isolation = worktree::git::isolation().unwrap_or_default();
+    let limits = crate::sweep::Limits::default();
+    let records = crate::sweep::Counting::default();
+    let swept = crate::sweep::run(
+        plane,
+        &crate::sweep::Asked {
+            scope: crate::sweep::Scope::Every {
+                ws: vec![ws.to_owned()],
+            },
+            mode: crate::sweep::Mode::Prune {
+                dry_run: true,
+                keep_branches: asked.keep_branches,
+                repo: asked.repo.map(str::to_owned),
+            },
+            branches: if asked.keep_branches {
+                crate::sweep::BranchPolicy::KeepAll
+            } else {
+                crate::sweep::BranchPolicy::DeleteReached
+            },
+            open: &open,
+            asker: *asker,
+            who: asker.who,
+            isolation: &isolation,
+            forge: finished::Forges::asking(&ask),
+            records: &records,
+            limits: &limits,
+            trigger: crate::sweep::Trigger::Prune,
+        },
+        now,
+        &mut said,
+    );
+    let mut kept = swept.kept;
+    kept.sort_by(|a, b| a.0.cmp(&b.0));
+    for (folder, why) in &kept {
+        let named = Folder {
+            repo: folder.repo.clone(),
+            piece: folder.piece.clone(),
+        }
+        .named();
+        said(Say::Info(format!("Kept {named}: {}", why.why()).into()));
+    }
+    let mut code = 0;
+    if !asked.keep_branches {
+        let repos: Vec<&String> = repos
+            .iter()
+            .filter(|repo| asked.repo.is_none_or(|asked| asked == repo.as_str()))
+            .collect();
+        if branches(plane, ws, &repos, asked, asker, &mut said) != 0 {
+            code = 1;
+        }
+    }
+    said(Say::Info(
+        format!(
+            "Would remove {} and keep {}. Nothing was removed.",
+            counted(swept.proposed.len(), "finished folder", "finished folders"),
+            kept.len()
+        )
+        .into(),
+    ));
+    code.max(u8::from(failed.get()))
 }
 
 /// **The branches purlis cut whose folder is gone, in `repos`** (#5439): each one deleting
@@ -328,29 +431,25 @@ fn gone_folder(
     ws: &str,
     folder: &Folder,
     forge: finished::Forge<'_>,
-) -> Result<Commits, String> {
-    let clears = format!(
-        "its folder is already gone, and only git's record of it is left: `purlis worktree \
-         remove {} {}` clears it",
-        folder.repo, folder.piece
-    );
+) -> Result<Commits, PruneKept> {
     if let Some(InFolder::Task(record)) =
         dispatchplace::held_in_folder(plane, ws, &folder.repo, &folder.piece)
         && record.running()
     {
-        return Err(clears);
+        return Err(PruneKept::GoneTaskRunning(folder.clone()));
     }
+    let alone = || PruneKept::GoneRecordAlone(folder.clone());
     let Some(branch) = worktree::list(plane, ws, &folder.repo)
         .ok()
         .and_then(|found| found.into_iter().find(|p| p.piece == folder.piece))
         .and_then(|found| found.branch)
     else {
-        return Err(clears);
+        return Err(alone());
     };
     match finished::branch_only(plane, ws, &folder.repo, &branch, forge) {
         Some(Ok(commits)) => Ok(commits),
-        Some(Err(why)) => Err(format!("{clears}, and {}", why.why())),
-        None => Err(clears),
+        Some(Err(why)) => Err(PruneKept::GoneNotFinished(folder.clone(), why)),
+        None => Err(alone()),
     }
 }
 
@@ -361,19 +460,15 @@ fn why_kept(
     folder: &Folder,
     asker: &Asker<'_>,
     forge: finished::Forge<'_>,
-) -> Result<Commits, String> {
+) -> Result<Commits, PruneKept> {
     match dispatchplace::held_in_folder(plane, ws, &folder.repo, &folder.piece) {
         Some(InFolder::Task(record)) if record.running() => {
-            return Err(format!(
-                "its task '{}' has not ended",
-                crate::shown::short(&record.task.unwrap_or(record.worker.chat.name))
-            ));
+            return Err(PruneKept::TaskNotEnded(crate::shown::short(
+                &record.task.unwrap_or(record.worker.chat.name),
+            )));
         }
         Some(InFolder::Unread(id)) => {
-            return Err(format!(
-                "a dispatch record purlis cannot read ({id}.json) names it: if no task works \
-                 there, move that file out of its folder"
-            ));
+            return Err(PruneKept::UnreadDispatchRecord(id));
         }
         _ => {}
     }
@@ -383,26 +478,18 @@ fn why_kept(
         piece: folder.piece.clone(),
     };
     if let Some(why) = piececlaim::held_open(plane, &at, asker.who.chat.as_deref(), asker.live) {
-        return Err(why);
+        return Err(PruneKept::HeldOpen(why));
     }
-    finished::own(plane, ws, &folder.repo, &folder.piece, forge).map_err(|why| why.why())
-}
-
-/// What a dry run says of `one`.
-fn would_go(one: &Candidate, keep_branches: bool) -> String {
-    let branch = match (one.commits, keep_branches) {
-        (_, true) | (Commits::NoBranch, _) => "",
-        (Commits::InHistory, false) => ", keeping its branch (its base has changed it since)",
-        (Commits::OnBase | Commits::Carried, false) => ", and delete its branch",
-        (Commits::InMergedRequest(_) | Commits::InClosedRequestOnOrigin(_), false) => {
-            return format!(
-                "Would remove {}, and delete its branch ({})",
-                one.folder.named(),
-                one.commits.why_its_branch_goes()
-            );
-        }
-    };
-    format!("Would remove {}{branch}", one.folder.named())
+    let listed = worktree::list(plane, ws, &folder.repo).map_err(|why| why.to_string());
+    finished::own(
+        plane,
+        ws,
+        &folder.repo,
+        &folder.piece,
+        listed.as_deref().map_err(String::as_str),
+        forge,
+    )
+    .map_err(PruneKept::NotFinished)
 }
 
 /// Removes `one`, held to its claim, and deletes its branch where asked; whether it went.
@@ -421,11 +508,7 @@ fn remove_one(
         repo: repo.to_owned(),
         piece: piece.to_owned(),
     };
-    let judged = if asker.brokered || asker.who.chat.is_some() {
-        piececlaim::Judged::ByAChat(asker.live)
-    } else {
-        piececlaim::Judged::ByThePerson
-    };
+    let judged = asker.judged();
     let delete = !asked.keep_branches;
     let named = one.folder.named();
     let run = || -> (u8, Vec<Say>) {

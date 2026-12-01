@@ -11975,7 +11975,7 @@ fn a_skill_run_of_a_runner_chat_still_coming_back_is_logged_from_its_record_4219
             ..a_resumable_chat_in(plane.path())
         },
     );
-    chats.begin_put_back(&record, &|_| None);
+    chats.begin_put_back(&record, &|_| None, &|_| false);
     let started = |chat: &str, run: &str| Relayed {
         chat: chat.to_owned(),
         run: run.to_owned(),
@@ -13789,4 +13789,23 @@ fn the_folder_a_chats_own_harness_reports_is_where_its_relative_paths_start() {
     chats.heard_folder(&report(ID, "/work/app/src"), None);
     assert_eq!(chats.folder_now(session), Some(PathBuf::from("/work/app")));
     assert_eq!(chats.folder_now(8), None, "another chat's");
+}
+
+#[test]
+fn a_start_the_window_named_is_the_one_a_chats_start_goes_on_under() {
+    use purlis_session_protocol::steps::{self, StartId};
+    // #7865: the press named it, so its dialog reads this Start's steps; and the program the
+    // start asks the host for names it too (`with_this_threads_start`).
+    let named = StartId::mint();
+    let held = steps::starting(named.clone());
+    let minted = super::start_named_or_minted();
+    assert!(minted.is_none(), "a named Start is not replaced");
+    assert_eq!(steps::start_id(), Some(named));
+    drop(held);
+
+    let minted = super::start_named_or_minted();
+    assert!(
+        minted.is_some() && steps::start_id().is_some(),
+        "none named: one is minted"
+    );
 }

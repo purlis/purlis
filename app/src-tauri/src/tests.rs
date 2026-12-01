@@ -405,6 +405,9 @@ fn no_pin_is_named_gone_when_the_workspaces_cannot_be_listed() {
 
 /// Writes `BINDINGS`, for when the commands above change:
 /// `cargo test -p purlis-app -- --ignored`.
+// Not under `e2e`, whose commands are more than the ones the TypeScript is made from
+// (`ipc_commands.rs`'s `e2e_only`), as the launch's own export is not (#7872).
+#[cfg(not(feature = "e2e"))]
 #[test]
 #[ignore = "writes the bindings instead of checking them"]
 fn regenerate_the_typescript_the_ui_imports() {
@@ -565,6 +568,9 @@ fn the_window_is_never_narrower_than_the_title_bar_is_built_for() {
     assert_eq!(main["minWidth"], 1024);
 }
 
+// Not under `e2e`, whose commands are more than the ones the TypeScript is made from
+// (`ipc_commands.rs`'s `e2e_only`), as the launch's own export is not (#7872).
+#[cfg(not(feature = "e2e"))]
 #[test]
 fn the_typescript_the_ui_imports_is_the_one_these_commands_generate() {
     let out = tempfile::tempdir().expect("a directory to generate into");
@@ -580,6 +586,9 @@ fn the_typescript_the_ui_imports_is_the_one_these_commands_generate() {
     );
 }
 
+// Not under `e2e`, whose commands are more than the ones the TypeScript is made from
+// (`ipc_commands.rs`'s `e2e_only`), as the launch's own export is not (#7872).
+#[cfg(not(feature = "e2e"))]
 #[test]
 fn the_ui_rpcs_typescript_client_is_the_one_these_commands_generate() {
     assert_eq!(

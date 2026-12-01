@@ -230,7 +230,12 @@ pub async fn remove_old_harness_plugins(
     plane: PlaneId,
 ) -> Result<Vec<HeldRemoval>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("proposing the old keys' removal", move || removed(&held)).await
+    crate::answer(
+        "remove_old_harness_plugins",
+        "proposing the old keys' removal",
+        move || removed(&held),
+    )
+    .await
 }
 
 /// [`remove_old_harness_plugins`]'s work, for project `held`.
@@ -248,9 +253,11 @@ pub async fn dismiss_old_harness_plugins(
     plane: PlaneId,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("dismissing the old harness plugin keys", move || {
-        answer(held.root())
-    })
+    crate::answer(
+        "dismiss_old_harness_plugins",
+        "dismissing the old harness plugin keys",
+        move || answer(held.root()),
+    )
     .await
 }
 

@@ -81,6 +81,7 @@ import { HarnessChip } from "./HarnessCard";
 import { movedAt, stateOf, useChatsHere, useChatsSelect } from "./chatState";
 import { EmptyPane } from "./EmptyPane";
 import { EndedBand, endedBy, endedState, resumeOf } from "./EndedBand";
+import { RunnerGoneScreen } from "./RunnerGoneScreen";
 import { StudioChatChip, useStudioChats } from "./studioChats";
 import { markOf } from "./StripMarks";
 import {
@@ -1243,6 +1244,7 @@ function railOf(
 export function LayoutPanes({
   plane,
   restoring = NONE_RESTORING,
+  withoutAScreen = NONE_RESTORING,
   layout,
   crumbs,
   placed,
@@ -1310,6 +1312,9 @@ export function LayoutPanes({
   /** The chats the launch has still to start (`restoring.rs`): each one's pane says so, in the
    *  place its terminal takes. */
   restoring?: ReadonlySet<number>;
+  /** **The chats a launch put back ended with their runner** (#8471, #8486): no program, so no
+   *  terminal to watch. Each pane says how its chat ended in the place its terminal takes. */
+  withoutAScreen?: ReadonlySet<number>;
   /** Which plane's sessions these panes are showing. A session number belongs to a plane,
    *  and every command a pane makes carries it. */
   plane: PlaneId;
@@ -1800,6 +1805,9 @@ export function LayoutPanes({
           {/* A chat the launch has still to start has no terminal yet (`restoring.rs`). */}
           {restoring.has(content.session) ? (
             <RestoringPane name={name} />
+          ) : withoutAScreen.has(content.session) ? (
+            // Its program is gone with its runner: a watch would only be refused (#8486).
+            <RunnerGoneScreen name={chatName(content.session)} />
           ) : (
             // A hibernated chat shows what it showed as it was hibernated (SC-4b, #7631).
             <HibernatedOr plane={plane} session={content.session}>

@@ -88,6 +88,9 @@ pub struct State {
     pub refuses: Option<String>,
     /// Answers a push with the forge's 401 to the second sign-in, in these words.
     pub second_refused: Option<String>,
+    /// Answers a push with this failure (#7691): one to try again, or one whose outcome is not
+    /// known, or purlis's own refusal to send it (#8275).
+    pub push_fails: Option<PushError>,
     /// Refuses only the making of a release, in these words.
     pub fail_release: Option<String>,
     /// Every act performed, as one line each, in order.
@@ -272,13 +275,16 @@ impl HeldForge for Fake {
         base: &HeadSha,
         new_branch: bool,
         workflow: Option<&Secret>,
-    ) -> Result<(), PushError> {
+    ) -> Result<HeadSha, PushError> {
         self.with(|s| {
             if let Some(why) = &s.refuses {
                 return Err(why.clone().into());
             }
             if let Some(why) = &s.second_refused {
                 return Err(PushError::SecondSignInRefused(why.clone()));
+            }
+            if let Some(why) = &s.push_fails {
+                return Err(why.clone());
             }
             s.log.push(format!(
                 "push_tip {} {} {} base={} new_branch={} second_credential={}",
@@ -289,7 +295,8 @@ impl HeldForge for Fake {
                 new_branch,
                 workflow.is_some()
             ));
-            Ok(())
+            // The forge's commit on the base, never the tip: one id that is neither.
+            Ok(HeadSha::try_from("e".repeat(40)).expect("a commit id"))
         })
     }
 }

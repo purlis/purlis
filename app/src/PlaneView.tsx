@@ -19,6 +19,7 @@ import {
 import { dequal } from "dequal/lite";
 import { emit } from "@tauri-apps/api/event";
 import { listen } from "./here";
+import { LOST } from "./paneEvents";
 import {
   CHAT_RESTORED,
   isRestoring,
@@ -61,6 +62,7 @@ import {
   type DoctorFix,
   type FinishedTask,
   type LaidOut,
+  type LostChat,
   type OpenChat,
   type OwnWork,
   type StudioLink,
@@ -77,6 +79,7 @@ import {
   type WindowDraft,
   type ArtifactFound,
 } from "./bindings";
+import { READS, askRead } from "./reads";
 import {
   catalogue,
   catalogued,
@@ -233,7 +236,7 @@ import { usePlaneUpdated } from "./PlaneUpdated";
 import { useHarnessCards } from "./harnessCards";
 import { useEditorTabs, type EditorTabOpened } from "./editorTab";
 import type { NoticesDot } from "./Notice";
-import { hibernateRefused, unsentHandedBack } from "./HibernatedNotice";
+import { hibernateRefused, hibernateRefusedFor, useHibernationChanges } from "./HibernatedNotice";
 import { NOT_HIBERNATED } from "./hibernationWords";
 import { useAskedControl } from "./windowControls";
 import { ReadOnlyLine, ReadOnlyMendable, ReadOnlySaid, useReadOnly } from "./ReadOnlyLine";
@@ -330,6 +333,7 @@ import { useFirstOpen } from "./firstOpen";
 import { useStaleClones } from "./StaleCloneNotices";
 import { usePin } from "./Updates";
 import { projectName } from "./projectName";
+import { clockNow } from "./rowClock";
 import { StatusLine, runningIn, todoCount, type Alerts } from "./StatusLine";
 import {
   closeChat,
@@ -684,6 +688,7 @@ import {
   useChatMovesHeard,
 } from "./chatMoves";
 import { anyPoolKept, readRunnerStage, refusedWith, saveLimits, usePools } from "./pools";
+import { mintStartId } from "./startId";
 import { useSignOutTerminals } from "./settings/signOutTerminals";
 import { LEAST, LEAST_CHIP, leastAt, pinnedFirst, useRoom } from "./fits";
 import type { Naming } from "./tabFace";
@@ -1227,6 +1232,16 @@ export const PlaneView = memo(function PlaneView({
   /** How many chats a stop has ended: the sidebar is read again for each, since a task chat
    *  with no tab leaves the list without any tab changing (#1448). */
   const [stopsEnded, setStopsEnded] = useState(0);
+  /** **A chat whose program ended with its host, as the core says it** (#8486): its row is
+   *  read again, which says whether its conversation went with its runner, so its Restart chat
+   *  and its band's Resume go as it ends. */
+  const [lostTold, setLostTold] = useState(0);
+  useEffect(() => {
+    const listening = listen<LostChat>(LOST, (event) => {
+      if (event.payload.plane === plane) setLostTold((count) => count + 1);
+    }).catch(() => undefined);
+    return () => void listening.then((stop) => stop?.()).catch(() => undefined);
+  }, [plane]);
   /** This project's save standing (charter-app#302): every project reads its own, so the project
    *  strip can mark the ones with unsaved work and the title bar can show the one in front.
    *  **On the 10 s beat only while in front** (felt speed, round 2): read here, outside this
@@ -2537,6 +2552,7 @@ export const PlaneView = memo(function PlaneView({
   }, [
     change,
     sidebarChanges,
+    lostTold,
     openHere,
     plane,
     replan,
@@ -4436,6 +4452,8 @@ export const PlaneView = memo(function PlaneView({
    * or `undefined` once the chat is on a tab. `filedIn` names the strip the tab goes on when the
    * caller has just focused one this render cannot see yet.
    */
+  /** The Start the picker's last press made (#7865), whose step its dialog reads. */
+  const [pickedStart, setPickedStart] = useState<string | undefined>();
   const startOn = useCallback(
     async (
       where: Where,
@@ -4448,6 +4466,9 @@ export const PlaneView = memo(function PlaneView({
       filedIn?: string,
       withoutSandbox: WithoutSandbox | null = null,
       runsOn: RunsOnPick | null = null,
+      // The Start this call makes (#7865): each call a new one, unless its caller named it, as
+      // the picker does to read its step by it.
+      startId: string = mintStartId(),
     ): Promise<LimitRefused | undefined> => {
       // A tab asked for in one directory starts there; everything else starts where the
       // explorer's pick says (charter-app#174).
@@ -4480,6 +4501,8 @@ export const PlaneView = memo(function PlaneView({
             new_branch: newBranch,
             without_sandbox: withoutSandbox,
             ...(runsOn === null ? {} : { runs_on: runsOn }),
+            // This call's Start, whose steps name it (#7865).
+            start: startId,
           },
           STARTING_SIZE.columns,
           STARTING_SIZE.rows,
@@ -4542,6 +4565,10 @@ export const PlaneView = memo(function PlaneView({
     (runsOn: RunsOnPick | null) => readRunnerStage(plane, pickingIn, runsOn),
     [plane, pickingIn],
   );
+  const readStep = useCallback(
+    () => (pickedStart === undefined ? Promise.resolve(null) : commands.startChatStep(pickedStart)),
+    [pickedStart],
+  );
   /** The person cancelled the start in flight: what it answers is said to nobody. */
   const startLeft = useRef(false);
   /** Which start is the dialog's: one the person cancelled may still be winding down. */
@@ -4564,6 +4591,9 @@ export const PlaneView = memo(function PlaneView({
       startingNow.current = true;
       startLeft.current = false;
       const thisStart = ++startRun.current;
+      // This press's Start (#7865): its steps name it, and the dialog reads its step by it.
+      const startId = mintStartId();
+      setPickedStart(startId);
       setStarting(true);
       const started = await startOn(
         picking.where,
@@ -4576,6 +4606,7 @@ export const PlaneView = memo(function PlaneView({
         undefined,
         withoutSandbox,
         runsOn,
+        startId,
       ).finally(() => {
         if (startRun.current !== thisStart) return;
         startingNow.current = false;
@@ -7607,8 +7638,7 @@ export const PlaneView = memo(function PlaneView({
    */
   const readUseSkillOf = useCallback(
     (session: number) => {
-      void commands
-        .chatSkills(plane, session)
+      void askRead(READS.chatSkills(plane, session))
         .catch((err: unknown) => ({ status: "error" as const, error: String(err) }))
         .then((said) => {
           if (said.status === "ok") setChatSkills(session, said.data);
@@ -7759,11 +7789,6 @@ export const PlaneView = memo(function PlaneView({
             setRestartTrouble((was) => withoutKey(was, session));
             setRestartNotYet((was) => withoutKey(was, session));
             chatRestarted(session, chat);
-            // A hibernated chat woken: what its pane typed while it was hibernated is shown on
-            // the woken pane, unsent (SC-4d, #7633). `?? null`: it is absent where nothing was
-            // typed.
-            const unsent = done.data.unsent ?? null;
-            if (unsent !== null) unsentHandedBack(plane, chat.session, unsent);
             // What the new run's start found to say: that a chat which ran without the
             // sandbox runs in it again. `?? []`, as a start's notices are read.
             const notes = done.data.notices ?? [];
@@ -7796,6 +7821,22 @@ export const PlaneView = memo(function PlaneView({
    * plane, as `chat-moved` is.
    */
   const redrawRescreened = useRef<(told: Rescreened) => void>(() => undefined);
+  /**
+   * **A hibernated chat the core woke on its own** (SC-4j, #7639): a message typed in its pane,
+   * or a parent's tell. The window draws the run it woke as in its place, as after a Resume.
+   * The same listener keeps what a woken run never read, which the core hands back in its event
+   * ({@link useHibernationChanges}): mounted with the plane, so it is kept where no pane of the
+   * chat is.
+   */
+  useHibernationChanges(plane, (session, woken) => {
+    void commands
+      .openedChats(plane)
+      .then((open) => {
+        const chat = open.status === "ok" ? open.data.find((one) => one.session === woken) : null;
+        if (chat) chatRestarted(session, chat);
+      })
+      .catch(() => undefined);
+  });
   useEffect(() => {
     redrawRescreened.current = (told: Rescreened) => {
       setOwedRestarts((owed) => owed.filter((one) => one !== told.session));
@@ -8168,8 +8209,6 @@ export const PlaneView = memo(function PlaneView({
     },
     [askRestart, askedByNow, bringToFront, restartListed, setRestartingTask],
   );
-  /** Whether a chat has a Restart chat row: not a shell, which has no conversation. */
-  const restartable = useCallback((session: number) => !shells.has(session), [shells]);
   /** Whether a chat has a Hibernate row (#7630): where the core says it is offered, as
    *  `session.rs`'s `KNOWS_HIBERNATE` does: a harness that resumes by id, on a host that can
    *  hibernate it. Never a shell, a chat in this process, or one on an older host. A chat the
@@ -8180,6 +8219,28 @@ export const PlaneView = memo(function PlaneView({
         ...(sidebar ? [...sidebar.workspaces.flatMap((ws) => ws.chats), ...sidebar.unfiled] : []),
         ...reopened,
       ].find((one) => one.session === session),
+    [reopened, sidebar],
+  );
+  /** Whether a chat has a Restart chat row: not a shell, which has no conversation, nor one
+   *  whose conversation went where purlis no longer reaches (#8486): the core refuses it. */
+  const restartable = useCallback(
+    (session: number) => !shells.has(session) && rowOf(session)?.unresumable == null,
+    [rowOf, shells],
+  );
+  /** Whether a chat has a conversation at all, so a Start fresh row: not a shell (#8486). */
+  const conversational = useCallback((session: number) => !shells.has(session), [shells]);
+  /** **The chats a launch put back ended with their runner** (#8471, #8486): each has no
+   *  program, so its pane says how it ended where its terminal would be. */
+  const withoutAScreen = useMemo(
+    () =>
+      new Set(
+        [
+          ...(sidebar ? [...sidebar.workspaces.flatMap((ws) => ws.chats), ...sidebar.unfiled] : []),
+          ...reopened,
+        ]
+          .filter((one) => one.unresumable === "runner_gone_before_this_launch")
+          .map((one) => one.session),
+      ),
     [reopened, sidebar],
   );
   const hibernatable = useCallback(
@@ -8206,7 +8267,7 @@ export const PlaneView = memo(function PlaneView({
         .then((done) => {
           if (done.status === "error") hibernateRefused(plane, session, done.error);
           else if (done.data.outcome === "refused")
-            hibernateRefused(plane, session, NOT_HIBERNATED[done.data.why]);
+            hibernateRefusedFor(plane, session, done.data.why);
         })
         .catch((err: unknown) =>
           hibernateRefused(plane, session, `purlis could not hibernate the chat: ${String(err)}`),
@@ -9394,7 +9455,7 @@ export const PlaneView = memo(function PlaneView({
   const { store: chatStore, plane: chatsOf } = chats;
   useEffect(() => {
     const read = () =>
-      chatClock.read(chatStore.statesFor(chatsOf), chatRows, Date.now(), rowsOnScreen.current);
+      chatClock.read(chatStore.statesFor(chatsOf), chatRows, clockNow(), rowsOnScreen.current);
     read();
     return chatStore.subscribe(read);
   }, [chatClock, chatRows, chatStore, chatsOf]);
@@ -10123,6 +10184,7 @@ export const PlaneView = memo(function PlaneView({
             linkable: (session) => filedIn(session) !== OUTSIDE,
             planeUpdated: planeUpdates,
             restartable,
+            conversational,
             hibernatable,
             hibernateGreyed,
             movesTo,
@@ -10202,6 +10264,7 @@ export const PlaneView = memo(function PlaneView({
       filedIn,
       planeUpdates,
       restartable,
+      conversational,
       hibernatable,
       hibernateGreyed,
       movesTo,
@@ -11315,7 +11378,7 @@ export const PlaneView = memo(function PlaneView({
       // **Its chats, as All chats lists them** (#6013): read off the rows its Chats list draws
       // and its clock, told again only when what they say changed.
       // The clock read first, so a chat's time is the one this move gave it, in this same report.
-      chatClock.read(states, chatRows, Date.now(), rowsOnScreen.current);
+      chatClock.read(states, chatRows, clockNow(), rowsOnScreen.current);
       const fleet = fleetOf({
         plane,
         project: projectName(plane),
@@ -12815,6 +12878,7 @@ export const PlaneView = memo(function PlaneView({
                                 <LayoutPanes
                                   plane={plane}
                                   restoring={restoringChats}
+                                  withoutAScreen={withoutAScreen}
                                   // Each pane holding the chat it SHOWS (#1486): a task, in the pane of the
                                   // session that asked, while the tab is switched to it.
                                   // A zoomed pane is drawn alone, the tree kept whole (#4765).
@@ -13441,6 +13505,8 @@ export const PlaneView = memo(function PlaneView({
                     place={pickingIn ?? projectName(plane)}
                     starting={starting}
                     readStage={readStage}
+                    // The step this press's Start is on (#7865).
+                    readStep={readStep}
                     prefer={"prefer" in picking.where ? picking.where.prefer : undefined}
                     pool={"pool" in picking.where ? picking.where.pool?.name : undefined}
                     trouble={pickerTrouble}

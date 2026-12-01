@@ -123,6 +123,18 @@ pub enum PoolCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Where a pool's link stands: its state, why its last try failed, which try it is on and
+    /// when the next is, the last link's step times and the measured round trip.
+    ///
+    /// Only the purlis window keeps a pool's link, so this asks it, and reaches no machine. It
+    /// shows no host, user, path or key, and a chat may run it.
+    Status {
+        /// The pool's name.
+        name: String,
+        /// One JSON object for a script.
+        #[arg(long)]
+        json: bool,
+    },
     /// Check a pool on another machine: that its machine and engine are the ones you trusted.
     /// It exits 1 when they aren't, or when the machine can't be reached, saying why. It opens
     /// the pool's connection, and changes nothing.
@@ -287,6 +299,24 @@ fn answered(command: &PoolCommand) -> Result<u8, String> {
             Ok(0)
         }
         PoolCommand::Doctor { name } => crate::poolsetup::doctor(name),
+        PoolCommand::Status { name, json } => {
+            let standing = if in_a_chat {
+                status_in_a_chat(name)?
+            } else {
+                status_from_the_window(name)?
+            };
+            if *json {
+                println!(
+                    "{}",
+                    serde_json::to_string(&standing).map_err(|why| why.to_string())?
+                );
+            } else {
+                for line in standing.lines() {
+                    println!("{line}");
+                }
+            }
+            Ok(0)
+        }
         // A chat can't read the pool's file, so it is told what can be asked for, and no value.
         PoolCommand::Limits { json, .. } if in_a_chat => {
             let held = runners::PoolLimitsHeld {
@@ -393,10 +423,157 @@ fn writes_a_pool(command: &PoolCommand) -> bool {
         | PoolCommand::RemoveProfile { .. }
         | PoolCommand::Limit { .. } => true,
         PoolCommand::LeftBehind { remove } => *remove,
-        PoolCommand::Limits { .. } | PoolCommand::Setup { .. } | PoolCommand::Doctor { .. } => {
-            false
+        PoolCommand::Limits { .. }
+        | PoolCommand::Setup { .. }
+        | PoolCommand::Doctor { .. }
+        | PoolCommand::Status { .. } => false,
+    }
+}
+
+/// How long the app may take to say where a pool's link stands: it reads what it holds.
+const A_STATUS_IS_SAID_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// **Where pool `name`'s link stands, as the app that started this chat says** (#7865): over the
+/// chat's hook socket, which is all a chat reaches. What comes back is shown only checked.
+fn status_in_a_chat(name: &str) -> Result<purlis_core::poolstatus::Standing, String> {
+    use purlis_core::hookwire::{Answer, Ask, PoolStatusAsk};
+    runners::usable_pool_name(name)?;
+    let asked = crate::brokered::asked(
+        |chat| {
+            Ask::PoolStatus(PoolStatusAsk {
+                chat,
+                pool: name.to_owned(),
+            })
+        },
+        A_STATUS_IS_SAID_WITHIN,
+    );
+    let no_answer = "the app that started this chat did not say where the pool stands, so \
+                     nothing is shown. Pool setup in the window shows it.";
+    match asked {
+        Ok(Ok(Answer::PoolStatus(standing))) => (*standing).checked().ok_or_else(|| {
+            "the app answered for no pool, so nothing is shown: update purlis.".to_owned()
+        }),
+        Ok(Ok(Answer::No { why })) if why != purlis_core::hookwire::NOTHING_ANSWERS => Err(
+            // The app's own words: a terminal shows them on one line.
+            purlis_core::shown::one_line(&why, 1000),
+        ),
+        Ok(Ok(_)) => Err(format!(
+            "{no_answer} An app older than this command does not answer it: update purlis."
+        )),
+        Ok(Err(_)) | Err(_) => Err(no_answer.to_owned()),
+    }
+}
+
+/// **Where pool `name`'s link stands, as the running window says** (#7865), over the window line
+/// from the person's own terminal. With no window, no link is kept, and it says so.
+#[cfg(unix)]
+fn status_from_the_window(name: &str) -> Result<purlis_core::poolstatus::Standing, String> {
+    use purlis_core::windowline::{self, Answered, Said};
+    runners::usable_pool_name(name)?;
+    let asked = windowline::Asked::PoolStatus {
+        pool: name.to_owned(),
+    };
+    match windowline::ask(&asked, &mut |line| crate::voice::info(line.to_owned())) {
+        Answered::Said(Said::PoolStatus(standing)) => (*standing)
+            .checked()
+            .ok_or_else(|| windowline::OTHER_ANSWER.to_owned()),
+        Answered::Said(Said::Refused { why }) => Err(purlis_core::shown::one_line(&why, 1000)),
+        Answered::Said(_) => Err(windowline::OTHER_ANSWER.to_owned()),
+        Answered::NoWindow => {
+            crate::voice::info(
+                "No purlis window is running here, and only the window keeps a pool's link.",
+            );
+            purlis_core::poolstatus::Standing::of(name, None)
+                .ok_or_else(|| purlis_core::poolstatus::NOT_A_POOL_NAME.to_owned())
+        }
+        Answered::NoAnswer => Err(
+            "the purlis window did not say in time where the pool stands. Pool setup in the \
+             window shows it."
+                .to_owned(),
+        ),
+    }
+}
+
+/// No window line reaches the window on this system.
+#[cfg(not(unix))]
+fn status_from_the_window(name: &str) -> Result<purlis_core::poolstatus::Standing, String> {
+    runners::usable_pool_name(name)?;
+    Err(
+        "only the purlis window keeps a pool's link, and this command cannot reach it on this \
+         system. Pool setup in the window shows it."
+            .to_owned(),
+    )
+}
+
+/// **Where every one of this machine's pools stands** (#7865), for `purlis report diagnostics`:
+/// from the app that started this chat in a chat, else from the running window, each checked.
+/// With no window, each pool is not linked, by its name alone.
+pub(crate) fn every_standing(
+    in_a_chat: bool,
+) -> Result<Vec<purlis_core::poolstatus::Standing>, String> {
+    let every = if in_a_chat {
+        every_standing_in_a_chat()?
+    } else {
+        every_standing_from_the_window()?
+    };
+    Ok(every
+        .into_iter()
+        .filter_map(purlis_core::poolstatus::Standing::checked)
+        .collect())
+}
+
+fn every_standing_in_a_chat() -> Result<Vec<purlis_core::poolstatus::Standing>, String> {
+    use purlis_core::hookwire::{Answer, Ask, PoolStandingsAsk};
+    let asked = crate::brokered::asked(
+        |chat| Ask::PoolStandings(PoolStandingsAsk { chat }),
+        A_STATUS_IS_SAID_WITHIN,
+    );
+    let no_answer = "the app that started this chat did not say where its pools stand";
+    match asked {
+        Ok(Ok(Answer::PoolStandings(every))) => Ok(every),
+        Ok(Ok(Answer::No { why })) if why != purlis_core::hookwire::NOTHING_ANSWERS => {
+            Err(purlis_core::shown::one_line(&why, 1000))
+        }
+        Ok(Ok(_)) => Err(format!(
+            "{no_answer}: an app older than this command does not answer it. Update purlis."
+        )),
+        Ok(Err(_)) | Err(_) => Err(no_answer.to_owned()),
+    }
+}
+
+#[cfg(unix)]
+fn every_standing_from_the_window() -> Result<Vec<purlis_core::poolstatus::Standing>, String> {
+    use purlis_core::windowline::{self, Answered, Said};
+    match windowline::ask(&windowline::Asked::PoolStandings, &mut |line| {
+        crate::voice::info(line.to_owned());
+    }) {
+        Answered::Said(Said::PoolStandings(every)) => Ok(every),
+        Answered::Said(Said::Refused { why }) => Err(purlis_core::shown::one_line(&why, 1000)),
+        Answered::Said(_) => Err(windowline::OTHER_ANSWER.to_owned()),
+        Answered::NoWindow => not_linked_by_name(),
+        Answered::NoAnswer => {
+            Err("the purlis window did not say in time where its pools stand".to_owned())
         }
     }
+}
+
+/// No window line reaches the window on this system: each pool is not linked, by its name.
+#[cfg(not(unix))]
+fn every_standing_from_the_window() -> Result<Vec<purlis_core::poolstatus::Standing>, String> {
+    not_linked_by_name()
+}
+
+/// Each of this machine's pools, not linked: what is said with no window, which alone keeps a
+/// pool's link.
+fn not_linked_by_name() -> Result<Vec<purlis_core::poolstatus::Standing>, String> {
+    let Some(config) = purlis_core::machine::config_root() else {
+        return Ok(Vec::new());
+    };
+    let names = runners::pool_names(&config).map_err(|why| why.to_string())?;
+    Ok(names
+        .iter()
+        .filter_map(|name| purlis_core::poolstatus::Standing::of(name, None))
+        .collect())
 }
 
 /// **Says each runner left on another engine** (#2587), and with `remove`, removes each one

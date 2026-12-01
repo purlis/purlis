@@ -137,7 +137,7 @@ fn answering(branch: String, request: Request) -> impl Fn(&str, &str) -> Request
         if asked == branch {
             request.clone()
         } else {
-            Request::NotMerged
+            Request::None
         }
     }
 }
@@ -348,7 +348,7 @@ fn a_task_folder_kept_for_its_commits_and_its_ignored_files_names_both() {
     let cut = task_folder(&f, "ahead and ignored", true);
     write_commit(&cut.path, "one", "one\n", "only here");
     std::fs::write(cut.path.join(".env"), "SECRET=1\n").unwrap();
-    let forge = |_: &str, _: &str| Request::NotMerged;
+    let forge = |_: &str, _: &str| Request::None;
 
     let (code, said) = removed(&f, &cut.piece, false, &forge);
 
@@ -429,7 +429,7 @@ fn a_dirty_folder_is_refused_without_asking_the_forge() {
     let asked = std::sync::atomic::AtomicBool::new(false);
     let forge = |_: &str, _: &str| {
         asked.store(true, std::sync::atomic::Ordering::Relaxed);
-        Request::NotMerged
+        Request::None
     };
 
     let (code, said) = removed(&f, &cut.piece, false, &forge);

@@ -25,7 +25,7 @@ use purlis_core::{chatpiece, worktree};
 use crate::planes::{PlaneId, Planes};
 
 // What each command was doing, for the sentence a blocking thread that did not finish is
-// answered with (`crate::off_the_window`). Every command here runs git, so each runs off the
+// answered with (`crate::answer`). Every command here runs git, so each runs off the
 // window's thread (SC-2, #1007): see `off_the_main_thread.rs`.
 const LISTING: &str = "listing the branches";
 const REMOVING: &str = "removing the branch";
@@ -470,10 +470,21 @@ fn remove_piece(
     force: bool,
 ) -> Result<(), String> {
     let _turn = turn(plane, workspace, repo)?;
-    not_a_task_s(plane, workspace, repo, piece, false, force)?;
-    worktree::remove(plane, workspace, repo, piece, force, false)
-        .map(|_| ())
-        .map_err(|refusal| refusal.in_window())
+    // The finished test `purlis worktree remove` reads, past git's guard where it finds nothing
+    // lost (#5476); the window deletes no branch.
+    purlis_core::dispatchplace::remove_from_the_explorer(
+        plane,
+        workspace,
+        repo,
+        piece,
+        force,
+        || no_discard_there(plane, workspace, repo),
+        purlis_core::finished::Forge::asking(&purlis_core::finished::merged::of_the_plane(
+            plane,
+            workspace,
+            &purlis_core::forge::Caller::window(),
+        )),
+    )
 }
 
 /// Declare a piece done, from its row (charter#368).
@@ -1080,6 +1091,7 @@ mod tests {
                     piece: piece.to_owned(),
                     branch: Some(piece.to_owned()),
                     removed: None,
+                    kept: Vec::new(),
                 }),
             },
             brief: "b".to_owned(),

@@ -2,13 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useState, useSyncExternalStore } from "react";
-import {
-  commands,
-  type Asking,
-  type SkillDraft,
-  type SkillLevel,
-  type StudioLevel,
-} from "./bindings";
+import { type Asking, type SkillDraft, type SkillLevel, type StudioLevel } from "./bindings";
+import { READS, askRead } from "./reads";
 import { levelFrom, levelsFor } from "./skillChanges";
 import type { StudioScope } from "./skillStudio";
 import { counted } from "./dispatches";
@@ -53,8 +48,7 @@ export function useSkillDraftsRead(
   useEffect(() => {
     if (!asked) return;
     let live = true;
-    void commands
-      .skillDrafts(plane)
+    void askRead(READS.skillDrafts(plane))
       .then((answer) => {
         // A read that failed lists none, as before: the drafts are read again when the asks move.
         if (live)

@@ -8,13 +8,16 @@ import { test } from "node:test";
 
 import {
   CANARY,
+  NEVER_SHIPPED,
   SHIPPING_WORKFLOWS,
   TAURI_PROJECT,
   TEST_ONLY,
   annotations,
   builds,
+  canarySees,
   enablers,
   listErrors,
+  notInTheGraph,
   tauriConfigFeatures,
   NOT_SHIPPING,
   workflowErrors,
@@ -51,6 +54,20 @@ const fromADependencyLine = [
 ].join("\n");
 
 const FEATURE = { crate: "purlis-session-protocol", feature: "any-stream" };
+
+// `purlis-core`'s `specta` ships: the app's release build turns it on to export the Repos
+// view's model from core's own types (D28.1, #8131). So it is in neither list, and a build that
+// leaves it out (the `purlis` CLI's) is not refused for it either.
+test("purlis-core's specta feature ships, so it is neither test-only nor never shipped", () => {
+  const listed = [...TEST_ONLY, ...NEVER_SHIPPED].filter(
+    ({ crate, feature }) => crate === "purlis-core" && feature === "specta",
+  );
+  assert.deepEqual(listed, []);
+  const manifest = readFileSync(new URL("../crates/purlis-core/Cargo.toml", import.meta.url), "utf8");
+  assert.match(manifest, /^specta = \["dep:specta"\]$/m, "the feature is declared, so this pins a real one");
+  const app = readFileSync(new URL("../app/src-tauri/Cargo.toml", import.meta.url), "utf8");
+  assert.match(app, /^purlis-core = \{ workspace = true, features = \["specta"\] \}$/m);
+});
 
 test("a release build without the feature has nothing to name", () => {
   assert.deepEqual(enablers(clean, FEATURE), []);
@@ -384,7 +401,7 @@ test("every workflow today that ships a build is listed", () => {
 // reads: each package's name and its features.
 const workspace = [
   { name: "purlis-session-protocol", features: { "any-stream": [], bench: ["tokio/rt-multi-thread"] } },
-  { name: "purlis-core", features: { fenced: [], "test-support": [] } },
+  { name: "purlis-core", features: { fenced: [], "test-support": ["e2e-clock"], "e2e-clock": [] } },
   { name: "purlis-host", features: { "test-support": [] } },
   { name: "purlis-skills", features: { "test-support": [] } },
   { name: "purlis-terminal", features: { "test-support": [] } },
@@ -414,6 +431,45 @@ test("a listed feature no package has any more, or one with no canary, is an err
   assert.deepEqual(listErrors(withIt, unwatched), ["TEST_ONLY lists purlis-cli/test-support with no CANARY to show this check still sees it"]);
 });
 
+test("a build whose graph has no crate of the list is told apart from cargo failing", () => {
+  // As cargo 1.100 printed it for `cargo tree -i tauri -p release-manifest`, on 2026-11-29.
+  const absent = "error: package ID specification `tauri` did not match any packages\n\nhelp: a package with a similar name exists: `tar`\n";
+  assert.equal(notInTheGraph(absent, "tauri"), true);
+  assert.equal(notInTheGraph(absent, "purlis-core"), false);
+  assert.equal(notInTheGraph("error: failed to parse lock file\n", "tauri"), false);
+});
+
+test("a release build that turns on Tauri's Web Inspector is an error on the manifest that did, directly or through a feature", () => {
+  const [devtools] = NEVER_SHIPPED;
+  assert.deepEqual([devtools.crate, devtools.feature], ["tauri", "devtools"]);
+  assert.deepEqual(devtools.canary, { package: "purlis-app", features: ["inspect"] });
+  const manifests = new Map([["purlis-app", "/w/app/src-tauri/Cargo.toml"]]);
+  // `purlis-app`'s [dependencies] asking Tauri for it, and a default feature that does.
+  const direct = [
+    "0tauri v2.9.0",
+    '1tauri feature "devtools"',
+    "2purlis-app v0.4.2 (/w/app/src-tauri)",
+    '1tauri feature "default"',
+    "2purlis-app v0.4.2 (/w/app/src-tauri) (*)",
+  ].join("\n");
+  const byDefault = [
+    "0tauri v2.9.0",
+    '1tauri feature "devtools"',
+    '2purlis-app feature "x"',
+    '3purlis-app feature "default" (command-line)',
+    '1tauri feature "default"',
+    "2purlis-app v0.4.2 (/w/app/src-tauri)",
+  ].join("\n");
+  const said = (tree) =>
+    annotations({ found: enablers(tree, devtools), test: devtools, build: "the build at release.yml:9 (purlis-app)", manifests, root: "/w" });
+  assert.deepEqual(said(direct), [
+    "::error file=app/src-tauri/Cargo.toml,title=a feature that never ships in a release build::" +
+      "purlis-app turns on tauri's `devtools` in its [dependencies], so the build at release.yml:9 (purlis-app) carries it. " +
+      "Turn it on only from a feature no release build names, as purlis-app's `inspect` does.",
+  ]);
+  assert.match(said(byDefault)[0], /purlis-app turns on tauri's `devtools` from its feature `x` \(asked for by purlis-app feature `default`\)/);
+});
+
 test("a release build that turns on any listed test-only feature is an error on the manifest that did", () => {
   const manifests = new Map([["purlis-cli", "/w/crates/purlis-cli/Cargo.toml"]]);
   for (const test of TEST_ONLY) {
@@ -434,4 +490,28 @@ test("a release build that turns on any listed test-only feature is an error on 
         "so the build at release.yml:9 (purlis-cli) carries it. Ask for it from [dev-dependencies] only.",
     ]);
   }
+});
+
+test("a canary sees a feature its tests turn on through another feature of the same crate", () => {
+  // `purlis-core/e2e-clock`, which `purlis-core/test-support` implies, as `cargo tree` inverts it
+  // for purlis-cli's build with its dev-dependencies.
+  const tree = [
+    "0purlis-core v0.5.2 (/w/crates/purlis-core)",
+    '1purlis-core feature "e2e-clock"',
+    '2purlis-core feature "test-support"',
+    "3purlis-cli v0.5.2 (/w/crates/purlis-cli) (*)",
+    '1purlis-core feature "default"',
+  ].join("\n");
+  const seen = enablers(tree, { crate: "purlis-core", feature: "e2e-clock" });
+  assert.equal(canarySees(seen, "purlis-cli", "purlis-core"), true);
+  assert.equal(canarySees(seen, "purlis-app", "purlis-core"), false);
+  assert.equal(canarySees(enablers(tree, { crate: "purlis-core", feature: "default" }), "purlis-cli", "purlis-core"), false);
+  // Through another crate's feature, it is not the canary's tests that turn it on.
+  const viaAnother = [
+    "0purlis-core v0.5.2 (/w/crates/purlis-core)",
+    '1purlis-core feature "e2e-clock"',
+    '2purlis-skills feature "test-support"',
+    "3purlis-cli v0.5.2 (/w/crates/purlis-cli)",
+  ].join("\n");
+  assert.equal(canarySees(enablers(viaAnother, { crate: "purlis-core", feature: "e2e-clock" }), "purlis-cli", "purlis-core"), false);
 });

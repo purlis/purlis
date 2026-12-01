@@ -29,6 +29,7 @@ import {
   type UpdateReview,
 } from "./bindings";
 import { agoSaid } from "./ages";
+import { useNowDate } from "./rowClock";
 import { counted } from "./dispatches";
 import { Notice, type NoticeAction } from "./Notice";
 import { Choice, Field, SettingRow } from "./settings/components";
@@ -181,15 +182,9 @@ export function checkedSaid(one: SourceChecked | undefined, now: Date): string |
   return said.length === 0 ? null : said.join(" · ");
 }
 
-/** Now, drawn again each minute, so an age said on screen keeps up with the clock. */
-function useMinute(): Date {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const ticking = window.setInterval(() => setNow(new Date()), 60_000);
-    return () => window.clearInterval(ticking);
-  }, []);
-  return now;
-}
+/** Now, from the window's one row clock (`rowClock.ts`, #4564), so an age said on screen keeps
+ *  up with the clock, and a story that pins the clock says the same age on any day (#8114). */
+const useMinute = useNowDate;
 
 /** When a source was checked `at` (seconds since the epoch), as its page's lead says it. */
 function checkedWhen(at: number | null | undefined, now: Date): string | null {

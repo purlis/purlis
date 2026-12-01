@@ -73,17 +73,6 @@ fn the_door_tells_its_commands_answer_with_its_class_its_time_in_line_and_its_wo
 }
 
 #[test]
-fn an_answer_through_the_unnamed_door_is_told_as_unnamed() {
-    let (_, _, summary) = answered(|| {
-        tauri::async_runtime::block_on(crate::off_the_window("reading the sidebar", || Ok(())))
-    });
-    assert_eq!(
-        summarised(summary),
-        [("unnamed".to_owned(), "unmeasured".to_owned(), 1)]
-    );
-}
-
-#[test]
 fn the_sandbox_state_is_told_under_its_own_name_and_class_not_as_unnamed() {
     // FS-M1b (#7897): the window asks it on every plane change, and a log of 2026-11-28 could
     // not split its cost from the rest of the unnamed door's.
@@ -119,4 +108,16 @@ fn a_synchronous_commands_answer_is_told_where_it_runs_and_an_async_ones_only_by
         summarised(summary),
         [("send_input".to_owned(), "window".to_owned(), 1)]
     );
+}
+
+#[test]
+fn background_work_is_told_as_no_commands_answer() {
+    // FS-M1b R0 (#7897): `off_the_window_background` is the door for work no window waits on, so
+    // the slow log's answers hear nothing of it: no answer span written, nothing in the summary.
+    let (done, written, summary) = answered(|| {
+        tauri::async_runtime::block_on(crate::off_the_window_background("job", "what", || Ok(())))
+    });
+    assert_eq!(done, Ok(()));
+    assert!(written.is_empty(), "written: {written:?}");
+    assert!(summary.is_none(), "summarised: {summary:?}");
 }

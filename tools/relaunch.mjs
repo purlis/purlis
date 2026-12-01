@@ -54,7 +54,14 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 
 import { appEnv } from "./app-env.mjs";
-import { annotations, checkLine, linesWritten, stepTimer, stopLine } from "./relaunch-report.mjs";
+import {
+  annotations,
+  checkLine,
+  linesWritten,
+  othersOfTheApp,
+  stepTimer,
+  stopLine,
+} from "./relaunch-report.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const APP = join(process.env.CHARTER_TARGET_DIR ?? join(ROOT, "target", "debug"), "purlis-app");
@@ -326,13 +333,15 @@ async function theAppRuns(name, plane, done, answer, extra = {}) {
     } else {
       steps.step("waiting for what the launch should do");
     }
+    // A launch that did not come up says what else of the app's still runs (#8344).
+    const failed = (why) => ({ ok: false, output: `${output}${why}${stillRunning(app.pid)}`, answered });
     while (Date.now() < until) {
-      if (refused) return { ok: false, output: `${output}\n(answering failed: ${refused})` };
+      if (refused) return failed(`\n(answering failed: ${refused})`);
       if (done() && (!answer || answered)) return { ok: true, output, answered };
-      if (app.exitCode !== null) return { ok: false, output: `${output}\n(the app exited)` };
+      if (app.exitCode !== null) return failed("\n(the app exited)");
       await new Promise((tick) => setTimeout(tick, 100));
     }
-    return { ok: false, output, answered };
+    return failed("");
   } finally {
     steps.step("ending the app");
     // The pid this started, never a name: other things on this machine are called claude.
@@ -340,10 +349,20 @@ async function theAppRuns(name, plane, done, answer, extra = {}) {
     // the host would keep the chats for a window that comes back (#2006).
     const hosts = app.exitCode === null ? hostsOf(app.pid) : [];
     app.kill("SIGTERM");
-    await new Promise((gone) => {
-      app.on("exit", gone);
-      setTimeout(gone, 3_000);
+    const ended = await new Promise((gone) => {
+      app.on("exit", () => gone(true));
+      setTimeout(() => gone(app.exitCode !== null || app.signalCode !== null), 3_000);
     });
+    // One still running would keep the single-instance socket every copy of this build shares,
+    // and the next launch would be handed to it (#8344): ended outright, and the steps say so.
+    if (!ended) {
+      steps.step("killing the app, which SIGTERM did not end in 3 s");
+      app.kill("SIGKILL");
+      await new Promise((gone) => {
+        app.on("exit", gone);
+        setTimeout(gone, 3_000);
+      });
+    }
     for (const host of hosts) {
       end(host);
     }
@@ -352,6 +371,19 @@ async function theAppRuns(name, plane, done, answer, extra = {}) {
       await new Promise((tick) => setTimeout(tick, 100));
     }
     steps.stop();
+  }
+}
+
+/** The other copies of the app still running, beside the one at `pid`, as a line to read, or "". */
+function stillRunning(pid) {
+  try {
+    const listed = execFileSync("ps", ["-A", "-o", "pid=,ppid=,command="], { encoding: "utf8" });
+    const others = othersOfTheApp(listed, APP, pid);
+    return others.length === 0
+      ? "\n(no other copy of the app runs)"
+      : `\n(other copies of the app still run:\n${others.join("\n")})`;
+  } catch (error) {
+    return `\n(could not list what else runs: ${error?.message ?? error})`;
   }
 }
 
@@ -641,10 +673,15 @@ check(
   fourth.ok && argvSeen(argvFile).at(-1)?.includes(`--resume ${CONVERSATION}`),
   fourth.ok ? `it was given: ${JSON.stringify(argvSeen(argvFile).at(-1) ?? "")}` : fourth.output,
 );
+// The word is taken in `setup`, before the question this launch answered is asked, so a launch
+// that came up has spent it already: nothing to wait for. One that never reached `setup` never
+// read it, and the checks above say why (#8344).
 check(
   "and the word of the restart is spent, so no later launch says it again",
   !existsSync(RESTARTED),
-  `${RESTARTED} is still there`,
+  fourth.ok
+    ? `${RESTARTED} is still there`
+    : `${RESTARTED} is still there: this launch never reached setup, where the word is taken`,
 );
 rmSync(RESTARTED, { force: true });
 

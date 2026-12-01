@@ -86,7 +86,7 @@ pub(crate) async fn question_trail(
         }
         None => return Err("purlis keeps no event log on this machine.".to_owned()),
     };
-    crate::off_the_window("reading a question's trail", move || {
+    crate::answer("question_trail", "reading a question's trail", move || {
         let events = eventlog::read(&dir).map_err(|why| why.to_string())?;
         Ok(trail(&events, &key, &at))
     })

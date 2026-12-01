@@ -19,7 +19,7 @@ import { onTheWire } from "./chatEvents.testkit";
 import type { Moved, OpenChat } from "./bindings";
 import { forgetDismissals } from "./dismissals";
 import { aTabForEachChat } from "./laidOut.testkit";
-import { askToEnd } from "./menus.testkit";
+import { askToEnd, panesMore } from "./menus.testkit";
 import { stripNamed } from "./test-strips";
 import { forgetInboxOpen, inboxOpenAtLaunch } from "./test-inbox";
 
@@ -311,5 +311,148 @@ describe("a chat ended on purpose (#5019, spec #4750 story 62)", () => {
     expect(await screen.findByText("session 9")).toBeInTheDocument();
     expect(screen.queryByText("session 4")).toBeNull();
     expect(tabNames()).toHaveLength(1);
+  });
+});
+
+/**
+ * **A chat whose conversation went with its pool's runner** (#8486, #4350, #8471): nothing can
+ * start it on that conversation again, so nothing offers to.
+ */
+describe("a chat ended with its pool's runner (#8486)", () => {
+  /** Its program ended, not content: what the board says of a chat lost with its host. */
+  const FAILED: Moved = { ...WAITING, state: "failed", moved_at: 2, sequence: 2 };
+  const RUNNER_GONE: OpenChat = { ...CHAT, unresumable: "runner_gone" };
+  const PUT_BACK: OpenChat = { ...CHAT, unresumable: "runner_gone_before_this_launch" };
+
+  const restartRows = async () => {
+    await userEvent.click(panesMore(NAMED)[0]);
+    const menu = await screen.findByRole("menu");
+    // The pane's ⋯ names the row by its verb alone: the chat is the pane's.
+    return within(menu).queryAllByRole("menuitem", { name: /^Restart\b/ });
+  };
+
+  it("offers no Resume on its ended band, and keeps its last screen", async () => {
+    await anEndedChat([RUNNER_GONE]);
+
+    await act(() => emit(...onTheWire("chat-moved", FAILED)));
+
+    const ended = await band();
+    expect(ended).toHaveTextContent("claude 4 ended. Clear pane.");
+    expect(within(ended).queryByRole("button", { name: "Resume" })).toBeNull();
+    expect(screen.getByText("session 4")).toHaveAttribute("data-read-only");
+  });
+
+  it("lists no Restart on its pane's ⋯", async () => {
+    await anEndedChat([RUNNER_GONE]);
+    await act(() => emit(...onTheWire("chat-moved", FAILED)));
+    await band();
+
+    expect(await restartRows()).toEqual([]);
+  });
+
+  it("still lists Start fresh on its pane's ⋯, which needs no conversation", async () => {
+    await anEndedChat([RUNNER_GONE]);
+    await act(() => emit(...onTheWire("chat-moved", FAILED)));
+    await band();
+
+    await userEvent.click(panesMore(NAMED)[0]);
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).queryAllByRole("menuitem", { name: /^Start fresh/ })).toHaveLength(1);
+  });
+
+  it("offers no Resume on the band of a chat a launch put back ended with its runner", async () => {
+    core([PUT_BACK]);
+    render(<App />);
+    await screen.findByTestId("runner-gone-screen");
+    await settled();
+
+    await act(() => emit(...onTheWire("chat-moved", FAILED)));
+
+    const ended = await band();
+    expect(ended).toHaveTextContent("claude 4 ended. Clear pane.");
+    expect(within(ended).queryByRole("button", { name: "Resume" })).toBeNull();
+  });
+
+  it("lists Restart for a chat whose conversation is still there", async () => {
+    await anEndedChat();
+    await act(() => emit(...onTheWire("chat-moved", FAILED)));
+    await band();
+
+    expect(await restartRows()).toHaveLength(1);
+  });
+
+  it("takes its Resume away as the core says its runner went, while it is on screen", async () => {
+    let lost = false;
+    const asked: string[] = [];
+    mockIPC(
+      (cmd) => {
+        asked.push(cmd);
+        const open = [lost ? RUNNER_GONE : CHAT];
+        if (cmd === "plane_at_launch") return { plane: PLANE, from: PLANE, why: null };
+        if (cmd === "opened_chats") return open;
+        if (cmd === "reopened_layout") return aTabForEachChat(open, () => "alpha");
+        if (cmd === "plane_sidebar")
+          return {
+            root: PLANE,
+            personas: [],
+            persona: null,
+            unfiled: [],
+            workspaces: [{ name: "alpha", path: ALPHA, vision: "", todos: [], chats: open }],
+          };
+        if (cmd === "chat_states" || cmd === "chats_that_would_not_start") return [];
+        if (cmd === "running_sessions" || cmd === "owed_restarts" || cmd === "smart_closing")
+          return [];
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    render(<App />);
+    await screen.findByTestId("pane");
+    await settled();
+    await act(() => emit(...onTheWire("chat-moved", WAITING)));
+    await act(() => emit(...onTheWire("chat-moved", FAILED)));
+    expect(within(await band()).getByRole("button", { name: "Resume" })).toBeInTheDocument();
+
+    lost = true;
+    await act(() =>
+      emit("chat-lost-with-the-host", {
+        plane: PLANE,
+        session: 4,
+        left_in: "failed",
+        resumable: false,
+        with_the_runner: true,
+        pool_forgotten: false,
+        ended: null,
+      }),
+    );
+
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("status", { name: /ended/i })).queryByRole("button", {
+          name: "Resume",
+        }),
+      ).toBeNull(),
+    );
+  });
+
+  it("offers no Resume for a chat whose pool was forgotten", async () => {
+    await anEndedChat([{ ...CHAT, unresumable: "pool_forgotten" }]);
+
+    await act(() => emit(...onTheWire("chat-moved", FAILED)));
+
+    expect(within(await band()).queryByRole("button", { name: "Resume" })).toBeNull();
+  });
+
+  it("says how it ended in place of a terminal where a launch put it back with no program", async () => {
+    core([PUT_BACK]);
+    render(<App />);
+
+    const said = await screen.findByTestId("runner-gone-screen");
+    expect(said).toHaveTextContent("claude 4 ended with its pool's runner");
+    expect(said).toHaveTextContent(
+      "Its conversation was on that runner, which this machine no longer keeps. Start a new chat to go on.",
+    );
+    await settled();
+    expect(screen.queryByTestId("pane")).toBeNull();
   });
 });

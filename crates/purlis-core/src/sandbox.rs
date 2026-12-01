@@ -1998,6 +1998,7 @@ impl Denied {
 
     /// The denials for a chat in the plane at `root`, on `machine`.
     pub fn of(root: &Path, machine: &Machine) -> Self {
+        crate::forklock::counting::note_a_denial_build();
         let KeptList {
             mut paths,
             keyring,
@@ -2781,6 +2782,12 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             deny(
                 Class::HumanPowers,
                 home.join(crate::machine::RUNNERS_FILE),
+                Access::ReadWrite,
+            );
+            // Which of those pools warm as a project opens (#7866): denied as they are.
+            deny(
+                Class::HumanPowers,
+                home.join(crate::runners::NOT_WARMED_FILE),
                 Access::ReadWrite,
             );
             // The runners a removal left on another engine (#2587): denied as they are.
@@ -3812,6 +3819,12 @@ fn granted_folders(
         .collect();
     if locks.keeps_scope(grant::Level::You) {
         writes.extend(local::granted_writes(root));
+    }
+    // Nothing to judge, so nothing grantable: the ground is what judging costs (every denial
+    // resolved, the `PATH` folders and their links followed), and Settings' count asks on every
+    // plane change (#8323).
+    if writes.is_empty() {
+        return Vec::new();
     }
     grant::still_grantable(
         &writes,

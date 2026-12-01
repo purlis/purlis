@@ -9,6 +9,13 @@
 # its cache on every RUST* and CARGO* variable, and a RUSTC_WRAPPER set before it would key it
 # apart from the one `stress` restores (#1826). Used by ci.yml's scenario steps (and so by
 # outcome-bars.yml's copy of them) and by budget-run.yml.
+#
+# **sccache keys a compile on what rustc's dep-info names** (the sources, the files `include_*!`
+# reads, `env!`'s variables) and on the CARGO_* variables. An input a macro reads without telling
+# rustc is not in the key, and a cache hit hands back the crate as it was compiled before that
+# input changed: Tauri's context reads the `--config` overlay and the ACL that way, and a hit kept
+# the e2e capability from before #8283 (run 46275248229, #7737). `app/src-tauri/src/lib.rs`
+# includes those inputs, and `ipc.rs` fails if its dep-info leaves one out.
 name: sccache
 description: Puts sccache in front of rustc when it arrives and answers, writing the Actions cache on main alone; a job without it is slower, never failed.
 outputs:

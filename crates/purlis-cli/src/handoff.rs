@@ -710,6 +710,8 @@ fn in_the_app(
             | Answer::Working(_)
             | Answer::Chats { .. }
             | Answer::Prerequisites { .. }
+            | Answer::PoolStatus(_)
+            | Answer::PoolStandings(_)
             | Answer::Pointed { .. }
             | Answer::Dispatched { .. }
             | Answer::HeldToMove { .. }
@@ -781,6 +783,8 @@ pub(crate) fn ticketed_within(within: std::time::Duration) -> Ticketed {
             | Answer::Working(_)
             | Answer::Chats { .. }
             | Answer::Prerequisites { .. }
+            | Answer::PoolStatus(_)
+            | Answer::PoolStandings(_)
             | Answer::Pointed { .. }
             | Answer::Dispatched { .. }
             | Answer::NeedsGrant { .. }

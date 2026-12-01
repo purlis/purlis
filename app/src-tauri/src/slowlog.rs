@@ -24,7 +24,8 @@ pub enum SlowMoment {
     /// while `hot` chats were working, with the tab in front (`front`) and whether a view of a
     /// chat was opening, and what the window's thread did in that frame (felt speed round 4,
     /// H9; #7891): `render_ms`, what React's renders of the measured regions took of the gap,
-    /// and the top five of each, the regions whose renders took longest by their own time
+    /// `terminal_ms`, what the terminals took to parse what they were written (#7899), and the
+    /// top five of each, the regions whose renders took longest by their own time
     /// (`react`), the core's events handled, each once (`events`), the calls of their listeners
     /// (`listeners`), the answers handled (`answers`) and what happened that costs a frame
     /// (`marks`), by name and count.
@@ -40,6 +41,7 @@ pub enum SlowMoment {
         opening: bool,
         dark: bool,
         render_ms: u32,
+        terminal_ms: u32,
         react: Vec<StallRendered>,
         events: Vec<StallCounted>,
         listeners: Vec<StallCounted>,
@@ -268,6 +270,7 @@ impl From<SlowMoment> for Slow {
                 opening,
                 dark,
                 render_ms,
+                terminal_ms,
                 react,
                 events,
                 listeners,
@@ -282,6 +285,7 @@ impl From<SlowMoment> for Slow {
                 opening,
                 dark,
                 render_ms,
+                terminal_ms,
                 react: each(react),
                 events: each(events),
                 listeners: each(listeners),
@@ -378,6 +382,7 @@ impl From<Slow> for SlowMoment {
                 opening,
                 dark,
                 render_ms,
+                terminal_ms,
                 react,
                 events,
                 listeners,
@@ -392,6 +397,7 @@ impl From<Slow> for SlowMoment {
                 opening,
                 dark,
                 render_ms,
+                terminal_ms,
                 react: each(react),
                 events: each(events),
                 listeners: each(listeners),
@@ -454,12 +460,12 @@ impl From<Slow> for SlowMoment {
     }
 }
 
-/// **Writes one slow moment to the log**, on a blocking thread: a file is not the window's to
-/// wait for, least of all while it is slow.
+/// **Hands one slow moment to the log's writer thread**, which writes it: a file is not the
+/// window's to wait for, least of all while it is slow (#8319).
 #[tauri::command]
 #[specta::specta]
 pub async fn record_slow(moment: SlowMoment) -> Result<(), String> {
-    crate::off_the_window("writing the slow-answer log", move || {
+    crate::answer("record_slow", "writing the slow-answer log", move || {
         purlis_core::slowlog::record(&moment.into()).map_err(|err| err.to_string())
     })
     .await
@@ -470,7 +476,7 @@ pub async fn record_slow(moment: SlowMoment) -> Result<(), String> {
 #[tauri::command]
 #[specta::specta]
 pub async fn slow_log_recent() -> Result<Vec<SlowMoment>, String> {
-    crate::off_the_window("reading the slow-answer log", || {
+    crate::answer("slow_log_recent", "reading the slow-answer log", || {
         Ok(purlis_core::slowlog::recent()
             .into_iter()
             .map(SlowMoment::from)
@@ -512,6 +518,7 @@ mod tests {
                 opening: true,
                 dark: false,
                 render_ms: 230,
+                terminal_ms: 90,
                 react: vec![StallRendered {
                     name: "PlaneView".into(),
                     ms: 230,

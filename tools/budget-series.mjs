@@ -8,15 +8,21 @@
 // `results.json`:
 //
 //   node tools/budget-series.mjs --results <results.json> --displays <system_profiler.txt> \
-//     --model "$(sysctl -n hw.model)" --commit "$GITHUB_SHA" --out <series.json> \
-//     --evidence-out <evidence.json>
+//     --model "$(sysctl -n hw.model)" --commit "$GITHUB_SHA" --arms dom,webgl \
+//     --out <series.json> --evidence-out <evidence.json>
 //
 // Each point is the median of the run's own samples, never one sample, and carries the commit,
 // the Mac's model, its OS and its screen mode in `extra`, so a hardware or OS change reads as a
 // visible step and not as a regression. **A run whose screen mode is not the pinned one is
 // evidence only** (#7730): its points go to `--evidence-out`, a data set apart, so the trend never
-// mixes two screen setups. A row with too few samples is left out with a warning, and an empty set
-// writes no file, so the job skips the record step rather than handing the tool an empty list.
+// mixes two screen setups. An empty set writes no file, so the record step has nothing to hand the
+// tool.
+//
+// **A row asked for and not measured fails the step** (run 46263494936): every row of `ROWS` in
+// every arm of `--arms` has to yield a point. One whose spec failed, whose arm never ran, or with
+// too few samples is an `::error` naming why, and the command exits 1 once it has written what it
+// did measure, so the job fails and records nothing. The bench itself keeps a failed spec in its
+// results and exits 0, so this is where an empty run is caught.
 //
 // The rows are `ROWS` below: each names the window bench spec that measures it and the case it
 // records under. The tracer bullet holds L2; the nightly set adds its rows here.
@@ -42,6 +48,9 @@ export const PINNED_SCREEN = "1920x1080 HiDPI @ 60 Hz";
 export const ROWS = [
   { row: "L2", spec: "burst", case: "tab switch to a light tab" },
   { row: "L2", spec: "burst", case: "tab switch to a tab with 5000 lines of history" },
+  // L2's other half (#8012): the keyboard moved between two panes of one tab.
+  { row: "L2", spec: "burst", case: "pane switch to a light pane" },
+  { row: "L2", spec: "burst", case: "pane switch to a pane with 5000 lines of history" },
 ];
 
 const round = (ms) => Math.round(ms * 10) / 10;
@@ -50,26 +59,33 @@ const round = (ms) => Math.round(ms * 10) / 10;
  * The points of one run.
  *
  * @param results `tools/bench.mjs`'s `results.json`: `window.<arm>.<spec>.<case>.samples_ms`.
- * @param machine `{ commit, model, os, screen }`; `os` falls back to the bench's own record.
- * @returns `{ series, evidence, warnings }`: the points of a pinned-screen run in `series`, of
- *   any other in `evidence`, and one warning per row left out.
+ * @param machine `{ commit, model, os, screen, arms }`; `os` falls back to the bench's own
+ *   record, and `arms` are the renderer arms the run asked the bench for.
+ * @returns `{ series, evidence, warnings, errors }`: the points of a pinned-screen run in
+ *   `series`, of any other in `evidence`, and one error per row and arm asked for and not measured.
  */
 export function seriesPoints(results, machine) {
   const os = machine.os ?? results?.machine?.os ?? "unknown OS";
   const pinned = machine.screen === PINNED_SCREEN;
   const points = [];
   const warnings = [];
-  for (const [arm, specs] of Object.entries(results?.window ?? {})) {
+  const errors = [];
+  for (const arm of machine.arms) {
+    const specs = results?.window?.[arm];
     for (const row of ROWS) {
       const name = `${row.row} ${row.case} (${arm})`;
+      if (specs === undefined) {
+        errors.push(`${name}: not recorded (the bench ran no ${arm} arm)`);
+        continue;
+      }
       const samples = specs?.[row.spec]?.[row.case]?.samples_ms;
       if (!Array.isArray(samples)) {
-        warnings.push(`${name}: not recorded (${failureOf(specs, row.spec)})`);
+        errors.push(`${name}: not recorded (${failureOf(specs, row.spec)})`);
         continue;
       }
       const ms = samples.filter((v) => typeof v === "number" && Number.isFinite(v));
       if (ms.length < AT_LEAST) {
-        warnings.push(`${name}: ${ms.length} switch(es), and a median needs ${AT_LEAST}; not recorded`);
+        errors.push(`${name}: ${ms.length} switch(es), and a median needs ${AT_LEAST}; not recorded`);
         continue;
       }
       points.push({
@@ -84,7 +100,7 @@ export function seriesPoints(results, machine) {
   }
   if (!pinned && points.length > 0)
     warnings.push(`the screen is ${machine.screen}, not the pinned ${PINNED_SCREEN}: this run's points are evidence only`);
-  return { series: pinned ? points : [], evidence: pinned ? [] : points, warnings };
+  return { series: pinned ? points : [], evidence: pinned ? [] : points, warnings, errors };
 }
 
 function failureOf(specs, spec) {
@@ -140,22 +156,26 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
       displays: { type: "string" },
       model: { type: "string" },
       commit: { type: "string" },
+      arms: { type: "string" },
       out: { type: "string" },
       "evidence-out": { type: "string" },
     },
   });
-  if (!o.results || !o.displays || !o.model || !o.commit || !o.out || !o["evidence-out"]) {
+  if (!o.results || !o.displays || !o.model || !o.commit || !o.arms || !o.out || !o["evidence-out"]) {
     console.error(
       "usage: node tools/budget-series.mjs --results <results.json> --displays <file> --model <hw.model> " +
-        "--commit <sha> --out <series.json> --evidence-out <evidence.json>",
+        "--commit <sha> --arms <dom,webgl> --out <series.json> --evidence-out <evidence.json>",
     );
     process.exit(2);
   }
-  const results = existsSync(o.results) ? JSON.parse(readFileSync(o.results, "utf8")) : {};
-  if (!existsSync(o.results)) console.log(`::warning title=budget run::${o.results} was not written: the bench ran no window spec`);
+  const arms = o.arms.split(",").map((arm) => arm.trim()).filter(Boolean);
+  const wrote = existsSync(o.results);
+  const results = wrote ? JSON.parse(readFileSync(o.results, "utf8")) : {};
   const screen = screenMode(existsSync(o.displays) ? readFileSync(o.displays, "utf8") : "");
-  const { series, evidence, warnings } = seriesPoints(results, { commit: o.commit, model: o.model, screen });
+  const { series, evidence, warnings, errors } = seriesPoints(results, { commit: o.commit, model: o.model, screen, arms });
   for (const warning of warnings) console.log(`::warning title=budget run::${warning}`);
+  if (!wrote) console.log(`::error title=Budget run measured nothing::${o.results} was not written: the bench ran no window spec`);
+  else for (const error of errors) console.log(`::error title=Budget row not measured::${error}`);
   // One file at most (#8041): the record job's two actions each fetch the branch and commit, and
   // a second after a first is refused. `seriesPoints` gives one set or the other, never both.
   const [file, points] = series.length > 0 ? [o.out, series] : [o["evidence-out"], evidence];
@@ -167,6 +187,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
       process.env.GITHUB_STEP_SUMMARY,
       `### The budget run's points\n\n${said} (pinned: ${PINNED_SCREEN}).` +
         `${evidence.length > 0 ? " Not the pinned screen, so they are recorded as evidence only." : ""}\n` +
+        errors.map((e) => `\n- **Not measured:** ${e}`).join("") +
         warnings.map((w) => `\n- ${w}`).join("") + "\n",
     );
+  if (!wrote || errors.length > 0) process.exit(1);
 }

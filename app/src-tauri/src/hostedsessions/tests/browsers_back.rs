@@ -17,7 +17,6 @@ use crate::browsers::{
     BrowserInput, BrowserViewRole, InputOutcome, MouseAct, MouseButton, WindowBrowsers,
 };
 use crate::chatbrowsers::{AsPersona, BrowserDriver, ChatBrowser, ChatBrowsers, Driver};
-use purlis_session_protocol::session::HeldProgram;
 
 /// A window's browsers on its connection: the host's, and its chats', which note each there.
 struct Browsing2 {
@@ -43,7 +42,12 @@ fn browsing(window: &AWindow, root: &std::path::Path) -> Browsing2 {
 
 /// What a window that comes back with chats `open` open does with the browsers `left`: every
 /// chat may log in with what it holds, and has no Always.
-fn take_back(again: &Browsing2, left: Vec<HeldProgram>, open: &[u32], root: &std::path::Path) {
+fn take_back(
+    again: &Browsing2,
+    left: Vec<crate::host::LeftBrowser>,
+    open: &[u32],
+    root: &std::path::Path,
+) {
     let opened = |session: u32| open.contains(&session).then(|| Some(id_of(session)));
     crate::chatbrowsers::take_back_from(
         left,
@@ -231,7 +235,7 @@ fn a_browser_the_window_kept_no_note_of_is_ended_when_it_comes_back() {
     let again = browsing(&back, &host.root);
     let left = back.sessions.browsers_left();
     assert_eq!(left.len(), 1);
-    assert_eq!(left[0].program, program);
+    assert_eq!(left[0].browser.program, program);
     take_back(&again, left, &[], &host.root);
 
     let screen = host.browsers.started()[0].clone();
@@ -286,7 +290,7 @@ fn a_browser_whose_engine_ended_while_no_window_was_there_is_let_go_of() {
     back.sessions.reattach(3, &|_| {}).expect("chat 3 is back");
     let again = browsing(&back, &host.root);
     let left = back.sessions.browsers_left();
-    assert!(left[0].exit.is_some(), "the host says it ended");
+    assert!(left[0].browser.exit.is_some(), "the host says it ended");
     take_back(&again, left, &[3], &host.root);
 
     assert!(again.chats.listed().is_empty(), "nothing of it comes back");
@@ -342,7 +346,7 @@ fn a_relink_never_hands_back_a_browser_this_window_started_since() {
         .sessions
         .browsers_left()
         .into_iter()
-        .map(|one| one.program)
+        .map(|one| one.browser.program)
         .collect();
 
     assert_eq!(left, [before], "only those of the first hold: not {since}");

@@ -194,9 +194,20 @@ pub trait Driver: Send + Sync + 'static {
         let _ = (root, program, note);
     }
     /// **Browser `program`, left in the host by a window before this one, is this window's
-    /// again** in the project at `root` (#2025): its end is told as for one it started.
-    fn taken_back(&self, root: &Path, program: &str) {
-        let _ = (root, program);
+    /// again** in the project at `root` (#2025), on the runner of `pool` where one is named
+    /// (#3380), or on its draining `runner`, `<pool>/<runner>`, where it runs on one (#8484): its
+    /// end is told as for one it started.
+    fn taken_back(&self, root: &Path, pool: Option<&str>, runner: Option<&str>, program: &str) {
+        let _ = (root, pool, runner, program);
+    }
+    /// **Ends browser `program`, left in the host by a window before this one and taken back
+    /// by nothing**, in the project at `root`, on the runner of `pool` where one is named
+    /// (#3380, #4434), or on its draining `runner` (#8484): no browser runs on with no row or tab.
+    fn end_left(&self, root: &Path, pool: Option<&str>, runner: Option<&str>, program: &str) {
+        let _ = (root, pool, runner);
+        if self.close(program).is_err() {
+            let _ = self.stop(program);
+        }
     }
 }
 

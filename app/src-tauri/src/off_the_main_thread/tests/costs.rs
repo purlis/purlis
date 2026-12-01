@@ -450,6 +450,8 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             "dismiss_sandbox_only",
             "keep_sandbox_block_for_tasks",
             "choose_sandbox_block_target",
+            // The step this window's Start is on (#7865): a name the steps hold in memory.
+            "start_chat_step",
             "take_up_sandbox_block",
             "task_question",
             "persona_chats_of",
@@ -530,7 +532,6 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             "cancel_get_project",
             "forge_device_sign_in_cancel",
             "forge_pkce_sign_in_cancel",
-            "agent_identity_create_cancel",
             "pool_sign_in_cancel",
             "pool_setup_try_cancel",
         ],
@@ -657,9 +658,13 @@ struct InSource {
     lines: std::ops::Range<usize>,
 }
 
-/// Every Rust file of this crate's sources, with its lines: the files tests alone build
-/// (`tests.rs`, `*_tests.rs`, anything under a `tests/` folder) left out, and a
-/// `#[cfg(test)] mod … { … }` written inline blanked, so a line's number is still its own.
+/// A file of sources and its lines, as [`sources`] reads them.
+type Sources = [(std::path::PathBuf, Vec<String>)];
+
+/// Every Rust file of this crate's sources, with what the compiler reads of each line
+/// ([`code_of`]): the files tests alone build (`tests.rs`, `*_tests.rs`, anything under a
+/// `tests/` folder) left out, and a `#[cfg(test)] mod … { … }` written inline blanked, so a
+/// line's number is still its own.
 fn sources() -> Vec<(std::path::PathBuf, Vec<String>)> {
     fn walk(dir: &Path, found: &mut Vec<(std::path::PathBuf, Vec<String>)>) {
         for entry in std::fs::read_dir(dir).expect("the crate's sources") {
@@ -696,7 +701,7 @@ fn sources() -> Vec<(std::path::PathBuf, Vec<String>)> {
                     at += 1;
                 }
             }
-            found.push((path, lines));
+            found.push((path, code_of(&lines)));
         }
     }
     let mut found = Vec::new();
@@ -707,11 +712,16 @@ fn sources() -> Vec<(std::path::PathBuf, Vec<String>)> {
     found
 }
 
-/// Every `#[tauri::command]` in this crate's sources. The `fn` is the first line after the
-/// attribute that names one, however many attributes and comments come between.
+/// Every `#[tauri::command]` in this crate's sources ([`commands_in`]).
 fn commands_in_source() -> Vec<InSource> {
+    commands_in(&sources())
+}
+
+/// Every `#[tauri::command]` in `sources`. The `fn` is the first line after the attribute that
+/// names one, however many attributes and comments come between.
+fn commands_in(sources: &Sources) -> Vec<InSource> {
     let mut found = Vec::new();
-    for (file, lines) in sources() {
+    for (file, lines) in sources {
         for (at, line) in lines.iter().enumerate() {
             if !line.trim_start().starts_with("#[tauri::command") {
                 continue;
@@ -719,7 +729,7 @@ fn commands_in_source() -> Vec<InSource> {
             let (from, signature) = lines[at + 1..]
                 .iter()
                 .enumerate()
-                .find(|(_, line)| !is_comment(line) && line.contains("fn "))
+                .find(|(_, line)| line.contains("fn "))
                 .unwrap_or_else(|| {
                     panic!(
                         "{}:{}: a command with no `fn` after it",
@@ -771,7 +781,7 @@ fn synchronous_commands() -> Vec<String> {
 fn a_command_is_synchronous_only_where_the_list_says_why() {
     // #1949: a synchronous command runs on the window's thread, which draws nothing while it
     // works. A new one that is not on the list fails here: make it `async` and do its work in
-    // `crate::off_the_window`, or put it on the list under the reason it may stay.
+    // `crate::answer("<command>", …)`, or put it on the list under the reason it may stay.
     let found = synchronous_commands();
     let mut listed: Vec<String> = SYNCHRONOUS
         .iter()
@@ -833,8 +843,8 @@ fn every_registered_command_has_one_answer_class() {
 fn a_commands_answer_class_is_what_its_source_does() {
     // #7892. A synchronous command answers on the window's thread. An `async` one whose own body
     // hands its work to a raw `spawn_blocking`, or names no door, is not counted, and once it
-    // goes through `crate::off_the_window` alone it must be given a class the gate counts, with
-    // its ceiling recorded (`counts.rs`).
+    // goes through `crate::answer` alone it must be given a class the gate counts, with its
+    // ceiling recorded (`counts.rs`).
     use crate::off_the_main_thread::{Class, answer_class};
     let registered = registered();
     let mut wrong = Vec::new();
@@ -884,76 +894,85 @@ fn every_registered_command_is_found_in_the_source_the_class_test_reads() {
     );
 }
 
-#[test]
-fn the_door_is_the_one_off_the_window_and_no_counted_command_reaches_a_raw_hand_off() {
-    // #7892: the class test trusts a body that names `off_the_window` or `crate::answer` to go
-    // through the door, so there is one door, `answer` in lib.rs, and one wrapper of it, and
-    // neither is defined again (by a `fn`, a `use … as` or a `let` closure); and no command the
-    // gate holds to a number (Model, Git) reaches a raw `spawn_blocking`, in its own body or in
-    // a function it calls of its file, of one it imports by name, or by path. A function's
-    // name is never read from a comment. One a helper calls in turn is not followed.
-    use crate::off_the_main_thread::{Class, answer_class};
-    let lib = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("src")
-        .join("lib.rs");
-    let sources = sources();
-    // Where `name` is defined, as `file:line`: a `fn`, a `macro_rules!`, a `use … as` that
-    // names something else so, or a `let` that binds a closure to it.
-    let defined = |name: &str| -> Vec<String> {
-        sources
-            .iter()
-            .flat_map(|(file, lines)| {
-                lines.iter().enumerate().filter_map(move |(at, line)| {
-                    let line = code(line);
-                    let names =
-                        [
-                            format!("fn {name}<"),
-                            format!("fn {name}("),
-                            format!("macro_rules! {name} "),
-                        ]
-                        .iter()
-                        .any(|named| line.contains(named.as_str()))
-                            || line.split_once(&format!("let {name} = ")).is_some_and(
-                                |(_, then)| then.starts_with('|') || then.starts_with("move |"),
-                            )
-                            || line
-                                .match_indices(&format!("as {name}"))
-                                .any(|(at, found)| {
-                                    !line[at + found.len()..]
-                                        .starts_with(|c: char| c.is_alphanumeric() || c == '_')
-                                });
-                    names.then(|| format!("{}:{}", file.display(), at + 1))
-                })
+/// Where `name` is defined in `sources`, as `file:line`: a `fn`, a `macro_rules!`, a `use … as`
+/// that names something else so, or a `let` that binds a closure to it. The name itself, not one
+/// it begins (`off_the_window_background` is not `off_the_window`).
+fn defined(sources: &Sources, name: &str) -> Vec<String> {
+    sources
+        .iter()
+        .flat_map(|(file, lines)| {
+            lines.iter().enumerate().filter_map(move |(at, line)| {
+                let names = [
+                    format!("fn {name}<"),
+                    format!("fn {name}("),
+                    format!("macro_rules! {name} "),
+                ]
+                .iter()
+                .any(|named| line.contains(named.as_str()))
+                    || line
+                        .split_once(&format!("let {name} = "))
+                        .is_some_and(|(_, then)| {
+                            then.starts_with('|') || then.starts_with("move |")
+                        })
+                    || line
+                        .match_indices(&format!("as {name}"))
+                        .any(|(at, found)| !line[at + found.len()..].starts_with(is_ident));
+                names.then(|| format!("{}:{}", file.display(), at + 1))
             })
-            .collect()
-    };
-    // The name itself, not one it begins (`off_the_window_refused` hands its work to the door,
-    // and a raw hand-off in it would be caught below).
-    let wrapper = defined("off_the_window");
-    assert_eq!(wrapper.len(), 1, "`off_the_window` defined at {wrapper:?}");
-    assert!(
-        wrapper[0].starts_with(&format!("{}:", lib.display())),
-        "{wrapper:?}"
-    );
-    // `answer` is a common name for a module's own function, so the door is the one in lib.rs,
-    // and lib.rs defines no other.
-    let door: Vec<String> = defined("answer")
+        })
+        .collect()
+}
+
+/// The 0-based lines of the body of the one `fn name` defined in lib.rs, in `sources`.
+fn body_in_lib(sources: &Sources, lib: &Path, name: &str) -> std::ops::Range<usize> {
+    let found: Vec<String> = defined(sources, name)
         .into_iter()
         .filter(|at| at.starts_with(&format!("{}:", lib.display())))
         .collect();
-    assert_eq!(door.len(), 1, "`answer` defined in lib.rs at {door:?}");
-
-    let door_at: usize = door[0].rsplit(':').next().unwrap().parse().unwrap();
-    let lib_lines = &sources
+    assert_eq!(found.len(), 1, "`{name}` defined in lib.rs at {found:?}");
+    let at: usize = found[0].rsplit(':').next().unwrap().parse().unwrap();
+    let lines = &sources
         .iter()
-        .find(|(file, _)| *file == lib)
+        .find(|(file, _)| file == lib)
         .expect("lib.rs")
         .1;
-    let door_ends = door_at
-        + lib_lines[door_at..]
-            .iter()
-            .take_while(|l| *l != "}")
-            .count();
+    at..at + lines[at..].iter().take_while(|l| *l != "}").count()
+}
+
+/// The path of lib.rs, where the doors are.
+fn lib_rs() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("lib.rs")
+}
+
+#[test]
+fn the_doors_are_the_two_in_lib_and_no_counted_command_reaches_a_raw_hand_off() {
+    // #7892, FS-M1b (#7897): the class test trusts a body that calls `crate::answer` to go
+    // through the door, so there is one door for an answer, `answer` in lib.rs, one for work
+    // that answers no command, `off_the_window_background`, and the one hand-off both make,
+    // `handed_off`; none is defined again (by a `fn`, a `use … as` or a `let` closure), and the
+    // unnamed door, `off_the_window`, is gone. No command the gate holds to a number (Model,
+    // Git) reaches a raw `spawn_blocking`, in its own body or in a function it calls of its
+    // file, of one it imports by name, or by path. A function's name is never read from a
+    // comment. One a helper calls in turn is not followed.
+    use crate::off_the_main_thread::{Class, answer_class};
+    let lib = lib_rs();
+    let sources = sources();
+    let unnamed = defined(&sources, "off_the_window");
+    assert!(
+        unnamed.is_empty(),
+        "the unnamed door is back at {unnamed:?}: an answer goes through \
+         `crate::answer(\"<command>\", …)`, under its command's name"
+    );
+    for door in ["answer", "off_the_window_background", "handed_off"] {
+        body_in_lib(&sources, &lib, door);
+    }
+    for door in ["off_the_window_background", "handed_off"] {
+        let at = defined(&sources, door);
+        assert_eq!(at.len(), 1, "`{door}` defined at {at:?}");
+    }
+    let hand_off = body_in_lib(&sources, &lib, "handed_off");
     let commands = commands_in_source();
     // Held to a number: an Unmeasured one is counted where a test drives it, but no number
     // holds it, so what escapes the count cannot pass a gate.
@@ -991,10 +1010,10 @@ fn the_door_is_the_one_off_the_window_and_no_counted_command_reaches_a_raw_hand_
     let mut stray = Vec::new();
     for (file, lines) in &sources {
         for (at, line) in lines.iter().enumerate() {
-            if !code(line).contains("spawn_blocking") {
+            if !line.contains("spawn_blocking") {
                 continue;
             }
-            if *file == lib && (door_at..door_ends).contains(&at) {
+            if *file == lib && hand_off.contains(&at) {
                 continue;
             }
             // A command's own body: only one nothing counts may hand off raw.
@@ -1009,9 +1028,6 @@ fn the_door_is_the_one_off_the_window_and_no_counted_command_reaches_a_raw_hand_
             }
             // A helper's: no command the gate counts may call it, in its file or by its path.
             let Some(helper) = lines[..=at].iter().rev().find_map(|l| {
-                if is_comment(l) {
-                    return None;
-                }
                 let name: String = l
                     .split("fn ")
                     .nth(1)?
@@ -1044,131 +1060,605 @@ fn the_door_is_the_one_off_the_window_and_no_counted_command_reaches_a_raw_hand_
     assert!(
         stray.is_empty(),
         "a raw `spawn_blocking` a command held to a number reaches past the door: hand it to \
-         `crate::off_the_window` first\n{}",
+         `crate::answer(\"<command>\", …)` first\n{}",
         stray.join("\n")
     );
 }
 
-/// The calls of the unnamed door the app still ships (FS-M1b, #7897): each answers as
-/// `unnamed`, so the slow log cannot say which command it was. Only ever lowered.
-const UNNAMED_DOOR_CEILING: usize = 75;
+/// The lines that hand work off raw, `spawn_blocking` on a line the compiler reads, outside the
+/// one hand-off the doors make (`handed_off` in lib.rs), in the files the app ships. FS-M1b
+/// (#7897) moves each to a door: an answer to `crate::answer`, other work to
+/// `crate::off_the_window_background`. Only ever lowered.
+const RAW_HAND_OFF_CEILING: usize = 223;
 
-#[test]
-fn no_more_answers_go_through_the_unnamed_door_than_its_ceiling() {
-    // A call is `off_the_window(` on a line the compiler reads, outside the wrapper's own
-    // definition, in the files the app ships (`sources` leaves the tests' out).
-    let calls: Vec<String> = sources()
-        .iter()
-        .flat_map(|(file, lines)| {
-            lines.iter().enumerate().flat_map(move |(at, line)| {
-                let line = code(line);
-                let found = if line.contains("fn off_the_window") {
-                    0
-                } else {
-                    line.matches("off_the_window(").count()
-                };
-                std::iter::repeat_n(format!("{}:{}", file.display(), at + 1), found)
-            })
-        })
-        .collect();
+/// The commands [`Class::Uncounted`](crate::off_the_main_thread::Class::Uncounted) still holds:
+/// nothing counts what each starts. FS-M1b (#7897) moves each through the door with its ceiling
+/// recorded. Only ever lowered.
+const UNCOUNTED_CEILING: usize = 319;
+
+/// `found`, held to `ceiling` both ways: above it a new one fails, under it the ceiling is
+/// lowered, so it is only ever lowered.
+fn held_to(found: &[String], ceiling: usize, what: &str, fix: &str, constant: &str) {
     assert!(
-        calls.len() <= UNNAMED_DOOR_CEILING,
-        "{} calls of `off_the_window`, above its ceiling of {UNNAMED_DOOR_CEILING}: write a new \
-         one `crate::answer(\"<command>\", …)` with its command's name\n{}",
-        calls.len(),
-        calls.join("\n")
+        found.len() <= ceiling,
+        "{} {what}, above the ceiling of {ceiling}: {fix}\n{}",
+        found.len(),
+        found.join("\n")
     );
     assert!(
-        calls.len() == UNNAMED_DOOR_CEILING,
-        "{} calls of `off_the_window` are left, under its ceiling of {UNNAMED_DOOR_CEILING}: \
-         lower `UNNAMED_DOOR_CEILING` to {0}, and at 0 delete the wrapper, `UNNAMED` and this \
-         test",
-        calls.len()
+        found.len() == ceiling,
+        "{} {what} are left, under the ceiling of {ceiling}: lower `{constant}` to {0}",
+        found.len()
     );
 }
 
-/// Every call of the door, `crate::answer(…)` (or a bare `answer(…)`, in lib.rs alone, where
-/// the door is defined; elsewhere a bare one is a module's own function of that name), in the
-/// files the app ships: where it is (`file:line`), the name it is handed if a string literal,
-/// and the command whose body it is in, if any. The name may sit on the line after the call,
-/// as rustfmt breaks it. The wrapper's own `answer(UNNAMED, …)` in lib.rs is not one.
-fn named_answers() -> Vec<(String, Option<String>, Option<String>)> {
-    let commands = commands_in_source();
-    let lib = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("src")
-        .join("lib.rs");
+#[test]
+fn no_more_raw_hand_offs_than_their_ceiling() {
+    let sources = sources();
+    let lib = lib_rs();
+    let hand_off = body_in_lib(&sources, &lib, "handed_off");
+    let raw: Vec<String> = sources
+        .iter()
+        .flat_map(|(file, lines)| {
+            let hand_off = hand_off.clone();
+            let in_lib = *file == lib;
+            lines
+                .iter()
+                .enumerate()
+                .filter(move |(at, line)| {
+                    line.contains("spawn_blocking") && !(in_lib && hand_off.contains(at))
+                })
+                .map(move |(at, _)| format!("{}:{}", file.display(), at + 1))
+        })
+        .collect();
+    held_to(
+        &raw,
+        RAW_HAND_OFF_CEILING,
+        "raw `spawn_blocking` lines",
+        "hand an answer to `crate::answer(\"<command>\", …)` and other work to \
+         `crate::off_the_window_background`",
+        "RAW_HAND_OFF_CEILING",
+    );
+}
+
+#[test]
+fn no_more_commands_are_uncounted_than_their_ceiling() {
+    use crate::off_the_main_thread::{ANSWER_CLASSES, Class};
+    let uncounted: Vec<String> = ANSWER_CLASSES
+        .iter()
+        .filter(|(class, _)| *class == Class::Uncounted)
+        .flat_map(|(_, commands)| commands.iter().map(|c| (*c).to_owned()))
+        .collect();
+    held_to(
+        &uncounted,
+        UNCOUNTED_CEILING,
+        "commands classed Uncounted",
+        "send a new command's work through `crate::answer(\"<command>\", …)`, and record its \
+         class and ceiling",
+        "UNCOUNTED_CEILING",
+    );
+}
+
+/// One call of a door, as [`calls_of`] finds it.
+#[derive(Debug)]
+struct DoorCall {
+    /// Where it is, `file:line`.
+    at: String,
+    /// Its first argument, if a string literal: the command an answer names, or the job of
+    /// background work.
+    name: Option<String>,
+    /// The command whose body it is in, if any.
+    within: Option<String>,
+    /// Written by a path other than `crate::` (bare, `self::` or `super::`): the rule is the path.
+    bare: bool,
+}
+
+/// Every call of the answer door in `sources`, `crate::answer(…)` ([`calls_of`]).
+fn door_calls(sources: &Sources) -> Vec<DoorCall> {
+    calls_of(sources, "answer")
+}
+
+/// Every call of the background door in `sources`, `crate::off_the_window_background(…)`
+/// ([`calls_of`]).
+fn background_calls(sources: &Sources) -> Vec<DoorCall> {
+    calls_of(sources, "off_the_window_background")
+}
+
+/// Every call in `sources` of `door`, the function of that name lib.rs defines. Its first
+/// argument may sit on the line after the call, as rustfmt breaks it. A call is the door's where
+/// its path reaches the crate's root from the module it is written in ([`reaches_the_root`]):
+/// `crate::door(…)` anywhere and, found for the gates to refuse, `door(…)` and `self::door(…)`
+/// in lib.rs, and `super::door(…)` with as many `super`s as its module is deep. Anywhere else a
+/// bare one is a module's own function of that name, since no file imports the door
+/// ([`door_imports`]).
+fn calls_of(sources: &Sources, door: &str) -> Vec<DoorCall> {
+    let commands = commands_in(sources);
+    let called = format!("{door}(");
     let mut found = Vec::new();
-    for (file, lines) in sources() {
-        let in_lib = file == lib;
+    for (file, lines) in sources {
+        let depths = module_depths(file, lines);
         for (at, line) in lines.iter().enumerate() {
-            let line = code(line);
-            for (from, _) in line.match_indices("answer(") {
-                let (before, crate_path) = match line[..from].strip_suffix("crate::") {
-                    Some(before) => (before, true),
-                    None => (&line[..from], false),
-                };
-                if before
-                    .chars()
-                    .next_back()
-                    .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.' || c == ':')
-                    || !(crate_path || in_lib)
-                {
+            for (from, _) in line.match_indices(&called) {
+                let Some(bare) = reaches_the_root(&line[..from], depths[at]) else {
                     continue;
-                }
-                let rest = line[from + "answer(".len()..].to_owned();
+                };
+                let rest = &line[from + called.len()..];
                 let rest = if rest.trim().is_empty() {
-                    lines.get(at + 1).map(|next| code(next)).unwrap_or_default()
+                    lines.get(at + 1).map_or("", String::as_str)
                 } else {
                     rest
                 };
-                let rest = rest.trim_start();
-                if in_lib && rest.starts_with("UNNAMED") {
-                    continue;
-                }
                 let name = rest
+                    .trim_start()
                     .strip_prefix('"')
                     .and_then(|named| named.split('"').next())
                     .map(str::to_owned);
                 let within = commands
                     .iter()
-                    .find(|c| c.file == file && c.lines.contains(&at))
+                    .find(|c| c.file == *file && c.lines.contains(&at))
                     .map(|c| c.name.clone());
-                found.push((format!("{}:{}", file.display(), at + 1), name, within));
+                found.push(DoorCall {
+                    at: format!("{}:{}", file.display(), at + 1),
+                    name,
+                    within,
+                    bare,
+                });
             }
         }
     }
     found
 }
 
+/// Whether a name written after `before`, in a module `depth` modules below the crate's root,
+/// is the root's item of that name: `Some(false)` written `crate::`, `Some(true)` written by
+/// another path that reaches the root, and `None` where it names something else (a method, a
+/// longer name, another module's item).
+fn reaches_the_root(before: &str, depth: usize) -> Option<bool> {
+    let starts_a_path = |text: &str| {
+        !text
+            .chars()
+            .next_back()
+            .is_some_and(|c| is_ident(c) || c == '.' || c == ':')
+    };
+    if let Some(rest) = before.strip_suffix("crate::") {
+        return starts_a_path(rest).then_some(false);
+    }
+    if let Some(rest) = before.strip_suffix("self::") {
+        return (depth == 0 && starts_a_path(rest)).then_some(true);
+    }
+    let mut rest = before;
+    let mut up = 0;
+    while let Some(less) = rest.strip_suffix("super::") {
+        rest = less;
+        up += 1;
+    }
+    (up == depth && starts_a_path(rest)).then_some(true)
+}
+
+/// How many modules below the crate's root each of `lines`, `file`'s, is written in: its file's
+/// depth under `src/` (lib.rs 0, `a.rs` and `a/mod.rs` 1, `a/b.rs` 2), and one more inside each
+/// inline `mod … {`, closed by the `}` at its indent, as rustfmt lays one out.
+fn module_depths(file: &Path, lines: &[String]) -> Vec<usize> {
+    let under_src: Vec<&std::ffi::OsStr> = file
+        .components()
+        .map(|part| part.as_os_str())
+        .skip_while(|part| *part != "src")
+        .skip(1)
+        .collect();
+    let of_file = match under_src.last() {
+        Some(name) if under_src.len() == 1 && *name == "lib.rs" => 0,
+        Some(name) if *name == "mod.rs" => under_src.len() - 1,
+        _ => under_src.len(),
+    };
+    let mut open: Vec<usize> = Vec::new();
+    lines
+        .iter()
+        .map(|line| {
+            let indent = line.len() - line.trim_start().len();
+            let trimmed = line.trim();
+            if open.last() == Some(&indent) && trimmed.starts_with('}') {
+                open.pop();
+                return of_file + open.len() + 1;
+            }
+            let depth = of_file + open.len();
+            let item = ["pub(crate) ", "pub(super) ", "pub "]
+                .iter()
+                .find_map(|vis| trimmed.strip_prefix(vis))
+                .unwrap_or(trimmed);
+            if item.starts_with("mod ") && item.ends_with('{') {
+                open.push(indent);
+            }
+            depth
+        })
+        .collect()
+}
+
+/// What is wrong with each of `calls` of the background door: written by a path other than
+/// `crate::`, in a command's body (an answer, which only `crate::answer` tells), a job not
+/// written as a string literal, or one named for a command `registered`, which would read as
+/// that command's.
+fn misjobbed(calls: &[DoorCall], registered: &[&str]) -> Vec<String> {
+    calls
+        .iter()
+        .filter_map(|call| {
+            let at = &call.at;
+            match (&call.name, &call.within) {
+                _ if call.bare => Some(format!(
+                    "{at}: write it `crate::off_the_window_background(…)`"
+                )),
+                (_, Some(command)) => Some(format!(
+                    "{at}: background work in `{command}`'s body: an answer goes through \
+                     `crate::answer(\"{command}\", …)`"
+                )),
+                (None, None) => Some(format!(
+                    "{at}: its job is not a string literal: write it \
+                     `crate::off_the_window_background(\"<job>\", …)`"
+                )),
+                (Some(job), None) if registered.contains(&job.as_str()) => Some(format!(
+                    "{at}: `{job}` is a command's name: name the job for its work"
+                )),
+                (Some(_), None) => None,
+            }
+        })
+        .collect()
+}
+
+/// What is wrong with each of `calls`: written by a path other than `crate::`, a name not
+/// written as a string literal, a call outside every command's body (the class test reads only
+/// a command's own body, so a door in a helper is a hand-off it cannot see), the name of a
+/// command other than the one whose body it is in, or of no command `registered`.
+fn misnamed(calls: &[DoorCall], registered: &[&str]) -> Vec<String> {
+    calls
+        .iter()
+        .filter_map(|call| {
+            let at = &call.at;
+            match (&call.name, &call.within) {
+                _ if call.bare => Some(format!("{at}: write the door `crate::answer(…)`")),
+                (None, _) => Some(format!(
+                    "{at}: its command's name is not a string literal: write it \
+                     `crate::answer(\"<command>\", …)`"
+                )),
+                (Some(_), None) => Some(format!("{at}: call the door from the command's own body")),
+                (Some(name), Some(command)) if command != name => {
+                    Some(format!("{at}: `{name}` answers `{command}`"))
+                }
+                (Some(name), _) if !registered.contains(&name.as_str()) => {
+                    Some(format!("{at}: `{name}` is no registered command"))
+                }
+                _ => None,
+            }
+        })
+        .collect()
+}
+
 #[test]
 fn every_answer_is_named_for_the_command_it_answers() {
     // FS-M1b (#7897): the slow log tells an answer by the name it is handed, so a misspelled
     // one, or one copied from the command above, is a cost told under the wrong command. In a
-    // command's own body it is that command's name; anywhere else it is a registered one. A
+    // command's own body it is that command's name, and it is in no other place (R0): the class
+    // test reads a command's own body, so a door in a helper would hide a hand-off from it. A
     // name the scan cannot read, one not written as a string literal, is not checked, so it
     // fails too.
-    let registered = registered();
-    let named = named_answers();
+    let calls = door_calls(&sources());
     assert!(
-        !named.is_empty(),
-        "no named answer found: the scan is wrong"
+        calls.len() > 400,
+        "{} calls of the door: the scan is wrong",
+        calls.len()
     );
-    let wrong: Vec<String> = named
-        .iter()
-        .filter_map(|(at, name, within)| match (name, within) {
-            (None, _) => Some(format!(
-                "{at}: its command's name is not a string literal: write it `crate::answer(\"<command>\", …)`"
-            )),
-            (Some(name), Some(command)) if command != name => {
-                Some(format!("{at}: `{name}` answers `{command}`"))
-            }
-            (Some(name), _) if !registered.contains(&name.as_str()) => {
-                Some(format!("{at}: `{name}` is no registered command"))
-            }
-            _ => None,
-        })
-        .collect();
+    let wrong = misnamed(&calls, &registered());
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Each `use` in `sources` that brings a door into scope, as `file:line`: `use crate::answer`
+/// (`as` anything), or `answer` (or `*`) in a `use crate::{…}` list, over several lines too, and
+/// the same of `off_the_window_background`. A path that reaches the crate's root another way
+/// counts as `crate::` ([`reaches_the_root`]): `super::` as many times as its module is deep, or
+/// `self::` in lib.rs. A bare call of a door outside lib.rs is then never the door, so the door
+/// is called by its path.
+fn door_imports(sources: &Sources) -> Vec<String> {
+    let mut found = Vec::new();
+    for (file, lines) in sources {
+        let depths = module_depths(file, lines);
+        let mut statement: Option<(usize, String)> = None;
+        for (at, line) in lines.iter().enumerate() {
+            let trimmed = line.trim_start();
+            if statement.is_none() {
+                let after = ["pub(crate) ", "pub(super) ", "pub "]
+                    .iter()
+                    .find_map(|vis| trimmed.strip_prefix(vis))
+                    .unwrap_or(trimmed);
+                if let Some(path) = after.strip_prefix("use ") {
+                    statement = Some((at, path.to_owned()));
+                }
+            } else if let Some((_, text)) = statement.as_mut() {
+                text.push(' ');
+                text.push_str(trimmed);
+            }
+            let Some((from, text)) = statement.take_if(|(_, text)| text.contains(';')) else {
+                continue;
+            };
+            if imports_the_door(&text, depths[from]) {
+                found.push(format!("{}:{}", file.display(), from + 1));
+            }
+        }
+    }
+    found
+}
+
+/// Whether the path of a `use` (what follows `use `), written in a module `depth` modules below
+/// the crate's root, brings `crate::answer` or `crate::off_the_window_background` into scope.
+fn imports_the_door(path: &str, depth: usize) -> bool {
+    let whole = path.trim();
+    let path = whole
+        .strip_prefix("crate::")
+        .or_else(|| whole.strip_prefix("self::"))
+        .unwrap_or(whole)
+        .trim_start_matches("super::");
+    let prefix = &whole[..whole.len() - path.len()];
+    if prefix.is_empty() || reaches_the_root(prefix, depth).is_none() {
+        return false;
+    }
+    let named = |item: &str| {
+        let item = item.trim().trim_end_matches(';').trim();
+        item == "*"
+            || ["answer", "off_the_window_background"]
+                .iter()
+                .any(|door| item == *door || item.starts_with(&format!("{door} as ")))
+    };
+    let Some(list) = path.trim_start().strip_prefix('{') else {
+        return named(path);
+    };
+    // The list's own items, at its top level: `a::{answer}` names another module's.
+    let mut depth = 0;
+    let mut item = String::new();
+    for c in list.chars() {
+        match c {
+            '{' => depth += 1,
+            '}' if depth == 0 => break,
+            '}' => depth -= 1,
+            ',' if depth == 0 => {
+                if named(&item) {
+                    return true;
+                }
+                item.clear();
+                continue;
+            }
+            _ => {}
+        }
+        item.push(c);
+    }
+    named(&item)
+}
+
+#[test]
+fn no_shipped_file_imports_the_door() {
+    // Review of #8101: a file that wrote `use crate::answer;` and then `answer(<name>, …)` would
+    // escape the name gate, which reads a bare `answer(` outside lib.rs as a module's own.
+    let imports = door_imports(&sources());
+    assert!(
+        imports.is_empty(),
+        "a door imported: call it by its path, `crate::answer(…)` or \
+         `crate::off_the_window_background(…)`\n{}",
+        imports.join("\n")
+    );
+}
+
+/// `files`, each a path and its text, as [`sources`] would read them.
+fn fixture(files: &[(&str, &str)]) -> Vec<(std::path::PathBuf, Vec<String>)> {
+    files
+        .iter()
+        .map(|(path, text)| {
+            let lines: Vec<String> = text.lines().map(str::to_owned).collect();
+            (std::path::PathBuf::from(path), code_of(&lines))
+        })
+        .collect()
+}
+
+#[test]
+fn the_name_gate_refuses_each_way_a_call_can_be_misnamed_and_passes_the_rest() {
+    let sources = fixture(&[
+        (
+            "src/lib.rs",
+            "async fn answer<T>(command: &'static str) {}\n\
+             #[tauri::command]\n\
+             async fn lib_read() -> R {\n\
+             \x20   crate::answer(\"lib_read\", \"reading\", work).await\n\
+             }\n\
+             #[tauri::command]\n\
+             async fn lib_bare() -> R {\n\
+             \x20   answer(\"lib_bare\", \"reading\", work).await\n\
+             \x20   self::answer(\"lib_bare\", \"reading\", work).await\n\
+             }\n",
+        ),
+        (
+            "src/a.rs",
+            "#[tauri::command]\n\
+             async fn read_a() -> R {\n\
+             \x20   crate::answer(\n\
+             \x20       \"read_a\",\n\
+             \x20       \"reading\",\n\
+             \x20   )\n\
+             }\n\
+             #[tauri::command]\n\
+             async fn read_b() -> R {\n\
+             \x20   crate::answer(\"read_a\", \"reading\", work).await\n\
+             }\n\
+             #[tauri::command]\n\
+             async fn read_c() -> R {\n\
+             \x20   crate::answer(NAME, \"reading\", work).await\n\
+             }\n\
+             #[tauri::command]\n\
+             async fn read_d() -> R {\n\
+             \x20   crate::answer(\"read_d\", \"reading\", work).await\n\
+             \x20   super::answer(\"read_d\", \"reading\", work).await\n\
+             }\n\
+             fn helper() {\n\
+             \x20   crate::answer(\"read_a\", \"reading\", work);\n\
+             \x20   answer(\"its_own\", 1);\n\
+             \x20   self::answer(\"its_own\", 1);\n\
+             \x20   host.answer(\"its_own\");\n\
+             \x20   the_answer(\"its_own\");\n\
+             \x20   other_crate::answer(\"its_own\");\n\
+             \x20   // crate::answer(\"in_a_comment\", …)\n\
+             }\n\
+             mod inner {\n\
+             \x20   fn helper() {\n\
+             \x20       super::answer(\"its_files\", 1);\n\
+             \x20       super::super::answer(\"read_a\", \"reading\", work);\n\
+             \x20   }\n\
+             }\n",
+        ),
+        (
+            "src/a/b.rs",
+            "fn helper() {\n\
+             \x20   super::answer(\"its_parents\", 1);\n\
+             \x20   super::super::answer(\"read_a\", \"reading\", work);\n\
+             }\n",
+        ),
+    ]);
+    let calls = door_calls(&sources);
+    // `read_d` is a command, but none the window can invoke.
+    let wrong = misnamed(
+        &calls,
+        &["lib_read", "lib_bare", "read_a", "read_b", "read_c"],
+    );
+    assert_eq!(
+        wrong,
+        [
+            "src/lib.rs:8: write the door `crate::answer(…)`",
+            "src/lib.rs:9: write the door `crate::answer(…)`",
+            "src/a.rs:10: `read_a` answers `read_b`",
+            "src/a.rs:14: its command's name is not a string literal: write it \
+             `crate::answer(\"<command>\", …)`",
+            "src/a.rs:18: `read_d` is no registered command",
+            "src/a.rs:19: write the door `crate::answer(…)`",
+            "src/a.rs:22: call the door from the command's own body",
+            "src/a.rs:33: write the door `crate::answer(…)`",
+            "src/a/b.rs:3: write the door `crate::answer(…)`",
+        ]
+    );
+    // Found: the three in lib.rs, the one broken over lines, the five in a.rs's bodies and
+    // helper, and the two that climb to the root; a module's own `answer` (bare, `self::` or one
+    // `super::` up from a module two deep), a method and a longer name are not the door.
+    assert_eq!(calls.len(), 11, "{calls:?}");
+}
+
+#[test]
+fn the_background_gate_refuses_an_answer_hidden_as_background_work_and_passes_the_rest() {
+    // FS-M1b R0 (#7897): `off_the_window_background`'s span is read by no answer, so a command
+    // whose work went through it would be told nowhere, and a job named for a command would read
+    // as one. It is for work no command answers with: outside every command's body, under a job
+    // named for the work.
+    let sources = fixture(&[
+        (
+            "src/lib.rs",
+            "async fn off_the_window_background<T>(job: &'static str) {}\n\
+             fn watch() {\n\
+             \x20   off_the_window_background(\"a_watch\", \"looking\", work);\n\
+             }\n",
+        ),
+        (
+            "src/a.rs",
+            "#[tauri::command]\n\
+             async fn read_a() -> R {\n\
+             \x20   crate::off_the_window_background(\"a_job\", \"reading\", work).await\n\
+             }\n\
+             fn timer() {\n\
+             \x20   crate::off_the_window_background(\"pools_followed\", \"following\", work);\n\
+             \x20   crate::off_the_window_background(\"read_a\", \"reading\", work);\n\
+             \x20   crate::off_the_window_background(JOB, \"reading\", work);\n\
+             \x20   crate::off_the_window_background(\n\
+             \x20       \"runners_drained\",\n\
+             \x20       \"draining\",\n\
+             \x20   );\n\
+             \x20   super::off_the_window_background(\"a_timer\", \"looking\", work);\n\
+             \x20   off_the_window_background(\"its_own\", 1);\n\
+             \x20   // crate::off_the_window_background(\"read_a\", …)\n\
+             }\n",
+        ),
+    ]);
+    let calls = background_calls(&sources);
+    assert_eq!(
+        misjobbed(&calls, &["read_a"]),
+        [
+            "src/lib.rs:3: write it `crate::off_the_window_background(…)`",
+            "src/a.rs:3: background work in `read_a`'s body: an answer goes through \
+             `crate::answer(\"read_a\", …)`",
+            "src/a.rs:7: `read_a` is a command's name: name the job for its work",
+            "src/a.rs:8: its job is not a string literal: write it \
+             `crate::off_the_window_background(\"<job>\", …)`",
+            "src/a.rs:13: write it `crate::off_the_window_background(…)`",
+        ]
+    );
+    assert_eq!(calls.len(), 7, "{calls:?}");
+}
+
+#[test]
+fn background_work_answers_no_command_and_is_named_for_none() {
+    let calls = background_calls(&sources());
+    assert!(
+        calls.len() >= 2,
+        "{} calls of the background door: the scan is wrong",
+        calls.len()
+    );
+    let wrong = misjobbed(&calls, &registered());
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn an_import_of_the_door_is_found_however_the_use_is_written() {
+    let sources = fixture(&[
+        (
+            "src/a.rs",
+            "use crate::answer;\n\
+             use crate::answer as door;\n\
+             pub(crate) use crate::{planes, answer};\n\
+             use crate::{\n\
+             \x20   planes::Planes,\n\
+             \x20   answer,\n\
+             };\n\
+             use crate::*;\n\
+             use crate::poolsignin::answer;\n\
+             use crate::{poolsignin::{answer}, planes};\n\
+             use crate::answer_class;\n\
+             use crate::{answered, answers};\n\
+             // use crate::answer;\n\
+             use super::answer;\n\
+             use super::*;\n\
+             use super::{planes, answer};\n\
+             use self::answer;\n\
+             use crate::off_the_window_background;\n\
+             mod inner {\n\
+             \x20   use super::*;\n\
+             \x20   use super::answer;\n\
+             \x20   use super::super::answer;\n\
+             }\n",
+        ),
+        (
+            "src/a/b.rs",
+            "use super::*;\n\
+             use super::answer;\n\
+             use super::super::*;\n",
+        ),
+        ("src/lib.rs", "use self::answer as door;\n"),
+    ]);
+    assert_eq!(
+        door_imports(&sources),
+        [
+            "src/a.rs:1",
+            "src/a.rs:2",
+            "src/a.rs:3",
+            "src/a.rs:4",
+            "src/a.rs:8",
+            "src/a.rs:14",
+            "src/a.rs:15",
+            "src/a.rs:16",
+            "src/a.rs:18",
+            "src/a.rs:22",
+            "src/a/b.rs:3",
+            "src/lib.rs:1",
+        ]
+    );
 }
 
 /// A project with its manifest and nothing else: a chat starts in it without a sandbox.
@@ -1486,72 +1976,146 @@ fn what_types_into_a_chat_on_the_windows_thread_waits_on_its_lane_no_longer_than
     );
 }
 
-/// Whether `line` is a comment, which names nothing the compiler reads: nothing is left of it
-/// once its comments are cut ([`code`]).
-fn is_comment(line: &str) -> bool {
-    code(line).trim().is_empty()
+/// What of each of `lines`, one file's, the compiler reads: every comment cut, `//` and
+/// `/* … */`, nested and over several lines too, and every string kept whole, plain, byte or raw
+/// (`r#"…"#`), over several lines too, so what looks like a comment in one is kept. A char
+/// literal (`'"'`, `'\''`) is kept whole; a lifetime (`'a`) is not one. A block comment cut from
+/// within a line leaves a space.
+fn code_of(lines: &[String]) -> Vec<String> {
+    /// Where the scan is: in code, `depth` block comments deep, in a string, or in a raw string
+    /// closed by `"` and that many `#`.
+    #[derive(Clone, Copy)]
+    enum In {
+        Code,
+        Comment { depth: usize },
+        Text,
+        Raw { hashes: usize },
+    }
+    let mut state = In::Code;
+    lines
+        .iter()
+        .map(|line| {
+            let chars: Vec<char> = line.chars().collect();
+            let mut kept = String::with_capacity(line.len());
+            let mut at = 0;
+            while at < chars.len() {
+                let (c, next) = (chars[at], chars.get(at + 1).copied());
+                match state {
+                    In::Comment { depth } => {
+                        at += 1;
+                        match (c, next) {
+                            ('/', Some('*')) => {
+                                at += 1;
+                                state = In::Comment { depth: depth + 1 };
+                            }
+                            ('*', Some('/')) => {
+                                at += 1;
+                                state = if depth == 1 {
+                                    kept.push(' ');
+                                    In::Code
+                                } else {
+                                    In::Comment { depth: depth - 1 }
+                                };
+                            }
+                            _ => {}
+                        }
+                    }
+                    In::Text => {
+                        kept.push(c);
+                        at += 1;
+                        match c {
+                            '\\' => {
+                                kept.extend(next);
+                                at += 1;
+                            }
+                            '"' => state = In::Code,
+                            _ => {}
+                        }
+                    }
+                    In::Raw { hashes } => {
+                        kept.push(c);
+                        at += 1;
+                        let closes = chars
+                            .get(at..at + hashes)
+                            .is_some_and(|after| after.iter().all(|h| *h == '#'));
+                        if c == '"' && closes {
+                            kept.extend(&chars[at..at + hashes]);
+                            at += hashes;
+                            state = In::Code;
+                        }
+                    }
+                    In::Code => match (c, next) {
+                        ('/', Some('/')) => break,
+                        ('/', Some('*')) => {
+                            at += 2;
+                            state = In::Comment { depth: 1 };
+                        }
+                        ('"', _) => {
+                            kept.push(c);
+                            at += 1;
+                            state = In::Text;
+                        }
+                        ('r', Some('"' | '#')) if !ends_a_name(&chars, at) => {
+                            let hashes = chars[at + 1..].iter().take_while(|h| **h == '#').count();
+                            if chars.get(at + 1 + hashes) == Some(&'"') {
+                                kept.extend(&chars[at..at + 2 + hashes]);
+                                at += 2 + hashes;
+                                state = In::Raw { hashes };
+                            } else {
+                                // A raw identifier, `r#type`.
+                                kept.push(c);
+                                at += 1;
+                            }
+                        }
+                        // A char literal, kept whole; a lifetime `'a` is not one.
+                        ('\'', _) => {
+                            kept.push(c);
+                            at += 1;
+                            let length = match &chars[at..(at + 3).min(chars.len())] {
+                                ['\\', _, '\''] => 3,
+                                [_, '\'', ..] => 2,
+                                _ => 0,
+                            };
+                            kept.extend(&chars[at..at + length]);
+                            at += length;
+                        }
+                        _ => {
+                            kept.push(c);
+                            at += 1;
+                        }
+                    },
+                }
+            }
+            kept
+        })
+        .collect()
 }
 
-/// What of `line` the compiler reads: its `//` comment cut, leading or trailing, and each
-/// `/* … */` on it. A `//` or `/*` inside a string or a char literal is not a comment. A block
-/// comment is followed on its own line only: an unclosed one ends the line, and the app's
-/// sources write none over several.
-fn code(line: &str) -> String {
-    let mut kept = String::with_capacity(line.len());
-    let mut chars = line.chars().peekable();
-    let mut in_string = false;
-    while let Some(c) = chars.next() {
-        if in_string {
-            kept.push(c);
-            match c {
-                '\\' => kept.extend(chars.next()),
-                '"' => in_string = false,
-                _ => {}
-            }
-            continue;
-        }
-        match (c, chars.peek()) {
-            ('/', Some('/')) => break,
-            ('/', Some('*')) => {
-                chars.next();
-                let mut last = ' ';
-                for c in chars.by_ref() {
-                    if last == '*' && c == '/' {
-                        break;
-                    }
-                    last = c;
-                }
-                kept.push(' ');
-            }
-            ('"', _) => {
-                in_string = true;
-                kept.push(c);
-            }
-            // A char literal, `'"'` or `'\''`, kept whole; a lifetime `'a` is not one.
-            ('\'', _) => {
-                kept.push(c);
-                let ahead: Vec<char> = chars.clone().take(3).collect();
-                let length = match ahead.as_slice() {
-                    ['\\', _, '\'', ..] => 3,
-                    [_, '\'', ..] => 2,
-                    _ => 0,
-                };
-                kept.extend(chars.by_ref().take(length));
-            }
-            _ => kept.push(c),
-        }
+/// Whether the `r` at `at` in `chars` ends a longer name, so begins no raw string: what comes
+/// before it is part of a name, other than a `b` that begins one itself (`br"…"`).
+fn ends_a_name(chars: &[char], at: usize) -> bool {
+    match at.checked_sub(1).map(|before| chars[before]) {
+        Some('b') => at
+            .checked_sub(2)
+            .is_some_and(|before| is_ident(chars[before])),
+        Some(before) => is_ident(before),
+        None => false,
     }
-    kept
+}
+
+/// What [`code_of`] keeps of `text`'s lines, joined again.
+fn code(text: &str) -> String {
+    let lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    code_of(&lines).join("\n")
 }
 
 #[test]
 fn a_comment_is_cut_from_a_line_wherever_it_is_and_a_string_keeps_what_looks_like_one() {
-    assert!(is_comment("    // crate::answer(\"x\", …)"));
-    assert!(is_comment("/* off_the_window( */"));
-    assert!(is_comment(""));
+    assert_eq!(code("    // crate::answer(\"x\", …)").trim(), "");
+    assert_eq!(code("/* off_the_window( */"), " ");
     assert_eq!(code("work(); // off_the_window("), "work(); ");
     assert_eq!(code("a /* answer( */ b"), "a   b");
-    assert_eq!(code("a /* answer("), "a  ");
+    assert_eq!(code("a /* answer("), "a ");
     assert_eq!(
         code("go(\"https://x\", '\"'); // y"),
         "go(\"https://x\", '\"'); "
@@ -1564,36 +2128,76 @@ fn a_comment_is_cut_from_a_line_wherever_it_is_and_a_string_keeps_what_looks_lik
     assert_eq!(code("let q = '\\''; // z"), "let q = '\\''; ");
 }
 
+#[test]
+fn a_nested_comment_ends_at_its_own_close_and_a_raw_string_at_its_own_quote() {
+    // Review of #8101: a nested block comment ended at its first `*/`, and a raw string's `"`
+    // let a `//` in it cut real code.
+    assert_eq!(code("a /* x /* answer( */ spawn_blocking */ b"), "a   b");
+    assert_eq!(
+        code("say(r#\"a \"b // c\"#); go(); // d"),
+        "say(r#\"a \"b // c\"#); go(); "
+    );
+    assert_eq!(code("br\"x // y\" z // w"), "br\"x // y\" z ");
+    assert_eq!(code("r##\"a \"# b\"## c"), "r##\"a \"# b\"## c");
+    // A raw identifier, and a name ending in `r` before a string, begin none.
+    assert_eq!(code("let r#type = bar; // x"), "let r#type = bar; ");
+    assert_eq!(code("for\"x\" // y"), "for\"x\" ");
+    // Over several lines: a comment, a nested one, a string continued and a raw one.
+    assert_eq!(
+        code("a /* one\nanswer( /* two */\nspawn_blocking */ b\nc"),
+        "a \n\n  b\nc"
+    );
+    assert_eq!(
+        code("say(\"one \\\nanswer( // two\"); // three\nd"),
+        "say(\"one \\\nanswer( // two\"); \nd"
+    );
+    assert_eq!(
+        code("const S: &str = r#\"one\n// two \"\nthree\"#; // four\ne"),
+        "const S: &str = r#\"one\n// two \"\nthree\"#; \ne"
+    );
+}
+
+/// Whether `c` may be part of a Rust name.
+fn is_ident(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
 /// Whether `text` holds `word` as a word: not inside a longer name.
 fn has_word(text: &str, word: &str) -> bool {
     text.match_indices(word).any(|(at, _)| {
-        let ident = |c: char| c.is_alphanumeric() || c == '_';
-        !text[..at].chars().next_back().is_some_and(ident)
-            && !text[at + word.len()..].chars().next().is_some_and(ident)
+        !text[..at].chars().next_back().is_some_and(is_ident)
+            && !text[at + word.len()..].chars().next().is_some_and(is_ident)
     })
 }
 
 /// Whether a command's `body` hands its work to the door alone: it calls `crate::answer(…)`,
-/// `answer(…)` as lib.rs names it, or its wrapper `off_the_window`, and no raw `spawn_blocking`.
-/// A method `.answer(` or a longer name ending in `answer(` is not the door.
+/// the one way the door is written ([`misnamed`], [`door_imports`]), and no raw
+/// `spawn_blocking`. A longer path ending in `crate::answer(` is not the door.
 fn through_the_door(body: &str) -> bool {
-    let the_door = body.match_indices("answer(").any(|(at, _)| {
-        let before = body[..at].trim_end_matches("crate::");
-        !before
+    let the_door = body.match_indices("crate::answer(").any(|(at, _)| {
+        !body[..at]
             .chars()
             .next_back()
-            .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.' || c == ':')
+            .is_some_and(|c| is_ident(c) || c == ':')
     });
-    (body.contains("off_the_window") || the_door) && !body.contains("spawn_blocking")
+    the_door && !body.contains("spawn_blocking")
 }
 
 #[test]
-fn a_bare_call_of_the_door_counts_as_through_it_and_a_method_of_that_name_does_not() {
+fn only_a_call_of_the_door_by_its_path_counts_as_through_it() {
     assert!(through_the_door("crate::answer(\"x\", move || work())"));
     assert!(through_the_door(
+        "let said = crate::answer(\"x\", move || work()).await;"
+    ));
+    assert!(!through_the_door(
         "let said = answer(\"x\", move || work()).await;"
     ));
     assert!(!through_the_door("let said = host.answer(request);"));
     assert!(!through_the_door("let said = the_answer(request);"));
-    assert!(!through_the_door("answer(\"x\", || spawn_blocking(work))"));
+    assert!(!through_the_door(
+        "let said = other_crate::answer(request);"
+    ));
+    assert!(!through_the_door(
+        "crate::answer(\"x\", || spawn_blocking(work))"
+    ));
 }

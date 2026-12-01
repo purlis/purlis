@@ -67,6 +67,9 @@ export function useRowTip(
    *  each goes, for a row whose tip is known only then (`useListRowTip`): the row listens for
    *  both whether or not it has a tip yet. */
   attend?: Attend,
+  /** It stands under its row by the pointer (over it at the window's foot), never on the row:
+   *  a list's row's tip to the pointer (`tipToPointer` on `ListRow`, R-339). */
+  under = false,
 ): RowTipped {
   // Where the pointer rested as the delay ran out (its x in the window), while it is shown.
   const [pointed, setPointed] = useState<number | null>(null);
@@ -151,7 +154,13 @@ export function useRowTip(
           {/* The keyboard coming to the row brings back a tooltip Esc took down (#5038). */}
           <KeyboardComes on={byKeyboard} onCome={() => setDismissed(false)} />
           {has && (pointed !== null || byKeyboard) && !dismissed && (
-            <Shown openedAt={pointed} stay={stay} leaving={leaving} onEscape={dismiss}>
+            <Shown
+              openedAt={pointed}
+              under={under}
+              stay={stay}
+              leaving={leaving}
+              onEscape={dismiss}
+            >
               {tip}
             </Shown>
           )}
@@ -207,7 +216,11 @@ function KeyboardAttends({ on, attend }: { on: boolean; attend: Attend }) {
  * on it, and while the keyboard is on it, then again as the line's size or words change, until
  * both have gone. Drawing a list measures no line, so it forces no layout before its frame.
  */
-export function useListRowTip(tip: Tip | undefined): {
+export function useListRowTip(
+  tip: Tip | undefined,
+  /** The row's own `tip` shows to the pointer alone (`tipToPointer` on `ListRow`, D13.5). */
+  pointerOnly = false,
+): {
   tipped: RowTipped;
   hold: (content: ReactNode) => ReactNode;
 } {
@@ -263,7 +276,13 @@ export function useListRowTip(tip: Tip | undefined): {
       watching.current = null;
     };
   }, [attended, watch]);
-  const tipped = useRowTip(own ? tip : cut, false, own || !lined ? undefined : attend);
+  const toPointer = own && pointerOnly;
+  const tipped = useRowTip(
+    own ? tip : cut,
+    toPointer,
+    own || !lined ? undefined : attend,
+    toPointer,
+  );
   return {
     tipped,
     hold: (content) => <RowCutWords.Provider value={told}>{content}</RowCutWords.Provider>,
@@ -288,6 +307,7 @@ interface Place {
  */
 function Shown({
   openedAt,
+  under,
   stay,
   leaving,
   onEscape,
@@ -295,6 +315,9 @@ function Shown({
 }: {
   /** The pointer's x in the window, where the pointer opened it; read as it opens. */
   openedAt: number | null;
+  /** It stands under its row by the pointer (over it at the window's foot), never on the row
+   *  (`tipToPointer`, R-339): a tip beside a line at the pointer is drawn across the row. */
+  under: boolean;
   /** The pointer is on the tooltip, or back on its row: it stays (WCAG 1.4.13, hoverable). */
   stay: () => void;
   /** The pointer has left the tooltip for anything but its row: it goes unless it comes back. */
@@ -311,6 +334,16 @@ function Shown({
     setPlace(placeOf(anchor.current, scope, opened.current));
   }, [scope]);
   useEffect(() => onTooltipEscape(() => flushSync(onEscape)), [onEscape]);
+  // **One row tip at a time** (R-339): this one, once up, takes down whichever was.
+  useLayoutEffect(() => {
+    const takeDown = () => onEscape();
+    const was = rowTipShown;
+    rowTipShown = takeDown;
+    was?.();
+    return () => {
+      if (rowTipShown === takeDown) rowTipShown = null;
+    };
+  }, [onEscape]);
   // **The tooltip is the row's description while it is shown**, as every tooltip is its
   // target's: the row is drawn by its collection, so its row hears it (below).
   const fallback = useId();
@@ -343,6 +376,7 @@ function Shown({
       {placed && (
         <AnchoredTooltip
           anchor={anchor}
+          side={under ? "bottom" : "end"}
           tooltipRef={tooltip}
           onPointerEnter={stay}
           onPointerLeave={(event) => {
@@ -357,6 +391,13 @@ function Shown({
     </>
   );
 }
+
+/**
+ * **The row tip that is up**, across the window (R-339): what takes it down, as Esc does, until
+ * the pointer rests on its row again or the keyboard comes back to it. A row tip that comes up
+ * takes it down, so no list ever shows two.
+ */
+let rowTipShown: (() => void) | null = null;
 
 /** The row's element `inside` is drawn in: the family's root of the row's scope. */
 const rowAround = (inside: Element | null | undefined, scope: string): Element | null =>

@@ -13,12 +13,12 @@ import { READ_AGAIN_MS } from "./finishRows";
 import { panes } from "./countedPane.testkit";
 import { countReactsCommits } from "./reactCommits.testkit";
 import { stripNamed } from "./test-strips";
-import { shareTheReads } from "./sharedReads";
+import { followTheLanes } from "./reads";
 
-// As `main.tsx` wires them: the lanes, then the sharing outermost, so a read asked by several
-// parts at once is counted as the one ask the core is sent.
+// As `main.tsx` wires them: the lanes, then the store's following of them (`reads.ts`), so a
+// read asked by several parts at once is counted as the one ask the core is sent.
 keepTheirOrder();
-shareTheReads();
+followTheLanes();
 
 /**
  * **What the window listens for, and what it asks the core for the things that happen to it
@@ -139,7 +139,10 @@ type Measured = {
 /**
  * **What the window holds and asks now: the baseline** (2026-11-28, on main at 028585af1e; the
  * listeners, a pane given a chat and a chat started lowered by W1, #7909; `sandbox_state` by
- * W0, #7908). Measured as `main.tsx` wires the window, the reads of `SHARED_READS` shared.
+ * W0, #7908). Measured as `main.tsx` wires the window, its reads in the window's one store
+ * (`reads.ts`, W4a, #7912), which moved none of these: each moment's `sandbox_state`, and the
+ * older sandbox's two reads, were one ask already. Its store is what holds them there: with a key
+ * of each reader's own, a focus asks `sandbox_state` five times.
  *
  * - **Listeners:** 75, one for each of 75 events: the window's one listener per event
  *   (`here.ts`, W1). Before it, 219: `plane-changed` was held 24 times, `chat-events` 7,
@@ -147,7 +150,7 @@ type Measured = {
  *   chats).
  * - **A focus:** 13 asks, among them the asks, the saving rows, the alerts and the sandbox's
  *   standing, `sandbox_state` once. Before W0, 16: four sandbox notices each asked it at once,
- *   now one ask they share (`sharedReads.ts`).
+ *   now one ask they share (`reads.ts`).
  * - **`plane-changed`:** each kind reads what holds its answer. `settings` costs 16 asks
  *   (`extensions_on` twice; `sandbox_state` once, four times before W0); `git` 5, the last
  *   4.5 s after it; a change the core could not place 29, every reader's (32 before W0).
@@ -159,16 +162,17 @@ type Measured = {
  *   names only the chat that ended (C3, #7903); before it, every chat the window knew of, 50 at
  *   50 chats. The core answers each read with the named chats' finishes, a new one for the chat
  *   that ended, so a read the window took for short would show here as the chat named again.
- * - **A pane given another chat** (a press on its tab): 13 asks. The terminal is kept and the
- *   chat's notices are mounted anew, by the chat (`ChatNotices`, #1486): the reads of the
- *   notices' own, the slow log's trivial per-chat reads (`chat_hibernated` twice), and the gauge
- *   twice. Before W1, 33: each notice's ten listens and ten unlistens too, which the window's
- *   one listener per event keeps through the notices' remount.
- * - **A chat started** from a split: 39 asks, the picker's reads, the start, and two panes'
- *   notices, the new chat's and the first chat's, which the split mounts again beside it. Before
- *   W1, 70: the 30 more were the notices' 20 listens and 10 unlistens. The two panes'
- *   `signing_waiting`, shared since H6, is one ask: counted twice until W0 measured the window
- *   with its reads shared.
+ * - **A pane given another chat** (a press on its tab): 12 asks. The terminal is kept and the
+ *   chat's notices are mounted anew, by the chat (`ChatNotices`, #1486): each notice's read once,
+ *   in the window's store (`reads.ts`, W4b, #7913), no listen, and the gauge twice. Before W4b,
+ *   13: the hibernated band and the hibernated screen under it each read `chat_hibernated`, now
+ *   one key they share. Before W1, 33: each notice's ten listens and ten unlistens too, which the
+ *   window's one listener per event keeps through the notices' remount.
+ * - **A chat started** from a split: 38 asks, the picker's reads, the start, the step it is on
+ *   (`start_chat_step`, asked at once as Start is pressed, #7865), and two panes' notices, the new chat's and the first chat's, which the split mounts again beside it. Before
+ *   W4b, 39: `chat_hibernated` twice for each pane. Before W1, 70: the 30 more were the notices'
+ *   20 listens and 10 unlistens. The two panes' `signing_waiting`, shared since H6, is one ask:
+ *   counted twice until W0 measured the window with its reads shared.
  * - **The Skill studio, always on since its flag went** (#2786), adds a fixed few per window,
  *   none per chat: its listener for a prompt's routing (`chat-prompt-routing`, 76 listeners), by
  *   which a chat's chip is read again as its router falls back; every open chat's skill set read
@@ -382,7 +386,7 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     "plugin:event|emit window-said": 1,
   },
   paneMount: {
-    chat_hibernated: 2,
+    chat_hibernated: 1,
     chat_lost_with_the_host: 1,
     chat_skills_missing: 1,
     chat_usage: 2,
@@ -398,7 +402,7 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
   },
   chatStart: {
     asks_waiting: 1,
-    chat_hibernated: 4,
+    chat_hibernated: 2,
     chat_lost_with_the_host: 2,
     chat_order: 1,
     chat_skills_missing: 2,
@@ -419,6 +423,7 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     signing_waiting: 1,
     skill_drafts: 1,
     start_chat: 1,
+    start_chat_step: 1,
     start_details: 1,
     start_options_first: 1,
     start_runs_on: 1,

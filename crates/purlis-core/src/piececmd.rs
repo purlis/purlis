@@ -99,6 +99,48 @@ pub fn add(
     now: Timestamp,
     say: &mut dyn FnMut(Say),
 ) -> u8 {
+    add_cut(
+        plane, ws, repo, piece, branch, base, vet, hosts, who, now, false, say,
+    )
+}
+
+/// [`add`], as the app cuts for a chat once it has fetched the clone's remote (#8356): a cut
+/// that succeeds took a branch name no remote had, so its claim says the chat originated it
+/// ([`pieces::record_originated`]).
+#[allow(clippy::too_many_arguments)]
+pub fn add_for_a_chat(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    branch: Option<&str>,
+    base: Option<&str>,
+    vet: Option<worktree::Vet<'_>>,
+    hosts: Option<&[String]>,
+    who: &Who,
+    now: Timestamp,
+    say: &mut dyn FnMut(Say),
+) -> u8 {
+    add_cut(
+        plane, ws, repo, piece, branch, base, vet, hosts, who, now, true, say,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_cut(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    branch: Option<&str>,
+    base: Option<&str>,
+    vet: Option<worktree::Vet<'_>>,
+    hosts: Option<&[String]>,
+    who: &Who,
+    now: Timestamp,
+    originated: bool,
+    say: &mut dyn FnMut(Say),
+) -> u8 {
     say(Say::Info(format!("workspace: {ws}").into()));
     // A cut is vetted only for a sandboxed chat (qw387), whose sandbox does not reach the new
     // folder: it is told so, and not told to enter it (#5770).
@@ -138,7 +180,12 @@ pub fn add(
     };
     // The worktree is the claim; this records who took it. Best-effort: a claim git granted
     // is not undone by a log that could not be written — but it is said.
-    if pieces::record(plane, ws, Event::Claimed, repo, piece, None, who, now).is_none() {
+    let claimed = if originated {
+        pieces::record_originated(plane, ws, repo, piece, who, now)
+    } else {
+        pieces::record(plane, ws, Event::Claimed, repo, piece, None, who, now)
+    };
+    if claimed.is_none() {
         say(Say::Warn(
             format!(
                 "the piece log could not be written, so this claim is not recorded: {}",
@@ -246,6 +293,19 @@ pub fn declare(
         ));
         return 1;
     };
+    declare_at(plane, &here, what, who, now, say)
+}
+
+/// [`declare`], for the branch folder `here` names: what the app runs for a chat that may not
+/// write the piece log itself (#8357), once the folder's claim lets it.
+pub fn declare_at(
+    plane: &Path,
+    here: &worktree::Located,
+    what: Declaration<'_>,
+    who: &Who,
+    now: Timestamp,
+    say: &mut dyn FnMut(Say),
+) -> u8 {
     let (ws, repo, piece) = (&here.workspace, &here.repo, &here.piece);
     match pieces::declare(plane, ws, repo, piece, what, who, now) {
         Ok(declared) => {
@@ -867,7 +927,9 @@ const REGENERATED_AT: [&str; 3] = [
 /// those with a closing slash): a `.env`, or a `results/`, is the task's. `target/`, `dist/` and
 /// `.astro/` are names a person could use too, as is `node_modules/`, so each counts only beside
 /// the manifest of the build that writes it, or, for `node_modules/`, holding nothing but
-/// Vite's cache. None counts with a repository inside it.
+/// Vite's cache. A `logs/` counts beside a `package.json` holding only logs (#7406). Nothing
+/// else counts, a build's copy of a tracked folder included (ADR 0110, amended 2026-11-28;
+/// a repo will declare such folders, #8013). None counts with a repository inside it.
 fn regenerated(folder: &Path, path: &str) -> bool {
     let Some(dir) = path.strip_suffix('/') else {
         return false;
@@ -888,12 +950,26 @@ fn regenerated(folder: &Path, path: &str) -> bool {
         // its own, beside no manifest, which holds nothing else (#4500).
         "node_modules" => beside("package.json") || holds_only(&folder.join(dir), ".vite"),
         "target" => beside("Cargo.toml"),
+        // What a package's runs log, its e2e runner's above all (#7406): logs and nothing else.
+        "logs" => beside("package.json") && holds_only_logs(&folder.join(dir)),
         _ => REGENERATED_AT.iter().any(|end| {
             dir.strip_suffix(end)
                 .is_some_and(|before| before.is_empty() || before.ends_with('/'))
         }),
     };
     named && !may_hold_a_repository(&folder.join(dir))
+}
+
+/// Whether every entry of `dir` is a file named `*.log`: an empty one is too.
+fn holds_only_logs(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries.into_iter().all(|entry| {
+            entry.is_ok_and(|entry| {
+                entry.file_type().is_ok_and(|kind| kind.is_file())
+                    && entry.file_name().to_string_lossy().ends_with(".log")
+            })
+        })
+    })
 }
 
 /// Whether every entry of `dir` is a folder named `name`: an empty one is too.

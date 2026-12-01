@@ -1038,11 +1038,23 @@ pub trait SessionHost: Send + Sync {
 
     /// **The browsers this plane left in the host from before this window** (#2025), running
     /// or ended, each answered once: what the put back takes back with their chats
-    /// (`crate::chatbrowsers::take_back`). A host in the window's own process outlives no window,
-    /// and one before 1.39 answers no browser, so either has none.
-    fn browsers_left(&self) -> Vec<purlis_session_protocol::session::HeldProgram> {
+    /// (`crate::chatbrowsers::take_back`), each with the pool whose runner it runs on (#3380).
+    /// A host in the window's own process outlives no window, and one before 1.39 answers no
+    /// browser, so either has none.
+    fn browsers_left(&self) -> Vec<LeftBrowser> {
         Vec::new()
     }
+}
+
+/// **A browser left in a session host from before this window** (#2025), and the pool whose
+/// runner it runs on, none for this machine's host (#3380): where it is taken back, or ended.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LeftBrowser {
+    pub pool: Option<String>,
+    /// The draining runner of `pool` it runs on, as `<pool>/<runner>` (#8484): reached by its own
+    /// name, not the pool's, whose runner is another now. None on the pool's runner now.
+    pub runner: Option<String>,
+    pub browser: purlis_session_protocol::session::HeldProgram,
 }
 
 /// One chat as the board has it, read under one hold so the three agree.
@@ -1194,11 +1206,17 @@ pub(crate) mod pretend {
         running_when_opened: Mutex<Vec<Vec<u32>>>,
         socket: Mutex<Option<std::path::PathBuf>>,
         running: Mutex<Vec<u32>>,
+        /// The chats the client lists as running, as the real client's map of them: one
+        /// whose program has ended stays here until it is closed, hibernated or ended with
+        /// every other, and a close of it answers `Ok` (#8256).
+        listed: Mutex<Vec<u32>>,
         typed: Mutex<Vec<(u32, Vec<u8>)>>,
         dealt: AtomicU32,
         ends: Mutex<Option<Ends>>,
         /// Why it starts nothing, while a test has it refuse ([`Pretend::refuses`]).
         refusing: Mutex<Option<String>>,
+        /// Why it types nothing, while a test has it refuse input ([`Pretend::refuses_input`]).
+        refusing_input: Mutex<Option<String>>,
         /// The numbers it starts nothing under, and why ([`Pretend::refuses_number`]).
         refusing_numbers: Mutex<Vec<(u32, String)>>,
         /// How long each start takes ([`Pretend::takes`]).
@@ -1221,6 +1239,9 @@ pub(crate) mod pretend {
         /// The sessions whose program ended with a runner gone for good
         /// ([`Pretend::program_ends_with_its_runner`]).
         lost_with_runner: Mutex<Vec<u32>>,
+        /// The sessions whose program ended with their pool forgotten on this machine
+        /// ([`Pretend::program_ends_with_its_pool_forgotten`]).
+        lost_with_pool_forgotten: Mutex<Vec<u32>>,
         /// The sessions reconnecting while the link to their runner is down
         /// ([`Pretend::link_down`], #2496).
         reconnecting: Mutex<Vec<u32>>,
@@ -1283,6 +1304,10 @@ pub(crate) mod pretend {
         still_runs: Mutex<Option<String>>,
         /// The draining runner its link reaches, where a test said ([`Pretend::reaches`]).
         reaches: Mutex<Option<String>>,
+        /// Whether its chats stay on a runner that drains ([`Pretend::drains`], #4248).
+        drains: AtomicBool,
+        /// Whether that runner is kept no more ([`Pretend::its_runner_is_gone`], #8472).
+        runner_gone: AtomicBool,
         /// Whether it can't say what it has left ([`Pretend::cannot_say_what_it_left`]).
         says_nothing_left: std::sync::atomic::AtomicBool,
         /// How many times the way to this runner was let go of.
@@ -1401,6 +1426,16 @@ pub(crate) mod pretend {
         /// Its link reaches the runner `runner` from now on.
         pub fn reaches(&self, runner: &str) {
             *lock(&self.seen.reaches) = Some(runner.to_owned());
+        }
+
+        /// Its runner drains from now on: its chats stay there, and new ones go elsewhere.
+        pub fn drains(&self) {
+            self.seen.drains.store(true, Ordering::SeqCst);
+        }
+
+        /// The runner it drains on is kept no more, as a drain that is over (#8472).
+        pub fn its_runner_is_gone(&self) {
+            self.seen.runner_gone.store(true, Ordering::SeqCst);
         }
 
         /// How many times the way to this runner was let go of.
@@ -1600,6 +1635,12 @@ pub(crate) mod pretend {
             *lock(&self.seen.refusing) = why.map(str::to_owned);
         }
 
+        /// Refuses everything typed from now with `why`, as a host whose terminal went away
+        /// does; `None` takes it again.
+        pub fn refuses_input(&self, why: Option<&str>) {
+            *lock(&self.seen.refusing_input) = why.map(str::to_owned);
+        }
+
         /// Refuses a start asked for under `number` with `why`, and starts every other: what
         /// a launch meets when one chat's program will not start and the rest do.
         pub fn refuses_number(&self, number: u32, why: &str) {
@@ -1671,6 +1712,12 @@ pub(crate) mod pretend {
             self.program_ends(id, exit);
         }
 
+        /// Session `id`'s program is gone from the host, and nobody has been told: an end still
+        /// on its way.
+        pub fn program_gone_untold(&self, id: u32) {
+            lock(&self.seen.running).retain(|running| *running != id);
+        }
+
         /// Session `id`'s program ends with `exit`, and whoever asked is told.
         pub fn program_ends(&self, id: u32, exit: Exit) {
             let tell = lock(&self.seen.ends).clone();
@@ -1700,6 +1747,12 @@ pub(crate) mod pretend {
         /// Session `id`'s program ends with a pool's runner gone for good (#4350).
         pub fn program_ends_with_its_runner(&self, id: u32) {
             lock(&self.seen.lost_with_runner).push(id);
+            self.program_ends_with_its_host(id);
+        }
+
+        /// Session `id`'s program ends with its pool forgotten on this machine (#7187).
+        pub fn program_ends_with_its_pool_forgotten(&self, id: u32) {
+            lock(&self.seen.lost_with_pool_forgotten).push(id);
             self.program_ends_with_its_host(id);
         }
 
@@ -1814,6 +1867,7 @@ pub(crate) mod pretend {
             let running_now = lock(&self.seen.running).clone();
             lock(&self.seen.running_when_opened).push(running_now);
             lock(&self.seen.running).push(id);
+            lock(&self.seen.listed).push(id);
             drop(asked);
             Ok(id)
         }
@@ -1835,6 +1889,7 @@ pub(crate) mod pretend {
             announce(id);
             lock(&self.seen.named).push((id, named.clone(), hearing.asks.is_some()));
             lock(&self.seen.running).push(id);
+            lock(&self.seen.listed).push(id);
             // Taken once: a second lock in the same expression would wait on the first.
             let (skills_not_there, runner) = lock(&self.seen.composed_lacking).clone();
             Ok(super::Composed {
@@ -1890,6 +1945,12 @@ pub(crate) mod pretend {
         fn reaches_runner(&self, runner: &str) -> bool {
             lock(&self.seen.reaches).as_deref() == Some(runner)
         }
+        fn stays_on_a_draining_runner(&self) -> bool {
+            self.seen.drains.load(Ordering::SeqCst)
+        }
+        fn runner_is_gone(&self) -> bool {
+            self.seen.runner_gone.load(Ordering::SeqCst)
+        }
         fn let_go_of_runner(&self) {
             *lock(&self.seen.let_go) += 1;
         }
@@ -1933,6 +1994,9 @@ pub(crate) mod pretend {
         }
         fn input(&self, id: u32, bytes: &[u8]) -> Result<(), String> {
             self.here(id)?;
+            if let Some(why) = lock(&self.seen.refusing_input).clone() {
+                return Err(why);
+            }
             self.reached(format!("typed {id} {}", String::from_utf8_lossy(bytes)));
             lock(&self.seen.typed).push((id, bytes.to_vec()));
             Ok(())
@@ -1991,7 +2055,14 @@ pub(crate) mod pretend {
                 return Ok(());
             }
             drop(hibernated);
-            self.here(id)?;
+            // As the real client: it answers once it has let go of a chat it lists, whether
+            // or not its program is still there, and the host's refusal is only logged.
+            let mut listed = lock(&self.seen.listed);
+            if !listed.contains(&id) {
+                return Err(format!("session {id} is not running"));
+            }
+            listed.retain(|one| *one != id);
+            drop(listed);
             lock(&self.seen.running).retain(|one| *one != id);
             Ok(())
         }
@@ -2008,6 +2079,7 @@ pub(crate) mod pretend {
             }
             drop(held);
             lock(&self.seen.running).clear();
+            lock(&self.seen.listed).clear();
             self.seen.ending.fetch_sub(1, Ordering::SeqCst);
         }
         fn stop_every_program(&self) -> usize {
@@ -2044,10 +2116,12 @@ pub(crate) mod pretend {
             if let Some(tell) = tell {
                 tell(id, Exit::Signal("Terminated".to_owned()));
             }
-            match fails {
-                Some((why, _)) => Err(why),
-                None => Ok(()),
+            if let Some((why, _)) = fails {
+                return Err(why);
             }
+            // As the real client, which lets go of it only once the host has answered.
+            lock(&self.seen.listed).retain(|listed| *listed != id);
+            Ok(())
         }
         fn asleep(&self, id: u32) {
             lock(&self.seen.hibernated).push(id);
@@ -2063,6 +2137,9 @@ pub(crate) mod pretend {
         }
         fn lost_with_its_runner(&self, id: u32) -> bool {
             lock(&self.seen.lost_with_runner).contains(&id)
+        }
+        fn lost_with_its_pool_forgotten(&self, id: u32) -> bool {
+            lock(&self.seen.lost_with_pool_forgotten).contains(&id)
         }
         fn reconnecting(&self) -> Vec<u32> {
             lock(&self.seen.reconnecting).clone()
@@ -2148,6 +2225,7 @@ pub(crate) mod pretend {
             announce(number);
             lock(&self.seen.reattached).push(number);
             lock(&self.seen.running).push(number);
+            lock(&self.seen.listed).push(number);
             Ok(number)
         }
         fn close_what_was_not_reattached(&self) {
@@ -2192,8 +2270,15 @@ pub(crate) mod pretend {
         fn unwatch_left(&self, number: u32, view: u32) {
             self.reached(format!("unwatched left {number} {view}"));
         }
-        fn browsers_left(&self) -> Vec<purlis_session_protocol::session::HeldProgram> {
+        fn browsers_left(&self) -> Vec<crate::host::LeftBrowser> {
             std::mem::take(&mut *lock(&self.seen.browsers_left))
+                .into_iter()
+                .map(|browser| crate::host::LeftBrowser {
+                    pool: None,
+                    runner: None,
+                    browser,
+                })
+                .collect()
         }
         fn runs_left(&self) -> Vec<(u32, String)> {
             lock(&self.seen.runs_left)

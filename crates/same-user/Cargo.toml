@@ -25,6 +25,20 @@ thiserror.workspace = true
 # credential through the directory descriptor that was checked (#992).
 nix = { version = "0.31", default-features = false, features = ["feature", "fs", "process", "socket", "user"] }
 
+[target."cfg(windows)".dependencies]
+# The Win32 calls of the one audited module, `win_ffi` (D27.4, 2026-11-30, #8278): a SID from a
+# token, a file's owner and DACL, a process's parent and creation time, and a file's NTFS change
+# time (G1's, D27.1).
+# The version the tree already links, so it gains no crate.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Threading",
+] }
+
 [dev-dependencies]
 tempfile.workspace = true
 

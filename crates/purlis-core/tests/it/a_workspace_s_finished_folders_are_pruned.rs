@@ -19,7 +19,7 @@ use purlis_core::pieces::{self, Event, Who};
 use purlis_core::prune::{self, Asked, Asker};
 use purlis_core::worktree::git::Isolated;
 
-use support::folders::{excluding, has_branch, spoken, task_folder};
+use support::folders::{excluding, has_branch, spoken, squash_merged_past, task_folder};
 use support::git;
 
 /// A plain folder `name`, cut from the clone's HEAD as the terminal cuts one.
@@ -464,19 +464,7 @@ fn a_lane_inside_a_merged_head(f: &support::Fixture) -> (PathBuf, String) {
     let lane = plain(f, "lane");
     f.commit(&lane, "one");
     f.commit(&lane, "two");
-    // The request's head: one commit more, made where the lane's folder does not see it.
-    git(&f.clone, &["branch", "-q", "pr-head", "lane"]);
-    let head_tree = f.workspace().join("pr-head-tree");
-    let at = head_tree.to_str().unwrap();
-    git(&f.clone, &["worktree", "add", "-q", at, "pr-head"]);
-    // It changes a file the tip has, so the tip's files are not what landed.
-    std::fs::write(head_tree.join("two"), "two, reviewed\n").unwrap();
-    f.commit(&head_tree, "three");
-    let head = sha(&head_tree, "HEAD");
-    git(&f.clone, &["merge", "-q", "--squash", "pr-head"]);
-    git(&f.clone, &["commit", "-q", "-m", "squashed request 7"]);
-    git(&f.clone, &["worktree", "remove", "--force", at]);
-    git(&f.clone, &["branch", "-q", "-D", "pr-head"]);
+    let head = squash_merged_past(f, "lane", "two", "three");
     (lane, head)
 }
 
@@ -490,7 +478,7 @@ fn merged_at(head: &str) -> impl Fn(&str, &str) -> Request + Sync + '_ {
                 head_ref: "refs/pull/7/head".to_owned(),
             }
         } else {
-            Request::NotMerged
+            Request::None
         }
     }
 }
@@ -636,18 +624,7 @@ fn a_task_folder_inside_a_merged_head_is_finished_for_its_removal() {
     let f = support::plane_with_clone("api");
     let cut = task_folder(&f, "lands through a request", true);
     f.commit(&cut.path, "one");
-    // The request's last commit, made where the folder does not see it, changes the tip's file.
-    git(&f.clone, &["branch", "-q", "pr-head", &cut.branch]);
-    let head_tree = f.workspace().join("pr-head-tree");
-    let at = head_tree.to_str().unwrap();
-    git(&f.clone, &["worktree", "add", "-q", at, "pr-head"]);
-    std::fs::write(head_tree.join("one"), "one, reviewed\n").unwrap();
-    f.commit(&head_tree, "two");
-    let head = sha(&head_tree, "HEAD");
-    git(&f.clone, &["merge", "-q", "--squash", "pr-head"]);
-    git(&f.clone, &["commit", "-q", "-m", "squashed request 7"]);
-    git(&f.clone, &["worktree", "remove", "--force", at]);
-    git(&f.clone, &["branch", "-q", "-D", "pr-head"]);
+    let head = squash_merged_past(&f, &cut.branch, "one", "two");
     let branch = cut.branch.clone();
     let forge = move |_: &str, asked: &str| {
         if asked == branch {
@@ -657,7 +634,7 @@ fn a_task_folder_inside_a_merged_head_is_finished_for_its_removal() {
                 head_ref: "refs/pull/7/head".to_owned(),
             }
         } else {
-            Request::NotMerged
+            Request::None
         }
     };
     let kept = |forge: Forge<'_>| {
@@ -679,6 +656,127 @@ fn a_task_folder_inside_a_merged_head_is_finished_for_its_removal() {
         "{offline}"
     );
     assert_eq!(kept(Forge::asking(&forge)), None);
+}
+
+/// The explorer's Remove of `piece`, never forced, as the window asks it.
+fn removed_from_the_explorer(
+    f: &support::Fixture,
+    piece: &str,
+    forge: Forge<'_>,
+) -> Result<(), String> {
+    purlis_core::dispatchplace::remove_from_the_explorer(
+        &f.plane,
+        &f.ws,
+        &f.repo,
+        piece,
+        false,
+        || false,
+        forge,
+    )
+}
+
+#[test]
+fn the_explorer_s_remove_takes_a_folder_inside_a_merged_requests_head_and_keeps_its_branch() {
+    purlis_core::unsteered!();
+    // #5476: `remove` and `prune` took it, and the window ran into git's own guard.
+    let f = support::plane_with_clone("api");
+    let (lane, head) = a_lane_inside_a_merged_head(&f);
+    let forge = merged_at(&head);
+
+    let removed = removed_from_the_explorer(&f, "lane", Forge::asking(&forge));
+
+    assert_eq!(removed, Ok(()));
+    assert!(!lane.exists());
+    assert!(has_branch(&f.clone, "lane"), "the window deletes no branch");
+}
+
+#[test]
+fn the_explorer_s_remove_takes_a_task_folder_inside_a_merged_requests_head() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("api");
+    let cut = task_folder(&f, "merges through a request", true);
+    f.commit(&cut.path, "one");
+    let head = squash_merged_past(&f, &cut.branch, "one", "two");
+    let branch = cut.branch.clone();
+    let forge = move |_: &str, asked: &str| {
+        if asked == branch {
+            Request::Merged {
+                number: 7,
+                head: head.clone(),
+                head_ref: "refs/pull/7/head".to_owned(),
+            }
+        } else {
+            Request::None
+        }
+    };
+
+    let offline = removed_from_the_explorer(&f, &cut.piece, Forge::none());
+    assert!(offline.is_err(), "not finished without the forge");
+    assert!(cut.path.is_dir());
+
+    let removed = removed_from_the_explorer(&f, &cut.piece, Forge::asking(&forge));
+
+    assert_eq!(removed, Ok(()));
+    assert!(!cut.path.exists());
+    assert!(
+        has_branch(&f.clone, &cut.branch),
+        "the window deletes no branch"
+    );
+}
+
+#[test]
+fn the_explorer_s_remove_takes_a_squash_carried_folder_and_still_refuses_one_ahead() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("api");
+    let carried = plain(&f, "carried");
+    f.commit(&carried, "one");
+    git(&f.clone, &["merge", "-q", "--squash", "carried"]);
+    git(&f.clone, &["commit", "-q", "-m", "squashed carried"]);
+    let ahead = plain(&f, "ahead");
+    f.commit(&ahead, "only-here");
+
+    assert_eq!(
+        removed_from_the_explorer(&f, "carried", Forge::none()),
+        Ok(())
+    );
+    assert!(!carried.exists());
+    let refused = removed_from_the_explorer(&f, "ahead", Forge::none()).unwrap_err();
+    assert!(ahead.is_dir(), "{refused}");
+}
+
+#[test]
+fn the_explorer_s_remove_leaves_a_carried_folder_a_chat_holds_or_another_links_into_to_git() {
+    purlis_core::unsteered!();
+    // Past git's guard only where nothing else keeps it: a chat at work in it, or a folder
+    // that needs it, is left to git's guard, which refuses a carried branch.
+    let f = support::plane_with_clone("api");
+    let held = plain(&f, "held");
+    f.commit(&held, "one");
+    git(&f.clone, &["merge", "-q", "--squash", "held"]);
+    git(&f.clone, &["commit", "-q", "-m", "squashed held"]);
+    let holder = Who::here(None, Some("9".to_owned()), None).for_chat(Some("chat-id-9".to_owned()));
+    pieces::record(
+        &f.plane,
+        &f.ws,
+        Event::Claimed,
+        &f.repo,
+        "held",
+        None,
+        &holder,
+        jiff::Timestamp::now(),
+    )
+    .unwrap();
+    let linked = plain(&f, "linked");
+    f.commit(&linked, "two");
+    git(&f.clone, &["merge", "-q", "--squash", "linked"]);
+    git(&f.clone, &["commit", "-q", "-m", "squashed linked"]);
+    let linking = plain(&f, "linking");
+    std::os::unix::fs::symlink(linked.join("two"), linking.join("two-link")).unwrap();
+
+    assert!(removed_from_the_explorer(&f, "held", Forge::none()).is_err());
+    assert!(held.is_dir());
+    assert!(removed_from_the_explorer(&f, "linked", Forge::none()).is_err());
+    assert!(linked.is_dir());
 }
 
 /// The clone's config lines for `branch`, as `git config --get-regexp` prints them.

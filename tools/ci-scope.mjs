@@ -174,6 +174,7 @@ export const READ_BY_RUST = [
   "app/src/uiRpc.ts",
   "app/src/writeSites.json",
   "app/src/invisible.cases.json",
+  "app/src/reposModel.rows.json",
   "app/src/theme/theme.ts",
   "app/src/theme/geometry.css",
   "app/src/App.css",
@@ -271,9 +272,12 @@ export const GATES = {
     "^(app/src/(Skill|UseSkill|skill|chatSkill|personaSkills)|app/src/ui/list/|app/src-tauri/src/(skill|useskill|personaskills)|crates/skills/|crates/purlis-core/src/(skills|skillspan|skilltools|skilluse)(\\.rs|/)|crates/fake-harness/|app/e2e/(outcomeBars|harness\\.ts|wdio\\.outcome\\.conf|specs/skill-outcome-bars)|Cargo\\.toml$|\\.github/workflows/ci\\.yml$)",
   // No step of its own greps this one either: Pool setup's walks in the window on Docker (#4985)
   // and on a kind cluster (#4494), what they press and the pools and runner image they make, and,
-  // for the cluster, the operator this build makes, what Install applies and the cluster's make.
+  // for the cluster, the operator this build makes, what Install applies and the cluster's make;
+  // and what the run builds its images from: the plugin copied into the runner image, the Claude
+  // Code version its pool runner installs, and `fixture-images.mjs` with every fixture its manifest
+  // builds (#8457). `ci-scope.test.mjs` finds each of these from the run itself.
   "pool-setup":
-    "^(app/src/(poolsetup/|PoolSetup|AddDockerPool|pools\\.ts|settings/pools\\.tsx$)|app/src-tauri/src/(poolsetuptab|dockerpools|clusterpools|runnerlinks|routedsessions)[^/]*(\\.rs$|/)|crates/purlis-core/src/(poolsetup|dockerpool|clusterpool|runners|pools|sshroute|tlsroute)[^/]*(\\.rs$|/)|crates/cluster-doctor/|operator/(src/|deploy/|vendor/|Dockerfile$|Cargo\\.(toml|lock)$|e2e/kind-node\\.txt$)|runner-image/|tests/(remote-docker|remote-podman|kind-cluster)/|app/e2e/(pool-runner\\.Dockerfile$|wdio\\.pool\\.conf|poolsetup\\.ts$|specs/[^/]*\\.pool\\.e2e\\.ts$)|\\.github/(workflows/ci\\.yml|actions/kind/))",
+    "^(app/src/(poolsetup/|PoolSetup|AddDockerPool|pools\\.ts|settings/pools\\.tsx$)|app/src-tauri/src/(poolsetuptab|dockerpools|clusterpools|runnerlinks|routedsessions)[^/]*(\\.rs$|/)|crates/purlis-core/src/(poolsetup|dockerpool|clusterpool|runners|pools|sshroute|tlsroute)[^/]*(\\.rs$|/)|crates/cluster-doctor/|operator/(src/|deploy/|vendor/|Dockerfile$|build-here\\.sh$|Cargo\\.(toml|lock)$|e2e/kind-node\\.txt$)|runner-image/|app/src-tauri/plugin/|tests/(remote-docker|remote-podman|kind-cluster)/|tests/ssh-runner/(sshd\\.Dockerfile|systemd\\.Dockerfile|sshd-entrypoint\\.sh)$|tests/parity/fixture-images\\.json$|tests/fixtures/harness-versions/claude\\.txt$|tools/fixture-images\\.mjs$|app/e2e/(pool-runner\\.Dockerfile$|wdio\\.pool\\.conf|poolsetup\\.ts$|specs/[^/]*\\.pool\\.e2e\\.ts$)|\\.github/(workflows/ci\\.yml|actions/kind/))",
   "bench":
     "^(crates/session-protocol/|Cargo\\.toml$|Cargo\\.lock$|rust-toolchain\\.toml$|fixtures/corpora/|tools/bench\\.mjs$|tools/latency-gate\\.mjs$|\\.github/workflows/ci\\.yml$)",
 };
@@ -382,14 +386,21 @@ export const webParts = (scopes) => (scopes.has("web") ? [1, 2, 3, 4] : [2]);
 // (`stories-baselines.yml` commits them).
 export const BASELINES_LABEL = "update-baselines";
 
+// A path that changes what a story pictures: a story file, or a picture under `__screenshots__/`.
+const STORY_OR_PICTURE = /^app\/src\/(?:.+\/)?(?:[^/]+\.stories\.tsx|__screenshots__\/.+)$/;
+
 // The browsers `stories.yml` runs: WebKit alone on a ready pull request, which is where the two
 // diverge most, and both on the queue, main and a nightly run (#7335). Chromium's pictures are
-// held there, and the queue draws none. So a pull request that asks for baselines (the
-// `update-baselines` label, `labels` as the names joined by commas) runs Chromium as well: its
-// run is the only one that can draw a Chromium picture, and a Chromium-only picture change would
-// otherwise first fail in the queue with no way to take the baseline.
-export const storiesBrowsers = ({ event, labels = "" }) =>
-  event !== "pull_request" || labels.split(",").includes(BASELINES_LABEL)
+// held there, and the queue draws none, so a pull request's own run is the only one that can draw
+// a Chromium picture. Two pull requests run Chromium as well (ADR 0127, amended 2026-11-29,
+// D24.13): one whose `paths` (added, changed or deleted) hold a story file or a picture, whose
+// baselines in both browsers move with it, and one that asks for baselines (the
+// `update-baselines` label, `labels` as the names joined by commas), for a Chromium-only picture
+// change that touches neither, such as a stylesheet or a token.
+export const storiesBrowsers = ({ event, labels = "", paths = [] }) =>
+  event !== "pull_request" ||
+  labels.split(",").includes(BASELINES_LABEL) ||
+  paths.some((path) => STORY_OR_PICTURE.test(path))
     ? ["chromium", "webkit"]
     : ["webkit"];
 
@@ -675,6 +686,8 @@ function main([event, base, draftArg, labels = ""]) {
   const say = (line) => (out ? appendFileSync(out, `${line}\n`) : console.log(line));
   let result;
   let gates;
+  // `null` when the change could not be read: every job runs then, and so do both browsers.
+  let storyPaths = null;
   try {
     let paths = [];
     let ciToolNames = new Set();
@@ -701,6 +714,7 @@ function main([event, base, draftArg, labels = ""]) {
     }
     result = scopesOf({ event, paths, ciToolNames, deleted, draft });
     gates = gatesOf({ event, paths, draft });
+    storyPaths = paths;
     console.log(paths.join("\n"));
   } catch (error) {
     console.log(`::warning::the change could not be read, so every job runs: ${error.message}`);
@@ -710,7 +724,9 @@ function main([event, base, draftArg, labels = ""]) {
   for (const scope of SCOPES) say(`${scope}=${result.scopes.has(scope)}`);
   for (const [gate, on] of Object.entries(gates)) say(`${gate}=${on}`);
   say(`web-parts=${JSON.stringify(webParts(result.scopes))}`);
-  say(`stories-browsers=${JSON.stringify(storiesBrowsers({ event, labels }))}`);
+  const browsers =
+    storyPaths === null ? ["chromium", "webkit"] : storiesBrowsers({ event, labels, paths: storyPaths });
+  say(`stories-browsers=${JSON.stringify(browsers)}`);
   const skipped = SCOPES.filter((s) => !result.scopes.has(s));
   if (skipped.length === 0) {
     const because = result.why.length > 0 ? `: ${result.why.slice(0, 5).join(", ")}` : "";

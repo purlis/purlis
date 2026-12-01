@@ -12,7 +12,7 @@
 //! |---|---|---|
 //! | **Tag** | repo, name, **the commit**, and **whether it is on the default branch** | creates the tag at that commit. An existing tag is never moved: refused, not held |
 //! | **Release** | the same, plus the title, the notes and whether it makes the tag | makes the tag at the commit shown, then the release **against the tag**, with no `target_commitish` |
-//! | **CI-file push** | the branch, the new tip, what it was compared with and **the changed lines of the CI files** | pushes the held tip: on GitHub with **the second credential** ([`WorkflowCredential`]), on GitLab with the everyday sign-in |
+//! | **CI-file push** | the branch, the new tip, what it was compared with and **the changed lines of the CI files** | pushes the held tip: on GitHub with **the second credential** ([`WorkflowCredential`]), on GitLab with the everyday sign-in; then the app brings the chat's branch to the commit it published, where that holds exactly the tip's files ([`published_as_approved`], #8273) |
 //! | **Fork** | the source (a recorded repo) and the person's own account as the only place it goes | forks into that account, and says what it made |
 //!
 //! # The ask is what happens
@@ -67,6 +67,7 @@ use crate::harness::asks::{Answerer, HumanScope};
 use crate::mergehold::{Base, HeadSha, Repo};
 use crate::secrets::keyring::Secret;
 
+mod adopt;
 mod ci;
 mod handoff;
 mod holds;
@@ -78,12 +79,15 @@ pub mod said;
 mod tag;
 mod tip;
 
+pub use adopt::{Adopted, NotAdopted, follow_published, published_as_approved};
 pub use ci::{
-    CiDiff, GITLAB_DEFAULT, GitTrees, MOST_DIFF, NoClone, PushCheck, check_push, check_push_since,
+    ChangedFile, CiDiff, FetchingTrees, GITLAB_DEFAULT, GitTrees, MOST_DIFF, NoClone, PushCheck,
+    cannot_check_said, check_push, check_push_since, too_large_to_show,
 };
 pub use handoff::{AsksWindow, Handoff, HeldContext, OwnedWorld};
 pub use holds::{
-    Asked, HeldActs, NotDone, Performed, Pressed, Waiting, holds_global_limit, holds_limits,
+    Asked, HeldActs, MOST_KEPT, MOST_WAIT, NotDone, Performed, Pressed, Told, Waiting,
+    holds_global_limit, holds_limits,
 };
 pub use objectcache::{
     FILL, FIRST_FILL, FIRST_FILL_TARGET, Fetch, LOG_EVERY, MOST, ObjectCache, PUSH, Progress,
@@ -93,7 +97,7 @@ pub use prepare::{pinned, prepare};
 pub use quarantine::{BaseObjects, FetchLimits, FromForge, Quarantine, sweep as sweep_quarantines};
 pub use recognise::{Call, Recognised, Recorded, Requested, Why, recognise, valid_rev};
 pub use tag::{InvalidTag, TagName};
-pub use tip::{MOST_BYTES, MOST_FILES, TipChange, TipFiles, behind};
+pub use tip::{MOST_BYTES, MOST_FILES, TipChange, TipFiles, behind, behind_why};
 
 /// The source a held act is listed under, and the one a rule made from an answer may never name.
 pub const SOURCE: &str = "held-act";
@@ -228,14 +232,64 @@ impl Prepared {
     }
 }
 
+/// **One changed file's lines**, as git counts them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Counted {
+    /// The path, as the tip has it (or the base, for a file the push removes).
+    pub path: String,
+    /// The lines it adds and removes, or `None` where git counts none (a binary file).
+    pub lines: Option<(u64, u64)>,
+    /// Whether the new tip has no such file: the push removes it.
+    pub gone: bool,
+}
+
 /// **The trees of a clone**: the pushed commit's tree against the base's, as [`ci`] reads them.
 pub trait Trees: Send + Sync {
+    /// **Makes sure commit `compared` is here to compare with**: a commit the forge reported (the
+    /// default branch's tip, or the branch's tip on the forge), never a chat's. A store that can
+    /// fetch it from the forge does so where it lacks it (#8243). `Err` says, in purlis's words,
+    /// why it could not be looked at: the push is then refused as one that could not be checked.
+    /// A store that cannot say leaves it to [`Trees::changed`], which errs on a missing commit.
+    fn compared(&self, _compared: &HeadSha) -> Result<(), String> {
+        Ok(())
+    }
     /// Every path whose content differs between the trees of `against` and `tip`, added, changed
     /// or removed, with a rename read as the removal and the addition it is. An object the clone
     /// lacks is an error: there is no tree to compare.
     fn changed(&self, against: &HeadSha, tip: &HeadSha) -> Result<Vec<String>, String>;
     /// The patch of `paths` between the trees.
     fn patch(&self, against: &HeadSha, tip: &HeadSha, paths: &[String]) -> Result<String, String>;
+    /// **The patch of `paths`, or `None` where it is more than `most` bytes**: what the ask can
+    /// show of them, told apart from a patch that could not be read (#8275). A store that cannot
+    /// cap the read reads it whole and measures it.
+    fn patch_within(
+        &self,
+        against: &HeadSha,
+        tip: &HeadSha,
+        paths: &[String],
+        most: usize,
+    ) -> Result<Option<String>, String> {
+        let patch = self.patch(against, tip, paths)?;
+        Ok((patch.len() <= most).then_some(patch))
+    }
+    /// **How many lines each changed file adds and removes**, read from the trees alone and never
+    /// cut by what the ask can show (#8275): `None` for a file git counts no lines of (binary).
+    /// A store that cannot say counts nothing, and a CI file too large to show is then refused.
+    fn counted(&self, _against: &HeadSha, _tip: &HeadSha) -> Result<Vec<Counted>, String> {
+        Ok(Vec::new())
+    }
+    /// **How large each of `paths` is, the file at `against` and the file at `tip` together**, in
+    /// bytes: a file one side lacks counts nothing there. The ask shows CI files smallest first by
+    /// it, so a large file never takes the room a small one is shown in (#8275). A store that
+    /// cannot say has no order to show them in, and the push is refused.
+    fn sizes(
+        &self,
+        _against: &HeadSha,
+        _tip: &HeadSha,
+        _paths: &[String],
+    ) -> Result<Vec<(String, u64)>, String> {
+        Err("no clone".to_owned())
+    }
     /// The message of the commit `tip`, as a push of it sends it. A store that cannot say has no
     /// push to show.
     fn message(&self, _tip: &HeadSha) -> Result<String, String> {
@@ -310,7 +364,8 @@ pub trait HeldForge: Send + Sync {
     /// the commit objects of `tip`; this sends exactly them as one commit **whose parent is
     /// `base`**, the commit the ask showed (never a default branch's tip read again), and updates
     /// only `branch`: with `new_branch` false it must still be at `base` (a lease), and with it
-    /// true it must still not exist.
+    /// true it must still not exist. **Answers the commit it published**, as the forge named it:
+    /// what the app brings the chat's branch to (#8273).
     fn push_tip(
         &self,
         repo: &Repo,
@@ -319,7 +374,7 @@ pub trait HeldForge: Send + Sync {
         base: &HeadSha,
         new_branch: bool,
         workflow: Option<&Secret>,
-    ) -> Result<(), PushError>;
+    ) -> Result<HeadSha, PushError>;
 }
 
 /// Why a push to the forge did not happen.
@@ -328,8 +383,22 @@ pub enum PushError {
     /// The forge answered 401 to the second credential: that token is dead, so sending the push
     /// again can never succeed. Carries the forge's words.
     SecondSignInRefused(String),
-    /// Any other refusal or failure, in the forge's or the app's words.
+    /// Any other refusal or failure, in the forge's or the app's words: a definite answer
+    /// (too large, a push rule, a protected branch, a lease the branch no longer holds) that
+    /// sending the same push again cannot change.
     Failed(String),
+    /// **purlis refused to send it**, in its words: the tip's files could not be read within
+    /// what purlis sends through the forge's API, the branch is no longer where the ask showed
+    /// it, or its name is not one git allows. The forge was asked nothing (#8275), and the ask
+    /// ends ([`NotDone::NotSent`]).
+    NotSent(String),
+    /// **Nothing was pushed, and sending it again may work** (#7691): the forge answered a call
+    /// before the branch moved with a server error or a rate limit, or did not answer it in time.
+    /// Told by the status alone, never by the forge's words.
+    Again(String),
+    /// **Whether it was pushed is not known** (#7691): the call that moves the branch got no
+    /// answer in time, or a server error, so the forge may have taken it.
+    Unknown(String),
 }
 
 impl From<String> for PushError {
@@ -341,7 +410,11 @@ impl From<String> for PushError {
 impl std::fmt::Display for PushError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            PushError::SecondSignInRefused(said) | PushError::Failed(said) => f.write_str(said),
+            PushError::SecondSignInRefused(said)
+            | PushError::Failed(said)
+            | PushError::NotSent(said)
+            | PushError::Again(said)
+            | PushError::Unknown(said) => f.write_str(said),
         }
     }
 }
@@ -407,6 +480,9 @@ pub enum Refused {
     Text(&'static str),
     /// The push's diff could not be computed or shown.
     CiDiff(String),
+    /// A commit the push is compared with could not be read, so purlis could not look at what it
+    /// changes, for this reason in purlis's words (#8243): trying again reads it again.
+    CannotCheck(String),
     /// The tip does not contain the commit the push would be made on, named here as the person
     /// knows it (`main`, or the branch on the forge): one commit on it with the tip's files would
     /// undo what it has that the tip lacks (#7690).

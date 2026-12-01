@@ -125,6 +125,7 @@ fn context(open: bool, config_root: &std::path::Path) -> Arc<ProjectContext> {
         config_root: config_root.to_path_buf(),
         sessions: Arc::new(Sessions { open }),
         quarantines: Arc::new(Quarantines::default()),
+        cache_parent: None,
         held: std::sync::Weak::new(),
     })
 }
@@ -154,6 +155,14 @@ fn push_of(host: &str, repo: &str) -> PushRead {
             fast_forward_only: false,
         }],
         pack: Vec::new(),
+    }
+}
+
+/// Where a push is read for, where no test reads the clone.
+fn no_clone() -> PushedAt {
+    PushedAt {
+        repo_id: 42,
+        clone: PathBuf::from("/no/such/clone"),
     }
 }
 
@@ -265,7 +274,7 @@ impl HeldForge for TwoTips {
         _: &HeadSha,
         _: bool,
         _: Option<&purlis_core::secrets::keyring::Secret>,
-    ) -> Result<(), purlis_core::heldact::PushError> {
+    ) -> Result<HeadSha, purlis_core::heldact::PushError> {
         unreachable!()
     }
 }
@@ -441,6 +450,9 @@ impl Rebase {
                 created: false,
                 fast_forward_only,
                 pack,
+                host: "github.com",
+                repo_path: "acme/app",
+                at: &no_clone(),
             },
         );
         let kept = gate.quarantines.of(7, "acme/app").is_some();
@@ -572,6 +584,7 @@ impl Rebase {
             7,
             &Repo::try_from("acme/app").unwrap(),
             &push,
+            &no_clone(),
             &sources,
         )
     }
@@ -776,3 +789,5 @@ fn a_refused_second_sign_in_is_deleted_from_the_keychain_so_no_ask_offers_it_aga
             .is_some()
     );
 }
+
+mod follows_a_published_push;

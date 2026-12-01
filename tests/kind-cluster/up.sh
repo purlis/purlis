@@ -43,11 +43,12 @@ done
 docker network connect kind "$registry"
 kubectl version
 
-# The operator's image of this build, as operator.yml's kind job builds it, by digest.
+# The operator's image of this build, as operator.yml's kind job builds it, by digest: its CA
+# bundle from the pinned runner base, so Ubuntu's archive is not asked (`operator/build-here.sh`).
 context=$RUNNER_TEMP/cluster-operator
 mkdir -p "$context"
 cp "$operator_binary" "$context/purlis-cluster-operator"
-again docker build --file operator/Dockerfile --tag "localhost:$port/purlis-cluster-operator:scenario" "$context"
+operator/build-here.sh "$context" "localhost:$port/purlis-cluster-operator:scenario"
 docker push --quiet "localhost:$port/purlis-cluster-operator:scenario" >/dev/null
 operator=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' \
   "localhost:$port/purlis-cluster-operator:scenario" |

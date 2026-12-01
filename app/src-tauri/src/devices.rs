@@ -1116,11 +1116,15 @@ fn reading_disk() -> &'static Joined<Result<DiskHeld, String>> {
 pub async fn devices_disk() -> Result<DiskHeld, String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("reading the disk this machine's runners hold", move || {
-            reading_disk().once("disk", WAITS_AT_MOST, read_disk, || {
-                Ok(DiskHeld::Unanswered)
-            })
-        })
+        crate::answer(
+            "devices_disk",
+            "reading the disk this machine's runners hold",
+            move || {
+                reading_disk().once("disk", WAITS_AT_MOST, read_disk, || {
+                    Ok(DiskHeld::Unanswered)
+                })
+            },
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -1168,7 +1172,7 @@ pub async fn devices(
 ) -> Result<DevicesShown, String> {
     let (chats, browsers, _) = what_is_open(&planes);
     let projects = u32::try_from(planes.every_held().len()).unwrap_or(u32::MAX);
-    crate::off_the_window("reading this machine's devices", move || {
+    crate::answer("devices", "reading this machine's devices", move || {
         let (kept, pools, owned) = kept_here()?;
         Ok(DevicesShown {
             version: crate::runnerlinks::desktop_version().to_owned(),
@@ -1262,7 +1266,7 @@ pub async fn device_runner(
     let (_, _, open) = what_is_open(&planes);
     #[cfg(unix)]
     {
-        crate::off_the_window("asking a runner how it is", move || {
+        crate::answer("device_runner", "asking a runner how it is", move || {
             let name = format!("{pool}/{runner}");
             asking().once(
                 &name,

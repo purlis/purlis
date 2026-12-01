@@ -11,6 +11,7 @@ import {
   type StudioFirst,
   type StudioLevel,
 } from "./bindings";
+import { READS, askRead } from "./reads";
 import { Notice } from "./Notice";
 import { INSTRUCTIONS, skillsIn, usePlaneChanged, useViewChanged } from "./planeChanged";
 import { planeUpdatedAt } from "./PlaneUpdated";
@@ -140,7 +141,7 @@ async function readSkills(
   const [base, personas, set, updated, branchFolder] = await Promise.all([
     answered(commands.skillStudio(plane, chat.workspace ?? null, chat.persona)),
     answered(commands.skillPersonaSkills(plane, chat.workspace ?? null)),
-    answered(commands.chatSkills(plane, chat.session)),
+    answered(askRead(READS.chatSkills(plane, chat.session))),
     updatedSinceStart(),
     // Its branch's repo skills (#4326), which the studio's rows of its clone do not speak for.
     answered(commands.chatBranchFolderSkills(plane, chat.session)),

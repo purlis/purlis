@@ -7,9 +7,10 @@
 //!
 //! - **Asked as the command's own body runs**: each read is its command's function, driven to
 //!   its answer on this thread, so the counting scope it opens ([`counting::counted`]) is the
-//!   one the door carries to the blocking thread ([`crate::off_the_window`]). Tauri's invoke
+//!   one the door carries to the blocking thread ([`crate::answer`]). Tauri's invoke
 //!   would run the body on a runtime thread the scope never reaches.
-//! - **Starts and warm**: cold is the first ask of a project the app has just opened; warm is the
+//! - **Starts and warm**: cold is the first ask of a project the app has just opened, once what
+//!   the open reads on threads of its own has been read ([`app_holding`]); warm is the
 //!   same ask again at once, with whatever the first kept. **The warm column runs with git's
 //!   config-listing cache off** (`purlis_core::worktree::git`'s `listing`): a scope that counts
 //!   neither keeps a listing nor is handed one, since whether one is kept turns on the clock, so
@@ -89,10 +90,21 @@ fn team_off_committed() -> tempfile::TempDir {
     dir
 }
 
-/// The app on Tauri's mock runtime, holding the project at `root`.
+/// The app on Tauri's mock runtime, holding the project at `root`, **with what its open reads
+/// on a thread of its own already read**: the prerequisites' first evaluation (ADR 0130 §2),
+/// which reads a committed off's history and keeps it by the folder (#7901). Left to run
+/// beside the count, whichever of it and the first ask reads first starts git, so a cold count
+/// was 3 or 0 by which won (#8087's e2e job, 2026-11-29). Waited for here, the first ask is
+/// always the one after it, as in the window, which asks once the project has opened.
 fn app_holding(root: &Path) -> (tauri::App<MockRuntime>, PlaneId) {
     let planes = Planes::telling(std::sync::Arc::new(|_| {}), crate::Shipped::default(), None);
     let plane = planes.open(root);
+    // Evaluated here where the open's has not finished: an evaluation under way is waited for,
+    // and one that comes after this reads what this one kept.
+    // Of the root the plane holds, as its open and its asks read it, not `root` as given
+    // (on macOS, `/private/tmp` for `/tmp`).
+    let held = planes.held(&plane).expect("held");
+    held.prerequisites().current(held.root());
     let app = mock_builder()
         .manage(planes)
         .build(tauri_context!(test = true))
@@ -111,7 +123,10 @@ type Ask = fn(&tauri::AppHandle<MockRuntime>, &PlaneId) -> Tally;
 /// The reads the window makes as a project comes in front, each as its command asks it. A
 /// chat-keyed one names chat 1, which is not open: it measures what the command reads before it
 /// looks for the chat. `chat_usage` and `finished_turns` answer such a chat before the door, so
-/// they wait, `Unmeasured`, for a fixture with a chat on the board.
+/// they wait, `Unmeasured`, for a fixture with a chat on the board. `chats_on_older_sandbox` and
+/// `chats_level_why` ask git for each open chat, and these fixtures open none, so a count here
+/// would be the loop not running: they wait, `Unmeasured`, for a fixture with an open sandboxed
+/// chat.
 const MEASURED: &[(&str, Ask)] = &[
     ("sandbox_state", |app, plane| {
         counted(crate::sandboxing::sandbox_state(app.state(), plane.clone()))
@@ -192,6 +207,13 @@ const MEASURED: &[(&str, Ask)] = &[
             1,
         ))
     }),
+    // Read from the links the window keeps and the pools' file: no pool here, so refused, and
+    // nothing started either way.
+    ("pool_setup_standing", |_, _| {
+        counted(crate::poolsetuptab::pool_setup_standing(
+            "builds".to_owned(),
+        ))
+    }),
     ("tasks_sharing_a_folder", |app, plane| {
         counted(crate::taskchanges::tasks_sharing_a_folder(
             app.state(),
@@ -219,12 +241,6 @@ const MEASURED: &[(&str, Ask)] = &[
     ("plane_sidebar", |app, plane| {
         counted(crate::plane_sidebar(app.state(), plane.clone()))
     }),
-    ("chats_on_older_sandbox", |app, plane| {
-        counted(crate::chats_on_older_sandbox(app.state(), plane.clone()))
-    }),
-    ("chats_level_why", |app, plane| {
-        counted(crate::chats_level_why(app.state(), plane.clone()))
-    }),
 ];
 
 /// **Each Git-class read's ceiling**: the programs it starts, cold and warm, on each fixture
@@ -239,27 +255,53 @@ const CEILINGS: &[(&str, [Starts; 2])] = &[
     // kept one makes a later ask 1 start); a committed off reads the manifest's history once
     // (#7901, FS-C1b: `git show`, `log` and `show` of the commit it arrived in), kept by the
     // content ids it was read from, so the team's off and the level it bounds read it no more,
-    // and nor does the next ask while they are unchanged.
+    // and nor does the next ask while they are unchanged. The project's open reads it first,
+    // in its prerequisites' evaluation ([`app_holding`]), so no ask here starts it: its three
+    // starts are [`ALLOWED_LEVELS`]' cold, where no app opened the project.
     (
         "sandbox_state",
-        [Starts { cold: 2, warm: 2 }, Starts { cold: 3, warm: 0 }],
+        [Starts { cold: 2, warm: 2 }, Starts { cold: 0, warm: 0 }],
     ),
     (
         "sandbox_network",
         [Starts { cold: 2, warm: 2 }, Starts { cold: 0, warm: 0 }],
     ),
+    // The project's committed policy at `HEAD` (#8068, FS-C1c): read in this process in a
+    // repository, where git was asked for `HEAD` and the file before (2 starts); the sandbox-on
+    // project is no repository, which git is still asked.
     (
         "dispatch_away",
-        [Starts { cold: 3, warm: 3 }, Starts { cold: 2, warm: 2 }],
+        [Starts { cold: 3, warm: 3 }, Starts { cold: 0, warm: 0 }],
     ),
 ];
+
+/// **The programs [`purlis_core::sandbox::team::allowed_levels`] starts in the app**, cold and
+/// warm, on each fixture (`[sandbox on, team off committed]`), as exact as [`CEILINGS`] (#8068,
+/// FS-C1c). In the app it reads the committed manifest at `HEAD`
+/// ([`purlis_core::enforcement::in_force`]) in this process, so a repository's starts none for it:
+/// a committed off reads the manifest's history once, kept as `sandbox_state`'s is (#7901,
+/// FS-C1b). The sandbox-on project is no repository: git is asked once whether it is one
+/// (`rev-parse`), and once more, with the config listing before it, whether the local file is
+/// ignored.
+const ALLOWED_LEVELS: [Starts; 2] = [Starts { cold: 3, warm: 3 }, Starts { cold: 3, warm: 0 }];
 
 /// **What a read reads of the project's sandbox manifest and the sandbox's locks**, on each
 /// fixture (`[sandbox on, team off committed]`), the same cold and warm (#7900, FS-C1a). Each
 /// is an exact count, as [`CEILINGS`] are: read once and passed down to everything that asks.
 const READS: &[(&str, [Reads; 2])] = &[(
     "sandbox_state",
-    [Reads { plane: 1, locks: 1 }, Reads { plane: 1, locks: 1 }],
+    [
+        Reads {
+            plane: 1,
+            locks: 1,
+            denials: 0,
+        },
+        Reads {
+            plane: 1,
+            locks: 1,
+            denials: 0,
+        },
+    ],
 )];
 
 /// [`READS`] of `sandbox_state` where you set and confirmed a level of your own on this machine,
@@ -269,20 +311,31 @@ const READS: &[(&str, [Reads; 2])] = &[(
 const READS_WITH_A_LEVEL_OF_YOURS: [(purlis_core::sandbox::personal::Choice, Reads); 2] = [
     (
         purlis_core::sandbox::personal::Choice::Floor,
-        Reads { plane: 1, locks: 1 },
+        Reads {
+            plane: 1,
+            locks: 1,
+            denials: 0,
+        },
     ),
     (
         purlis_core::sandbox::personal::Choice::On,
-        Reads { plane: 1, locks: 1 },
+        Reads {
+            plane: 1,
+            locks: 1,
+            denials: 0,
+        },
     ),
 ];
 
 /// What one ask read of the manifest ([`Tally::plane_reads`]) and of the locks
-/// ([`Tally::locks_reads`]).
+/// ([`Tally::locks_reads`]), and how many times it built what the sandbox denies a chat
+/// ([`Tally::denial_builds`]): none where there is nothing to judge against it, no folder you
+/// let chats write and nothing the project expects (#8323), as on both fixtures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Reads {
     plane: usize,
     locks: usize,
+    denials: usize,
 }
 
 impl Reads {
@@ -290,6 +343,7 @@ impl Reads {
         Self {
             plane: tally.plane_reads,
             locks: tally.locks_reads,
+            denials: tally.denial_builds,
         }
     }
 }
@@ -455,6 +509,44 @@ fn a_class_held_to_a_count_is_measured_and_only_git_has_ceilings() {
 }
 
 #[test]
+fn the_bound_on_a_level_starts_no_more_programs_in_the_app_than_its_ceiling() {
+    use purlis_core::sandbox::team::allowed_levels;
+    /// This thread is the app until the test ends, however it ends.
+    struct AsTheApp;
+    impl Drop for AsTheApp {
+        fn drop(&mut self) {
+            purlis_core::enforcement::in_the_app_on_this_thread(None);
+        }
+    }
+    // Only the app reads the project's committed policy for the bound; anywhere else it is what
+    // the app answered. This thread alone, so no other count here reads as the app.
+    purlis_core::enforcement::in_the_app_on_this_thread(Some(true));
+    let _as_the_app = AsTheApp;
+    // What this process asks once is asked before the count.
+    for fixture in FIXTURES {
+        allowed_levels(fixture.made().path());
+    }
+    let mut wrong = Vec::new();
+    for (fixture, ceiling) in FIXTURES.iter().zip(ALLOWED_LEVELS) {
+        let project = fixture.made();
+        let (_, cold) = counting::counted(|| allowed_levels(project.path()));
+        let (_, warm) = counting::counted(|| allowed_levels(project.path()));
+        let started = Starts {
+            cold: cold.started,
+            warm: warm.started,
+        };
+        if started != ceiling {
+            wrong.push(format!(
+                "allowed_levels started {started:?} on {fixture:?}; its ceiling is {ceiling:?}\n    \
+                 cold: {:?}\n    warm: {:?}",
+                cold.programs, warm.programs
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
 fn the_sandbox_state_reads_the_manifest_and_locks_once_with_a_level_of_yours() {
     use purlis_core::sandbox::personal;
     primed();
@@ -556,6 +648,39 @@ fn a_burst_of_sandbox_state_asks_reads_the_project_once_after_the_read_running()
         tally.plane_reads, read_once.plane_reads,
         "{ASKS} asks read the manifest {} times; one read reads it {}",
         tally.plane_reads, read_once.plane_reads
+    );
+}
+
+#[test]
+fn the_sandbox_state_judges_against_the_ground_only_what_there_is_to_judge() {
+    // #8323: the ground a grant is judged on resolves every denial, and the state is asked on
+    // every plane change. Where there is something to judge, it is still judged against the
+    // ground: a folder you let chats write is (once, for Settings' count of folders), and a
+    // socket the project expects is (twice: its ground holds the denials and the cache home's).
+    // [`READS`] holds the zero where there is nothing.
+    primed();
+    let (_, ask) = MEASURED
+        .iter()
+        .find(|(name, _)| *name == "sandbox_state")
+        .expect("sandbox_state is measured");
+    let project = Fixture::SandboxOn.made();
+    let root = project.path();
+    let (app, plane) = app_holding(root);
+    let elsewhere = tempfile::tempdir().expect("a folder");
+    purlis_core::sandbox::local::grant_write(root, elsewhere.path()).expect("a folder you let");
+    let granted = ask(app.handle(), &plane);
+    let manifest = root.join("charter.toml");
+    let text = std::fs::read_to_string(&manifest).expect("the manifest");
+    let expects = format!(
+        "[sandbox]\n{} = [\"/var/run/docker.sock\"]\n",
+        purlis_core::sandbox::services::EXPECTS
+    );
+    std::fs::write(&manifest, text.replacen("[sandbox]\n", &expects, 1)).expect("expects");
+    let expected = ask(app.handle(), &plane);
+    assert_eq!(
+        (granted.denial_builds, expected.denial_builds),
+        (1, 3),
+        "a folder you let chats write, then a socket the project expects as well"
     );
 }
 

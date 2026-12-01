@@ -14,6 +14,7 @@ import {
 } from "react";
 import { commands, type SlowMoment } from "./bindings";
 import { thisWindow } from "./here";
+import type { Write } from "./paneWrites";
 
 /**
  * **A slow moment the person felt is written down, so it can be read afterwards** (#4725).
@@ -32,11 +33,13 @@ import { thisWindow } from "./here";
  *   it ({@link watchForStalls}), with how many chats were hot, the tab in front, and whether
  *   a view of a chat was being opened, and **what the window's thread did in that frame**
  *   (felt speed round 4, H9; #7891), so its causes can be told apart: `render_ms`, what React's
- *   renders of the measured regions took of the gap, and the top {@link TOP} of each: `react`,
- *   each region rendered ({@link Measured}) by its own time, with the time of the regions in it
- *   and its commits; `events`, the core's events handled, each once, and `listeners`, the calls
- *   of the window's listeners they made ({@link listenerCalled}); `answers`, the commands whose
- *   answers were handled; and `marks`, what happened that costs a frame ({@link marked}).
+ *   renders of the measured regions took of the gap, `terminal_ms`, what the terminals took to
+ *   parse what they were written ({@link timedTerminalWrites}, #7899), and the top {@link TOP}
+ *   of each: `react`, each region rendered ({@link Measured}) by its own time, with the time of
+ *   the regions in it and its commits; `events`, the core's events handled, each once, and
+ *   `listeners`, the calls of the window's listeners they made ({@link listenerCalled});
+ *   `answers`, the commands whose answers were handled; and `marks`, what happened that costs a
+ *   frame ({@link marked}).
  * - **The window's visibility**: whether it is visible as it starts watching, then each change
  *   to hidden or shown, with when ({@link watchForStalls}).
  *
@@ -127,8 +130,93 @@ function top(tally: Map<string, number>): { name: string; n: number }[] {
     .map(([name, n]) => ({ name, n: Math.round(n) }));
 }
 
+/** What the terminals took to parse what they were written since the last frame, in ms. */
+let terminalMs = 0;
+
+/** How many frames have been drawn: a terminal's start is kept only for the frame it is in. */
+let framesDrawn = 0;
+
 function startFrameAgain(): void {
   for (const tally of Object.values(sinceLastFrame)) tally.clear();
+  terminalMs = 0;
+  // A frame was drawn since: what a terminal parses next is never timed from before it, with
+  // the drawing between.
+  framesDrawn += 1;
+}
+
+/**
+ * When the window's thread last did something else this log names: a React commit, a listener's
+ * call, an event or an answer handled. A terminal's parse is timed from no earlier, so none of
+ * that is ever counted as the terminal's.
+ */
+let namedWorkAt = -Infinity;
+
+/**
+ * Work this log names has just run on the window's thread, or is running: a listener's calls
+ * end with it (`here.ts`), so what they took is never a terminal's parse ({@link
+ * timedTerminalWrites}).
+ */
+export function namedWork(): void {
+  namedWorkAt = performance.now();
+}
+
+/**
+ * **What a terminal takes to parse what it is written, timed for the stall it falls in** (FS-W9,
+ * #7899): `write`, one pane's own write to its terminal, with each write's parse added to the
+ * frame's `terminal_ms`. The half of a stall that is not React's render was named by nothing,
+ * and a terminal's parse is the part of it the window can time itself (#7889).
+ *
+ * xterm parses what it is written in a task of its own: a timer it asks for when it is written
+ * with nothing left to parse, unless the person has just typed, when it parses at once. Each
+ * write after that, until all is parsed, waits in the same task. It calls a write's callback
+ * the moment that write is parsed, and nothing public says when its task starts. So a write
+ * this terminal has nothing left to parse of first asks for a timer of its own, just before
+ * xterm asks for its: asked for first, it runs first (timers asked for alike run in the order
+ * asked), and says when this terminal's task starts. Each write after it in that task starts as
+ * the one before it ends. A parse is timed from the latest of those and the last work this log
+ * names otherwise ({@link namedWork}): an event the webview delivers between the two timers is
+ * not the terminal's, nor is any task between two terminals' tasks. One timer for each xterm
+ * asks for, and nothing in a frame that writes to no terminal.
+ *
+ * What it cannot tell, and so counts: a task the webview runs between the two timers that this
+ * log does not name. What it cannot time, and so drops: a parse xterm goes on with in a later
+ * task once it has parsed for a while, after a frame is drawn, an undercount by design (a
+ * continuation before any frame is timed from the parse before it). What a write's own callback
+ * then does is the pane's, not the terminal's, and not counted. A terminal's drawing is in a
+ * frame of its own, as layout and paint are: a timeline of the webview names those
+ * (`tools/stall-causes.mjs`).
+ */
+export function timedTerminalWrites(write: Write): Write {
+  // Writes handed to the terminal and not yet parsed: none, and xterm asks for a timer.
+  let pending = 0;
+  // Which of this terminal's start timers is the one xterm's follows.
+  let asked = 0;
+  // When this terminal's parsing now began, as near as the thread can tell, and in which frame.
+  let from: { at: number; frame: number } | undefined;
+  return (bytes, parsed) => {
+    if (pending === 0) {
+      const mine = (asked += 1);
+      setTimeout(() => {
+        if (mine === asked) from = { at: performance.now(), frame: framesDrawn };
+      });
+    }
+    pending += 1;
+    const handed = performance.now();
+    let writing = true;
+    write(bytes, () => {
+      pending -= 1;
+      // Parsed at once, as it was written: from the moment it was handed over.
+      const start = writing ? handed : from?.frame === framesDrawn ? from.at : undefined;
+      if (start !== undefined) {
+        const begun = Math.max(start, namedWorkAt);
+        const now = performance.now();
+        if (now > begun) terminalMs += now - begun;
+      }
+      parsed?.();
+      from = { at: performance.now(), frame: framesDrawn };
+    });
+    writing = false;
+  };
 }
 
 function region(name: string): Region {
@@ -150,6 +238,7 @@ const InRegion = createContext<string | undefined>(undefined);
  * holds its child's, and its own is what is left: PlaneView's body apart from the side views.
  */
 function committed(id: string, parent: string | undefined, took: number): void {
+  namedWork();
   const one = region(id);
   one.ms += took;
   one.own += took;
@@ -205,6 +294,7 @@ type SlowStall = Extract<SlowMoment, { kind: "stall" }>;
  * as a listener's call, for the frame it is handled in. What a terminal's piece of output is.
  */
 export function eventHandled(name: string): void {
+  namedWork();
   add(sinceLastFrame.events, name, 1);
   add(sinceLastFrame.listeners, name, 1);
 }
@@ -220,6 +310,7 @@ const heardThisTask = new Set<string>();
  * then sees each event once, however many listeners it calls.
  */
 export function listenerCalled(name: string): void {
+  namedWork();
   add(sinceLastFrame.listeners, name, 1);
   if (heardThisTask.has(name)) return;
   if (heardThisTask.size === 0) queueMicrotask(() => heardThisTask.clear());
@@ -252,6 +343,20 @@ export function useMarkedOnChange(name: string, value: unknown): void {
   }, [name, value]);
 }
 
+/** What each stall's stamp in a timeline of the webview starts with (`tools/stall-causes.mjs`). */
+export const STAMP = "purlis stall";
+
+/**
+ * **A stall is stamped into a timeline of the webview being recorded, labelled with its `at`**
+ * (FS-W9, #7899): Web Inspector's Timelines name the layout and the collector the window cannot
+ * see, and the stamp says where in the recording the slow log's stall is, so the two are read
+ * together (`tools/stall-causes.mjs`). Only a stall is stamped, and nothing when no recording is
+ * made: the call does nothing then.
+ */
+function stamp(at: number): void {
+  console.timeStamp?.(`${STAMP} ${at}`);
+}
+
 function write(moment: SlowMoment): void {
   // A log that cannot be written is let go: it is a record, never a reason to stop the window.
   void commands.recordSlow(moment).catch(() => {});
@@ -259,6 +364,7 @@ function write(moment: SlowMoment): void {
 
 /** `command` took `ms` to answer: written down when that is {@link SLOW_MS} or longer. */
 export function answered(command: string, ms: number, askedAt: number): void {
+  namedWork();
   add(sinceLastFrame.answers, command, 1);
   if (ms < SLOW_MS) return;
   write({ kind: "answer", command, ms: Math.round(ms), at: askedAt, hot: hotChats() });
@@ -347,16 +453,19 @@ export function watchForStalls(
     if (page.visibilityState !== "visible") last = undefined;
     else {
       if (last !== undefined && time - last >= STALL_MS) {
+        const at = Date.now();
+        stamp(at);
         write({
           kind: "stall",
           ms: Math.round(time - last),
-          at: Date.now(),
+          at,
           window: label,
           hot: hotChats(),
           front: front?.name ?? null,
           opening: opening > 0,
           dark: unanswered < STALL_MS,
           ...rendered(),
+          terminal_ms: Math.round(terminalMs),
           events: top(sinceLastFrame.events),
           listeners: top(sinceLastFrame.listeners),
           answers: top(sinceLastFrame.answers),

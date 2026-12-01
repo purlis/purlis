@@ -403,34 +403,37 @@ pub(crate) async fn skill_draft_chat(
     rows: u16,
 ) -> Result<Curating, StartRefused> {
     let held = planes.held(&plane)?;
-    crate::curation::off_the_window_refused("starting the chat", move || {
-        let root = held.root().to_path_buf();
-        let level: purlis_core::skills::verbs::Level = (&level).into();
-        let (cwd, persona) = where_the_skill_lives(&root, &level)?;
-        let (profile, _) = crate::curation::default_profile(&root, "no chat was opened")?;
-        let asked = drafts::asking(&level, &what);
-        open(
-            &held,
-            ChatTyped {
-                profile,
-                persona,
-                cwd,
-                label: "Draft a skill".to_owned(),
-                prompt: asked.sentence.clone(),
-                skill: Some(asked),
-                then_a_space: false,
-                starts_runs: None,
-                studio: Some(StudioJob::new(
-                    None,
-                    level.clone(),
-                    StudioWork::Draft,
-                    jiff::Timestamp::now(),
-                )),
-            },
-            purlis_core::engine::Size { columns, rows },
-        )
+    crate::answer("skill_draft_chat", "starting the chat", move || {
+        crate::curation::kept_whole(move || {
+            let root = held.root().to_path_buf();
+            let level: purlis_core::skills::verbs::Level = (&level).into();
+            let (cwd, persona) = where_the_skill_lives(&root, &level)?;
+            let (profile, _) = crate::curation::default_profile(&root, "no chat was opened")?;
+            let asked = drafts::asking(&level, &what);
+            open(
+                &held,
+                ChatTyped {
+                    profile,
+                    persona,
+                    cwd,
+                    label: "Draft a skill".to_owned(),
+                    prompt: asked.sentence.clone(),
+                    skill: Some(asked),
+                    then_a_space: false,
+                    starts_runs: None,
+                    studio: Some(StudioJob::new(
+                        None,
+                        level.clone(),
+                        StudioWork::Draft,
+                        jiff::Timestamp::now(),
+                    )),
+                },
+                purlis_core::engine::Size { columns, rows },
+            )
+        })
     })
     .await
+    .map_err(crate::curation::StartRefused::from)?
 }
 
 /// **"Ask a chat to write them"** (#3925): a chat where `level`'s skills are reached from, on the
@@ -448,18 +451,21 @@ pub(crate) async fn skill_trigger_tests_chat(
     rows: u16,
 ) -> Result<Curating, StartRefused> {
     let held = planes.held(&plane)?;
-    crate::curation::off_the_window_refused("starting the chat", move || {
-        let level: purlis_core::skills::verbs::Level = (&level).into();
-        let prompt = drafts::asking_for_trigger_tests(held.root(), &level, &name)?;
-        open_on_a_skill(
-            &held,
-            on_a_skill(&level, &name, StudioWork::TriggerTests),
-            format!("Trigger tests of {name}"),
-            prompt,
-            purlis_core::engine::Size { columns, rows },
-        )
+    crate::answer("skill_trigger_tests_chat", "starting the chat", move || {
+        crate::curation::kept_whole(move || {
+            let level: purlis_core::skills::verbs::Level = (&level).into();
+            let prompt = drafts::asking_for_trigger_tests(held.root(), &level, &name)?;
+            open_on_a_skill(
+                &held,
+                on_a_skill(&level, &name, StudioWork::TriggerTests),
+                format!("Trigger tests of {name}"),
+                prompt,
+                purlis_core::engine::Size { columns, rows },
+            )
+        })
     })
     .await
+    .map_err(crate::curation::StartRefused::from)?
 }
 
 /// **"Ask a chat to write outcome evals"** (#2780; decision 43): a chat where `level`'s skills are
@@ -476,18 +482,21 @@ pub(crate) async fn skill_outcome_evals_chat(
     rows: u16,
 ) -> Result<Curating, StartRefused> {
     let held = planes.held(&plane)?;
-    crate::curation::off_the_window_refused("starting the chat", move || {
-        let level: purlis_core::skills::verbs::Level = (&level).into();
-        let prompt = drafts::asking_for_outcome_evals(held.root(), &level, &name)?;
-        open_on_a_skill(
-            &held,
-            on_a_skill(&level, &name, StudioWork::OutcomeEvals),
-            format!("Outcome evals of {name}"),
-            prompt,
-            purlis_core::engine::Size { columns, rows },
-        )
+    crate::answer("skill_outcome_evals_chat", "starting the chat", move || {
+        crate::curation::kept_whole(move || {
+            let level: purlis_core::skills::verbs::Level = (&level).into();
+            let prompt = drafts::asking_for_outcome_evals(held.root(), &level, &name)?;
+            open_on_a_skill(
+                &held,
+                on_a_skill(&level, &name, StudioWork::OutcomeEvals),
+                format!("Outcome evals of {name}"),
+                prompt,
+                purlis_core::engine::Size { columns, rows },
+            )
+        })
     })
     .await
+    .map_err(crate::curation::StartRefused::from)?
 }
 
 /// **"Ask a chat to write checks"** (ruling of 2026-11-02): a chat where `level`'s skills are
@@ -505,18 +514,21 @@ pub(crate) async fn skill_checks_chat(
     rows: u16,
 ) -> Result<Curating, StartRefused> {
     let held = planes.held(&plane)?;
-    crate::curation::off_the_window_refused("starting the chat", move || {
-        let level: purlis_core::skills::verbs::Level = (&level).into();
-        let prompt = drafts::asking_for_checks(held.root(), &level, &name)?;
-        open_on_a_skill(
-            &held,
-            on_a_skill(&level, &name, StudioWork::Checks),
-            format!("Checks of {name}"),
-            prompt,
-            purlis_core::engine::Size { columns, rows },
-        )
+    crate::answer("skill_checks_chat", "starting the chat", move || {
+        crate::curation::kept_whole(move || {
+            let level: purlis_core::skills::verbs::Level = (&level).into();
+            let prompt = drafts::asking_for_checks(held.root(), &level, &name)?;
+            open_on_a_skill(
+                &held,
+                on_a_skill(&level, &name, StudioWork::Checks),
+                format!("Checks of {name}"),
+                prompt,
+                purlis_core::engine::Size { columns, rows },
+            )
+        })
     })
     .await
+    .map_err(crate::curation::StartRefused::from)?
 }
 
 /// **"Improve from runs"** (#2780; decision 59): a chat where `level`'s skills are reached from,
@@ -534,18 +546,21 @@ pub(crate) async fn skill_improve_chat(
     rows: u16,
 ) -> Result<Curating, StartRefused> {
     let held = planes.held(&plane)?;
-    crate::curation::off_the_window_refused("starting the chat", move || {
-        let level: purlis_core::skills::verbs::Level = (&level).into();
-        let prompt = drafts::improving_from_runs(held.root(), &level, &name)?;
-        open_on_a_skill(
-            &held,
-            on_a_skill(&level, &name, StudioWork::Improve),
-            format!("Improve {name}"),
-            prompt,
-            purlis_core::engine::Size { columns, rows },
-        )
+    crate::answer("skill_improve_chat", "starting the chat", move || {
+        crate::curation::kept_whole(move || {
+            let level: purlis_core::skills::verbs::Level = (&level).into();
+            let prompt = drafts::improving_from_runs(held.root(), &level, &name)?;
+            open_on_a_skill(
+                &held,
+                on_a_skill(&level, &name, StudioWork::Improve),
+                format!("Improve {name}"),
+                prompt,
+                purlis_core::engine::Size { columns, rows },
+            )
+        })
     })
     .await
+    .map_err(crate::curation::StartRefused::from)?
 }
 
 /// The job `work` on the skill `name` at `level`, not done yet.
@@ -606,43 +621,46 @@ pub(crate) async fn skill_draft_try(
     rows: u16,
 ) -> Result<Curating, StartRefused> {
     let held = planes.held(&plane)?;
-    crate::curation::off_the_window_refused("starting Try it", move || {
-        let root = held.root().to_path_buf();
-        let standing: Vec<std::path::PathBuf> = held
-            .chats()
-            .open_now()
-            .into_iter()
-            .filter_map(|open| open.cwd)
-            .filter_map(|cwd| std::fs::canonicalize(cwd).ok())
-            .collect();
-        drafts::sweep_tries(&root, &standing);
-        let draft = drafts::one(&root, &id)?;
-        let profile = try_profile(&held, &draft, profile)?;
-        let tried = drafts::try_out(&root, &id)?;
-        let asked = drafts::trying(&root, &tried, &draft.name);
-        let started = open(
-            &held,
-            ChatTyped {
-                profile,
-                persona: None,
-                cwd: tried.piece.clone(),
-                label: format!("Try {}", draft.name),
-                prompt: asked.sentence.clone(),
-                skill: Some(asked),
-                then_a_space: false,
-                starts_runs: None,
-                studio: None,
-            },
-            purlis_core::engine::Size { columns, rows },
-        );
-        if started.is_err()
-            && let Err(why) = drafts::end_try(&root, &tried.id)
-        {
-            tracing::warn!("purlis: a Try it that did not start was not ended ({why})");
-        }
-        started
+    crate::answer("skill_draft_try", "starting Try it", move || {
+        crate::curation::kept_whole(move || {
+            let root = held.root().to_path_buf();
+            let standing: Vec<std::path::PathBuf> = held
+                .chats()
+                .open_now()
+                .into_iter()
+                .filter_map(|open| open.cwd)
+                .filter_map(|cwd| std::fs::canonicalize(cwd).ok())
+                .collect();
+            drafts::sweep_tries(&root, &standing);
+            let draft = drafts::one(&root, &id)?;
+            let profile = try_profile(&held, &draft, profile)?;
+            let tried = drafts::try_out(&root, &id)?;
+            let asked = drafts::trying(&root, &tried, &draft.name);
+            let started = open(
+                &held,
+                ChatTyped {
+                    profile,
+                    persona: None,
+                    cwd: tried.piece.clone(),
+                    label: format!("Try {}", draft.name),
+                    prompt: asked.sentence.clone(),
+                    skill: Some(asked),
+                    then_a_space: false,
+                    starts_runs: None,
+                    studio: None,
+                },
+                purlis_core::engine::Size { columns, rows },
+            );
+            if started.is_err()
+                && let Err(why) = drafts::end_try(&root, &tried.id)
+            {
+                tracing::warn!("purlis: a Try it that did not start was not ended ({why})");
+            }
+            started
+        })
     })
     .await
+    .map_err(crate::curation::StartRefused::from)?
 }
 
 /// The profile Try it starts `draft`'s chat on: `picked`, where the person picked one, else the
@@ -738,34 +756,37 @@ pub(crate) async fn skill_draft_redo(
     rows: u16,
 ) -> Result<Curating, StartRefused> {
     let held = planes.held(&plane)?;
-    crate::curation::off_the_window_refused("starting the chat", move || {
-        let root = held.root().to_path_buf();
-        let draft = drafts::one(&root, &id)?;
-        let (cwd, persona) = where_the_skill_lives(&root, &draft.level)?;
-        let (profile, _) = crate::curation::default_profile(&root, "no chat was opened")?;
-        let asked = drafts::redoing(&draft.level, &draft.name, &stale_of(&draft));
-        open(
-            &held,
-            ChatTyped {
-                profile,
-                persona,
-                cwd,
-                label: format!("Redo {}", draft.name),
-                prompt: asked.sentence.clone(),
-                skill: Some(asked),
-                then_a_space: false,
-                starts_runs: None,
-                studio: Some(StudioJob::new(
-                    Some(draft.name.clone()),
-                    draft.level.clone(),
-                    StudioWork::Redo,
-                    jiff::Timestamp::now(),
-                )),
-            },
-            purlis_core::engine::Size { columns, rows },
-        )
+    crate::answer("skill_draft_redo", "starting the chat", move || {
+        crate::curation::kept_whole(move || {
+            let root = held.root().to_path_buf();
+            let draft = drafts::one(&root, &id)?;
+            let (cwd, persona) = where_the_skill_lives(&root, &draft.level)?;
+            let (profile, _) = crate::curation::default_profile(&root, "no chat was opened")?;
+            let asked = drafts::redoing(&draft.level, &draft.name, &stale_of(&draft));
+            open(
+                &held,
+                ChatTyped {
+                    profile,
+                    persona,
+                    cwd,
+                    label: format!("Redo {}", draft.name),
+                    prompt: asked.sentence.clone(),
+                    skill: Some(asked),
+                    then_a_space: false,
+                    starts_runs: None,
+                    studio: Some(StudioJob::new(
+                        Some(draft.name.clone()),
+                        draft.level.clone(),
+                        StudioWork::Redo,
+                        jiff::Timestamp::now(),
+                    )),
+                },
+                purlis_core::engine::Size { columns, rows },
+            )
+        })
     })
     .await
+    .map_err(crate::curation::StartRefused::from)?
 }
 
 /// **Where a chat the studio starts for a skill of `level` starts** (#5184): where the skill

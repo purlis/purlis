@@ -5729,3 +5729,132 @@ fn another_desktops_untagged_successor_with_the_same_config_label_survives_the_s
         assert!(!log.contains(changed), "{changed}: {log}");
     }
 }
+
+/// **The pools a project warms as it opens** (#7866, #7186 Q5): each pool reached over SSH that a
+/// workspace of it runs its chats on, its own or the project's, and only while the person left
+/// warming on. A pool on this machine has no forward, and one turned off waits for a chat.
+#[test]
+fn a_project_warms_each_pool_over_ssh_its_workspaces_run_on_unless_turned_off() {
+    let config = tempfile::tempdir().unwrap();
+    let plane = tempfile::tempdir().unwrap();
+    let plane = plane.path();
+    for workspace in ["ide", "web", "here", "cold"] {
+        std::fs::create_dir_all(plane.join("workspaces").join(workspace)).unwrap();
+    }
+    let remote = crate::runners::tests::remote_on;
+    for (name, on) in [
+        ("first", Some("one")),
+        ("second", Some("two")),
+        ("local", None),
+    ] {
+        let kept = pool(name, Set::default()).on(on.map(remote));
+        crate::runners::record_pool(config.path(), &kept).unwrap();
+    }
+    let unused = pool("unused", Set::default()).on(Some(remote("three")));
+    crate::runners::record_pool(config.path(), &unused).unwrap();
+    crate::machine::update(config.path(), |store| {
+        store.remember(plane, 1);
+        store
+            .set_project_chats_run_on(plane, Some("first"))
+            .unwrap();
+        store
+            .set_chats_run_on(plane, "web", Some("second"))
+            .unwrap();
+        store
+            .set_chats_run_on(plane, "here", Some("local"))
+            .unwrap();
+    })
+    .unwrap();
+    let names = |pools: Vec<crate::runners::Pool>| -> Vec<String> {
+        pools.iter().map(|pool| pool.name().to_owned()).collect()
+    };
+    assert_eq!(
+        names(to_warm_on_open(config.path(), plane)),
+        ["first", "second"]
+    );
+
+    crate::runners::set_pool_warms_on_open(config.path(), "second", false).unwrap();
+    assert_eq!(names(to_warm_on_open(config.path(), plane)), ["first"]);
+    crate::runners::set_pool_warms_on_open(config.path(), "first", false).unwrap();
+    assert_eq!(to_warm_on_open(config.path(), plane), Vec::new());
+}
+
+/// **A project this machine never opened warms nothing** (#7866): no pool is named for it.
+#[test]
+fn a_project_with_no_pool_named_warms_nothing() {
+    let config = tempfile::tempdir().unwrap();
+    let plane = tempfile::tempdir().unwrap();
+    let kept = pool("first", Set::default()).on(Some(crate::runners::tests::remote_on("one")));
+    crate::runners::record_pool(config.path(), &kept).unwrap();
+    assert_eq!(to_warm_on_open(config.path(), plane.path()), Vec::new());
+}
+
+/// `runners.json` under `config`, as this machine keeps it: pool `first` of one image, and its
+/// runners named `runners`, each made beside the pool's after an update.
+fn keep_runners_named(config: &std::path::Path, runners: &[&str]) {
+    use std::os::unix::fs::PermissionsExt as _;
+    const IMAGE: &str = "ghcr.io/purlis/purlis-runner@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let rows: Vec<serde_json::Value> = runners
+        .iter()
+        .map(|name| {
+            serde_json::json!({
+                "name": name,
+                "pool": "docker",
+                "container": "a".repeat(64),
+                "image": IMAGE,
+                "user": "10001:10001",
+                "home": "/home/purlis",
+                "device": "01JB0RUNNER0000000000000000",
+                "key": "12".repeat(32),
+                "paired": 1,
+                "of": "first",
+            })
+        })
+        .collect();
+    let path = crate::machine::dir(config).join(crate::machine::RUNNERS_FILE);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        serde_json::json!({
+            "version": 1,
+            "pools": [{ "name": "first", "kind": "docker", "image": IMAGE }],
+            "runners": rows,
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+/// **A chat's runner is gone where its record names a runner of a pool this machine keeps, and
+/// the runners kept here no longer list it** (#4528): what a launch reads where nothing was
+/// listening as it went. A record that names no runner, a pool not kept, and a list that can't be
+/// read or is empty say nothing.
+#[test]
+fn a_chat_whose_recorded_runner_is_kept_no_more_has_its_runner_gone() {
+    let config = tempfile::tempdir().unwrap();
+    let plane = std::path::Path::new("/planes/a");
+    let chat = |pool: &str, runner: Option<&str>| crate::machine::ChatOnPool {
+        pool: pool.to_owned(),
+        workspace: "ide".to_owned(),
+        runner: runner.map(str::to_owned),
+    };
+    crate::machine::update(config.path(), |store| {
+        store.remember(plane, 1);
+        store.keep_chat_on_pool(plane, 1, chat("first", Some("first-old")));
+        store.keep_chat_on_pool(plane, 2, chat("first", Some("first-new")));
+        store.keep_chat_on_pool(plane, 3, chat("first", None));
+        store.keep_chat_on_pool(plane, 4, chat("second", Some("second-old")));
+    })
+    .unwrap();
+    let gone = |number| chat_s_runner_gone(config.path(), plane, number);
+    assert!(!gone(1), "no list of runners says anything");
+
+    keep_runners_named(config.path(), &["first-new"]);
+
+    assert!(gone(1), "its runner is no longer kept");
+    assert!(!gone(2), "its runner is kept");
+    assert!(!gone(3), "its record names no runner");
+    assert!(!gone(4), "its pool is not kept here");
+    assert!(!gone(5), "no record of it");
+}

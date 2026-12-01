@@ -38,8 +38,10 @@ pub enum Request {
         head: String,
         head_ref: String,
     },
-    /// It is open, or there is none.
-    NotMerged,
+    /// It is open, and this is its number (R-269).
+    Open { number: u64 },
+    /// No request has the branch as its head.
+    None,
     /// The forge could not be asked, and why: offline, or no forge for the clone.
     Unasked(String),
 }
@@ -70,9 +72,96 @@ impl<'a> Forge<'a> {
         Forge(&NONE)
     }
 
-    fn ask(&self, repo: &str, branch: &str) -> Request {
+    pub(crate) fn ask(&self, repo: &str, branch: &str) -> Request {
         (self.0)(repo, branch)
     }
+}
+
+/// How the forge is asked of a branch of any workspace's repo, given the workspace, the repo
+/// and the branch: for a reading that spans the workspaces of a project, as the taking away of
+/// ended tasks' folders does ([`crate::dispatchplace::tidy_all`]).
+#[derive(Clone, Copy)]
+pub struct Forges<'a>(Asks<'a>);
+
+/// Where a [`Forges`] takes its answers from.
+#[derive(Clone, Copy)]
+enum Asks<'a> {
+    /// The forge, as this answers it.
+    Forge(&'a (dyn Fn(&str, &str, &str) -> Request + Sync)),
+    /// Only the RequestCache: no forge is asked.
+    Cache(&'a RequestCache),
+}
+
+/// **The forge answers a sweep keeps** (design §4.3, C22): `by_head` answers, read from it by a
+/// cache-only sweep ([`Forges::cache_only`]). It is keyed as [`Forges::ask`] is asked, by
+/// workspace, repo and branch. Phase 1's is always empty; phase 2's C2 fills it from the merge
+/// watch and the startup resolution, and rekeys it where design §4.3's key (forge, repo path,
+/// head ref) needs.
+#[derive(Debug, Default)]
+pub struct RequestCache {
+    answers: std::collections::BTreeMap<(String, String, String), Request>,
+}
+
+impl RequestCache {
+    /// A cache with no answer in it.
+    pub fn empty() -> Self {
+        Self::default()
+    }
+
+    /// The answer kept for `branch` of `repo` in `ws`, if one is.
+    fn answered(&self, ws: &str, repo: &str, branch: &str) -> Option<Request> {
+        self.answers
+            .get(&(ws.to_owned(), repo.to_owned(), branch.to_owned()))
+            .cloned()
+    }
+}
+
+impl std::fmt::Debug for Forges<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Forges")
+    }
+}
+
+impl<'a> Forges<'a> {
+    /// The forges `ask` answers, given a workspace, a repo of it and a branch of that.
+    pub fn asking(ask: &'a (dyn Fn(&str, &str, &str) -> Request + Sync)) -> Self {
+        Self(Asks::Forge(ask))
+    }
+
+    /// No forge: every ask is [`Request::Unasked`], as [`Forge::none`].
+    pub fn none() -> Forges<'static> {
+        static NONE: fn(&str, &str, &str) -> Request =
+            |_, _, _| Request::Unasked("no forge was asked".to_owned());
+        Forges(Asks::Forge(&NONE))
+    }
+
+    /// **A forge that asks nothing** (R-087, D7.6): it answers only from `cache`, and sends no
+    /// forge API request. A branch the cache has no answer for is [`Request::Unasked`], so its
+    /// folder is kept. git may still fetch the head of a request the cache names.
+    pub fn cache_only(cache: &'a RequestCache) -> Self {
+        Self(Asks::Cache(cache))
+    }
+
+    /// What the forge says of `branch` of `repo` in `ws`.
+    pub fn ask(&self, ws: &str, repo: &str, branch: &str) -> Request {
+        match self.0 {
+            Asks::Forge(ask) => ask(ws, repo, branch),
+            Asks::Cache(cache) => cache.answered(ws, repo, branch).unwrap_or_else(|| {
+                Request::Unasked(
+                    "this sweep asks the forge nothing, and no answer for the branch is kept"
+                        .to_owned(),
+                )
+            }),
+        }
+    }
+}
+
+/// The forge of each clone of every workspace of the plane, as [`of_the_plane`] asks it.
+pub fn of_every_workspace<'a>(
+    plane: &'a Path,
+    caller: &'a Caller,
+) -> impl Fn(&str, &str, &str) -> Request + Sync + 'a {
+    move |ws, repo, branch| of_the_plane(plane, ws, caller)(repo, branch)
 }
 
 /// The forge of each clone of `ws`, as its `origin` names it and the plane declares it,
@@ -91,23 +180,37 @@ pub fn of_the_plane<'a>(
             Ok(found) => found,
             Err(why) => return Request::Unasked(why),
         };
-        match found.forge.backend().by_head(caller, &found.path, branch) {
-            Ok(Some(request)) => match request.state {
-                State::Merged { .. } => Request::Merged {
-                    number: request.number,
-                    head_ref: head_ref(found.forge.kind, request.number),
-                    head: request.head,
-                },
-                State::Closed => Request::Closed {
-                    number: request.number,
-                    head_ref: head_ref(found.forge.kind, request.number),
-                    head: request.head,
-                },
-                State::Open => Request::NotMerged,
+        read(
+            found.forge.kind,
+            found.forge.backend().by_head(caller, &found.path, branch),
+        )
+    }
+}
+
+/// **What a forge of `kind` answered of a branch's newest request**, as a [`Request`]: its
+/// state, with the number and the head a merged or closed one carries.
+fn read(
+    kind: crate::forge::Kind,
+    answered: Result<Option<crate::forge::pr::Request>, crate::forge::ForgeError>,
+) -> Request {
+    match answered {
+        Ok(Some(request)) => match request.state {
+            State::Merged { .. } => Request::Merged {
+                number: request.number,
+                head_ref: head_ref(kind, request.number),
+                head: request.head,
             },
-            Ok(None) => Request::NotMerged,
-            Err(why) => Request::Unasked(why.to_string()),
-        }
+            State::Closed => Request::Closed {
+                number: request.number,
+                head_ref: head_ref(kind, request.number),
+                head: request.head,
+            },
+            State::Open => Request::Open {
+                number: request.number,
+            },
+        },
+        Ok(None) => Request::None,
+        Err(why) => Request::Unasked(why.to_string()),
     }
 }
 
@@ -163,7 +266,7 @@ pub fn holding(
             head,
             head_ref,
         } => (number, head, head_ref, false),
-        Request::NotMerged => return Ok(Found::Nothing),
+        Request::Open { .. } | Request::None => return Ok(Found::Nothing),
         Request::Unasked(why) => return Err(why),
     };
     // A head is a whole commit id, SHA-1 or SHA-256, and nothing else is passed to git as one:
@@ -293,3 +396,6 @@ fn has(clone: &Path, commit: &str) -> bool {
     )
     .is_ok_and(|run| run.ok())
 }
+
+#[cfg(test)]
+mod tests;

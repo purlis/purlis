@@ -418,7 +418,7 @@ impl Window {
     fn cli_login(&self) -> Option<Account> {
         use super::budget::Clock as _;
         let key = (self.forge.kind, self.forge.host.to_ascii_lowercase());
-        let now = super::budget::SystemClock.now();
+        let now = super::budget::SystemClock::new().now();
         {
             let known = self.cli_logins.0.lock().unwrap_or_else(|e| e.into_inner());
             if let Some((account, at)) = known.get(&key)
@@ -737,7 +737,7 @@ mod tests {
         }
 
         fn sent_as_octo(config_root: &Path) -> u32 {
-            budget::kept(config_root, SystemClock.now())
+            budget::kept(config_root, SystemClock::new().now())
                 .iter()
                 .find(|u| u.account.contains("octo"))
                 .map_or(0, |u| u.sent)
@@ -767,7 +767,7 @@ mod tests {
             let home = tempfile::tempdir().unwrap();
             let gh = Arc::new(Gh::default());
             let host = host(home.path(), gh.clone());
-            let meter = Meter::kept_in(home.path(), &octo(), Arc::new(SystemClock));
+            let meter = Meter::kept_in(home.path(), &octo(), Arc::new(SystemClock::new()));
             for _ in 0..HOURLY_ALLOWANCE {
                 meter.record(None);
             }

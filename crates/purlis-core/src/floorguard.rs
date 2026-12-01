@@ -292,6 +292,448 @@ impl Drop for NotItsWords {
     }
 }
 
+std::thread_local! {
+    /// Whether a line the floor is reading, at this level or one around it, may change what a
+    /// program's name runs ([`MayPlant`], #7982).
+    static MAY_PLANT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the line being read may change what a name runs, so no name is trusted never to run
+/// its words ([`exact`]'s `never_executes`): a `PATH` it changes, or a program it plants.
+fn the_line_may_plant_a_program() -> bool {
+    MAY_PLANT.get()
+}
+
+/// **The line being read, or one around it, may change what a name runs**, while this lives:
+/// what an outer line plants reaches the lines it runs (`export PATH=x; sh -c 'cat …'`), so a
+/// level only adds to the flag, and puts it back as it was once dropped.
+struct MayPlant {
+    outer: bool,
+}
+
+impl MayPlant {
+    fn on(plants: bool) -> Self {
+        let outer = MAY_PLANT.get();
+        MAY_PLANT.set(outer || plants);
+        Self { outer }
+    }
+}
+
+/// **Whether a line handed to a shell as one line of its script plants a program** (#7982, round
+/// 2): the lines fed to one shell are one script, so what one plants (`export PATH=x`, `source
+/// ./defs.sh`, a definition under a trusted name) reaches the others, though the floor reads each
+/// on its own. Asked of every line before any is read, so the order the floor reads them in, and
+/// the segment each comes from, change nothing. One pass over its words, no allocation and no
+/// reading of the line as commands: a word that may plant, wherever it stands, counts, so it errs
+/// toward trusting nothing.
+fn a_fed_line_plants(line: &str) -> bool {
+    the_text_may_plant(line)
+        || line
+            .split(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|' | '{' | '}' | '`'))
+            .map(|w| w.trim_matches(|c| matches!(c, '\'' | '"' | '(' | ')')))
+            .any(|w| {
+                let name = w.split(['=', '+', '[']).next().unwrap_or(w);
+                let base = shellwrap::basename(w);
+                names_what_a_name_runs(name)
+                    || w.starts_with("--rcfile")
+                    || w.starts_with("--init-file")
+                    || matches!(w, "function" | "alias")
+                    || w.ends_with("()")
+                    || PLANTERS.contains(&base)
+                    || ASSIGNERS.contains(&base)
+            })
+        || line.contains("()")
+}
+
+impl Drop for MayPlant {
+    fn drop(&mut self) {
+        MAY_PLANT.set(self.outer);
+    }
+}
+
+/// Names whose value says where a program is found or what a name runs: the search path (zsh's
+/// `path` array is tied to it), the shells' tables of commands, functions and aliases, and the
+/// startup file a nested shell reads before its script (`BASH_ENV`, `ENV`, `ZDOTDIR`), and the
+/// home it finds its startup files under (zsh's `$HOME/.zshenv`, a login bash's
+/// `$HOME/.bash_profile`, fish's `$XDG_CONFIG_HOME/fish`; round 3). No list of names is
+/// complete: it holds the common routes, not every spelling a shell accepts.
+const WHAT_A_NAME_RUNS: [&str; 15] = [
+    "PATH",
+    "path",
+    "commands",
+    "functions",
+    "aliases",
+    "galiases",
+    "BASH_CMDS",
+    "BASH_ALIASES",
+    "fpath",
+    "FPATH",
+    "BASH_ENV",
+    "ENV",
+    "ZDOTDIR",
+    "HOME",
+    "XDG_CONFIG_HOME",
+];
+
+/// Prefixes of names that do the same: a function bash exports to the shells it starts
+/// (`BASH_FUNC_cat%%`), and what the loader runs inside any program (`LD_PRELOAD`,
+/// `DYLD_INSERT_LIBRARIES`).
+const WHAT_A_NAME_RUNS_PREFIXES: [&str; 3] = ["BASH_FUNC_", "LD_", "DYLD_"];
+
+/// Whether `name`, a variable's name, is one of [`WHAT_A_NAME_RUNS`] or starts with one of
+/// [`WHAT_A_NAME_RUNS_PREFIXES`].
+fn names_what_a_name_runs(name: &str) -> bool {
+    WHAT_A_NAME_RUNS.contains(&name)
+        || WHAT_A_NAME_RUNS_PREFIXES
+            .iter()
+            .any(|p| name.starts_with(p))
+}
+
+/// Programs that change what a name runs, in the shell that runs them: a hashed path, a builtin
+/// loaded from a file, a file or a string of definitions read in, a string run at a signal or
+/// before each command (`trap … DEBUG`), zsh's `emulate … -c`, which runs its string in the
+/// shell itself, and arithmetic, which assigns any name a string spells (`let "$v=x"`).
+const PLANTERS: [&str; 10] = [
+    "hash", "enable", "source", ".", "eval", "autoload", "zmodload", "trap", "emulate", "let",
+];
+
+/// Programs that assign the names their words spell: a `$`, a brace or a glob in such a word
+/// may spell one of [`WHAT_A_NAME_RUNS`] (`v=PATH; export $v=x`), and the floor can't tell.
+const ASSIGNERS: [&str; 15] = [
+    "export",
+    "declare",
+    "typeset",
+    "local",
+    "readonly",
+    "read",
+    "printf",
+    "unset",
+    "integer",
+    "float",
+    "mapfile",
+    "readarray",
+    "getopts",
+    "vared",
+    "set",
+];
+
+/// Whether `word` holds what the shell fills in or expands before a program sees it: a `$`, a
+/// backtick, a brace, or a glob character.
+fn the_shell_fills_in(word: &str) -> bool {
+    word.contains(['$', '`', '{', '}', '*', '?', '['])
+}
+
+/// Whether a segment may change what a later name runs (#7982): a word that assigns or names one
+/// of [`WHAT_A_NAME_RUNS`] (`PATH=x`, `export PATH`, `path+=(x)`, `read -r PATH`,
+/// `BASH_FUNC_cat%%=…`), a shell's own startup file (`--rcfile`, `--init-file`), a program of
+/// [`PLANTERS`], or one of [`ASSIGNERS`] whose name the shell fills in (`export $v=x`,
+/// `printf -v "$v" x`) or that makes a name stand for another (`declare -n`). Read as words,
+/// wherever they stand, so it errs toward trusting nothing.
+fn plants_a_program(toks: &[String]) -> bool {
+    let names = toks.iter().any(|w| {
+        let name = w.split(['=', '+', '[']).next().unwrap_or(w);
+        names_what_a_name_runs(name)
+            || w.starts_with("--rcfile")
+            || w.starts_with("--init-file")
+            || the_text_assigns_a_name_it_spells(w)
+    });
+    if names || a_test_does_arithmetic(toks.iter().map(String::as_str)) {
+        return true;
+    }
+    // The program is placed only where a word could be one: placing it costs a pass over the
+    // segment, and the floor reads every segment at every level.
+    let could_be = |list: &[&str]| {
+        toks.iter().any(|w| {
+            let base = shellwrap::basename(w);
+            list.iter().any(|p| base.eq_ignore_ascii_case(p))
+        })
+    };
+    if !could_be(&PLANTERS) && !could_be(&ASSIGNERS) {
+        return false;
+    }
+    let (prog, _, argv) = shellwrap::split_env(toks);
+    let prog = base_lower(&prog);
+    if PLANTERS.contains(&prog.as_str()) {
+        return true;
+    }
+    if !ASSIGNERS.contains(&prog.as_str()) {
+        return false;
+    }
+    let args = argv.get(1..).unwrap_or(&[]);
+    // `printf` assigns only with `-v`; it otherwise prints its words.
+    if prog == "printf" && !args.iter().any(|w| w.starts_with("-v")) {
+        return false;
+    }
+    // A nameref (`declare -n r=PATH`) or an integer (whose value is arithmetic, which may assign
+    // any name) stands for a name the floor does not read.
+    let flagged = matches!(prog.as_str(), "declare" | "typeset" | "local")
+        && args
+            .iter()
+            .any(|w| w.starts_with(['-', '+']) && w[1..].contains(['n', 'i']));
+    flagged
+        || args.iter().any(|w| {
+            let target = w.split_once('=').map_or(w.as_str(), |(name, _)| name);
+            the_shell_fills_in(target)
+        })
+}
+
+/// Whether `byte` may be part of a shell variable's name.
+fn an_identifier_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+/// **Whether the text, read whole, assigns a name of [`WHAT_A_NAME_RUNS`] anywhere in a word**
+/// (#7982, round 2): where no word starts with it, so [`plants_a_program`] misses it. A string
+/// some program runs later (`trap 'export PATH=x' DEBUG`), zsh's `${PATH::=x}`, a brace's list
+/// (`export {PATH,X}=x`), a name split by quotes (`export P''ATH=x`). One pass, no allocation:
+/// quotes and backslashes are stepped through as the shell removes them, and a name counts where
+/// an assignment follows it (`=`, `+=`, `[`, a brace's `,` or `}`), where `${` opens it, or, for a
+/// prefix such as `BASH_FUNC_`, anywhere. A name read with `$` (`$PATH`) assigns nothing.
+fn the_text_assigns_what_a_name_runs(text: &str) -> bool {
+    const LONGEST: usize = 16;
+    let bytes = text.as_bytes();
+    let see_through = |b: u8| matches!(b, b'\'' | b'"' | b'\\');
+    let mut i = 0;
+    while i < bytes.len() {
+        if !an_identifier_byte(bytes[i]) {
+            i += 1;
+            continue;
+        }
+        // The bytes right before the name say whether `$` reads it or `${` opens it: `$"PATH"`
+        // and `$'PATH'` are quoted words, which an `export` may assign.
+        let read_with_dollar = i > 0 && bytes[i - 1] == b'$';
+        let opened_by_brace = i > 1 && bytes[i - 1] == b'{' && bytes[i - 2] == b'$';
+        // The name, its first bytes kept, quotes stepped through.
+        let mut name = [0u8; LONGEST];
+        let mut len = 0;
+        while i < bytes.len() && (an_identifier_byte(bytes[i]) || see_through(bytes[i])) {
+            if an_identifier_byte(bytes[i]) {
+                if len < LONGEST {
+                    name[len] = bytes[i];
+                }
+                len += 1;
+            }
+            i += 1;
+        }
+        if read_with_dollar {
+            continue;
+        }
+        let kept = &name[..len.min(LONGEST)];
+        let prefixed = WHAT_A_NAME_RUNS_PREFIXES
+            .iter()
+            .any(|p| kept.starts_with(p.as_bytes()));
+        let named = len <= LONGEST && WHAT_A_NAME_RUNS.iter().any(|n| n.as_bytes() == kept);
+        // Arithmetic allows blanks before its `=` (`(( PATH = 0 ))`).
+        let mut after = i;
+        while matches!(bytes.get(after), Some(b' ' | b'\t')) {
+            after += 1;
+        }
+        let assigned = opened_by_brace
+            || matches!(bytes.get(i), Some(b'[' | b',' | b'}'))
+            || bytes.get(after) == Some(&b'=')
+            || (bytes.get(after) == Some(&b'+') && bytes.get(after + 1) == Some(&b'='));
+        if prefixed || (named && assigned) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The operators of `[[ … ]]` whose sides are arithmetic, which bash evaluates as it does `(( ))`.
+const ARITHMETIC_TESTS: [&str; 6] = ["-eq", "-ne", "-lt", "-le", "-gt", "-ge"];
+
+/// Whether `words` hold a `[[` and one of [`ARITHMETIC_TESTS`]: `[[ x -eq 0 ]]` evaluates `x`,
+/// whose value may assign any name (#7982, round 3).
+fn a_test_does_arithmetic<'a>(mut words: impl Iterator<Item = &'a str>) -> bool {
+    let (mut opened, mut compared) = (false, false);
+    words.any(|w| {
+        opened |= w == "[[";
+        compared |= ARITHMETIC_TESTS.contains(&w);
+        opened && compared
+    })
+}
+
+/// **Whether the text holds what may assign a name it spells, which the floor can't read**
+/// (#7982, round 3): arithmetic (`((`, `$((`, `$[`, a subscript `a[x]` or an offset `${s:x}`
+/// that is not a number), whose names are read again as arithmetic, so `x='PATH=0'; (( x ))`
+/// sets `PATH`; zsh's `::=`, which assigns where it stands; and zsh's flag groups (`${(P)v}`,
+/// `${(e)u}`), which name a variable indirectly or expand a string again. One pass that stops
+/// only at a `(`, a `[` or a `:`, no allocation: it is asked of every word at every level.
+fn the_text_assigns_a_name_it_spells(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let at = |k: Option<usize>| k.and_then(|k| bytes.get(k)).copied();
+    bytes.iter().enumerate().any(|(k, &b)| {
+        let (before, after) = (at(k.checked_sub(1)), at(Some(k + 1)));
+        match b {
+            // `((`, `$((`, and zsh's flag group `${(`.
+            b'(' => {
+                before == Some(b'(') || (before == Some(b'{') && at(k.checked_sub(2)) == Some(b'$'))
+            }
+            // `$[`, or a subscript that is not a number (`a[x]`, `a[$v]`).
+            b'[' => {
+                before == Some(b'$')
+                    || (before.is_some_and(an_identifier_byte)
+                        && !matches!(after, Some(b'0'..=b'9' | b'@' | b'*' | b']') | None))
+            }
+            // zsh's `::=`, or an offset that is not a number (`${s:x}`): the name before the `:`
+            // is opened by `${`. The name's run is walked back once, as only one `:` follows it.
+            b':' => {
+                (after == Some(b':') && at(Some(k + 2)) == Some(b'='))
+                    || (!matches!(after, Some(b'-' | b'=' | b'+' | b'?' | b':') | None) && {
+                        let start = bytes[..k]
+                            .iter()
+                            .rposition(|&c| !an_identifier_byte(c))
+                            .map_or(0, |p| p + 1);
+                        start < k
+                            && start >= 2
+                            && bytes[start - 1] == b'{'
+                            && bytes[start - 2] == b'$'
+                    })
+            }
+            _ => false,
+        }
+    })
+}
+
+/// Whether the text, read whole, may change what a name runs where no word starts with the name
+/// ([`the_text_assigns_what_a_name_runs`], [`the_text_assigns_a_name_it_spells`], and a test
+/// that does arithmetic).
+fn the_text_may_plant(text: &str) -> bool {
+    the_text_assigns_what_a_name_runs(text)
+        || the_text_assigns_a_name_it_spells(text)
+        || (text.contains("[[") && a_test_does_arithmetic(text.split_whitespace()))
+}
+
+/// A handler a shell runs for a name it can't find, with that name and its words (zsh's, and
+/// bash 4's spelling): defined on the line, it runs whatever a name the floor trusts stands for
+/// where `PATH` doesn't hold it (#7982, round 2).
+const NOT_FOUND_HANDLERS: [&str; 2] = ["command_not_found_handler", "command_not_found_handle"];
+
+/// What a segment defines as a function or an alias that may stand in for a name the floor
+/// trusts ([`trusted_names_it_defines`]).
+#[derive(Debug, Default, PartialEq, Eq)]
+struct StandIns {
+    /// The trusted names it defines, each a base name of a fixed list: a name the floor trusts
+    /// never to run its words, a wrapper it steps over on the way to one, or a handler of
+    /// [`NOT_FOUND_HANDLERS`].
+    names: Vec<String>,
+    /// It defines a name the shell fills in (`$n() { … }`, `alias $n=…`), which may be any.
+    filled: bool,
+}
+
+/// The names a segment defines as a function or an alias that the floor trusts never to run
+/// their words, or steps over on the way to one ([`exact::is_a_trusted_name`]), or that a shell
+/// runs for a name it can't find, each a stand-in that may run them (#7982): `cat() { eval
+/// "$*"; }`, `function git { … }`, zsh's `function cat grep { … }` and `cat grep () { … }`,
+/// `alias purlis='sh -c'`, `command_not_found_handler() { "$@"; }`; and whether one of its
+/// names is filled in by the shell (`$n() { … }`).
+fn trusted_names_it_defines(toks: &[String]) -> StandIns {
+    let word = |k: usize| toks.get(k).map(String::as_str);
+    let keyword = |k: usize| {
+        word(k).is_some_and(|w| w != "function" && shellwrap::SHELL_KEYWORDS.contains(&w))
+    };
+    let mut names: Vec<&str> = Vec::new();
+    let mut at = 0;
+    loop {
+        while keyword(at) {
+            at += 1;
+        }
+        if word(at) == Some("function") {
+            at += 1;
+            while let Some(w) = word(at).filter(|w| !matches!(*w, "{" | "(" | "((")) {
+                names.push(w);
+                at += 1;
+            }
+            if word(at) == Some("(") && word(at + 1) == Some(")") {
+                at += 2;
+            }
+            continue;
+        }
+        let mut end = at;
+        while word(end).is_some_and(|w| w != "(" && !keyword(end)) {
+            end += 1;
+        }
+        if end == at || word(end) != Some("(") || word(end + 1) != Some(")") {
+            break;
+        }
+        names.extend(toks.get(at..end).unwrap_or(&[]).iter().map(String::as_str));
+        at = end + 2;
+    }
+    let (prog, _, argv) = if toks
+        .iter()
+        .any(|w| shellwrap::basename(w).eq_ignore_ascii_case("alias"))
+    {
+        shellwrap::split_env(toks)
+    } else {
+        Default::default()
+    };
+    if base_lower(&prog) == "alias" {
+        names.extend(
+            argv.iter()
+                .skip(1)
+                .filter_map(|def| def.split_once('=').map(|(name, _)| name)),
+        );
+    }
+    let filled = names.iter().any(|name| the_shell_fills_in(name));
+    // The base name, one of a fixed list, is what a refusal quotes: never the chat's spelling.
+    let names = names
+        .into_iter()
+        .map(base_lower)
+        .filter(|base| {
+            exact::is_a_trusted_name(base) || NOT_FOUND_HANDLERS.contains(&base.as_str())
+        })
+        .collect();
+    StandIns { names, filled }
+}
+
+/// **Whether the line may call a forge through a stand-in it defines** (#7982, round 2): it names
+/// a forge CLI (`gh`, `glab`, read through quotes and backslashes, in any case), or holds a word
+/// the shell fills in from outside the definition's own words (`$X`, `$(…)`, `${…}`, a backtick,
+/// `<(…)`). The words a function is handed (`"$@"`, `$*`, `$1`) are none: they are the caller's,
+/// and a caller is read as any other line. One pass, no allocation.
+fn the_line_may_reach_a_forge(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let see_through = |b: u8| matches!(b, b'\'' | b'"' | b'\\');
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match b {
+            b'`' => return true,
+            b'$' => {
+                if matches!(bytes.get(i + 1), Some(b'(' | b'{' | b'[' | b'\'' | b'"'))
+                    || bytes
+                        .get(i + 1)
+                        .is_some_and(|n| n.is_ascii_alphabetic() || *n == b'_')
+                {
+                    return true;
+                }
+                i += 1;
+            }
+            b'<' | b'>' if bytes.get(i + 1) == Some(&b'(') => return true,
+            _ if an_identifier_byte(b) => {
+                // A name, quotes stepped through, compared with `gh` and `glab` in any case.
+                let mut name = [0u8; 4];
+                let mut len = 0;
+                while i < bytes.len() && (an_identifier_byte(bytes[i]) || see_through(bytes[i])) {
+                    if an_identifier_byte(bytes[i]) {
+                        if len < name.len() {
+                            name[len] = bytes[i].to_ascii_lowercase();
+                        }
+                        len += 1;
+                    }
+                    i += 1;
+                }
+                let name = &name[..len.min(4)];
+                if (len == 2 && name == b"gh") || (len == 4 && name == b"glab") {
+                    return true;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    false
+}
+
 /// The rows of [`PUBLISH_FORGE`] that merge a request rather than cut a release.
 const MERGE_ROWS: [(&str, &str, &str); 3] = [
     ("gh", "pr", "merge"),
@@ -525,16 +967,22 @@ fn closed_on_a_cutoff(said: Option<String>, cut: bool, unattended: bool) -> Opti
 std::thread_local! {
     /// The scripts the floor has read in this reading, with the depth and whether as a hedge:
     /// one that was read and let through is not read again ([`first_read_of_script`]).
-    static SCRIPTS_READ: std::cell::RefCell<std::collections::HashSet<(String, usize, bool)>> =
+    static SCRIPTS_READ: std::cell::RefCell<std::collections::HashSet<(String, usize, bool, bool)>> =
         std::cell::RefCell::new(std::collections::HashSet::new());
 }
 
-/// Whether `script` is read now for the first time at `depth` in this reading. A script that
-/// refused is never asked about twice, since the reading ends at its refusal.
+/// Whether `script` is read now for the first time at `depth` in this reading, as a hedge or
+/// not, and with a line around it that may plant a program or not ([`MayPlant`]): a script let
+/// through where no name was planted is read again where one may be. A script that refused is
+/// never asked about twice, since the reading ends at its refusal.
 fn first_read_of_script(script: &str, depth: usize) -> bool {
     SCRIPTS_READ.with(|read| {
-        read.borrow_mut()
-            .insert((script.to_owned(), depth, reading_a_hedge()))
+        read.borrow_mut().insert((
+            script.to_owned(),
+            depth,
+            reading_a_hedge(),
+            the_line_may_plant_a_program(),
+        ))
     })
 }
 
@@ -605,7 +1053,12 @@ pub(crate) fn floor(cmd: &str, unattended: bool, depth: usize) -> Option<String>
     if said.is_some() || !unattended || depth > MAX_DEPTH {
         return said;
     }
-    rewrite_backticks(cmd).and_then(|rewritten| floor(&rewritten, unattended, depth + 1))
+    rewrite_backticks(cmd).and_then(|rewritten| {
+        // The rewritten reading is one level in, where the text is not read whole again: it
+        // keeps what the text as written may plant (#7982, round 3).
+        let _plants = MayPlant::on(depth == 0 && the_text_may_plant(cmd));
+        floor(&rewritten, unattended, depth + 1)
+    })
 }
 
 /// [`floor`] of the line as written.
@@ -649,6 +1102,51 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
                 segments.push(toks);
             }
         }
+    }
+    // A name the floor trusts never to run its words is trusted only where nothing on the line
+    // may stand in for it (#7982): a definition under it is held, and a line that may change
+    // what a name runs trusts no name. The text is read whole once, at the top, for a name
+    // assigned where no word starts with it (round 2); a level inside it keeps the flag.
+    let stand_ins: Vec<StandIns> = segments
+        .iter()
+        .map(|toks| trusted_names_it_defines(toks))
+        .collect();
+    let defined = stand_ins.iter().find_map(|s| s.names.first());
+    let _plants = MayPlant::on(
+        defined.is_some()
+            || stand_ins.iter().any(|s| s.filled)
+            || segments.iter().any(|toks| plants_a_program(toks))
+            || (depth == 0 && the_text_may_plant(cmd)),
+    );
+    if speculates && stand_ins.iter().any(|s| s.filled) {
+        return Some(format!(
+            "{fix}{} The line defines a function or an alias whose name the shell fills in, so \
+             it may stand for any program. {WRITE_IT_OUT}",
+            merge::UNREADABLE
+        ));
+    }
+    // A definition under a trusted name, on a line that names no forge CLI and fills in no word
+    // (`timeout() { perl -e '…' "$@"; }`, `alias grep='grep --color'`), only takes the trust
+    // away above: no call the floor reads goes through it.
+    if speculates
+        && let Some(name) = defined
+        && the_line_may_reach_a_forge(cmd)
+    {
+        return Some(if NOT_FOUND_HANDLERS.contains(&name.as_str()) {
+            format!(
+                "{fix}{} The line defines `{name}`, which the shell runs for any name it can't \
+                 find, with that name's words, so purlis can't read what it runs. Run the \
+                 command without the definition.",
+                merge::UNREADABLE
+            )
+        } else {
+            format!(
+                "{fix}{} The line defines a function or an alias named `{name}`, a name purlis \
+                 reads as the program it is, so purlis can't read what it runs. Run the program \
+                 by its own name, without the definition.",
+                merge::UNREADABLE
+            )
+        });
     }
     // The body lines read as commands only as bash 3.2's hedge (a `)` in a quoted substitution's
     // heredoc body, `Enclosed::quoted_alone`) are read for a literal merge, and for that alone:
@@ -743,6 +1241,14 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
     let a_shell_reads_stdin = segments
         .iter()
         .any(|toks| takes_its_script_from_stdin(toks));
+    // The lines the rest of the line feeds that shell are one script ([`a_fed_line_plants`]).
+    let _fed_plants = MayPlant::on(
+        a_shell_reads_stdin
+            && segments
+                .iter()
+                .filter(|toks| !takes_its_script_from_stdin(toks))
+                .any(|toks| fed_lines(toks).iter().any(|line| a_fed_line_plants(line))),
+    );
     // The hedged lines are fed by a shell on any line of the text, and feed one: a shell they
     // hold reads the lines after it. Only their own segments are read as fed by it, so a shell
     // they name never makes a line a shell runs outright be read as a script.
@@ -766,15 +1272,22 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
         if nested_too_deep() {
             return Some(too_nested(fix));
         }
-        for body in bodies {
-            for toks in commands_of(&body) {
+        let printed: Vec<(String, bool)> = bodies
+            .iter()
+            .flat_map(|body| commands_of(body))
+            .flat_map(|toks| {
                 let prints_them = prints_its_words(&toks);
-                for printed in fed_lines(&toks) {
-                    let _not_its_words = (!prints_them).then(NotItsWords::on);
-                    if let Some(said) = inner_floor(&printed) {
-                        return Some(said);
-                    }
-                }
+                fed_lines(&toks)
+                    .into_iter()
+                    .map(move |line| (line, prints_them))
+            })
+            .collect();
+        // What the bodies print is one script, so a plant on one line reaches the rest (#7982).
+        let _fed_plants = MayPlant::on(printed.iter().any(|(line, _)| a_fed_line_plants(line)));
+        for (line, prints_them) in &printed {
+            let _not_its_words = (!prints_them).then(NotItsWords::on);
+            if let Some(said) = inner_floor(line) {
+                return Some(said);
             }
         }
     }
@@ -3182,7 +3695,14 @@ mod tests {
             assert!(refused_for_a_built_program(&after), "{after}");
             // A `<<` in an arithmetic expansion that a shell reads as a shift.
             let shift = format!("echo $((1<<2))\n{built}\ntrue\n2\n");
-            assert!(refused_for_a_built_program(&shift), "{shift}");
+            // Arithmetic may assign any name, so since #7982's round 3 the line trusts no name,
+            // and `echo` in front of `gh` is refused before the program it builds is.
+            assert!(
+                refused_for_a_built_program(&shift)
+                    || merge_reason(&shift)
+                        .is_some_and(|said| said.contains("A program in front of `gh`")),
+                "{shift}"
+            );
         }
     }
 

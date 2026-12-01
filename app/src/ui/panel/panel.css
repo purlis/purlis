@@ -20,7 +20,15 @@
    A region panel.
    --------------------------------------------------------------------------------------------- */
 
+/* **Each panel is its own stacking context** (#8117, R-392, R-452, bug 2): a layer a panel's
+   parts draw (a sticky group line, a view's top, a selection bar) counts only inside its panel,
+   whatever `z-index` it sets, so it is never drawn over another panel nor over what is opened
+   over the window. The dialog family's surfaces, the menus and the tooltips are portaled to the
+   body, after every panel, so they draw over all of them; and since they are not inside it, a
+   panel's own `overflow` never cuts them off. Isolating sets no `z-index`, so the panels keep
+   their order. */
 [data-scope="panel"][data-part="root"] {
+  isolation: isolate;
   box-sizing: border-box;
   border: 0 solid var(--border-subtle);
   border-radius: var(--panel-corner-radius);

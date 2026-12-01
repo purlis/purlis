@@ -4,9 +4,9 @@
 //! **The faults a live remote chat and a live browser must survive before remote is trusted**
 //! (#7188, the ruling of 2026-11-18, part of #7180): fifteen cases, one test each, against the
 //! remote parity job's rigs with the fake harness and nothing else faked (ruling 5). Cases 1 to 4,
-//! 6 and 8 to 10, and B5, are here, some in more than one test; case 5 is the systemd runner's own
-//! test, as the ruling says; case 7 and B1 to B4 need the app and are its
-//! (`app/src-tauri/src/behaviour/fault_suite.rs`, #7816).
+//! 6 and 8 to 10 are here, some in more than one test; case 5 is the systemd runner's own test, as
+//! the ruling says; case 7 and B1 to B5 need the app and are its
+//! (`app/src-tauri/src/behaviour/fault_suite.rs`, #7816, #7836).
 //!
 //! **The cases.** Pool and chat: 1 link drop of 5 s and of 90 s; 2 sshd restart; 3 host key
 //! changed under a live chat; 4 runner killed; 5 machine reboot (in
@@ -34,11 +34,9 @@
 //! `--retries 0` and one at a time, and a flake is a lifecycle bug (ruling 6; a quarantine needs
 //! a linked issue and expires in 7 days).
 //!
-//! **What is not wired yet.** Trains A (#7187) and D (#7190) are on `main`, the cases the link
-//! tells are lifted, and those that need Forget or the browsers on a pool's runner are the app's
-//! (#7816). What is left is B5, which needs a second runner machine the rig does not have
-//! (#7836): it is `#[ignore]`d with its reason and reads the state through [`seam`]
-//! (`cargo test -p purlis-core --test it -- --ignored a_live_remote_chat`).
+//! **Every case runs.** Trains A (#7187) and D (#7190) are on `main`, the cases the link tells are
+//! lifted, and those that need Forget or the browsers on a pool's runner, B5's two machines
+//! among them, are the app's (#7816, #7836).
 //!
 //! It needs the systemd runner fixture, `SSH_RUNNER_SYSTEMD_TEST_ROUTE`,
 //! `SSH_RUNNER_SYSTEMD_TEST_MACHINE` and `SSH_RUNNER_TEST_PURLIS` (`tests/ssh-runner/up-systemd.sh`),
@@ -438,11 +436,9 @@ async fn a_chat(rig: &Rig, client: &Client, tag: &str) -> String {
 // What is the app's or the rig's: read through here, so the rest of a case is real now.
 // ---------------------------------------------------------------------------------------------
 
-/// **Reads of what purlis-core cannot reach.** Trains A and D are on `main`; what is left here is
-/// the app's (runner browsers) or the rig's (a second runner machine), for B5, which is
-/// `#[ignore]`d saying which (#7662, #7836).
+/// **Reads of what purlis-core cannot reach**: the names the window gives the states, read from
+/// what the link told or what a pool's check found.
 mod seam {
-    use super::Rig;
     use crate::support::outage::Told;
     use std::time::Duration;
 
@@ -481,25 +477,6 @@ mod seam {
             RemoteState::HostKeyChanged => "Host key changed",
         }
         .to_owned()
-    }
-
-    /// A second runner on another machine of the rig, with its own host, for the cases that need
-    /// two. The rig has one (`tests/ssh-runner/up-systemd.sh`'s); a second machine there is the
-    /// rig's follow-up.
-    pub fn a_second_runner(_rig: &Rig) -> Rig {
-        todo!("needs a second runner machine in the rig (up-systemd.sh) (#7662)")
-    }
-
-    /// A browser opened on the runner, by the chat that owns it, and its state as the view says it.
-    ///
-    /// The app's runner browser on a pool (`app/src-tauri/src/chatbrowsers.rs`, #7190).
-    pub fn open_a_browser(_rig: &Rig, _chat: &str) -> String {
-        todo!("the app's: a browser on a pool's runner (#7662)")
-    }
-
-    /// The browser's state: `Open`, a reason it is down, or `Pool forgotten`.
-    pub fn browser_state(_rig: &Rig, _browser: &str) -> String {
-        todo!("the app's: the browser's view state (#7662)")
     }
 }
 
@@ -1058,49 +1035,6 @@ fn a_registry_that_is_down_fails_the_check_within_its_budget_as_image_unreachabl
         "Unreachable",
         "{finding:?}"
     );
-}
-
-// ---------------------------------------------------------------------------------------------
-// The browser cases (train D, #7190).
-// ---------------------------------------------------------------------------------------------
-
-#[test]
-#[ignore = "train D's runner browsers are the app's (app/src-tauri chatbrowsers.rs), which purlis-core cannot open, and the systemd rig's machine has no browser engine (tests/ssh-runner/systemd.Dockerfile); and the rig has one runner machine, not the two this needs (up-systemd.sh) (#7662)"]
-fn b5_two_runners_that_start_browsers_at_once_run_them_in_parallel() {
-    purlis_core::unsteered!();
-    let Some(rig) = Rig::up() else { return };
-    // Two runners, as ruled: each on a machine of its own, a chat on each.
-    let other = seam::a_second_runner(&rig);
-    let rt = runtime();
-    rt.block_on(async {
-        let kept = rig.keep().await;
-        let client = kept.client().expect("linked");
-        let one = a_chat(&rig, &client, "b5-one").await;
-        let kept_other = other.keep().await;
-        let client_other = kept_other.client().expect("linked");
-        let two = a_chat(&other, &client_other, "b5-two").await;
-        // Together, not one after the other: two starts take about as long as one.
-        let alone = Instant::now();
-        let first = seam::open_a_browser(&rig, &one);
-        let one_took = alone.elapsed();
-        let together = Instant::now();
-        let (a, b) = std::thread::scope(|scope| {
-            let a = scope.spawn(|| seam::open_a_browser(&rig, &one));
-            let b = scope.spawn(|| seam::open_a_browser(&other, &two));
-            (a.join().unwrap(), b.join().unwrap())
-        });
-        assert!(
-            together.elapsed() < one_took * 2,
-            "two starts took {:?} where one took {one_took:?}: they ran one after the other",
-            together.elapsed()
-        );
-        for (rig, browser) in [(&rig, first), (&rig, a), (&other, b)] {
-            assert_eq!(seam::browser_state(rig, &browser), "Open");
-        }
-        kept.task.abort();
-        kept_other.task.abort();
-    });
-    rt.shutdown_timeout(Duration::from_secs(5));
 }
 
 /// The seam names a pool's state from what its check found, as the window does (#7661): a

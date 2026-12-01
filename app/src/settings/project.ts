@@ -80,6 +80,7 @@ import {
   yourLevelControls,
   yourLevelHelp,
 } from "./yourLevel";
+import { READS, askRead } from "../reads";
 import { sandboxCommandReturned } from "../sandboxAsked";
 import {
   PERSONA_HOSTS_COLLECTION,
@@ -967,8 +968,8 @@ export function useProjectLevel(plane: PlaneId): ProjectLevel {
           setSaving(said.status === "ok" ? (said.data ?? undefined) : { trouble: said.error });
       })
       .catch((err: unknown) => newest() && setSaving({ trouble: String(err) }));
-    void commands
-      .sandboxState(plane)
+    // Shared with the sandbox notices reading it at once (`reads.ts`).
+    void askRead(READS.sandboxState(plane))
       .then((said) => {
         if (newest()) setSandbox(said.status === "ok" ? (said.data ?? undefined) : undefined);
       })

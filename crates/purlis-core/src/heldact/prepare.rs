@@ -180,7 +180,7 @@ fn notes_of(text: &str) -> Result<String, Refused> {
 }
 
 /// The most characters of one row's value, and of one entry of a list in a row.
-const MOST_ROW: usize = 2_000;
+pub(super) const MOST_ROW: usize = 2_000;
 const MOST_ENTRY: usize = 300;
 
 /// **Text a chat may have written, as a row shows it**: a character that draws nothing, or breaks
@@ -454,6 +454,7 @@ fn ci_push(
         PushCheck::Hold(diff) => diff,
         PushCheck::NoCiFiles => return Err(Refused::NoCiFiles),
         PushCheck::Refuse(why) => return Err(Refused::CiDiff(why)),
+        PushCheck::CannotCheck(why) => return Err(Refused::CannotCheck(why)),
     };
     // The push is one commit parented on `base` with the files the tip changes against it. A tip
     // that lacks any commit of `base` would make that commit undo them (#7690): it is not offered,
@@ -471,10 +472,14 @@ fn ci_push(
         Err(why) => return Err(Refused::CiDiff(why)),
     }
     // A path is shown as it is, so one that holds a line break or a character that draws nothing
-    // could read as other paths or other words: such a push is not offered.
+    // could read as other paths or other words: such a push is not offered. Every path the push
+    // sends (`base..tip`, R2-2) is checked, not only the CI files', since its summary draws them
+    // all (#8274); one the branch had on the forge already is not sent, and not checked. (The CI
+    // files' row is held to its length before any patch is read, by `check_push_since`.)
     if let Some(bad) = diff
         .files
         .iter()
+        .chain(diff.changes.iter().map(|file| &file.path))
         .find(|path| path.chars().any(|c| c.is_control() || unseen(c)))
     {
         return Err(Refused::CiDiff(format!(
@@ -482,10 +487,12 @@ fn ci_push(
             shown_text(bad, MOST_ENTRY)
         )));
     }
-    if diff.files.join(", ").chars().count() > MOST_ROW {
-        return Err(Refused::Text(
-            "the changed CI files' paths are longer than purlis shows",
-        ));
+    // More files than purlis sends is refused now, before the person approves a push the press
+    // could never make (#8275). They are counted on what the press sends, `base..tip`, so a
+    // branch far from the default branch can still push a small change (R2-2). Its bytes are
+    // counted as the press reads them.
+    if diff.changes.len() > super::MOST_FILES {
+        return Err(Refused::CiDiff(super::tip::too_much()));
     }
     let compared = match &against {
         Against::BranchTip => String::new(),
@@ -513,6 +520,44 @@ fn ci_push(
             },
         ),
         row("CI files", diff.files.join(", ")),
+    ];
+    // A CI file too large to show is held all the same, and said plainly beside the list it is
+    // one of (Q340.6): its lines are not in the diff below, and approving pushes it unseen
+    // (#8275).
+    let unshown: Vec<&super::ChangedFile> = diff
+        .changes
+        .iter()
+        .filter(|file| file.ci && !file.shown)
+        .collect();
+    if !unshown.is_empty() {
+        let each = unshown
+            .iter()
+            .map(|file| super::ci::too_large_to_show(file))
+            .collect::<Vec<_>>()
+            .join("; ");
+        // Many such files say it once, over paths the "CI files" row already bounds.
+        let said = if each.chars().count() <= MOST_ROW {
+            each
+        } else {
+            let paths: Vec<&str> = unshown.iter().map(|file| file.path.as_str()).collect();
+            let gone = unshown.iter().filter(|file| file.gone).count();
+            format!(
+                "{} CI files are too large to show here: {}. {}Approving pushes them unseen",
+                paths.len(),
+                paths.join(", "),
+                match gone {
+                    0 => "Read them at the new tip before you approve. ".to_owned(),
+                    n if n == paths.len() => "The push removes them all. ".to_owned(),
+                    n => format!(
+                        "The push removes {n} of them; read the others at the new tip before \
+                         you approve. "
+                    ),
+                }
+            )
+        };
+        rows.push(row("CI files not shown", said));
+    }
+    rows.extend([
         row("Commit message", message_row(&diff.message)?),
         row(
             "Other files in this commit",
@@ -532,7 +577,7 @@ fn ci_push(
                 "Your everyday sign-in"
             },
         ),
-    ];
+    ]);
     let unseen_in_diff = diff.diff.chars().filter(|c| unseen(*c)).count();
     if unseen_in_diff > 0 {
         rows.push(row(

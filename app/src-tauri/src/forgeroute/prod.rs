@@ -125,17 +125,32 @@ impl Recorded for ConfirmedRecorded {
             keyring: keyring.as_ref(),
             reach: &crate::forgeaccounts::token_check,
         };
-        let mut out: Vec<AllowedRepo> = Vec::new();
         let listed = accounts::listed(&self.config_root).unwrap_or_default();
-        for (repo, clone) in self.confirmed_for(project) {
-            // As a chat's own route serves a repo: the chosen account signed in, allowed and
-            // through the host's pinned application ([`confirmed::account_for`]).
-            let Serving::Account(account) =
-                confirmed::account_for(&self.config_root, &repo, &listed)
-            else {
-                continue;
-            };
-            let read = match lookup.read(&account, &repo.path) {
+        // As a chat's own route serves a repo: the chosen account signed in, allowed and through
+        // the host's pinned application ([`confirmed::account_for`]).
+        let served: Vec<(ConfirmedRepo, PathBuf, accounts::ForgeAccount)> = self
+            .confirmed_for(project)
+            .into_iter()
+            .filter_map(|(repo, clone)| {
+                match confirmed::account_for(&self.config_root, &repo, &listed) {
+                    Serving::Account(account) => Some((repo, clone, account)),
+                    _ => None,
+                }
+            })
+            .collect();
+        // Every repo read now, side by side, each as its own read would answer it (#8407).
+        let wanted: Vec<(&accounts::ForgeAccount, &str)> = served
+            .iter()
+            .map(|(repo, _, account)| (account, repo.path.as_str()))
+            .collect();
+        let reads = lookup.read_all(&wanted);
+        // The project's protected branches (`[risk] protected_branches`, read from `HEAD` and
+        // never fewer than the person accepted), read once for the start and only when a repo
+        // gets this far.
+        let committed = std::cell::OnceCell::new();
+        let mut out: Vec<AllowedRepo> = Vec::new();
+        for ((repo, clone, _), read) in served.iter().zip(reads) {
+            let read = match read {
                 Ok(read) => read,
                 Err(why) => {
                     tracing::info!(
@@ -154,7 +169,7 @@ impl Recorded for ConfirmedRecorded {
             if !matches!(
                 confirmed::serves(
                     &self.config_root,
-                    &clone,
+                    clone,
                     repo.kind,
                     &repo.host,
                     &repo.path,
@@ -178,10 +193,10 @@ impl Recorded for ConfirmedRecorded {
             else {
                 continue;
             };
-            // The project's protected branches (`[risk] protected_branches`, read from `HEAD` and
-            // never fewer than the person accepted), beside the route's built-in ones: no push of
-            // a chat reaches them, a lineage push included.
-            let committed = purlis_core::askrisk::committed_protected_branches(project);
+            // The project's protected branches, beside the route's built-in ones: no push of a
+            // chat reaches them, a lineage push included.
+            let committed: &Vec<String> = committed
+                .get_or_init(|| purlis_core::askrisk::committed_protected_branches(project));
             let committed: Vec<&str> = committed.iter().map(String::as_str).collect();
             let mut allowed = allowed
                 .with_forge_id(repo.forge_id())
@@ -229,6 +244,35 @@ impl Recorded for ConfirmedRecorded {
     fn branch_owner(&self, host: &str, repo_id: u64, branch: &str) -> Option<String> {
         purlis_core::forge::createdbranches::owner_of(&self.config_root, host, repo_id, branch)
             .map(|(_, chat, _)| chat)
+    }
+
+    fn holds_head(
+        &self,
+        project: &Path,
+        chat: &str,
+        host: &str,
+        repo_id: u64,
+        branch: &str,
+        oid: &str,
+    ) -> bool {
+        // Another chat's branch, by the app's own record, is never this one's to update; nor is
+        // any branch while that record cannot be read.
+        match purlis_core::forge::createdbranches::owner_read(
+            &self.config_root,
+            host,
+            repo_id,
+            branch,
+        ) {
+            Ok(Some(owner)) if owner != chat => return false,
+            Err(_) => return false,
+            Ok(_) => {}
+        }
+        self.confirmed_for(project)
+            .into_iter()
+            .filter(|(repo, _)| repo.host == host && repo.repo_id == repo_id)
+            .any(|(_, clone)| {
+                purlis_core::piececlaim::holds_branch_at(project, chat, &clone, branch, oid)
+            })
     }
 
     fn own_branches(&self, project: &Path, chat: &str, host: &str, repo_id: u64) -> Vec<String> {
@@ -404,6 +448,7 @@ mod tests {
                         piece: "work".into(),
                         branch: Some("task/work".into()),
                         removed: None,
+                        kept: Vec::new(),
                     }),
                 },
                 brief: "do it".into(),

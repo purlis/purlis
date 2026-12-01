@@ -2182,3 +2182,49 @@ fn a_name_is_folded_as_a_case_folding_disk_compares_it() {
         ".claude/\u{17f}ettings.json"
     ))));
 }
+
+/// #8076: plumbing that writes only an index and the object store (`read-tree` without `-u`,
+/// `update-index`, `write-tree`, `commit-tree`) writes no working tree, on a throwaway index or
+/// the folder's own, so it is never a move, however many stand on one line or after a writer.
+#[test]
+fn plumbing_that_writes_no_working_tree_is_never_counted_as_a_move() {
+    let f = folders();
+    for line in [
+        "export GIT_INDEX_FILE=$TMPDIR/x.idx; git read-tree h && git update-index --cacheinfo 100644,abc,a && git write-tree && git commit-tree t -p h -m x && git commit-tree t -p h -m y && git write-tree",
+        "GIT_INDEX_FILE=/tmp/x git read-tree h && GIT_INDEX_FILE=/tmp/x git read-tree h && GIT_INDEX_FILE=/tmp/x git read-tree h && GIT_INDEX_FILE=/tmp/x git read-tree h && GIT_INDEX_FILE=/tmp/x git read-tree h",
+        "git read-tree --index-output=/tmp/i h; git read-tree --index-output=/tmp/i h; git read-tree --index-output=/tmp/i h; git read-tree --index-output=/tmp/i h; git read-tree --index-output=/tmp/i h",
+        "git update-index --refresh; git read-tree -m h; git read-tree -m h; git read-tree h; git read-tree h; git read-tree h",
+        "git add a; git write-tree; git write-tree; git commit-tree t; git commit-tree t; git commit-tree t; git commit-tree t; git commit-tree t",
+    ] {
+        assert_eq!(f.asked(line, &a_plain_clone()), None, "{line}");
+    }
+}
+
+/// What does write a working tree is still a move, judged and counted, on the folder's own
+/// index or a throwaway one: `read-tree -u`, alone or after a writer.
+#[test]
+fn a_read_tree_that_updates_the_working_tree_is_still_a_move() {
+    let f = folders();
+    let moves = "git read-tree -u -m h tasks; ".repeat(5);
+    let (_, said) = f.asked(&moves, &a_plain_clone()).expect("refused");
+    assert!(said.contains("four at most"), "{said}");
+    let throwaway = "GIT_INDEX_FILE=/tmp/x git read-tree -mu h; ".repeat(5);
+    let (_, said) = f.asked(&throwaway, &a_plain_clone()).expect("refused");
+    assert!(said.contains("four at most"), "{said}");
+    // After a writer, and in a repository that tracks a denied path, it is judged.
+    for line in [
+        "git read-tree -u tasks",
+        "git write-tree && git read-tree -u tasks",
+        "git write-tree && GIT_INDEX_FILE=/tmp/x git read-tree -mu tasks",
+    ] {
+        assert!(f.asked(line, &a_clone()).is_some(), "allowed: {line}");
+    }
+}
+
+/// `checkout-index` writes the working tree from an index: after a writer it is still judged.
+#[test]
+fn a_checkout_index_after_a_writer_is_still_judged() {
+    let f = folders();
+    let line = "git write-tree && git checkout-index -a -f";
+    assert!(f.asked(line, &a_clone()).is_some(), "allowed: {line}");
+}

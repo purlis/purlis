@@ -652,9 +652,56 @@ use crate::view::{Limits, Views};
 /// nothing, so the desktop keeps the profile again and starts it after. Named only by the window
 /// or its host's relay. A host before 1.99 ignores the field, so a desktop names it, and skips the
 /// keep before a start, only to a runner of 1.99 or later ([`KNOWS_PROFILE_HELD`]).
+///
+/// 1.100 has a host name the branches and snapshots it holds of one repository of a project it
+/// keeps (`heads_held`, #7866, ADR 0078 as amended 2026-11-29), answered as a send's take is: a
+/// window asks it once after the project is held again, and leaves out of its next send of that
+/// repository every commit the runner named, rather than sending it whole. A wrong claim fails
+/// safe, as a bundle's prerequisites are checked by hash: a send the runner refuses is made again
+/// whole. A window does not ask a host before 1.100, and sends each repository whole once after
+/// a hold again, as before.
+///
+/// 1.101 has a relaying host refuse a command it sent on and had no answer to as
+/// [`NOT_ANSWERED`] (#3833), where it said [`NOT_STARTED`] before: the link to the other host
+/// ended first, what came was no answer to it, or a start ran past its limit once handed to the
+/// link, so it may have reached that host. Any relayed command may be refused so; one the relay
+/// never handed to a link is still [`NOT_STARTED`]. A
+/// window before 1.101 reads it as any code it does not know, a refusal whose `why` it shows; one
+/// of 1.49 or later (#3702) also counts such a start as one that may have run, as it does every
+/// code but those that say nothing started. A relay before 1.101 still says [`NOT_STARTED`], which
+/// a window takes at its word, as before.
+///
+/// 1.102 has a relaying host keep the window's note of each program it relays (#3380), so a
+/// window that comes back after a crash takes a runner's browsers back as it takes its own host's
+/// (1.39, #2025). The relay answers a `local-ui` client's `note_program` itself, never sends it
+/// on (a link between hosts still keeps no note), and puts each note into what the other host
+/// answers a link of the same window to `programs_of`: notes come only from the relay the window
+/// wrote them to, so a note in the other host's answer is replaced by the relay's, or none. A window sends a note of a browser on a
+/// runner only to a host of 1.102 or later, so a relay before it, which sends one on to be
+/// refused, is sent none; a window before 1.102 sends none, as before. Nothing changes on the
+/// runner.
+///
+/// 1.103 has a client name its bundle's exact length in a send it holds ([`CodeHeld::bytes`],
+/// #3070), and a host take nothing from a code stream that ends short of it: a send the window
+/// gave up on resets its stream, which Yamux reads as its end. A host before 1.103 ignores the
+/// field and relies on git's check of the pack, as before; a window before names none.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 99,
+    minor: 103,
+};
+
+/// The version that first keeps the window's notes of the programs it relays to another host
+/// (#3380): no note of a runner's browser is sent to a host before.
+pub const KNOWS_RELAYED_NOTES: Version = Version {
+    major: 1,
+    minor: 102,
+};
+
+/// The version that first names the heads it holds of a repository (`heads_held`, #7866): a
+/// window asks none of a host before.
+pub const KNOWS_HEADS_HELD: Version = Version {
+    major: 1,
+    minor: 100,
 };
 
 /// The version that first starts a chat only where its profile's settings are as they were kept
@@ -1070,6 +1117,14 @@ pub const LOGIN_NOT_RUN: &str = "login_not_run";
 /// and starts the chat after.
 pub const PROFILE_CHANGED: &str = "profile_changed";
 
+/// A host that relays a command to another host has no answer to it (1.101, #3833): the link to
+/// that host ended before the answer came, what came was no answer to it, or a start handed to
+/// the link ran past its limit unanswered. The command may have reached that host and been
+/// carried out there: a start refused so may have run, which the window counts as one that did,
+/// never as [`NOT_STARTED`]. Its `why` says what the relay saw. Only a relay says it, of a command
+/// it handed on, whatever the command; the other host's own refusal is passed on as it said it.
+pub const NOT_ANSWERED: &str = "not_answered";
+
 /// Every refusal code this version says. A later minor may add one; a client treats one it
 /// does not know as a refusal and shows its `why`.
 pub const REFUSALS: &[&str] = &[
@@ -1093,6 +1148,7 @@ pub const REFUSALS: &[&str] = &[
     NO_ENGINE_SANDBOX,
     PROGRAMS_NOT_KNOWN,
     PROFILE_CHANGED,
+    NOT_ANSWERED,
 ];
 
 /// A command, as the client sends it. Unknown fields are ignored, so a later minor may add
@@ -1546,6 +1602,15 @@ pub enum Command {
     /// **Every repository in the projects the host keeps** (1.69, #4569): answered
     /// [`Answer::ReposHeld`]. The window's alone ([`crate::grants::Power::Code`]), relayed for it.
     ReposHeld,
+    /// **The branches and snapshots the host holds of repository `repo` of `project`** (1.100,
+    /// #7866): answered [`Answer::Code`], with what a [`Command::TakeCode`] there would answer
+    /// after it, and none where the host holds no such repository yet. Only of a project the host
+    /// keeps itself. The window's alone ([`crate::grants::Power::Code`]), relayed for it.
+    HeadsHeld {
+        project: String,
+        #[serde(default)]
+        repo: String,
+    },
     /// **Undo a turn of a chat this host runs** (1.78, #5427; ADR 0081 as amended 2026-11-05):
     /// every file turn `number` of chat `chat` changed in `workspace`'s clone `repo` (its branch
     /// folder `piece`, where one is named) of `project` is put back as the turn's start had it,
@@ -1678,6 +1743,12 @@ pub enum SkillAct {
 pub struct CodeHeld {
     pub most_bytes: u64,
     pub within_secs: u64,
+    /// **The bundle's exact length** (1.103, #3070), where the client sends one: a host of 1.103
+    /// or later takes nothing from a stream that ends short of it, which a send given up on
+    /// leaves, its stream reset (Yamux reads a reset as the end). A host before reads no such
+    /// field and still relies on git's own check of the pack.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<u64>,
 }
 
 /// One ref of a repository and the commit it is at (1.34): what `take_code` names and `code`
@@ -2887,7 +2958,7 @@ pub enum Answer {
     /// The confinements named to the link again, by id: [`Command::TakeBack`] (1.22).
     TakenBack { confinements: Vec<String> },
     /// The refs a transfer of code left (1.34): [`Command::TakeCode`] and
-    /// [`Command::GiveCode`].
+    /// [`Command::GiveCode`]; and those a repository holds (1.100): [`Command::HeadsHeld`].
     Code { heads: Vec<CodeRef> },
     /// Where a conversation is kept, as its harness's declaration says it (1.44):
     /// [`Command::GiveConversation`].
@@ -3541,6 +3612,7 @@ wire_words!(Command {
     GiveConversation => "give_conversation",
     ClonesOf => "clones_of",
     ReposHeld => "repos_held",
+    HeadsHeld => "heads_held",
     UndoTurn => "undo_turn",
     ReadFile => "read_file",
     CancelEngineDownload => "cancel_engine_download",
@@ -3623,6 +3695,7 @@ impl Command {
             | Command::GiveConversation { .. }
             | Command::ClonesOf { .. }
             | Command::ReposHeld
+            | Command::HeadsHeld { .. }
             | Command::UndoTurn { .. }
             | Command::ReadFile { .. } => Power::Code,
             Command::LogEnd => Power::EventLog,
@@ -4182,6 +4255,7 @@ impl Lane {
             | Command::GiveConversation { .. }
             | Command::ClonesOf { .. }
             | Command::ReposHeld
+            | Command::HeadsHeld { .. }
             | Command::UndoTurn { .. }
             // A read, which holds up nothing else.
             | Command::ReadFile { .. }
@@ -5191,6 +5265,21 @@ impl Client {
             .await?
         {
             Answer::Conversation { file } => Ok(file),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// **The branches and snapshots the host holds of `repo` in `project`** (1.100, #7866): none
+    /// where it holds no such repository yet.
+    pub async fn heads_held(&self, project: &str, repo: &str) -> Result<Vec<CodeRef>, CallError> {
+        match self
+            .call(Command::HeadsHeld {
+                project: project.to_owned(),
+                repo: repo.to_owned(),
+            })
+            .await?
+        {
+            Answer::Code { heads } => Ok(heads),
             other => Err(unexpected(&other)),
         }
     }
