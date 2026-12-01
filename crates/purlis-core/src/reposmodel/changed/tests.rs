@@ -130,7 +130,11 @@ fn a_row_upserted_then_gone_in_one_window_is_only_in_rows_gone() {
 
     // `b` went, then came back finished, inside one window.
     let b_back = a_row("api", "b", proposed());
-    let now = model(vec![workspace("alpha", read(), vec![a.clone(), b_back.clone()])]);
+    let now = model(vec![workspace(
+        "alpha",
+        read(),
+        vec![a.clone(), b_back.clone()],
+    )]);
     let moved = changes(Some(&sent), &now).expect("a row changed");
     assert_eq!(moved.rows_upserted, vec![upserted("alpha", &b_back)]);
     assert_eq!(moved.rows_gone, vec![]);
@@ -157,7 +161,10 @@ fn a_row_upserted_then_gone_in_one_window_is_only_in_rows_gone() {
             }])
         }
     );
-    assert_eq!((event.plane.as_str(), event.generation), ("/projects/ours", 7));
+    assert_eq!(
+        (event.plane.as_str(), event.generation),
+        ("/projects/ours", 7)
+    );
     assert_eq!(event.removed_upserted, vec![]);
     assert_eq!(event.removed_gone, Vec::<String>::new());
     assert_eq!(event.acts, vec![]);

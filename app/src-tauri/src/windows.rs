@@ -128,8 +128,23 @@ pub fn emit_repos_model_changed<R: Runtime>(
     plane: &PlaneId,
     event: &purlis_core::reposmodel::changed::ReposModelChanged,
 ) -> usize {
-    let _ = (app, plane, event);
-    0
+    let Some(viewers) = app.try_state::<crate::reposevents::Viewers>() else {
+        return 0;
+    };
+    let set = app
+        .try_state::<Showing>()
+        .map(|showing| showing.window_set(plane))
+        .unwrap_or_default();
+    let mut sent = 0;
+    for label in set.iter().filter(|label| viewers.is_holding(label, plane)) {
+        if app
+            .emit_to(label.as_str(), REPOS_MODEL_CHANGED, event)
+            .is_ok()
+        {
+            sent += 1;
+        }
+    }
+    sent
 }
 
 /// Every charter window there is, by label, the main window first — less `going`, a window

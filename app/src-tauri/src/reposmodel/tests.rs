@@ -244,11 +244,7 @@ pub(crate) fn asked(app: &tauri::App<MockRuntime>, plane: &PlaneId) -> ReposMode
 }
 
 /// `repos_model`, asked as the window labelled `window` asks it.
-pub(crate) fn asked_by(
-    app: &tauri::App<MockRuntime>,
-    window: &str,
-    plane: &PlaneId,
-) -> ReposModel {
+pub(crate) fn asked_by(app: &tauri::App<MockRuntime>, window: &str, plane: &PlaneId) -> ReposModel {
     tauri::async_runtime::block_on(super::answer(
         &app.state::<Planes>(),
         &app.state::<crate::reposevents::Viewers>(),

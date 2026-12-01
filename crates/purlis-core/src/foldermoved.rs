@@ -31,5 +31,12 @@ pub fn tell_when_a_folder_moves(root: &Path, told: Option<Told>) {
 
 /// `folder` of the project at `root` moved: whoever is told is, outside the registry's lock.
 pub fn moved(root: &Path, folder: &Folder) {
-    let _ = (root, folder);
+    let told = TOLD
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(root)
+        .cloned();
+    if let Some(told) = told {
+        told(folder);
+    }
 }

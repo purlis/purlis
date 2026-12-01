@@ -166,12 +166,15 @@ fn an_emitter(
     .expect("the emitter starts")
 }
 
-/// The model changes (a row's state flips) and the emitter is told, `n` times, one every `step`
+/// The model changes and the emitter is told, `n` times, one every `step`
 /// ms on the clock; then the clock moves on until every window has passed.
 fn changes_every(clock: &VirtualClock, emitter: &Emitter, source: &Source, n: usize, step: u64) {
     use purlis_core::forge::budget::Time;
     for i in 0..n {
-        source.set(a_model(10, Some(i % 10)));
+        // Each change unlike any before it: a row's state flips, and the head counts it.
+        let mut changed = a_model(10, Some(i % 10));
+        changed.workspaces[0].earlier = u32::try_from(i).expect("few");
+        source.set(changed);
         emitter.changed();
         clock.advance(step);
         emitter.until_caught_up(clock.monotonic());
@@ -194,7 +197,11 @@ fn fifty_changes_in_a_quarter_second_emit_one_event() {
     let source = Source::of(a_model(10, None));
     let emitter = an_emitter(&ours, &clock, &source, sent.sends(), Carried::default());
     changes_every(&clock, &emitter, &source, 50, 5);
-    assert_eq!(sent.of(&ours).len(), 1, "one event for 50 changes in 250 ms");
+    assert_eq!(
+        sent.of(&ours).len(),
+        1,
+        "one event for 50 changes in 250 ms"
+    );
     settled(&clock, &emitter);
     assert_eq!(sent.of(&ours).len(), 1, "and none after it");
     assert_eq!(
@@ -235,7 +242,13 @@ fn generation_steps_by_one_per_plane() {
     let (ours, theirs) = (plane("ours"), plane("theirs"));
     let (our_source, their_source) = (Source::of(a_model(3, None)), Source::of(a_model(3, None)));
     let our = an_emitter(&ours, &clock, &our_source, sent.sends(), Carried::default());
-    let their = an_emitter(&theirs, &clock, &their_source, sent.sends(), Carried::default());
+    let their = an_emitter(
+        &theirs,
+        &clock,
+        &their_source,
+        sent.sends(),
+        Carried::default(),
+    );
     for i in 0..5 {
         our_source.set(a_model(3, Some(i % 3)));
         their_source.set(a_model(3, Some((i + 1) % 3)));
@@ -334,7 +347,11 @@ fn rows_and_head_go_only_to_a_window_holding_the_view_open() {
             },
         );
         showing.tab_window_made(tab, &ours, 1);
-        assert_eq!(showing.window_set(&ours), [MAIN, tab], "both hold the plane");
+        assert_eq!(
+            showing.window_set(&ours),
+            [MAIN, tab],
+            "both hold the plane"
+        );
         app.state::<Viewers>().holds(MAIN, &ours);
 
         let clock = model::a_clock();
@@ -409,14 +426,11 @@ fn repos_model_changed_is_emitted_to_this_apps_windows_only() {
             let text = std::fs::read_to_string(file).expect("readable");
             text.contains(REPOS_MODEL_CHANGED) || text.contains("REPOS_MODEL_CHANGED")
         })
-        .map(|file| {
-            file.strip_prefix(app)
-                .unwrap_or(file)
-                .display()
-                .to_string()
-        })
+        .map(|file| file.strip_prefix(app).unwrap_or(file).display().to_string())
         .collect();
-    let this = file!().rsplit_once("src/").map_or(file!(), |(_, tail)| tail);
+    let this = file!()
+        .rsplit_once("src/")
+        .map_or(file!(), |(_, tail)| tail);
     let named: Vec<&String> = named.iter().filter(|file| !file.ends_with(this)).collect();
     // `lib.rs` exports the const to the window's bindings, once, and sends nothing.
     let lib = std::fs::read_to_string(app.join("src/lib.rs")).expect("lib.rs");
@@ -429,7 +443,9 @@ fn repos_model_changed_is_emitted_to_this_apps_windows_only() {
 
     let windows = std::fs::read_to_string(app.join("src/windows.rs")).expect("windows.rs");
     assert_eq!(
-        windows.matches(&format!("\"{REPOS_MODEL_CHANGED}\"")).count(),
+        windows
+            .matches(&format!("\"{REPOS_MODEL_CHANGED}\""))
+            .count(),
         1,
         "its name is written once"
     );
@@ -440,7 +456,10 @@ fn repos_model_changed_is_emitted_to_this_apps_windows_only() {
     let body = &body[..body.find("\n}\n").expect("its end")];
     assert!(body.contains(".emit_to("), "it sends to a window by label");
     assert!(!body.contains(".emit("), "it never sends to every window");
-    assert!(!body.contains("emit_for_plane"), "nor falls back as that does");
+    assert!(
+        !body.contains("emit_for_plane"),
+        "nor falls back as that does"
+    );
     assert_eq!(
         windows.matches("REPOS_MODEL_CHANGED").count(),
         2,
@@ -454,7 +473,10 @@ struct Open(Arc<Mutex<OpenChats>>);
 
 impl WhoIsOpen for Open {
     fn open_chats(&self) -> OpenChats {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 }
 
@@ -558,7 +580,10 @@ fn an_on_base_folder_arrives_as_finished_proposed() {
             "repos_model answers the same row"
         );
     }
-    assert_eq!(answer.generation, last.generation, "and the last generation");
+    assert_eq!(
+        answer.generation, last.generation,
+        "and the last generation"
+    );
     assert!(project.root.join("workspaces/alpha").is_dir());
     for (repo, piece) in [("api", "on-base"), ("web", "dirty")] {
         let listed = purlis_core::worktree::list(&project.root, "alpha", repo).expect("listed");
@@ -610,7 +635,11 @@ fn a_sweep_run_a_claim_and_a_cut_each_emit_one_repos_model_changed() {
         jiff::Timestamp::from_second(1_764_000_100).expect("a time"),
     )
     .expect("the claim is taken");
-    assert_eq!(held.folders_read_again(), 1, "the claim had its folder read again");
+    assert_eq!(
+        held.folders_read_again(),
+        1,
+        "the claim had its folder read again"
+    );
     after_the_run(&planes, &plane, &clock, 4);
     let events = sent.of(&plane);
     assert_eq!(events.len(), 2, "the claim's: {events:#?}");
@@ -632,7 +661,11 @@ fn a_sweep_run_a_claim_and_a_cut_each_emit_one_repos_model_changed() {
         &purlis_core::chatpiece::Naming::Exactly("cut-one".to_owned()),
     )
     .expect("cut");
-    assert_eq!(held.folders_read_again(), 2, "the cut had its folder read again");
+    assert_eq!(
+        held.folders_read_again(),
+        2,
+        "the cut had its folder read again"
+    );
     after_the_run(&planes, &plane, &clock, 6);
     let events = sent.of(&plane);
     assert_eq!(events.len(), 3, "the cut's: {events:#?}");
@@ -737,9 +770,12 @@ fn a_cut_or_claim_scoped_run_proposes_nothing_removable_and_writes_no_removed_li
     after_the_run(&planes, &plane, &clock, 2);
 
     // The cut's chat stands in it before it is cut, as a started chat does.
-    let standing = purlis_core::worktree::path_for(&root, "alpha", "api", "stood-in")
-        .expect("a path");
-    open.0.lock().unwrap_or_else(PoisonError::into_inner).stand_at = vec![standing];
+    let standing =
+        purlis_core::worktree::path_for(&root, "alpha", "api", "stood-in").expect("a path");
+    open.0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .stand_at = vec![standing];
     purlis_core::chatpiece::cut(
         &root,
         "alpha",
@@ -790,7 +826,11 @@ fn a_cut_or_claim_scoped_run_proposes_nothing_removable_and_writes_no_removed_li
             .flatten()
             .flatten()
             .collect();
-        assert!(written.is_empty(), "nothing in {}: {written:?}", at.display());
+        assert!(
+            written.is_empty(),
+            "nothing in {}: {written:?}",
+            at.display()
+        );
     }
     drop(app);
     drop(project.dir);

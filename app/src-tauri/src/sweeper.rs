@@ -96,9 +96,7 @@ fn starting(
                 let held = Arc::downgrade(held);
                 Box::new(move || {
                     crate::reposmodel::assembled(
-                        held.upgrade()
-                            .and_then(|held| held.sweeper_seen())
-                            .as_ref(),
+                        held.upgrade().and_then(|held| held.sweeper_seen()).as_ref(),
                     )
                 })
             };

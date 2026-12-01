@@ -119,7 +119,9 @@ impl Emitter {
             let (shared, time) = (Arc::clone(&shared), Arc::clone(&time));
             std::thread::Builder::new()
                 .name("purlis-repos-events".into())
-                .spawn(move || emitting(&plane, &*time, &limits, &reads, &sends, &counts, &shared))?
+                .spawn(move || {
+                    emitting(&plane, &*time, &limits, &reads, &sends, &counts, &shared)
+                })?
         };
         Ok(Emitter {
             shared,
@@ -269,7 +271,13 @@ fn emitting(
         counts.enter(|| {
             let now = reads();
             if let Some(moved) = changes(last.as_ref(), &now) {
-                let _ = (moved, plane, sends);
+                // Stepped before it is sent: a `repos_model` answered meanwhile carries this
+                // number with a model at least as new, so the window misses nothing (R-304).
+                let generation = shared.generation.fetch_add(1, Ordering::SeqCst) + 1;
+                sends(
+                    plane,
+                    &moved.numbered(plane.as_str().to_owned(), generation),
+                );
                 last = Some(now);
             }
         });

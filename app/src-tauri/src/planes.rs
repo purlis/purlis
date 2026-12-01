@@ -3184,8 +3184,7 @@ impl Held {
     /// The generation of the last Repos view event sent (R-304); 0 before the first, and where
     /// nothing follows the model.
     pub fn repos_generation(&self) -> u64 {
-        self.repos_events()
-            .map_or(0, |events| events.generation())
+        self.repos_events().map_or(0, |events| events.generation())
     }
 
     /// Its emitter, for a test to drive and wait on, outside the plane's lock.
