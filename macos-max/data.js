@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796089056372,
+  "lastUpdate": 1796090322357,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -2350,6 +2350,78 @@ window.BENCHMARK_DATA = {
             "value": 40,
             "unit": "ms",
             "extra": "median of 10 switches: 37, 40, 38, 44, 40, 44, 39, 44, 40, 43 ms; worst 44 ms; commit d699bc55ec2533577058afcfdd26051f51777863, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e5cd90cb43c8b8482f177d830fcf9989be049be3",
+          "message": "Runners: a chat lost on a host too old to name its runner is marked when its recorded runner goes (#8470) (#8503)\n\nA lost chat whose host named no runner (LostChat.on is None) is marked Runner gone by its\nchatsOnPools record, through #8464's pools::chat_s_runner_gone, when the window ends links to\ngone runners and when a branch fetch lets go of a host whose draining runner left the list.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QDKWS0FK90QMH2Y49T992R\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T00:44:39Z",
+          "tree_id": "5b4aa90807ba117a421b0924e0c972f71ff3b2aa",
+          "url": "https://github.com/purlis/purlis/commit/e5cd90cb43c8b8482f177d830fcf9989be049be3"
+        },
+        "date": 1796090315620,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 42, 42, 41, 41, 40, 44, 42, 40, 42 ms; worst 58 ms; commit e5cd90cb43c8b8482f177d830fcf9989be049be3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 46, 39, 42, 41, 42, 44, 44, 43, 43 ms; worst 54 ms; commit e5cd90cb43c8b8482f177d830fcf9989be049be3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 51, 48, 52, 66, 51, 45, 52, 51, 50 ms; worst 66 ms; commit e5cd90cb43c8b8482f177d830fcf9989be049be3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 49, 50, 47, 50, 57, 47, 52, 51, 46 ms; worst 57 ms; commit e5cd90cb43c8b8482f177d830fcf9989be049be3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 41, 41, 39, 41, 38, 54, 40, 40, 39 ms; worst 54 ms; commit e5cd90cb43c8b8482f177d830fcf9989be049be3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 41, 40, 38, 40, 39, 38, 39, 38, 36 ms; worst 41 ms; commit e5cd90cb43c8b8482f177d830fcf9989be049be3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 42, 43, 42, 45, 42, 43, 43, 45 ms; worst 46 ms; commit e5cd90cb43c8b8482f177d830fcf9989be049be3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 32, 38, 43, 42, 44, 42, 44, 40, 42 ms; worst 58 ms; commit e5cd90cb43c8b8482f177d830fcf9989be049be3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
