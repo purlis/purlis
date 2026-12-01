@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796124594283,
+  "lastUpdate": 1796130919469,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -64512,6 +64512,48 @@ window.BENCHMARK_DATA = {
             "value": 101.9409165,
             "unit": "ms",
             "extra": "median of 5 runs: 101.244, 101.918, 101.941, 102.008, 102.368 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "dbc432d93c169ba1108270f059d59fe6ab3ffa50",
+          "message": "Story flake: ArtifactRegenerate's Asks Again pictured at rest on WebKit (#7923) (#8530)\n\n* DEBUG #7923: count how often AsksAgain ends with Regenerate hovered (measurement only)\n\nAssisted-by: claude-code\nPurlis-Chat: 01M8H642MGQK4RYMFGCXFXDP4N\nPurlis-Persona: steward\n\n* Story AsksAgain: Regenerate's picture is taken at rest, its hover ended (#7923)\n\nDEBUG loop kept for one measurement run.\n\nAssisted-by: claude-code\nPurlis-Chat: 01M8H642MGQK4RYMFGCXFXDP4N\nPurlis-Persona: steward\n\n* Story AsksAgain: wait for the focus with untilFocused (#7923)\n\nAssisted-by: claude-code\nPurlis-Chat: 01M8H642MGQK4RYMFGCXFXDP4N\nPurlis-Persona: steward\n\n* Story AsksAgain: drop the [DEBUG-7923] measurement loop\n\nAssisted-by: claude-code\nPurlis-Chat: 01M8H642MGQK4RYMFGCXFXDP4N\nPurlis-Persona: steward",
+          "timestamp": "2026-12-01T12:26:55Z",
+          "tree_id": "0ec5cf6bb79d5e8cad9618e928670c10c4c2d4a3",
+          "url": "https://github.com/purlis/purlis/commit/dbc432d93c169ba1108270f059d59fe6ab3ffa50"
+        },
+        "date": 1796130910305,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6751765000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.659, 0.673, 0.675, 0.697, 0.702 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.597863,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.240, 16.522, 16.598, 16.783, 16.860 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.9712925,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.628, 101.943, 101.971, 102.176, 102.372 ms"
           }
         ]
       }
