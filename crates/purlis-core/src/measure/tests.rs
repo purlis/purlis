@@ -282,6 +282,9 @@ fn the_harness_kind_is_never_cleared_or_counted_as_can_go() {
     );
     assert_eq!(measured.build_outputs_kb(), Some(107), "the figures see it");
     assert_eq!(measured.checkout_kb(), Some(893));
+    // What the sizes file and the model keep as build outputs is what can go (D2, C36): the
+    // harness's never adds to `can_go_build_outputs`.
+    assert_eq!(measured.sizes(5).build_outputs, Some(100 * 1024));
 }
 
 #[test]
