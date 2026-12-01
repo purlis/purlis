@@ -969,6 +969,10 @@ pub struct Chats {
     /// hands its place back before the host answers.
     #[cfg(test)]
     taken: Mutex<Vec<u32>>,
+    /// In a test: the slow log a put-back's or a Retry's opening is written to
+    /// ([`Self::recording`]), in place of the machine's; with none, it is written nowhere.
+    #[cfg(test)]
+    slow_log: Option<PathBuf>,
     /// The ids of the chats launches registered, in the order their records held them: a
     /// chat that did not start keeps its place among the others that did not.
     recorded_order: Mutex<Vec<String>>,
@@ -1925,6 +1929,8 @@ impl Chats {
             gate: crate::restoring::Gate::shared(),
             #[cfg(test)]
             taken: Mutex::new(Vec::new()),
+            #[cfg(test)]
+            slow_log: None,
             recorded_order: Mutex::new(Vec::new()),
             views: Mutex::new(Vec::new()),
             focus: Mutex::new(None),
@@ -2200,6 +2206,23 @@ impl Chats {
     #[cfg(not(unix))]
     fn own_runner_of(&self, _id: &str) -> Option<(String, String)> {
         None
+    }
+
+    /// Runs `start`, a start of kind `kind`, timed by phase, and hands its opening to the slow
+    /// log's writer where it took a second or more (H12, #8408), with the chats open beside it.
+    ///
+    /// In a test, an opening goes to the test's own log, written there and then, and with none
+    /// set it goes nowhere, so no test writes the machine's log.
+    fn recording<T>(&self, kind: purlis_core::slowlog::Start, start: impl FnOnce() -> T) -> T {
+        #[cfg(test)]
+        {
+            let Some(log) = &self.slow_log else {
+                return start();
+            };
+            purlis_core::opening::recording_in(log, self.open_count(), kind, start)
+        }
+        #[cfg(not(test))]
+        purlis_core::opening::recording(self.open_count(), kind, start)
     }
 
     /// How many chats this window has open: what an opening's slow-log line says it ran beside
@@ -5478,10 +5501,12 @@ impl Chats {
                     .as_deref()
                     .is_some_and(|id| self.own_runner_of(id).is_some())
         };
+        // Timed as a phase of its own (#8408): a slow forge read is never the sandbox's.
         #[cfg(feature = "forge-wiring")]
-        let route = if reattaching && on_a_runner() {
-            None
-        } else {
+        let route = purlis_core::opening::phase("route", || {
+            if reattaching && on_a_runner() {
+                return Ok(None);
+            }
             identity
                 .id
                 .as_deref()
@@ -5509,8 +5534,9 @@ impl Chats {
                         None => crate::forgeroute::guard(chat_id, run, project, chain).map(Ok),
                     }
                 })
-                .transpose()?
-        };
+                .transpose()
+        })?;
+        crate::starttiming::mark(crate::starttiming::Phase::Route);
         // A grade's chat is armed here, with its limits, or not at all (SK-16): a runner
         // composes its own line, and would start it with none of them.
         if on_the_runner && chat.graded {
@@ -9553,9 +9579,12 @@ impl Chats {
             // composed (`open_it_as`); it counts among the starts waiting on their host
             // until it has ended here, and is given back here where it never got that far.
             crate::restoring::hold_here(place);
-            // Each phase of it timed, into the app's log (#4988).
+            // Each phase of it timed, into the app's log (#4988), and into the slow log where
+            // it took a second or more, as a new chat's opening is (#8408).
             let started = crate::starttiming::timed(&next.chat.name, asked, placed, || {
-                self.start_recorded_told(&next.chat, size, next.why, first.as_deref(), None)
+                self.recording(purlis_core::slowlog::Start::PutBack, || {
+                    self.start_recorded_told(&next.chat, size, next.why, first.as_deref(), None)
+                })
             });
             crate::restoring::done_here();
             let session = match started {
@@ -9993,7 +10022,10 @@ impl Chats {
             .ok_or_else(|| format!("chat {id} is not waiting to start"))?;
         // Told what the launch would have told it: a task is told to carry on (#1513).
         let told = self.told_put_back(&chat, told.as_deref());
-        let started = self.start_recorded_told(&chat, size, Why::Relaunch, told.as_deref(), None);
+        // Into the slow log where it took a second or more, as a put-back's is (#8408).
+        let started = self.recording(purlis_core::slowlog::Start::Retry, || {
+            self.start_recorded_told(&chat, size, Why::Relaunch, told.as_deref(), None)
+        });
         // Read again at every refusal, outside the lock: what the profile needs now, and not
         // what it needed at the launch (#1246).
         let approval = started
