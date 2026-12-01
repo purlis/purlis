@@ -39,3 +39,42 @@ fn an_opening_inside_an_opening_keeps_its_own_phases() {
     let names: Vec<&str> = outer.phases.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["outer", "outer again"]);
 }
+
+#[test]
+fn a_quick_opening_hands_the_log_nothing_and_a_slow_one_its_phases() {
+    let mut handed = Vec::new();
+    let out = recording_to(|slow| handed.push(slow.clone()), 2, Start::New, || 7);
+    assert_eq!(out, 7);
+    assert!(
+        handed.is_empty(),
+        "a quick opening was handed on: {handed:?}"
+    );
+
+    recording_to(
+        |slow| handed.push(slow.clone()),
+        2,
+        Start::Retry,
+        || {
+            phase("route", || {
+                std::thread::sleep(std::time::Duration::from_millis(u64::from(SLOW_MS)))
+            })
+        },
+    );
+
+    let [
+        Slow::Opening {
+            ms,
+            hot,
+            phases,
+            start,
+            ..
+        },
+    ] = handed.as_slice()
+    else {
+        panic!("one opening: {handed:?}");
+    };
+    assert!(*ms >= SLOW_MS, "{ms} ms");
+    assert_eq!((*hot, *start), (2, Start::Retry));
+    let names: Vec<&str> = phases.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["route"]);
+}
