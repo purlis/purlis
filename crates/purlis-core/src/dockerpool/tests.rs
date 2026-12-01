@@ -3559,10 +3559,59 @@ fn every_run_that_only_reads_is_ended_when_its_time_is_up_and_says_it_did_not_an
     }
 }
 
+/// **A time that is up for a run only once its stand-in says it is waiting** (#8553): by the
+/// file `dir/waiting.<its process id>`, which the stand-in writes as it stops answering. Never
+/// a moment before, however slowly a loaded machine starts the stand-in's shell; and named as
+/// `said` where a refusal names it.
+fn up_once_waiting(dir: &std::path::Path, said: std::time::Duration) -> crate::boundedrun::Within {
+    let dir = dir.to_owned();
+    crate::boundedrun::Within::When {
+        said,
+        up: std::sync::Arc::new(move |pid| dir.join(format!("waiting.{pid}")).exists()),
+    }
+}
+
+/// A `docker` whose reads answer at once and whose pull, once a read's time would be up for it
+/// (it says it is waiting), goes on until its own time has been looked at (#8553), in `dir`.
+/// A read's time is up only for a run that says it is waiting ([`up_once_waiting`]); a pull's
+/// never is, and each look at it while it waits is marked `dir/looked.<its process id>`. So a
+/// pull held to a read's time is ended, whatever the machine's load, and one held to its own
+/// is waited for.
+fn a_docker_whose_pull_outlasts_a_reads_time(dir: &std::path::Path) -> Docker {
+    let at = dir.display().to_string();
+    stand_in::program(
+        dir,
+        "docker",
+        &format!(
+            "#!/bin/sh\ncase \"$1 $2\" in\n  \
+             'pull '*) touch '{at}/waiting.'$$; n=0; \
+             until [ -f '{at}/looked.'$$ ]; do \
+             n=$((n+1)); [ $n -gt 600 ] && exit 1; sleep 0.05; done; \
+             touch '{at}/pulled' ;;\n  \
+             'image inspect') [ -f '{at}/pulled' ] || exit 1; \
+             echo '[{{\"Config\":{{\"User\":\"10001:10001\",\"Env\":[\"HOME=/home/purlis\"]}}}}]' ;;\n  \
+             *) exit 1 ;;\nesac\n"
+        ),
+    );
+    let looked = dir.to_owned();
+    Docker::at(dir.join("docker"))
+        .with_settings_in(dir.join("settings"))
+        .within(up_once_waiting(dir, std::time::Duration::from_secs(2)))
+        .pulls_within(crate::boundedrun::Within::When {
+            said: std::time::Duration::from_secs(60),
+            up: std::sync::Arc::new(move |pid| {
+                if looked.join(format!("waiting.{pid}")).exists() {
+                    let _ = std::fs::write(looked.join(format!("looked.{pid}")), "");
+                }
+                false
+            }),
+        })
+}
+
 #[test]
 fn a_pull_is_not_held_to_the_time_of_a_read() {
     let dir = tempfile::tempdir().unwrap();
-    let docker = a_wedged_docker(dir.path(), std::time::Duration::from_secs(2));
+    let docker = a_docker_whose_pull_outlasts_a_reads_time(dir.path());
     assert_eq!(
         docker.declared(&image()).unwrap(),
         (User::new(10001, 10001).unwrap(), "/home/purlis".to_owned()),
@@ -3649,21 +3698,22 @@ fn a_runner_images_download_is_the_image_pull_step_under_way_for_its_start() {
 }
 
 /// A `docker` whose every run is logged in `dir/log`, that never answers an inspect or an
-/// `info`, and pulls at once.
+/// `info`, and pulls at once. Each read's time is up once it is logged and says it is waiting
+/// ([`up_once_waiting`], #8553), so none is ended before it is logged.
 fn a_docker_that_never_answers_a_read(dir: &std::path::Path) -> Docker {
-    let log = dir.join("log").display().to_string();
+    let at = dir.display().to_string();
     stand_in::program(
         dir,
         "docker",
         &format!(
-            "#!/bin/sh\necho \"$*\" >> '{log}'\ncase \"$1 $2\" in\n  \
+            "#!/bin/sh\necho \"$*\" >> '{at}/log'\ncase \"$1 $2\" in\n  \
              'pull '*) ;;\n  \
-             *) exec sleep 30 ;;\nesac\n"
+             *) touch '{at}/waiting.'$$; exec sleep 30 ;;\nesac\n"
         ),
     );
     Docker::at(dir.join("docker"))
         .with_settings_in(dir.join("settings"))
-        .within(std::time::Duration::from_secs(2))
+        .within(up_once_waiting(dir, std::time::Duration::from_secs(2)))
 }
 
 #[test]
