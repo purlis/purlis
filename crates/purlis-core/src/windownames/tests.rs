@@ -130,3 +130,25 @@ fn a_file_past_the_limit_that_another_user_could_read_is_still_refused() {
 
     assert!(name_for(config.path(), Path::new("/projects/a"), &[]).is_err());
 }
+
+#[test]
+fn whether_a_name_is_kept_for_a_root_is_read_without_minting_one() {
+    let config = tempfile::tempdir().unwrap();
+    let (a, b) = (Path::new("/projects/a"), Path::new("/projects/b"));
+    assert!(!kept(config.path(), a).unwrap(), "no names are kept yet");
+    assert!(
+        !crate::machine::charterd(config.path()).join(FILE).exists(),
+        "reading writes nothing"
+    );
+
+    name_for(config.path(), a, &[]).unwrap();
+
+    assert!(kept(config.path(), a).unwrap());
+    assert!(!kept(config.path(), b).unwrap());
+    assert!(!kept(config.path(), b).unwrap(), "asking mints none");
+    forget(config.path(), a).unwrap();
+    assert!(
+        !kept(config.path(), a).unwrap(),
+        "a forgotten root's is none"
+    );
+}

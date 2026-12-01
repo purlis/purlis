@@ -22,7 +22,7 @@ use crate::piececlaim;
 use crate::repocmd::Say;
 use crate::worktree::{self, Located, git, standing};
 
-use super::{Asked, Because, Folder, Kept, Mode, PruneKept, Removal, Swept};
+use super::{Asked, Because, Folder, Heard, Kept, ListedFolder, Mode, PruneKept, Removal, Swept};
 
 /// **Where a folder's git runs**: inside its checked clone and folder, with the run's
 /// isolation. The real one is [`Checked`]; a test's records what it is asked.
@@ -136,6 +136,7 @@ pub(crate) fn run_through(
     asked: &Asked<'_>,
     now: jiff::Timestamp,
     say: &mut dyn FnMut(Say),
+    heard: &mut dyn FnMut(Heard),
     broker: &dyn Broker,
 ) -> Swept {
     let (act, prune) = match &asked.mode {
@@ -178,32 +179,67 @@ pub(crate) fn run_through(
     };
     let mut swept = Swept::default();
     for ws in asked.scope.workspaces() {
-        let Some(mut reading) = read_workspace(plane, ws, asked, prune.as_ref(), say, broker)
+        let Some(mut reading) =
+            read_workspace(plane, ws, asked, prune.as_ref(), say, heard, broker)
         else {
             continue;
         };
-        swept
-            .proposed
-            .extend(set_aside_unreadable(plane, ws, asked, &mut reading, say));
-        let repos = reading.repos.clone();
-        let mut kept = match act {
-            AfterReading::Propose => {
-                let (proposed, kept) = propose(reading, prune.as_ref(), say);
-                swept.proposed.extend(
-                    proposed
-                        .into_iter()
-                        .map(|folder| (folder, Removal::Proposed(because.clone()))),
-                );
-                kept
-            }
-            AfterReading::Remove => {
-                let settled = super::removing::settle(plane, asked, now, reading, say, broker);
-                swept.removed.extend(settled.removed);
-                swept.proposed.extend(settled.proposed);
-                swept.failed.extend(settled.failed);
-                settled.kept
-            }
+        // Told with the rest: a folder set aside, and one refused before anything moved,
+        // stand as they are until they are read again.
+        let aside = set_aside_unreadable(plane, ws, asked, &mut reading, say);
+        let told = |answers: &[(Folder, Removal)]| {
+            answers
+                .iter()
+                .map(|(folder, removal)| (folder.clone(), Ok(removal.clone())))
+                .collect::<Vec<_>>()
         };
+        let repos = reading.repos.clone();
+        swept.proposed.extend(aside.iter().cloned());
+        let mut kept =
+            match act {
+                AfterReading::Propose => {
+                    let (proposed, kept) = propose(reading, prune.as_ref(), say);
+                    let answers =
+                        told(&aside)
+                            .into_iter()
+                            .chain(proposed.iter().map(|folder| {
+                                (folder.clone(), Ok(Removal::Proposed(because.clone())))
+                            }))
+                            .chain(kept.iter().map(|(folder, why)| {
+                                (folder.clone(), Err(Kept::from(why.clone())))
+                            }))
+                            .collect();
+                    heard(Heard::Read {
+                        ws: ws.to_owned(),
+                        answers,
+                    });
+                    swept.proposed.extend(
+                        proposed
+                            .into_iter()
+                            .map(|folder| (folder, Removal::Proposed(because.clone()))),
+                    );
+                    kept
+                }
+                AfterReading::Remove => {
+                    let settled = super::removing::settle(plane, asked, now, reading, say, broker);
+                    swept.removed.extend(settled.removed);
+                    swept.failed.extend(settled.failed);
+                    // What stays is told; a folder removed is gone from the next listing, and one
+                    // that failed has no answer until it is read again.
+                    heard(Heard::Read {
+                        ws: ws.to_owned(),
+                        answers: told(&aside)
+                            .into_iter()
+                            .chain(told(&settled.proposed))
+                            .chain(settled.kept.iter().map(|(folder, why)| {
+                                (folder.clone(), Err(Kept::from(why.clone())))
+                            }))
+                            .collect(),
+                    });
+                    swept.proposed.extend(settled.proposed);
+                    settled.kept
+                }
+            };
         kept.sort_by(|a, b| a.0.cmp(&b.0));
         let kept: Vec<(Folder, Kept)> = kept
             .into_iter()
@@ -303,6 +339,7 @@ fn read_workspace(
     asked: &Asked<'_>,
     prune: Option<&(bool, Option<String>)>,
     say: &mut dyn FnMut(Say),
+    heard: &mut dyn FnMut(Heard),
     broker: &dyn Broker,
 ) -> Option<Reading> {
     let listed = match finished::folders(plane, ws) {
@@ -315,6 +352,26 @@ fn read_workspace(
     for (repo, why) in &listed.unread {
         say(Say::Fail(format!("{repo}: {why}").into()));
     }
+    heard(Heard::Listed {
+        ws: ws.to_owned(),
+        repos: listed.repos.clone(),
+        folders: listed
+            .pieces
+            .iter()
+            .flat_map(|(repo, pieces)| {
+                pieces.iter().map(move |piece| ListedFolder {
+                    folder: Folder {
+                        ws: ws.to_owned(),
+                        repo: repo.clone(),
+                        piece: piece.piece.clone(),
+                    },
+                    branch: piece.branch.clone(),
+                    path: piece.path.clone(),
+                    gone: piece.prunable.is_some(),
+                })
+            })
+            .collect(),
+    });
     let repo = prune.and_then(|(_, repo)| repo.as_ref());
     let as_folder = |at: &finished::Folder| Folder {
         ws: ws.to_owned(),

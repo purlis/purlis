@@ -220,6 +220,26 @@ pub fn at_risk(plane: &Path, ws: &str, repo: &str, piece: &str) -> Result<Option
     }))
 }
 
+/// **[`AtRisk::ignored`] alone**, read as [`at_risk`] reads it and with its checks, but by its one
+/// `git status` and nothing else at_risk asks: the reading [`crate::measure::build_outputs`]
+/// needs. `Ok(None)` for a piece whose folder is not there; `Ok(Some(None))` where git would not
+/// say.
+pub fn ignored(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+) -> Result<Option<Option<Vec<String>>>, Refusal> {
+    relocation_refusal(plane)?;
+    let path = path_for(plane, ws, repo, piece)?;
+    let path = within_workspace(plane, ws, &path)?;
+    clone_dir(plane, ws, repo)?;
+    if path.symlink_metadata().is_err() {
+        return Ok(None);
+    }
+    Ok(Some(uncommitted(&path).map(|(_, ignored)| ignored)))
+}
+
 /// What `git status` reports in `tree`: the uncommitted paths as it prints them, **each
 /// untracked file by its own path** (`--untracked-files=all`; a new folder is not one line),
 /// and apart from them the ignored ones (its `!! ` lines, without the mark). An ignored path is

@@ -19,7 +19,8 @@
 //! **GitHub's push uses the second credential** ([`WorkflowTransports`]) for every call it makes,
 //! because a tree that changes a workflow needs the `workflow` scope. **Seam "G"**: slice G's
 //! `accounts::workflow` becomes a [`WorkflowTransports`] when it lands; until then the app builds
-//! none and a held CI-file push on GitHub is refused with [`NoWorkflowCredential`]'s sentence.
+//! none, and a held CI-file push on GitHub is asked but its press pushes nothing, saying
+//! [`NoWorkflowCredential`]'s sentence (#8265).
 //!
 //! **Tier** (ADR 0069): nothing is stored here.
 //!

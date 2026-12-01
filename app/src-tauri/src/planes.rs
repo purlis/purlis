@@ -1720,6 +1720,14 @@ impl Held {
             self.chats.start_keeping_screens_left(&finished)
         };
         let back = crate::restored::finish(self, begun, size, read).len();
+        // Each chat put back whose held act the last run left waiting is told it was lost, and
+        // that asking again asks the person again (#8265).
+        for (session, lost) in self
+            .held_acts()
+            .told_lost(|id| self.chats.session_of_id(id))
+        {
+            self.chats.tell_outcome(session, lost.outcome());
+        }
         self.chats.close_finished_left(screens);
         // What the session host still runs of this project from before this window and no
         // chat put back reattached ends now, so nothing runs with no tab (#2006).
@@ -3090,9 +3098,8 @@ impl Held {
         }
     }
 
-    /// What its sweeper has seen so far; `None` where it has none.
-    // V2.4 reads it in the window; until then its tests do.
-    #[cfg(test)]
+    /// What its sweeper has seen so far; `None` where it has none. `repos_model` assembles the
+    /// Repos view's model from it (V2.4).
     pub fn sweeper_seen(&self) -> Option<purlis_core::sweep::sweeper::Seen> {
         self.sweeper
             .lock()
@@ -5176,6 +5183,17 @@ impl Planes {
                 None => Ok(()),
             })
         });
+        // Which held acts wait, and for which chat, is kept for a restart to tell their chats
+        // they were lost (#8265): written only once the reopen has told the last run's. Weak for
+        // the handoff's reason.
+        held.held_acts()
+            .keep_record_in(Arc::new(crate::heldlost::Record::new(
+                held.root().to_path_buf(),
+                {
+                    let weak = Arc::downgrade(&held);
+                    Arc::new(move |session| weak.upgrade()?.chats().id_of(session))
+                },
+            )));
         // A chat's waiting Allow next time · once that ended, used up by its attempt or put out
         // without one (T1-34, Q278), is audited as the person's grant ending, and recorded, as a
         // removal is. Weak for the handoff's reason.

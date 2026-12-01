@@ -36,8 +36,8 @@ use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsHandle;
 use std::path::{Path, PathBuf};
 
+use crate::not_private;
 use crate::win_ffi::{self, MOST_SID};
-use crate::{A_PRIVATE_FILE_IS_AT_MOST, not_private};
 
 /// `FILE_ATTRIBUTE_REPARSE_POINT`: a symlink, junction, mount point or placeholder.
 const REPARSE_POINT: u32 = 0x0400;
@@ -566,8 +566,9 @@ pub(crate) fn may_take(
 }
 
 /// The whole of `path`, read only when it is a regular file, not a link, owned by `owner`, whose
-/// DACL lets nobody else in ([`grants_only`]), and no longer than [`A_PRIVATE_FILE_IS_AT_MOST`].
-pub(crate) fn read_private_file_of(path: &Path, owner: Uid) -> io::Result<String> {
+/// DACL lets nobody else in ([`grants_only`]), and no longer than `limit` bytes
+/// ([`A_PRIVATE_FILE_IS_AT_MOST`](crate::A_PRIVATE_FILE_IS_AT_MOST) for a credential).
+pub(crate) fn read_private_file_of(path: &Path, owner: Uid, limit: u64) -> io::Result<String> {
     let mut opened = File::options()
         .read(true)
         .custom_flags(OPEN_REPARSE_POINT)
@@ -582,13 +583,10 @@ pub(crate) fn read_private_file_of(path: &Path, owner: Uid) -> io::Result<String
     grants_only(security.dacl.as_deref(), owner).map_err(|why| not_private(path, &why))?;
     let mut text = String::new();
     (&mut opened)
-        .take(A_PRIVATE_FILE_IS_AT_MOST + 1)
+        .take(limit.saturating_add(1))
         .read_to_string(&mut text)?;
-    if text.len() as u64 > A_PRIVATE_FILE_IS_AT_MOST {
-        return Err(not_private(
-            path,
-            &format!("is longer than {A_PRIVATE_FILE_IS_AT_MOST} bytes"),
-        ));
+    if text.len() as u64 > limit {
+        return Err(not_private(path, &format!("is longer than {limit} bytes")));
     }
     Ok(text)
 }
