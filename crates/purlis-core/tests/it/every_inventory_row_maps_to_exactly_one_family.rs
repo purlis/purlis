@@ -25,7 +25,7 @@ const SECTIONS: &[(&str, usize)] = &[
     ("Network and egress", 61),
     ("Ports", 19),
     ("Processes", 48),
-    ("Guards", 316),
+    ("Guards", 317),
     ("Asks and consents", 67),
     ("Dispatch", 121),
     ("Vaults and secrets", 84),
@@ -142,7 +142,7 @@ fn every_inventory_row_maps_to_exactly_one_family() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    assert_eq!(rows.len(), 1199, "the inventory has 1,199 rows");
+    assert_eq!(rows.len(), 1200, "the inventory has 1,200 rows");
     for (section, count) in SECTIONS {
         assert_eq!(
             per_section.get(section).copied().unwrap_or(0),

@@ -718,7 +718,7 @@ fn remove_as(
                 )
                 && removed.branch.as_deref().is_some_and(|branch| {
                     tip.as_deref().is_some_and(|tip| {
-                        worktree::standing::drop_carried(plane, ws, repo, branch, tip)
+                        worktree::standing::drop_at(plane, ws, repo, branch, tip)
                     })
                 });
             if delete_branch && dropped {
@@ -817,7 +817,13 @@ fn branch_of_a_gone_folder(
         return kept("its task has not ended", say);
     }
     let why = match crate::finished::branch_only(plane, ws, repo, &branch, forge)? {
-        Ok(commits) => commits.why_its_branch_goes(),
+        Ok(commits) => {
+            match crate::sweep::its_branch(commits, crate::sweep::BranchPolicy::DeleteReached) {
+                crate::sweep::ItsBranch::Deleted(why) => why,
+                crate::sweep::ItsBranch::Kept(kept_by) => return kept(&kept_by.why(), say),
+                crate::sweep::ItsBranch::None => return kept("it is on no branch", say),
+            }
+        }
         Err(why) => return kept(&why.why(), say),
     };
     if registered.is_some() {
@@ -832,7 +838,7 @@ fn branch_of_a_gone_folder(
     }
     if tip
         .as_deref()
-        .is_some_and(|tip| worktree::standing::drop_carried(plane, ws, repo, &branch, tip))
+        .is_some_and(|tip| worktree::standing::drop_at(plane, ws, repo, &branch, tip))
     {
         say(Say::Done(
             format!("Deleted branch {branch}, whose folder was already gone ({why})").into(),
@@ -930,7 +936,7 @@ const REGENERATED_AT: [&str; 3] = [
 /// Vite's cache. A `logs/` counts beside a `package.json` holding only logs (#7406). Nothing
 /// else counts, a build's copy of a tracked folder included (ADR 0110, amended 2026-11-28;
 /// a repo will declare such folders, #8013). None counts with a repository inside it.
-fn regenerated(folder: &Path, path: &str) -> bool {
+pub(crate) fn regenerated(folder: &Path, path: &str) -> bool {
     let Some(dir) = path.strip_suffix('/') else {
         return false;
     };

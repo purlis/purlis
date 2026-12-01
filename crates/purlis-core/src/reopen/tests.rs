@@ -3464,3 +3464,38 @@ fn a_record_without_the_mark_is_not_ended_with_its_runner_8471() {
     assert_eq!(back.len(), 1);
     assert!(!back[0].ended_with_its_runner);
 }
+
+/// **A chat put back with its runner left behind keeps that runner's home across a relaunch**
+/// (#8509): the key is written where it holds and left out where it does not, and a record
+/// without it names no home.
+#[test]
+fn a_chat_put_back_left_behind_keeps_its_home_across_a_relaunch_8509() {
+    let plane = tempfile::tempdir().unwrap();
+    let left = Chat {
+        ended_with_its_runner: true,
+        left_behind_in: Some("purlis-runner-builds-home".to_owned()),
+        ..claude("ide.7", Some(ID))
+    };
+    write(
+        plane.path(),
+        &Record {
+            chats: vec![left.clone(), claude("ide.8", Some(ID))],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let text = fs::read_to_string(path(plane.path())).unwrap();
+    let on_disk: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        on_disk["chats"][0]["left_behind_in"], "purlis-runner-builds-home",
+        "{text}"
+    );
+    assert!(
+        on_disk["chats"][1].get("left_behind_in").is_none(),
+        "{text}"
+    );
+    let back = read(plane.path()).chats;
+    assert_eq!(back[0], left);
+    assert_eq!(back[1].left_behind_in, None);
+}

@@ -80,13 +80,13 @@ pub enum Unread {
          taken"
     )]
     TooLarge { most: u64 },
-    /// Nothing of it moved for `quiet`, after `after` bytes had (#3070).
-    #[error(
-        "the code send stalled: nothing moved for {} seconds, after {} of it, so it was given up",
-        quiet.as_secs(),
-        mib_said(*after)
-    )]
-    Stalled { after: u64, quiet: Duration },
+    /// Nothing of it moved for `quiet`, after `after` bytes had (#3070), going `direction`.
+    #[error("{}", stalled_said(*direction, *after, *quiet))]
+    Stalled {
+        after: u64,
+        quiet: Duration,
+        direction: Direction,
+    },
     #[error("the bundle's stream broke: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -124,6 +124,29 @@ where
 /// so a dead one ends.
 pub const STALLS_AFTER: Duration = Duration::from_secs(30);
 
+/// **Which way a bundle goes** (#8497): sent to a runner, or fetched back from one. Only its
+/// words differ.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    /// To the runner: a start's code, or a move's.
+    Send,
+    /// Back from the runner: its code, a moving chat's work or its conversation.
+    Fetch,
+}
+
+/// What a bundle that stalled going `direction` says.
+fn stalled_said(direction: Direction, after: u64, quiet: Duration) -> String {
+    let (what, moved) = match direction {
+        Direction::Send => ("the code send", "moved"),
+        Direction::Fetch => ("the fetch from the runner", "came"),
+    };
+    format!(
+        "{what} stalled: nothing {moved} for {} seconds, after {} of it, so it was given up",
+        quiet.as_secs(),
+        mib_said(after)
+    )
+}
+
 /// [`copy_held_to`], counting each byte into `moved` as it goes, and given up as
 /// [`Unread::Stalled`] once nothing has moved for `stalls_after` (#3070).
 pub async fn copy_moving<R, W>(
@@ -137,18 +160,43 @@ where
     R: AsyncRead + Unpin,
     W: tokio::io::AsyncWrite + Unpin,
 {
+    copy_stalling(input, output, most, stalls_after, moved, Direction::Send).await
+}
+
+/// [`copy_moving`] going `direction`: a fetch's first read waits without a stall bound.
+async fn copy_stalling<R, W>(
+    input: &mut R,
+    output: &mut W,
+    most: u64,
+    stalls_after: Duration,
+    moved: &Moved,
+    direction: Direction,
+) -> Result<u64, Unread>
+where
+    R: AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
     use tokio::io::AsyncWriteExt;
     let stalled = |after: u64| Unread::Stalled {
         after,
         quiet: stalls_after,
+        direction,
     };
     let mut buffer = vec![0u8; 64 * 1024];
     let mut copied: u64 = 0;
+    let mut begun = direction == Direction::Send;
     loop {
         // Each read and each write is one wait: a byte moving either way starts it again.
-        let read = tokio::time::timeout(stalls_after, input.read(&mut buffer))
-            .await
-            .map_err(|_| stalled(copied))??;
+        let reading = input.read(&mut buffer);
+        let read = if begun {
+            tokio::time::timeout(stalls_after, reading)
+                .await
+                .map_err(|_| stalled(copied))??
+        } else {
+            // A fetch's runner bundles before its first byte (#8497).
+            reading.await?
+        };
+        begun = true;
         if read == 0 {
             break;
         }
@@ -173,6 +221,31 @@ where
         .await
         .map_err(|_| stalled(copied))??;
     Ok(copied)
+}
+
+/// **A fetch back from a runner, given up once nothing comes for `stalls_after` after its first
+/// byte** (#8497): [`copy_held_to`], whose first byte is waited for without a stall bound. The
+/// runner opens the stream and then bundles, so a large repository's first byte may come long
+/// after the stream opened; what bounds that wait is the fetch's whole time.
+pub async fn copy_fetched<R, W>(
+    input: &mut R,
+    output: &mut W,
+    most: u64,
+    stalls_after: Duration,
+) -> Result<u64, Unread>
+where
+    R: AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    copy_stalling(
+        input,
+        output,
+        most,
+        stalls_after,
+        &Moved::default(),
+        Direction::Fetch,
+    )
+    .await
 }
 
 /// `bytes`, as a person reads a size.

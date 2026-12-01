@@ -6,8 +6,8 @@
 
 use super::*;
 use crate::{
-    NotThisUser, Parents, admit_peer, inside_a_chat, private_directory, read_private_file,
-    session_of,
+    A_PRIVATE_FILE_IS_AT_MOST, NotThisUser, Parents, admit_peer, inside_a_chat, private_directory,
+    read_private_file, session_of,
 };
 
 fn ours() -> Uid {
@@ -513,10 +513,17 @@ fn a_link_to_a_private_file_is_refused() {
 fn a_file_another_sid_owns_is_refused() {
     let home = tempfile::tempdir().unwrap();
     let path = private_file(home.path(), "abc");
-    let refused = read_private_file_of(&path, other()).unwrap_err();
+    let refused = read_private_file_of(&path, other(), A_PRIVATE_FILE_IS_AT_MOST).unwrap_err();
     assert!(refused.to_string().contains("is owned by"), "{refused}");
-    assert!(read_private_file_of(&path, Uid::NOBODY).is_err());
-    assert!(read_private_file_of(&path, Uid::parse(EVERYONE).unwrap()).is_err());
+    assert!(read_private_file_of(&path, Uid::NOBODY, A_PRIVATE_FILE_IS_AT_MOST).is_err());
+    assert!(
+        read_private_file_of(
+            &path,
+            Uid::parse(EVERYONE).unwrap(),
+            A_PRIVATE_FILE_IS_AT_MOST
+        )
+        .is_err()
+    );
 }
 
 #[test]

@@ -88,6 +88,7 @@ macro_rules! app_commands {
                 opener::relaunch,
                 opener::window_holds_planes,
                 readonly::project_read_only,
+                reposmodel::repos_model,
                 harnessdecls::project_harness_declarations,
                 harnessdecls::open_harness_declaration,
                 windows::move_projects,

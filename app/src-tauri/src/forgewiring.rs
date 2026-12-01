@@ -197,6 +197,15 @@ impl TokenSource for Fixed {
     }
 }
 
+/// Why a held CI-file push waits: the second sign-in is not made yet.
+const NEEDS_SECOND_SIGN_IN: &str = "pushing a CI file needs a second sign-in that grants the \
+    workflow permission; press Allow CI files on this ask, or in Settings › You › Accounts, then \
+    press again";
+
+/// Why a CI-file push is not offered: GitHub folded `workflow` into the everyday sign-in.
+const NOT_OFFERED: &str = "this account's everyday sign-in already holds the workflow permission, \
+    so purlis does not push CI files for it: push this one from your own terminal";
+
 /// **Slice G's second token** as the transport of a held CI-file push.
 struct WorkflowOver {
     config_root: PathBuf,
@@ -205,20 +214,14 @@ struct WorkflowOver {
 
 impl WorkflowCredential for WorkflowOver {
     fn available(&self, _: &str) -> Result<(), Unavailable> {
-        use accounts::workflow::{Availability, availability};
-        let keyring = accounts::keyring_at(&self.config_root);
-        match availability(keyring.as_ref(), &self.account) {
-            Availability::Ready => Ok(()),
-            Availability::NeedsPress => Err(Unavailable(
-                "pushing a CI file needs a second sign-in that grants the workflow permission; \
-                 make it in Settings › You › Accounts, then try again"
-                    .to_owned(),
-            )),
-            Availability::NotOffered => Err(Unavailable(
-                "this account's everyday sign-in already holds the workflow permission, so purlis \
-                 does not push CI files for it: push this one from your own terminal"
-                    .to_owned(),
-            )),
+        Self::said(self.availability())
+    }
+
+    fn offered(&self, _: &str) -> Result<(), Unavailable> {
+        use accounts::workflow::Availability;
+        match self.availability() {
+            Availability::NotOffered => Err(Unavailable(NOT_OFFERED.to_owned())),
+            _ => Ok(()),
         }
     }
 
@@ -229,9 +232,8 @@ impl WorkflowCredential for WorkflowOver {
         let keyring = accounts::keyring_at(&self.config_root);
         match for_ci_push(&scope, keyring.as_ref(), &self.account) {
             Ok(CiPushCredential::Token(token)) => Ok(Secret::new(token.expose_secret().to_owned())),
-            Ok(_) => Err(Unavailable(
-                "the CI permission is not made for this account".to_owned(),
-            )),
+            Ok(CiPushCredential::NeedsPress) => Err(Unavailable(NEEDS_SECOND_SIGN_IN.to_owned())),
+            Ok(CiPushCredential::NotOffered) => Err(Unavailable(NOT_OFFERED.to_owned())),
             Err(why) => Err(Unavailable(why)),
         }
     }
@@ -244,6 +246,40 @@ impl WorkflowCredential for WorkflowOver {
 }
 
 impl WorkflowOver {
+    /// **What a held CI-file push waits on**, in the words its ask says: the second
+    /// sign-in, or a keychain that did not answer. `None` where nothing is waited on: the sign-in
+    /// is there, or a push is not offered for this account at all (#8265), whose ask keeps its
+    /// Push enabled so the press withdraws it and says why.
+    fn waits_on(&self) -> Option<String> {
+        // One read of the keychain, which may be the item's value itself.
+        match self.availability() {
+            accounts::workflow::Availability::NotOffered => None,
+            other => Self::said(other).err().map(|Unavailable(said)| said),
+        }
+    }
+
+    /// Whether a CI-file push can be made for this account, read now.
+    fn availability(&self) -> accounts::workflow::Availability {
+        let keyring = accounts::keyring_at(&self.config_root);
+        accounts::workflow::availability(keyring.as_ref(), &self.account)
+    }
+
+    /// [`WorkflowCredential::available`]'s answer for `availability`.
+    fn said(availability: accounts::workflow::Availability) -> Result<(), Unavailable> {
+        use accounts::workflow::Availability;
+        match availability {
+            Availability::Ready => Ok(()),
+            Availability::NeedsPress => Err(Unavailable(NEEDS_SECOND_SIGN_IN.to_owned())),
+            Availability::NotOffered => Err(Unavailable(NOT_OFFERED.to_owned())),
+            // Never said as a sign-in not made (#8265): the person made it, and the keychain
+            // did not answer this time.
+            Availability::Unreadable(why) => Err(Unavailable(format!(
+                "{why}; unlock the keychain if it is locked, then press again. If it still \
+                 cannot be read, allow CI files again in Settings › You › Accounts"
+            ))),
+        }
+    }
+
     /// [`WorkflowCredential::refused`] once the host's scope is in hand: the dead second token is
     /// deleted, and the window told. Best effort: the ask has ended whatever the keychain says,
     /// and the next push reads the item again. The keychain's words name the item, never the
@@ -983,6 +1019,28 @@ impl CiPushGate {
 }
 
 impl ProjectContext {
+    /// **The second sign-in a held CI-file push of `repo` waits on** (#8265), read now: the
+    /// account the person chose for the repo, where it is GitHub's and its sign-in that allows
+    /// CI files cannot be had. `None` where it can, or where the repo is not served now (the
+    /// press says why).
+    fn ci_sign_in(&self, repo: &Repo) -> Option<crate::heldacts::HeldCiSignIn> {
+        let served = self.served(repo).ok()?;
+        if served.account.kind != purlis_core::forge::Kind::GitHub {
+            return None;
+        }
+        let over = WorkflowOver {
+            config_root: self.config_root.clone(),
+            account: served.account.clone(),
+        };
+        let said = over.waits_on()?;
+        Some(crate::heldacts::HeldCiSignIn {
+            account_id: served.account.id,
+            login: served.account.login,
+            host: served.account.host,
+            said,
+        })
+    }
+
     /// Where a held push's ask or press fetches a commit it compares with: the repo's object cache
     /// (as a push does), within one push's time.
     fn compare_source(&self, served: &Served) -> Result<purlis_core::heldact::FromForge, String> {
@@ -1083,6 +1141,9 @@ impl AppHeldSinks {
             held: Arc::downgrade(&held),
         });
         held.held_acts().set_context(context.clone());
+        let reads = context.clone();
+        held.held_acts()
+            .set_sign_in_check(Arc::new(move |repo: &Repo| reads.ci_sign_in(repo)));
         Some((held, context))
     }
 }

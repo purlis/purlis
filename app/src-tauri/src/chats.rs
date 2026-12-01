@@ -863,6 +863,13 @@ pub enum Unresumable {
     /// A launch put it back ended with its runner (#8471): it has no program, so its pane has
     /// no screen to show.
     RunnerGoneBeforeThisLaunch,
+    /// Its pool's runner was left behind on another Docker engine while it was open (#8473,
+    /// #8509): its conversation is still in that runner's home there, which purlis never links
+    /// to again. Its pane keeps what it showed.
+    RunnerLeftBehind,
+    /// A launch put it back with its runner left behind (#8509): it has no program, so its pane
+    /// has no screen to show, and says where its conversation is.
+    RunnerLeftBehindBeforeThisLaunch,
 }
 
 /// Every chat the app has open, and which of them is in front.
@@ -969,6 +976,10 @@ pub struct Chats {
     /// hands its place back before the host answers.
     #[cfg(test)]
     taken: Mutex<Vec<u32>>,
+    /// In a test: the slow log a put-back's or a Retry's opening is written to
+    /// ([`Self::recording`]), in place of the machine's; with none, it is written nowhere.
+    #[cfg(test)]
+    slow_log: Option<PathBuf>,
     /// The ids of the chats launches registered, in the order their records held them: a
     /// chat that did not start keeps its place among the others that did not.
     recorded_order: Mutex<Vec<String>>,
@@ -1925,6 +1936,8 @@ impl Chats {
             gate: crate::restoring::Gate::shared(),
             #[cfg(test)]
             taken: Mutex::new(Vec::new()),
+            #[cfg(test)]
+            slow_log: None,
             recorded_order: Mutex::new(Vec::new()),
             views: Mutex::new(Vec::new()),
             focus: Mutex::new(None),
@@ -2200,6 +2213,23 @@ impl Chats {
     #[cfg(not(unix))]
     fn own_runner_of(&self, _id: &str) -> Option<(String, String)> {
         None
+    }
+
+    /// Runs `start`, a start of kind `kind`, timed by phase, and hands its opening to the slow
+    /// log's writer where it took a second or more (H12, #8408), with the chats open beside it.
+    ///
+    /// In a test, an opening goes to the test's own log, written there and then, and with none
+    /// set it goes nowhere, so no test writes the machine's log.
+    fn recording<T>(&self, kind: purlis_core::slowlog::Start, start: impl FnOnce() -> T) -> T {
+        #[cfg(test)]
+        {
+            let Some(log) = &self.slow_log else {
+                return start();
+            };
+            purlis_core::opening::recording_in(log, self.open_count(), kind, start)
+        }
+        #[cfg(not(test))]
+        purlis_core::opening::recording(self.open_count(), kind, start)
     }
 
     /// How many chats this window has open: what an opening's slow-log line says it ran beside
@@ -4643,6 +4673,13 @@ impl Chats {
                      Start a new chat to go on."
                 ));
             }
+            Some(Unresumable::RunnerLeftBehind | Unresumable::RunnerLeftBehindBeforeThisLaunch) => {
+                return Err(format!(
+                    "purlis did not restart chat {session}: its pool's runner was left behind on \
+                     another Docker engine, and its conversation stays in that runner's home \
+                     there, which purlis no longer reaches. Start a new chat to go on."
+                ));
+            }
             None => {}
         }
         Ok(Chat {
@@ -5478,10 +5515,12 @@ impl Chats {
                     .as_deref()
                     .is_some_and(|id| self.own_runner_of(id).is_some())
         };
+        // Timed as a phase of its own (#8408): a slow forge read is never the sandbox's.
         #[cfg(feature = "forge-wiring")]
-        let route = if reattaching && on_a_runner() {
-            None
-        } else {
+        let route = purlis_core::opening::phase("route", || {
+            if reattaching && on_a_runner() {
+                return Ok(None);
+            }
             identity
                 .id
                 .as_deref()
@@ -5509,8 +5548,9 @@ impl Chats {
                         None => crate::forgeroute::guard(chat_id, run, project, chain).map(Ok),
                     }
                 })
-                .transpose()?
-        };
+                .transpose()
+        })?;
+        crate::starttiming::mark(crate::starttiming::Phase::Route);
         // A grade's chat is armed here, with its limits, or not at all (SK-16): a runner
         // composes its own line, and would start it with none of them.
         if on_the_runner && chat.graded {
@@ -9479,13 +9519,20 @@ impl Chats {
     /// **Why chat `session` may never be started on its conversation again**, where it may
     /// not ([`Unresumable`]): none for every other chat, and for one not open.
     pub fn unresumable(&self, session: u32) -> Option<Unresumable> {
-        let marked = lock(&self.open)
-            .get(&session)
-            .map(|one| one.chat.ended_with_its_runner)?;
+        let (marked, left_behind) = lock(&self.open).get(&session).map(|one| {
+            (
+                one.chat.ended_with_its_runner,
+                one.chat.left_behind_in.is_some(),
+            )
+        })?;
         if self.sessions.lost_with_its_runner(session) {
             Some(Unresumable::RunnerGone)
         } else if self.sessions.lost_with_its_pool_forgotten(session) {
             Some(Unresumable::PoolForgotten)
+        } else if self.sessions.lost_left_behind(session).is_some() {
+            Some(Unresumable::RunnerLeftBehind)
+        } else if marked && left_behind {
+            Some(Unresumable::RunnerLeftBehindBeforeThisLaunch)
         } else {
             marked.then_some(Unresumable::RunnerGoneBeforeThisLaunch)
         }
@@ -9599,9 +9646,12 @@ impl Chats {
             // composed (`open_it_as`); it counts among the starts waiting on their host
             // until it has ended here, and is given back here where it never got that far.
             crate::restoring::hold_here(place);
-            // Each phase of it timed, into the app's log (#4988).
+            // Each phase of it timed, into the app's log (#4988), and into the slow log where
+            // it took a second or more, as a new chat's opening is (#8408).
             let started = crate::starttiming::timed(&next.chat.name, asked, placed, || {
-                self.start_recorded_told(&next.chat, size, next.why, first.as_deref(), None)
+                self.recording(purlis_core::slowlog::Start::PutBack, || {
+                    self.start_recorded_told(&next.chat, size, next.why, first.as_deref(), None)
+                })
             });
             crate::restoring::done_here();
             let session = match started {
@@ -9698,6 +9748,40 @@ impl Chats {
         lock(&self.coming)
             .iter()
             .any(|one| !one.starting && Some(one.number) == front)
+    }
+
+    /// How many chats a launch has registered and not started yet, those starting among them.
+    pub(crate) fn still_coming(&self) -> usize {
+        lock(&self.coming).len()
+    }
+
+    /// **Starts one chat through the gate a launch's chats start through** (#8409): a Retry's
+    /// start waits its turn among every project's, and holds its place until its line is
+    /// composed (`crate::restoring::hand_back_here`), as a launch's start does.
+    ///
+    /// Ranked heavy and hidden, the least a launch's start in its project ranks: a Retry is
+    /// no reason for its chat to go before a quick shell's start or before the chat in front of
+    /// a launch still going, which the person is waiting to see. It is not looked up which it
+    /// is, because a Retry's chats are the ones that did not start, not the launch's coming.
+    ///
+    /// A quit that began while it waited starts nothing, as a launch's hand does: the chat
+    /// stays among the ones waiting, in the record the quit writes.
+    pub(crate) fn through_the_gate<T>(
+        &self,
+        start: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let place = self.gate.enter(&self.project, &|| crate::restoring::Rank {
+            heavy: true,
+            behind: crate::restoring::is_behind(&self.project),
+            hidden: true,
+        });
+        if self.ending.load(Ordering::SeqCst) {
+            return Err(LETTING_GO.to_owned());
+        }
+        crate::restoring::hold_here(place);
+        let started = start();
+        crate::restoring::done_here();
+        started
     }
 
     /// In a test: the gate this project's launch starts its chats through.
@@ -10005,7 +10089,10 @@ impl Chats {
             .ok_or_else(|| format!("chat {id} is not waiting to start"))?;
         // Told what the launch would have told it: a task is told to carry on (#1513).
         let told = self.told_put_back(&chat, told.as_deref());
-        let started = self.start_recorded_told(&chat, size, Why::Relaunch, told.as_deref(), None);
+        // Into the slow log where it took a second or more, as a put-back's is (#8408).
+        let started = self.recording(purlis_core::slowlog::Start::Retry, || {
+            self.start_recorded_told(&chat, size, Why::Relaunch, told.as_deref(), None)
+        });
         // Read again at every refusal, outside the lock: what the profile needs now, and not
         // what it needed at the launch (#1246).
         let approval = started

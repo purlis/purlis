@@ -2129,3 +2129,29 @@ fn a_start_is_refused_where_no_mark_can_be_made() {
     assert!(refused.unwrap_err().contains("could not note"));
     assert_eq!(first_program_at(&projects), Ok(None));
 }
+
+#[test]
+fn each_not_all_reading_excludes_the_hidden_refs() {
+    // R-168: a commit only `refs/purlis/removed/<id>` holds is not reached here; the namespace
+    // keeps a removed branch's commits for Restore, and is no home of anyone's work.
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    init(&repo);
+    commit(&repo, "a", "one");
+    let held = commit(&repo, "b", "two");
+    git(
+        &repo,
+        &[
+            "update-ref",
+            "refs/purlis/removed/01JA0000000000000000000000",
+            &held,
+        ],
+    );
+    git(&repo, &["reset", "-q", "--hard", "HEAD~"]);
+
+    assert!(!reached_here(&repo, &held));
+
+    // The positive control: a branch holding it reaches it.
+    git(&repo, &["branch", "kept", &held]);
+    assert!(reached_here(&repo, &held));
+}
