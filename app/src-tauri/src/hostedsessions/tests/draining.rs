@@ -1111,8 +1111,8 @@ fn a_gone_runner_tells_only_the_chats_lost_on_it_and_only_once() {
         );
     }
 
-    pool.runner_went(&|on| on == Some("old"));
-    pool.runner_went(&|on| on == Some("old"));
+    pool.runner_went(&|on| on == Some("old"), None);
+    pool.runner_went(&|on| on == Some("old"), None);
 
     let told_now = |many: usize| {
         let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -1189,6 +1189,135 @@ fn a_host_let_go_of_as_its_runner_left_the_list_still_marks_the_chats_lost_on_it
     }
     std::thread::sleep(std::time::Duration::from_millis(50));
     assert_eq!(*lock(&told), [1], "told once that it ended with its runner");
+}
+
+/// **A chat lost on a host too old to name its runner is marked as soon as the runner its record
+/// names leaves the list** (#8470), not only once its whole pool is removed: the window kept which
+/// runner it started on (`chatsOnPools`). A chat whose record names another runner, or none, is
+/// not.
+#[test]
+fn a_chat_lost_on_a_host_that_named_no_runner_is_marked_as_its_recorded_runner_goes() {
+    let root = tempfile::tempdir().unwrap();
+    let config = tempfile::tempdir().unwrap();
+    keep_runners(config.path(), true);
+    purlis_core::machine::update(config.path(), |store| {
+        store.remember(root.path(), 1);
+        for (id, runner) in [(1, Some(OLD)), (2, Some(NEW)), (3, None)] {
+            store.keep_chat_on_pool(
+                root.path(),
+                id,
+                purlis_core::machine::ChatOnPool {
+                    pool: OLD.to_owned(),
+                    workspace: "ide".to_owned(),
+                    runner: runner.map(str::to_owned),
+                },
+            );
+        }
+    })
+    .unwrap();
+    let window = Arc::new(Connection::default());
+    window.runners_in(config.path().to_path_buf());
+    let chats = HostedSessions::on_a_runner(window.to_a_pool(OLD), root.path());
+    let told: Arc<Mutex<Vec<u32>>> = Arc::default();
+    {
+        let told = Arc::clone(&told);
+        chats.when_one_ends(Arc::new(move |id, exit| {
+            assert_eq!(
+                exit,
+                purlis_core::session::Exit::Signal(ITS_RUNNER_WENT.to_owned())
+            );
+            lock(&told).push(id);
+        }));
+    }
+    // Each ended with a host that named no runner.
+    for id in [1, 2, 3] {
+        lock(&chats.lost).insert(
+            id,
+            LostChat {
+                with_the_runner: false,
+                pool_forgotten: false,
+                on: None,
+            },
+        );
+    }
+    window.links_to_gone_runners_end(config.path());
+    assert!(
+        !chats.lost_with_its_runner(1),
+        "its runner drains, and is kept"
+    );
+
+    // The drain is over: the old runner leaves the list.
+    let path = purlis_core::machine::dir(config.path()).join(purlis_core::machine::RUNNERS_FILE);
+    let mut kept: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    kept["runners"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|row| row["name"] != OLD);
+    write_private(&path, &kept.to_string());
+    window.links_to_gone_runners_end(config.path());
+    window.links_to_gone_runners_end(config.path());
+
+    until("the chat on the gone runner is told", || {
+        !lock(&told).is_empty()
+    });
+    assert!(chats.lost_with_its_runner(1), "lost with its runner");
+    assert!(!chats.lost_with_its_runner(2), "its runner is kept");
+    assert!(!chats.lost_with_its_runner(3), "its record names no runner");
+    assert_eq!(*lock(&told), [1], "told once that it ended with its runner");
+}
+
+/// **A host a branch fetch lets go of, as its draining runner left the list, marks a chat lost on
+/// it whose host named no runner** (#8470), by that chat's record (`chatsOnPools`): once the host
+/// is let go of, nothing would hear that runner go.
+#[test]
+fn a_host_let_go_of_marks_a_chat_lost_on_it_whose_host_named_no_runner_by_its_record() {
+    let root = tempfile::tempdir().unwrap();
+    let config = tempfile::tempdir().unwrap();
+    keep_runners(config.path(), true);
+    purlis_core::machine::update(config.path(), |store| {
+        store.remember(root.path(), 1);
+        store.keep_chat_on_pool(
+            root.path(),
+            1,
+            purlis_core::machine::ChatOnPool {
+                pool: OLD.to_owned(),
+                workspace: "ide".to_owned(),
+                runner: Some(OLD.to_owned()),
+            },
+        );
+    })
+    .unwrap();
+    let window = Arc::new(Connection::default());
+    window.runners_in(config.path().to_path_buf());
+    let chats = HostedSessions::on_a_runner(window.to_a_pool(&format!("{OLD}/{OLD}")), root.path());
+    let told: Arc<Mutex<Vec<u32>>> = Arc::default();
+    {
+        let told = Arc::clone(&told);
+        chats.when_one_ends(Arc::new(move |id, _| lock(&told).push(id)));
+    }
+    lock(&chats.lost).insert(
+        1,
+        LostChat {
+            with_the_runner: false,
+            pool_forgotten: false,
+            on: None,
+        },
+    );
+
+    let path = purlis_core::machine::dir(config.path()).join(purlis_core::machine::RUNNERS_FILE);
+    let mut kept: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    kept["runners"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|row| row["name"] != OLD);
+    write_private(&path, &kept.to_string());
+    assert!(chats.runner_is_gone());
+
+    until("the chat lost on it is told", || !lock(&told).is_empty());
+    assert!(chats.lost_with_its_runner(1), "lost with its runner");
+    assert_eq!(*lock(&told), [1]);
 }
 
 /// **A host that stayed on a draining runner ends that link with its runner once the runner leaves
