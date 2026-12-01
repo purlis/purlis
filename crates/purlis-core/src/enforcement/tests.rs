@@ -1990,7 +1990,7 @@ fn only_a_github_repo_and_a_workflows_file_name_are_listed() {
 fn a_policy_that_does_not_read_lists_no_dispatchable_workflow() {
     for text in [
         format!("{DISPATCH}[policy]\nnot_a_family = \"off\"\n"),
-        format!("{DISPATCH}policy = 3\n"),
+        format!("policy = 3\n{DISPATCH}"),
         "workflow_dispatch = [unclosed\n".to_owned(),
     ] {
         assert!(said(&text).dispatchable.is_empty(), "{text}");
@@ -2052,7 +2052,8 @@ fn the_dispatchable_workflows_are_kept_and_read_back_and_an_old_acceptance_lists
         back.dispatchable_workflows(),
         ["acme/app:ci.yml", "acme/app:stories.yaml"]
     );
-    let old = Resolved::of_kept_for_test(&Resolved::of(&said(""), &Locks::none()).as_kept_for_test());
+    let old =
+        Resolved::of_kept_for_test(&Resolved::of(&said(""), &Locks::none()).as_kept_for_test());
     assert!(old.dispatchable_workflows().is_empty());
     assert!(resolved.loosens(&old));
     assert!(!old.loosens(&resolved));

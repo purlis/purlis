@@ -201,9 +201,8 @@ impl Recorded for ConfirmedRecorded {
             let committed: &Vec<String> = committed
                 .get_or_init(|| purlis_core::askrisk::committed_protected_branches(project));
             let committed: Vec<&str> = committed.iter().map(String::as_str).collect();
-            let dispatchable: &Vec<String> = dispatchable.get_or_init(|| {
-                purlis_core::enforcement::dispatchable_workflows_in_force(project)
-            });
+            let dispatchable: &Vec<String> = dispatchable
+                .get_or_init(|| purlis_core::enforcement::dispatchable_workflows_in_force(project));
             let workflows = purlis_core::enforcement::dispatchable_for(dispatchable, &repo.path);
             let mut allowed = allowed
                 .with_forge_id(repo.forge_id())

@@ -1119,10 +1119,7 @@ fn dispatch_branch(named: &str) -> Result<&str, DispatchRef> {
 /// it names without asking the forge; a segment with a `/`, a `%`, a `\` or a `..` is malformed
 /// (the path parser has refused most already: this holds without it).
 fn check_workflow(repo: &AllowedRepo, workflow: &str) -> Result<(), Refusal> {
-    if workflow.is_empty()
-        || workflow.contains(['/', '\\', '%'])
-        || workflow.contains("..")
-    {
+    if workflow.is_empty() || workflow.contains(['/', '\\', '%']) || workflow.contains("..") {
         return Err(Refusal::MalformedRequest);
     }
     if workflow.bytes().all(|b| b.is_ascii_digit()) {
