@@ -1466,3 +1466,34 @@ fn one_row_not_read_yet_leaves_can_go_unknown() {
     let (_, totals) = tally(&rows, &mid_turn_in_the_fifth);
     assert_eq!(totals.can_go, Some(66.0 * GB));
 }
+
+#[test]
+fn a_removing_rows_bytes_leave_the_totals_and_a_set_aside_rows_stand_apart() {
+    // R-033: a removing row is drawn but its bytes are out of the totals, and its size is not
+    // waited on; a set-aside entry's bytes are `set_aside_bytes`, never the folders' `bytes`
+    // nor build outputs that can go.
+    let mut rows = a_read_fixture_of_sizes();
+    let mut removing = a_row("purlis", 7, FolderState::Removing { by_you: true });
+    removing.size = known(500.0 * GB, 100.0 * GB);
+    let mut removing_unmeasured = a_row("purlis", 8, FolderState::Removing { by_you: false });
+    removing_unmeasured.size = Size::NotMeasured;
+    let mut set_aside = a_row(
+        "purlis",
+        9,
+        FolderState::Finished(Removal::SetAside {
+            why: SetAsideWhy::CouldNotFinish(FailWhy::DiskFull),
+            path: "/trash/01J".to_owned(),
+        }),
+    );
+    set_aside.size = known(7.0 * GB, 3.0 * GB);
+    rows.extend([removing, removing_unmeasured, set_aside]);
+
+    let (_, totals) = tally(&rows, &mid_turn_in_the_fifth);
+
+    assert_eq!(totals.bytes, Some(310.0 * GB), "as without them");
+    assert_eq!(totals.set_aside_bytes, 7.0 * GB);
+    assert_eq!(totals.unmeasured, 0, "a removing row's size is not waited on");
+    assert_eq!(totals.can_go_finished, Some(10.0 * GB));
+    assert_eq!(totals.can_go_build_outputs, Some(56.0 * GB), "as without them");
+    assert_eq!(totals.folders, 9, "each is still drawn");
+}
