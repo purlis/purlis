@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796117342553,
+  "lastUpdate": 1796118495154,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -64092,6 +64092,48 @@ window.BENCHMARK_DATA = {
             "value": 101.3613135,
             "unit": "ms",
             "extra": "median of 5 runs: 100.780, 101.023, 101.361, 102.413, 102.678 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "05741910f7ed775495da810a3f400f9aebf9264a",
+          "message": "Runners: a restart's check of whether a remote Docker runner runs is held to its time (#8519) (#8520)\n\n* A restart's check of whether a Docker runner runs is held to its time (#8519)\n\nrunnerlinks::runs_now reached a remote Docker pool through its SSH\nforward (docker_of_named), which opens, checks the pin and diagnoses a\nfailure, each with a wait of its own and none for the whole, inside the\nscope a restart's put back joins. The Docker check now goes through\na_docker_runner_runs, on a thread of its own, answered within\npools::VOUCHED_NOW_WITHIN (10 s), the limit the cluster check got in\n#8508; an engine that does not answer in it counts as a runner that does\nnot run, so it is neither asked nor woken. The check is let go of, not\nended: what it opens of the forward is kept for the link after.\n\nChoices: the whole check is bounded, not each step, since sshroute's\nsteps each hold a wait of their own and a deadline threaded through\nthem would change every reach. A pool on this machine goes through the\nsame bound, so its inspect, held to READS_WITHIN (20 s), is now let go\nof at 10 s at a restart: one rule for every runner the restart asks.\n\nTest: a reach that answers only after 60 s; the put back ends within the\nbound, the check answers false, and the runner is not asked. Seen red\nfirst, waiting the stand-in's full 60 s.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QX5FRB86YNW3CJ5J0Q482Y\nPurlis-Persona: steward\n\n* Review of #8519: only a pool on another machine is held to the check's time\n\nA pool on this machine asks its own engine, whose inspect keeps its own\nREADS_WITHIN (20 s), so a Docker still starting after the restart is\nstill waited for (#8485). The thread that could not start is logged,\nand the doc says what a forward opened late is: the pool's one forward,\nwhich its next reach uses.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QX5FRB86YNW3CJ5J0Q482Y\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T08:31:55Z",
+          "tree_id": "0c7835d2936bb9ab638082ef343b90e827bcffac",
+          "url": "https://github.com/purlis/purlis/commit/05741910f7ed775495da810a3f400f9aebf9264a"
+        },
+        "date": 1796118485726,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7048725,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.669, 0.689, 0.705, 0.714, 0.734 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.633544999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.425, 16.560, 16.634, 16.678, 16.724 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.016976,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.157, 101.417, 102.017, 102.353, 102.773 ms"
           }
         ]
       }
