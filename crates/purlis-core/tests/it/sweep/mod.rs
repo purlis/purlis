@@ -22,6 +22,7 @@ use super::support::{self, git};
 
 mod a_cache_only_sweep_sends_no_forge_request_and_keeps_an_unasked_branch;
 mod a_finished_folder_an_open_chat_claims_is_listed_held_by_its_title;
+mod a_negative_answer_lasts_a_day_and_a_positive_one_until_the_list_names_it;
 mod a_newer_v_closes_automatic_removal_and_proposes_with_newer_version;
 mod a_propose_run_removes_nothing_and_lists_every_finished_folder;
 mod a_run_of_some_workspaces_does_not_put_the_timer_off;
