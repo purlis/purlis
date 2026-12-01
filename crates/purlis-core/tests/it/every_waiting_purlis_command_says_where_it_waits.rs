@@ -103,7 +103,9 @@ fn hook_socket_waits(ask: &Ask) -> HookWait {
         | Ask::Why(_)
         | Ask::PersonWhy(_)
         | Ask::RemoteRefs(_)
-        | Ask::Prerequisites(_) => HookWait::NotOnThePerson,
+        | Ask::Prerequisites(_)
+        | Ask::PoolStatus(_)
+        | Ask::PoolStandings(_) => HookWait::NotOnThePerson,
     }
 }
 
@@ -150,6 +152,9 @@ fn every_window_ask(project: &Path) -> Vec<(Asked, Option<&'static str>)> {
         name: "work".into(),
         pool: "builds".into(),
     };
+    let status = Asked::PoolStatus {
+        pool: "builds".into(),
+    };
     let in_the_project = "waiting for the person: Asks (\u{270b}) in the purlis window, project \
                           smart-ide, for up to 2 minutes";
     // Run in no project, a command names none, so the window lists it under the one in front.
@@ -163,6 +168,8 @@ fn every_window_ask(project: &Path) -> Vec<(Asked, Option<&'static str>)> {
         key,
         forget,
         keep,
+        status,
+        Asked::PoolStandings,
     ]
     .into_iter()
     .map(|asked| {
@@ -177,7 +184,9 @@ fn every_window_ask(project: &Path) -> Vec<(Asked, Option<&'static str>)> {
             }
             Asked::Signing(signingsetup::Asked::KeyOnAccount { .. })
             | Asked::ForgetOffThePools { .. }
-            | Asked::KeepOnAPool { .. } => None,
+            | Asked::KeepOnAPool { .. }
+            | Asked::PoolStatus { .. }
+            | Asked::PoolStandings => None,
         };
         (asked, said)
     })

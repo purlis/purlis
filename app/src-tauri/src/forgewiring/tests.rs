@@ -125,6 +125,7 @@ fn context(open: bool, config_root: &std::path::Path) -> Arc<ProjectContext> {
         config_root: config_root.to_path_buf(),
         sessions: Arc::new(Sessions { open }),
         quarantines: Arc::new(Quarantines::default()),
+        cache_parent: None,
         held: std::sync::Weak::new(),
     })
 }
@@ -154,6 +155,14 @@ fn push_of(host: &str, repo: &str) -> PushRead {
             fast_forward_only: false,
         }],
         pack: Vec::new(),
+    }
+}
+
+/// Where a push is read for, where no test reads the clone.
+fn no_clone() -> PushedAt {
+    PushedAt {
+        repo_id: 42,
+        clone: PathBuf::from("/no/such/clone"),
     }
 }
 
@@ -265,7 +274,7 @@ impl HeldForge for TwoTips {
         _: &HeadSha,
         _: bool,
         _: Option<&purlis_core::secrets::keyring::Secret>,
-    ) -> Result<(), purlis_core::heldact::PushError> {
+    ) -> Result<HeadSha, purlis_core::heldact::PushError> {
         unreachable!()
     }
 }
@@ -441,6 +450,9 @@ impl Rebase {
                 created: false,
                 fast_forward_only,
                 pack,
+                host: "github.com",
+                repo_path: "acme/app",
+                at: &no_clone(),
             },
         );
         let kept = gate.quarantines.of(7, "acme/app").is_some();
@@ -572,6 +584,7 @@ impl Rebase {
             7,
             &Repo::try_from("acme/app").unwrap(),
             &push,
+            &no_clone(),
             &sources,
         )
     }
@@ -776,3 +789,116 @@ fn a_refused_second_sign_in_is_deleted_from_the_keychain_so_no_ask_offers_it_aga
             .is_some()
     );
 }
+
+#[test]
+fn a_ci_file_push_is_offered_without_the_second_sign_in_and_waits_on_it_by_name() {
+    use purlis_core::forge::accounts::{Method, State};
+    let home = tempfile::tempdir().unwrap();
+    let account = ForgeAccount {
+        id: "01J9WORKFLOWNONE".into(),
+        kind: Kind::GitHub,
+        host: "github.com".into(),
+        login: "octocat".into(),
+        method: Method::Device,
+        state: State::SignedIn,
+        scopes: Some(vec!["repo".into(), "read:org".into()]),
+        client_id: None,
+    };
+    let over = WorkflowOver {
+        config_root: home.path().to_path_buf(),
+        account,
+    };
+    // Asked (#8265): the second sign-in not made yet is no reason to ask nobody.
+    assert_eq!(over.offered("github.com"), Ok(()));
+    let Err(Unavailable(why)) = over.available("github.com") else {
+        panic!("no second sign-in is there");
+    };
+    assert!(why.contains("Allow CI files"), "the way to make it: {why}");
+    // And the press is handed nothing to push with.
+    assert!(
+        over.secret("github.com").is_err(),
+        "no credential without the second sign-in"
+    );
+}
+
+#[test]
+fn a_held_ci_file_push_of_a_not_offered_account_waits_on_no_sign_in_so_its_press_can_withdraw_it() {
+    use purlis_core::forge::accounts::{Method, State};
+    let home = tempfile::tempdir().unwrap();
+    // GitHub folded `workflow` into the everyday sign-in after the ask was raised.
+    let account = ForgeAccount {
+        id: "01J9WORKFLOWFOLD".into(),
+        kind: Kind::GitHub,
+        host: "github.com".into(),
+        login: "octocat".into(),
+        method: Method::Device,
+        state: State::SignedIn,
+        scopes: Some(vec!["repo".into(), "workflow".into()]),
+        client_id: None,
+    };
+    let over = WorkflowOver {
+        config_root: home.path().to_path_buf(),
+        account,
+    };
+    assert!(over.offered("github.com").is_err(), "not offered");
+
+    assert_eq!(
+        over.waits_on(),
+        None,
+        "a row that waits on a sign-in disables its Push, and only the press withdraws it"
+    );
+}
+
+#[test]
+fn a_held_ci_file_push_without_the_second_sign_in_waits_on_it() {
+    use purlis_core::forge::accounts::{Method, State};
+    let home = tempfile::tempdir().unwrap();
+    let account = ForgeAccount {
+        id: "01J9WORKFLOWWAIT".into(),
+        kind: Kind::GitHub,
+        host: "github.com".into(),
+        login: "octocat".into(),
+        method: Method::Device,
+        state: State::SignedIn,
+        scopes: Some(vec!["repo".into()]),
+        client_id: None,
+    };
+    let over = WorkflowOver {
+        config_root: home.path().to_path_buf(),
+        account,
+    };
+
+    let said = over.waits_on().expect("waits on the second sign-in");
+
+    assert!(said.contains("Allow CI files"), "{said}");
+}
+
+#[test]
+fn every_reason_a_ci_file_push_is_not_had_reaches_its_chat_whole_when_withdrawn() {
+    use purlis_core::askoutcome::{About, Answer, Outcome};
+    use purlis_core::heldact::Refused;
+    for why in [
+        NOT_OFFERED.to_owned(),
+        NEEDS_SECOND_SIGN_IN.to_owned(),
+        format!("the keychain could not be read: {}", "w".repeat(120)),
+    ] {
+        let said = purlis_core::heldact::said::refused(&Refused::NoWorkflowCredential(why));
+        let told = Outcome {
+            about: About::HeldAct {
+                ask: 1,
+                act: "CI-file push".to_owned(),
+                repo: "o/r".to_owned(),
+                named: "fix-ci".to_owned(),
+            },
+            answer: Answer::Withdrawn { why: said.clone() },
+        }
+        .line();
+
+        assert!(
+            told.contains(&serde_json::to_string(&said).unwrap()),
+            "the remedy is cut: {told}"
+        );
+    }
+}
+
+mod follows_a_published_push;

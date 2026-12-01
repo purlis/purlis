@@ -11,6 +11,7 @@ import { Card, CardTitle } from "./ui/card/Card";
 import { Fact, Facts } from "./ui/card/Facts";
 import { CodeBlock } from "./ui/code/CodeBlock";
 import { Notice } from "./Notice";
+import { ForgeCiPermission } from "./ForgeCiPermission";
 
 /**
  * **Held forge acts in Asks** (one login F2; ADR 0128 D8): a tag, a release, a push that changes
@@ -26,6 +27,8 @@ import { Notice } from "./Notice";
  *   what will be made; the second, naming the nonce the first returned, makes it.
  * - **Don't** puts the ask away and makes nothing, at either step.
  * - **Never a rule.** Nothing here is remembered: the next ask is asked afresh.
+ * - **A CI-file push that waits on the second sign-in** (`ci_sign_in`, #8265) says why, and
+ *   offers **Allow CI files** on its row; its push waits until the sign-in is made.
  */
 
 /** The verb of a kind's press, and what the sentence asked once more says it makes. */
@@ -47,6 +50,12 @@ export const askedSaid = (act: HeldActShown) =>
 export const onceMoreSaid = (act: HeldActShown) =>
   `Once more: ${verbsOf(act.kind).making}? It is made with your sign-in, as shown.`;
 
+/** What a CI-file push that waits on the second sign-in says on its row (#8265). */
+export const signInSaid = (act: HeldActShown) =>
+  act.ci_sign_in === null
+    ? undefined
+    : `This push waits on the sign-in that allows CI files for ${act.ci_sign_in.login} on ${act.ci_sign_in.host}: ${act.ci_sign_in.said}.`;
+
 /** Where the first press has been made: the nonce the second names. */
 export type FirstPress = { nonce: string; digest: string };
 
@@ -62,6 +71,7 @@ export function HeldActRow({
   onPress,
   onCancel,
   onDont,
+  onSignedIn,
 }: {
   act: HeldActShown;
   first?: FirstPress;
@@ -70,9 +80,13 @@ export function HeldActRow({
   onPress: () => void;
   onCancel: () => void;
   onDont: () => void;
+  /** The second sign-in this row offered was made or left: the asks are read again. */
+  onSignedIn?: () => void;
 }) {
   const verb = verbsOf(act.kind);
   const asking = first !== undefined;
+  const needs = act.ci_sign_in;
+  const [allowing, setAllowing] = useState(false);
   return (
     <Card as="li" variant="ask" aria-label={askedSaid(act)} data-ask={act.ask}>
       <CardTitle>{askedSaid(act)}</CardTitle>
@@ -84,10 +98,20 @@ export function HeldActRow({
         ))}
       </Facts>
       {act.body !== null && <CodeBlock label={act.body.label} text={act.body.text} />}
+      {needs !== null && <p role="status">{signInSaid(act)}</p>}
       {asking && <p role="status">{onceMoreSaid(act)}</p>}
       {refused !== undefined && <p role="status">{refused}</p>}
       <ButtonRow size="sm">
-        <Button variant="primary" isDisabled={busy} onPress={onPress}>
+        {needs !== null && (
+          <Button variant="primary" isDisabled={busy} onPress={() => setAllowing(true)}>
+            Allow CI files
+          </Button>
+        )}
+        <Button
+          variant={needs === null ? "primary" : "secondary"}
+          isDisabled={busy || needs !== null}
+          onPress={onPress}
+        >
           {asking ? `Yes, ${verb.press.toLowerCase()}` : verb.press}
         </Button>
         {asking && (
@@ -99,6 +123,21 @@ export function HeldActRow({
           Don&apos;t
         </Button>
       </ButtonRow>
+      {allowing && needs !== null && (
+        <ForgeCiPermission
+          accountId={needs.account_id}
+          login={needs.login}
+          host={needs.host}
+          onDone={() => {
+            setAllowing(false);
+            onSignedIn?.();
+          }}
+          onCancel={() => {
+            setAllowing(false);
+            onSignedIn?.();
+          }}
+        />
+      )}
     </Card>
   );
 }
@@ -246,6 +285,7 @@ export function HeldActAsks({ plane, listed }: { plane: PlaneId; listed?: readon
             onPress={() => press(act)}
             onCancel={() => setFirsts((was) => without(was, act.ask))}
             onDont={() => dont(act)}
+            onSignedIn={read}
           />
         ))}
       </ul>

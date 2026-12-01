@@ -168,6 +168,87 @@ fn a_second_push_sends_only_what_the_runner_lacks_and_none_when_it_lacks_nothing
     assert_eq!(named(&held, "refs/heads/also").unwrap().oid, newer);
 }
 
+/// **A runner names what a take there answers** (1.100, #7866): its branches and snapshots; and
+/// none for a folder that is no repository of its own, though one holds it.
+#[test]
+fn the_heads_a_runner_holds_are_what_a_take_answers_and_none_where_no_repository_is() {
+    let world = World::new();
+    assert_eq!(heads_held(&world.runner_repo()).unwrap(), Vec::<Ref>::new());
+    std::fs::write(world.desktop.join("fix.txt"), "uncommitted\n").unwrap();
+    let taken = world.push_fix(&[]);
+    assert!(named(&taken, &format!("{SNAPSHOTS}fix")).is_some());
+
+    assert_eq!(heads_held(&world.runner_repo()).unwrap(), taken);
+    let inside = world.desktop.join("nested");
+    std::fs::create_dir_all(&inside).unwrap();
+    assert_eq!(heads_held(&inside).unwrap(), Vec::<Ref>::new());
+}
+
+/// **The same uncommitted work is the same snapshot** (#7866): sent again to a runner that holds
+/// it, it sends nothing.
+#[test]
+fn the_same_uncommitted_work_sent_again_sends_nothing() {
+    let world = World::new();
+    std::fs::write(world.desktop.join("fix.txt"), "uncommitted\n").unwrap();
+    let held = world.push_fix(&[]);
+    let have: Vec<String> = held.iter().map(|one| one.oid.clone()).collect();
+    // A second later, as a clock would have it move between two sends.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+
+    let into = world.bundle_path("again.bundle");
+    let sent = bundle_branch(
+        &world.desktop,
+        Some((world.desktop.as_path(), &[][..])),
+        "fix",
+        &have,
+        &into,
+        &world.scratch(),
+    )
+    .unwrap();
+
+    assert_eq!(sent.bundled, Bundled::Nothing);
+    assert_eq!(
+        sent.refs.len(),
+        2,
+        "the branch and its snapshot: {:?}",
+        sent.refs
+    );
+}
+
+/// **A bundle cut short is refused, and the runner's refs stay where they were** (#3070). This
+/// is the guard only before 1.103: from 1.103 a host takes nothing from a stream shorter than the
+/// length its client named, and git never sees it. Where no length reaches the host (one before
+/// 1.103, or a relay before it on the way, which drops the field), git's own check of the pack
+/// refuses what a send given up on leaves.
+#[test]
+fn a_bundle_cut_short_is_refused_and_the_runners_refs_stay_where_they_were() {
+    let world = World::new();
+    let first = world.push_fix(&[]);
+    let held_before = held_refs(&world.runner_repo()).unwrap();
+    let have: Vec<String> = first.iter().map(|one| one.oid.clone()).collect();
+    let newer = commit(&world.desktop, "fix.txt", "fixed again\n");
+    let into = world.bundle_path("cut.bundle");
+    let sent = bundle_branch(&world.desktop, None, "fix", &have, &into, &world.scratch()).unwrap();
+    assert_eq!(sent.bundled, Bundled::Wrote);
+    // Its last bytes never came: the pack's tail and its checksum.
+    let whole = std::fs::metadata(&into).unwrap().len();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&into)
+        .unwrap()
+        .set_len(whole - 10)
+        .unwrap();
+    let fix = Ref {
+        name: "refs/heads/fix".into(),
+        oid: newer,
+    };
+
+    let refused = receive(&world.runner_repo(), Some(&into), &[fix], None);
+
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(held_refs(&world.runner_repo()).unwrap(), held_before);
+}
+
 #[test]
 fn a_bundle_that_carries_a_ref_it_did_not_name_is_refused_and_nothing_moves() {
     let world = World::new();

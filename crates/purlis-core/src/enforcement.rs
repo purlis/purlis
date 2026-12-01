@@ -939,6 +939,18 @@ pub fn committed_text(root: &Path, names: &[&'static str]) -> Committed {
         .expect("one answer for each file asked")
 }
 
+/// A test's read of the plane's manifest at `HEAD` ([`committed_text`]): its text, `None` where
+/// `HEAD` holds none, and an error for any other answer (no `HEAD`, or one that did not read).
+#[cfg(test)]
+pub(crate) fn manifest_at_head_for_tests(root: &Path) -> Result<Option<String>, String> {
+    let names: Vec<&'static str> = crate::names::PLANE_MANIFEST.spellings().collect();
+    match committed_text(root, &names) {
+        Committed::Text { text, .. } => Ok(Some(text)),
+        Committed::Absent => Ok(None),
+        other => Err(format!("{other:?}")),
+    }
+}
+
 /// **Files of the plane root as they stand at one commit, `HEAD`'s** (Q309 point 1; M75 spec §5),
 /// one answer for each of `files`, each the first of its names that commit holds: a change not
 /// committed yet is not the project's, and neither is a branch folder's copy. `HEAD` is read once,
@@ -952,8 +964,17 @@ pub fn committed_text(root: &Path, names: &[&'static str]) -> Committed {
 /// another text or [`Committed::Absent`]. There is no working-file fallback (review round 5, FB5
 /// R4-4): where there is no `HEAD`, it says so, and a `.git` git does not read as a repository
 /// is unread, never "no repository" (spec §5: the working file is never read as committed).
+///
+/// **Read in this process where it can be** (#8068, FS-C1c): `HEAD`'s commit, its tree and each
+/// file's object, through gitoxide, wherever the repository is the one git would read here and
+/// would read without refusing ([`crate::worktree::git::head`], replacement objects off), and
+/// verified exactly as git's answer is ([`in_process`]). Anywhere else, and for any object it
+/// cannot read, git is asked.
 pub fn committed_files(root: &Path, files: &[&[&'static str]]) -> Vec<Committed> {
     use crate::worktree::git::run_as_written;
+    if let Some(answers) = in_process(root, files) {
+        return answers;
+    }
     let every = |answer: Committed| vec![answer; files.len()];
     let head = match run_as_written(
         root,
@@ -1105,16 +1126,52 @@ fn tree_entries(mut tree: &[u8], format: ObjectFormat) -> Option<Entries<'_>> {
     Some(entries)
 }
 
+/// **The folders from the repository's top down to the plane root `root`**, as `HEAD`'s trees
+/// name them (#8068's `./<file>`, asked in the plane's folder): none where the plane is the top.
+/// git names them (`rev-parse --show-prefix`, which spells a decomposed name as the tree does);
+/// the error is the sentence for a Notice where git could not, or where `root` is in the git
+/// directory, which has no entry in any tree.
+fn folders_to(root: &Path) -> Result<Vec<String>, String> {
+    let bad = || "git could not say where the plane is in its repository".to_owned();
+    let run = crate::worktree::git::run(
+        root,
+        &["rev-parse", "--is-inside-git-dir", "--show-prefix"],
+        GIT_WAIT,
+    )
+    .map_err(|_| bad())?;
+    if !run.ok() {
+        return Err(bad());
+    }
+    let mut lines = run.out.lines();
+    if lines.next() != Some("false") {
+        return Err(bad());
+    }
+    Ok(lines
+        .next()
+        .unwrap_or_default()
+        .split('/')
+        .filter(|folder| !folder.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
 /// [`committed_files`] at the commit `head`, every object read in one `cat-file --batch` and
 /// verified here: the error is the sentence for a Notice where the commit or its tree does not
 /// read as written.
 fn at_commit(root: &Path, head: &str, files: &[&[&'static str]]) -> Result<Vec<Committed>, String> {
     let bad = |what: &str| format!("git could not read the project's last commit: {what}");
-    let format = ObjectFormat::of(head).ok_or_else(|| bad("HEAD names no object"))?;
+    ObjectFormat::of(head).ok_or_else(|| bad("HEAD names no object"))?;
+    let folders = folders_to(root)?;
     let names: Vec<&'static str> = files.iter().flat_map(|f| f.iter().copied()).collect();
     let mut input = format!("{head}\n{head}^{{tree}}\n");
+    let mut below = String::new();
+    for folder in &folders {
+        below.push_str(folder);
+        input.push_str(&format!("{head}:{below}\n"));
+        below.push('/');
+    }
     for name in &names {
-        input.push_str(&format!("{head}:{name}\n"));
+        input.push_str(&format!("{head}:{below}{name}\n"));
     }
     let run = crate::worktree::git::run_as_written_with_input(
         root,
@@ -1126,7 +1183,86 @@ fn at_commit(root: &Path, head: &str, files: &[&[&'static str]]) -> Result<Vec<C
     if run.code != Some(0) {
         return Err(bad("git could not read its objects"));
     }
-    let mut answer = run.out.as_slice();
+    let folders: Vec<&str> = folders.iter().map(String::as_str).collect();
+    verified(head, &folders, files, &run.out)
+}
+
+/// **[`committed_files`] read in this process** (#8068): the objects `cat-file --batch` would
+/// answer for `HEAD`, its tree, each folder's tree down to the plane and each name, read through
+/// gitoxide where [`crate::worktree::git::head::open`] opens the repository and names the
+/// plane's folder ([`crate::worktree::git::head::Head::path_of`]), and then [`verified`] as
+/// git's answer is. `None`, so git is asked, where it does not open, does not name the folder or
+/// an object does not read.
+fn in_process(root: &Path, files: &[&[&'static str]]) -> Option<Vec<Committed>> {
+    fn put(repo: &gix::Repository, id: gix::ObjectId, answer: &mut Vec<u8>) -> Option<()> {
+        let object = repo.find_object(id).ok()?;
+        let kind = std::str::from_utf8(object.kind.as_bytes()).ok()?;
+        answer.extend_from_slice(
+            format!("{} {kind} {}\n", id.to_hex(), object.data.len()).as_bytes(),
+        );
+        answer.extend_from_slice(&object.data);
+        answer.push(b'\n');
+        Some(())
+    }
+    let first = files.iter().flat_map(|f| f.iter().copied()).next()?;
+    let head = crate::worktree::git::head::open(root)?;
+    let at = head.path_of(&root.join(first))?;
+    let folders: Vec<&str> = at
+        .parent()?
+        .components()
+        .map(|folder| folder.as_os_str().to_str())
+        .collect::<Option<_>>()?;
+    let repo = head.repo();
+    let commit = head.commit();
+    let named = commit.to_hex().to_string();
+    let mut answer = Vec::new();
+    put(repo, commit, &mut answer)?;
+    let mut tree = repo.find_commit(commit).ok()?.tree().ok()?;
+    put(repo, tree.id, &mut answer)?;
+    let mut below = String::new();
+    let mut gone = false;
+    for folder in &folders {
+        below.push_str(folder);
+        // A folder `HEAD` does not hold is said missing, as git says it, and so is all below it.
+        match (gone, tree.lookup_entry_by_path(folder).ok()?) {
+            (false, Some(entry)) => {
+                put(repo, entry.object_id(), &mut answer)?;
+                tree = repo.find_tree(entry.object_id()).ok()?;
+            }
+            _ => {
+                gone = true;
+                answer.extend_from_slice(format!("{named}:{below} missing\n").as_bytes());
+            }
+        }
+        below.push('/');
+    }
+    for name in files.iter().flat_map(|f| f.iter().copied()) {
+        match (gone, tree.lookup_entry_by_path(name).ok()?) {
+            (false, Some(entry)) => put(repo, entry.object_id(), &mut answer)?,
+            _ => answer.extend_from_slice(format!("{named}:{below}{name} missing\n").as_bytes()),
+        }
+    }
+    Some(
+        verified(&named, &folders, files, &answer)
+            .unwrap_or_else(|why| vec![Committed::Unread { file: None, why }; files.len()]),
+    )
+}
+
+/// **`answer`, a `cat-file --batch` answer for the commit `head`, its tree, the trees of the
+/// folders named in `folders` down to the plane and each of `files`' names in turn, verified**
+/// ([`committed_files`]): each tree is the one its parent names, and each file the one its
+/// folder's tree names. The error is the sentence for a Notice where the commit or a tree does
+/// not read as written.
+fn verified(
+    head: &str,
+    folders: &[&str],
+    files: &[&[&'static str]],
+    answer: &[u8],
+) -> Result<Vec<Committed>, String> {
+    let bad = |what: &str| format!("git could not read the project's last commit: {what}");
+    let format = ObjectFormat::of(head).ok_or_else(|| bad("HEAD names no object"))?;
+    let names: Vec<&'static str> = files.iter().flat_map(|f| f.iter().copied()).collect();
+    let mut answer = answer;
     let mut next = || next_object(&mut answer).ok_or_else(|| bad("git's answer did not read"));
     let commit = next()?.ok_or_else(|| bad("its commit is missing"))?;
     if commit.name != head || !commit.holds(format, "commit") {
@@ -1142,8 +1278,38 @@ fn at_commit(root: &Path, head: &str, files: &[&[&'static str]]) -> Result<Vec<C
             "its tree does not hash to the name its commit gives it",
         ));
     }
-    let entries =
+    let mut entries =
         tree_entries(tree.content, format).ok_or_else(|| bad("its tree does not read"))?;
+    // Down to the plane's folder: each folder's tree is the one its parent's tree names under
+    // its name. A folder its parent does not hold leaves the plane with no file at that commit.
+    let mut folder_held = true;
+    for folder in folders {
+        let object = next()?;
+        if !folder_held {
+            if object.is_some() {
+                return Err(bad("git read a folder its tree does not hold"));
+            }
+            continue;
+        }
+        let entry = entries.get(folder.as_bytes());
+        let Some(object) = object else {
+            if entry.is_some() {
+                return Err(bad("its tree names a folder, and the folder is missing"));
+            }
+            folder_held = false;
+            continue;
+        };
+        let named_so = entry.is_some_and(|(mode, oid)| {
+            *mode == b"40000" && *oid == object.name.to_ascii_lowercase()
+        });
+        if !named_so || !object.holds(format, "tree") {
+            return Err(bad(
+                "a folder's tree does not hash to the name its parent gives it",
+            ));
+        }
+        entries = tree_entries(object.content, format)
+            .ok_or_else(|| bad("a folder's tree does not read"))?;
+    }
     // Each name's answer: its text, none at that commit, or why it did not read.
     let mut read: BTreeMap<&'static str, Result<Option<String>, String>> = BTreeMap::new();
     for name in &names {
@@ -1153,7 +1319,12 @@ fn at_commit(root: &Path, head: &str, files: &[&[&'static str]]) -> Result<Vec<C
                 "git could not read {name} at the last commit: {what}"
             ))
         };
-        let said = match (entries.get(name.as_bytes()), object) {
+        let entry = if folder_held {
+            entries.get(name.as_bytes())
+        } else {
+            None
+        };
+        let said = match (entry, object) {
             (None, None) => Ok(None),
             (None, Some(_)) => unread("git read a file its tree does not hold"),
             (Some(_), None) => unread("its tree names it, and the file is missing"),
@@ -2144,6 +2315,28 @@ thread_local! {
     static IN_THE_APP: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// A test's stand-in for what the app answered this process ([`answered_by_the_app`]).
     static ANSWERED: std::cell::RefCell<Option<Resolved>> = const { std::cell::RefCell::new(None) };
+    /// A test's stand-in for [`ENV`] in this process's environment ([`started`]): unset unless
+    /// the test sets it, so a test run inside a chat, whose environment sets it, reads as CI does
+    /// (#8238).
+    static STARTED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// **What [`ENV`] says for this test's thread** ([`started`]): `None` for unset.
+#[cfg(test)]
+pub(crate) fn set_started_for_this_test(spelled: Option<&str>) {
+    STARTED.with(|held| *held.borrow_mut() = spelled.map(str::to_owned));
+}
+
+/// **What this process started with** ([`ENV`]), as the app set it at the launch.
+fn started() -> Option<String> {
+    #[cfg(test)]
+    {
+        STARTED.with(|held| held.borrow().clone())
+    }
+    #[cfg(not(test))]
+    {
+        crate::envvar::var(ENV)
+    }
 }
 
 #[cfg(test)]
@@ -2184,8 +2377,28 @@ pub fn in_the_app() -> bool {
     }
     #[cfg(not(test))]
     {
+        #[cfg(feature = "test-support")]
+        if let Some(here) = IN_THE_APP_HERE.with(std::cell::Cell::get) {
+            return here;
+        }
         crate::secrets::keyhold::is_the_app()
     }
+}
+
+#[cfg(all(not(test), feature = "test-support"))]
+thread_local! {
+    /// Another crate's test's stand-in for whether this process is the app, on its own thread
+    /// alone.
+    static IN_THE_APP_HERE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// **Whether this thread of another crate's test runs as the app** (#8068): so a test can count
+/// what the app's own reads start without making every test beside it the app, which
+/// [`crate::secrets::keyhold::this_process_is_the_app`] would. `None` stands for what the
+/// process is. Only tests turn `test-support` on.
+#[cfg(all(not(test), feature = "test-support"))]
+pub fn in_the_app_on_this_thread(in_the_app: Option<bool>) {
+    IN_THE_APP_HERE.with(|held| held.set(in_the_app));
 }
 
 /// **What the app answered this process about its chat's policy** ([`crate::hookwire::Ask::Policy`]),
@@ -2248,7 +2461,7 @@ pub fn in_force(root: &Path) -> Resolved {
         return resolved_in_the_app(root);
     }
     let asked = answered().unwrap_or_else(|| Resolved::all(Mode::Enforce));
-    match crate::envvar::var(ENV).filter(|said| !said.is_empty()) {
+    match started().filter(|said| !said.is_empty()) {
         Some(started) => asked.stricter(&Resolved::parse(&started)),
         None => asked,
     }

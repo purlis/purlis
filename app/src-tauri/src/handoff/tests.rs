@@ -38,6 +38,7 @@ fn a_named_open(chat: u32, ticket: &str, message: String, name: Option<&str>) ->
 fn a_task_into_alpha(chat: u32, ticket: &str, name: Option<&str>) -> Ask {
     Ask::Dispatch(Box::new(DispatchAsk {
         runs_on: None,
+        start: None,
         chat,
         to: None,
         name: name.unwrap_or("ship it").to_owned(),
@@ -2485,6 +2486,7 @@ fn a_task_whose_program_ends_with_its_session_host_is_not_failed_and_its_pane_sa
             resumable: true,
             with_the_runner: false,
             pool_forgotten: false,
+            left_behind_in: None,
         }),
         "failed: it never said its turn ended; it has its conversation to resume"
     );
@@ -2603,6 +2605,7 @@ fn a_chat_that_ended_with_a_gone_runner_is_not_resumable() {
             resumable: false,
             with_the_runner: true,
             pool_forgotten: false,
+            left_behind_in: None,
         })
     );
 }
@@ -2632,6 +2635,7 @@ fn a_chat_idle_when_its_session_host_ends_is_hibernated_and_resume_starts_it_on_
             resumable: true,
             with_the_runner: false,
             pool_forgotten: false,
+            left_behind_in: None,
         })
     );
     held.chats().ask_restart(steward).expect("Resume asks");
@@ -3316,6 +3320,8 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             Ask::Why(_) => 30,
             Ask::PersonWhy(_) => 31,
             Ask::Prerequisites(_) => 32,
+            Ask::PoolStatus(_) => 33,
+            Ask::PoolStandings(_) => 34,
         }
     }
     let asks = vec![
@@ -3533,10 +3539,16 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
         }),
         // What the asking chat's project needs from the person (ADR 0130 §2): a read.
         Ask::Prerequisites(purlis_core::hookwire::PrerequisitesAsk { chat }),
+        // Where a pool's link stands (#7865): a read.
+        Ask::PoolStatus(purlis_core::hookwire::PoolStatusAsk {
+            chat,
+            pool: "builds".to_owned(),
+        }),
+        Ask::PoolStandings(purlis_core::hookwire::PoolStandingsAsk { chat }),
     ];
     let mut kinds: Vec<usize> = asks.iter().map(kind).collect();
     kinds.dedup();
-    assert_eq!(kinds, (0..=32).collect::<Vec<_>>(), "one of every kind");
+    assert_eq!(kinds, (0..=34).collect::<Vec<_>>(), "one of every kind");
     asks
 }
 
@@ -4177,6 +4189,7 @@ fn its_harness_reports(held: &Held, chat: u32, prompts_off: bool) {
 fn a_dispatch(chat: u32, ticket: &str, to: Option<&str>, name: &str) -> Ask {
     Ask::Dispatch(Box::new(DispatchAsk {
         runs_on: None,
+        start: None,
         chat,
         to: to.map(str::to_owned),
         name: name.to_owned(),
@@ -4209,6 +4222,24 @@ fn dispatch(
         &|arrived| *told.lock().unwrap() = Some(arrived),
     );
     (said, told.into_inner().unwrap())
+}
+
+/// [`dispatch`] with start token `start`, as `purlis dispatch` asks each of its tries (#8264).
+fn dispatch_with_its_token(
+    held: &Held,
+    id: &PlaneId,
+    tickets: &Tickets,
+    asking: u32,
+    to: Option<&str>,
+    name: &str,
+    start: &str,
+) -> Answer {
+    let ticket = ticket(held, id, tickets, asking);
+    let Ask::Dispatch(mut ask) = a_dispatch(asking, &ticket, to, name) else {
+        unreachable!("a dispatch");
+    };
+    ask.start = Some(start.to_owned());
+    answer(held, id, tickets, 1, Ask::Dispatch(ask), &nobody)
 }
 
 /// The first message a task was started on, once the stand-in has written its argv whole.
@@ -4397,6 +4428,40 @@ fn a_dispatch_to_another_persona_needs_a_grant_and_starts_nothing() {
     assert_eq!(waiting.len(), 1, "{waiting:?}");
     assert_eq!(waiting[0].target, "devops");
     assert!(!waiting[0].task.handoff, "a task is held as a task (#1471)");
+}
+
+/// #8339 round 2: a dispatch held for a grant and asked again with its start token, as a
+/// try the app answered late is, hears the same hold and is held once: never "not held",
+/// since its own first try's hold stands.
+#[test]
+fn a_dispatch_held_for_a_grant_asked_again_with_its_token_hears_the_same_hold_and_is_held_once() {
+    let plane = a_plane_with_personas();
+    let planes = planes();
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = a_chat_as(&held, &plane.root, Some("steward"), &plane.root);
+    let tickets = Tickets::default();
+    let token = "0123456789abcdef0123456789abcdef";
+    let held_for = Answer::NeedsGrant {
+        from: Some("steward".to_owned()),
+        to: "devops".to_owned(),
+        waiting: None,
+        held_by: None,
+    };
+
+    for _try in 0..2 {
+        let said = dispatch_with_its_token(
+            &held,
+            &id,
+            &tickets,
+            asking,
+            Some("devops"),
+            "check the cluster",
+            token,
+        );
+        assert_eq!(said, held_for);
+    }
+    assert_eq!(held.dispatch_grants().waiting(asking).len(), 1);
 }
 
 #[test]
@@ -4660,6 +4725,7 @@ fn many_dispatches_at_once_from_one_chat_start_no_more_than_its_limit() {
     let asking = a_chat_as(&held, &plane.root, Some("steward"), &plane.root);
     let ask = |n: usize| Wanted {
         runs_on: None,
+        start: None,
         chat: asking,
         to: None,
         name: format!("task {n}"),
@@ -5082,6 +5148,7 @@ fn dispatch_in(
         1,
         Ask::Dispatch(Box::new(DispatchAsk {
             runs_on: None,
+            start: None,
             chat: asking,
             to: to.map(str::to_owned),
             name: name.to_owned(),
@@ -6266,6 +6333,7 @@ fn dispatch_with(
         1,
         Ask::Dispatch(Box::new(DispatchAsk {
             runs_on: None,
+            start: None,
             chat: asking,
             to: to.map(str::to_owned),
             name: name.to_owned(),
@@ -7082,6 +7150,7 @@ fn the_list_holds_a_handoff_the_person_s_ask_and_the_persona_s_own_profile() {
         let ask = if task {
             Ask::Dispatch(Box::new(DispatchAsk {
                 runs_on: None,
+                start: None,
                 to: Some("devops".to_owned()),
                 ..match a_task_into_alpha(asking, &ticket, None) {
                     Ask::Dispatch(dispatch) => *dispatch,
@@ -12643,6 +12712,9 @@ mod blocks_are_never_asks;
 /// pushes it (#7685).
 mod held_ci_pushes;
 
+/// A task's Merge answers first, and its folder's tidy runs after, off the press (#8021).
+mod merge_tidies_after;
+
 /// **A task another chat dispatches starts where its asking chat runs** (#2003, D-2003-7): the
 /// window's answer to the dispatch (`task_dispatched`) starts it through the seam every chat
 /// starts through, so in a project whose chats run in the session host, the host runs it. Who
@@ -12900,6 +12972,7 @@ fn many_dispatches_at_once_under_one_name_start_one_task() {
     let asking = a_chat_as(&held, &plane.root, Some("steward"), &plane.root);
     let ask = Wanted {
         runs_on: None,
+        start: None,
         chat: asking,
         to: None,
         name: "check prod".to_owned(),
@@ -16239,4 +16312,94 @@ fn the_app_answers_a_chats_why_and_the_persons_from_what_it_records() {
         panic!("no such policy");
     };
     assert!(why.contains("nope"), "{why}");
+}
+
+/// **A dispatch asked again with its start token starts one task** (#8264, #7593): the app
+/// answers a token it started with the task it started, says nothing more was started, and
+/// starts no second chat; a dispatch with no token is started as before.
+#[test]
+fn a_dispatch_asked_again_with_its_start_token_is_answered_its_task_and_starts_nothing_more() {
+    let plane = Plane::new();
+    let host = Pretend::default();
+    let planes = planes_on(&host);
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = a_chat_on_work(&held, &plane.root);
+    let tickets = Tickets::default();
+    let token = "0123456789abcdef0123456789abcdef";
+    let dispatched = || {
+        let ticket = ticket(&held, &id, &tickets, asking);
+        let Ask::Dispatch(mut ask) = a_task_into_alpha(asking, &ticket, Some("lint")) else {
+            unreachable!("a dispatch");
+        };
+        ask.start = Some(token.to_owned());
+        answer(&held, &id, &tickets, 1, Ask::Dispatch(ask), &|_| {})
+    };
+
+    let Answer::Dispatched { chat: first, .. } = dispatched() else {
+        panic!("dispatched");
+    };
+    let before = held.chats().record().chats.len();
+    let again = dispatched();
+
+    let Answer::Dispatched {
+        chat,
+        note: Some(note),
+        ..
+    } = &again
+    else {
+        panic!("answered its task: {again:?}");
+    };
+    assert_eq!(*chat, first, "the task the first ask started");
+    assert!(note.contains("nothing more was started"), "{note}");
+    assert_eq!(held.chats().record().chats.len(), before, "no second chat");
+}
+
+/// #8264, #8339: a task that started is kept for its start token for the long while; a hold
+/// and a wait on memory for a minute only, so a try asked just after hears the same hold and a
+/// dispatch run again after the person answered it is decided again; a refusal not at all.
+#[test]
+fn a_started_task_is_kept_for_its_token_a_hold_briefly_and_a_refusal_not_at_all() {
+    use purlis_core::dispatchstart::{ANSWERED_AGAIN_FOR, KEPT_FOR};
+    use std::time::Duration;
+    let kept_for = crate::handoff::kept_for_its_token;
+    assert_eq!(
+        kept_for(&Answer::Dispatched {
+            chat: 9,
+            name: "lint".to_owned(),
+            persona: None,
+            note: None,
+            works: None,
+        }),
+        KEPT_FOR
+    );
+    assert_eq!(
+        kept_for(&Answer::No {
+            why: "no".to_owned()
+        }),
+        Duration::ZERO
+    );
+    assert_eq!(
+        kept_for(&Answer::NeedsGrant {
+            from: None,
+            to: "qa".to_owned(),
+            waiting: None,
+            held_by: None,
+        }),
+        ANSWERED_AGAIN_FOR
+    );
+    // Not held beside another task's hold: nothing of it waits, so it is decided again.
+    assert_eq!(
+        kept_for(&Answer::NeedsGrant {
+            from: None,
+            to: "qa".to_owned(),
+            waiting: Some("another".to_owned()),
+            held_by: None,
+        }),
+        Duration::ZERO
+    );
+    assert_eq!(
+        kept_for(&Answer::WaitingOnMemory { to: None }),
+        ANSWERED_AGAIN_FOR
+    );
 }

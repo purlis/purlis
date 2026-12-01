@@ -397,6 +397,28 @@ fn a_process_that_is_not_the_app_takes_the_apps_answer_and_never_the_folder_it_n
 }
 
 #[test]
+fn a_process_that_is_not_the_app_takes_the_start_only_to_tighten() {
+    // [`ENV`], the start's resolution, raises the app's answer and never lowers it; read through
+    // the test's stand-in for the environment, so a test run inside a chat reads as CI (#8238).
+    let _home = OwnConfigHome::new();
+    let named = plane("[policy]\ntemplate = \"open\"\n", None);
+    let watch = Resolved::of(&Settings::default(), &Locks::none());
+    crate::secrets::seal::set_for_this_test(None);
+    set_in_the_app_for_this_test(false);
+    answered_by_the_app(Some(watch.clone()));
+    set_started_for_this_test(Some("guards.git=enforce"));
+    let tightened = in_force(named.path());
+    set_started_for_this_test(Some("secrets=off"));
+    let not_loosened = in_force(named.path());
+    set_started_for_this_test(None);
+    set_in_the_app_for_this_test(true);
+    crate::secrets::seal::set_for_this_test(Some(vec![7; 32]));
+    assert_eq!(watch.mode(Family::GuardsGit), Mode::Log);
+    assert_eq!(tightened.mode(Family::GuardsGit), Mode::Enforce);
+    assert_eq!(not_loosened.mode(Family::Secrets), Mode::Enforce);
+}
+
+#[test]
 fn in_the_app_a_press_reaches_every_chat_at_once() {
     let _home = OwnConfigHome::new();
     let root = plane("[policy]\ntemplate = \"strict\"\n", None);
@@ -1417,6 +1439,228 @@ fn a_blob_git_cannot_read_at_head_is_strict_and_only_a_missing_path_is_no_file()
     let settings = Settings::read(uncommitted.path());
     assert_eq!(settings.template, Template::Watch, "{settings:?}");
     assert!(!settings.unread);
+}
+
+#[test]
+fn the_committed_file_at_head_is_read_with_no_program_started() {
+    // #8068, FS-C1c: `HEAD` and its blob are read in this process, and each read reads them as
+    // they stand, so the working tree's file is still never the project's.
+    let _home = OwnConfigHome::new();
+    let open = "[policy]\ntemplate = \"open\"\n";
+    let root = a_committed_plane(open);
+    std::fs::write(
+        root.path().join("charter.toml"),
+        "[policy]\ntemplate = \"strict\"\n",
+    )
+    .expect("an edit not committed");
+    let (text, tally) = crate::forklock::counting::counted(|| committed_text(root.path()));
+    assert_eq!(text, Ok(Some(open.to_owned())));
+    assert_eq!(tally.started, 0, "{:?}", tally.programs);
+    let (_, tally) = crate::forklock::counting::counted(|| in_force(root.path()));
+    assert_eq!(tally.started, 0, "{:?}", tally.programs);
+
+    // A commit that moves `HEAD` is read at once: nothing was kept from the read before.
+    for args in [
+        &["add", "charter.toml"][..],
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "strict",
+        ],
+    ] {
+        let ran = git_in(root.path(), args);
+        assert!(ran.status.success(), "{args:?}: {ran:?}");
+    }
+    assert_eq!(Settings::read(root.path()).template, Template::Strict);
+}
+
+#[test]
+fn a_plane_below_its_repositorys_top_reads_its_own_file_at_head_in_process() {
+    // `./charter.toml` is the plane's own file, as git names it asked in the plane's folder,
+    // not the one at the repository's top.
+    let _home = OwnConfigHome::new();
+    let top = plane("[policy]\ntemplate = \"strict\"\n", None);
+    let below = top.path().join("below");
+    std::fs::create_dir(&below).expect("a folder below");
+    std::fs::write(
+        below.join("charter.toml"),
+        "[policy]\ntemplate = \"open\"\n",
+    )
+    .expect("its file");
+    for args in [
+        &["init", "-q"][..],
+        &["add", "."],
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "p",
+        ],
+    ] {
+        let ran = git_in(top.path(), args);
+        assert!(ran.status.success(), "{args:?}: {ran:?}");
+    }
+    let (text, tally) = crate::forklock::counting::counted(|| committed_text(&below));
+    assert_eq!(text, Ok(Some("[policy]\ntemplate = \"open\"\n".to_owned())));
+    assert_eq!(tally.started, 0, "{:?}", tally.programs);
+}
+
+#[test]
+fn under_a_brokered_commands_isolation_git_reads_the_committed_file() {
+    // An isolation gives git a ceiling and pinned git directories the in-process read does not
+    // take, so git is asked there, and answers as it always has.
+    let _home = OwnConfigHome::new();
+    let open = "[policy]\ntemplate = \"open\"\n";
+    let root = a_committed_plane(open);
+    let held = crate::worktree::git::Isolated::default();
+    let (text, tally) = crate::forklock::counting::counted(|| {
+        crate::worktree::git::isolated(&held, || committed_text(root.path()))
+    });
+    assert_eq!(text, Ok(Some(open.to_owned())));
+    assert!(tally.started > 0, "git was not asked");
+}
+
+/// The arguments that commit what is staged.
+const COMMIT: [&str; 8] = [
+    "-c",
+    "user.name=t",
+    "-c",
+    "user.email=t@example.invalid",
+    "commit",
+    "-q",
+    "-m",
+    "p",
+];
+
+/// The project at `root` reads as a file that does not read: `strict`.
+fn assert_reads_strict(root: &Path) {
+    let settings = Settings::read(root);
+    assert_eq!(settings.template, Template::Strict, "{settings:?}");
+    assert!(settings.unread);
+}
+
+/// Takes the object `rev` names out of `root`'s repository, as a damaged clone might lack it.
+fn lose_object(root: &Path, rev: &str) {
+    let named = git_in(root, &["rev-parse", rev]);
+    assert!(named.status.success(), "{rev}: {named:?}");
+    let id = String::from_utf8(named.stdout).expect("utf-8");
+    let id = id.trim();
+    let common = git_in(root, &["rev-parse", "--git-common-dir"]);
+    let common = root.join(String::from_utf8(common.stdout).expect("utf-8").trim());
+    std::fs::remove_file(common.join("objects").join(&id[..2]).join(&id[2..]))
+        .expect("a loose object");
+}
+
+#[test]
+fn a_head_whose_tree_is_missing_is_strict_not_a_project_that_says_nothing() {
+    // #8238: `HEAD` resolves, and `git show` says the file "exists on disk, but not in 'HEAD'"
+    // where it could not read `HEAD`'s tree at all.
+    let _home = OwnConfigHome::new();
+    let root = a_committed_plane("[policy]\ntemplate = \"open\"\n");
+    lose_object(root.path(), "HEAD^{tree}");
+    assert!(committed_text(root.path()).is_err());
+    assert_reads_strict(root.path());
+}
+
+#[test]
+fn a_head_whose_commit_is_missing_is_strict_not_a_project_that_says_nothing() {
+    let _home = OwnConfigHome::new();
+    let root = a_committed_plane("[policy]\ntemplate = \"open\"\n");
+    lose_object(root.path(), "HEAD");
+    assert!(committed_text(root.path()).is_err());
+    assert_reads_strict(root.path());
+}
+
+#[test]
+fn a_tree_missing_on_the_way_to_a_plane_below_the_top_is_strict() {
+    // `HEAD`'s own tree reads; the tree of the plane's folder below it does not.
+    let _home = OwnConfigHome::new();
+    let top = plane("[policy]\ntemplate = \"strict\"\n", None);
+    let below = top.path().join("below");
+    std::fs::create_dir(&below).expect("a folder below");
+    std::fs::write(
+        below.join("charter.toml"),
+        "[policy]\ntemplate = \"open\"\n",
+    )
+    .expect("its file");
+    for args in [&["init", "-q"][..], &["add", "."], &COMMIT] {
+        let ran = git_in(top.path(), args);
+        assert!(ran.status.success(), "{args:?}: {ran:?}");
+    }
+    lose_object(top.path(), "HEAD:below");
+    assert!(committed_text(&below).is_err());
+}
+
+#[test]
+fn a_worktree_whose_commondir_names_another_repository_is_strict() {
+    // A linked worktree's `HEAD`, detached, is its own and resolves. Its git directory is kept
+    // outside the repository's `worktrees` (a layout the link check takes), and its `commondir`
+    // names an empty repository, where no object of it is: `git show` says "exists on disk,
+    // but not in 'HEAD'" (#8238).
+    let _home = OwnConfigHome::new();
+    let main = a_committed_plane("[policy]\ntemplate = \"open\"\n");
+    let elsewhere = tempfile::tempdir().expect("a folder");
+    let linked = elsewhere.path().join("linked");
+    let added = git_in(
+        main.path(),
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            linked.to_str().expect("utf-8"),
+        ],
+    );
+    assert!(added.status.success(), "{added:?}");
+    let admin = elsewhere.path().join("admin");
+    std::fs::rename(main.path().join(".git/worktrees/linked"), &admin).expect("moved");
+    std::fs::write(
+        linked.join(".git"),
+        format!("gitdir: {}\n", admin.display()),
+    )
+    .expect("the link");
+    let other = elsewhere.path().join("other");
+    std::fs::create_dir(&other).expect("a folder");
+    let init = git_in(&other, &["init", "-q"]);
+    assert!(init.status.success(), "{init:?}");
+    std::fs::write(
+        admin.join("commondir"),
+        format!("{}\n", other.join(".git").display()),
+    )
+    .expect("the wrong commondir");
+    let resolves = git_in(&linked, &["rev-parse", "--verify", "--quiet", "HEAD"]);
+    assert!(resolves.status.success(), "{resolves:?}");
+    let shown = git_in(&linked, &["show", "HEAD:./charter.toml"]);
+    assert_eq!(shown.status.code(), Some(128), "{shown:?}");
+    assert!(committed_text(&linked).is_err());
+    assert_reads_strict(&linked);
+}
+
+#[test]
+fn git_asked_of_a_head_that_reads_and_holds_no_file_says_the_project_says_nothing() {
+    // The other side of #8238: every tree reads and none names the file. Under an isolation,
+    // so git is asked and not the in-process read.
+    let _home = OwnConfigHome::new();
+    let root = a_committed_plane("");
+    for args in [&["rm", "-q", "--cached", "charter.toml"][..], &COMMIT] {
+        let ran = git_in(root.path(), args);
+        assert!(ran.status.success(), "{args:?}: {ran:?}");
+    }
+    let held = crate::worktree::git::Isolated::default();
+    let (text, tally) = crate::forklock::counting::counted(|| {
+        crate::worktree::git::isolated(&held, || committed_text(root.path()))
+    });
+    assert_eq!(text, Ok(None));
+    assert!(tally.started > 0, "git was not asked");
 }
 
 #[test]

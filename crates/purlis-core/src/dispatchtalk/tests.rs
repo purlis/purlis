@@ -1578,6 +1578,40 @@ fn a_later_answer_to_the_same_ask_takes_the_place_of_one_not_handed_yet() {
     );
 }
 
+#[test]
+fn a_held_ask_lost_in_a_restart_and_a_new_ask_of_the_same_number_are_both_told() {
+    use crate::askoutcome::{About, Answer, Outcome};
+    // Ask numbers start again at 1 each run: the same act, repo and branch, one run apart.
+    let ask_1 = || About::HeldAct {
+        ask: 1,
+        act: "CI-file push".to_owned(),
+        repo: "o/r".to_owned(),
+        named: "fix-ci".to_owned(),
+    };
+    let mut talk = Talk::default();
+    talk.outcome_word(
+        ASKER,
+        Outcome {
+            about: ask_1(),
+            answer: Answer::LostInRestart,
+        },
+    );
+    talk.outcome_word(
+        ASKER,
+        Outcome {
+            about: ask_1(),
+            answer: Answer::Withdrawn {
+                why: "No longer offered.".to_owned(),
+            },
+        },
+    );
+
+    let said = person_context(&talk.from_person(ASKER)).expect("told");
+
+    assert!(said.contains("Lost when purlis restarted"), "{said}");
+    assert!(said.contains("No longer offered."), "{said}");
+}
+
 // ----- purlis's word on a workspace's removal (qw356) ---------------------------------
 
 #[test]

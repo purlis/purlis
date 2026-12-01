@@ -28,7 +28,12 @@ import { ChatMark } from "../chat-mark/ChatMark";
 import { useTabIds } from "./TabStrip";
 import { panelRoot } from "../panel/Panel";
 import { TabCell, TabCloser, tabPart, tabsPart } from "./Tabs";
-import { expectFocusInSight, untilFocused } from "../../stories.testkit";
+import {
+  expectDrawnWhole,
+  expectFocusInSight,
+  untilFocused,
+  untilSettled,
+} from "../../stories.testkit";
 import { Button } from "../button/Button";
 
 /** One warning the band can hold, as `ChatNotices` draws it. */
@@ -698,6 +703,8 @@ export const BellBesideItsNeighbours: Story = {
         expect(overlaps(at, boxOf(one)), one.getAttribute("aria-label") ?? "").toBe(false);
       }
     });
+    await untilSettled(tip);
+    expectDrawnWhole(tip, "The bell's tooltip");
     // The picture is of the head at rest: neither a ring nor a tooltip.
     bell.blur();
     await waitFor(() => expect(document.querySelector('[role="tooltip"]')).toBeNull());

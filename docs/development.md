@@ -85,6 +85,18 @@ npm run e2e:relaunch          # in app/, with the app already built with the `e2
 CI also runs clippy on the app crate (`--workspace`), after creating an empty `app/dist` so it
 compiles without a frontend build.
 
+CI also runs the app's whole lib suite with the `e2e` feature on, in a job of its own
+(`rust-app-e2e`, #7872). That covers a test only the `e2e` build compiles
+(`#[cfg(feature = "e2e")]`, or a module gated so), and a test of code whose `e2e` branch
+differs. To run it yourself, first building the binaries its host tests start, as the job does
+(a test builds a missing one itself, but then waits out its host's 20 s over that build):
+
+```bash
+cargo build -p purlis-app --features e2e --bin purlis-app
+cargo build -p purlis-cli --bin purlis
+cargo test -p purlis-app --lib --features e2e
+```
+
 On Linux, CI also holds the built app's cold start to the spec's 2 s limit on the desktops
 purlis#24 is about. Each case launches the debug build once, discarded, then five times on
 a fresh HOME and XDG profile each. The median of the five must be inside the limit and no one
@@ -219,6 +231,17 @@ to the branch `runner-image-base/pins`; it does so each Monday too. Open that br
 request from the compare link in the run's notices, so its checks run, and merge it: until then
 CI stays on the old pin, or builds the base itself. `fixture-images.mjs --manifest
 runner-image/base.json pin runner-base <ref>` is what writes the pin, never a hand edit.
+
+The cluster operator's image takes its CA bundle from the same pin (ADR 0078 as amended
+2026-11-30). `operator/Dockerfile`'s `CERTIFICATES` names the stage the image is built on:
+`archive`, the default and what a publish builds, installs `ca-certificates` from Ubuntu's archive;
+`pinned`, with `RUNNER_BASE` set to the pin, copies only `/etc/ssl/certs/ca-certificates.crt` out of
+it and asks the archive for nothing. Every CI build is pinned: `operator.yml`'s kind run and Pool
+setup's (through `tests/kind-cluster/up.sh`) build with `operator/build-here.sh <context> <tag>`,
+which you can run on your own machine too, and `operator-image.yml`'s run of a pull request takes
+the pin once its provenance verifies. A pinned image lists no `ca-certificates` package in its
+SBOM, so only an archive build is asked for one. With a stale or missing pin, a build installs from
+the archive and warns that it did.
 
 The fault suite is `crates/purlis-core/tests/it/a_live_remote_chat_survives_the_faults_that_define_trust.rs`:
 fifteen cases, one test each, each putting a fault under a live chat with
@@ -359,4 +382,10 @@ The bundles carry the `purlis` binary beside the app's own executable, because t
 that one for hooks and deliberately does not look at `PATH`. It is staged as a Tauri sidecar by
 the workflow and declared in `app/src-tauri/tauri.release.conf.json`, which exists only so that
 a plain checkout — where the sidecar has not been built — still builds in CI.
+
+**A build with Web Inspector** (FS-W9, #7899): `cd app && npx tauri build --no-bundle --features
+inspect` turns on Tauri's `devtools`, so Safari's Develop menu can record a timeline of the window
+for `tools/stall-causes.mjs`. It is for a build measured on your own machine and never ships: on
+macOS it uses a private API, and `no_release_build_turns_on_the_test_fence` and
+`tools/release-features.mjs` fail a release build that carries it.
 

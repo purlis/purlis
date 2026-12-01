@@ -15,9 +15,10 @@
 //! - **whether `info/grafts` exists**, which calls every off local, and **a hash of the
 //!   `shallow` file**, which says where the history read back stops.
 //!
-//! Each is read in-process, through gitoxide opened
-//! [isolated](gix::open::Options::isolated) with replacement objects off (as git is asked,
-//! `--no-replace-objects`), or as a plain file, never by starting git. **The read asks for
+//! Each is read in-process, never by starting git: `HEAD` and its tree through
+//! [`crate::worktree::git::head`], which opens the repository git would read there, isolated
+//! and with replacement objects off (as git is asked, `--no-replace-objects`), and the rest as
+//! plain files. Where that read says nothing, nothing is stamped. **The read asks for
 //! what was stamped**: the commit and upstream it names by their ids, never `HEAD` or the
 //! upstream as they stand by then (`super::History`), so what it reads is what those ids give.
 //! **It is stamped again once read**, and kept only where both stamps are the same: a change
@@ -25,7 +26,11 @@
 //! nothing, so its answer never comes back under the stamp it was not read from. It is checked
 //! on every read: no event is trusted to say the answer moved. **Unsure is a full read**: where
 //! any of it cannot be read, or git did not answer every ask of the read
-//! ([`super::History::answered`]), nothing is kept. Objects are named by their content, so an
+//! ([`super::History::answered`]), nothing is kept, with one exception: in a shallow repository
+//! the arrival's first parent read missing is the clone's shape, not an unanswered ask, so the
+//! `Local` read without it is kept, and a parent that arrives later without the `shallow` file,
+//! `HEAD` or the upstream moving is read only once the stamp changes or the app restarts
+//! (`super::written_parent`). It never names the upstream, so that is safe. Objects are named by their content, so an
 //! answer kept for these ids is one a read of the same bytes gives again; a store whose bytes
 //! are later changed under the same ids takes nothing back from what was verified of them.
 //!
@@ -55,7 +60,7 @@ pub(super) struct Stamp {
     /// Whether the repository has a grafts file.
     pub(super) grafts: bool,
     /// The SHA-256 of the `shallow` file, or none where the repository is not shallow.
-    shallow: Option<Vec<u8>>,
+    pub(super) shallow: Option<[u8; 32]>,
 }
 
 /// An arrival as it was read (none where no commit turns the sandbox off), and what from.
@@ -65,40 +70,24 @@ type Kept = (Stamp, Option<Arrival>);
 static KEPT: LazyLock<Mutex<HashMap<PathBuf, Kept>>> = LazyLock::new(Default::default);
 
 /// What the arrival of the off in the project at `root` would be read from now, or none where
-/// purlis cannot say: no repository gitoxide opens there, no commit at `HEAD`, or a file it
-/// cannot read.
+/// purlis cannot say: no repository [`crate::worktree::git::head::open`] reads there, no commit
+/// at `HEAD`, or a file it cannot read.
 pub(super) fn stamp(root: &Path) -> Option<Stamp> {
-    let repo = gix::discover_opts(
-        root,
-        gix::discover::upwards::Options::default(),
-        gix::open::Options::isolated().config_overrides(["core.useReplaceRefs=false"]),
-    )
-    .ok()?;
-    let commit = repo.head_commit().ok()?;
-    let manifest = crate::names::manifest(root);
-    let top = std::fs::canonicalize(repo.workdir()?).ok()?;
-    let at = std::fs::canonicalize(manifest.parent()?)
-        .ok()?
-        .strip_prefix(&top)
-        .ok()?
-        .join(manifest.file_name()?);
-    let manifest = commit
-        .tree()
-        .ok()?
-        .lookup_entry_by_path(&at)
-        .ok()?
-        .map(|entry| entry.object_id());
+    let head = crate::worktree::git::head::open(root)?;
+    let at = head.path_of(&crate::names::manifest(root))?;
+    let manifest = head.entry(&at)?.map(|entry| entry.object_id());
+    let repo = head.repo();
     // Where git reads it: `shallow` in the common directory.
     let shallow = match std::fs::read(repo.common_dir().join("shallow")) {
         Ok(bytes) => {
             use sha2::Digest as _;
-            Some(sha2::Sha256::digest(&bytes).to_vec())
+            Some(sha2::Sha256::digest(&bytes).into())
         }
         Err(gone) if gone.kind() == std::io::ErrorKind::NotFound => None,
         Err(_) => return None,
     };
     Some(Stamp {
-        head: commit.id,
+        head: head.commit(),
         at,
         manifest,
         upstream: super::super::local::fetched_upstream(root),
@@ -124,6 +113,7 @@ pub(super) fn keep(root: &Path, stamp: Stamp, arrival: Option<Arrival>) {
 }
 
 /// Lets go of what is kept for `root`.
+#[cfg(test)]
 pub(super) fn forget(root: &Path) {
     KEPT.lock()
         .unwrap_or_else(PoisonError::into_inner)

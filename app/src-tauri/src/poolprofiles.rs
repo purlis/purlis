@@ -483,11 +483,15 @@ fn tidy_once(yours: &Result<Yours, String>, config: &Path, root: &Path, pool: &s
         }
         tidied.push(runner.clone());
     }
-    let tidied = profilestore::list(config).and_then(|records| {
-        let default = default_in(Some(root), &records);
-        let to = to_a_runner(config, pool, Waking::Yes, yours)?;
-        tidy(config, pool, &records, default.as_deref(), |keep| {
-            crate::runnerlinks::forget_all_but(&to, keep)
+    // An attempt of its own: a wait it ran out of is logged, never offered beside the start's
+    // own refusal (#8494).
+    let tidied = crate::runnerlinks::passed_over(|| {
+        profilestore::list(config).and_then(|records| {
+            let default = default_in(Some(root), &records);
+            let to = to_a_runner(config, pool, Waking::Yes, yours)?;
+            tidy(config, pool, &records, default.as_deref(), |keep| {
+                crate::runnerlinks::forget_all_but(&to, keep)
+            })
         })
     });
     match tidied {
@@ -676,6 +680,15 @@ pub fn listen_for_the_command_line() {
                     }
                 }
                 return purlis_core::signingsetup::said_in_the_window(asked);
+            }
+            // `purlis pool status` in the person's own terminal (#7865): read from the links this
+            // window keeps.
+            if let purlis_core::windowline::Asked::PoolStatus { pool } = &asked {
+                return crate::poolstatus::said(&config, crate::poolstatus::kept(), pool);
+            }
+            // `purlis report diagnostics` in the person's own terminal (#7865).
+            if matches!(asked, purlis_core::windowline::Asked::PoolStandings) {
+                return crate::poolstatus::said_of_every(&config, crate::poolstatus::kept());
             }
             // The project the command runs in, whose Asks lists its confirmation (#6000).
             let project = asked.project().map(std::path::Path::to_path_buf);
@@ -1029,9 +1042,8 @@ fn late_said(
     purlis_core::poollimits::hits_on(pool, &why.hits);
     let why = why.said;
     if why == crate::runnerlinks::ANSWER_LATE {
-        let secs = limits.in_force(LimitId::AnswerWait);
-        let hit = limits.waited(LimitId::AnswerWait, secs, None);
-        format!("{why}: {}", purlis_core::poollimits::hit_on(pool, hit))
+        let waited = std::time::Duration::from_secs(limits.in_force(LimitId::AnswerWait));
+        crate::runnerlinks::answer_late(pool, limits, waited)
     } else {
         why
     }
@@ -1515,9 +1527,13 @@ pub async fn pool_profiles(
         kept_on(&config, &pool, default.as_deref())?;
         let to = to_a_runner(&config, &pool, Waking::No, &yours)?;
         // What is no longer chosen is forgotten first, so the row shows what the runner keeps.
-        if let Err(why) = tidy(&config, &pool, &records, default.as_deref(), |keep| {
-            crate::runnerlinks::forget_all_but(&to, keep)
-        }) {
+        // An attempt of its own: what it ran out of is logged, and offers nothing (#8494).
+        let tidied = crate::runnerlinks::passed_over(|| {
+            tidy(&config, &pool, &records, default.as_deref(), |keep| {
+                crate::runnerlinks::forget_all_but(&to, keep)
+            })
+        });
+        if let Err(why) = tidied {
             tracing::warn!(
                 "purlis: pool {pool}'s runner was not told what it no longer keeps: {why}"
             );
@@ -1624,7 +1640,8 @@ pub fn runner_speaks(
 ) -> Option<purlis_session_protocol::version::Version> {
     let yours = yours(config, pool).ok()?;
     let to = to_a_runner(config, pool, Waking::No, &yours).ok()?;
-    crate::runnerlinks::version_over_a_link(&to).ok()
+    // An attempt of its own: a link that ran out says nothing here, so it offers nothing (#8494).
+    crate::runnerlinks::passed_over(|| crate::runnerlinks::version_over_a_link(&to)).ok()
 }
 
 /// **Takes profile `name` off pool `pool`** (#4047): its runner forgets it first, its folder
@@ -2021,7 +2038,7 @@ pub async fn pool_sign_in_start(
     name: String,
     provider: Option<String>,
     terminal: Option<PoolSignInTerminal>,
-) -> Result<u32, String> {
+) -> Result<u32, LimitRefused> {
     // Numbered as it is asked, so of two starts the one asked last is the one kept.
     let flow = NEXT_SIGN_IN.fetch_add(1, Ordering::SeqCst);
     tauri::async_runtime::spawn_blocking(move || {
@@ -2029,15 +2046,17 @@ pub async fn pool_sign_in_start(
             purlis_session_protocol::steps::sign_in::START,
             &pool,
         );
-        let started = started_sign_in(flow, pool, name, provider, terminal);
+        // A start that ran out of the pool's wait for the runner's answer, over the link or in
+        // the profile's keep before it, offers to raise it as a chat's start does (#8494).
+        let started = offering_limits(|| started_sign_in(flow, pool, name, provider, terminal));
         match &started {
-            Err(why) if why == REPLACED => step.cancelled(),
+            Err(why) if why.words == REPLACED => step.cancelled(),
             _ => drop(step.ended(started.as_ref())),
         }
         started
     })
     .await
-    .map_err(|why| format!("the sign-in did not start: {why}"))?
+    .map_err(|why| LimitRefused::from(format!("the sign-in did not start: {why}")))?
 }
 
 /// [`pool_sign_in_start`]'s work, off the window's thread.

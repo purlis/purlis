@@ -59,8 +59,8 @@
 
 use std::cell::RefCell;
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 /// The target of every step's line, so a filter or a test finds them alone.
@@ -122,11 +122,15 @@ pub enum Name {
     /// From its page, or the login's start in the runner's terminal, until the runner says it is
     /// signed in ([`sign_in::DONE`], `profilestore/sign_in/driven.rs`).
     ProfileSignInDone,
+    /// A runner image's download by its digest, where the engine lacks it (#8489): as a runner is
+    /// made, and in doctor's fix (`dockerpool.rs`, `Docker::declared` and `Docker::pull`).
+    ImagePull,
 }
 
 impl Name {
-    /// Every step of the contract, in the order a start meets them.
-    pub const ALL: [Name; 23] = [
+    /// Every step of the contract: those of a start in the order it meets them, then each added
+    /// since at the end, as the contract grows.
+    pub const ALL: [Name; 24] = [
         Name::SshForwardOpen,
         Name::EnginePinCheck,
         Name::ContainerCheck,
@@ -150,6 +154,7 @@ impl Name {
         Name::ProfileSignInStart,
         Name::ProfileSignInAddress,
         Name::ProfileSignInDone,
+        Name::ImagePull,
     ];
 
     /// The step's word, as its line says it.
@@ -178,6 +183,7 @@ impl Name {
             Name::ProfileSignInStart => "profile_sign_in_start",
             Name::ProfileSignInAddress => "profile_sign_in_address",
             Name::ProfileSignInDone => "profile_sign_in_done",
+            Name::ImagePull => "image_pull",
         }
     }
 }
@@ -203,11 +209,13 @@ pub enum Cause {
     TimedOut,
     /// What it ran over ended before it did.
     Ended,
+    /// Nothing of what it moves moved for its stall bound (#3070).
+    Stalled,
 }
 
 impl Cause {
     /// Every cause, each word once.
-    pub const ALL: [Cause; 8] = [
+    pub const ALL: [Cause; 9] = [
         Cause::Unreachable,
         Cause::Refused,
         Cause::HostKeyChanged,
@@ -216,6 +224,7 @@ impl Cause {
         Cause::Handshake,
         Cause::TimedOut,
         Cause::Ended,
+        Cause::Stalled,
     ];
 
     /// The cause's word, as a line says it.
@@ -229,6 +238,7 @@ impl Cause {
             Cause::Handshake => "handshake",
             Cause::TimedOut => "timed_out",
             Cause::Ended => "ended",
+            Cause::Stalled => "stalled",
         }
     }
 }
@@ -312,6 +322,10 @@ macro_rules! at_level {
     };
 }
 
+/// **Every word a written line's `outcome` may be** (#7865): what a reader of a step's time, such
+/// as `purlis pool status`, checks one it was sent against.
+pub const OUTCOMES: [&str; 4] = ["done", "refused", "cancelled", "gave_up"];
+
 /// How a step ended, as its line says it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Outcome {
@@ -339,6 +353,36 @@ impl Outcome {
     }
 }
 
+/// **One step's time, as its line says it** (#7865): what a kept link tells of its last dial, so
+/// the window and `purlis pool status` show where a try spent its time without reading the log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Took {
+    /// The step's name, as [`Name::as_str`] says it.
+    pub step: &'static str,
+    /// How it ended: `done`, `refused`, `cancelled` or `gave_up`.
+    pub outcome: &'static str,
+    /// Its elapsed milliseconds.
+    pub ms: u64,
+}
+
+/// **The times of a step and of every step begun inside it** ([`Step::timed`]), in the order
+/// they ended, so each child comes before its parent. Kept whether or not the log writes them.
+#[derive(Clone, Debug, Default)]
+pub struct Times(Arc<Mutex<Vec<Took>>>);
+
+impl Times {
+    /// Every step's time so far.
+    pub fn taken(&self) -> Vec<Took> {
+        self.0.lock().map(|took| took.clone()).unwrap_or_default()
+    }
+
+    fn add(&self, took: Took) {
+        if let Ok(mut taken) = self.0.lock() {
+            taken.push(took);
+        }
+    }
+}
+
 /// A step that is running: its line is written when this is dropped, `refused` unless it was
 /// ended another way ([`Step::done`], [`Step::cancelled`], [`Step::gave_up`], [`Step::quiet`]).
 #[must_use = "a step is timed until its guard is dropped"]
@@ -353,9 +397,78 @@ pub struct Step {
     start: Option<ForStart>,
     debug: bool,
     outcome: Outcome,
+    /// Where this step's time goes as well as its line, and every step's inside it.
+    times: Option<Times>,
     /// Whether this step still runs, shared with every [`Context`] made inside it, so a context
     /// kept past its step names it no more.
     running: OnceLock<Arc<AtomicBool>>,
+    /// Its place among the steps under way for a Start ([`under_way_for`]), while it runs.
+    under_way: Option<u64>,
+}
+
+/// **How many bytes a step has moved so far** (#3070): shared between what moves them and what
+/// reads it, so a start's step line says how far a large send has got.
+#[derive(Clone, Debug, Default)]
+pub struct Moved(Arc<AtomicU64>);
+
+impl Moved {
+    /// The bytes moved so far.
+    pub fn bytes(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    /// Counts `bytes` more.
+    pub fn add(&self, bytes: u64) {
+        self.0.fetch_add(bytes, Ordering::Relaxed);
+    }
+}
+
+/// **A step under way for a Start** (#7865): what the window says while a chat starts.
+struct UnderWay {
+    serial: u64,
+    start: ForStart,
+    name: &'static str,
+    /// What it has moved of how much, where it moves bytes (#3070).
+    moving: Option<(Moved, u64)>,
+}
+
+/// **Where a Start has got to** (#3070): the step under way for it ([`under_way_for`]), and the
+/// bytes it has moved of how many, where it moves any.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Now {
+    /// The step's name in the contract.
+    pub name: &'static str,
+    /// The bytes it has moved, and of how many.
+    pub moved: Option<(u64, u64)>,
+}
+
+/// The steps under way for a Start, in the order they began: held in this process alone, and only
+/// while each runs.
+static UNDER_WAY: Mutex<Vec<UnderWay>> = Mutex::new(Vec::new());
+static SERIAL: AtomicU64 = AtomicU64::new(0);
+
+fn steps_under_way() -> std::sync::MutexGuard<'static, Vec<UnderWay>> {
+    UNDER_WAY
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// **The step under way for the Start `id`**: the one begun last of those still running, while
+/// the Start runs. `None` before its first step, after its last and once it is cancelled.
+pub fn under_way_for(id: &StartId) -> Option<&'static str> {
+    now_for(id).map(|now| now.name)
+}
+
+/// **Where the Start `id` has got to** (#3070): [`under_way_for`], with what that step has moved.
+pub fn now_for(id: &StartId) -> Option<Now> {
+    steps_under_way()
+        .iter()
+        .rev()
+        .find(|one| one.start.id == *id && one.start.running().is_some())
+        .map(|one| Now {
+            name: one.name,
+            moved: one.moving.as_ref().map(|(moved, of)| (moved.bytes(), *of)),
+        })
 }
 
 /// One step a [`Context`] is inside, and whether it still runs.
@@ -363,6 +476,7 @@ pub struct Step {
 struct Frame {
     name: &'static str,
     running: Arc<AtomicBool>,
+    times: Option<Times>,
 }
 
 /// The Start a piece of work is for, and whether it still runs for it (#7927): a [`Context`]
@@ -559,18 +673,31 @@ fn start(name: &'static str, pool: Option<String>, debug: bool) -> Step {
     } else {
         tracing::Span::none()
     };
-    let parent = if debug {
-        None
+    let (parent, times) = if debug {
+        (None, None)
     } else {
         INSIDE.with(|inside| {
-            inside
-                .borrow()
+            let inside = inside.borrow();
+            let mut running = inside
                 .iter()
                 .rev()
-                .find(|frame| frame.running.load(Ordering::Acquire))
-                .map(|frame| frame.name)
+                .filter(|frame| frame.running.load(Ordering::Acquire));
+            let parent = running.clone().next().map(|frame| frame.name);
+            let times = running.find_map(|frame| frame.times.clone());
+            (parent, times)
         })
     };
+    let start = if debug { None } else { start_now() };
+    let under_way = start.as_ref().map(|start| {
+        let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
+        steps_under_way().push(UnderWay {
+            serial,
+            start: start.clone(),
+            name,
+            moving: None,
+        });
+        serial
+    });
     Step {
         name,
         started: Instant::now(),
@@ -579,10 +706,12 @@ fn start(name: &'static str, pool: Option<String>, debug: bool) -> Step {
         parent,
         cause: None,
         attempt: None,
-        start: if debug { None } else { start_now() },
+        start,
         debug,
         outcome: Outcome::Refused,
+        times,
         running: OnceLock::new(),
+        under_way,
     }
 }
 
@@ -591,6 +720,16 @@ impl Step {
     /// say so, so its line names it and a sum can leave it out.
     pub fn under(mut self, parent: Name) -> Step {
         self.parent = Some(parent.as_str());
+        self
+    }
+
+    /// **Keeps this step's time in `into`**, and the time of every step begun inside it, as well
+    /// as writing their lines (#7865). Said before [`Step::context`] is taken, so work on another
+    /// thread keeps its times there too. A `docker` call's line ([`begin_debug`]) is kept nowhere.
+    pub fn timed(mut self, into: &Times) -> Step {
+        if !self.debug {
+            self.times = Some(into.clone());
+        }
         self
     }
 
@@ -619,6 +758,18 @@ impl Step {
             self.start = Some(ForStart::lasting(start.clone()));
         }
         self
+    }
+
+    /// **Says this step moves `of` bytes, counted in `moved` as they go** (#3070): what a start's
+    /// step line reads of it while it runs ([`now_for`]). A step for no Start keeps it nowhere.
+    pub fn moving(&self, moved: &Moved, of: u64) {
+        if let Some(serial) = self.under_way
+            && let Some(one) = steps_under_way()
+                .iter_mut()
+                .find(|one| one.serial == serial)
+        {
+            one.moving = Some((moved.clone(), of));
+        }
     }
 
     /// Ends the step as it was for: its line reads `done`.
@@ -657,6 +808,7 @@ impl Step {
         Frame {
             name: self.name,
             running: Arc::clone(self.running.get_or_init(|| Arc::new(AtomicBool::new(true)))),
+            times: self.times.clone(),
         }
     }
 
@@ -690,8 +842,19 @@ impl Drop for Step {
         if let Some(running) = self.running.get() {
             running.store(false, Ordering::Release);
         }
+        if let Some(serial) = self.under_way {
+            steps_under_way().retain(|one| one.serial != serial);
+        }
         if self.outcome == Outcome::Quiet {
             return;
+        }
+        let ms = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if let Some(times) = &self.times {
+            times.add(Took {
+                step: self.name,
+                outcome: self.outcome.word(),
+                ms,
+            });
         }
         let level = match (self.debug, self.outcome) {
             (true, _) => tracing::Level::DEBUG,
@@ -706,7 +869,6 @@ impl Drop for Step {
         if !at_level!(level, enabled_at) {
             return;
         }
-        let ms = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let step = self.name;
         let outcome = self.outcome.word();
         // A cause says why a step did not get done: a step that was done has none.

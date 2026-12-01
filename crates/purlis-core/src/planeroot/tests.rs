@@ -2810,3 +2810,21 @@ fn a_substitution_that_may_be_the_program_is_still_refused() {
         assert!(branch(&f, cmd).is_some(), "{cmd:?}");
     }
 }
+
+/// #8076: git ignores an alias that hides one of its own commands, so `read-tree`,
+/// `write-tree` and `commit-tree` are the commands they name, before or after a writer, and an
+/// alias of that name in the configuration is never read for them: `read-tree -u` stays the
+/// working-tree write it is.
+#[test]
+fn index_plumbing_is_git_s_own_command_whatever_an_alias_of_its_name_says() {
+    let f = fixture();
+    let r = std::path::Path::new(&f.root);
+    git(r, &["config", "alias.read-tree", "status"]);
+    git(r, &["config", "alias.write-tree", "checkout feature"]);
+    for sub in INDEX_PLUMBING {
+        let post = vec!["-u".to_string(), "feature".to_string()];
+        let (read, words, end) =
+            resolve_git_alias_to_its_end(&f.root, sub, &post, &[], &LineEnv::default(), &[]);
+        assert_eq!((read.as_str(), words, end), (sub, post, AliasEnd::Resolved));
+    }
+}

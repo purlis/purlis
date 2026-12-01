@@ -1031,3 +1031,33 @@ fn a_read_that_began_before_a_refresh_and_ends_before_its_edit_is_heard_is_not_g
     releasing.join().unwrap();
     asking.join().unwrap();
 }
+
+/// What a StateCache's workers start for an ask counts in the asker's scope (R-623): `states`
+/// carries the scope it was asked in to each folder it queues, and the worker that reads the
+/// folder enters it for that read. Each ask is noted once.
+#[cfg(unix)]
+#[test]
+fn a_state_ask_carries_its_scope_to_the_readers() {
+    use purlis_core::forklock::counting;
+    let f = fixture(3);
+    let cache = StateCache::watched_by(polled, |_| {
+        purlis_core::forklock::status(&mut Command::new("true")).expect("true runs");
+        (Some(0), None)
+    });
+    let (asks, tally) = counting::counted(|| {
+        let mut round = None;
+        let mut asks = 0;
+        loop {
+            let (r, said) = cache.states(&f.folders, round);
+            asks += 1;
+            round = Some(r);
+            if said.iter().all(Option::is_some) {
+                return asks;
+            }
+        }
+    });
+    assert_eq!(tally.started, 3, "{tally:?}");
+    assert_eq!(tally.doors, 3, "each read entered the scope: {tally:?}");
+    assert!(tally.state_asks >= 1, "no state ask was counted: {tally:?}");
+    assert_eq!(tally.state_asks, asks, "{tally:?}");
+}

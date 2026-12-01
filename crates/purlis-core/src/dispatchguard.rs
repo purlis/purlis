@@ -597,14 +597,50 @@ fn beside(cmd: &str) -> Option<(&'static str, String)> {
         .iter()
         .enumerate()
         .find_map(|(at, toks)| ours(toks).map(|own| (at, own)))?;
+    let cd = own == WORKTREE_COMMIT && plain_cd_then_ours(&text);
     if let Some((_, other)) = segments
         .iter()
         .enumerate()
-        .find(|(i, toks)| *i != at && !toks.is_empty())
+        .find(|(i, toks)| *i != at && !toks.is_empty() && !(cd && *i < at))
     {
         return Some((own, crate::shown::short(&other.join(" "))));
     }
     crate::livesub::live_substitution(cmd).map(|_| (own, A_SUBSTITUTION.to_owned()))
+}
+
+/// Whether `text` (the lines a shell would run) is exactly `cd <path> && purlis worktree
+/// commit …` (#8082): two commands, joined by `&&`, the first a plain `cd` to one literal
+/// path. A `cd` runs nothing, so it is no second thing the call does; what it changes is only
+/// which folder the commit is asked of, which the app judges as it judges any folder.
+///
+/// Plain is strict: the word `cd` itself, unquoted, with nothing set before it and nothing
+/// after its one operand, so no redirection; and the operand unquoted and made only of the
+/// characters a path is spelled with (letters, digits, `/ . _ - + @ ,`), starting with none of
+/// `-` or `+`, so the shell fills nothing in (no `$`, backtick, glob, brace, `~` or `=`) and
+/// `cd` reads no option, `cd -` or a directory-stack entry. Anything else stays a rider.
+fn plain_cd_then_ours(text: &str) -> bool {
+    let Ok(toks) = shellseg::lex(text) else {
+        return false;
+    };
+    let toks = shellseg::split_punctuation(toks);
+    let segments: Vec<(Vec<Tok>, String)> = crate::heredoc::segments_of(&toks)
+        .into_iter()
+        .filter(|(seg, _)| !seg.is_empty())
+        .collect();
+    let [(cd, _), (commit, joined)] = segments.as_slice() else {
+        return false;
+    };
+    let texts: Vec<String> = commit.iter().map(|t| t.text.clone()).collect();
+    let plain_path = |word: &str| {
+        !word.starts_with(['-', '+'])
+            && word.chars().all(|c| {
+                c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | '+' | '@' | ',')
+            })
+    };
+    joined == "&&"
+        && ours(&texts) == Some(WORKTREE_COMMIT)
+        && matches!(cd.as_slice(), [word, to]
+            if word.bare && word.text == "cd" && to.bare && !to.text.is_empty() && plain_path(&to.text))
 }
 
 /// A segment of ours: which command it runs, its tokens, whether a pipe feeds it, and where

@@ -2748,6 +2748,14 @@ fn list(held: &Held, asker: u32) -> (Vec<Row>, ListSteps) {
             // while the board and the chats are asked.
             let seen_now = seen(held, listed.session);
             let running = !seen_now.ended;
+            // Its notes that wait in purlis's queue (#8260): read off disk, so before the
+            // ledger is taken too.
+            let notes_waiting = held.hooks().socket().and_then(|socket| {
+                dispatched::NotesWaiting::of(
+                    purlis_core::dispatchqueue::notes_waiting(socket, listed.session),
+                    jiff::Timestamp::now().as_second(),
+                )
+            });
             let ledger = held.tasks().ledger();
             let own = dispatched::owned(asker, listed.session, Some(from)).is_ok();
             let state = match (own, listed.state) {
@@ -2785,6 +2793,7 @@ fn list(held: &Held, asker: u32) -> (Vec<Row>, ListSteps) {
                 by_person: !own,
                 branch: branch.as_ref().map(|(branch, _)| branch.clone()),
                 branch_stands: branch.map(|(_, stands)| stands),
+                notes_waiting,
                 finished: false,
                 // A long-running task, and its last note (#3905).
                 long: from.long,

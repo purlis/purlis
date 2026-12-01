@@ -7,7 +7,7 @@ row from outside the code (runs 46242047198 and 46242796504, #8248), as the pari
 from Alpine's CDN the day before (#7983, ADR 0123 as amended 2026-11-28). Items 1 to 3 are
 **decided in implementation, to be confirmed** (D-8248-1 to D-8248-3). Item 4 was decided in the
 review of #8250, which found that the pin it first gave the release has no bound on its age
-(D-8248-4), and is to be confirmed.
+(D-8248-4), and was confirmed by the operator on 2026-11-29: a release takes current packages, CI takes the pin, and the steward lands each week's pin pull request once its checks are green.
 
 1. **Two parts, and only the first asks the archive.** `runner-image/Dockerfile`'s `base` stage
    is the OS, its packages, `gh` and `glab`, and the image's user. Its last stage, `FROM ${BASE}`,

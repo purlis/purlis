@@ -5,7 +5,7 @@
 //! `purlis_core::slowlog`): what `app/src/slowLog.ts` sends, and reads back for a person's
 //! diagnostics (#4774).
 
-use purlis_core::slowlog::{Counted, Rendered, Slow, Spread, Took};
+use purlis_core::slowlog::{Counted, Rendered, Slow, Spread, Start, Took};
 use serde::{Deserialize, Serialize};
 
 /// One slow moment the window felt, as it sends it. `at` is milliseconds since 1970 by the
@@ -24,7 +24,8 @@ pub enum SlowMoment {
     /// while `hot` chats were working, with the tab in front (`front`) and whether a view of a
     /// chat was opening, and what the window's thread did in that frame (felt speed round 4,
     /// H9; #7891): `render_ms`, what React's renders of the measured regions took of the gap,
-    /// and the top five of each, the regions whose renders took longest by their own time
+    /// `terminal_ms`, what the terminals took to parse what they were written (#7899), and the
+    /// top five of each, the regions whose renders took longest by their own time
     /// (`react`), the core's events handled, each once (`events`), the calls of their listeners
     /// (`listeners`), the answers handled (`answers`) and what happened that costs a frame
     /// (`marks`), by name and count.
@@ -40,6 +41,7 @@ pub enum SlowMoment {
         opening: bool,
         dark: bool,
         render_ms: u32,
+        terminal_ms: u32,
         react: Vec<StallRendered>,
         events: Vec<StallCounted>,
         listeners: Vec<StallCounted>,
@@ -57,14 +59,16 @@ pub enum SlowMoment {
     /// The command `command`, received on the core's main thread at `at`, held it for `ms`
     /// (`crate::mainwatch`). The core writes it; the window only reads it back.
     CoreCommand { command: String, ms: u32, at: f64 },
-    /// A new chat's opening that took `ms`, begun at `at`, while `hot` chats were open, and the
-    /// phases it passed through in the order it ran them (H12). The core writes it; the window
-    /// only reads it back.
+    /// A chat's opening that took `ms`, begun at `at`, while `hot` chats were open, the phases
+    /// it passed through in the order it ran them (H12), and which start it was (#8408). The
+    /// core writes it; the window only reads it back.
     Opening {
         ms: u32,
         at: f64,
         hot: u32,
         phases: Vec<StallTook>,
+        #[serde(default)]
+        start: OpeningStart,
     },
     /// The window labelled `window` was visible (`visible`) or not at `at`: once as it starts
     /// watching, then at each `visibilitychange` (#7891). On macOS WebKit fires one for a window
@@ -113,6 +117,36 @@ pub struct AnswerSpread {
     pub n: u32,
     pub p50_ms: u32,
     pub p99_ms: u32,
+}
+
+/// Which start an opening was (#8408): a new chat's, a put-back's at a launch, or a Retry's.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum OpeningStart {
+    #[default]
+    New,
+    PutBack,
+    Retry,
+}
+
+impl From<OpeningStart> for Start {
+    fn from(start: OpeningStart) -> Start {
+        match start {
+            OpeningStart::New => Start::New,
+            OpeningStart::PutBack => Start::PutBack,
+            OpeningStart::Retry => Start::Retry,
+        }
+    }
+}
+
+impl From<Start> for OpeningStart {
+    fn from(start: Start) -> OpeningStart {
+        match start {
+            Start::New => OpeningStart::New,
+            Start::PutBack => OpeningStart::PutBack,
+            Start::Retry => OpeningStart::Retry,
+        }
+    }
 }
 
 /// A phase of an opening, by name, and how long it took.
@@ -268,6 +302,7 @@ impl From<SlowMoment> for Slow {
                 opening,
                 dark,
                 render_ms,
+                terminal_ms,
                 react,
                 events,
                 listeners,
@@ -282,6 +317,7 @@ impl From<SlowMoment> for Slow {
                 opening,
                 dark,
                 render_ms,
+                terminal_ms,
                 react: each(react),
                 events: each(events),
                 listeners: each(listeners),
@@ -311,11 +347,13 @@ impl From<SlowMoment> for Slow {
                 at: when,
                 hot,
                 phases,
+                start,
             } => Slow::Opening {
                 ms,
                 at: at(when),
                 hot,
                 phases: each(phases),
+                start: start.into(),
             },
             SlowMoment::Visibility {
                 at: when,
@@ -378,6 +416,7 @@ impl From<Slow> for SlowMoment {
                 opening,
                 dark,
                 render_ms,
+                terminal_ms,
                 react,
                 events,
                 listeners,
@@ -392,6 +431,7 @@ impl From<Slow> for SlowMoment {
                 opening,
                 dark,
                 render_ms,
+                terminal_ms,
                 react: each(react),
                 events: each(events),
                 listeners: each(listeners),
@@ -413,11 +453,13 @@ impl From<Slow> for SlowMoment {
                 at,
                 hot,
                 phases,
+                start,
             } => SlowMoment::Opening {
                 ms,
                 at: ms_of(at),
                 hot,
                 phases: each(phases),
+                start: start.into(),
             },
             Slow::Visibility {
                 at,
@@ -454,8 +496,8 @@ impl From<Slow> for SlowMoment {
     }
 }
 
-/// **Writes one slow moment to the log**, on a blocking thread: a file is not the window's to
-/// wait for, least of all while it is slow.
+/// **Hands one slow moment to the log's writer thread**, which writes it: a file is not the
+/// window's to wait for, least of all while it is slow (#8319).
 #[tauri::command]
 #[specta::specta]
 pub async fn record_slow(moment: SlowMoment) -> Result<(), String> {
@@ -512,6 +554,7 @@ mod tests {
                 opening: true,
                 dark: false,
                 render_ms: 230,
+                terminal_ms: 90,
                 react: vec![StallRendered {
                     name: "PlaneView".into(),
                     ms: 230,
@@ -553,6 +596,7 @@ mod tests {
                     name: "branch_cut".into(),
                     ms: 900,
                 }],
+                start: OpeningStart::PutBack,
             },
             SlowMoment::Visibility {
                 at: 1_793_000_001_111.0,

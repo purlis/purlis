@@ -1794,6 +1794,34 @@ pub enum Ask {
     /// in, never one a line names. It waits on nothing. No ticket, for a record's reason: it
     /// reads.
     Prerequisites(PrerequisitesAsk),
+    /// **Where one of this machine's pools' link stands** (#7865, the person's ruling Q8 of
+    /// 2026-11-27): what `purlis pool status` asks in a chat, which reaches no pool's machine and
+    /// reads no pool's file. The app answers [`Answer::PoolStatus`] from the link it keeps to the
+    /// pool, with no host, user, path or key ([`crate::poolstatus`]), or [`Answer::No`] for a
+    /// pool it has not. No ticket, for a record's reason: it reads.
+    PoolStatus(PoolStatusAsk),
+    /// **Where every one of this machine's pools' link stands** (#7865): what `purlis report
+    /// diagnostics` asks in a chat. The app answers [`Answer::PoolStandings`], as it answers
+    /// [`Ask::PoolStatus`] for each pool. No ticket: it reads.
+    PoolStandings(PoolStandingsAsk),
+}
+
+/// **A chat's ask for every pool's standing** ([`Ask::PoolStandings`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PoolStandingsAsk {
+    /// The chat asking, from [`CHAT_ENV`]: the chat whose token the line must carry.
+    pub chat: u32,
+}
+
+/// **A chat's ask for a pool's standing** ([`Ask::PoolStatus`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PoolStatusAsk {
+    /// The chat asking, from [`CHAT_ENV`]: the chat whose token the line must carry.
+    pub chat: u32,
+    /// The pool, by its name.
+    pub pool: String,
 }
 
 /// **A chat's ask for its project's prerequisites** ([`Ask::Prerequisites`]).
@@ -2335,6 +2363,11 @@ pub struct DispatchAsk {
     /// pool's runner that asks for anything is held for the person as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runs_on: Option<String>,
+    /// **Its start token** (#8264, [`crate::dispatchstart::token`]): the same for the same
+    /// dispatch from the same chat, so an ask the app did not answer in time is asked again and
+    /// the task starts once. `None` from a command older than it, which is started as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
 }
 
 /// What a task's report says beside its text, as `purlis dispatch report` hands it over
@@ -2530,6 +2563,19 @@ pub enum GitWork {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         keep_branches: bool,
     },
+    /// `purlis worktree done` (#8357): the branch folder `<repo>/<piece>` of the ask's
+    /// workspace, which the chat stands in or above, declared finished in the workspace's piece
+    /// log, which a sandboxed chat may not write. Held to the folder's claim: a folder another
+    /// live chat holds is refused, and only the holder's declaration lets its claim go. A kind
+    /// of its own, so an app that does not know it answers nothing and declares nothing.
+    WorktreeDone { repo: String, piece: String },
+    /// `purlis worktree abandon "<reason>"` (#8357): [`GitWork::WorktreeDone`]'s twin, the
+    /// folder declared given up, with why.
+    WorktreeAbandon {
+        repo: String,
+        piece: String,
+        reason: String,
+    },
     /// **The guard's question before plain git writes a branch folder** (#3931): may this chat
     /// `act` in the folder `<repo>/<piece>` of the ask's workspace? The app runs no git: it
     /// judges the folder's claim against the chats it has, and takes the folder for the chat
@@ -2587,7 +2633,9 @@ impl ClaimAct {
             crate::piececlaim::Act::Commit => Some(Self::Commit),
             crate::piececlaim::Act::Update => Some(Self::Update),
             crate::piececlaim::Act::Push => Some(Self::Push),
-            crate::piececlaim::Act::Remove | crate::piececlaim::Act::Write => None,
+            crate::piececlaim::Act::Remove
+            | crate::piececlaim::Act::Write
+            | crate::piececlaim::Act::Declare => None,
         }
     }
 }
@@ -2889,6 +2937,10 @@ pub enum Answer {
     /// The asking chat's project's whole list of prerequisites ([`Ask::Prerequisites`]): the
     /// app's `Prerequisites`, the same payload its window's event carries.
     Prerequisites { data: serde_json::Value },
+    /// Where a pool's link stands ([`Ask::PoolStatus`]): typed words and numbers only.
+    PoolStatus(Box<crate::poolstatus::Standing>),
+    /// Where every pool's link stands ([`Ask::PoolStandings`]), in Pool setup's order.
+    PoolStandings(Vec<crate::poolstatus::Standing>),
     /// What a chat's router points its prompt at (SK-15c): the text its hook adds to the turn's
     /// context, in purlis's own words, or none.
     Pointed {
@@ -3166,6 +3218,8 @@ impl Ask {
             Self::PersonWhy(_) => 0,
             Self::RemoteRefs(asked) => asked.chat,
             Self::Prerequisites(asked) => asked.chat,
+            Self::PoolStatus(asked) => asked.chat,
+            Self::PoolStandings(asked) => asked.chat,
         }
     }
 }

@@ -71,6 +71,7 @@ fn a_pool_draining(machine: &Machine) {
     let locked = runners::lock(config);
     runners::keep_for_its_pool(
         config,
+        "first",
         &made("first", OLD, 'a'),
         &answers("01JB0RUNNER0000000000000000"),
         &ours,

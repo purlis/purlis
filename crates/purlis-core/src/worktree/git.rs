@@ -90,6 +90,7 @@ use std::time::{Duration, Instant};
 mod connecting;
 mod destination;
 mod group;
+pub(crate) mod head;
 mod listing;
 mod network;
 pub mod presence;
@@ -318,11 +319,14 @@ pub(crate) fn path_value(dirs: &[String]) -> String {
 /// module's link check never sees. So a submodule is read by its recorded commit only. What
 /// that costs: uncommitted work inside a submodule does not show in purlis. Plumbing diffs do
 /// not read `diff.ignoreSubmodules`, so they are given the option ([`PLUMBING_DIFFS`]).
-const NO_PROGRAMS: [&str; 8] = [
+const NO_PROGRAMS: [&str; 9] = [
     "core.hooksPath=/dev/null",
     "core.fsmonitor=false",
     // What git names is what the commit holds: no replacement under `refs/replace/` is read.
     "core.useReplaceRefs=false",
+    // A `log` of one path lists the commits that touched that path, never a rename's history
+    // a repository's config asks it to follow (#8100).
+    "log.follow=false",
     "log.showSignature=false",
     "diff.ignoreSubmodules=dirty",
     "status.submoduleSummary=false",

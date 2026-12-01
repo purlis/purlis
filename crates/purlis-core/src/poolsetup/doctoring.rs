@@ -250,7 +250,17 @@ pub fn engine(through: &Docker, host: &str, image: &Image) -> Result<Passed, Fin
             if !runs_the_runner_image(&platform) && !own_image {
                 return Err(unbuilt(owned(&RUNNER_PLATFORMS)));
             }
-            if let Err(why) = through.pull(image) {
+            if let Err(failed) = through.pull(image) {
+                let why = match failed {
+                    // One that ran out of time is said so, not as a registry out of reach (#8489).
+                    crate::dockerpool::Pulled::Late(within) => {
+                        return Err(Finding::ImageLate {
+                            host: host.to_owned(),
+                            within,
+                        });
+                    }
+                    crate::dockerpool::Pulled::Refused(why) => why,
+                };
                 // A download that fills the disk is the disk's, said as #6205 says it.
                 return Err(if crate::dockerpool::names_a_full_disk(&why.0) {
                     Finding::DiskFull {
@@ -341,6 +351,35 @@ pub fn lay_over(connect: &mut super::connecting::Connecting) {
         }
         _ => {}
     }
+}
+
+/// **The word for a check that found nothing wrong**, beside a finding's cause words.
+pub const PASSED: &str = "passed";
+
+/// **`word` as one a last check can be said in**: [`PASSED`] or a finding's cause word
+/// ([`super::connecting::CAUSES`]). Anything else is none.
+#[must_use]
+pub fn found_word(word: &str) -> Option<&'static str> {
+    std::iter::once(PASSED)
+        .chain(super::connecting::CAUSES)
+        .find(|known| *known == word)
+}
+
+/// **What doctor last found of pool `pool`'s machine, in a word** ([`found_word`]), read from
+/// what this process keeps ([`note`]). `None` for a pool on this machine, or where no check of
+/// its machine ran.
+#[must_use]
+pub fn last_found_of(pool: &crate::runners::Pool) -> Option<&'static str> {
+    let route = route_of(pool)?;
+    let kept = found()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&route)
+        .cloned()?;
+    Some(match kept {
+        Ok(_) => PASSED,
+        Err(finding) => super::connecting::cause(&finding),
+    })
 }
 
 /// **What the chat picker says of pool `pool` where doctor last found its host's kernel short**

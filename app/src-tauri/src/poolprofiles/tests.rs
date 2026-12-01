@@ -693,6 +693,7 @@ fn a_carry_goes_on_only_while_the_kept_runner_is_the_one_it_started_on() {
     let locked = purlis_core::runners::lock(config.path());
     let kept = purlis_core::runners::keep_for_its_pool(
         config.path(),
+        runner.made.runner.name(),
         &runner.made,
         &runner.pinned,
         &ours,

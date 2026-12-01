@@ -21,7 +21,9 @@ import {
   type Taken,
   type Watched,
 } from "../feltRows.js";
+import { stallCauses } from "../../../tools/stall-causes.mjs";
 import { nextLoad } from "../load.js";
+import { pressOnly } from "../opening.js";
 import { LOGS } from "../processes.js";
 import {
   aProjectOfItsOwn,
@@ -44,6 +46,8 @@ import {
   watchFrames,
 } from "./window.js";
 
+/** The row of FS-W9's stall causes (#7899): evidence, never a verdict, so never a miss. */
+const W9_CAUSES = "W9 stall causes";
 /** Agents streaming behind the chat in front while frames are timed (L11). */
 const STREAMING_FOR_FRAMES = 20;
 /** Chats open while switching (L12, L13): the chat in front, the targets, the rest streaming. */
@@ -78,8 +82,8 @@ const BETWEEN_WRITES_MS = 1500;
  * - **L12**, switching to a chat that has just taken a 2 MB or 13 MB burst while hidden and is not
  *   among the last three shown (so not kept), six such in turn, with forty-three streaming;
  * - **L13**, the keystrokes typed the moment each of those switches has painted;
- * - **L14**, the new-chat dialog's open, in a project with two hundred personas, the chats still
- *   streaming in the first project;
+ * - **L14**, the new-chat dialog's open from an empty pane's New chat, in a project with two
+ *   hundred personas, the chats still streaming in the first project;
  * - **L15**, no command answered late (1 s or longer) while any of those was measured, read off
  *   the window's own slow log (`slow.jsonl`, #4725). The bench's own setup (fifty chats started,
  *   a project opened) is left out, and a window that never wrote its log does not meet it.
@@ -211,10 +215,14 @@ describe("what the operator feels, with fifty chats busy", () => {
       manyPersonas(plane, PERSONAS);
     });
     await openFromTheStrip(many);
+    // The dialog is opened from an empty pane's New chat (#8340): the strip's `+` opens a tab of
+    // one empty pane and no dialog (#4758). One such tab, made before the clock starts, and the
+    // dialog opened from it each time: Escape leaves the empty pane under it as it was.
+    await pressOnly("New tab");
     const opens: number[] = [];
     from = Date.now();
     for (let n = 0; n < SAMPLES; n++) {
-      opens.push((await job<{ ms: number }>({ kind: "dialog open", press: "New tab" })).ms);
+      opens.push((await job<{ ms: number }>({ kind: "dialog open", press: "New chat" })).ms);
       await closeTheDialog();
     }
     phases.push({ name: "L14", from, to: Date.now() });
@@ -222,10 +230,18 @@ describe("what the operator feels, with fifty chats busy", () => {
     await closeTheProjectsOfItsOwn();
 
     // L15: every answer while a row was measured, read off the window's slow log.
-    results["L15 no late answers"] = {
-      ...lateAnswers(logWritten ? readFileSync(SLOW_LOG, "utf8") : undefined, phases),
-      phases,
-    };
+    const log = logWritten ? readFileSync(SLOW_LOG, "utf8") : undefined;
+    results["L15 no late answers"] = { ...lateAnswers(log, phases), phases };
+    // FS-W9 (#7899): each stall of L11's streaming and L12's switches named to its cause, from
+    // the log alone. Evidence, never a verdict: it carries no `met`. A Web Inspector timeline
+    // recorded over the same run is read beside it with `node tools/stall-causes.mjs`.
+    results[W9_CAUSES] =
+      log === undefined
+        ? { evidence: true, logWritten: false }
+        : {
+            evidence: true,
+            ...stallCauses(log, { phases: phases.filter(({ name }) => name !== "L14") }),
+          };
 
     // L17: the core's answers over the phases, taken before the chats are closed.
     const taken = await takeTheSummary();

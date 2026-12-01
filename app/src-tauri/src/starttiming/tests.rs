@@ -12,16 +12,18 @@ fn a_start_line_says_each_phase_as_the_time_since_the_one_before_it() {
     let asked = Instant::now();
     let mut clock = Clock::asked_at(asked, at(asked, 20_000));
     clock.passed(Phase::Ready, at(asked, 20_040));
-    clock.passed(Phase::Proxy, at(asked, 20_100));
-    clock.passed(Phase::Line, at(asked, 20_150));
-    clock.passed(Phase::Host, at(asked, 245_150));
+    clock.passed(Phase::Route, at(asked, 80_040));
+    clock.passed(Phase::Proxy, at(asked, 80_100));
+    clock.passed(Phase::Line, at(asked, 80_150));
+    clock.passed(Phase::Host, at(asked, 305_150));
 
-    let line = clock.line("chat 7", &Ok(7), at(asked, 245_200));
+    let line = clock.line("chat 7", &Ok(7), at(asked, 305_200));
 
+    // The forge route's minute is its own, and never the proxy's (#8408).
     assert_eq!(
         line,
-        "purlis: start of chat 7: 225200 ms after 20000 ms at the gate (ready +40, proxy +60, \
-         line +50, host +225000); live as chat 7"
+        "purlis: start of chat 7: 285200 ms after 20000 ms at the gate (ready +40, route +60000, \
+         proxy +60, line +50, host +225000); live as chat 7"
     );
 }
 

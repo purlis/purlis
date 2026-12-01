@@ -46,7 +46,7 @@ fn a_record_from_before_tabs_is_upgraded_at_the_launch_and_only_its_front_tab_st
         ..Record::default()
     };
 
-    chats.begin_put_back(&record, &|_| None);
+    chats.begin_put_back(&record, &|_| None, &|_| false);
 
     let layout = chats.layout().expect("the upgrade's layout");
     assert_eq!(
@@ -62,7 +62,7 @@ fn a_record_from_before_tabs_with_no_chat_is_one_empty_pane() {
     let project = tempfile::tempdir().expect("a project");
     let chats = chats_in(project.path());
 
-    chats.begin_put_back(&Record::default(), &|_| None);
+    chats.begin_put_back(&Record::default(), &|_| None, &|_| false);
 
     let layout = chats.layout().expect("the upgrade's layout");
     assert_eq!(layout.tabs.len(), 1);
@@ -96,7 +96,7 @@ fn a_relaunch_never_gives_a_chat_a_tab_its_record_did_not_keep() {
         ..Record::default()
     };
 
-    chats.begin_put_back(&record, &|_| None);
+    chats.begin_put_back(&record, &|_| None, &|_| false);
 
     assert_eq!(chats.layout(), Some(kept));
 }
@@ -122,7 +122,7 @@ fn the_front_tab_of_a_record_written_before_numbers_comes_back_in_front() {
         ..Record::default()
     };
 
-    chats.begin_put_back(&record, &|_| None);
+    chats.begin_put_back(&record, &|_| None, &|_| false);
 
     let front = chats.front().expect("a chat in front");
     let layout = chats.layout().expect("the upgrade's layout");

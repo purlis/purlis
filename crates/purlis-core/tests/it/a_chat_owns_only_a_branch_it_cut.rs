@@ -134,6 +134,7 @@ fn taking_a_free_folder_on_an_existing_branch_makes_it_no_ones_own() {
         id: CHAT.to_owned(),
         chat: Some(7),
         back: true,
+        title: None,
     }];
     piececlaim::take(
         &f.plane,
@@ -802,6 +803,7 @@ fn a_world_with(config: &Path, project: &Path, task: &Task) -> World {
                 piece: "work".to_owned(),
                 branch: Some(task.cut.to_owned()),
                 removed: None,
+                kept: Vec::new(),
             }),
         },
         brief: "do it".to_owned(),

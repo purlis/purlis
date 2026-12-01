@@ -609,6 +609,37 @@ const CONNECT_TLS_DOES: &str = "Reads the CA file, and checks that the machine's
 const CONNECT_DOES: &str = "Reads the key the machine shows, and keeps nothing. Nothing on it \
                             changes.";
 
+/// **Every word [`cause`] says**, each once: what a finding may be told by where its own words,
+/// which can name a host, a user or a path, may not go (#7865).
+pub const CAUSES: [&str; 26] = [
+    "no-such-name",
+    "no-answer",
+    "not-ssh",
+    "not-met",
+    "not-met-through",
+    "pool-pin-changed",
+    "sign-in-refused",
+    "no-engine",
+    "not-allowed",
+    "engine-silent",
+    "forwarding-refused",
+    "pool-engine-changed",
+    "needs-podman",
+    "tls-file",
+    "tls-not-signed",
+    "tls-expired",
+    "tls-wrong-name",
+    "tls-client-refused",
+    "tls-client-expired",
+    "unconfined",
+    "unsupported-architecture",
+    "disk-full",
+    "image-unreachable",
+    "kernel-short",
+    CONTEXT_MOVED,
+    "here",
+];
+
 /// **The cause of a finding**, the key the window draws its card by.
 #[must_use]
 pub fn cause(finding: &Finding) -> &'static str {
@@ -636,7 +667,8 @@ pub fn cause(finding: &Finding) -> &'static str {
         Finding::Unconfined { .. } => "unconfined",
         Finding::Architecture { .. } => "unsupported-architecture",
         Finding::DiskFull { .. } => "disk-full",
-        Finding::ImageUnreachable { .. } => "image-unreachable",
+        // The same check: the machine couldn't download the runner image (#8489).
+        Finding::ImageUnreachable { .. } | Finding::ImageLate { .. } => "image-unreachable",
         Finding::KernelShort { .. } => "kernel-short",
         Finding::ContextMoved { .. } => CONTEXT_MOVED,
         Finding::Here(_) => "here",
@@ -952,6 +984,15 @@ fn said_with_next(finding: &Finding) -> (String, Option<Action>) {
             format!(
                 "{host} couldn't download the runner image. Check that {host} can reach \
                  {registry}, then check again."
+            ),
+            check_again(),
+        ),
+        Finding::ImageLate { host, within } => (
+            format!(
+                "{host}'s download of the runner image didn't finish within {}, so purlis ended \
+                 it: it may be slow or stuck. Check again to carry on: the parts already \
+                 downloaded are kept.",
+                crate::askwait::how_long(*within)
             ),
             check_again(),
         ),
@@ -1557,6 +1598,8 @@ fn see_of(finding: &Finding, connect: &Connecting) -> Option<super::See> {
         Finding::KeyChanged { .. }
         | Finding::CaChanged { .. }
         | Finding::EngineChanged { .. }
+        // No read shows how far a download has got (#8489): Check again carries it on.
+        | Finding::ImageLate { .. }
         | Finding::Here(_) => None,
     }
 }

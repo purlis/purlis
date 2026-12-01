@@ -2311,7 +2311,8 @@ fn containing_project_settings_on_a_chat_waiting_on_its_own_shell_tells_it_the_s
 
     let again = held
         .contain_project_settings(steward)
-        .expect("it starts again on its conversation, now");
+        .expect("it starts again on its conversation, now")
+        .expect("a chat not hibernated is restarted");
 
     told_its_shell_ended(&host, steward, again);
 }
@@ -2378,4 +2379,264 @@ fn after_the_lapse_a_move_goes_ahead_and_the_moved_chat_is_told_its_shell_ended(
         .expect("the new run takes its place");
 
     told_its_shell_ended(&host, steward, again);
+}
+
+/// `config` keeps pool `first` and its runners named `runners`, and records chat `chat` of
+/// `root` as started on that pool's runner `first-old` (#8471).
+fn chat_recorded_on_a_runner(config: &Path, root: &Path, chat: u32, runners: &[&str]) {
+    use std::os::unix::fs::PermissionsExt as _;
+    const IMAGE: &str = "ghcr.io/purlis/purlis-runner@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    purlis_core::machine::update(config, |store| {
+        store.remember(root, 1);
+        store.keep_chat_on_pool(
+            root,
+            chat,
+            purlis_core::machine::ChatOnPool {
+                pool: "first".to_owned(),
+                workspace: "alpha".to_owned(),
+                runner: Some("first-old".to_owned()),
+            },
+        );
+    })
+    .unwrap();
+    let rows: Vec<serde_json::Value> = runners
+        .iter()
+        .map(|name| {
+            serde_json::json!({
+                "name": name,
+                "pool": "docker",
+                "container": "a".repeat(64),
+                "image": IMAGE,
+                "user": "10001:10001",
+                "home": "/home/purlis",
+                "device": "01JB0RUNNER0000000000000000",
+                "key": "12".repeat(32),
+                "paired": 1,
+                "of": "first",
+            })
+        })
+        .collect();
+    let path = purlis_core::machine::dir(config).join(purlis_core::machine::RUNNERS_FILE);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        serde_json::json!({
+            "version": 1,
+            "pools": [{ "name": "first", "kind": "docker", "image": IMAGE }],
+            "runners": rows,
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+/// `first-old`, the runner chat records name in [`chat_recorded_on_a_runner`], left behind on
+/// another Docker engine (#6270, `runners-left.json`). Answers its home volume.
+fn its_runner_left_behind(config: &Path) -> String {
+    use std::os::unix::fs::PermissionsExt as _;
+    const IMAGE: &str = "ghcr.io/purlis/purlis-runner@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let path = purlis_core::machine::dir(config).join(purlis_core::runners::left::FILE);
+    std::fs::write(
+        &path,
+        serde_json::json!({
+            "version": 1,
+            "runners": [{
+                "name": "first-old",
+                "pool": "first",
+                "container": "b".repeat(64),
+                "image": IMAGE,
+                "user": "10001:10001",
+                "home": "/home/purlis",
+                "engine": "ABCD:EFGH",
+                "since": 1,
+            }],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    purlis_core::runners::left::read(config).unwrap()[0].volume()
+}
+
+/// **A plain chat whose runner was left behind while its project was closed says so, at that
+/// launch and every one after** (#8509): it is put back unstarted (#8473), and its pane names that
+/// runner's home, where its conversation still is, rather than saying it went with its runner.
+#[test]
+fn a_plain_chat_whose_runner_was_left_behind_says_so_at_every_launch() {
+    let config = tempfile::tempdir().unwrap();
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, steward) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    let at_quit = quits(&held);
+    chat_recorded_on_a_runner(config.path(), &plane.root, steward, &["first-new"]);
+    let home = its_runner_left_behind(config.path());
+    let first = Pretend::default();
+    let next = planes_on(&first).keeping_pools_in(Some(config.path().to_path_buf()));
+    let (_again, held, _opened) = reopens(
+        &plane,
+        (host, planes, held),
+        &next,
+        Ok(at_quit),
+        Choice::ReopenAll,
+    );
+    assert!(first.asked().is_empty(), "nothing is started for it");
+    let lost = held.lost_with_the_host().of(steward).expect("it ended");
+    assert_eq!(
+        lost.left_behind_in.as_deref(),
+        Some(home.as_str()),
+        "{lost:?}"
+    );
+    assert!(!lost.resumable, "with no Resume");
+    quits(&held);
+    // What that launch's settle did: the record of it on the pool is out.
+    purlis_core::machine::update(config.path(), |store| {
+        store.leave_chat_on_pool(&plane.root, steward);
+    })
+    .unwrap();
+
+    let second = Pretend::default();
+    let after = planes_on(&second).keeping_pools_in(Some(config.path().to_path_buf()));
+    let (_again, held, _opened) = reopens(
+        &plane,
+        (first, next, held),
+        &after,
+        purlis_core::reopen::read_or_refusal(&plane.root),
+        Choice::ReopenAll,
+    );
+
+    assert!(second.asked().is_empty(), "nothing is started for it");
+    let lost = held.lost_with_the_host().of(steward).expect("it ended");
+    assert_eq!(
+        lost.left_behind_in.as_deref(),
+        Some(home.as_str()),
+        "still left behind, not gone: {lost:?}"
+    );
+    assert_eq!(
+        held.chats().unresumable(steward),
+        Some(crate::chats::Unresumable::RunnerLeftBehindBeforeThisLaunch)
+    );
+}
+
+/// **A plain chat whose pool's runner went while its project was not held comes back ended with
+/// its runner** (#8471): its conversation went with that runner, so the launch starts nothing for
+/// it, and its pane says it ended with its runner, with no Resume (#4350).
+#[test]
+fn a_plain_chat_whose_runner_went_while_closed_comes_back_ended_with_it_and_is_not_started() {
+    let config = tempfile::tempdir().unwrap();
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, steward) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    let at_quit = quits(&held);
+    chat_recorded_on_a_runner(config.path(), &plane.root, steward, &["first-new"]);
+
+    let relaunched = Pretend::default();
+    let next = planes_on(&relaunched).keeping_pools_in(Some(config.path().to_path_buf()));
+    let (_again, held, opened) = reopens(
+        &plane,
+        (host, planes, held),
+        &next,
+        Ok(at_quit),
+        Choice::ReopenAll,
+    );
+
+    assert!(relaunched.asked().is_empty(), "nothing is started for it");
+    assert_eq!(
+        opened.iter().map(|open| open.session).collect::<Vec<_>>(),
+        [steward],
+        "it comes back"
+    );
+    let lost = held
+        .lost_with_the_host()
+        .of(steward)
+        .expect("it is said to have ended");
+    assert!(lost.with_the_runner, "ended with its runner");
+    assert!(!lost.resumable, "with no Resume");
+    let board = held.hooks().shared_board();
+    assert_eq!(
+        crate::hooks::held_board(&board).state(steward),
+        purlis_core::state::State::Failed,
+        "its run ended"
+    );
+}
+
+/// **A plain chat whose runner is still kept is started on its conversation as before** (#8471).
+#[test]
+fn a_plain_chat_whose_runner_is_still_kept_is_started_again_at_a_launch() {
+    let config = tempfile::tempdir().unwrap();
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, steward) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    let at_quit = quits(&held);
+    chat_recorded_on_a_runner(config.path(), &plane.root, steward, &["first-old"]);
+
+    let relaunched = Pretend::default();
+    let next = planes_on(&relaunched).keeping_pools_in(Some(config.path().to_path_buf()));
+    let (_again, held, _opened) = reopens(
+        &plane,
+        (host, planes, held),
+        &next,
+        Ok(at_quit),
+        Choice::ReopenAll,
+    );
+
+    assert_eq!(relaunched.asked().len(), 1, "it is started again");
+    assert!(held.lost_with_the_host().of(steward).is_none());
+}
+
+/// **A plain chat put back ended with its runner stays ended at the launch after** (#8471): that
+/// launch's settle takes the record of it on its pool out, as its pool's new runner says it runs
+/// nothing of the kind, and the mark its record holds is what still says it ended.
+#[test]
+fn a_plain_chat_ended_with_its_runner_stays_ended_at_the_launch_after() {
+    let config = tempfile::tempdir().unwrap();
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, steward) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    let at_quit = quits(&held);
+    chat_recorded_on_a_runner(config.path(), &plane.root, steward, &["first-new"]);
+    let first = Pretend::default();
+    let next = planes_on(&first).keeping_pools_in(Some(config.path().to_path_buf()));
+    let (_again, held, _opened) = reopens(
+        &plane,
+        (host, planes, held),
+        &next,
+        Ok(at_quit),
+        Choice::ReopenAll,
+    );
+    quits(&held);
+    // What that launch's settle did (`RoutedSessions::settle_what_was_kept`): the new runner runs
+    // no such chat, so the record of it on the pool is out.
+    purlis_core::machine::update(config.path(), |store| {
+        store.leave_chat_on_pool(&plane.root, steward);
+    })
+    .unwrap();
+
+    let second = Pretend::default();
+    let after = planes_on(&second).keeping_pools_in(Some(config.path().to_path_buf()));
+    let (_again, held, opened) = reopens(
+        &plane,
+        (first, next, held),
+        &after,
+        // As the app reads it: what the quit wrote, mark and all.
+        purlis_core::reopen::read_or_refusal(&plane.root),
+        Choice::ReopenAll,
+    );
+
+    assert!(second.asked().is_empty(), "nothing is started for it");
+    assert_eq!(
+        opened.iter().map(|open| open.session).collect::<Vec<_>>(),
+        [steward],
+        "it comes back"
+    );
+    let lost = held
+        .lost_with_the_host()
+        .of(steward)
+        .expect("it is said to have ended");
+    assert!(lost.with_the_runner, "ended with its runner");
+    assert!(!lost.resumable, "with no Resume");
 }

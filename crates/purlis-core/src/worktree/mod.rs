@@ -41,12 +41,41 @@ fn base_key(branch: &str) -> String {
 /// The branch `branch` was cut from, as the clone at `clone` recorded it: one value, a name
 /// purlis would hand git, and not a detached commit. `None` otherwise.
 pub fn recorded_base(clone: &Path, branch: &str) -> Option<String> {
-    let recorded = git::run(
+    match recorded_base_of(clone, branch) {
+        RecordedBase::Base(base) => Some(base),
+        RecordedBase::None | RecordedBase::Unread => None,
+    }
+}
+
+/// **What the clone records of the branch `branch` was cut from**, where telling "none" from
+/// "cannot be read" decides whether the branch may be deleted (D9.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecordedBase {
+    /// git says no base is recorded: its `config` answers 1 and nothing else.
+    None,
+    /// One base, a name purlis would hand git.
+    Base(String),
+    /// git did not answer, or the record holds two values, a detached commit or a name purlis
+    /// would not hand git: nothing can be said the branch reached.
+    Unread,
+}
+
+/// [`RecordedBase`] of `branch` in the clone at `clone`.
+pub fn recorded_base_of(clone: &Path, branch: &str) -> RecordedBase {
+    let Ok(recorded) = git::run(
         clone,
         &["config", "--get-all", &base_key(branch)],
         git::READ,
-    )
-    .ok()?;
+    ) else {
+        return RecordedBase::Unread;
+    };
+    if recorded.code == Some(1) && recorded.out.trim().is_empty() && recorded.err.trim().is_empty()
+    {
+        return RecordedBase::None;
+    }
+    if !recorded.ok() {
+        return RecordedBase::Unread;
+    }
     let values: Vec<&str> = recorded
         .out
         .lines()
@@ -55,9 +84,9 @@ pub fn recorded_base(clone: &Path, branch: &str) -> Option<String> {
         .collect();
     match values.as_slice() {
         [base] if !base.starts_with(DETACHED_PREFIX) && name::branch_name_ok(base).is_ok() => {
-            Some((*base).to_owned())
+            RecordedBase::Base((*base).to_owned())
         }
-        _ => None,
+        _ => RecordedBase::Unread,
     }
 }
 
@@ -674,7 +703,11 @@ pub enum Dirt {
 /// same answer: a workspace that deleted a worktree `wt remove` would have refused over is
 /// charter#91 again, one command along.
 pub fn dirt_of(tree: &Path) -> Dirt {
-    dirt(tree)
+    match changes(tree) {
+        Some(changes) if changes.is_empty() => Dirt::Clean,
+        Some(_) => Dirt::Dirty,
+        None => Dirt::Unknown,
+    }
 }
 
 /// How many commits this tree holds that no other ref reaches, or `None` when git would not
@@ -688,17 +721,95 @@ pub fn unique_commits_of(tree: &Path, branch: Option<&str>) -> Option<u32> {
 
 /// The paths `git status --porcelain` reports, as it prints them (`?? new.txt`, ` M a.rs`),
 /// or `None` when git could not say — [`Dirt`]'s three states, with the dirt spelled out.
+/// What a branch moved under the folder reads as is set aside ([`but_the_move`]).
 fn changes(tree: &Path) -> Option<Vec<String>> {
     match git::run(tree, &["status", "--porcelain"], git::READ) {
-        Ok(seen) if seen.ok() => Some(
+        Ok(seen) if seen.ok() => Some(but_the_move(
+            tree,
             seen.out
                 .lines()
                 .filter(|l| !l.trim().is_empty())
                 .map(str::to_string)
                 .collect(),
-        ),
+        )),
         _ => None,
     }
+}
+
+/// How far back along HEAD's first parents [`moved_from`] looks for the commit a folder still
+/// holds: a branch the steward moves ahead under a folder moves by a fix or a few, and the
+/// bound keeps one read of a folder to a fixed number of git calls whatever the history
+/// behind it.
+const HELD_WITHIN: &str = "16";
+
+/// **The commit a folder still holds where its branch was moved ahead under it** (#8089): the
+/// nearest ancestor of HEAD, within [`HELD_WITHIN`] first parents, whose tree the folder's
+/// index reads exactly as, where the branch has since been moved from outside the folder
+/// (`git update-ref` in the clone, as the steward lands a fix) to a commit after it. `None`
+/// otherwise, and where git would not say.
+///
+/// The folder's HEAD reflog is not asked: whether it holds an entry, and what `HEAD@{0}`
+/// names, differ between git versions and `core.logAllRefUpdates` (#8097: Apple git 2.39
+/// found the commit there and the Linux runner's git did not). The index is what the folder
+/// holds, so it is compared itself, by reads only: `git write-tree` would take the folder's
+/// `index.lock` and rewrite its index, under a chat that may be committing there. That the
+/// commit is an ancestor of HEAD is what makes setting the move aside sound: every file the
+/// index holds is then in a commit the branch reaches, and [`unique_commits`] still guards
+/// the branch's own commits.
+fn moved_from(tree: &Path) -> Option<String> {
+    let answered = |args: &[&str]| {
+        git::run(tree, args, git::READ)
+            .ok()
+            .filter(git::Run::ok)
+            .map(|run| run.line().trim().to_owned())
+    };
+    // Exit 0 only where the index and that commit's tree are the same; 1 where they differ,
+    // and anything else where git could not say, which is not "the same".
+    let index_reads_as = |commit: &str| answered(&["diff", "--cached", "--quiet", commit, "--"]);
+    // An index that reads as HEAD has no line to set aside: one call, not the walk.
+    if index_reads_as("HEAD").is_some() {
+        return None;
+    }
+    let ancestors = answered(&[
+        "log",
+        "--first-parent",
+        "--max-count",
+        HELD_WITHIN,
+        "--format=%H",
+        "HEAD^{commit}",
+        "--",
+    ])?;
+    // The first line is HEAD itself, which the index does not read as.
+    ancestors
+        .lines()
+        .skip(1)
+        .map(str::trim)
+        .filter(|commit| !commit.is_empty())
+        .find(|commit| index_reads_as(commit).is_some())
+        .map(str::to_owned)
+}
+
+/// `lines` of `git status --porcelain` in `tree`, less **what only its branch's move under it
+/// put there** (#8089): where [`moved_from`] finds the folder's index reading exactly as an
+/// ancestor of HEAD, a line that differs only between the index and HEAD (`M  a.rs`,
+/// `D  b.rs`) is that move and nothing else. An edit in the working tree, a new file and a
+/// conflict each keep their line, as does every line where the index is anything else.
+pub(crate) fn but_the_move(tree: &Path, lines: Vec<String>) -> Vec<String> {
+    let only_staged = |line: &String| {
+        let mut marks = line.chars();
+        matches!(
+            (marks.next(), marks.next()),
+            (Some(staged), Some(' ')) if !matches!(staged, ' ' | '?' | '!')
+        )
+    };
+    // The walk runs only where there is a line it could set aside.
+    if !lines.iter().any(only_staged) || moved_from(tree).is_none() {
+        return lines;
+    }
+    lines
+        .into_iter()
+        .filter(|line| !only_staged(line))
+        .collect()
 }
 
 fn dirt(tree: &Path) -> Dirt {
@@ -1246,7 +1357,52 @@ fn remove_present(
 
     if !force {
         guard(path, piece, branch.as_deref(), branch_stays)?;
+        // A folder whose branch moved ahead under it (#8089) is put back on the commit it
+        // holds, detached, so git's own guard below reads it as it is: clean, or with
+        // whatever was edited since the look above, which git then refuses over (the checkout
+        // carries such an edit, and the folder is left there, detached at that commit). The
+        // branch stays where it was moved.
+        if let Some(held) = moved_from(path) {
+            let back = git::run(
+                path,
+                &["checkout", "--quiet", "--detach", &held, "--"],
+                git::WRITES_INDEX,
+            )?;
+            if !back.ok() {
+                return Err(Refusal::Stuck {
+                    what: "checkout".into(),
+                    terminal: format!(
+                        "{}\nThe branch of '{piece}' was moved ahead under its folder, and git \
+                         would not put the folder back on the commit it holds, so nothing was \
+                         removed",
+                        back.err.trim()
+                    ),
+                    window: format!(
+                        "The branch of '{piece}' was moved ahead under its folder, and git would \
+                         not put the folder back on the commit it holds, so nothing was removed."
+                    ),
+                });
+            }
+        }
     }
+
+    // Read before the folder goes, so a commit made after it keeps the branch (#8048).
+    let tip = branch.as_deref().filter(|_| delete_branch).and_then(|b| {
+        git::run(
+            clone,
+            &[
+                "rev-parse",
+                "--verify",
+                "-q",
+                &format!("{}^{{commit}}", name::as_ref(b)),
+            ],
+            git::READ,
+        )
+        .ok()
+        .filter(git::Run::ok)
+        .map(|run| run.out.trim().to_owned())
+        .filter(|sha| !sha.is_empty())
+    });
 
     let mut argv = vec!["worktree", "remove"];
     if force {
@@ -1264,11 +1420,15 @@ fn remove_present(
         });
     }
 
+    // By the one delete function (design §3.1): forced, at the tip it was at; else only where
+    // that tip reached its recorded base, its upstream or the clone's HEAD, as `-d` asked.
     let mut branch_deleted = false;
-    if let (true, Some(b)) = (delete_branch, &branch) {
-        let flag = if force { "-D" } else { "-d" };
-        branch_deleted =
-            git::run(clone, &["branch", flag, "--", b], git::READ).is_ok_and(|seen| seen.ok());
+    if let (Some(b), Some(tip)) = (&branch, &tip)
+        && (force || standing::reached(clone, b, tip))
+        && let Some(id) = standing::removal_id()
+    {
+        branch_deleted = standing::drop_in_clone(clone, b, tip, id, &mut standing::patiently())
+            == standing::Dropped::Deleted;
     }
     Ok(Removed {
         branch,
@@ -1416,6 +1576,9 @@ pub struct Piece {
     pub path: PathBuf,
     pub branch: Option<String>,
     pub prunable: Option<String>,
+    /// git's lock on its registration (`git worktree lock`), with the reason it gives, empty
+    /// where it gives none; `None` where it is not locked (C45).
+    pub locked: Option<String>,
     /// Whether charter's harness layer is in this tree.
     ///
     /// Since M1.x a worktree charter cuts is wired as it is cut, so `false` is no longer the
@@ -1480,6 +1643,7 @@ pub fn list(plane: &Path, ws: &str, repo: &str) -> Result<Vec<Piece>, Refusal> {
             path: row.path,
             branch: row.branch,
             prunable: row.prunable,
+            locked: row.locked,
             wired,
         });
     }

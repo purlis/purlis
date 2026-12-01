@@ -5,7 +5,7 @@
 // repository as it is. Run with `node --test tools/`.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { test } from "node:test";
@@ -35,6 +35,7 @@ import {
   storiesBrowsers,
   webParts,
 } from "./ci-scope.mjs";
+import { sourceOf } from "./fixture-images.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const CI_TOOLS = new Set(["coldstart-linux.sh", "ci-scope.mjs", "no-orphans.sh"]);
@@ -516,9 +517,11 @@ const WALK_ONLY_CODE = {
   "crates/purlis-core/tests/it/a_held_ci_push_is_read_in_a_quarantine_never_from_the_chat_clone.rs":
     "crates/ and app/src-tauri/ Rust sources",
   "crates/purlis-core/src/doctor/shadowed/tests.rs": "a plane's docs/; purlis's own is exempt",
+  "crates/purlis-core/tests/it/each_repos_model_type_is_defined_once_in_core.rs":
+    "crates/purlis-core/src and app/src-tauri/src Rust",
   "crates/purlis-core/tests/it/every_named_limit_on_a_runners_path_is_sorted.rs":
     "crates/ and app/src-tauri/ Rust",
-  "crates/purlis-core/tests/it/five_unsafe_blocks.rs": "crates/ and app/src-tauri/ Rust",
+  "crates/purlis-core/tests/it/six_unsafe_blocks.rs": "crates/ and app/src-tauri/ Rust",
   "crates/purlis-core/tests/it/only_the_resolver_builds_the_native_transport.rs": "shipped Rust",
   "crates/purlis-core/tests/it/only_the_updater_and_report_name_charters_own_address.rs":
     "shipped Rust",
@@ -1085,6 +1088,7 @@ test("Pool setup's walks on Docker and on a kind cluster run on a pull request t
     "tests/kind-cluster/up.sh",
     ".github/actions/kind/action.yml",
     "operator/e2e/kind-node.txt",
+    "operator/build-here.sh",
     "operator/src/lib.rs",
     "operator/deploy/crds.yaml",
     "operator/vendor/agent-sandbox/v1.0.6/kustomization.yaml",
@@ -1126,6 +1130,98 @@ test("Pool setup's walks on Docker and on a kind cluster run on a pull request t
     ci.slice(ci.indexOf("\n  changes:\n"), ci.indexOf("\n  rust:\n")),
     /\bpool-setup: \$\{\{ steps\.scope\.outputs\.pool-setup \}\}/,
   );
+});
+
+// **What Pool setup's run reads, found from the run itself** (#8457): the steps of the scenario
+// legs that only Pool setup's leg runs (`if: ... matrix.pool`), each repository path they name,
+// and what those name in turn: a script or composite action they run, the `npm run` script they
+// start, a tool's relative imports, and, for an image manifest (`fixture-images.mjs`'s), every
+// file a fixture's image is built from, as the tool itself reads it (`sourceOf`). Only tracked
+// files count, so a path the run writes (`operator/target/...`) is never one; a folder named
+// counts as every file in it. Comment lines are not read: a path a comment mentions is not run.
+function poolSetupReads() {
+  const tracked = git("ls-files");
+  const trackedSet = new Set(tracked);
+  const uncommented = (text) =>
+    text
+      .split("\n")
+      .filter((line) => !/^\s*(#|\/\/)/.test(line))
+      .join("\n");
+  const named = (text, base = "") =>
+    [...uncommented(text).matchAll(/(?:\.\/)?([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.@-]+)+)/g)].map((m) =>
+      posix.normalize(posix.join(base, m[1])),
+    );
+  const filesOf = (path) =>
+    trackedSet.has(path) ? [path] : tracked.filter((file) => file.startsWith(`${path}/`));
+
+  const ci = read(".github/workflows/ci.yml");
+  const from = ci.indexOf("    steps: &scenario-steps\n");
+  const rest = ci.slice(from);
+  const block = rest.slice(0, rest.search(/\n  [a-z][a-z0-9-]*:\n/));
+  const steps = block.split(/\n      - /).filter((step) => /^\s*if: .*(?<!!)\bmatrix\.pool\b/m.test(step));
+  assert.ok(steps.length > 0, "the scenario legs have steps only Pool setup's leg runs");
+
+  const found = new Set();
+  const queue = [];
+  const add = (paths) => {
+    for (const path of paths)
+      for (const file of filesOf(path))
+        if (!found.has(file)) {
+          found.add(file);
+          queue.push(file);
+        }
+  };
+  const scripts = JSON.parse(read("app/package.json")).scripts;
+  for (const step of steps) {
+    add(named(step));
+    const dir = /^\s*working-directory: (\S+)$/m.exec(step)?.[1] ?? "";
+    for (const [, script] of uncommented(step).matchAll(/\bnpm run (\S+)/g))
+      if (dir === "app" && scripts[script]) add(named(scripts[script], "app"));
+  }
+  while (queue.length > 0) {
+    const file = queue.shift();
+    const text = read(file);
+    if (/\.(sh|mjs)$/.test(file) || /^\.github\/actions\/[^/]+\/action\.ya?ml$/.test(file)) add(named(text));
+    if (file.endsWith(".mjs"))
+      for (const [, spec] of text.matchAll(/\bfrom\s+"(\.{1,2}\/[^"]+)"/g))
+        add([posix.normalize(posix.join(posix.dirname(file), spec))]);
+    if (file.endsWith(".json")) {
+      let fixtures;
+      try {
+        fixtures = JSON.parse(text).fixtures;
+      } catch {
+        fixtures = undefined;
+      }
+      if (fixtures && typeof fixtures === "object")
+        for (const fixture of Object.values(fixtures)) {
+          const reads = [];
+          sourceOf(fixture, (path) => (reads.push(path), read(path)));
+          add(reads);
+        }
+    }
+  }
+  return [...found].sort();
+}
+
+test("a pull request that changes anything Pool setup's run reads runs Pool setup", () => {
+  const reads = poolSetupReads();
+  // The walk is held to finding what it is for, so a change to how the run is written cannot
+  // leave it finding nothing and passing.
+  for (const path of [
+    "tests/kind-cluster/up.sh",
+    "operator/build-here.sh",
+    "runner-image/build-here.sh",
+    "runner-image/base.json",
+    "runner-image/Dockerfile",
+    "tools/fixture-images.mjs",
+    "tests/parity/fixture-images.json",
+    "tests/remote-docker/sshd.Dockerfile",
+    "app/e2e/wdio.pool.conf.ts",
+    ".github/actions/kind/action.yml",
+  ])
+    assert.ok(reads.includes(path), `the walk finds ${path}`);
+  const missed = reads.filter((path) => !gatesOf({ event: "pull_request", paths: [path] })["pool-setup"]);
+  assert.deepEqual(missed, [], "every file Pool setup's run reads is in its gate (GATES[\"pool-setup\"])");
 });
 
 test("a draft pull request runs no macOS job but app builds, and marking it ready starts the run that does", () => {
@@ -1432,6 +1528,77 @@ test("a pull request that asks for baselines runs Chromium's stories as well; a 
     "webkit",
   ]);
 });
+
+test("a_pull_request_that_changes_a_story_runs_both_browsers", () => {
+  // R-620, D24.13: the queue draws no baselines, so a story's own pull request draws Chromium's.
+  const both = ["chromium", "webkit"];
+  const pr = (paths) => storiesBrowsers({ event: "pull_request", paths });
+  assert.deepEqual(pr(["app/src/ui/list/List.stories.tsx"]), both);
+  assert.deepEqual(pr(["app/src/__screenshots__/List.stories.tsx/list-one_purlis_dark-chromium-linux.png"]), both);
+  assert.deepEqual(pr(["app/src/ui/list/__screenshots__/List.stories.tsx/x-webkit-linux.png"]), both);
+  assert.deepEqual(pr(["app/src/ui/list/List.tsx", "app/src/Settings.stories.tsx"]), both);
+  assert.deepEqual(pr(["app/src/ui/list/List.tsx"]), ["webkit"]);
+  assert.deepEqual(pr([]), ["webkit"]);
+  // Neither a story's neighbour nor a folder that only ends in the name counts.
+  assert.deepEqual(pr(["app/src/ui/list/List.stories.test.tsx", "docs/__screenshots__.md"]), ["webkit"]);
+  assert.deepEqual(pr(["tools/fixtures/x.stories.tsx"]), ["webkit"]);
+  // A path is in the diff whether it was added, changed or deleted (`--name-status`), so a
+  // deleted story counts: its baselines go too.
+  assert.deepEqual(
+    storiesBrowsers({ event: "pull_request", labels: "bug", paths: ["app/src/Gone.stories.tsx"] }),
+    both,
+  );
+  // The queue, main, the nightly run and a label answer as before, whatever the paths.
+  for (const event of ["merge_group", "push", "schedule", "workflow_dispatch"]) {
+    assert.deepEqual(storiesBrowsers({ event, paths: ["app/src/ui/list/List.tsx"] }), both, event);
+  }
+});
+
+test("the tool says both browsers for a pull request whose diff holds a story, from the paths git gives it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ci-scope-story-paths-"));
+  try {
+    storyPathsRun(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function storyPathsRun(dir) {
+  const git = (...args) => execFileSync("git", args, { cwd: dir, stdio: "pipe", encoding: "utf8" });
+  git("init", "-q", "-b", "main");
+  git("config", "user.email", "t@example.invalid");
+  git("config", "user.name", "t");
+  git("config", "commit.gpgsign", "false");
+  mkdirSync(join(dir, "app/src"), { recursive: true });
+  writeFileSync(join(dir, "app/src/List.tsx"), "1\n");
+  writeFileSync(join(dir, "app/src/List.stories.tsx"), "1\n");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  const browsersAfter = (file) => {
+    writeFileSync(join(dir, file), "2\n");
+    git("commit", "-qam", file);
+    const out = join(dir, `out-${file.replaceAll("/", "-")}`);
+    execFileSync("node", [join(ROOT, "tools/ci-scope.mjs"), "pull_request", "HEAD~1", "false", ""], {
+      cwd: dir,
+      env: { ...process.env, GITHUB_OUTPUT: out },
+      stdio: "pipe",
+    });
+    return readFileSync(out, "utf8").split("\n").find((l) => l.startsWith("stories-browsers="));
+  };
+  assert.equal(browsersAfter("app/src/List.tsx"), 'stories-browsers=["webkit"]');
+  assert.equal(browsersAfter("app/src/List.stories.tsx"), 'stories-browsers=["chromium","webkit"]');
+  // A change that cannot be read runs every job, and so both browsers.
+  const out = join(dir, "out-unread");
+  execFileSync("node", [join(ROOT, "tools/ci-scope.mjs"), "pull_request", "no-such-base", "false", ""], {
+    cwd: dir,
+    env: { ...process.env, GITHUB_OUTPUT: out },
+    stdio: "pipe",
+  });
+  assert.equal(
+    readFileSync(out, "utf8").split("\n").find((l) => l.startsWith("stories-browsers=")),
+    'stories-browsers=["chromium","webkit"]',
+  );
+}
 
 test("the tool says the browsers from the labels it is handed, and the action and stories.yml pass and use them", () => {
   const dir = mkdtempSync(join(tmpdir(), "ci-scope-labels-"));

@@ -18,11 +18,11 @@
 use std::sync::Arc;
 
 use super::{
-    Asked, HeldActs, HeldForge, Recorded, Refused, Requested, Trees, WorkflowCredential, World,
-    said,
+    Act, Asked, HeldActs, HeldForge, Recorded, Refused, Requested, Trees, WorkflowCredential,
+    World, said,
 };
 use crate::forge::proxy::{ChatId, HeldSink};
-use crate::mergehold::{Repo, Request};
+use crate::mergehold::{HeadSha, Repo, Request};
 
 /// The forge and the clone a held act of one repo reads, owned for one ask.
 pub struct OwnedWorld {
@@ -58,6 +58,13 @@ pub trait HeldContext: Send + Sync {
     fn world(&self, session: u32, repo: &Repo) -> Result<OwnedWorld, String>;
     /// A merge of `request`: raised on the merge hold, and the sentence the chat is told.
     fn merge(&self, chat: &ChatId, request: &Request) -> String;
+    /// **The person's press of chat `session`'s CI-file push `act` published `published`**
+    /// (#8273): the app brings the chat's branch to it where it is the push approved
+    /// ([`super::published_as_approved`]), and says what it did. `None` where nothing is to be
+    /// said; the default does nothing.
+    fn pushed(&self, _session: u32, _act: &Act, _published: &HeadSha) -> Option<String> {
+        None
+    }
 }
 
 /// **Where the person is asked** (#7685): the window's Asks, told of each held act as it waits.
@@ -116,6 +123,22 @@ impl HeldSink for Handoff {
             Ok(world) => world,
             Err(why) => return not_asked(Refused::Forge(why)),
         };
+        let now = self.context.now();
+        self.held.expire(now);
+        // How the chat's last ask of this act ended comes first (#7691): it is never told only
+        // that the person is asked, or why nobody was, as if the last ask had never been.
+        let before = self
+            .held
+            .take_ended(session, requested, now)
+            .map_or(String::new(), |ended| format!("{} ", ended.line()));
+        format!("{before}{}", self.asked(&world, session, requested))
+    }
+}
+
+impl Handoff {
+    /// What the chat is told of asking `requested` now.
+    fn asked(&self, world: &OwnedWorld, session: u32, requested: &Requested) -> String {
+        let not_asked = |why: Refused| said::not_asked(requested, &why);
         let asked = self.held.ask(
             &world.as_world(),
             session,

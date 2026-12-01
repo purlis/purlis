@@ -68,6 +68,9 @@ pub struct Live {
     /// Whether its program runs here now. Not yet: it is restoring after a restart, or waiting
     /// to start again, and whether it still works cannot be told.
     pub back: bool,
+    /// Its title, as the window shows it, where the app knows it: chat-chosen text, so it is
+    /// data, said only through [`crate::finished::held`]'s cleaning (D28.14).
+    pub title: Option<String>,
 }
 
 /// What a chat would do in a branch folder, as a refusal names it.
@@ -80,6 +83,8 @@ pub enum Act {
     Remove,
     /// Any of the three: what a dispatch into a held folder is warned of.
     Write,
+    /// The folder declared done or abandoned for a chat by the app (#8357).
+    Declare,
 }
 
 impl Act {
@@ -90,6 +95,7 @@ impl Act {
             Self::Push => "push",
             Self::Remove => "remove",
             Self::Write => "commit, update or push",
+            Self::Declare => "declare done or abandoned",
         }
     }
 }
@@ -112,6 +118,9 @@ struct Holder {
     /// The number its claim was logged under, where it reads as one.
     number: Option<u32>,
     persona: Option<String>,
+    /// Whether its claim is a chat's cut the app fetched first, so the chat originated the
+    /// folder's branch name (#8356).
+    originated: bool,
 }
 
 /// Who holds the branch folder `at` by its workspace's piece log, read in order:
@@ -151,6 +160,7 @@ fn holder_in(plane: &Path, at: &Located, events: &[Value]) -> Option<Holder> {
                         id,
                         number: text(e, "session").and_then(|n| n.parse().ok()),
                         persona: text(e, "persona"),
+                        originated: e.get("originated") == Some(&Value::Bool(true)),
                     });
                 }
             }
@@ -262,38 +272,77 @@ pub fn held_open(
     me: Option<&str>,
     live: Option<&[Live]>,
 ) -> Option<String> {
+    claim_hold(plane, at, me, live).map(Hold::why)
+}
+
+/// **How a chat's claim holds a branch folder** ([`claim_hold`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Hold {
+    /// A chat known to be open holds it by its claim: the reason as a clause, and the chat by
+    /// its number and its title, where the app said them.
+    Chat {
+        why: String,
+        number: Option<u32>,
+        title: Option<String>,
+    },
+    /// A chat may hold it, and which, or whether it is open, cannot be told: the reason as a
+    /// clause.
+    NotKnown(String),
+}
+
+impl Hold {
+    /// The reason, as a clause: [`held_open`]'s answer.
+    pub(crate) fn why(self) -> String {
+        match self {
+            Self::Chat { why, .. } | Self::NotKnown(why) => why,
+        }
+    }
+}
+
+/// [`held_open`], with the holding chat where it is known open (R-026).
+pub(crate) fn claim_hold(
+    plane: &Path,
+    at: &Located,
+    me: Option<&str>,
+    live: Option<&[Live]>,
+) -> Option<Hold> {
     let (events, unread) = pieces::events_read(plane, &at.workspace);
     if !unread.is_empty() {
-        return Some(format!(
+        return Some(Hold::NotKnown(format!(
             "a chat may hold it, and purlis could not read the workspace's claims in {}: check \
              those files can be read, then try again",
             crate::finished::quoted(&unread)
-        ));
+        )));
     }
     let holder = holder_in(plane, at, &events)?;
     let chat = |number: Option<u32>| match number {
         Some(number) => format!("chat {number}"),
         None => "a chat".to_owned(),
     };
+    let open = live.and_then(|live| live.iter().find(|one| one.id == holder.id));
+    let known = |why: String| Hold::Chat {
+        why,
+        number: open.and_then(|one| one.chat).or(holder.number),
+        title: open.and_then(|one| one.title.clone()),
+    };
     if me == Some(holder.id.as_str()) {
-        return Some(
+        return Some(known(
             "this chat holds it and has declared neither done nor abandoned: run `purlis \
              worktree done` in it first"
                 .to_owned(),
-        );
+        ));
     }
-    match live {
-        None => Some(format!(
+    match (live, open) {
+        (None, _) => Some(Hold::NotKnown(format!(
             "{} holds it, and whether that chat is still open cannot be told without the purlis \
              app: run this from a chat, or `purlis worktree done` in the folder",
             chat(holder.number)
-        )),
-        Some(live) => live.iter().find(|one| one.id == holder.id).map(|one| {
-            format!(
-                "{} holds it and has declared neither done nor abandoned",
-                chat(one.chat.or(holder.number))
-            )
-        }),
+        ))),
+        (Some(_), Some(one)) => Some(known(format!(
+            "{} holds it and has declared neither done nor abandoned",
+            chat(one.chat.or(holder.number))
+        ))),
+        (Some(_), None) => None,
     }
 }
 
@@ -321,7 +370,7 @@ impl Drop for Claims {
 
 /// Takes workspace `ws`'s claim lock, or says why not. The file is opened through no link.
 pub(crate) fn locked(plane: &Path, ws: &str) -> Result<Claims, String> {
-    hold(plane, ws, None, A_CLAIM_WAITS_AT_MOST).map_err(not_held)
+    hold(plane, ws, None, A_CLAIM_WAITS_AT_MOST, Timestamp::now()).map_err(not_held)
 }
 
 /// The sentence a lock that could not be held is refused in.
@@ -331,7 +380,13 @@ fn not_held(why: std::io::Error) -> String {
 
 /// Takes workspace `ws`'s claim lock for `by` (where a chat asks), waiting `wait` at most, and
 /// writes in it who holds it (#8024); a wait that ends names who held it, and since when.
-fn hold(plane: &Path, ws: &str, by: Option<&Who>, wait: Duration) -> std::io::Result<Claims> {
+fn hold(
+    plane: &Path,
+    ws: &str,
+    by: Option<&Who>,
+    wait: Duration,
+    now: Timestamp,
+) -> std::io::Result<Claims> {
     use std::io::{Read, Seek, SeekFrom, Write};
     let path = lock_path(plane, ws);
     crate::contain::writable(plane, &path).map_err(std::io::Error::other)?;
@@ -368,7 +423,7 @@ fn hold(plane: &Path, ws: &str, by: Option<&Who>, wait: Duration) -> std::io::Re
         Ok(held) => {
             let mut line = serde_json::json!({
                 "pid": std::process::id(),
-                "since": Timestamp::now().to_string(),
+                "since": now.to_string(),
             });
             if let Some(chat) = by.and_then(|by| by.session.as_deref()?.parse::<u32>().ok()) {
                 line["chat"] = chat.into();
@@ -389,6 +444,8 @@ fn hold(plane: &Path, ws: &str, by: Option<&Who>, wait: Duration) -> std::io::Re
                 .and_then(|_| from.take(512).read_to_end(&mut said));
             let holder = read
                 .ok()
+                // Another process stamped its line by its own clock: how long ago is read
+                // against the clock too, never against this run's time.
                 .and_then(|_| holder_said(&said, Timestamp::now()))
                 .map(|holder| format!("; {holder}"))
                 .unwrap_or_default();
@@ -489,7 +546,7 @@ pub fn take_telling(
             act.word()
         ))
     };
-    let _one_at_a_time = hold(plane, &at.workspace, Some(who), A_CLAIM_WAITS_AT_MOST)
+    let _one_at_a_time = hold(plane, &at.workspace, Some(who), A_CLAIM_WAITS_AT_MOST, now)
         .map_err(|why| refused(not_held(why)))?;
     match writer(plane, at, who.chat.as_deref(), live, act) {
         Writer::Yours => Ok(()),
@@ -520,6 +577,114 @@ pub fn take_telling(
         .map(|_| ())
         .ok_or_else(|| refused("purlis could not record that this chat works there".to_owned())),
     }
+}
+
+/// **Whether the chat `chat` (its stable id) holds `branch` at the commit `oid` in a branch folder
+/// of its own, under a name it originated**, cut from the clone at `clone` (#8356): a folder of
+/// that clone, in its workspace, that git has with `branch` checked out, where
+/// - `branch` is one purlis cut (its base is recorded in the clone's config, which no
+///   sandboxed chat writes), so it was not a branch checked out or moved there by hand;
+/// - the folder's claim names `chat` and is the app's cut for it, fetched first
+///   (`originated`), so the name was on no remote then: the chat originated it, and it is no
+///   other pull request's head;
+/// - the folder's own `HEAD` is `oid` exactly.
+///
+/// What the forge route asks before it lets a chat update a pull request whose head the person
+/// pushed for it from their own terminal: the chat holds exactly the commit the forge has, so
+/// an update-branch moves nothing the chat has not got.
+///
+/// No for anything that cannot be read (the clone placed, its folders or cut branches listed,
+/// the claims or the folder's `HEAD` read), and for a chat with no id: the update is then
+/// refused as before.
+pub fn holds_branch_at(plane: &Path, chat: &str, clone: &Path, branch: &str, oid: &str) -> bool {
+    if chat.is_empty() || branch.is_empty() || oid.is_empty() {
+        return false;
+    }
+    let Some(at) = crate::repofolder::locate(plane, clone) else {
+        return false;
+    };
+    // The clone itself, never a folder deep in it.
+    let real = |path: &Path| std::fs::canonicalize(path).ok();
+    if real(&at.repo.path).is_none() || real(&at.repo.path) != real(clone) {
+        return false;
+    }
+    let (ws, repo) = (at.ws, at.repo.name);
+    let Ok(folders) = crate::worktree::list(plane, &ws, &repo) else {
+        return false;
+    };
+    let Ok(cut) = crate::worktree::cut_branches(plane, &ws, &repo) else {
+        return false;
+    };
+    if !cut.contains(branch) {
+        return false;
+    }
+    let (events, unread) = pieces::events_read(plane, &ws);
+    if !unread.is_empty() {
+        return false;
+    }
+    folders
+        .iter()
+        .filter(|one| one.prunable.is_none() && one.branch.as_deref() == Some(branch))
+        .any(|one| {
+            let folder = Located {
+                workspace: ws.clone(),
+                repo: repo.clone(),
+                piece: one.piece.clone(),
+            };
+            holder_in(plane, &folder, &events)
+                .is_some_and(|holder| holder.id == chat && holder.originated)
+                && head_of(&one.path).is_some_and(|head| head.eq_ignore_ascii_case(oid))
+        })
+}
+
+/// The commit the branch folder at `folder` has checked out, as git there says it.
+fn head_of(folder: &Path) -> Option<String> {
+    let ran = crate::worktree::git::run(
+        folder,
+        &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+        crate::worktree::git::READ,
+    )
+    .ok()?;
+    let head = ran.out.trim();
+    (ran.ok() && !head.is_empty()).then(|| head.to_owned())
+}
+
+/// **A declaration the app makes for a chat, held to the folder's claim** (#8357): `declare`
+/// is run only where `who` holds the branch folder `at`, or no live chat among `live` does,
+/// judged under the workspace's claim lock; the declaration itself runs outside it, as a
+/// removal does (#8024). Else the refusal, naming the holder, and nothing is declared. A
+/// folder that is free takes no claim: a `done` line by a chat that holds nothing lets nothing
+/// go ([`holder_in`]), so declaring it claims nothing either.
+pub fn declaring(
+    plane: &Path,
+    at: &Located,
+    who: &Who,
+    live: Option<&[Live]>,
+    declare: impl FnOnce() -> u8,
+) -> Result<u8, String> {
+    {
+        let _one_at_a_time = hold(
+            plane,
+            &at.workspace,
+            Some(who),
+            A_CLAIM_WAITS_AT_MOST,
+            Timestamp::now(),
+        )
+        .map_err(|why| {
+            format!(
+                "{}, so whether another chat holds {}'s branch folder '{}' could not be \
+                     told, and purlis will not declare it done or abandoned. Nothing was \
+                     declared",
+                not_held(why),
+                at.repo,
+                at.piece
+            )
+        })?;
+        if let Writer::Refused(why) = writer(plane, at, who.chat.as_deref(), live, Act::Declare) {
+            return Err(why);
+        }
+    }
+    Ok(declare())
 }
 
 /// Whose word a removal is held to (#3879).
@@ -572,9 +737,9 @@ fn removing_within(
     };
     // A take that loses the race once tries once more before refusing (#8024).
     let take_the_lock = || {
-        hold(plane, &at.workspace, Some(who), wait)
+        hold(plane, &at.workspace, Some(who), wait, now)
             .or_else(|why| match why.kind() {
-                std::io::ErrorKind::TimedOut => hold(plane, &at.workspace, Some(who), wait),
+                std::io::ErrorKind::TimedOut => hold(plane, &at.workspace, Some(who), wait, now),
                 _ => Err(why),
             })
             .map_err(not_held)
