@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796103742208,
+  "lastUpdate": 1796104788446,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -2854,6 +2854,78 @@ window.BENCHMARK_DATA = {
             "value": 43,
             "unit": "ms",
             "extra": "median of 10 switches: 38, 43, 57, 43, 44, 41, 40, 43, 44, 41 ms; worst 57 ms; commit 5b96d0feb3d10d56bcc454248d5160571df27903, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "72810201f44e6f50cce615ff60001eac31b9cda9",
+          "message": "K0's composed story fits WebKit's budget: rows read their inset once per list (#8468) (#8478)\n\n* Temporary: time K0's play step by step and repeat it in WebKit (#8468)\n\nA diagnostic commit, taken out before merge: each step of the composed\nplay logs how long it took, and webkit shard 1 runs the story five times\nover in every WebKit cell, so the run that is red says where the time\ngoes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PZQ22R3VSD7EZ1AR3N9PMT\nPurlis-Persona: steward\n\n* Take back the CI step: a chat may not push CI files (#8468)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PZQ22R3VSD7EZ1AR3N9PMT\nPurlis-Persona: steward\n\n* Temporary: K0's play three more times in every cell (#8468)\n\nTaken out before merge. One run of the stories then shows whether the\nplay passes every time in WebKit.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PZQ22R3VSD7EZ1AR3N9PMT\nPurlis-Persona: steward\n\n* Temporary: time the gaps between K0's plays, one repeat without axe (#8468)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PZQ22R3VSD7EZ1AR3N9PMT\nPurlis-Persona: steward\n\n* K0's rows read their inset once per list, not each (#8468)\n\nEach of the 168 rows called denseRowInset() on every render, and each\ncall adds a probe to the page and reads its computed style: about 340\nforced style recalculations of a large page per draw. In WebKit that\ncost ~6.5 s before the play started and 300-400 ms on every click, Enter\nand Esc, which with axe put the story past its 15 s budget. The list now\nreads it once per draw and hands it to its rows. No assertion changes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PZQ22R3VSD7EZ1AR3N9PMT\nPurlis-Persona: steward\n\n* Take out the diagnostics: K0's step timings and its repeat copies (#8468)\n\nThey showed where WebKit's time went and that the fix holds: on the\nfixed commit, 64 runs of the play in shard 9 (16 cells x 4) all passed,\nthe slowest in 3.9 s, against 10-12 s per run before it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PZQ22R3VSD7EZ1AR3N9PMT\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T04:48:15Z",
+          "tree_id": "ac622a5cbeff1632aebf85b0a5ab0dce50f22524",
+          "url": "https://github.com/purlis/purlis/commit/72810201f44e6f50cce615ff60001eac31b9cda9"
+        },
+        "date": 1796104782453,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 40, 42, 44, 42, 40, 44, 40, 41, 42 ms; worst 44 ms; commit 72810201f44e6f50cce615ff60001eac31b9cda9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 44, 43, 43, 42, 43, 44, 44, 41, 44 ms; worst 53 ms; commit 72810201f44e6f50cce615ff60001eac31b9cda9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 50, 51, 50, 51, 59, 51, 50, 53, 44 ms; worst 59 ms; commit 72810201f44e6f50cce615ff60001eac31b9cda9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 50, 49, 45, 52, 64, 48, 44, 50, 50 ms; worst 64 ms; commit 72810201f44e6f50cce615ff60001eac31b9cda9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 38, 39, 40, 40, 40, 39, 39, 39 ms; worst 46 ms; commit 72810201f44e6f50cce615ff60001eac31b9cda9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 41, 40, 40, 40, 38, 39, 39, 41, 42 ms; worst 42 ms; commit 72810201f44e6f50cce615ff60001eac31b9cda9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 41, 41, 42, 40, 42, 42, 44, 41, 43 ms; worst 44 ms; commit 72810201f44e6f50cce615ff60001eac31b9cda9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 32, 42, 39, 43, 42, 43, 43, 44, 41 ms; worst 44 ms; commit 72810201f44e6f50cce615ff60001eac31b9cda9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
