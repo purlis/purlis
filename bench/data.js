@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796162541056,
+  "lastUpdate": 1796164137521,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -64974,6 +64974,48 @@ window.BENCHMARK_DATA = {
             "value": 102.173722,
             "unit": "ms",
             "extra": "median of 5 runs: 101.298, 101.855, 102.174, 102.384, 102.451 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a93d1280764c3527ff4e970f46dd155ef85604bb",
+          "message": "Trusted clones survive a reboot, and a chat with no forge access says why (#8359) (#8526)\n\n* A chat with no forge route is told why and the fix, never to log in (#8359)\n\nA chat started with no forge route has the lock's empty gh config, so the\nreal gh told it to run 'gh auth login', which a chat can never do. Under\none login every chat now gets a gh guard shim that names the cause read\nat its start (not signed in, clones not trusted, clones not confirmed)\nand the person's fix, then says to start the chat again. The guard comes\noff where the route is composed, as glab's does. The same sentence rides\non the chat's line (PURLIS_FORGE_NONE) for purlis change push's refusal,\nand the app's own push and update refusal reads the cause directly.\n\nA running chat's route and environment are fixed at its start, so it\ncannot pick up restored access: Trust these clones now says that chats\nalready running get GitHub access only once they start again, ahead of\nthe clone list, which the summary's width cuts.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8NH54QW7YFKWGHE2GKB9MTZ\nPurlis-Persona: steward\n\n* A clone's key names its volume by UUID, so a reboot keeps its trust (#8359)\n\nThe key hashed st_dev, which macOS deals out again at each mount, so after a\nreboot every record kept for a clone (its trust, confirmed repos and own file)\nwas under a key nothing read. The volume is now named by its UUID\n(getattrlist ATTR_VOL_UUID on macOS, the sixth audited unsafe block, ruling of\n2026-11-30; /dev/disk/by-uuid on Linux; no volume part where none can be read).\nA record under an older key moves once, only where its path and both inodes\nare the clone's now.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NH54QW7YFKWGHE2GKB9MTZ\nPurlis-Persona: steward\n\n* The sweep test reads Rust files through six_unsafe_blocks (#8359)\n\nMain's #8395 named five_unsafe_blocks, which this branch renamed.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8NH54QW7YFKWGHE2GKB9MTZ\nPurlis-Persona: steward\n\n* Clone key round 2 (#8359): no UUID cache by st_dev, a no-UUID volume keeps its old key, one look for both keys, older grants files tidied\n\n- volume::uuid_of asks afresh each call: / and /Users share one st_dev with different UUIDs,\n  so a cache by st_dev named the wrong volume (test red against the cache).\n- A volume with no readable UUID keeps the pre-#8359 key (st_dev beside each inode).\n- clone_keys reads the folder and .git once for the key now and the older keys.\n- Once the key now has the clone's grants file, the files under its older keys go.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PV273PE79J5B8TCPW6Q5XN\nPurlis-Persona: steward\n\n* Round 3 of #8442: a no-UUID clone takes no record from another device number\n\nclone_keys answers None where the folder's volume UUID cannot be read: its\nkey holds st_dev as before #8359, so a record under another device number\nwith the same path and inodes is another volume's, and stays where it is\n(macOS tried 512 guessed device numbers before). rekey::project no longer\nmarks such a clone done for the run, so a later look, once the UUID reads,\nmoves its records.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8PY5ZEQRJGNRRYEG4P1H5R4\nPurlis-Persona: steward\n\n* Seven audited unsafe places: win_ffi is the sixth, volume::apple::call the seventh (rulings 2026-11-30, 2026-12-01, #8359)\n\nThe guard test is seven_unsafe_blocks.rs, and every reference names it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n* Build hyphenated only where it is read (macOS and tests), so Linux's clippy has no dead code (#8359)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n* Build volume's Linux reader and its tests only on Unix, so same-user builds on Windows (#8359)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n* Build plain_name only on Unix, where PrivateDirectory calls it, so same-user builds on Windows\n\nmain's Windows job runs only when this crate changes, so the dead function on Windows went unseen there.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n* List the no-route refusal's Trust these clones among the controls that link nowhere yet (#8359)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n* A chat's line carries why it has no forge route as a short code, not the sentence (#8359)\n\nThe sentence, with its spaces and ›, on a chat's line changed how a pool runner's chat ended\nwhen its pool was forgotten (hostedsessions draining test). The line now carries NoRoute::code\n(untrusted-4, not-signed-in, …) and purlis's own refusal reads it back with NoRoute::from_code;\nanything else in the variable is not shown, so a chat cannot put words in purlis's refusal.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n* A chat's line carries no forge-route reason; its gh stand-in says why (#8359)\n\nEven as a short code, the variable changed how a remote Docker pool's chat ended when its pool\nwas forgotten (the parity suite). The code and its reader stay for the refusal's own use; the\nline no longer sets it, so purlis worktree push in such a chat gives the general no-route sentence.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n* The Finder PATH scenario skips a chat's tool shims, now that a chat with no route has a gh stand-in (#8359)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T20:20:17Z",
+          "tree_id": "4813730b3d019738237df7cd3838f738a5fff10e",
+          "url": "https://github.com/purlis/purlis/commit/a93d1280764c3527ff4e970f46dd155ef85604bb"
+        },
+        "date": 1796164128056,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.565867,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.555, 0.559, 0.566, 0.568, 0.576 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.223125500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.061, 16.210, 16.223, 16.282, 16.285 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.881112,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.136, 100.330, 101.881, 102.004, 102.303 ms"
           }
         ]
       }
