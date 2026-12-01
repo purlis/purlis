@@ -12,7 +12,7 @@ import { mockIPC } from "@tauri-apps/api/mocks";
 import type { PoolSetupShown, PoolSetupStep } from "./bindings";
 import { PoolSetupTab } from "./PoolSetupTab";
 import { forgetPoolSetupStarts, startANewPoolSetup } from "./pools";
-import { expectFocusInSight } from "./stories.testkit";
+import { expectFocusInSight, pinnedNow } from "./stories.testkit";
 
 const step = (id: string, name: string, state: string, more: Partial<PoolSetupStep> = {}) =>
   ({
@@ -361,6 +361,43 @@ export const ATeamsImageBreaksTheContract: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "Create the pool" }));
     await canvas.findByText("This image is missing 2 things a runner needs");
     await expect(canvas.getByRole("button", { name: "Use purlis's image instead" })).toBeVisible();
+  },
+};
+
+/**
+ * **Create pressed, and the runner image downloading** (#8489): the Pool step's busy line says
+ * the download is under way, with the seconds since Create. Its make never answers here, so the
+ * picture holds on it.
+ */
+export const DownloadingTheRunnerImage: Story = {
+  decorators: [pinnedNow("2026-12-01T12:00:00Z")],
+  beforeEach: () => {
+    mockIPC((cmd) => {
+      if (cmd === "pool_setup") return { ...POOL_FORM, name: "dev-box" };
+      if (cmd === "runner_image_of_this_version") return { state: "ours", image: "img@sha256:a" };
+      if (cmd === "pool_setup_command") return "purlis pool add dev-box --image img@sha256:a";
+      if (cmd === "docker_pools")
+        return {
+          pools: [],
+          defaults: { cpus: "2", memory_mib: 4096, processes: 512, tmp_mib: 256 },
+          suspend_after: "24h",
+          frames: 10,
+          width: 1600,
+        };
+      if (cmd === "pool_setup_create") return new Promise(() => {});
+      if (cmd === "start_chat_step") return { name: "image_pull", sent: null };
+      return null;
+    });
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByRole("button", { name: "Create the pool" }));
+    await waitFor(() =>
+      expect(canvas.getByRole("status")).toHaveTextContent(
+        "Downloading the runner image to dev-box…",
+      ),
+    );
+    await expect(canvas.getByText("0 s")).toBeVisible();
   },
 };
 
