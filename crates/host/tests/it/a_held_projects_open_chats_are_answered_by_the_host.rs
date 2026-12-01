@@ -183,3 +183,46 @@ async fn a_project_the_link_does_not_hold_is_refused() {
         Some(session::NO_SUCH_PROJECT)
     );
 }
+
+/// Starts every program standing in a folder whose path is not UTF-8.
+struct InAFolderNotUtf8;
+
+impl Compose for InAFolderNotUtf8 {
+    fn compose(&self, starting: &ToCompose<'_>) -> Result<Spec, String> {
+        use std::os::unix::ffi::OsStrExt;
+        let mut spec = Spec::new("/bin/echo", starting.size);
+        spec.cwd = Some(std::ffi::OsStr::from_bytes(b"/p/\xffone").into());
+        Ok(spec)
+    }
+}
+
+/// **A folder the protocol cannot name is never answered as another** (review of #8545): a chat
+/// standing in a path that is not UTF-8 would be sent as some other path, and the folder it stands
+/// in judged as one no chat stands in. Who is open is refused, so it reads not known.
+#[tokio::test]
+async fn a_chat_standing_in_a_folder_whose_path_is_not_utf8_refuses_who_is_open() {
+    let hosting = Hosting::running_with(InAFolderNotUtf8, StandIns::default());
+    let project = tempfile::tempdir().unwrap();
+    let (window, _events) = a_window(&hosting).await;
+    window
+        .hold_project(PROJECT, project.path().to_str().unwrap())
+        .await
+        .unwrap();
+    window
+        .start_program(StartProgram {
+            number: Some(1),
+            program: Some("01J9CHAT0000000000000000001".into()),
+            ..StartProgram::of(PROJECT, ProgramKind::Harness)
+        })
+        .await
+        .expect("it starts");
+
+    let refused = window
+        .open_chats_of(PROJECT)
+        .await
+        .expect_err("a folder it cannot name is not answered");
+    assert_eq!(
+        refused.refusal().map(|r| r.code.as_str()),
+        Some(session::NOT_ALLOWED)
+    );
+}
