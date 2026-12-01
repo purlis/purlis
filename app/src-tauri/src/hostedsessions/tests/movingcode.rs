@@ -890,3 +890,57 @@ async fn a_send_whose_bytes_stop_going_is_still_said_stalled() {
         "{stalled:?}"
     );
 }
+
+/// **A send that finishes as Cancel comes keeps its outcome** (#8512): the runner took it whole,
+/// so it is never said cancelled. Its transfer is mid-way through its last step, which no abort
+/// stops, when the Cancel is seen; its outcome lands just after.
+#[test]
+fn a_transfer_that_finishes_as_cancel_comes_keeps_its_outcome() {
+    let runtime = runtime();
+    let home = tempfile::tempdir().unwrap();
+    let link = a_link_moving_code(&runtime, home.path());
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(true));
+
+    let kept = cancelled_by(cancel, || {
+        link.transfer::<_, String>(link.next_transfer(), Duration::from_secs(600), async {
+            // One poll that ends past the first look for a Cancel: an abort waits it out.
+            std::thread::sleep(LOOKS_FOR_A_CANCEL_EVERY * 3);
+            Ok("taken whole")
+        })
+    });
+
+    assert_eq!(kept, Ok("taken whole"));
+}
+
+/// **A fetch obeys the person's Cancel of the start it is for** (#8512): it goes through the
+/// same transfer as a send, so it ends at once, said cancelled, while its runner still bundles.
+#[test]
+fn a_cancel_during_a_fetch_ends_it_at_once() {
+    let runtime = runtime();
+    let home = tempfile::tempdir().unwrap();
+    let link = a_link_moving_code_with(&runtime, home.path(), HoldsTheStream);
+    let into = home.path().join("given.bundle");
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let pressed = Arc::new(Mutex::new(None));
+    let presses = std::thread::spawn({
+        let (cancel, pressed) = (Arc::clone(&cancel), Arc::clone(&pressed));
+        move || {
+            std::thread::sleep(Duration::from_millis(300));
+            *pressed.lock().unwrap() = Some(Instant::now());
+            cancel.store(true, Ordering::SeqCst);
+        }
+    });
+
+    let cancelled = cancelled_by(cancel, || link.fetch_code(PROJECT, REPO, Vec::new(), &into));
+    let ended = Instant::now();
+    presses.join().unwrap();
+
+    assert_eq!(cancelled.unwrap_err(), String::from(Cancelled));
+    let pressed = pressed.lock().unwrap().expect("Cancel was pressed");
+    // The runner bundles for 3 s: the fetch ended long before it would have.
+    assert!(
+        ended.duration_since(pressed) < Duration::from_secs(1),
+        "the fetch ran on {:?} after Cancel",
+        ended.duration_since(pressed)
+    );
+}

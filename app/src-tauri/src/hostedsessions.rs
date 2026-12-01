@@ -3099,7 +3099,8 @@ impl HostLink {
     ///
     /// **The person's Cancel of the start it is for ends it at once** (#8496): the transfer is
     /// stopped and its stream let go of, which the host reads as the stream's end, so a send cut
-    /// short of the length it named is never taken (1.103's `CodeHeld.bytes`).
+    /// short of the length it named is never taken (1.103's `CodeHeld.bytes`). One whose outcome
+    /// lands as the Cancel is seen keeps it (#8512). A fetch obeys it too.
     fn transfer<T: Send + 'static, E: From<String> + From<Cancelled> + Send + 'static>(
         &self,
         transfer: u64,
@@ -3119,7 +3120,10 @@ impl HostLink {
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break Err(out_of_time()),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) if was_cancelled() => {
                     moving.abort();
-                    break Err(E::from(Cancelled));
+                    // An outcome that lands as Cancel comes is kept (#8512): the runner may have
+                    // taken the send whole. The abort drops the transfer, and its sender with it,
+                    // at its next wait, so this waits for no more than the step it is in.
+                    break outcome.recv().unwrap_or_else(|_| Err(E::from(Cancelled)));
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) if left.is_zero() => {
                     break Err(out_of_time());
