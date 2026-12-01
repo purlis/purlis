@@ -45,6 +45,8 @@ struct StandInHost {
     real: Hosting,
     answers: Arc<Mutex<Answers>>,
     asked: Arc<Mutex<mpsc::Sender<()>>>,
+    /// Where set, `hold_project` is never answered, and the test is told when it is asked.
+    hold_hangs: Arc<Mutex<Option<mpsc::Sender<()>>>>,
 }
 
 impl session::Host for StandInHost {
@@ -53,6 +55,11 @@ impl session::Host for StandInHost {
         command: session::Command,
         peer: &session::Peer,
     ) -> Result<Answer, session::Refusal> {
+        let hangs = self.hold_hangs.lock().unwrap().clone();
+        if let (session::Command::HoldProject { .. }, Some(told)) = (&command, hangs) {
+            let _ = told.send(());
+            return std::future::pending().await;
+        }
         if let session::Command::OpenChatsOf { .. } = command {
             let answers = self.answers.lock().unwrap().clone();
             let _ = self.asked.lock().unwrap().send(());
@@ -101,6 +108,7 @@ fn in_the_host(project: &Project, answers: Answers) -> InTheHost {
         ),
         answers: Arc::new(Mutex::new(answers)),
         asked: Arc::new(Mutex::new(told)),
+        hold_hangs: Arc::default(),
     };
     let connection = Arc::new(Connection::default());
     let in_the_host = InTheHost {
@@ -162,6 +170,13 @@ impl InTheHost {
         self.killed();
         self.connection.restarting();
         self.up();
+    }
+
+    /// From now on the host never answers a hold: told on the receiver each time it is asked.
+    fn hold_hangs(&self) -> mpsc::Receiver<()> {
+        let (told, asked) = mpsc::channel();
+        *self.host.hold_hangs.lock().unwrap() = Some(told);
+        asked
     }
 
     fn answers(&self, answers: Answers) {
@@ -362,6 +377,47 @@ fn a_hung_session_host_reads_unknown_at_its_bound() {
     let swept = until_run(&clock, &held, 2);
     assert_eq!(held.sweeper_seen().unwrap().runs, 2);
     assert_eq!(kept_sorted(&swept), both_held());
+    drop(project.dir);
+}
+
+#[test]
+fn a_hold_the_host_never_answers_keeps_no_read_of_who_is_open_waiting() {
+    let project = a_project();
+    a_second_folder(&project);
+    let (clock, scope) = (a_clock(), a_scope());
+    let host = in_the_host(&project, Answers::Chats(Vec::new()));
+    let open = host.who_is_open(&clock);
+
+    // The window holds the project, and the host never answers the hold.
+    let holding = host.hold_hangs();
+    let (hold_ended, hold_said) = mpsc::channel();
+    std::thread::spawn({
+        let sessions = Arc::clone(&host.sessions);
+        move || hold_ended.send(sessions.hold().err())
+    });
+    holding.recv().expect("the host is asked to hold the project");
+
+    // The sweeper's run is not kept by the hold: who is open reads not answered, every folder
+    // is kept, and the run ends while the hold is still under way. Were the read to wait on the
+    // hold, the run would end only once the window gave the hold up, at its own wait's end.
+    let planes = sweeping(&clock, &scope, &project, Some(Arc::clone(&open) as _));
+    let plane = planes.open(&project.root);
+    let held = planes.held(&plane).expect("held");
+    let swept = until_run(&clock, &held, 1);
+    assert!(swept.proposed.is_empty(), "{swept:?}");
+    assert_eq!(kept_sorted(&swept), both_held());
+    let holds = open.open_chats();
+    assert!(holds.unknown);
+    assert_eq!(
+        holds.unknown_why,
+        Some(HostUnknown::NotAnswered),
+        "a hold under way has not been answered, and no link was lost"
+    );
+    assert!(
+        hold_said.try_recv().is_err(),
+        "the run ended while the hold was under way, not once it was given up"
+    );
+    host.killed();
     drop(project.dir);
 }
 
