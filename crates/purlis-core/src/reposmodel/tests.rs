@@ -786,6 +786,71 @@ fn a_marked_folder_reads_removing_and_leaves_the_totals() {
 }
 
 #[test]
+fn an_unmeasured_folder_leaves_the_bytes_unknown() {
+    // D28.20: `bytes` is `None` while any folder it would add up is not measured, so it is
+    // never a partial figure. A gone row has no folder to measure, and a removing or set-aside
+    // row is not one of the folders' bytes.
+    let measured = || sized(a_row("api", 0, FolderState::Finished(Removal::Due)), 5.0);
+    let row = |n, state, size| FolderRow {
+        size,
+        ..a_row("api", n, state)
+    };
+    let removing = Facts {
+        mark: Some(a_mark()),
+        ..read(Some(Removal::Due), vec![])
+    };
+    let set_aside = Facts {
+        mark: Some(set_aside_mark(false)),
+        ..read(Some(Removal::Due), vec![])
+    };
+    for (what, other, bytes, unmeasured) in [
+        (
+            "a folder not measured",
+            row(1, FolderState::Unfinished, Size::NotMeasured),
+            None,
+            1,
+        ),
+        (
+            "a folder whose measure failed",
+            row(1, FolderState::Working, Size::Failed),
+            None,
+            1,
+        ),
+        (
+            "a gone registration",
+            row(1, FolderState::Gone, Size::NoFolder),
+            Some(5.0 * GB),
+            0,
+        ),
+        (
+            "a removing folder not measured",
+            row(1, state(&removing), Size::NotMeasured),
+            Some(5.0 * GB),
+            0,
+        ),
+        (
+            "a set-aside entry not measured",
+            row(1, state(&set_aside), Size::NotMeasured),
+            Some(5.0 * GB),
+            1,
+        ),
+    ] {
+        let (_, totals) = tally(&[measured(), other]);
+        assert_eq!(totals.bytes, bytes, "{what}");
+        assert_eq!(totals.unmeasured, unmeasured, "{what}");
+    }
+    // One of each: still unknown.
+    let (_, totals) = tally(&[
+        measured(),
+        row(1, FolderState::Unfinished, Size::NotMeasured),
+        row(2, FolderState::Working, Size::Failed),
+    ]);
+    assert_eq!(totals.bytes, None);
+    let (_, none) = tally(&[]);
+    assert_eq!(none.bytes, Some(0.0), "no folder adds up to nothing");
+}
+
+#[test]
 fn a_set_aside_entry_s_bytes_are_its_own_and_not_the_folders() {
     // A set-aside entry is no longer a folder at its place: its bytes are in
     // `set_aside_bytes`, never in the folders' `bytes`.
@@ -1011,6 +1076,8 @@ enum Actor {
     /// "(cut) → Working" is a task's cut: a chat's cut on its base, held by the chat, reads
     /// `Finished(Held { by })` (C93, D28.14), as rule 2 gives it.
     TaskCut,
+    /// A chat's cut (`chatpiece::cut`): the folder is new, on its base, and the chat holds it.
+    ChatCut,
     /// The window's **New branch**, with no chat yet: clean, on its base, unheld.
     WindowCut,
     ChatCloses,
@@ -1028,8 +1095,9 @@ enum Actor {
     NewFolder,
 }
 
-const ACTORS: [Actor; 9] = [
+const ACTORS: [Actor; 10] = [
     Actor::TaskCut,
+    Actor::ChatCut,
     Actor::WindowCut,
     Actor::ChatCloses,
     Actor::TaskEnds,
@@ -1054,6 +1122,7 @@ fn acted(actor: Actor, facts: Option<&Facts>) -> Option<Facts> {
     let Some(facts) = facts else {
         return match actor {
             Actor::TaskCut => Some(read(None, vec![task_runs()])),
+            Actor::ChatCut => Some(read(Some(held_by("Fix it")), vec![])),
             Actor::WindowCut => Some(Facts {
                 young: Some(young(false)),
                 ..read(Some(Removal::Due), vec![])
@@ -1064,7 +1133,7 @@ fn acted(actor: Actor, facts: Option<&Facts>) -> Option<Facts> {
     let mut after = facts.clone();
     let reading = after.reading.get_or_insert_with(Reading::default);
     match actor {
-        Actor::TaskCut | Actor::WindowCut => {}
+        Actor::TaskCut | Actor::ChatCut | Actor::WindowCut => {}
         Actor::ChatCloses => {
             reading.kept.retain(|k| !matches!(k, Kept::Held(_)));
             if matches!(reading.finished, Some(Removal::Held { .. })) {
@@ -1144,6 +1213,13 @@ fn each_transition_is_moved_only_by_its_mover() {
             None,
             vec![Actor::TaskCut],
             FolderState::Working,
+        ),
+        (
+            "(cut by a chat) → Finished Held, as §2.3 is amended (C93, D28.14)",
+            None,
+            None,
+            vec![Actor::ChatCut],
+            FolderState::Finished(held_by("Fix it")),
         ),
         (
             "(cut by the window) → Finished NotWorkedIn",
@@ -1853,8 +1929,7 @@ fn the_fixture_model() -> ReposModel {
             folders: rows,
         });
     }
-    let (counts, mut totals) = tally(&all);
-    totals.bytes = Some(253.0 * GB);
+    let (counts, totals) = tally(&all);
     ReposModel {
         workspaces: vec![WorkspaceRepos {
             workspace: "smart-ide".to_owned(),
