@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796156360755,
+  "lastUpdate": 1796158286074,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -64806,6 +64806,48 @@ window.BENCHMARK_DATA = {
             "value": 101.5315485,
             "unit": "ms",
             "extra": "median of 5 runs: 101.211, 101.445, 101.532, 102.079, 102.703 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "62bf7fdab229cbb5f4232077a42b3b16d6627149",
+          "message": "A relayed view of a program that ended reaches the window before its end (#8488) (#8523)\n\n* [DEBUG-8488] trace the relay's view streams and loop the idle cluster test\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RBT2ZANHWTP1V47ECWJKA8\nPurlis-Persona: steward\n\n* [DEBUG-8488] loop the whole cluster module, dump the runner pod on a missing view\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RBT2ZANHWTP1V47ECWJKA8\nPurlis-Persona: steward\n\n* A relayed view of a program that ended reaches the window before its end (#8488)\n\nThe desktop's relay read a runner's view stream and that view's end on\ntwo tasks. When the end was handled first, the relay forgot the view and\nlet its stream go, and the window waited for a view that never came; an\nend that overtook its own attach answer was dropped, so the window never\nheard it. The end now goes through the task that accepts the link's\nstreams and waits until each stream accepted before it is parked or open\non the window's link (for PARKED_FOR at most); an early end is kept until\nits attach is answered.\n\nDrops the [DEBUG-8488] traces and the kind.sh loop.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RBT2ZANHWTP1V47ECWJKA8\nPurlis-Persona: steward\n\n* The kind run checks a change to the host's relay, which its cluster tests drive (#8488)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RBT2ZANHWTP1V47ECWJKA8\nPurlis-Persona: steward\n\n* The cluster test says its resumed view is of a program that ended (#8488)\n\nThe relay's path filter change for operator.yml is left out: pushing a CI\nfile needs the person.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RBT2ZANHWTP1V47ECWJKA8\nPurlis-Persona: steward\n\n* The relay tells every end it was told after the link ends, and lets go of early ends (#8488)\n\nFrom review: join_views keeps handing on view ends once the link's streams\nend; an end kept before its attach's answer is let go of after PARKED_FOR;\nthe join state is one Joining value instead of two Arcs passed together.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RBT2ZANHWTP1V47ECWJKA8\nPurlis-Persona: steward\n\n* A view's end waits for its own stream's last byte, and a link that ends loses none (#8488)\n\nFrom the review of #8523:\n- join_views says the link ended only after push_on ended and it took\n  every end, so dropping the link loses none.\n- A stream counts against every view while its view is unread, then\n  against its own view until its last byte is on the window's stream;\n  an end waits for those alone, for PARKED_FOR at most.\n- Deterministic tests in relay::tests under paused time, each seen to fail\n  under its mutation; the race loop asserts the end after the last byte.\n- PARKED_FOR's doc names the end's wait and early ends' retention.\n- ADR 0068 amended: a relayed view's end comes after its last byte.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RBT2ZANHWTP1V47ECWJKA8\nPurlis-Persona: steward\n\n* Relay end tests check \"at once\" without the paused clock moving (#8488)\n\nUnder paused time an end held until PARKED_FOR was told as the clock\njumped there, so the \"told at once\" halves passed under their mutations.\nEach now asserts the clock did not move; seen red under: flowing of any\nview held the end, no notify on a settled stream, settling released only\nonce both ways of the copy end.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RBT2ZANHWTP1V47ECWJKA8\nPurlis-Persona: steward\n\n* Forgetting a pool is not its runner going, whichever of the link's end and the forget comes first (#8488)\n\npool_removed ended a forgotten pool's links, then ran the gone-runner pass anyway. A link's end\nrecords its lost chat on another thread; when that record landed first, the pass marked the chat\nlost with its runner. The relay change made that order likely in the merge group.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RBT2ZANHWTP1V47ECWJKA8\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T18:57:11Z",
+          "tree_id": "aa4ac7cd8782e0376772c279bc04642da33e2338",
+          "url": "https://github.com/purlis/purlis/commit/62bf7fdab229cbb5f4232077a42b3b16d6627149"
+        },
+        "date": 1796158279400,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7322660000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.715, 0.730, 0.732, 0.742, 0.745 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.490732,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.305, 16.319, 16.491, 16.515, 16.621 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.104355,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.252, 102.033, 102.104, 102.109, 102.397 ms"
           }
         ]
       }
