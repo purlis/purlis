@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796101881618,
+  "lastUpdate": 1796103742208,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -2782,6 +2782,78 @@ window.BENCHMARK_DATA = {
             "value": 42,
             "unit": "ms",
             "extra": "median of 10 switches: 58, 42, 40, 43, 41, 43, 41, 44, 40, 42 ms; worst 58 ms; commit 41acfb17d65d396a7c8114d042c7f62a257b392b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "5b96d0feb3d10d56bcc454248d5160571df27903",
+          "message": "A chat ended with its runner offers no Resume or Restart, and a put-back one says so in its pane (#8486) (#8515)\n\n* A chat ended with its runner offers no Resume or Restart, and a put-back one says so in its pane (#8486)\n\nThe ended band, the pane's menu and the palette read the catalogue's Restart chat row, which\nwas offered for every chat but a shell. The core now tells the window, on the chat's row, why\na chat may never be started on its conversation again (Unresumable: its runner went while it\nwas open, its pool was forgotten, or a launch put it back ended with its runner), and the row\nis not offered. The core refuses a restart for all three, at runtime as at a launch.\n\nA chat put back ended with its runner has no program, so its pane draws how it ended in\nHostLostNotice's words in place of a terminal that said 'session N is not running'.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QPWHY3S5JJQZSK3MTTW1EY\nPurlis-Persona: steward\n\n* Start fresh stays offered for a chat ended with its runner; a narrow-pane story; a put-back band test (#8486)\n\nStart fresh starts a new conversation, which the core allows, so its row reads whether the chat\nhas a conversation at all (conversational), not whether it can be restarted on it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QPWHY3S5JJQZSK3MTTW1EY\nPurlis-Persona: steward\n\n* Baselines for the chat ended with its runner stories, drawn by #8515's stories run (#8486)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8QPWHY3S5JJQZSK3MTTW1EY\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T04:47:12Z",
+          "tree_id": "42fc700bcee89a7f51538d8056fa458b6d29a5c5",
+          "url": "https://github.com/purlis/purlis/commit/5b96d0feb3d10d56bcc454248d5160571df27903"
+        },
+        "date": 1796103732385,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 41, 44, 40, 42, 43, 42, 41, 41 ms; worst 46 ms; commit 5b96d0feb3d10d56bcc454248d5160571df27903, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 45, 42, 42, 45, 47, 42, 45, 44, 44 ms; worst 55 ms; commit 5b96d0feb3d10d56bcc454248d5160571df27903, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 49, 52, 49, 57, 51, 51, 50, 53, 49 ms; worst 57 ms; commit 5b96d0feb3d10d56bcc454248d5160571df27903, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 48.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 49, 50, 44, 52, 50, 48, 48, 52, 45 ms; worst 52 ms; commit 5b96d0feb3d10d56bcc454248d5160571df27903, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 41, 39, 40, 38, 37, 40, 40, 38, 37 ms; worst 44 ms; commit 5b96d0feb3d10d56bcc454248d5160571df27903, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 39, 40, 37, 41, 39, 39, 38, 38, 38 ms; worst 41 ms; commit 5b96d0feb3d10d56bcc454248d5160571df27903, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 35, 47, 44, 42, 45, 41, 45, 41, 43 ms; worst 47 ms; commit 5b96d0feb3d10d56bcc454248d5160571df27903, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 43, 57, 43, 44, 41, 40, 43, 44, 41 ms; worst 57 ms; commit 5b96d0feb3d10d56bcc454248d5160571df27903, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
