@@ -291,3 +291,5 @@
 {"reply":{"re":225,"refused":{"code":"not_answered","why":"the host this one relays to did not answer: the link ended before the host answered: the runner's link was cut"}}}
 {"call":{"id":226,"command":"take_code","project":"01J9PRJCT00000000000000000","repo":"workspaces/app/web","transfer":12,"refs":[{"name":"refs/heads/fix-login","oid":"4e90af629364f93a93f7ad38f3c4d02189bc5dcc"}],"held":{"most_bytes":1073741824,"within_secs":600,"bytes":9}}}
 {"reply":{"re":226,"refused":{"code":"not_started","why":"the bundle came short: 4 of its 9 bytes arrived, so nothing was taken"}}}
+{"call":{"id":227,"command":"open_chats_of","project":"01J9PRJCT00000000000000000"}}
+{"reply":{"re":227,"ok":{"open_chats":[{"chat":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","number":3,"cwd":"/planes/p/workspaces/app/web-fix-login","ended":false},{"number":4,"ended":false},{"chat":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","number":5,"cwd":"/planes/p/workspaces/app/web","ended":true}]}}}

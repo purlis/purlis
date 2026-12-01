@@ -58,6 +58,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use purlis_core::dispatchplace::{HostUnknown, OpenChats};
 use purlis_core::engine::Size;
 use purlis_core::runners::{Roster, Whereabouts};
 use purlis_session_protocol::link::{Acceptor, Link};
@@ -150,6 +151,33 @@ const NOT_IN_TIME: &str = "the session host did not answer in time";
 /// ([`purlis_core::applog::expired`], FS-M1a #7893): its link's readiness, and its answer.
 const HOST_LINK: &str = "the session host's link";
 const HOST_ANSWER: &str = "the session host's answer";
+
+/// **Who is open, as the host answered it** (H1.1): each chat it runs that has not ended, by its
+/// own id, holds what it claimed, and one whose id the host minted holds what no claim names, so
+/// every folder is kept; every chat, ended or not, stands in its folder until its tab closes.
+fn who_is_open_in(chats: Vec<session::OpenChat>) -> OpenChats {
+    let running = || chats.iter().filter(|chat| !chat.ended);
+    OpenChats {
+        live: Some(
+            running()
+                .filter_map(|chat| {
+                    Some(purlis_core::piececlaim::Live {
+                        id: chat.chat.clone()?,
+                        chat: Some(chat.number),
+                        back: true,
+                    })
+                })
+                .collect(),
+        ),
+        stand_at: chats
+            .iter()
+            .filter_map(|chat| chat.cwd.as_deref().map(PathBuf::from))
+            .collect(),
+        unnamed: running().any(|chat| chat.chat.is_none()),
+        unknown: false,
+        unknown_why: None,
+    }
+}
 
 /// What a call the host did not carry out comes to: the host's own refusal where it gave one,
 /// else what went wrong on the link, in this window's words.
@@ -936,6 +964,12 @@ impl Connection {
     pub fn restarting(&self) {
         *lock(&self.state) = Linked::Making;
         self.changed.notify_all();
+    }
+
+    /// **The link open for the project at `root` now**, where one is: never waited for, dialled
+    /// or opened (H1.1).
+    pub(crate) fn held_link_of(&self, root: &Path) -> Option<Arc<HostLink>> {
+        lock(&self.projects).get(root).cloned()
     }
 
     /// The link the project at `root` is held on: its own, opened the first time it is asked
@@ -2275,6 +2309,27 @@ impl HostLink {
             Some(pool) => purlis_core::poollimits::hit_on(pool, hit),
             None => hit.said(),
         }
+    }
+
+    /// **Who is open in `project`, asked and not waited for** (1.104, H1.1, R-630): `said` is told
+    /// on the link's runtime what the host answered, whenever it does. A host older than the call
+    /// refuses it as a command it does not know: [`HostUnknown::HostTooOld`]. Any other failure
+    /// is the link's or the hold's, the project not held on it any more included, as after the
+    /// host's restart: [`HostUnknown::LinkLost`]. The asker bounds the wait.
+    pub(crate) fn ask_who_is_open(&self, project: &str, said: purlis_core::sweep::sweeper::Said) {
+        let client = Arc::clone(&self.client);
+        let project = project.to_owned();
+        self.runtime.spawn(async move {
+            said(match client.open_chats_of(&project).await {
+                Ok(chats) => Ok(who_is_open_in(chats)),
+                Err(why) => Err(match why.refusal() {
+                    Some(refused) if refused.code == session::UNKNOWN_COMMAND => {
+                        HostUnknown::HostTooOld
+                    }
+                    _ => HostUnknown::LinkLost,
+                }),
+            });
+        });
     }
 
     /// Send `command` and wait for the host's answer, from any thread: on a link to a pool's
@@ -5786,6 +5841,37 @@ fn detach_terminal(link: &HostLink, program: Option<String>, view: u32) {
 }
 
 impl SessionHost for HostedSessions {
+    /// Its chats run in the host: who is open is the host's to say (H1.1).
+    fn answers_who_is_open(&self) -> bool {
+        true
+    }
+
+    /// Asked over the link the project is held on now, and only that one: nothing is held or
+    /// dialled for it. A project not held there yet has not been answered for
+    /// ([`HostUnknown::NotAnswered`]); one whose link has gone since, as at the host's restart, is
+    /// [`HostUnknown::LinkLost`] until the window holds it again.
+    ///
+    /// A pool's runner that keeps the project in its own checkout runs its chats there, where
+    /// none stands in or claims a folder of this machine's: it answers no chat, unasked.
+    fn ask_who_is_open(&self, said: purlis_core::sweep::sweeper::Said) {
+        if self.kept_on_the_runner {
+            return said(Ok(OpenChats::nobody()));
+        }
+        let Some((on, project)) = lock(&self.held)
+            .as_ref()
+            .map(|on| (on.on, on.project.clone()))
+        else {
+            return said(Err(HostUnknown::NotAnswered));
+        };
+        let link = lock(&self.stays_on)
+            .clone()
+            .or_else(|| self.connection.held_link_of(&self.root));
+        match link {
+            Some(link) if link.id == on => link.ask_who_is_open(&project, said),
+            _ => said(Err(HostUnknown::LinkLost)),
+        }
+    }
+
     /// Every chat of a pool's runner's host is that runner's: it records their turns where the
     /// link to it speaks 1.78 (#5427).
     fn records_turns_of(&self, _id: u32) -> bool {
