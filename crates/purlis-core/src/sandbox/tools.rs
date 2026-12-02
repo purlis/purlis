@@ -1711,7 +1711,11 @@ fn not_armed(here: Option<&Path>, persona: &str, tool: &Tool, terminal: &str) ->
     let opening = format!("{named} is {persona}'s tool, and it is not armed in this chat");
     let failing = here.map(|root| {
         let said = super::Plane::read(root).said();
-        let personas = said.policy.or(said.unset).map(|p| p.personas).unwrap_or_default();
+        let personas = said
+            .policy
+            .or(said.unset)
+            .map(|p| p.personas)
+            .unwrap_or_default();
         super::persona::why_tool_is_not_armed(
             root,
             &personas,

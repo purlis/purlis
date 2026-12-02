@@ -221,7 +221,7 @@ fn allow_is_audited_kept_on_this_machine_and_never_written_to_the_registry() {
     let ctx = Ctx::new(root, Env::of(&[]));
     assert_eq!(brokered::authorise(&ctx, Some("steward"), "devops"), Ok(()));
     assert_eq!(refusals.of(3), [], "the Notice is answered");
-    assert_eq!(told_allowed(&grant, false), TOLD_DEVOPS);
+    assert_eq!(told_allowed(&grant, false, &[]), TOLD_DEVOPS);
 }
 
 /// What chat 3 is told once steward is allowed `devops`, where steward declares no tool
@@ -253,13 +253,13 @@ fn the_allowed_chat_is_told_what_now_runs_and_a_tool_only_where_one_is_declared(
         persona: "steward".to_owned(),
     };
     for (tooled, said) in [(false, TOLD_DEVOPS), (true, TOLD_DEVOPS_TOOLED)] {
-        let told = told_allowed(&grant, tooled);
+        let told = told_allowed(&grant, tooled, &[]);
         assert_eq!(told, said);
         assert!(!told.contains("again"), "{told}");
         assert!(told.contains("purlis secret list devops"), "{told}");
         assert!(told.contains("stays refused"), "{told}");
     }
-    assert!(!told_allowed(&grant, false).contains("secret exec"));
+    assert!(!told_allowed(&grant, false, &[]).contains("secret exec"));
 }
 
 #[test]
@@ -748,18 +748,18 @@ fn the_notice_says_what_became_of_the_line_and_the_line_is_one_paste_and_one_ent
     let head = "Allowed. Chats opened as steward can use vault devops in this project on \
                 this machine.";
     assert_eq!(
-        allowed_said(&grant, Told::Sent),
+        allowed_said(&grant, Told::Sent, &[]),
         format!("{head} The chat is told what now runs. It does not restart.")
     );
     assert_eq!(
-        allowed_said(&grant, Told::Queued),
+        allowed_said(&grant, Told::Queued, &[]),
         format!("{head} The chat is told what now runs when its turn ends. It does not restart.")
     );
     assert_eq!(
-        allowed_said(&grant, Told::NotSent),
+        allowed_said(&grant, Told::NotSent, &[]),
         format!("{head} The chat is told when it next starts a turn. It does not restart.")
     );
-    let sent = sent_as(&told_allowed(&grant, false));
+    let sent = sent_as(&told_allowed(&grant, false, &[]));
     assert!(
         sent.starts_with("\x1b[200~⬢ purlis: using vault `devops` — Allowed"),
         "{sent:?}"
@@ -958,4 +958,37 @@ fn keep_blocked_on_a_vault_both_tagged_and_allowed_points_at_the_tag_which_remov
          chat's runs on it. The project's vaults tag it for devops: change that tag \
          to stop them. It is in Settings › Sandbox › Network › Allowed too."
     );
+}
+
+/// #8669: a vault's Allow arms none of the tools its persona declares with it, which wait on
+/// the persona's own hosts-and-tools Allow. Neither the chat nor the person is told they run.
+#[test]
+fn a_vault_allow_says_which_declared_tools_still_wait_on_their_own_allow() {
+    let grant = sandbox::local::VaultGrant {
+        vault: "devops".to_owned(),
+        persona: "steward".to_owned(),
+    };
+    let waiting = ["kubectl".to_owned()];
+    let said = allowed_said(&grant, Told::Sent, &waiting);
+    assert!(
+        said.ends_with(
+            "steward's tools kubectl still wait on their own Allow: steward's hosts and tools, \
+             its row in Asks under the ✋. Allow that too, then start the chat again."
+        ),
+        "{said}"
+    );
+    let told = told_allowed(&grant, true, &waiting);
+    assert!(!told.contains("now run ("), "{told}");
+    if brokered::runs_a_chats_command_here() {
+        assert!(
+            told.contains(
+                "The tools steward declares with it (kubectl) do not run yet: they wait on a \
+                 separate Allow, steward's hosts and tools"
+            ),
+            "{told}"
+        );
+    }
+    // Nothing waiting: the Notice says nothing more, and the line is as before.
+    assert!(!allowed_said(&grant, Told::Sent, &[]).contains("still wait"));
+    assert_eq!(told_allowed(&grant, true, &[]), TOLD_DEVOPS_TOOLED);
 }

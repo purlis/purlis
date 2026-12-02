@@ -2291,6 +2291,20 @@ pub fn declares_a_tool_with(root: &Path, persona: &str, vault: &str) -> bool {
         .any(|tool| tool.vault == vault)
 }
 
+/// **The tools `persona` declares with `vault` that this machine has not allowed** (#8669), by
+/// name: an Allow of the vault opens the vault and arms none of them, since a tool waits on its
+/// own Allow, the persona's hosts and tools. A secret-fill line runs nothing, so it never
+/// waits.
+pub fn tools_waiting_with(root: &Path, persona: &str, vault: &str) -> Vec<String> {
+    let (declared, allowed) = crate::sandbox::tools::declared_and_allowed_here(root, persona);
+    declared
+        .into_iter()
+        .filter(|tool| tool.vault == vault && tool.fill.is_none())
+        .filter(|tool| !allowed.iter().any(|one| one.name == tool.name))
+        .map(|tool| tool.name)
+        .collect()
+}
+
 /// **The browser login `persona` declares with `vault`**, where one is (#4595).
 pub fn login_with(root: &Path, persona: &str, vault: &str) -> Option<String> {
     declared_now(root, persona)

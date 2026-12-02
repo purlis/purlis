@@ -120,12 +120,8 @@ fn a_tool_never_allowed_here_says_its_allow_is_a_press_apart_from_the_vault_s() 
 fn a_tool_allowed_before_its_list_changed_says_to_allow_the_list_as_it_is_now() {
     let here = Here::new(Locks::none());
     program(&here.machine, "kubectl");
-    super::super::local::allow_persona_hosts(
-        &here.root,
-        "devops",
-        &digest_of(&[], &[], false),
-    )
-    .expect("kept");
+    super::super::local::allow_persona_hosts(&here.root, "devops", &digest_of(&[], &[], false))
+        .expect("kept");
     let why = here.refusal();
     assert!(why.contains("the list has changed since"), "{why}");
     assert!(why.contains("allow the list as it is now"), "{why}");
@@ -204,5 +200,21 @@ fn a_runner_s_refusal_still_names_every_condition_since_its_allow_is_its_desktop
         program: "kubectl",
     };
     let why = declared(None, &[], &here.listed(), "devops", &asked).expect_err("not armed");
-    assert!(why.contains("it runs only once devops's hosts and tools"), "{why}");
+    assert!(
+        why.contains("it runs only once devops's hosts and tools"),
+        "{why}"
+    );
+}
+
+/// A vault's Allow arms no tool: the tools declared with the vault wait until this machine
+/// allows the persona's hosts and tools, and only those declared with that vault.
+#[test]
+fn the_tools_declared_with_a_vault_wait_until_this_machine_allows_them() {
+    let here = Here::new(Locks::none());
+    program(&here.machine, "kubectl");
+    let waiting = |vault| crate::secrets::brokered::tools_waiting_with(&here.root, "devops", vault);
+    assert_eq!(waiting("devops"), ["kubectl"]);
+    assert_eq!(waiting("other"), Vec::<String>::new());
+    here.allow();
+    assert_eq!(waiting("devops"), Vec::<String>::new());
 }

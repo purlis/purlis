@@ -335,8 +335,14 @@ fn an_undeclared_browser_login_is_refused() {
         "{why}"
     );
     // Declared and not allowed on this machine, or forbidden by policy: not armed, so refused.
-    let why =
-        declared(None, &[], &[shop_login()], "qa", &asked("shop-login", &files)).expect_err("not armed");
+    let why = declared(
+        None,
+        &[],
+        &[shop_login()],
+        "qa",
+        &asked("shop-login", &files),
+    )
+    .expect_err("not armed");
     assert!(why.contains("it is not armed in this chat"), "{why}");
 }
 

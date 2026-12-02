@@ -510,14 +510,20 @@ fn a_declared_tool_named_bare_or_by_its_program_runs_as_that_program() {
         assert_eq!(ready.program, PathBuf::from("/opt/tools/bin/kubectl"));
     }
     // Another program of the same name, as a chat's PATH or a path might name it, is not.
-    let other = super::declared(None, &armed, &[kubectl()], "devops", &asked("./kubectl", &file))
-        .expect_err("not the tool's program");
+    let other = super::declared(
+        None,
+        &armed,
+        &[kubectl()],
+        "devops",
+        &asked("./kubectl", &file),
+    )
+    .expect_err("not the tool's program");
     assert!(
         other.contains("is devops's tool, and it is not armed"),
         "{other}"
     );
-    let elsewhere =
-        super::declared(None, &armed, &[], "devops", &asked("/tmp/x/kubectl", &file)).expect_err("no");
+    let elsewhere = super::declared(None, &armed, &[], "devops", &asked("/tmp/x/kubectl", &file))
+        .expect_err("no");
     assert!(elsewhere.contains("kubectl is not one"), "{elsewhere}");
 }
 
@@ -550,7 +556,8 @@ fn an_undeclared_program_is_refused_naming_the_tool_to_declare_and_a_shell_never
         dotenv: &[],
         program: "curl",
     };
-    let why = super::declared(None, &armed_kubectl(), &[kubectl()], "devops", &curl).expect_err("no");
+    let why =
+        super::declared(None, &armed_kubectl(), &[kubectl()], "devops", &curl).expect_err("no");
     assert!(
         why.contains(
             "[sandbox.personas.devops] tools = { curl = { vault = \"team\", as = \"<VARIABLE> \
@@ -882,7 +889,8 @@ fn a_tool_handed_several_values_runs_only_with_exactly_its_declared_set() {
     let strings = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
     let ask = |vault: &str, file: &[&str], env: &[&str], dotenv: &[&str]| {
         let (file, env, dotenv) = (strings(file), strings(env), strings(dotenv));
-        super::declared(None, 
+        super::declared(
+            None,
             &armed,
             &[kibana()],
             "logs",
