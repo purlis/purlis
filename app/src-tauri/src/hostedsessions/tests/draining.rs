@@ -1947,6 +1947,41 @@ fn a_moved_off_pools_link_a_browser_runs_on_over_for_want_of_a_driver_is_let_go_
     }
 }
 
+/// **A moved-off pool's link two browsers run on over for want of a driver is kept until both end**
+/// (#8680): the end of one, heard over the link, leaves the other running over it.
+#[test]
+fn a_moved_off_pools_link_two_browsers_run_on_over_for_want_of_a_driver_is_kept_until_both_end() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    a_runner_browser(&pool.connection, &root);
+    a_runner_browser(&pool.connection, &root);
+    let window = pool.window_restarts(&runtime);
+    let (_planes, let_go) = put_back_with_no_driver(&pool, &window, &root);
+    let before = link_ids(&window, "builds", &root);
+    assert_eq!(before.len(), 1, "kept while both browsers run");
+
+    pool.old_browsers.started()[0].ends(Exit::Code(0));
+    // The end reaches the routing on the link's own thread: time for it to have, and for any
+    // let-go pass it began to have run.
+    std::thread::sleep(Duration::from_millis(300));
+    let_go.have_run();
+    assert_eq!(
+        link_ids(&window, "builds", &root),
+        before,
+        "kept while the second browser runs over it"
+    );
+
+    pool.old_browsers.started()[1].ends(Exit::Code(0));
+    until(
+        "the link to builds is let go of once both have ended",
+        || {
+            let_go.have_run();
+            link_ids(&window, "builds", &root).is_empty()
+        },
+    );
+}
+
 /// **A browser whose engine ended before the window came back holds no link, though no driver
 /// takes it back** (#8680): no end is heard of it again, so the link would be held until the
 /// window quits.
