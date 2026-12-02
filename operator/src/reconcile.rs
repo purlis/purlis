@@ -1577,6 +1577,28 @@ pub fn status_patch(
     Some(serde_json::json!({ "status": value }))
 }
 
+/// [`status_patch`] from `claim` as this pass read it to `next`, refused by the cluster with a
+/// conflict unless the Claim is still as it was read (#8554). A merge patch replaces the whole list
+/// of conditions, so a pass that read the Claim before `Idle` was said would otherwise take it
+/// away, and its runner would never be suspended; refused, the pass is tried again
+/// ([`retry_after_conflict`]) from the Claim as it is.
+pub fn claim_status_patch(
+    claim: &Claim,
+    next: ClaimStatus,
+    link_key: LinkKeyIs,
+) -> Option<serde_json::Value> {
+    let mut patch = status_patch(claim.status.as_ref(), next, link_key)?;
+    if let Some(read) = claim.metadata.resource_version.as_ref()
+        && let Some(fields) = patch.as_object_mut()
+    {
+        fields.insert(
+            "metadata".into(),
+            serde_json::json!({ "resourceVersion": read }),
+        );
+    }
+    Some(patch)
+}
+
 /// `status` written on the Claim, unless it says what the Claim already says.
 async fn write_status(
     client: &Client,
@@ -1606,7 +1628,7 @@ async fn write_status_exactly(
     status: ClaimStatus,
     link_key: LinkKeyIs,
 ) -> Result<(), Error> {
-    if let Some(patch) = status_patch(claim.status.as_ref(), status, link_key) {
+    if let Some(patch) = claim_status_patch(claim, status, link_key) {
         Api::<Claim>::namespaced(client.clone(), namespace)
             .patch_status(
                 &claim.name_any(),

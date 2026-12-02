@@ -554,6 +554,14 @@ pub(crate) fn merge(held: &Arc<Held>, id: &str, seen: &BranchMerge) -> Result<Ta
         purlis_core::shown::short(&seen.task),
         tree.repo
     );
+    // A merge purlis made is read at once (R-214).
+    if let Some(watches) = crate::mergewatch::app() {
+        watches.prompt(&crate::mergewatch::CloneAt {
+            plane: held.root().to_path_buf(),
+            ws: tree.workspace.clone(),
+            repo: tree.repo.clone(),
+        });
+    }
     // Off the person's press (#8021): the tidy runs git, and may ask the forge.
     // A tidy that gets no thread is not run, and the folder stays as it is (fail closed).
     let tidying = Arc::clone(held);

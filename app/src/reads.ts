@@ -258,7 +258,17 @@ export const READS = {
    * hibernated band and the hibernated screen each read the same chat's.
    */
   mcpFailures: ofTheChat("mcpFailures", MCP_FAILED),
-  chatLostWithTheHost: ofTheChat("chatLostWithTheHost", LOST),
+  /**
+   * And as the window comes back into focus (#8581): the core judges a left-behind mark against
+   * the runners left behind as it answers, and `purlis pool left-behind --remove`, run from a
+   * terminal, tells the app nothing, so a removed home stops being named when the person is back.
+   */
+  chatLostWithTheHost: readOf(
+    "chatLostWithTheHost",
+    "withinOneTick",
+    [{ event: LOST, about: "chat" }, "focus"],
+    { followed: true },
+  ),
   taskQuiet: ofTheChat("taskQuiet", TASK_QUIET),
   // The core says it of the project, for any of its chats (`chatState.ts` reads it so too).
   chatHibernated: readOf(

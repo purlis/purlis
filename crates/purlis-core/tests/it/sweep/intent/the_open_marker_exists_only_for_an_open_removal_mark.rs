@@ -5,7 +5,9 @@
 //! line by line through the real records, leaves a marker holding its id, or none, as R-106
 //! lists; a marker another mark holds is never taken away by this one's end.
 
-use purlis_core::sweep::{BranchFate, FailWhy, Mark, Place, PlaceRoot, Records, SetAsideWhy, Step};
+use purlis_core::sweep::{
+    BranchOutcome, FailWhy, Mark, Place, PlaceRoot, Records, SetAsideWhy, Step,
+};
 
 use super::{TS, folder, mark, marked, marker, state};
 
@@ -31,7 +33,7 @@ fn the_open_marker_exists_only_for_an_open_removal_mark() {
             vec![
                 super::example().moved.step,
                 Step::Branch {
-                    fate: BranchFate::Deleted,
+                    fate: BranchOutcome::Deleted,
                     why: None,
                 },
             ],

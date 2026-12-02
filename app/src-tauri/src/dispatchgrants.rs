@@ -250,7 +250,7 @@ pub fn asking_from(
         persona: purlis_core::start::runs_with(chat, root),
         held: chat.held.is_some(),
         above: dispatchchain::Above::of(chat),
-        policy: chat.from.as_ref().and_then(|from| from.policy.clone()),
+        policy: purlis_core::reopen::chain_floor(chat.from.as_ref()).map(str::to_owned),
     }
 }
 
