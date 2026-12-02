@@ -244,7 +244,12 @@ const MEASURED: &[(&str, Ask)] = &[
     // A project held with no sweeper here: the model of nothing heard. Its reads with a sweeper
     // are [`the_repos_reads_start_no_process`]'s.
     ("repos_model", |app, plane| {
-        counted(crate::reposmodel::repos_model(app.state(), plane.clone()))
+        counted(crate::reposmodel::tests::answer(
+            &app.state(),
+            &crate::reposevents::Viewers::default(),
+            crate::windows::MAIN,
+            plane,
+        ))
     }),
 ];
 

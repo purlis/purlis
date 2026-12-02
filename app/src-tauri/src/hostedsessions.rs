@@ -52,12 +52,13 @@
 //! again as it did when its own worker told it. A quit stops the host's saving before the
 //! window's own save at quit runs; a window that is gone without a quit leaves it saving.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use purlis_core::dispatchplace::{HostUnknown, OpenChats};
 use purlis_core::engine::Size;
 use purlis_core::runners::{Roster, Whereabouts};
 use purlis_session_protocol::link::{Acceptor, Link};
@@ -150,6 +151,35 @@ const NOT_IN_TIME: &str = "the session host did not answer in time";
 /// ([`purlis_core::applog::expired`], FS-M1a #7893): its link's readiness, and its answer.
 const HOST_LINK: &str = "the session host's link";
 const HOST_ANSWER: &str = "the session host's answer";
+
+/// **Who is open, as the host answered it** (H1.1): each chat it runs that has not ended, by its
+/// own id, holds what it claimed, and one whose id the host minted holds what no claim names, so
+/// every folder is kept; every chat, ended or not, stands in its folder until its tab closes.
+fn who_is_open_in(chats: Vec<session::OpenChat>) -> OpenChats {
+    let running = || chats.iter().filter(|chat| !chat.ended);
+    OpenChats {
+        live: Some(
+            running()
+                .filter_map(|chat| {
+                    Some(purlis_core::piececlaim::Live {
+                        id: chat.chat.clone()?,
+                        chat: Some(chat.number),
+                        back: true,
+                        // The host keeps no chat's title: only the window shows one.
+                        title: None,
+                    })
+                })
+                .collect(),
+        ),
+        stand_at: chats
+            .iter()
+            .filter_map(|chat| chat.cwd.as_deref().map(PathBuf::from))
+            .collect(),
+        unnamed: running().any(|chat| chat.chat.is_none()),
+        unknown: false,
+        unknown_why: None,
+    }
+}
 
 /// What a call the host did not carry out comes to: the host's own refusal where it gave one,
 /// else what went wrong on the link, in this window's words.
@@ -941,6 +971,12 @@ impl Connection {
     pub fn restarting(&self) {
         *lock(&self.state) = Linked::Making;
         self.changed.notify_all();
+    }
+
+    /// **The link open for the project at `root` now**, where one is: never waited for, dialled
+    /// or opened (H1.1).
+    pub(crate) fn held_link_of(&self, root: &Path) -> Option<Arc<HostLink>> {
+        lock(&self.projects).get(root).cloned()
     }
 
     /// The link the project at `root` is held on: its own, opened the first time it is asked
@@ -2020,12 +2056,35 @@ pub(crate) type TellEnd = Box<dyn FnOnce(Ending) + Send>;
 /// The most ends of programs nobody waits for yet a window keeps (#2006).
 const MOST_UNCLAIMED_ENDS: usize = 1024;
 
+/// The most ends of views with no pane yet a link keeps (#8535). An end heard before its
+/// attach's answer is taken as the view is drawn, so what stays is the end of a view never
+/// drawn: one closed just before its answer came, or one whose watch failed after it. One more
+/// lets the oldest go.
+const MOST_EARLY_VIEW_ENDS: usize = 1024;
+
 #[derive(Default)]
 struct Views {
     /// Each view being drawn, by the number the host gave it.
     drawing: HashMap<u32, Drawing>,
     /// A view's stream that came before its pane was registered.
     waiting: HashMap<u32, Reader>,
+    /// Each view the host said ended for good before its pane was registered (#8535): the host
+    /// may say so before it answers the attach, and the end is applied as the view is drawn. A
+    /// host never numbers two views of one link alike, so no later view takes it, and a lower
+    /// number is an older view.
+    ended_early: BTreeSet<u32>,
+}
+
+impl Views {
+    /// Keeps the end of `view`, heard before its attach's answer (#8535). At
+    /// [`MOST_EARLY_VIEW_ENDS`] the oldest is let go, so an end whose answer is still on its way
+    /// is not lost with it.
+    fn keep_early_end(&mut self, view: u32) {
+        if self.ended_early.len() >= MOST_EARLY_VIEW_ENDS {
+            self.ended_early.pop_first();
+        }
+        self.ended_early.insert(view);
+    }
 }
 
 /// The folder name of each clone a host holds in a workspace, and the `origin` URL it names
@@ -2280,6 +2339,28 @@ impl HostLink {
             Some(pool) => purlis_core::poollimits::hit_on(pool, hit),
             None => hit.said(),
         }
+    }
+
+    /// **Who is open in `project`, asked and not waited for** (1.104, H1.1, R-630): `said` is told
+    /// on the link's runtime what the host answered, whenever it does. A host older than the call
+    /// refuses it as a command it does not know: [`HostUnknown::HostTooOld`]. Any other failure
+    /// is the link's or the hold's, the project not held on it any more included, as after the
+    /// host's restart, or the host's refusal of a chat standing in a folder it cannot name:
+    /// [`HostUnknown::LinkLost`]. The asker bounds the wait.
+    pub(crate) fn ask_who_is_open(&self, project: &str, said: purlis_core::sweep::sweeper::Said) {
+        let client = Arc::clone(&self.client);
+        let project = project.to_owned();
+        self.runtime.spawn(async move {
+            said(match client.open_chats_of(&project).await {
+                Ok(chats) => Ok(who_is_open_in(chats)),
+                Err(why) => Err(match why.refusal() {
+                    Some(refused) if refused.code == session::UNKNOWN_COMMAND => {
+                        HostUnknown::HostTooOld
+                    }
+                    _ => HostUnknown::LinkLost,
+                }),
+            });
+        });
     }
 
     /// Send `command` and wait for the host's answer, from any thread: on a link to a pool's
@@ -3310,8 +3391,12 @@ impl HostLink {
     /// `program`: what it is a view of, whose Start its first frame names (taken only where a
     /// first frame's step begins here, so a view drawn again keeps it for the next).
     fn draw_into(&self, view: u32, sink: Draws, program: Option<&str>) {
+        // A view the host ended before its first frame: its step is let go of as refused,
+        // outside the lock (#7864), as an end heard later lets it go.
+        let mut never_drawn = None;
         let waiting = {
             let mut views = lock(&self.shared.views);
+            let ended = views.ended_early.remove(&view);
             // A view drawn again before its first frame keeps the step it began with (#7864).
             let first = views
                 .drawing
@@ -3323,18 +3408,25 @@ impl HostLink {
                     )
                     .of_start(program.and_then(|program| self.start_of(program)).as_ref())
                 });
+            let first = if ended {
+                never_drawn = Some(first);
+                None
+            } else {
+                Some(first)
+            };
             views.drawing.insert(
                 view,
                 Drawing {
                     sink,
-                    ended: false,
+                    ended,
                     drained: false,
                     finished: false,
-                    first: Some(first),
+                    first,
                 },
             );
             views.waiting.remove(&view)
         };
+        drop(never_drawn);
         if let Some(reader) = waiting {
             self.runtime
                 .spawn(draw_from(reader, Arc::clone(&self.shared)));
@@ -3353,6 +3445,7 @@ impl HostLink {
             step.cancelled();
         }
         views.waiting.remove(&view);
+        views.ended_early.remove(&view);
     }
 
     /// Tell `hears` what confinement `id`'s proxy does (#1999).
@@ -3494,6 +3587,7 @@ fn everything_ended_with_the_host(shared: &Shared, link: u64) {
     let views: Vec<u32> = {
         let mut views = lock(&shared.views);
         views.waiting.clear();
+        views.ended_early.clear();
         views.drawing.keys().copied().collect()
     };
     for view in views {
@@ -4066,14 +4160,21 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                 // A view the host ended before its first frame: its `view_first_frame` step is
                 // let go of as refused, outside the lock (#7864).
                 let mut never_drawn = None;
-                let drained = lock(&shared.views)
-                    .drawing
-                    .get_mut(&view)
-                    .is_some_and(|drawing| {
-                        drawing.ended = true;
-                        never_drawn = drawing.first.take();
-                        drawing.drained
-                    });
+                let drained = {
+                    let mut views = lock(&shared.views);
+                    match views.drawing.get_mut(&view) {
+                        Some(drawing) => {
+                            drawing.ended = true;
+                            never_drawn = drawing.first.take();
+                            drawing.drained
+                        }
+                        // Ended before its attach was answered (#8535): kept until it is drawn.
+                        None => {
+                            views.keep_early_end(view);
+                            false
+                        }
+                    }
+                };
                 drop(never_drawn);
                 if drained {
                     finish_view(&shared, view);
@@ -5791,6 +5892,48 @@ fn detach_terminal(link: &HostLink, program: Option<String>, view: u32) {
 }
 
 impl SessionHost for HostedSessions {
+    /// Its chats run in the host: who is open is the host's to say (H1.1).
+    fn answers_who_is_open(&self) -> bool {
+        true
+    }
+
+    /// Asked over the link the project is held on now, and only that one: nothing is held or
+    /// dialled for it. A project not held there yet has not been answered for
+    /// ([`HostUnknown::NotAnswered`]); one whose link has gone since, as at the host's restart, is
+    /// [`HostUnknown::LinkLost`] until the window holds it again.
+    ///
+    /// A pool's runner that keeps the project in its own checkout runs its chats there, where
+    /// none stands in or claims a folder of this machine's: it answers no chat, unasked.
+    ///
+    /// **Never waits on a hold** (review of #8545): [`held_on`] keeps `held` across its call to
+    /// the host, so a hold under way, which a hung host keeps for as long as the hold waits, has
+    /// not been answered ([`HostUnknown::NotAnswered`]) rather than waited for past
+    /// `Limits.host_answer_within`.
+    fn ask_who_is_open(&self, said: purlis_core::sweep::sweeper::Said) {
+        if self.kept_on_the_runner {
+            return said(Ok(OpenChats::nobody()));
+        }
+        let held = match self.held.try_lock() {
+            Ok(held) => held,
+            Err(std::sync::TryLockError::Poisoned(held)) => held.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                return said(Err(HostUnknown::NotAnswered));
+            }
+        };
+        let Some((on, project)) = held.as_ref().map(|on| (on.on, on.project.clone())) else {
+            drop(held);
+            return said(Err(HostUnknown::NotAnswered));
+        };
+        drop(held);
+        let link = lock(&self.stays_on)
+            .clone()
+            .or_else(|| self.connection.held_link_of(&self.root));
+        match link {
+            Some(link) if link.id == on => link.ask_who_is_open(&project, said),
+            _ => said(Err(HostUnknown::LinkLost)),
+        }
+    }
+
     /// Every chat of a pool's runner's host is that runner's: it records their turns where the
     /// link to it speaks 1.78 (#5427).
     fn records_turns_of(&self, _id: u32) -> bool {

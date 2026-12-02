@@ -285,6 +285,23 @@ export function useCollectionElement<E extends HTMLElement>(
   return useMemo(() => mergeRefs<E>(says, given ?? null), [says, given]);
 }
 
+/**
+ * **`aria-busy` on a list's element** while `busy`, which React Aria's grid drops. A change of
+ * `busy` hands the refs around it the element again, which costs nothing a list that does not
+ * tell its group at its top (`onGroupAtTop`) would notice: busy changes once, as a read ends.
+ */
+function useBusy<E extends HTMLElement>(busy: boolean, given: Ref<E> | undefined) {
+  const says = useCallback(
+    (element: E | null) => {
+      if (element === null) return;
+      if (busy) element.setAttribute("aria-busy", "true");
+      else element.removeAttribute("aria-busy");
+    },
+    [busy],
+  );
+  return useMemo(() => mergeRefs<E>(says, given ?? null), [says, given]);
+}
+
 /** No menu: what a row with none hands the hook it calls anyway. */
 const NO_MENU = () => null;
 
@@ -562,6 +579,11 @@ export interface ListProps<T extends object>
    * of. A list drawn whole tells nothing: its lines stick by CSS.
    */
   onGroupAtTop?: (group: string | undefined) => void;
+  /**
+   * **Its rows are still being read** (`aria-busy`, R-341, R-408): the Repos view's list while
+   * its branches are read. React Aria's grid drops the attribute, so the family writes it.
+   */
+  busy?: boolean;
 }
 
 /**
@@ -698,10 +720,11 @@ export function List<T extends object>({
   onEscape,
   drawnInPart = false,
   onGroupAtTop,
+  busy = false,
   ...rest
 }: ListProps<T>) {
   const told = useTellsTheGroupAtTop(drawnInPart, onGroupAtTop);
-  const own = useCollectionElement(keys, ref);
+  const own = useCollectionElement(keys, useBusy(busy, ref));
   const [laid, setLaid] = useState<Laid>(UNLAID);
   // A list drawn in part reads its room between rows and around them from its own CSS, as it is
   // drawn, so the layout places rows where the stylesheet would.

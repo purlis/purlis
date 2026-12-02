@@ -727,13 +727,13 @@ fn gated(
     let trailer = format!("{TRAILER}: {}", shown::line(slug));
     let merge_as = MergeAs {
         squash: how == How::Squash,
-        title: format!(
+        title: Some(format!(
             "{}: {} ({sigil}{})",
             shown::line(slug),
             shown::line(repo),
             req.number
-        ),
-        message: format!("{}\n\n{trailer}", shown::line(&record.why)),
+        )),
+        message: Some(format!("{}\n\n{trailer}", shown::line(&record.why))),
     };
     // The evidence that charter started this landing, written before the forge is asked: it
     // is what lets a later `land` record a merge it did not see happen, and nothing else may.

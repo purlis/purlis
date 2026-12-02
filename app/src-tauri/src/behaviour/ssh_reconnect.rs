@@ -18,16 +18,50 @@ const NOTICED_WITHIN: Duration = Duration::from_secs(120);
 const BACK_WITHIN: Duration = Duration::from_secs(300);
 
 /// **This pool's SSH connection ends, as a lost connection ends it**: its ssh is killed outright.
-/// Only this pool's: the job's other tests run beside it over connections of their own. When.
+/// Only this pool's: the job's other tests run beside it over connections of their own. When,
+/// as [`its_ssh_dies`] dates it.
 pub(super) fn the_link_drops(target: &Target) -> Instant {
     let pool = &target.runner.as_ref().expect("a pool's runner").pool;
     let ssh = purlis_core::sshroute::forward::ssh_of(pool).expect("this process holds the forward");
+    its_ssh_dies(ssh, kill_outright)
+}
+
+/// When the link the ssh numbered `ssh` carries dropped, `kill` ending it (#8537): the moment
+/// before `kill` runs. The window is told of the drop within milliseconds, often while `kill` is
+/// still being waited for, so a test reading what was told since a later moment can miss it, and
+/// a dimmed view is never told again.
+fn its_ssh_dies(ssh: u32, kill: impl FnOnce(u32)) -> Instant {
+    let dropped = Instant::now();
+    kill(ssh);
+    dropped
+}
+
+/// Kills the process numbered `pid` outright, as a lost connection ends an ssh.
+fn kill_outright(pid: u32) {
     let killed = purlis_core::forklock::status(
-        std::process::Command::new("kill").args(["-KILL", &ssh.to_string()]),
+        std::process::Command::new("kill").args(["-KILL", &pid.to_string()]),
     )
     .expect("kill runs");
     assert!(killed.success(), "{killed:?}");
-    Instant::now()
+}
+
+#[test]
+fn a_drop_is_dated_no_later_than_anything_told_of_it() {
+    let told = std::cell::Cell::new(None);
+    let dropped = its_ssh_dies(4242, |ssh| {
+        assert_eq!(ssh, 4242, "the pool's own ssh is the one killed");
+        // The link ends and the window is told of it before `kill` is reaped, which takes a
+        // while on a loaded machine.
+        told.set(Some(Instant::now()));
+        std::thread::sleep(Duration::from_millis(5));
+    });
+    let told = told.get().expect("the window was told");
+    assert!(
+        told >= dropped,
+        "what the window was told of the drop, {:?} before the drop's date, is not read as \
+         told since it",
+        dropped - told
+    );
 }
 
 #[test]

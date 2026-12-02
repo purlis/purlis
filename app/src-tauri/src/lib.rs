@@ -247,6 +247,7 @@ mod removalasks;
 mod repolist;
 mod reportconsent;
 mod reportdrafts;
+mod reposevents;
 mod reposmodel;
 mod restored;
 mod restoring;
@@ -3402,6 +3403,7 @@ fn quit_cancelled(quitting: tauri::State<'_, Quitting>) {
 #[specta::specta]
 fn hide_window(window: tauri::Window) {
     let _ = window.hide();
+    crate::measure::windows_changed(window.app_handle());
 }
 
 /// Whether the window is on screen. The scenario tests ask; nothing in the UI does.
@@ -3790,6 +3792,9 @@ fn commands() -> Builder<tauri::Wry> {
         // The Repos view's read model (#8131): core's own types, exported from their one
         // definition (D28.1) before `repos_model` answers it (V2.4).
         .typ::<purlis_core::reposmodel::ReposModel>()
+        // What the Repos view's event carries, and its name (V2.5).
+        .typ::<purlis_core::reposmodel::changed::ReposModelChanged>()
+        .constant("REPOS_MODEL_CHANGED", windows::REPOS_MODEL_CHANGED)
         // What `activity-line` carries (#1495).
         .typ::<activity::ActivityHeard>()
         // The event a launch without the session bus is told the bus answers on (`portal.rs`),
@@ -4416,6 +4421,10 @@ pub fn run() {
                         if let Some(watch) = window.try_state::<branchwatch::BranchWatch>() {
                             watch.forget(window.label());
                         }
+                        // Nor is it sent its projects' Repos view any more (V2.5).
+                        if let Some(viewers) = window.try_state::<reposevents::Viewers>() {
+                            viewers.forget(window.label());
+                        }
                         // Nor the theme folders it draws from (#2324).
                         themewatch::forget(window.label());
                         // And its ⌘⇧F searches stop (FM-8).
@@ -4809,7 +4818,10 @@ pub fn run() {
                 branchwatch::BranchWatch::new(
                     {
                         let app = app.handle().clone();
-                        std::sync::Arc::new(move |window: &str, branches| {
+                        std::sync::Arc::new(move |window: &str, branches: Vec<_>| {
+                            // The one watch per repo tells the measure workers too: no second
+                            // recursive watch (D2, R-252, C27).
+                            measure::branches_moved(&branches);
                             let _ = app.emit_to(
                                 window,
                                 branchwatch::CHANGED,
@@ -4853,6 +4865,8 @@ pub fn run() {
             // until a window says, and an empty answer means "not looking", so a notification
             // is sent rather than suppressed.
             app.manage(Showing::default());
+            // Which windows hold a project's Repos view open (V2.5, R-305).
+            app.manage(reposevents::Viewers::default());
             app.manage(tabwindows::Places::default());
             // The clipboard a vault's Copy writes to, and what it wrote, for the clear a minute
             // later and the one at exit.
@@ -5368,8 +5382,17 @@ pub fn run() {
                         );
                     })
                 })
-                // Each project held reads its folders on a sweeper of its own (V2.3).
-                .telling_sweeper(sweeper::every_held_project())
+                // Each project held reads its folders on a sweeper of its own (V2.3), and what
+                // moves in its Repos view follows to the windows holding the view (V2.5).
+                .telling_sweeper(sweeper::every_held_project({
+                    let window = app.handle().clone();
+                    std::sync::Arc::new(
+                        move |plane: &PlaneId,
+                              event: &purlis_core::reposmodel::changed::ReposModelChanged| {
+                            windows::emit_repos_model_changed(&window, plane, event);
+                        },
+                    )
+                }))
                 .telling_activity({
                     let window = app.handle().clone();
                     std::sync::Arc::new(move |heard: activity::ActivityHeard| {
