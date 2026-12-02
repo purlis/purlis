@@ -1392,7 +1392,6 @@ fn removed_by_the_steps(
     asked: &ExplorerRemove<'_>,
 ) -> Result<(), String> {
     use crate::sweep;
-    let piece = crate::shown::short(&at.piece);
     let records = crate::prune::records_for(root, false, false, asked.now)
         .map_err(|why| crate::prune::refused_for_records(&why))?;
     let who = crate::pieces::Who::here(None, None, None);
@@ -1451,8 +1450,6 @@ fn the_window_says(
 ) -> Result<(), String> {
     use crate::sweep;
     let piece = crate::shown::short(&at.piece);
-    // STUB(review 3): a failure is read as a folder kept.
-    let _ = &stands;
     if !swept.removed.is_empty() {
         return Ok(());
     }
@@ -1471,16 +1468,36 @@ fn the_window_says(
     // Each line the run failed on names its folder first, as prune says it: the window's
     // sentence names it once.
     let named = format!("{} · {}: ", at.repo, at.piece);
-    Err(match failed.last() {
-        Some(said) => format!(
-            "'{piece}' was kept: {}.",
-            said.strip_prefix(&named)
-                .unwrap_or(said)
-                .trim_end_matches('.')
+    let why = failed.last().map(|said| {
+        said.strip_prefix(&named)
+            .unwrap_or(said)
+            .trim_end_matches('.')
+            .to_owned()
+    });
+    let Some((folder, failure)) = swept.failed.first() else {
+        return Err(format!(
+            "'{piece}' was kept: {}. Nothing was removed.",
+            why.as_deref()
+                .unwrap_or("the removal stopped before it took the folder. Try again")
+        ));
+    };
+    let why = why.unwrap_or_else(|| "the removal stopped".to_owned());
+    // Where the run stopped says where the folder is: before git acted it is there; at git's
+    // step, wherever git left it; past it, gone.
+    let gone = match failure.step {
+        sweep::StepKind::Marked => Some(false),
+        sweep::StepKind::GitRemoving => stands(folder).map(|there| !there),
+        _ => Some(true),
+    };
+    Err(match gone {
+        Some(false) => format!("'{piece}' was kept: {why}. Nothing was removed."),
+        Some(true) => format!(
+            "'{piece}' was removed, but purlis could not finish recording it: {why}. It \
+             finishes the record the next time it runs."
         ),
         None => format!(
-            "'{piece}' was kept: the removal stopped before it took the folder. Try again. \
-             Nothing was removed."
+            "purlis cannot tell whether '{piece}' was removed: {why}. It checks again the next \
+             time it runs."
         ),
     })
 }

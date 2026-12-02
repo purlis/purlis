@@ -518,9 +518,8 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
                 Ok(records) => records,
                 Err(why) => return no(crate::prune::refused_for_records(&why)),
             };
-            // STUB(review 2): who is open read once for the whole prune.
-            let once = asker.open.read(asker);
-            let open = move || once.clone();
+            // Who is open, read again before each folder's mark and at each check after it.
+            let open = || asker.open.read(asker);
             crate::prune::prune(
                 &crate::prune::Asked {
                     ws: &ask.workspace,
