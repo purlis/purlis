@@ -1647,10 +1647,11 @@ fn a_large_first_send_is_measured() {
     );
 }
 
-/// **A send ahead or a move the runner may have taken is never said as one that did not reach
-/// it** (#8550): its link ended once every byte had gone, so the runner has the whole of it.
+/// **A send, a start's or ahead, or a move the runner may have taken is never said as one that
+/// did not reach it** (#8550): its link ended once every byte had gone, so the runner has the
+/// whole of it.
 #[test]
-fn a_send_ahead_or_a_move_the_runner_may_have_taken_never_says_it_did_not_reach_it() {
+fn a_send_or_a_move_the_runner_may_have_taken_never_says_it_did_not_reach_it() {
     use crate::hostedsessions::NotSent;
     let reached = NotSent {
         reached: true,
@@ -1666,9 +1667,10 @@ fn a_send_ahead_or_a_move_the_runner_may_have_taken_never_says_it_did_not_reach_
     assert!(moved.contains("went to the runner whole"), "{moved}");
 }
 
-/// **A send ahead or a move that came short says it did not reach the runner** (#8550's guard).
+/// **A send, a start's or ahead, or a move that came short says it did not reach the runner**
+/// (#8550's guard).
 #[test]
-fn a_send_ahead_or_a_move_that_came_short_says_it_did_not_reach_the_runner() {
+fn a_send_or_a_move_that_came_short_says_it_did_not_reach_the_runner() {
     use crate::hostedsessions::NotSent;
     let short = NotSent::from("the link is closed".to_owned());
 

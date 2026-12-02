@@ -1489,14 +1489,22 @@ fn a_starts_code_whose_link_ends_after_every_byte_has_gone_never_says_it_did_not
 }
 
 /// That `said`, of a send the runner may have taken, says so once (#8679): that all of it went,
-/// and that the runner may have taken it, each once, as docs/ui-copy.md asks.
+/// and that the runner may have taken it, once, as docs/ui-copy.md asks; and the reason after it
+/// says neither again. Only purlis's own words are counted, so a reason the host words with
+/// "went" or "gone" counts for nothing.
 fn says_it_once(said: &str) {
-    assert_eq!(said.matches("may have taken it").count(), 1, "{said}");
-    assert_eq!(
-        said.matches(" went ").count() + said.matches(" gone ").count(),
-        1,
-        "{said}"
-    );
+    const ONCE: &str = "went to the runner whole, which may have taken it: ";
+    assert_eq!(said.matches(ONCE).count(), 1, "{said}");
+    let (_, why) = said.split_once(ONCE).unwrap();
+    for again in [
+        "may have taken it",
+        "to the runner whole",
+        "all of it had gone",
+        "after it all went",
+    ] {
+        assert!(!why.contains(again), "{again:?} said again: {said}");
+    }
+    assert!(why.matches("did not answer").count() <= 1, "{said}");
 }
 
 /// **What a send, a move or a conversation the runner may have taken says, it says once**
@@ -1509,8 +1517,24 @@ fn a_send_the_runner_may_have_taken_says_so_once() {
         &std::sync::atomic::AtomicBool::new(true),
     );
     let cancelled = NotSent::from(Cancelled::AfterItAllWent { waited: None });
+    let waited_out = NotSent::from(Cancelled::AfterItAllWent {
+        waited: Some(
+            "it took longer than this pool's limit of 30 seconds (answer wait): raise it to \
+             60 seconds"
+                .to_owned(),
+        ),
+    });
+    let host_said_gone = ended_after_it_all_went(
+        ended_said("the runner has gone away and its link went with it".to_owned()),
+        &std::sync::atomic::AtomicBool::new(true),
+    );
 
-    for why in [ended, cancelled] {
+    // The pool's wait is told as the reason the runner did not answer, not chained on after
+    // another colon: one colon brings in why, and the wait's own brings in its remedy.
+    let said = crate::runnercode::not_sent(REPO, &waited_out);
+    assert_eq!(said.matches(": ").count(), 2, "{said}");
+
+    for why in [ended, cancelled, waited_out, host_said_gone] {
         assert!(why.reached, "{why:?}");
         says_it_once(&crate::runnercode::not_sent(REPO, &why));
         says_it_once(&crate::runnercode::not_moved(REPO, &why));
