@@ -451,6 +451,34 @@ fn with_no_window_holding_the_plane_the_event_goes_nowhere() {
     assert_eq!(heard(&counts), [0, 0]);
 }
 
+#[test]
+fn a_window_that_closes_the_view_no_longer_holds_it() {
+    // V3: the Repos view tells the app as it goes (`repos_view_closed`). Only that window's
+    // hold on that plane goes: its hold on another plane, and another window's on this one,
+    // stay.
+    let (ours, theirs) = (plane("ours"), plane("theirs"));
+    let viewers = Viewers::default();
+    viewers.holds(MAIN, &ours);
+    viewers.holds(MAIN, &theirs);
+    viewers.holds("tab-1", &ours);
+
+    viewers.closes(MAIN, &ours);
+    assert!(!viewers.is_holding(MAIN, &ours), "the view it closed");
+    assert!(
+        viewers.is_holding(MAIN, &theirs),
+        "its view of another plane"
+    );
+    assert!(viewers.is_holding("tab-1", &ours), "another window's view");
+
+    viewers.closes("tab-1", &ours);
+    viewers.closes("tab-1", &ours);
+    assert!(
+        !viewers.is_holding("tab-1", &ours),
+        "closed twice is closed"
+    );
+    assert!(viewers.is_holding(MAIN, &theirs));
+}
+
 /// Every `.rs` file under `dir`.
 fn sources(dir: &Path, into: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).expect("a source folder").flatten() {

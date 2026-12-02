@@ -187,6 +187,31 @@ describe("the view follows the core's model in generation order (R-304, design Â
   });
 });
 
+describe("the view tells the app it is closed (R-305, V2.5's Viewers)", () => {
+  it("unmounted_the_view_tells_the_app_once_that_it_is_closed", async () => {
+    const sent: { cmd: string; plane: unknown }[] = [];
+    mockIPC(
+      (cmd, args) => {
+        if (cmd.startsWith("plugin:")) return undefined;
+        sent.push({ cmd, plane: (args as { plane?: unknown } | undefined)?.plane });
+        return cmd === "repos_model" ? modelOf(["a"], 0) : null;
+      },
+      { shouldMockEvents: true },
+    );
+    const { unmount } = render(<ReposView plane={PLANE} workspace={WORKSPACE} />);
+    await waitFor(() => expect(names()).toEqual(["a"]));
+    expect(sent.filter((one) => one.cmd === "repos_view_closed")).toEqual([]);
+
+    unmount();
+    await waitFor(() =>
+      expect(sent.filter((one) => one.cmd === "repos_view_closed")).toEqual([
+        { cmd: "repos_view_closed", plane: PLANE },
+      ]),
+    );
+    expect(sent.map((one) => one.cmd)).toEqual(["repos_model", "repos_view_closed"]);
+  });
+});
+
 describe("the reading line counts its branches (R-341, R-408, R-634)", () => {
   const line = () => screen.getByTestId("repos-reading");
 
