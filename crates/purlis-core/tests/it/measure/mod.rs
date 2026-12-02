@@ -93,9 +93,19 @@ pub(super) fn readings(pieces: &[&str]) -> BTreeMap<Folder, Vec<String>> {
 pub(super) struct Recorded {
     walked: Mutex<Vec<PathBuf>>,
     real: bool,
+    /// Hidden as each walk ends: every window hid while a pass measured.
+    hides: Option<Arc<Shown>>,
 }
 
 impl Recorded {
+    /// A fake that hides every window of `shown` as it walks.
+    pub(super) fn hiding(shown: &Arc<Shown>) -> Recorded {
+        Recorded {
+            hides: Some(Arc::clone(shown)),
+            ..Recorded::default()
+        }
+    }
+
     pub(super) fn real() -> Recorded {
         Recorded {
             real: true,
@@ -118,6 +128,9 @@ impl Recorded {
 impl Measure for Recorded {
     fn kb(&self, paths: &[PathBuf]) -> Vec<Option<u64>> {
         self.walked.lock().unwrap().push(paths[0].clone());
+        if let Some(shown) = &self.hides {
+            shown.set_every_hidden(true);
+        }
         if self.real {
             purlis_core::measure::du::walk(&purlis_core::background::Background::here(), paths)
         } else {

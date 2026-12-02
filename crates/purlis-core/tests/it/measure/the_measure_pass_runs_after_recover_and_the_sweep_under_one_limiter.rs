@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use purlis_core::forge::budget::VirtualClock;
 use purlis_core::forklock::counting::Carried;
 use purlis_core::measure::worker::{Built as WorkerBuilt, Shown, Worker};
-use purlis_core::measure::{FixedVolume, Measure};
+use purlis_core::measure::Measure;
 use purlis_core::sweep::sweeper::{Built, Limiter, Steps, Sweeper};
 use purlis_core::sweep::{Folder, Heard, Limits, Pending, Swept};
 
@@ -105,7 +105,8 @@ fn the_measure_pass_runs_after_recover_and_the_sweep_under_one_limiter() {
                 data: None,
                 time: Arc::clone(&clock) as _,
                 measure: Arc::new(Walking(Arc::clone(&probe))),
-                volume: Arc::new(FixedVolume::new(1, 2)),
+                // No disk: one byte free of two would read as the floor and set the pace (D3).
+                volume: Arc::new(purlis_core::measure::Volumes::new()),
                 shown: Shown::new(),
                 limits: Limits::default(),
                 changed: None,

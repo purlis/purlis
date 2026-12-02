@@ -236,8 +236,9 @@ impl Worker {
         self.tell(Told::ViewOpen(open));
     }
 
-    /// **A trash deletion ended**: free space on the filesystem holding `at`, read now whatever
-    /// the windows (R-254, R-257), and kept as that disk's reading where it holds folders. A
+    /// **A trash deletion ended**: free space on the filesystem holding `at` (a path that is
+    /// still there, such as the trash folder, never the deleted one), read now whatever the
+    /// windows (R-254, R-257), and kept as that disk's reading where it holds folders. A
     /// clearing's own words read the answer.
     pub fn deleted(&self, at: &Path) -> io::Result<(u64, u64)> {
         let answer = self.volume.free(at);
@@ -385,38 +386,36 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
                         queue.launched(readings.keys().cloned(), now);
                         launched = true;
                     }
-                    for folder in readings.keys() {
-                        if let Ok(path) = crate::worktree::path_for(
-                            &built.plane,
-                            &folder.ws,
-                            &folder.repo,
-                            &folder.piece,
-                        ) {
-                            kept.disks.place(&*built.volume, folder, &path);
-                        }
-                    }
+                    let unplaced = kept.disks.unplaced(readings.keys());
                     kept.readings.extend(readings);
                     drop(kept);
+                    // Each new folder's filesystem is named outside the lock: a reader of the
+                    // sizes never waits on the disk.
+                    let placed = place(&built, &unplaced);
+                    lock(&shared.kept).disks.place(placed);
                     // After each sweep, hidden or not (R-257).
-                    free_due = read_disks(&built, shared, &mut queue, &mut telling)
-                        .then(|| now.after(built.limits.free_space_every));
+                    free_due = reread(&built, shared, &mut queue, &mut telling, now);
                 }
                 Told::Dirtied(folder) => queue.dirtied(folder, now),
                 Told::ViewOpen(open) => queue.set_view_open(open),
                 Told::Read(at, answer) => {
-                    let mut kept = lock(&shared.kept);
-                    if kept.disks.heard_at(&*built.volume, &at, answer, wall(time)) {
-                        telling.owed = true;
+                    // Kept where it is a disk that holds folders; the 60 s read keeps its time.
+                    if let Ok(mount) = built.volume.mount(&at) {
+                        let mut kept = lock(&shared.kept);
+                        if kept.disks.heard(&mount, answer, wall(time)) {
+                            telling.owed = true;
+                        }
+                        queue.set_pressure(kept.disks.under_pressure());
                     }
-                    queue.set_pressure(kept.disks.under_pressure());
-                    let any = !kept.disks.mounts().is_empty();
-                    drop(kept);
-                    free_due = any.then(|| now.after(built.limits.free_space_every));
                 }
             }
         }
         let told = || !lock(&shared.told).is_empty();
         if built.shown.every_hidden() {
+            if std::mem::take(&mut measured_unread) {
+                // A pass that ended as every window hid is read now, not once one is shown.
+                free_due = reread(&built, shared, &mut queue, &mut telling, now);
+            }
             // Paused (R-254): marks are kept, nothing is measured, until a window is shown.
             time.wait_until_or(u64::MAX, &|| {
                 stopped() || told() || !built.shown.every_hidden()
@@ -425,8 +424,7 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
         }
         // Every 60 s while a window is shown (R-257); past due on being shown again, at once.
         if free_due.is_some_and(|due| due <= now) {
-            free_due = read_disks(&built, shared, &mut queue, &mut telling)
-                .then(|| now.after(built.limits.free_space_every));
+            free_due = reread(&built, shared, &mut queue, &mut telling, now);
         }
         let due = queue.due(now);
         if !due.is_empty() {
@@ -460,8 +458,7 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
         if measured_unread {
             // The pass ended: nothing more is due now (R-257).
             measured_unread = false;
-            free_due = read_disks(&built, shared, &mut queue, &mut telling)
-                .then(|| now.after(built.limits.free_space_every));
+            free_due = reread(&built, shared, &mut queue, &mut telling, now);
             continue;
         }
         let woken = || stopped() || told() || built.shown.every_hidden();
@@ -494,6 +491,37 @@ fn wall(time: &dyn Time) -> jiff::Timestamp {
         .ok()
         .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
         .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+}
+
+/// **Names the filesystem of each of `folders`**, by [`Volume::mount`]: those it can name.
+fn place(built: &Built, folders: &[Folder]) -> Vec<(Folder, PathBuf)> {
+    folders
+        .iter()
+        .filter_map(|folder| {
+            let path =
+                crate::worktree::path_for(&built.plane, &folder.ws, &folder.repo, &folder.piece)
+                    .ok()?;
+            match built.volume.mount(&path) {
+                Ok(mount) => Some((folder.clone(), mount)),
+                Err(why) => {
+                    tracing::debug!(%why, ?folder, "the disk holding a folder is not known yet");
+                    None
+                }
+            }
+        })
+        .collect()
+}
+
+/// [`read_disks`] at `now`: when free space is next read every minute, `None` while no disk
+/// holds a folder.
+fn reread(
+    built: &Built,
+    shared: &Shared,
+    queue: &mut Queue,
+    telling: &mut Telling,
+    now: Timestamp,
+) -> Option<Timestamp> {
+    read_disks(built, shared, queue, telling).then(|| now.after(built.limits.free_space_every))
 }
 
 /// **Reads free space on each filesystem holding folders**, once each, outside the lock, and

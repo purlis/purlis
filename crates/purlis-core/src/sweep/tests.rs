@@ -523,10 +523,11 @@ fn numbers_in(code: &str) -> Vec<(usize, String)> {
 /// The files that hold a number of [`Limits`] in their code, each checked outside
 /// `Limits::default`. A later ticket that adds `Schedule`, `Pressure` or the measure queue adds
 /// its file here.
-const LIMITED: [&str; 3] = [
+const LIMITED: [&str; 4] = [
     "src/sweep.rs",
     "src/measure/queue.rs",
     "src/measure/disks.rs",
+    "src/reposmodel.rs",
 ];
 
 /// The files that read or declare a settings key.

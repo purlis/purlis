@@ -5,8 +5,8 @@
 //! measure worker keeps of free space, read per filesystem, never per folder (R-255), and what
 //! the read model's `disks` and each workspace's disk notices are built from (R-258, R-283).
 //!
-//! - **Placed once**: a folder's filesystem is named by [`Volume::mount`] when the sweep first
-//!   names the folder, and kept until it is gone.
+//! - **Placed once**: a folder's filesystem is named by [`Volume::mount`](super::Volume::mount) when the sweep first
+//!   names the folder ([`Disks::place`]), and kept until it is gone.
 //! - **Read per filesystem**: the worker reads one [`Volume::free`] per mount holding a folder
 //!   ([`Disks::mounts`]) and keeps each answer ([`Disks::heard`]), turned into its pressure by
 //!   the pure [`Pressure::next`].
@@ -22,7 +22,6 @@ use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
 
-use super::Volume;
 use crate::reposmodel::{Disk, DiskNotice, Pressure};
 use crate::sweep::{Folder, Limits};
 
@@ -70,19 +69,20 @@ impl Disks {
         }
     }
 
-    /// **`folder`, at `path`, is one the sweep read**: its filesystem is named, once. A folder
-    /// whose filesystem cannot be named is left out until a later sweep names it.
-    pub fn place(&mut self, volume: &dyn Volume, folder: &Folder, path: &Path) {
-        if self.placed.contains_key(folder) {
-            return;
-        }
-        match volume.mount(path) {
-            Ok(mount) => {
-                self.placed.insert(folder.clone(), mount);
-            }
-            Err(why) => {
-                tracing::debug!(%why, ?folder, "the disk holding a folder is not known yet");
-            }
+    /// The ones of `folders` whose filesystem is not named yet.
+    pub fn unplaced<'a>(&self, folders: impl IntoIterator<Item = &'a Folder>) -> Vec<Folder> {
+        folders
+            .into_iter()
+            .filter(|folder| !self.placed.contains_key(*folder))
+            .cloned()
+            .collect()
+    }
+
+    /// **Each folder, on the filesystem mounted where it says**: named once, by
+    /// [`Volume::mount`](super::Volume::mount), when the sweep first reads the folder.
+    pub fn place(&mut self, placed: impl IntoIterator<Item = (Folder, PathBuf)>) {
+        for (folder, mount) in placed {
+            self.placed.entry(folder).or_insert(mount);
         }
     }
 
@@ -98,26 +98,12 @@ impl Disks {
         self.placed.values().cloned().collect()
     }
 
-    /// **The filesystem holding `path` was read**, for a trash deletion: its `answer` is kept
-    /// where it is one that holds folders. Whether anything the model shows moved.
-    pub fn heard_at(
-        &mut self,
-        volume: &dyn Volume,
-        path: &Path,
-        answer: io::Result<(u64, u64)>,
-        at: Timestamp,
-    ) -> bool {
-        match volume.mount(path) {
-            Ok(mount) if self.placed.values().any(|one| *one == mount) => {
-                self.heard(&mount, answer, at)
-            }
-            _ => false,
-        }
-    }
-
-    /// **Keeps `answer` for `mount`**, read at `at`: whether its free space, size or pressure
-    /// moved. An error keeps what was (fails closed).
+    /// **Keeps `answer` for `mount`**, read at `at`, where a folder is on it: whether its free
+    /// space, size or pressure moved. An error keeps what was (fails closed).
     pub fn heard(&mut self, mount: &Path, answer: io::Result<(u64, u64)>, at: Timestamp) -> bool {
+        if !self.placed.values().any(|one| one == mount) {
+            return false;
+        }
         let (free, size) = match answer {
             Ok(figures) => figures,
             Err(why) => {

@@ -93,3 +93,29 @@ fn reading_free_space_starts_no_process() {
     });
     assert_eq!(tally.started, 0, "{:?}", tally.programs);
 }
+
+#[test]
+fn a_pass_that_ends_as_every_window_hides_is_read_at_once() {
+    // The read after a pass is an event's, so it does not wait for a window to be shown.
+    let p = project(&["lane"]);
+    let volumes = Arc::new(Volumes::new().disk(&p.plane, 120 * GB, 500 * GB));
+    let clock = Arc::new(VirtualClock::new(1_764_000_000_000, 0));
+    let shown = Shown::new();
+    let worker = worker_with(
+        &p.plane,
+        &clock,
+        &Arc::new(Recorded::hiding(&shown)),
+        Arc::clone(&volumes) as _,
+        &shown,
+        Carried::default(),
+        None,
+        false,
+    );
+    then_idle(&clock, || worker.swept(&readings(&["lane"]), &[]));
+    assert!(shown.every_hidden(), "the launch pass hid every window");
+    assert_eq!(
+        volumes.reads(),
+        2,
+        "one after the sweep and one as the pass ended, hidden"
+    );
+}
