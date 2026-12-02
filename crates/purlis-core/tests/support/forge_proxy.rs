@@ -58,6 +58,9 @@ pub struct ObjectsWithHeads {
     pub objects: Objects,
     /// Keyed by node id, or `owner/repo#number`; the value is (repo, branch, tip).
     pub heads: HashMap<String, (String, String, String)>,
+    /// A branch's tip as the forge says it, keyed `owner/repo:branch`: a workflow dispatch's
+    /// lookup (#8381). A branch not listed is one the forge could not say the tip of.
+    pub branches: HashMap<String, String>,
 }
 
 impl ObjectsWithHeads {
@@ -83,6 +86,12 @@ impl ObjectsWithHeads {
         self.heads.insert(format!("{repo}#{number}"), head);
         self
     }
+
+    /// `branch` of `repo`, whose tip the forge says is `oid`.
+    pub fn branch_at(mut self, repo: &str, branch: &str, oid: &str) -> Self {
+        self.branches.insert(format!("{repo}:{branch}"), oid.into());
+        self
+    }
 }
 
 impl ObjectRepo for ObjectsWithHeads {
@@ -100,6 +109,10 @@ impl ObjectRepo for ObjectsWithHeads {
             branch: branch.clone(),
             oid: oid.clone(),
         })
+    }
+
+    fn branch_tip(&self, _: Kind, _: &str, repo: &str, branch: &str) -> Option<String> {
+        self.branches.get(&format!("{repo}:{branch}")).cloned()
     }
 }
 
@@ -159,7 +172,7 @@ impl Scene {
         objects: impl ObjectRepo + 'static,
         tune: impl FnOnce(ForgeProxy) -> ForgeProxy,
     ) -> Self {
-        Self::build_tuned(TokenKind::Oauth, objects, false, &[], &[], tune)
+        Self::build_tuned(TokenKind::Oauth, objects, false, &[], &[], &[], tune)
     }
 
     /// As [`Scene::tuned`], with chat-a's github.com repo (`Acme/App`) holding a tip of its own,
@@ -169,7 +182,7 @@ impl Scene {
         own: &[(&str, &str)],
         tune: impl FnOnce(ForgeProxy) -> ForgeProxy,
     ) -> Self {
-        Self::build_tuned(TokenKind::Oauth, objects, false, own, &[], tune)
+        Self::build_tuned(TokenKind::Oauth, objects, false, own, &[], &[], tune)
     }
 
     /// As [`Scene::tuned_owning`], with chat-a's github.com repo (`Acme/App`) known by the numeric
@@ -191,11 +204,23 @@ impl Scene {
         ids: &[(&str, u64)],
         tune: impl FnOnce(ForgeProxy) -> ForgeProxy,
     ) -> Self {
-        Self::build_tuned(TokenKind::Oauth, objects, ghes, own, ids, tune)
+        Self::build_tuned(TokenKind::Oauth, objects, ghes, own, ids, &[], tune)
+    }
+
+    /// As [`Scene::with_github_ids`], with `workflows` (file names) the ones a chat may dispatch
+    /// in chat-a's `Acme/App` (#8381). `tune` may give the proxy a list of its own in their place.
+    pub fn with_dispatchable_workflows(
+        objects: impl ObjectRepo + 'static,
+        own: &[(&str, &str)],
+        ids: &[(&str, u64)],
+        workflows: &[&str],
+        tune: impl FnOnce(ForgeProxy) -> ForgeProxy,
+    ) -> Self {
+        Self::build_tuned(TokenKind::Oauth, objects, false, own, ids, workflows, tune)
     }
 
     fn build(token_kind: TokenKind, objects: Objects, ghes: bool) -> Self {
-        Self::build_tuned(token_kind, objects, ghes, &[], &[], |proxy| proxy)
+        Self::build_tuned(token_kind, objects, ghes, &[], &[], &[], |proxy| proxy)
     }
 
     fn build_tuned(
@@ -204,6 +229,7 @@ impl Scene {
         ghes: bool,
         own: &[(&str, &str)],
         github_ids: &[(&str, u64)],
+        workflows: &[&str],
         tune: impl FnOnce(ForgeProxy) -> ForgeProxy,
     ) -> Self {
         let asked = Arc::new(AtomicUsize::new(0));
@@ -214,6 +240,14 @@ impl Scene {
             }),
             Box::new(objects),
         );
+        let listed: Vec<String> = workflows.iter().map(|w| (*w).to_owned()).collect();
+        let proxy = proxy.with_dispatchable_workflows(Arc::new(move |host, path| {
+            if host == "github.com" && path == "acme/app" {
+                listed.clone()
+            } else {
+                Vec::new()
+            }
+        }));
         let proxy = tune(proxy);
         let a = ChatId::new("chat-a");
         let b = ChatId::new("chat-b");
