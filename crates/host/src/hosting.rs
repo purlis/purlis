@@ -1062,7 +1062,7 @@ struct Hosted {
     /// launch said (1.89): kept in memory alone, for a window that takes it back, as
     /// [`Self::prompt_key`] is.
     pools_held: Option<Vec<String>>,
-    /// **The policy it started under, as its window's launch's `PURLIS_POLICY` spelled it** (1.104,
+    /// **The policy it started under, as its window's launch's `PURLIS_POLICY` spelled it** (1.105,
     /// #7729, R11): kept for a window that takes it back after it restarted, and on its host
     /// record line. Never from anything the chat sent; none for a start this host composed.
     start_policy: Option<String>,
@@ -2508,7 +2508,7 @@ impl Hosting {
         };
         // Its prompt key (#3369): the window's launch's, or one minted here for a chat's harness
         // this host composes, as its token is issued here.
-        // **The policy it starts under** (1.104, #7729, R11), as its window's launch spelled it.
+        // **The policy it starts under** (1.105, #7729, R11), as its window's launch spelled it.
         let start_policy = start
             .launch
             .as_ref()

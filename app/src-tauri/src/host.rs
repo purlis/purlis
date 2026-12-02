@@ -1046,9 +1046,9 @@ pub trait SessionHost: Send + Sync {
         None
     }
 
-    /// **The policy chat `number`, left running, started under, as its host kept it** (1.104,
+    /// **The policy chat `number`, left running, started under, as its host kept it** (1.105,
     /// #7729, R11): `PURLIS_POLICY` as its launch spelled it. What its re-attached forge route is
-    /// held to and its Notice says. `None` where its host keeps none (a host before 1.104, or a
+    /// held to and its Notice says. `None` where its host keeps none (a host before 1.105, or a
     /// start it composed): no recorded start. Read before it is reattached.
     fn start_policy_left(&self, number: u32) -> Option<String> {
         let _ = number;
