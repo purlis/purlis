@@ -169,7 +169,7 @@ impl Project {
                         persona: Some("steward".to_owned()),
                         harnessed: true,
                         unsandboxed: true,
-                        stand_at: Vec::new(),
+                        stand_at: Some(Vec::new()),
                         roots_git_held: false,
                         policy: None,
                         unreadable: Vec::new(),

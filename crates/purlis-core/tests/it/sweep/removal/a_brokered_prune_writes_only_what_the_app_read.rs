@@ -59,7 +59,7 @@ fn answered(f: &Fixture, ask: &GitAsk) -> Answer {
             persona: None,
             harnessed: true,
             unsandboxed: false,
-            stand_at: Vec::new(),
+            stand_at: Some(Vec::new()),
             roots_git_held: false,
             policy: None,
             unreadable: Vec::new(),

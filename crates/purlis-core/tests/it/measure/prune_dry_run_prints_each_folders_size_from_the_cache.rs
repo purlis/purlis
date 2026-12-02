@@ -47,7 +47,7 @@ fn prune_dry_run_prints_each_folders_size_from_the_cache() {
             dry_run: true,
             keep_branches: true,
             forge: purlis_core::finished::Forge::none(),
-            stand_at: &[],
+            stand_at: Some(&[]),
             records: &purlis_core::sweep::Memory::new().unwrap(),
         },
         &Asker {

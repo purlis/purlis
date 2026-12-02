@@ -387,16 +387,11 @@ fn measure_worker(
 /// reads who is open as the sweeper does ([`reading_who_is_open`]).
 pub(crate) struct AppClock(pub(crate) Arc<dyn Time>);
 
-/// **Who is open in `held`, read as its sweeper reads it** (A2.4, #8005): the explorer's Remove
-/// checks a folder's holders and standers by the same reading, on the app's clock `time`.
-pub(crate) fn reading_who_is_open(held: &Arc<Held>, time: &Arc<dyn Time>) -> Arc<dyn WhoIsOpen> {
-    who_is_open(held, time)
-}
-
 /// **Who is open in `held`, as the sweeper reads it** (R-069): from the session host where the
 /// project's chats run in one (H1.1), so it is known without waiting for the window's chats to
-/// come back (D28.9); else from the window.
-fn who_is_open(held: &Arc<Held>, time: &Arc<dyn Time>) -> Arc<dyn WhoIsOpen> {
+/// come back (D28.9); else from the window. The explorer's Remove checks a folder's holders and
+/// standers by the same reading (A2.4, #8005).
+pub(crate) fn who_is_open(held: &Arc<Held>, time: &Arc<dyn Time>) -> Arc<dyn WhoIsOpen> {
     let sessions = held.chats().sessions_kept();
     if sessions
         .upgrade()
@@ -495,6 +490,30 @@ pub(crate) struct Window(pub(crate) Weak<Held>);
 /// Who is open, not known.
 pub(crate) fn not_known() -> OpenChats {
     purlis_core::sweep::sweeper::not_known()
+}
+
+/// **Who is open in `held` now, read once as its sweeper reads it** (A2.4): what a chat's
+/// prune the app runs is judged by, on the clock `time`. Not known (every folder kept) where
+/// the session host does not answer, or the window's chats are not back yet.
+pub(crate) fn open_chats_now(held: &Held, time: &Arc<dyn Time>) -> OpenChats {
+    let sessions = held.chats().sessions_kept();
+    if sessions
+        .upgrade()
+        .is_some_and(|sessions| sessions.answers_who_is_open())
+    {
+        HostSide {
+            sessions,
+            ask: AskTheHost::new(
+                Arc::clone(time),
+                purlis_core::sweep::Limits::default().host_answer_within,
+            ),
+        }
+        .open_chats()
+    } else if held.chats_are_back() {
+        crate::dispatches::tidy_open_chats(held)
+    } else {
+        not_known()
+    }
 }
 
 impl WhoIsOpen for Window {

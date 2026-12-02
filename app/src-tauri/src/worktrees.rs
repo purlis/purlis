@@ -408,7 +408,7 @@ pub async fn worktree_remove(
     let held = planes.held(&plane)?;
     let root = held.root().to_path_buf();
     // Who is open, as the project's sweeper reads it (#8005).
-    let reading = crate::sweeper::reading_who_is_open(&held, &clock.0);
+    let reading = crate::sweeper::who_is_open(&held, &clock.0);
     crate::answer("worktree_remove", REMOVING, move || {
         remove_piece(&root, &workspace, &repo, &piece, force, &|| {
             reading.open_chats()

@@ -82,10 +82,12 @@ pub struct Asker {
     pub harnessed: bool,
     /// Whether a person started this run of it without the sandbox (ruling V78 a).
     pub unsandboxed: bool,
-    /// **Where each chat the app has open stands**, its working directory, as the sweep's who
-    /// is open reads it (`OpenChats::stand_at`): a branch folder holding one is never pruned for
-    /// a chat, whatever its claim says (A2.4). Empty where no chat is open.
-    pub stand_at: Vec<PathBuf>,
+    /// **Where each chat the app has open stands**, its working directory, as the app's
+    /// sweeper reads who is open (`OpenChats::stand_at`): a branch folder holding one is never
+    /// pruned for a chat, whatever its claim says (A2.4). `None` where that is not known (the
+    /// session host did not answer, or an open chat has no id), and a prune then keeps every
+    /// folder.
+    pub stand_at: Option<Vec<PathBuf>>,
     /// **Whether the chat's sandbox, as its start compiled it, keeps the chat from writing
     /// anything in the project root's `.git`** ([`crate::sandbox::Confines::roots_git`]): only
     /// then does the app save or update the project for it. False for a chat with no sandbox,
@@ -476,7 +478,7 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
                         &ask.workspace,
                         &crate::forge::Caller::command(),
                     )),
-                    stand_at: &asker.stand_at,
+                    stand_at: asker.stand_at.as_deref(),
                     records: &*records,
                 },
                 &crate::prune::Asker {

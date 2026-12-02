@@ -39,9 +39,10 @@ pub struct Asked<'a> {
     /// The intent record and Removed, or why nothing is recorded ([`records_for`]).
     pub records: &'a dyn crate::sweep::Records,
     /// Where each open chat stands, as the app reads it for a chat's prune it runs
-    /// ([`crate::gitbroker::Asker::stand_at`]): a folder holding one is kept. Empty from a
-    /// terminal, where no app says.
-    pub stand_at: &'a [std::path::PathBuf],
+    /// ([`crate::gitbroker::Asker::stand_at`]): a folder holding one is kept. `None` where it
+    /// is not known, and every folder is kept; `Some` of none from a terminal, where no app
+    /// says.
+    pub stand_at: Option<&'a [std::path::PathBuf]>,
 }
 
 /// **The records a prune writes** (R-061, R-135, B-11, R-107), for the project at `root`, at
@@ -331,7 +332,8 @@ pub fn prune(
     let live = asker.live.map(<[piececlaim::Live]>::to_vec);
     // Who is open as the sweep reads it: the live chats' claims and where each open chat
     // stands, so a chat standing in a folder with no claim on it keeps it (A2.4).
-    let stand_at = asked.stand_at.to_vec();
+    let stand_at = asked.stand_at.unwrap_or_default().to_vec();
+    // STUB(R-133, review): who stands where not being known is not read yet.
     let open = move || crate::dispatchplace::OpenChats {
         live: live.clone(),
         stand_at: stand_at.clone(),
