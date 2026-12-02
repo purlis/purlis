@@ -1874,6 +1874,45 @@ fn a_moved_off_pools_link_two_browsers_were_taken_back_over_is_kept_until_both_e
     );
 }
 
+/// **A moved-off pool's link a browser was taken back over is let go of as the window hears that
+/// browser's engine end** (#8630 a): the end reaches the routing the way the window tells it
+/// (`chatbrowsers::engine_ended`, through the project's chats), not by a call on the routing.
+#[test]
+fn a_moved_off_pools_link_is_let_go_of_as_the_window_hears_its_browsers_engine_end() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let program = a_runner_browser(&pool.connection, &root);
+    let window = pool.window_restarts(&runtime);
+    let routing = moved_off(&pool, &window, &root);
+    let let_go = routing.let_go_waits();
+    let routing = std::sync::Mutex::new(Some(Box::new(routing) as Box<dyn SessionHost>));
+    let planes = crate::planes::Planes::telling(Arc::new(|_| {}), crate::Shipped::default(), None)
+        .running_sessions_on(Arc::new(move |_, _| {
+            lock(&routing).take().expect("one project is held")
+        }));
+    let held = planes.held(&planes.open(&root)).expect("held");
+    let sessions = held.chats().sessions();
+    sessions.close_what_was_not_reattached();
+    let left = sessions.browsers_left();
+    sessions.browsers_put_back(&left);
+    let_go.have_run();
+    assert_eq!(
+        link_ids(&window, "builds", &root).len(),
+        1,
+        "kept while the browser runs"
+    );
+
+    crate::chatbrowsers::engine_ended(&[Arc::clone(&held)], &program);
+    let_go.have_run();
+
+    assert_eq!(
+        link_ids(&window, "builds", &root),
+        [] as [u64; 0],
+        "no link is kept once the window heard the browser end"
+    );
+}
+
 /// **A host a fetch made after the put back, over a link a browser was taken back over, is let go
 /// of as that browser ends** (#8630 a): the fetch's end keeps it for the browser, and the routing
 /// does not hold it on once the browser has ended.
@@ -1898,6 +1937,8 @@ fn a_fetchs_host_over_a_link_a_browser_was_taken_back_over_goes_as_that_browser_
     sessions.a_browser_ended(&program);
     sessions.let_go_has_run();
 
+    // The link goes without the fix too, since the put back's own host shares it and is let go
+    // of; only the routing still holding the fetch's host tells the fix from no fix.
     assert_eq!(
         link_ids(&window, "builds", &root),
         [] as [u64; 0],
@@ -1955,6 +1996,8 @@ fn a_moved_off_pools_browser_is_handed_to_the_put_back_once_beside_a_fetchs_host
         let _ = sessions.fetches_back_from("builds", "w");
 
         let runner = drains.then_some("builds/builds");
+        // The check that fails without the fix: the browser is listed twice, once through each
+        // host.
         assert_eq!(
             placed(&sessions.browsers_left()),
             [(Some("builds"), runner, program.as_str())],
@@ -1997,6 +2040,7 @@ fn a_fetch_that_asks_a_draining_runner_during_the_put_back_lets_go_of_it_once_th
         sessions.browsers_put_back(&left);
         sessions.let_go_has_run();
 
+        // The check that fails without the fix: the link to builds/builds is kept.
         for named in ["builds", "builds/builds"] {
             assert_eq!(
                 link_ids(&window, named, &root),

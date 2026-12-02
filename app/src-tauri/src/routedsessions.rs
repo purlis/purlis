@@ -182,6 +182,22 @@ struct Left {
     host: Arc<dyn SessionHost>,
 }
 
+/// What a test waits on for the let-go pass ([`RoutedSessions::let_go_waits`]) once the routing
+/// is handed to a project's chats, where the test no longer holds the routing itself (#8630).
+#[cfg(test)]
+pub(crate) struct LetGoWaits(Arc<Shared>);
+
+#[cfg(test)]
+impl LetGoWaits {
+    /// Waits for the last let-go pass begun to have run.
+    pub(crate) fn have_run(&self) {
+        let letting_go = lock(&self.0.letting_go).take();
+        if let Some(letting_go) = letting_go {
+            letting_go.join().expect("the let-go pass ends");
+        }
+    }
+}
+
 /// A host of a pool no workspace runs on now that the put back holds (#8533): its pool, and its
 /// draining runner where it is one's, as `<pool>/<runner>`.
 struct HeldForItsBrowsers {
@@ -198,6 +214,12 @@ impl HeldForItsBrowsers {
     /// The name its runner is reached as: the draining runner's own, else the pool's.
     fn named(&self) -> &str {
         self.runner.as_deref().unwrap_or(&self.pool)
+    }
+
+    /// **Whether `other` is this same host**, the one key every list of held hosts is kept
+    /// without doubles by: one host is of one pool and reached by one name.
+    fn is(&self, other: &HeldForItsBrowsers) -> bool {
+        Arc::ptr_eq(&self.host, &other.host)
     }
 
     /// **Lets go of its link** ([`SessionHost::let_go_of_its_link`]): one the routing holds
@@ -565,10 +587,13 @@ impl RoutedSessions {
     /// Waits for the put back's let-go pass ([`SessionHost::browsers_put_back`]) to have run.
     #[cfg(test)]
     pub(crate) fn let_go_has_run(&self) {
-        let letting_go = lock(&self.shared.letting_go).take();
-        if let Some(letting_go) = letting_go {
-            letting_go.join().expect("the let-go pass ends");
-        }
+        self.let_go_waits().have_run();
+    }
+
+    /// What a test waits on for the let-go pass once this routing is handed to a project's chats.
+    #[cfg(test)]
+    pub(crate) fn let_go_waits(&self) -> LetGoWaits {
+        LetGoWaits(Arc::clone(&self.shared))
     }
 
     /// Once where each chat runs is written down (#4590): what a test cuts a window after.
@@ -1428,7 +1453,7 @@ fn unless_a_browser_goes_over_it(
         return Some(made);
     }
     let mut held = lock(&shared.held_for_browsers);
-    if !held.iter().any(|one| Arc::ptr_eq(&one.host, &made.host)) {
+    if !held.iter().any(|one| one.is(&made)) {
         held.push(made);
     }
     None
@@ -1437,8 +1462,8 @@ fn unless_a_browser_goes_over_it(
 /// **A host a fetch made, unless it is handed to the put back under way** (#8549's re-review,
 /// #8630): the pool's own, or one asked of a draining runner. The put back may read its browsers,
 /// so it lets it go as one it made, once it has said what it took back. Answers it back, for the
-/// fetch to let go of, only where no put back is under way. The flag is read under the lock of what the put back takes,
-/// so it never takes that before the host is in it.
+/// fetch to let go of, only where no put back is under way. The flag is read under the lock of
+/// what the put back takes, so it never takes that before the host is in it.
 fn unless_the_put_back_takes(
     shared: &Shared,
     made: HeldForItsBrowsers,
@@ -1447,10 +1472,7 @@ fn unless_the_put_back_takes(
     if !shared.putting_back.load(Ordering::SeqCst) {
         return Some(made);
     }
-    if !put_back_made
-        .iter()
-        .any(|one| one.pool == made.pool && Arc::ptr_eq(&one.host, &made.host))
-    {
+    if !put_back_made.iter().any(|one| one.is(&made)) {
         put_back_made.push(made);
     }
     None

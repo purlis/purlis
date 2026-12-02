@@ -13,7 +13,7 @@ in the hand-over of a fetch's host to the put back.
    while the put back is under way holds no link: the put back keeps none for it. A host a fetch
    made after the put back, over a link a browser goes on over, is kept with that browser's hosts
    in the same way, and let go of with them. A browser left running for want of a driver is not
-   followed by the window, so its link is still held until the window quits. That replaces
+   followed by the window, so its link is still held until the window quits (#8680). That replaces
    D-8549-2's "for as long as the window runs". *D-8630-1, decided in implementation.*
 
 2. **The put back reads each runner of a pool no workspace runs on now once** (#8630 b). The
