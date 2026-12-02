@@ -38,7 +38,7 @@ use purlis_same_user::PrivateDirectory;
 
 use super::{
     Folder, IntentLine, Mark, Place, PlaceRoot, Records, Recovered, RemovedLine, STORE_V, Step,
-    StepKind, UnreadableMark, Unrecorded,
+    StepKind, Trigger, UnreadableMark, Unrecorded,
 };
 use crate::filelock::Held;
 
@@ -363,6 +363,91 @@ impl StateRecords {
         }
         found.sort_by_key(|(id, _)| *id);
         Ok(found)
+    }
+
+    /// **The open removal marks of `ws`, as the Repos view reads them** (F1.2; rules 1a and 1,
+    /// R-032, R-033): each removal mark with no `removed` whose last step is not `released` or
+    /// `deleted`, by its folder, in the order of their ids: whether it is the person's own act,
+    /// and, where purlis set it aside, its note and whether its path is gone (J-7). It only
+    /// reads: a set-aside mark whose path is gone is reported, and recovery settles it (A4.2's
+    /// R-629). A mark that cannot be read, where it names its folder, reads as that folder's
+    /// open removal, never the person's (review of #8604).
+    pub fn view_marks(&self, ws: &str) -> io::Result<Vec<(Folder, crate::reposmodel::Marked)>> {
+        Ok(self
+            .marks()?
+            .into_iter()
+            .filter_map(|(_, read)| match read {
+                MarkFile::Lines(lines) => self.view_mark(&lines),
+                // A mark that cannot be read is an open removal of the folder it names, as
+                // far as the view knows: Removing, never Due. One that names no folder is
+                // recovery's to set aside.
+                MarkFile::Unreadable(folder) => folder.map(|folder| {
+                    (
+                        folder,
+                        crate::reposmodel::Marked {
+                            by_you: false,
+                            set_aside: None,
+                            path_gone: false,
+                        },
+                    )
+                }),
+            })
+            .filter(|(folder, _)| folder.ws == ws)
+            .collect())
+    }
+
+    /// One mark's lines as the view reads them; `None` where it is no open removal.
+    fn view_mark(&self, lines: &[IntentLine]) -> Option<(Folder, crate::reposmodel::Marked)> {
+        let Some(Step::Marked(marked)) = lines.first().map(|line| &line.step) else {
+            return None;
+        };
+        if lines
+            .iter()
+            .any(|line| line.step.kind() == StepKind::Removed)
+        {
+            return None;
+        }
+        if matches!(
+            last_step(lines)?.step,
+            Step::Released { .. } | Step::Deleted { .. }
+        ) {
+            return None;
+        }
+        // The last time purlis set it aside, where it did.
+        let aside = lines.iter().rev().find_map(|line| match &line.step {
+            Step::SetAside { at, why, .. } => Some((at, why)),
+            _ => None,
+        });
+        let (set_aside, path_gone) = match aside {
+            Some((at, why)) => (
+                Some(crate::reposmodel::SetAsideNote {
+                    why: why.clone(),
+                    path: self.place_path(at).display().to_string(),
+                }),
+                self.gone(at),
+            ),
+            None => (None, false),
+        };
+        Some((
+            marked.folder(),
+            crate::reposmodel::Marked {
+                by_you: marked.trigger == Trigger::You,
+                set_aside,
+                path_gone,
+            },
+        ))
+    }
+
+    /// Where `place` is: below its root where the root is known, else as written.
+    fn place_path(&self, place: &Place) -> PathBuf {
+        let root = match place.at {
+            PlaceRoot::State => Some(self.state.as_path()),
+            PlaceRoot::Project => self.project.as_deref(),
+        };
+        match root {
+            Some(root) => root.join(&place.path),
+            None => PathBuf::from(&place.path),
+        }
     }
 
     /// Whether a set-aside place is gone; one that cannot be told is not.
