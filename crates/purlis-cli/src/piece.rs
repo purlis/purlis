@@ -93,8 +93,15 @@ pub enum WorktreeCommand {
         /// out, and named.
         #[arg(long = "continue", conflicts_with = "abort")]
         go_on: bool,
-        /// With `--continue` on a stopped merge: the merge commit's message.
-        #[arg(short = 'm', long, requires = "go_on", conflicts_with = "message_file")]
+        /// With `--continue` on a stopped merge: the merge commit's message. One that starts
+        /// with `-` is the message too, as `commit -m`'s is.
+        #[arg(
+            short = 'm',
+            long,
+            requires = "go_on",
+            conflicts_with = "message_file",
+            allow_hyphen_values = true
+        )]
         message: Option<String>,
         /// With `--continue` on a stopped merge: read the merge commit's message from this file.
         #[arg(short = 'F', long = "file", value_name = "FILE", requires = "go_on")]

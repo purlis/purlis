@@ -1225,13 +1225,11 @@ fn going_on(here: &Here, message: Option<&str>, say: &mut dyn FnMut(Say)) -> Res
     if merge::is_stopped(here) {
         return merge::go_on(here, message, say);
     }
-    let Some(stopped) =
-        stopped_in(here).filter(|stopped| stopped.operation == Some(Operation::Rebase))
-    else {
+    if !stopped_in(here).is_some_and(|stopped| stopped.operation == Some(Operation::Rebase)) {
         return Err(format!(
             "no rebase is stopped in {label}: `purlis worktree update` starts one"
         ));
-    };
+    }
     let record = Record::of_the_stopped_rebase(here).ok_or_else(|| {
         format!(
             "the rebase stopped in {label} is not one purlis started: finish it from \
