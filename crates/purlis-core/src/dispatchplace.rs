@@ -1655,7 +1655,7 @@ impl NotDone {
             Self::Repo(_) => format!(
                 "purlis will not run git in {repo} for this: the repo's own git settings name \
                  a program, which git would run outside any sandbox. Remove the folder from \
-                 its branch's row in the explorer instead, or take that setting out of the repo."
+                 your own terminal instead, or take that setting out of the repo."
             ),
             Self::Git(why) => why.clone(),
             Self::Changed => CHANGED_SINCE_ASKED.to_owned(),
