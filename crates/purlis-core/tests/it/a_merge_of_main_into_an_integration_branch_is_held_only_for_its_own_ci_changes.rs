@@ -259,15 +259,9 @@ fn through_the_gate_protecting(
         &s.main,
         tip,
     );
-    let checked = check_push_vouched(
-        Kind::GitHub,
-        None,
-        &quarantine,
-        &s.main,
-        None,
-        tip,
-        || protected_on(s, protected),
-    );
+    let checked = check_push_vouched(Kind::GitHub, None, &quarantine, &s.main, None, tip, || {
+        protected_on(s, protected)
+    });
     (merged, checked)
 }
 
@@ -415,7 +409,14 @@ fn take_files_of(s: &Scene, from: &str, branch: &str, files: &[&str]) -> HeadSha
     git(&s.chat, &["checkout", "-q", "-B", "sync", from]);
     git(
         &s.chat,
-        &["merge", "-q", "-s", "ours", "--no-edit", &format!("origin/{branch}")],
+        &[
+            "merge",
+            "-q",
+            "-s",
+            "ours",
+            "--no-edit",
+            &format!("origin/{branch}"),
+        ],
     );
     for file in files {
         let had = crate::support::git_tried(
@@ -432,7 +433,10 @@ fn take_files_of(s: &Scene, from: &str, branch: &str, files: &[&str]) -> HeadSha
         }
     }
     git(&s.chat, &["add", "-A"]);
-    git(&s.chat, &["commit", "-q", "-m", "workflows as the branch had them"]);
+    git(
+        &s.chat,
+        &["commit", "-q", "-m", "workflows as the branch had them"],
+    );
     sha_of(&s.chat, "HEAD")
 }
 
