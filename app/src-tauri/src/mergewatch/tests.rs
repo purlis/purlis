@@ -707,6 +707,16 @@ fn an_unchanged_list_is_heard_as_unchanged_never_as_a_list_or_an_error() {
             (key("octocat", "acme/api"), "unchanged".to_owned()),
         ]
     );
+    assert_eq!(
+        bench
+            .fake
+            .sent()
+            .iter()
+            .map(|s| s.asking)
+            .collect::<Vec<_>>(),
+        [Asking::Whole, Asking::IfChanged],
+        "the first read asks whole, and the one after an Unchanged asks if it changed"
+    );
 }
 
 #[test]

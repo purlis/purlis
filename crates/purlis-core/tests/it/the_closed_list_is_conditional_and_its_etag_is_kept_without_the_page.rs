@@ -205,7 +205,8 @@ fn the_closed_list_is_conditional_and_its_etag_is_kept_without_the_page() {
         "and it sent no If-None-Match"
     );
 
-    // A generic read of the same route wants the body: the tag alone does not answer it.
+    // A generic read of the same route wants the body: a tag kept alone is under a key of its
+    // own, so it never answers this read.
     let transport = resolver(Kind::GitHub, &server, root.path())
         .for_caller(&caller)
         .unwrap();
