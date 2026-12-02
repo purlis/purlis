@@ -4331,6 +4331,32 @@ pub fn home_of_its_own(tmp: &Path) -> Vec<(String, String)> {
     .collect()
 }
 
+/// Where uv keeps the `.git` marker of its cache, below a brokered run's home
+/// ([`home_of_its_own`]): the top of uv's source-distribution bucket.
+pub const UV_CACHE_MARKER: &str = ".cache/uv/sdists-v9/.git";
+
+/// **uv's cache marker, laid in a brokered run's temp folder `tmp` before the run starts**
+/// (#8670). uv opens `<cache>/sdists-v9/.git` for writing at every start, and stops when it
+/// cannot. The run may write no `.git`: a `.git` file points git at a repository anywhere, its
+/// config with it. So purlis, outside the sandbox, lays the marker as a link to `/dev/null`.
+/// uv's write lands there, a link's target never changes, the sandbox keeps the run from
+/// removing or replacing the link, and git reads no pointer in it.
+///
+/// `tmp` must be a folder purlis just made, which nothing but purlis has written yet: the folders
+/// are made by following whatever is already there, so a link a run left in an older folder would
+/// carry the marker out of it.
+#[cfg(unix)]
+pub(crate) fn lay_uv_cache_marker(tmp: &Path) -> std::io::Result<()> {
+    let marker = tmp.join(UV_CACHE_MARKER);
+    if let Some(bucket) = marker.parent() {
+        std::fs::create_dir_all(bucket)?;
+    }
+    match std::os::unix::fs::symlink("/dev/null", &marker) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        laid => laid,
+    }
+}
+
 /// Where a chat's shims and Claude Code's env file were written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Written {

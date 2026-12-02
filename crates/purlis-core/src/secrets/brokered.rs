@@ -4055,6 +4055,10 @@ pub(crate) fn serve_recorded(
             );
         }
     };
+    // uv's cache marker, laid before the run, which may write no `.git` of its own (#8670). A
+    // marker not laid costs only a uv that will not start, so the run goes on without it.
+    #[cfg(unix)]
+    let _ = crate::sandbox::tools::lay_uv_cache_marker(beside.tmp());
     // The asker's environment, less the hook channel and what makes a program load code
     // ([`crate::sandbox::tools::loads_code`]), then the wrap's own (its proxy and its
     // temp directory), then every other vault's identity variables taken out. A run starts
