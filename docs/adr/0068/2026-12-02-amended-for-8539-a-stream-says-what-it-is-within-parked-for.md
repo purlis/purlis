@@ -9,7 +9,7 @@ link was then held for the full `PARKED_FOR`, one end after another, and the rel
 stream go. A runner of this build writes a stream's header as it opens the stream, so it takes a
 runner that misbehaves, or a link that stalls mid-header.
 
-6. **A stream says what it is within `PARKED_FOR` of coming, or is let go of.** *D-8539-1,
+1. **A stream says what it is within `PARKED_FOR` of coming, or is let go of.** *D-8539-1,
    decided in implementation.*
    - `join_one` reads a stream's kind byte and header, a view's or a code transfer's, under one
      deadline, `PARKED_FOR` from when the stream is accepted. When the deadline passes, the
@@ -28,4 +28,6 @@ runner that misbehaves, or a link that stalls mid-header.
    - `relay::tests` pins both sides under paused time. A stream that sends one byte and stalls
      is let go of at `PARKED_FOR`, and an end said halfway is told then, not 15 seconds later
      (seen red before the change). A header whose last bytes come 1 ms before the deadline
-     still joins its view to the window.
+     still joins its view to the window. A code stream that sends its kind byte and one more,
+     then stalls, is let go of at `PARKED_FOR` too, and a join first run halfway lets its silent
+     stream go at the same moment, `PARKED_FOR` after it was accepted (#8654, each seen red).

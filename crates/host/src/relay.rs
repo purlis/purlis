@@ -1778,7 +1778,8 @@ async fn join_views(
             accepted = views.accept(), if accepting => match accepted {
                 Ok(from) => {
                     let settling = joining.settling(&mut joining.lock());
-                    tokio::spawn(join_one(from, settling, Arc::clone(&client), joining.clone()));
+                    let by = tokio::time::Instant::now() + PARKED_FOR;
+                    tokio::spawn(join_one(from, by, settling, Arc::clone(&client), joining.clone()));
                 }
                 Err(_) => {
                     accepting = false;
@@ -1803,25 +1804,25 @@ async fn join_views(
 /// Joins `from`, one stream the other host opened, settling until it is parked or has sent the
 /// client its last byte.
 ///
-/// **A stream says what it is within [`PARKED_FOR`] of coming, or is let go of** (#8539): its
-/// kind and header are read by then, so one that never says them holds no end of the link's
-/// views past that, and is not kept for ever.
+/// **A stream says what it is by `by`, [`PARKED_FOR`] after it was accepted, or is let go of**
+/// (#8539): its kind and header are read by then, so one that never says them holds no end of
+/// the link's views past that, and is not kept for ever. `by` is taken at accept, not here, so a
+/// join that starts late does not keep a silent stream longer (#8654).
 async fn join_one(
     mut from: Stream,
+    by: tokio::time::Instant,
     mut settling: Settling,
     client: Arc<ClientLink>,
     joining: Joining,
 ) {
-    let by = tokio::time::Instant::now() + PARKED_FOR;
-    // A code stream (1.34, #2046) is joined as it comes, under its own header: the
-    // transfer it names is the client's own number, which the command carried.
-    let Ok(Ok(kind)) = tokio::time::timeout_at(by, from.read_u8()).await else {
+    let Some(kind) = read_by(by, from.read_u8()).await else {
         return;
     };
+    // A code stream (1.34, #2046) is joined as it comes, under its own header: the
+    // transfer it names is the client's own number, which the command carried.
     if kind == code::CODE {
         drop(settling);
-        let header = tokio::time::timeout_at(by, code::Header::read_after_kind(&mut from)).await;
-        if let Ok(Ok(header)) = header {
+        if let Some(header) = read_by(by, code::Header::read_after_kind(&mut from)).await {
             client.join_code(from, header).await;
         }
         return;
@@ -1829,8 +1830,7 @@ async fn join_one(
     if kind != purlis_session_protocol::view::VIEW {
         return;
     }
-    let Ok(Ok(header)) = tokio::time::timeout_at(by, Header::read_after_kind(&mut from)).await
-    else {
+    let Some(header) = read_by(by, Header::read_after_kind(&mut from)).await else {
         return;
     };
     let theirs = header.view.0;
@@ -1866,6 +1866,14 @@ async fn join_one(
         }
     };
     client.join(from, ours, header.snapshot, settling).await;
+}
+
+/// What `read` reads by `by`, or nothing when it fails or `by` passes first.
+async fn read_by<T, E>(
+    by: tokio::time::Instant,
+    read: impl std::future::Future<Output = Result<T, E>>,
+) -> Option<T> {
+    tokio::time::timeout_at(by, read).await.ok()?.ok()
 }
 
 /// Hands what the other host pushes on one link to the client's subscription, while it has one:
