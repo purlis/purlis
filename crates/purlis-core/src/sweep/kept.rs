@@ -160,7 +160,8 @@ impl Readings {
                 before.and_then(|listing| listing.folders.iter().find(|one| one.folder == *folder));
             now.is_some() && (before.is_none() || now == then)
         };
-        let _ = &same;
+        self.answers
+            .retain(|folder, _| folder.ws != ws || same(folder));
         self.listings.insert(
             ws.to_owned(),
             Listing {

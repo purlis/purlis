@@ -693,7 +693,7 @@ impl Asking {
 
     /// When the owed ask may be made: `None` where none is owed.
     fn ask_by(&self, status: &dyn Status, limits: &Limits, now: Timestamp) -> Option<Timestamp> {
-        if !(self.open && self.owed) || self.open {
+        if !(self.open && self.owed) {
             return None;
         }
         Some(match self.last {
@@ -748,7 +748,7 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
     lock(&shared.seen).workspaces = every.workspaces().into_iter().map(str::to_owned).collect();
     // The kept readings, read here and never on the opening thread: `repos_model` answers them,
     // stale, before the open sweep has run a git (R-078).
-    if let Some(data) = built.data.as_ref().filter(|_| false) {
+    if let Some(data) = &built.data {
         let readings = super::kept::Readings::load(data, &built.plane);
         lock(&shared.seen).kept(readings);
     }
@@ -814,7 +814,7 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                 seen.swept = Some(swept);
                 seen.runs += 1;
             }
-            if let Some(data) = built.data.as_ref().filter(|_| false) {
+            if let Some(data) = &built.data {
                 keep(shared, data, &built.plane);
             }
             asking.ran();
