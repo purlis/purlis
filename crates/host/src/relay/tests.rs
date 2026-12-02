@@ -570,8 +570,12 @@ async fn a_stream_that_never_says_its_header_is_let_go_of_and_holds_no_end_past_
     let _ = joining.joined(1, 7);
     its_stream_came(&joining, 1);
     // The other host opens a stream and stalls after its first byte.
-    let (from, mut silent, came, _link) =
-        a_stream_that_stalls_after(&[purlis_session_protocol::view::VIEW]).await;
+    let Stalled {
+        from,
+        theirs: mut silent,
+        came,
+        _link,
+    } = a_stream_that_stalls_after(&[purlis_session_protocol::view::VIEW]).await;
     let settling = joining.settling(&mut joining.lock());
     let joined = tokio::spawn(join_one(
         from,
@@ -609,7 +613,12 @@ async fn a_stream_that_never_says_its_header_is_let_go_of_and_holds_no_end_past_
 async fn a_code_stream_that_never_says_its_header_is_let_go_of_at_parked_for() {
     let (client, _pushed, _window, _host) = a_window_with_views(&[]).await;
     let joining = Joining::default();
-    let (from, mut silent, came, _link) = a_stream_that_stalls_after(&[code::CODE, 0]).await;
+    let Stalled {
+        from,
+        theirs: mut silent,
+        came,
+        _link,
+    } = a_stream_that_stalls_after(&[code::CODE, 0]).await;
     let settling = joining.settling(&mut joining.lock());
     let mut joined = tokio::spawn(join_one(from, came + PARKED_FOR, settling, client, joining));
 
@@ -630,8 +639,12 @@ async fn a_code_stream_that_never_says_its_header_is_let_go_of_at_parked_for() {
 async fn a_silent_streams_deadline_runs_from_its_accept_not_its_joins_start() {
     let (client, _pushed, _window, _host) = a_window_with_views(&[7]).await;
     let joining = Joining::default();
-    let (from, mut silent, came, _link) =
-        a_stream_that_stalls_after(&[purlis_session_protocol::view::VIEW]).await;
+    let Stalled {
+        from,
+        theirs: mut silent,
+        came,
+        _link,
+    } = a_stream_that_stalls_after(&[purlis_session_protocol::view::VIEW]).await;
     let settling = joining.settling(&mut joining.lock());
     let late = join_one(from, came + PARKED_FOR, settling, client, joining.clone());
 
@@ -659,7 +672,12 @@ async fn a_header_said_slowly_within_parked_for_still_joins_its_view() {
         snapshot: 0,
     }
     .to_bytes();
-    let (from, mut slow, came, _link) = a_stream_that_stalls_after(&header[..1]).await;
+    let Stalled {
+        from,
+        theirs: mut slow,
+        came,
+        _link,
+    } = a_stream_that_stalls_after(&header[..1]).await;
     let settling = joining.settling(&mut joining.lock());
     tokio::spawn(join_one(
         from,
@@ -681,17 +699,31 @@ async fn a_header_said_slowly_within_parked_for_still_joins_its_view() {
     assert_eq!((joined.view, joined.epoch), (ViewId(7), Epoch(1)));
 }
 
-/// A stream the other host opens, says `first` on and then stalls on: the relay's end of it as
-/// accepted, the other host's end, when it was accepted, and the link's two ends, to keep.
-async fn a_stream_that_stalls_after(
-    first: &[u8],
-) -> (Stream, Stream, tokio::time::Instant, (Link, Link)) {
+/// A stream the other host opened, said its first bytes on and then stalled on.
+struct Stalled {
+    /// The relay's end of it, as accepted.
+    from: Stream,
+    /// The other host's end of it.
+    theirs: Stream,
+    /// When the relay accepted it.
+    came: tokio::time::Instant,
+    /// The link it is on, kept open while the test runs.
+    _link: (Link, Link),
+}
+
+/// A stream the other host opens, says `first` on and then stalls on.
+async fn a_stream_that_stalls_after(first: &[u8]) -> Stalled {
     let (mut relays, mut others) = a_link().await;
-    let mut stalls = others.open().await.unwrap();
-    stalls.write_all(first).await.unwrap();
-    stalls.flush().await.unwrap();
+    let mut theirs = others.open().await.unwrap();
+    theirs.write_all(first).await.unwrap();
+    theirs.flush().await.unwrap();
     let from = relays.accept().await.unwrap();
-    (from, stalls, tokio::time::Instant::now(), (relays, others))
+    Stalled {
+        from,
+        theirs,
+        came: tokio::time::Instant::now(),
+        _link: (relays, others),
+    }
 }
 
 /// The relay has let go of the stream the other host's end `stalled` is of: it reads its end.
