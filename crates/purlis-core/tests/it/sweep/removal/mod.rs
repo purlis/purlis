@@ -15,6 +15,7 @@ use super::super::support;
 
 mod a_chat_opening_after_the_first_read_keeps_the_folder;
 mod a_crash_in_steps_fourteen_and_fifteen_rolls_forward_once;
+mod a_crash_or_a_full_disk_after_git_removes_the_folder_is_rolled_forward;
 mod a_holder_task_or_link_found_at_step_six_releases_the_mark;
 mod a_record_that_cannot_be_read_keeps_the_folder;
 mod every_removal_path_takes_the_mark_the_line_and_the_hidden_ref;

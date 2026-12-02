@@ -11,6 +11,7 @@
 //!   made or removed, a `branch_for`), so each sub-write of steps 14 and 15 can be the one that
 //!   fails (R-117); [`Memory::heal`] lets the next run write again. A step whose marker change
 //!   fails is held, as the real store's line is: only its marker is left as it was.
+//!   [`Memory::full_disk_at`] fails them as a full disk does (`StorageFull`).
 //! - **the unreadable seam**: [`Memory::unreadable`] fails every read of a mark from then on.
 //! - **the liveness seam**: `lock_mark` takes a real `flock` of a file of its own for the mark,
 //!   so a lock already held (by the test, or by an earlier call whose [`Held`] lives) answers
@@ -56,6 +57,8 @@ pub struct Memory {
     fail_from: Option<usize>,
     /// The write, counted from 1, from which every write fails.
     fail_writes_from: Option<usize>,
+    /// Whether a failed write is a full disk's.
+    full: bool,
     /// The folder of the marks' lock files.
     locks: tempfile::TempDir,
 }
@@ -77,11 +80,20 @@ impl Memory {
         Self::failing_from(None, Some(n))
     }
 
+    /// [`Memory::failing_write_at`], each failed write a full disk's (`StorageFull`).
+    pub fn full_disk_at(n: usize) -> io::Result<Self> {
+        Ok(Self {
+            full: true,
+            ..Self::failing_from(None, Some(n))?
+        })
+    }
+
     fn failing_from(fail_from: Option<usize>, fail_writes_from: Option<usize>) -> io::Result<Self> {
         Ok(Self {
             held: Mutex::default(),
             fail_from,
             fail_writes_from,
+            full: false,
             locks: tempfile::tempdir()?,
         })
     }
@@ -144,10 +156,12 @@ impl Memory {
     fn write(&self, kept: &mut Kept) -> io::Result<()> {
         kept.writes += 1;
         if !kept.healed && self.fail_writes_from.is_some_and(|n| kept.writes >= n) {
-            return Err(io::Error::other(format!(
-                "the fake fails from write {}",
-                kept.writes
-            )));
+            let why = format!("the fake fails from write {}", kept.writes);
+            return Err(if self.full {
+                io::Error::new(io::ErrorKind::StorageFull, why)
+            } else {
+                io::Error::other(why)
+            });
         }
         Ok(())
     }

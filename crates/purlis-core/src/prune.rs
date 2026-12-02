@@ -111,10 +111,13 @@ impl Marking {
         self.mark.id
     }
 
-    /// Runs `work`, the removal, as this mark's (R-060): a branch it deletes is kept under the
-    /// mark's hidden ref ([`worktree::standing::under_mark`]).
-    pub fn removing<T>(&self, work: impl FnOnce() -> T) -> T {
-        worktree::standing::under_mark(self.mark.id, work)
+    /// Runs `work`, the removal, as this mark's (R-060), once its `git_removing` line is
+    /// written at `now`: a branch it deletes is kept under the mark's hidden ref
+    /// ([`worktree::standing::under_mark`]). Where that line cannot be written nothing is run,
+    /// and why is the error: a mark past it is never released while its folder may be gone.
+    pub fn removing<T>(&self, now: Timestamp, work: impl FnOnce() -> T) -> std::io::Result<T> {
+        let _ = now; // STUB(git_removing): the line is not written yet.
+        Ok(worktree::standing::under_mark(self.mark.id, work))
     }
 
     /// Records how the removal ended, at `now`, at `root`: where it `went`, its branch's

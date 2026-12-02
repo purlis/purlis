@@ -498,7 +498,16 @@ pub fn run(here: &Here, command: WorktreeCommand) -> Result<u8, CliError> {
                         )
                     };
                     match &marking {
-                        Some(marking) => marking.removing(remove),
+                        Some(marking) => marking.removing(now, remove).unwrap_or_else(|why| {
+                            say(purlis_core::repocmd::Say::Fail(
+                                format!(
+                                    "this removal could not be recorded, so nothing was \
+                                     removed: {why}"
+                                )
+                                .into(),
+                            ));
+                            1
+                        }),
                         None => remove(),
                     }
                 }) {

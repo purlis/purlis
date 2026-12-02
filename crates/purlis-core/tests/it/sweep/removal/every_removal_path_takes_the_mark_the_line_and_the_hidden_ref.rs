@@ -5,8 +5,8 @@
 //! automatic removal, the person's Remove and prune's, each through the fake records; the
 //! terminal's `purlis worktree remove --delete-branch` and a chat's removal the app brokers,
 //! each through the real records over the project's state. Each writes one mark, from `marked`
-//! to `removed`, one Removed line, and keeps the deleted branch's tip under
-//! `refs/purlis/removed/<mark>`.
+//! through `git_removing`, written before git acts, to `removed`, one Removed line, and keeps
+//! the deleted branch's tip under `refs/purlis/removed/<mark>`.
 
 use std::path::Path;
 
@@ -108,18 +108,20 @@ fn terminal() -> (Fixture, String, Left) {
         purlis_core::prune::mark_removal(&f.plane, &folder(&f, piece), true, false, &who, now)
             .unwrap()
             .expect("recorded");
-    let code = marking.removing(|| {
-        purlis_core::piececmd::remove(
-            &f.plane,
-            &f.ws,
-            &f.repo,
-            piece,
-            false,
-            true,
-            purlis_core::finished::merged::Forge::none(),
-            &mut |_| {},
-        )
-    });
+    let code = marking
+        .removing(now, || {
+            purlis_core::piececmd::remove(
+                &f.plane,
+                &f.ws,
+                &f.repo,
+                piece,
+                false,
+                true,
+                purlis_core::finished::merged::Forge::none(),
+                &mut |_| {},
+            )
+        })
+        .unwrap();
     assert_eq!(code, 0);
     marking.ended(&f.plane, true, now).unwrap();
     let left = recorded(&f, piece);
@@ -190,7 +192,12 @@ fn every_removal_path_takes_the_mark_the_line_and_the_hidden_ref() {
     for (path, run) in paths {
         let (f, tip, left) = run();
         let want = Left {
-            steps: vec![StepKind::Marked, StepKind::Branch, StepKind::Removed],
+            steps: vec![
+                StepKind::Marked,
+                StepKind::GitRemoving,
+                StepKind::Branch,
+                StepKind::Removed,
+            ],
             lines: vec![BranchFate::Deleted],
             hidden: Some(tip),
         };

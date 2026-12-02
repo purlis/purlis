@@ -390,7 +390,13 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
                         // with every other reason it is kept (#4500). A branch it deletes is
                         // kept under the mark's hidden ref.
                         let code = match &marking {
-                            Some(marking) => marking.removing(remove),
+                            Some(marking) => match marking.removing(now, remove) {
+                                Ok(code) => code,
+                                Err(why) => {
+                                    not_marked = Some(why.to_string());
+                                    1
+                                }
+                            },
                             None => remove(),
                         };
                         if let Some(marking) = marking

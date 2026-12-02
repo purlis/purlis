@@ -13,7 +13,7 @@ use crate::finished::Forges;
 use crate::pieces::Who;
 use crate::sweep::{
     Asked, Asker, BranchFate, BranchOutcome, BranchPolicy, Folder, LastCommit, Limits, Mark,
-    Marked, Memory, Mode, Records, RemovedWhy, Scope, Step, Trigger, Writer,
+    Marked, Memory, Mode, Records, RemovedWhy, Scope, Step, StepKind, Trigger, Writer,
 };
 use crate::testgit;
 use crate::worktree::{self, git::Isolated};
@@ -627,4 +627,170 @@ fn a_chat_s_removal_claims_its_folder_and_lets_it_go() {
         "{events:?}"
     );
     assert!(at("released") > at("claimed"), "{events:?}");
+}
+
+/// A run of `who`, Auto, over workspace `alpha`, through `records`; `brokered` where a chat's
+/// run goes through the app.
+fn auto<'a>(
+    who: &'a Who,
+    records: &'a Memory,
+    isolation: &'a Isolated,
+    limits: &'a Limits,
+    brokered: bool,
+) -> Asked<'a> {
+    Asked {
+        scope: Scope::Every {
+            ws: vec!["alpha".to_owned()],
+        },
+        mode: Mode::Auto,
+        branches: BranchPolicy::DeleteReached,
+        open: &OpenChats::nobody,
+        asker: Asker {
+            who,
+            live: Some(&[]),
+            brokered,
+            stands_in: None,
+        },
+        who,
+        isolation,
+        forge: Forges::none(),
+        records,
+        limits,
+        trigger: Trigger::Timer,
+        sizes: None,
+    }
+}
+
+#[test]
+fn the_pending_delete_retry_runs_in_the_checked_clone_as_the_other_brokered_steps_do() {
+    // A brokered run's retry of a `pending` delete runs its git in the checked clone, as steps
+    // 12 to 15 do: a clone whose own config names a program runs none of it, so the branch
+    // stays and the delete stays owed.
+    let (_dir, plane, clone) = a_plane();
+    let first = commit_of(&clone, "HEAD").unwrap();
+    assert!(testgit::run(&clone, &["branch", "owed"]).ok());
+    let who = Who::here(None, None, None);
+    let records = Memory::new().unwrap();
+    let refs = clone.join(".git/refs/heads");
+    std::fs::write(refs.join("owed.lock"), "").unwrap();
+    let the_mark = marked("gone-owed", "owed", &first);
+    let mark = marking(&records, 1, &the_mark);
+    finish(
+        &plane,
+        &records,
+        &mark,
+        &the_mark,
+        &who,
+        at(),
+        &mut || false,
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(outcomes(&records, &mark), [BranchOutcome::Pending]);
+    std::fs::remove_file(refs.join("owed.lock")).unwrap();
+    assert!(testgit::run(&clone, &["config", "core.fsmonitor", "/bin/false"]).ok());
+
+    let isolation = Isolated::default();
+    let limits = Limits::default();
+    let asked = auto(&who, &records, &isolation, &limits, true);
+    settle_owned(
+        &plane,
+        "alpha",
+        &asked,
+        at(),
+        &|| Box::new(|| false),
+        &mut |_| {},
+    );
+    assert_eq!(commit_of(&clone, "refs/heads/owed"), Some(first));
+    assert_eq!(outcomes(&records, &mark), [BranchOutcome::Pending]);
+
+    // The person's own run, not brokered, retries it.
+    assert!(testgit::run(&clone, &["config", "--unset", "core.fsmonitor"]).ok());
+    let asked = auto(&who, &records, &isolation, &limits, false);
+    settle_owned(
+        &plane,
+        "alpha",
+        &asked,
+        at(),
+        &|| Box::new(|| false),
+        &mut |_| {},
+    );
+    assert_eq!(
+        outcomes(&records, &mark),
+        [BranchOutcome::Pending, BranchOutcome::Deleted]
+    );
+}
+
+#[test]
+fn a_mark_that_stopped_at_git_removing_is_finished_or_released_by_where_its_folder_is() {
+    // A mark whose `git_removing` line is its last stopped while git removed its folder: the
+    // next run that takes its lock finishes it where the folder is gone (steps 12 to 15, its
+    // Removed line written), and releases it where the folder still stands. Never released
+    // with its folder gone.
+    let (_dir, plane, clone) = a_plane();
+    let first = commit_of(&clone, "HEAD").unwrap();
+    let who = Who::here(None, None, None);
+    let records = Memory::new().unwrap();
+    let gone = plain(&plane, "gone");
+    let stands = plain(&plane, "stands");
+    let mut marks = Vec::new();
+    for (n, piece) in [(1, "gone"), (2, "stands")] {
+        let the_mark = marked(piece, piece, &first);
+        let mark = marking(&records, n, &the_mark);
+        records
+            .step(
+                &mark,
+                Step::GitRemoving {
+                    ts: at().to_string(),
+                },
+            )
+            .unwrap();
+        marks.push(mark);
+    }
+    std::fs::remove_dir_all(&gone).unwrap();
+
+    let isolation = Isolated::default();
+    let limits = Limits::default();
+    let asked = auto(&who, &records, &isolation, &limits, false);
+    settle_owned(
+        &plane,
+        "alpha",
+        &asked,
+        at(),
+        &|| Box::new(|| false),
+        &mut |_| {},
+    );
+
+    let kinds = |mark: &Mark| -> Vec<StepKind> {
+        records
+            .steps()
+            .into_iter()
+            .filter(|(m, _)| m.id == mark.id)
+            .map(|(_, step)| step.kind())
+            .collect()
+    };
+    assert_eq!(
+        kinds(&marks[0]),
+        [
+            StepKind::Marked,
+            StepKind::GitRemoving,
+            StepKind::Branch,
+            StepKind::Removed
+        ]
+    );
+    let lines = records.lines();
+    assert!(
+        matches!(lines.as_slice(), [line] if line.piece == "gone"),
+        "{lines:?}"
+    );
+    assert!(!registered(&plane, "gone"), "step 12 ran");
+    assert_eq!(commit_of(&clone, "refs/heads/gone"), None, "step 13 ran");
+
+    assert_eq!(
+        kinds(&marks[1]),
+        [StepKind::Marked, StepKind::GitRemoving, StepKind::Released]
+    );
+    assert!(stands.is_dir());
+    assert!(commit_of(&clone, "refs/heads/stands").is_some());
+    assert!(records.markers().is_empty());
 }

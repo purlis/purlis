@@ -525,6 +525,7 @@ pub enum SetAsideWhy {
 #[serde(rename_all = "snake_case")]
 pub enum StepKind {
     Marked,
+    GitRemoving,
     Moved,
     Branch,
     Removed,
@@ -543,13 +544,18 @@ pub enum StepKind {
 
 /// **One line of a mark's intent record** (R-103, design §3.4), each kind with what it
 /// carries. On disk it is the line's `"step"` and its fields, beside `"v"` and `"mark"`
-/// ([`IntentLine`]). Which ticket writes each: A2.2 `marked`, `branch` and `removed`; A3b.2
-/// `moved` and `set_aside`; A4.1 `deleting` and `deleted`; phase 4's D4 the clearing's three.
+/// ([`IntentLine`]). Which ticket writes each: A2.2 `marked`, `git_removing`, `branch` and
+/// `removed`; A3b.2 `moved` and `set_aside`; A4.1 `deleting` and `deleted`; phase 4's D4 the
+/// clearing's three.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "step", rename_all = "snake_case")]
 pub enum Step {
     /// The judgment, and everything the Removed line needs (D20.3).
     Marked(Box<Marked>),
+    /// Today's guarded removal begins: git removes the folder where it stands. Written before
+    /// it acts, so a mark past it is never released while its folder may be gone; the stand-in
+    /// for steps 7 to 11 until A3b's `moved`.
+    GitRemoving { ts: String },
     /// The folder is in the trash, as the two digests found it.
     Moved(Box<Moved>),
     /// What became of the branch (step 13).
@@ -598,6 +604,7 @@ impl Step {
     pub fn kind(&self) -> StepKind {
         match self {
             Self::Marked(_) => StepKind::Marked,
+            Self::GitRemoving { .. } => StepKind::GitRemoving,
             Self::Moved(_) => StepKind::Moved,
             Self::Branch { .. } => StepKind::Branch,
             Self::Removed { .. } => StepKind::Removed,
