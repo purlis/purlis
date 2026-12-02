@@ -10,7 +10,7 @@ fn asker(cwd: Option<&Path>) -> Asker {
         persona: Some("steward".to_owned()),
         harnessed: true,
         unsandboxed: false,
-        stand_at: Some(Vec::new()),
+        open: crate::gitbroker::Open::FromAsker,
         roots_git_held: false,
         policy: None,
         unreadable: Vec::new(),
@@ -859,7 +859,7 @@ fn saved_project() -> (tempfile::TempDir, PathBuf) {
 /// A chat at `root` whose sandbox keeps it from writing the project's git.
 fn held_chat(root: &Path) -> Asker {
     Asker {
-        stand_at: Some(Vec::new()),
+        open: crate::gitbroker::Open::FromAsker,
         roots_git_held: true,
         policy: None,
         ..asker(Some(root))

@@ -77,7 +77,7 @@ fn with_no_data_home_the_sweep_proposes_and_remove_keeps_the_branch() {
             dry_run: false,
             keep_branches: false,
             forge: purlis_core::finished::Forge::none(),
-            stand_at: Some(&[]),
+            open: &purlis_core::dispatchplace::OpenChats::nobody,
             records: &none,
         },
         &purlis_core::prune::Asker {
@@ -123,7 +123,7 @@ fn with_no_data_home_the_sweep_proposes_and_remove_keeps_the_branch() {
             dry_run: false,
             keep_branches: false,
             forge: purlis_core::finished::Forge::none(),
-            stand_at: Some(&[]),
+            open: &purlis_core::dispatchplace::OpenChats::nobody,
             records: &*records,
         },
         &purlis_core::prune::Asker {

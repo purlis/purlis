@@ -60,6 +60,11 @@ fn pruned_by(
     live: Option<&[Live]>,
 ) -> (u8, String) {
     let mut said = Vec::new();
+    // Who is open is `live`, read as the app reads it; no chat stands in a folder.
+    let open = || purlis_core::dispatchplace::OpenChats {
+        live: live.map(<[Live]>::to_vec),
+        ..purlis_core::dispatchplace::OpenChats::nobody()
+    };
     let code = prune::prune(
         &Asked {
             ws: &f.ws,
@@ -67,7 +72,7 @@ fn pruned_by(
             dry_run,
             keep_branches,
             forge: purlis_core::finished::Forge::none(),
-            stand_at: Some(&[]),
+            open: &open,
             records: &purlis_core::sweep::Memory::new().unwrap(),
         },
         &Asker {
@@ -334,7 +339,7 @@ fn pruned_for_a_chat(
             persona: None,
             harnessed: true,
             unsandboxed: false,
-            stand_at: Some(Vec::new()),
+            open: purlis_core::gitbroker::Open::FromAsker,
             roots_git_held: false,
             policy: None,
             unreadable: Vec::new(),
@@ -459,7 +464,7 @@ fn pruned_asking(
             dry_run,
             keep_branches: false,
             forge: Forge::asking(forge),
-            stand_at: Some(&[]),
+            open: &purlis_core::prune::by_a_terminal,
             records: &purlis_core::sweep::Memory::new().unwrap(),
         },
         &Asker {
@@ -1001,7 +1006,7 @@ fn a_chats_remove_delete_branch_on_a_gone_folder_deletes_its_branch_config_and_a
             persona: None,
             harnessed: true,
             unsandboxed: false,
-            stand_at: Some(Vec::new()),
+            open: purlis_core::gitbroker::Open::FromAsker,
             roots_git_held: false,
             policy: None,
             unreadable: Vec::new(),

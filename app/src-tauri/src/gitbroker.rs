@@ -96,7 +96,12 @@ pub(crate) fn asker(held: &Held, chat: u32) -> Result<Asker, Answer> {
         // Started without the sandbox by the record of how its run started (#2692): a run with
         // no record is held as sandboxed here, where a chat with no sandbox is let reach more.
         unsandboxed: held.chats().started_unsandboxed(chat),
-        stand_at: stands(held),
+        // Who is open, as the project's sweeper reads it on the app's clock: read only when a
+        // prune asks, again at each of its checks (A2.4).
+        open: held.who_is_open().map_or(
+            purlis_core::gitbroker::Open::NotKnown,
+            purlis_core::gitbroker::Open::Reading,
+        ),
         // The project's git is held whole only where this window compiled the chat's sandbox
         // and the chat runs in it.
         roots_git_held: held.chats().runs_sandboxed(chat)
@@ -113,16 +118,6 @@ pub(crate) fn asker(held: &Held, chat: u32) -> Result<Asker, Answer> {
         live: Some(live_chats(held)),
         policy: held.chats().chain_floor(chat),
     })
-}
-
-/// **Where each chat open in `held` stands**, as its sweeper reads who is open (A2.4): a folder
-/// one stands in is never pruned for a chat. `None` where that is not known, or an open chat
-/// has no id: a prune then keeps every folder.
-fn stands(held: &Held) -> Option<Vec<std::path::PathBuf>> {
-    let clock: std::sync::Arc<dyn purlis_core::forge::budget::Time> =
-        std::sync::Arc::new(purlis_core::forge::budget::SystemClock::new());
-    let open = crate::sweeper::open_chats_now(held, &clock);
-    (!open.unknown && !open.unnamed).then_some(open.stand_at)
 }
 
 /// **The chats a branch folder's claim is judged against** (#3901): each open chat whose program

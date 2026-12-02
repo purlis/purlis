@@ -250,7 +250,7 @@ fn brokered_cut(f: &support::Fixture, branch: &str, base: &str) -> purlis_core::
             persona: Some("builder".to_owned()),
             harnessed: true,
             unsandboxed: false,
-            stand_at: Some(Vec::new()),
+            open: purlis_core::gitbroker::Open::FromAsker,
             roots_git_held: false,
             policy: None,
             unreadable: Vec::new(),

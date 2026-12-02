@@ -245,6 +245,8 @@ fn starting(
             .as_ref()
             .and_then(|measuring| measure_worker(held, &time, counts.as_ref(), measuring));
         let open = open.clone().unwrap_or_else(|| who_is_open(held, &time));
+        // A chat's prune the app runs reads who is open as this sweeper does (A2.4).
+        held.keep_who_is_open(Arc::clone(&open));
         let root = held.root().to_path_buf();
         let plane = root.clone();
         let state = state.clone();
@@ -490,30 +492,6 @@ pub(crate) struct Window(pub(crate) Weak<Held>);
 /// Who is open, not known.
 pub(crate) fn not_known() -> OpenChats {
     purlis_core::sweep::sweeper::not_known()
-}
-
-/// **Who is open in `held` now, read once as its sweeper reads it** (A2.4): what a chat's
-/// prune the app runs is judged by, on the clock `time`. Not known (every folder kept) where
-/// the session host does not answer, or the window's chats are not back yet.
-pub(crate) fn open_chats_now(held: &Held, time: &Arc<dyn Time>) -> OpenChats {
-    let sessions = held.chats().sessions_kept();
-    if sessions
-        .upgrade()
-        .is_some_and(|sessions| sessions.answers_who_is_open())
-    {
-        HostSide {
-            sessions,
-            ask: AskTheHost::new(
-                Arc::clone(time),
-                purlis_core::sweep::Limits::default().host_answer_within,
-            ),
-        }
-        .open_chats()
-    } else if held.chats_are_back() {
-        crate::dispatches::tidy_open_chats(held)
-    } else {
-        not_known()
-    }
 }
 
 impl WhoIsOpen for Window {

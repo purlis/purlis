@@ -494,6 +494,10 @@ pub struct Held {
     /// which are finished, where the registry was told to start one
     /// ([`Planes::telling_sweeper`]). Stopped when the plane is let go of.
     sweeper: Mutex<Option<purlis_core::sweep::sweeper::Sweeper>>,
+    /// **Who is open, as its sweeper reads it** (R-069, A2.4), on the app's clock: kept when its
+    /// sweeper starts, for a chat's prune the app runs to read again at each check. `None`
+    /// while it has no sweeper, and such a prune keeps every folder.
+    who_is_open: Mutex<Option<Arc<dyn purlis_core::sweep::sweeper::WhoIsOpen>>>,
     /// What follows its Repos view's model to the window (V2.5, design §7.2): told by its
     /// sweeper's steps of each thing they hear, and by a cut or a claim. Started with the
     /// sweeper, where the registry was told where events go; stopped before it.
@@ -3133,6 +3137,22 @@ impl Held {
                 purlis_core::sweep::sweeper::every_folder(&self.root),
             );
         }
+    }
+
+    /// Keeps `open`, its sweeper's reading of who is open ([`Self::who_is_open`]).
+    pub(crate) fn keep_who_is_open(&self, open: Arc<dyn purlis_core::sweep::sweeper::WhoIsOpen>) {
+        *self
+            .who_is_open
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(open);
+    }
+
+    /// Its sweeper's reading of who is open, on the app's clock; `None` while it has none.
+    pub(crate) fn who_is_open(&self) -> Option<Arc<dyn purlis_core::sweep::sweeper::WhoIsOpen>> {
+        self.who_is_open
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// What its sweeper has seen so far; `None` where it has none. `repos_model` assembles the
@@ -7015,6 +7035,7 @@ impl Planes {
             start_answers,
             autosave: Mutex::new(Some(autosave)),
             sweeper: Mutex::new(None),
+            who_is_open: Mutex::new(None),
             repos_events: Mutex::new(None),
             folders_told: Mutex::new(None),
             repos_generation,

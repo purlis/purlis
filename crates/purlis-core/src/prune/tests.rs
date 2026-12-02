@@ -70,7 +70,7 @@ fn the_asker(plane: &Path) -> crate::gitbroker::Asker {
         persona: None,
         harnessed: true,
         unsandboxed: false,
-        stand_at: Some(Vec::new()),
+        open: crate::gitbroker::Open::FromAsker,
         roots_git_held: false,
         policy: None,
         unreadable: Vec::new(),

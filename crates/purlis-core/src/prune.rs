@@ -21,7 +21,6 @@ use jiff::Timestamp;
 
 use crate::counts::counted;
 use crate::finished;
-use crate::piececlaim;
 use crate::repocmd::Say;
 use crate::worktree;
 
@@ -38,11 +37,10 @@ pub struct Asked<'a> {
     pub forge: finished::Forge<'a>,
     /// The intent record and Removed, or why nothing is recorded ([`records_for`]).
     pub records: &'a dyn crate::sweep::Records,
-    /// Where each open chat stands, as the app reads it for a chat's prune it runs
-    /// ([`crate::gitbroker::Asker::stand_at`]): a folder holding one is kept. `None` where it
-    /// is not known, and every folder is kept; `Some` of none from a terminal, where no app
-    /// says.
-    pub stand_at: Option<&'a [std::path::PathBuf]>,
+    /// **Who is open**, read again before each folder's mark and at each check after it: the
+    /// app's reading for a chat's prune it runs ([`crate::gitbroker::Open`]), and what a terminal
+    /// can tell without the app ([`by_a_terminal`]).
+    pub open: &'a (dyn Fn() -> crate::dispatchplace::OpenChats + Sync),
 }
 
 /// **The records a prune writes** (R-061, R-135, B-11, R-107), for the project at `root`, at
@@ -291,6 +289,15 @@ pub fn refused_for_records(why: &str) -> String {
     )
 }
 
+/// **Who is open as a terminal can tell it, with no app** (R-061): no chat is known to stand in
+/// a folder, and a claimed folder is kept, since whose claims are live cannot be told.
+pub fn by_a_terminal() -> crate::dispatchplace::OpenChats {
+    crate::dispatchplace::OpenChats {
+        live: None,
+        ..crate::dispatchplace::OpenChats::nobody()
+    }
+}
+
 /// Who asks, as an open chat's hold on a folder is judged: the sweep's, which prune shares.
 pub use crate::sweep::Asker;
 
@@ -329,19 +336,6 @@ pub fn prune(
         failed.set(failed.get() || matches!(line, Say::Fail(_)));
         say(line);
     };
-    let live = asker.live.map(<[piececlaim::Live]>::to_vec);
-    // Who is open as the sweep reads it: the live chats' claims and where each open chat
-    // stands, so a chat standing in a folder with no claim on it keeps it (A2.4).
-    // Not knowing where chats stand keeps every folder (fail closed).
-    let unknown = asked.stand_at.is_none();
-    let stand_at = asked.stand_at.unwrap_or_default().to_vec();
-    let open = move || crate::dispatchplace::OpenChats {
-        live: live.clone(),
-        stand_at: stand_at.clone(),
-        unnamed: false,
-        unknown,
-        unknown_why: None,
-    };
     let ask = |_: &str, repo: &str, branch: &str| asked.forge.ask(repo, branch);
     let isolation = worktree::git::isolation().unwrap_or_default();
     let limits = crate::sweep::Limits::default();
@@ -367,7 +361,7 @@ pub fn prune(
             } else {
                 crate::sweep::BranchPolicy::DeleteReached
             },
-            open: &open,
+            open: asked.open,
             asker: *asker,
             who: asker.who,
             isolation: &isolation,

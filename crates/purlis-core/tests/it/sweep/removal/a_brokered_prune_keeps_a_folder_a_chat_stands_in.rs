@@ -1,29 +1,41 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **A brokered prune keeps a folder an open chat stands in** (A2.4, R-133, the review of
-//! #8144's follow-up 219; design §3.4 step 2): a chat's prune the app runs reads who is open as
-//! the sweep reads it, the live chats' claims and where each open chat stands. A chat standing
-//! in a finished folder with no claim on it keeps that folder: its mark, where one is taken, is
-//! released and nothing of it is removed. Where the app cannot tell where open chats stand
-//! (its session host did not answer, or a chat has no id), every folder is kept.
+//! **A brokered prune keeps a folder an open chat stands in or claims, as it is then** (A2.4,
+//! R-133, R-069; design §3.4 steps 2 and 6): a chat's prune the app runs reads who is open
+//! as the app's sweeper reads it, the live chats' claims and where each open chat stands, and
+//! reads it again before each folder's mark and at each check after it. A chat standing in a
+//! finished folder with no claim on it keeps that folder. A chat that claims a folder while
+//! the prune takes others keeps that one. Where the app cannot tell who is open, every folder
+//! is kept.
 
-use purlis_core::gitbroker::{self, Asker};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use purlis_core::dispatchplace::OpenChats;
+use purlis_core::gitbroker::{self, Asker, Open};
 use purlis_core::hookwire::{Answer, GitAsk, GitWork};
+use purlis_core::sweep::sweeper::WhoIsOpen;
 use purlis_core::worktree::git::Isolated;
 
-use super::super::super::support;
+use super::super::super::support::{self, Fixture};
 use super::cut;
 use super::the_explorer_s_remove_takes_the_protocol_and_keeps_the_branch::{
     marks_of, removed_lines,
 };
 
-/// Chat 4's prune of a workspace whose one folder, `done`, is finished, from the workspace's
-/// top, where the app reads open chats as standing at `stand_at(done)`: whether `done` stays,
-/// and what the app said.
-fn kept(stand_at: impl Fn(&std::path::Path) -> Option<Vec<std::path::PathBuf>>) -> Vec<String> {
-    let f = support::plane_with_clone("api");
-    let done = cut(&f, "done");
+/// Who is open, read each time it is asked.
+struct Reading<F>(F);
+
+impl<F: Fn() -> OpenChats + Send + Sync> WhoIsOpen for Reading<F> {
+    fn open_chats(&self) -> OpenChats {
+        (self.0)()
+    }
+}
+
+/// Chat 4's prune of `f`'s workspace from its top, who is open read from `open`: what the app
+/// said.
+fn pruned(f: &Fixture, open: Open) -> Vec<String> {
     let answer = gitbroker::answer(
         &f.plane,
         &Asker {
@@ -32,7 +44,7 @@ fn kept(stand_at: impl Fn(&std::path::Path) -> Option<Vec<std::path::PathBuf>>) 
             persona: None,
             harnessed: true,
             unsandboxed: false,
-            stand_at: stand_at(&done),
+            open,
             roots_git_held: false,
             policy: None,
             unreadable: Vec::new(),
@@ -53,37 +65,110 @@ fn kept(stand_at: impl Fn(&std::path::Path) -> Option<Vec<std::path::PathBuf>>) 
         &Isolated::identity(Some("Tester"), Some("t@e.invalid")),
         jiff::Timestamp::from_second(1_764_000_000).unwrap(),
     );
-
     let Answer::Said { lines, .. } = &answer else {
         panic!("{answer:?}")
     };
-    let said: Vec<String> = lines.iter().map(|line| format!("{line:?}")).collect();
-    assert!(done.is_dir(), "the folder went: {said:?}");
-    assert!(
-        !said.iter().any(|line| line.contains("Removed api · done")),
-        "{said:?}"
-    );
-    assert!(removed_lines(&f).is_empty(), "{said:?}");
-    for steps in marks_of(&f, "done") {
-        assert!(
+    lines.iter().map(|line| format!("{line:?}")).collect()
+}
+
+/// Whether `piece`'s folder was kept whole: there, no Removed line for it, and no mark of it
+/// past the checks.
+fn kept_whole(f: &Fixture, piece: &str, at: &Path) -> bool {
+    at.is_dir()
+        && !removed_lines(f).iter().any(|line| line.piece == piece)
+        && marks_of(f, piece).iter().all(|steps| {
             !steps
                 .iter()
-                .any(|step| matches!(step, purlis_core::sweep::Step::GitRemoving { .. })),
-            "{steps:?}"
-        );
-    }
-    said
+                .any(|step| matches!(step, purlis_core::sweep::Step::GitRemoving { .. }))
+        })
+}
+
+/// A plane whose one folder, `done`, is finished, pruned with who is open read by `open`
+/// from that folder's path: whether `done` was kept whole, and what the app said.
+fn one_folder(open: impl Fn(&Path) -> Open) -> (bool, Vec<String>) {
+    let f = support::plane_with_clone("api");
+    let done = cut(&f, "done");
+    let said = pruned(&f, open(&done));
+    (kept_whole(&f, "done", &done), said)
 }
 
 #[test]
 fn a_brokered_prune_keeps_a_folder_a_chat_stands_in() {
     purlis_core::unsteered!();
     // Chat 5 stands in it, with no claim on it.
-    kept(|done| Some(vec![done.to_path_buf()]));
+    let (kept, said) = one_folder(|done| {
+        let done = done.to_path_buf();
+        Open::Reading(Arc::new(Reading(move || OpenChats {
+            stand_at: vec![done.clone()],
+            ..OpenChats::nobody()
+        })))
+    });
+    assert!(kept, "{said:?}");
 }
 
 #[test]
-fn a_brokered_prune_keeps_every_folder_where_who_stands_where_is_not_known() {
+fn a_brokered_prune_keeps_every_folder_where_who_is_open_is_not_known() {
     purlis_core::unsteered!();
-    kept(|_| None);
+    let (kept, said) = one_folder(|_| Open::NotKnown);
+    assert!(kept, "{said:?}");
+}
+
+#[test]
+fn a_chat_that_claims_a_folder_while_a_brokered_prune_takes_another_keeps_it() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("api");
+    let folders: Vec<(String, PathBuf)> = ["first", "second"]
+        .into_iter()
+        .map(|piece| (piece.to_owned(), cut(&f, piece)))
+        .collect();
+    // Chat 7 holds both by its claims, and is not open when the prune starts.
+    for (piece, _) in &folders {
+        purlis_core::piececlaim::take(
+            &f.plane,
+            &purlis_core::worktree::Located {
+                workspace: f.ws.clone(),
+                repo: f.repo.clone(),
+                piece: piece.clone(),
+            },
+            &purlis_core::pieces::Who {
+                chat: Some("01LATER".to_owned()),
+                ..purlis_core::pieces::Who::here(None, None, None)
+            },
+            None,
+            purlis_core::piececlaim::Act::Update,
+            jiff::Timestamp::from_second(1_764_000_000).unwrap(),
+        )
+        .expect("chat 7 claims it");
+    }
+    // It opens once either folder is gone: its claim on the other is then live.
+    let paths: Vec<PathBuf> = folders.iter().map(|(_, at)| at.clone()).collect();
+    let open = Open::Reading(Arc::new(Reading(move || {
+        let back = paths.iter().any(|at| !at.exists());
+        OpenChats {
+            live: Some(if back {
+                vec![purlis_core::piececlaim::Live {
+                    id: "01LATER".to_owned(),
+                    chat: Some(7),
+                    back: true,
+                    title: None,
+                }]
+            } else {
+                Vec::new()
+            }),
+            ..OpenChats::nobody()
+        }
+    })));
+
+    let said = pruned(&f, open);
+
+    let kept: Vec<&str> = folders
+        .iter()
+        .filter(|(piece, at)| kept_whole(&f, piece, at))
+        .map(|(piece, _)| piece.as_str())
+        .collect();
+    assert_eq!(
+        kept.len(),
+        1,
+        "one went, the other is kept: {kept:?}, {said:?}"
+    );
 }
