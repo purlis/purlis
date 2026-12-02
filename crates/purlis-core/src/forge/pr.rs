@@ -495,6 +495,14 @@ pub enum Polled<T> {
     Unchanged,
 }
 
+/// **How a conditional read is sent** (C2): `IfChanged` with the kept ETag, so an unchanged page
+/// is a `304`; `Whole` with none, so the answer is the page whatever was kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asking {
+    IfChanged,
+    Whole,
+}
+
 /// **A request that closed lately**, as a repo's closed list names it (R-211; design §4.1, C21):
 /// merged or closed unmerged, which it does not say, since only `by_head` and the ancestry check
 /// decide a merge (C3.1). `own` is whether its branch is in the repo itself; a fork's request,

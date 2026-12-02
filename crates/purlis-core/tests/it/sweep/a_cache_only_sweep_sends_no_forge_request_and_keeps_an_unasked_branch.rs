@@ -5,10 +5,15 @@
 //! `CacheOnly` runs with `Forges::cache_only`, which answers only from the RequestCache. Over
 //! an empty cache no forge request is sent, an ahead branch is kept as `AheadUnasked`, and a
 //! folder on its base is still proposed, since it needs no forge question.
+//!
+//! **Backed by the cache** (R-087's later part, C2): over a cache the merge watch filled with one
+//! `Merged` answer, that branch is answered from it, with no forge request either, and every
+//! other ahead branch is still kept as `AheadUnasked`.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use purlis_core::finished::{Forges, NotFinished, Request, RequestCache};
+use purlis_core::finished::{CacheKey, Forges, NotFinished, Request, RequestCache};
+use purlis_core::forge::Kind;
 use purlis_core::sweep::{Freshness, Kept, Pending, Trigger};
 
 use super::super::support;
@@ -37,6 +42,16 @@ fn a_cache_only_sweep_sends_no_forge_request_and_keeps_an_unasked_branch() {
     );
 
     let cache = RequestCache::empty();
+    cache.bind("alpha", "api", Kind::GitHub, "github.com", "acme/api");
+    cache.keep(
+        CacheKey::new(Kind::GitHub, "github.com", "acme/api", "ahead-0"),
+        Request::Merged {
+            number: 7,
+            head: "0".repeat(40),
+            head_ref: "refs/pull/7/head".into(),
+            base: Some("main".into()),
+        },
+    );
     let pending = Pending::new(
         every(&["alpha"]),
         Trigger::ProjectOpened,
@@ -45,7 +60,7 @@ fn a_cache_only_sweep_sends_no_forge_request_and_keeps_an_unasked_branch() {
     let swept = swept_by(
         &f.plane,
         pending.scope.clone(),
-        pending.forges(Forges::asking(&forge), &cache),
+        pending.forges(&forge, &cache),
     );
 
     assert_eq!(
@@ -61,10 +76,18 @@ fn a_cache_only_sweep_sends_no_forge_request_and_keeps_an_unasked_branch() {
     kept.sort_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(kept.len(), 5, "{kept:?}");
     for (piece, why) in &kept {
-        assert!(
-            matches!(why, Kept::Not(NotFinished::AheadUnasked(_))),
-            "{piece} is kept as unasked: {why:?}"
+        // The cache's own words for a branch it holds no answer for.
+        let no_answer = matches!(
+            why,
+            Kept::Not(NotFinished::AheadUnasked(said)) if said.contains("no answer for the branch is kept")
         );
+        if piece == "ahead-0" {
+            // Its request's head is fetched from origin, which this clone lacks: what keeps it
+            // is git, not a missing answer.
+            assert!(!no_answer, "{piece} is answered from the cache: {why:?}");
+        } else {
+            assert!(no_answer, "{piece} is kept as unasked: {why:?}");
+        }
     }
     let proposed: Vec<&str> = swept
         .proposed

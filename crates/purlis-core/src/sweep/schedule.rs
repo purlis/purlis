@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use super::{Folder, Limits, Scope, Swept, Trigger};
-use crate::finished::{Forges, RequestCache};
+use crate::finished::{Forges, Request, RequestCache};
 use crate::forge::budget::Time;
 
 /// **A moment the schedule reads**: milliseconds on the time seam's monotonic clock
@@ -108,11 +108,16 @@ impl Pending {
         self.causes.iter().all(|cause| *cause == Trigger::Timer)
     }
 
-    /// The forges this run reads with: `asking` where it is [`Freshness::Fresh`], and only
-    /// `cache` where it is [`Freshness::CacheOnly`] ([`Forges::cache_only`]).
-    pub fn forges<'a>(&self, asking: Forges<'a>, cache: &'a RequestCache) -> Forges<'a> {
+    /// The forges this run reads with: `cache`, and `ask` on a miss, where it is
+    /// [`Freshness::Fresh`] ([`Forges::cached`], R-222), and only `cache` where it is
+    /// [`Freshness::CacheOnly`] ([`Forges::cache_only`]).
+    pub fn forges<'a>(
+        &self,
+        ask: &'a (dyn Fn(&str, &str, &str) -> Request + Sync),
+        cache: &'a RequestCache,
+    ) -> Forges<'a> {
         match self.forge {
-            Freshness::Fresh => asking,
+            Freshness::Fresh => Forges::cached(ask, cache),
             Freshness::CacheOnly => Forges::cache_only(cache),
         }
     }

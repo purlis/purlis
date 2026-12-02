@@ -11,6 +11,7 @@
 
 use std::sync::Arc;
 
+use purlis_core::forge::pr::Asking;
 use purlis_core::forge::pr::{Closed, Polled};
 use purlis_core::forge::recorded::Recorded;
 use purlis_core::forge::{Caller, Forge, ForgeBackend, Kind};
@@ -103,7 +104,7 @@ fn a_304_reads_unchanged_and_a_fork_s_request_is_not_own() {
         ],
     );
     assert_eq!(
-        github.recently_closed(&caller(), "acme/api"),
+        github.recently_closed(&caller(), "acme/api", Asking::IfChanged),
         Ok(Polled::Changed(vec![
             closed(3, "own", true, "2026-11-30T10:00:03Z"),
             closed(2, "forked", false, "2026-11-30T10:00:02Z"),
@@ -112,7 +113,7 @@ fn a_304_reads_unchanged_and_a_fork_s_request_is_not_own() {
         ]))
     );
     assert_eq!(
-        github.recently_closed(&caller(), "acme/api"),
+        github.recently_closed(&caller(), "acme/api", Asking::IfChanged),
         Ok(Polled::Unchanged),
         "a 304 is unchanged"
     );
@@ -134,7 +135,7 @@ fn a_304_reads_unchanged_and_a_fork_s_request_is_not_own() {
         ],
     );
     assert_eq!(
-        gitlab.recently_closed(&caller(), "acme/api"),
+        gitlab.recently_closed(&caller(), "acme/api", Asking::IfChanged),
         Ok(Polled::Changed(vec![
             closed(3, "own", true, "2026-11-30T10:00:03Z"),
             closed(2, "forked", false, "2026-11-30T10:00:02Z"),
@@ -142,7 +143,7 @@ fn a_304_reads_unchanged_and_a_fork_s_request_is_not_own() {
         ]))
     );
     assert_eq!(
-        gitlab.recently_closed(&caller(), "acme/api"),
+        gitlab.recently_closed(&caller(), "acme/api", Asking::IfChanged),
         Ok(Polled::Unchanged),
         "a 304 is unchanged"
     );
@@ -163,7 +164,7 @@ fn a_closed_list_that_failed_or_cannot_be_read_is_an_error_never_nothing_closed(
         let malformed = json!({"code": 0, "out": "[{", "err": "", "status": 200});
         for reply in [refused, not_a_list, no_branch, no_time, malformed] {
             let backend = over(kind, path, vec![reply.clone()]);
-            let answer = backend.recently_closed(&caller(), "acme/api");
+            let answer = backend.recently_closed(&caller(), "acme/api", Asking::IfChanged);
             assert!(answer.is_err(), "{kind:?}: {reply} read as {answer:?}");
         }
         // Malformed JSON is said as every read says it, with what came first (#6960).
@@ -174,7 +175,7 @@ fn a_closed_list_that_failed_or_cannot_be_read_is_an_error_never_nothing_closed(
                                                     "status": 200})],
         );
         let said = backend
-            .recently_closed(&caller(), "acme/api")
+            .recently_closed(&caller(), "acme/api", Asking::IfChanged)
             .unwrap_err()
             .to_string();
         assert!(
@@ -183,7 +184,11 @@ fn a_closed_list_that_failed_or_cannot_be_read_is_an_error_never_nothing_closed(
         );
         // Nothing recorded at all: the transport has no answer, and that is no list either.
         let nothing = over(kind, path, Vec::new());
-        assert!(nothing.recently_closed(&caller(), "acme/api").is_err());
+        assert!(
+            nothing
+                .recently_closed(&caller(), "acme/api", Asking::IfChanged)
+                .is_err()
+        );
     }
 }
 
@@ -197,7 +202,7 @@ fn a_github_repo_named_without_its_owner_is_an_error_and_asks_nothing() {
         vec![answered(json!([]))],
     );
     for path in ["acme", "acme/", "/api"] {
-        let answer = backend.recently_closed(&caller(), path);
+        let answer = backend.recently_closed(&caller(), path, Asking::IfChanged);
         assert!(answer.is_err(), "{path:?} read as {answer:?}");
     }
 }
