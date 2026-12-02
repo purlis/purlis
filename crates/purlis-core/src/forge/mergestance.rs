@@ -97,7 +97,8 @@ pub struct ChatFloors {
     /// took back after it restarted: `PURLIS_POLICY` as its launch spelled it, which the route
     /// holds it to as its hook is held. `None` for a chat started now, and for one whose host
     /// recorded no start: the route takes the policy in force as it is made
-    /// ([`enforcement::at_start`]; the person's ruling of 2026-11-27).
+    /// ([`enforcement::at_start`]; the person's ruling of 2026-11-27). A recorded start carries
+    /// no merge opt-in, so after a restart the route follows the opt-in the person accepted.
     pub started: Option<String>,
 }
 
