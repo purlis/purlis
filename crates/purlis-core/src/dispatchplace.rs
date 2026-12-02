@@ -1434,6 +1434,25 @@ fn removed_by_the_steps(
             }
         },
     );
+    the_window_says(at, &swept, &failed, |folder| {
+        sweep::folder_stands(root, folder)
+    })
+}
+
+/// **What the explorer's Remove says of `at`, from its run**: `Ok` where it went; else, in the
+/// window's words, why it stays, or how it stands where the run stopped part way. `failed` is
+/// what the run said failed, its last line the one said; `stands` whether a folder is at its
+/// place (`None` where that cannot be told).
+fn the_window_says(
+    at: &worktree::Located,
+    swept: &crate::sweep::Swept,
+    failed: &[String],
+    stands: impl Fn(&crate::sweep::Folder) -> Option<bool>,
+) -> Result<(), String> {
+    use crate::sweep;
+    let piece = crate::shown::short(&at.piece);
+    // STUB(review 3): a failure is read as a folder kept.
+    let _ = &stands;
     if !swept.removed.is_empty() {
         return Ok(());
     }

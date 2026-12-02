@@ -1938,3 +1938,67 @@ fn a_clone_whose_config_git_cannot_read_is_not_read_as_one_with_no_remote() {
     let why = has_origin(clone).expect_err("an unreadable config is no answer");
     assert!(why.starts_with("git could not read its config: "), "{why}");
 }
+
+/// The explorer's run of `api · done`, which failed at `step` saying `said`.
+fn failed_at(
+    step: crate::sweep::StepKind,
+    said: &str,
+) -> (worktree::Located, crate::sweep::Swept, Vec<String>) {
+    let at = worktree::Located {
+        workspace: "alpha".to_owned(),
+        repo: "api".to_owned(),
+        piece: "done".to_owned(),
+    };
+    let folder = crate::sweep::Folder {
+        ws: "alpha".to_owned(),
+        repo: "api".to_owned(),
+        piece: "done".to_owned(),
+    };
+    let swept = crate::sweep::Swept {
+        failed: vec![(
+            folder,
+            crate::sweep::Failure {
+                step,
+                why: crate::sweep::FailWhy::Git(said.to_owned()),
+                tip: String::new(),
+            },
+        )],
+        ..crate::sweep::Swept::default()
+    };
+    (at, swept, vec![format!("api · done: {said}")])
+}
+
+#[test]
+fn the_explorer_says_a_folder_that_went_before_its_record_was_finished_was_removed() {
+    // Steps 12 to 15 failed: the folder is gone, so it was not kept.
+    for step in [
+        crate::sweep::StepKind::Branch,
+        crate::sweep::StepKind::Removed,
+    ] {
+        let (at, swept, failed) = failed_at(step, "the record could not be written");
+        let said = the_window_says(&at, &swept, &failed, |_| Some(false)).unwrap_err();
+        assert!(!said.contains("was kept"), "{step:?}: {said}");
+        assert!(said.contains("was removed"), "{step:?}: {said}");
+        assert!(
+            said.contains("the record could not be written"),
+            "{step:?}: {said}"
+        );
+    }
+}
+
+#[test]
+fn the_explorer_says_it_cannot_tell_where_git_may_have_removed_the_folder() {
+    let (at, swept, failed) = failed_at(crate::sweep::StepKind::GitRemoving, "git stopped");
+    let said = the_window_says(&at, &swept, &failed, |_| None).unwrap_err();
+    assert!(!said.contains("was kept"), "{said}");
+    assert!(said.contains("cannot tell"), "{said}");
+    assert!(said.contains("git stopped"), "{said}");
+}
+
+#[test]
+fn the_explorer_says_a_folder_git_did_not_remove_was_kept() {
+    let (at, swept, failed) = failed_at(crate::sweep::StepKind::GitRemoving, "git stopped");
+    let said = the_window_says(&at, &swept, &failed, |_| Some(true)).unwrap_err();
+    assert!(said.contains("'done' was kept: git stopped"), "{said}");
+    assert!(said.contains("Nothing was removed"), "{said}");
+}
