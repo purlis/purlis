@@ -9748,6 +9748,12 @@ impl Chats {
         self.sessions.browsers_put_back(kept);
     }
 
+    /// **Browser `program`'s engine ended, as the window heard it** (#8630): a link the put back
+    /// kept only for it is let go of.
+    pub(crate) fn a_browser_ended(&self, program: &str) {
+        self.sessions.a_browser_ended(program);
+    }
+
     /// The second half of putting a record back: **starts** what
     /// [`Self::begin_put_back`] registered, a few at a time, the chat in front first, and
     /// answers once every one has been tried, with the ones that started.

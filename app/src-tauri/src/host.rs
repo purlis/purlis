@@ -1111,6 +1111,13 @@ pub trait SessionHost: Send + Sync {
     fn browsers_put_back(&self, kept: &[LeftBrowser]) {
         let _ = kept;
     }
+
+    /// **Browser `program`'s engine ended, as the window heard it** (#8630): a link held only
+    /// for a browser the put back took back may be let go of now. Nothing, where a host holds no
+    /// such link.
+    fn a_browser_ended(&self, program: &str) {
+        let _ = program;
+    }
 }
 
 /// **A browser left in a session host from before this window** (#2025), and the pool whose
