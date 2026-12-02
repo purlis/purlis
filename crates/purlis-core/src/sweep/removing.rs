@@ -954,7 +954,8 @@ fn branches_marks_hold(records: &dyn Records, ws: &str) -> Result<Vec<(String, S
 
 /// **The `(repo, branch)` open mark `mark` holds**, from its `steps` as read: none where it
 /// marked a folder on no branch. `Err` where its branch cannot be read, as its steps cannot be,
-/// or begin with no mark: an open mark whose branch is not known may hold any of them.
+/// are not there, or begin with no mark: an open mark whose branch is not known may hold any
+/// of them.
 fn branch_a_mark_holds(
     mark: &Mark,
     steps: std::io::Result<Option<Vec<Step>>>,
@@ -970,7 +971,7 @@ fn branch_a_mark_holds(
                 )),
             }
         }
-        Ok(None) => Ok(None),
+        Ok(None) => Err(format!("the record of removal {} cannot be found", mark.id)),
         Err(why) => Err(why.to_string()),
     }
 }

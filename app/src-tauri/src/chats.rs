@@ -3015,8 +3015,11 @@ impl Chats {
         let cwd = chat.cwd.as_deref()?;
         let Some(at) = purlis_core::worktree::locate(&self.project, cwd) else {
             // A path that names a branch folder but cannot be read as one is held (fail
-            // closed); any other is no branch folder's.
-            return names_a_branch_folder(&self.project, cwd).then(|| {
+            // closed), and one that is gone is said to be; any other is no branch folder's.
+            let (repo, piece) = names_a_branch_folder(&self.project, cwd)?;
+            return Some(if cwd.symlink_metadata().is_err() {
+                format!("{repo}'s branch folder '{piece}' is gone. Start the chat on a new branch.")
+            } else {
                 purlis_core::piececlaim::NotStarted::Unread(
                     "its folder could not be read".to_owned(),
                 )
@@ -11322,19 +11325,36 @@ pub(crate) fn task_of(
     })
 }
 
-/// Whether `cwd`, as written, lies in a branch folder of the project at `project`:
-/// `<project>/workspaces/<ws>/.worktrees/<repo>/<piece>`, or below it.
-fn names_a_branch_folder(project: &Path, cwd: &Path) -> bool {
-    let Ok(rest) = cwd.strip_prefix(project.join("workspaces")) else {
-        return false;
-    };
-    let mut parts = rest.components();
-    let _ws = parts.next();
-    parts
-        .next()
-        .is_some_and(|dir| dir.as_os_str() == purlis_core::worktree::DIR_NAME)
-        && parts.next().is_some()
-        && parts.next().is_some()
+/// The `(repo, piece)` of the branch folder of the project at `project` that `cwd` lies in, or
+/// below: `<project>/workspaces/<ws>/.worktrees/<repo>/<piece>`. Read as written and with the
+/// links of both resolved as far as they are there, so a path spelled through a link names its
+/// folder even where the folder is gone.
+fn names_a_branch_folder(project: &Path, cwd: &Path) -> Option<(String, String)> {
+    let workspaces = project.join("workspaces");
+    let spellings = |path: &Path| [Some(path.to_path_buf()), real_as_far_as_there(path)];
+    spellings(cwd).into_iter().flatten().find_map(|cwd| {
+        spellings(&workspaces)
+            .into_iter()
+            .flatten()
+            .find_map(|workspaces| {
+                let mut parts = cwd.strip_prefix(&workspaces).ok()?.components();
+                let _ws = parts.next()?;
+                if parts.next()?.as_os_str() != purlis_core::worktree::DIR_NAME {
+                    return None;
+                }
+                let repo = parts.next()?.as_os_str().to_string_lossy().into_owned();
+                let piece = parts.next()?.as_os_str().to_string_lossy().into_owned();
+                Some((repo, piece))
+            })
+    })
+}
+
+/// `path` with the links of its longest part that is there resolved, and the rest as written.
+fn real_as_far_as_there(path: &Path) -> Option<std::path::PathBuf> {
+    path.ancestors().find_map(|there| {
+        let real = there.canonicalize().ok()?;
+        Some(real.join(path.strip_prefix(there).ok()?))
+    })
 }
 
 /// The built-in skills of the bundle beside this app, which count against a chat's skill budget
