@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796227027444,
+  "lastUpdate": 1796233022623,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -66150,6 +66150,48 @@ window.BENCHMARK_DATA = {
             "value": 101.314652,
             "unit": "ms",
             "extra": "median of 5 runs: 100.240, 101.087, 101.315, 101.546, 101.874 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "bf87514631406e5f484ed04cdf14fc08976f8815",
+          "message": "Operator: a suspended kept runner's pod template is written only over the Sandbox as it was read (#8666) (#8681)\n\n* Operator: renew_image's patch worked out by a pure renew_image_patch, and a test that it names the read resourceVersion (red, #8666)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VGNZH0P954EEKC6KEAP1EQ\nPurlis-Persona: steward\n\n* Operator: a suspended kept runner's pod template is written only over the Sandbox as it was read (#8666)\n\nrenew_image_patch names the read resourceVersion through over_the_object_as_read and keeps\nthe Sandbox's uid; a conflict is a debug line and the next pass reads the Sandbox as it is.\nThe Pool status write matches a conflict with is_conflict, not inline.\n\nAssisted-by: claude-code\nPurlis-Chat: 01M8VGNZH0P954EEKC6KEAP1EQ\nPurlis-Persona: steward\n\n* Operator: over_the_object_as_read sets the read version without replacing the patch's metadata (#8666)\n\nThe Sandbox's uid is part of the patch from the start rather than written after the version,\nso no order of the two can drop it; the test also says a Sandbox read with no version names\nnone and an unchanged one is not written, as the Pool's does.\n\nAssisted-by: claude-code\nPurlis-Chat: 01M8VGNZH0P954EEKC6KEAP1EQ\nPurlis-Persona: steward",
+          "timestamp": "2026-12-02T16:20:46Z",
+          "tree_id": "474f7d896edaecc86f0352b29c7fe76238335f26",
+          "url": "https://github.com/purlis/purlis/commit/bf87514631406e5f484ed04cdf14fc08976f8815"
+        },
+        "date": 1796233012141,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.35308300000000004,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.341, 0.351, 0.353, 0.357, 0.362 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2626575,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.114, 16.236, 16.263, 16.284, 16.369 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.3093315,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.547, 102.300, 102.309, 102.429, 102.514 ms"
           }
         ]
       }
