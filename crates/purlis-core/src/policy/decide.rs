@@ -1173,6 +1173,81 @@ pub fn for_chats_git(
     )
 }
 
+/// **What a forge operation's or a pull request's branch update's context holds** (M75-30a, #7039):
+/// the asker with `via` the forge route, and for `guards.git`'s `update` (`rewrites` set) the git
+/// facts of an update the forge makes for the chat: brokered, never skipping hooks or amending, and
+/// `force` where it rewrites the head (a rebase).
+fn through_the_route(asker: Asker<'_>, rewrites: Option<bool>) -> Asker<'_> {
+    Asker {
+        via: "route",
+        git: rewrites.map(|force| GitFacts {
+            force,
+            skip_hooks: false,
+            brokered: true,
+            amend: false,
+        }),
+        ..asker
+    }
+}
+
+/// [`for_chat`], for an act the chat's forge route sends (M75-30a, #7039): a forge operation on its
+/// `Repo`, or `guards.git`'s `update` of a pull request's head (`rewrites` set), `context.via` the
+/// route. `None` for a chat the host does not have open, which the route then refuses.
+#[allow(clippy::too_many_arguments, reason = "one decision, its eight inputs")]
+pub fn for_chats_route(
+    root: &std::path::Path,
+    chat: u32,
+    facts: Option<&ChatFacts>,
+    floor: &crate::enforcement::Resolved,
+    sealed: &Sealed,
+    rewrites: Option<bool>,
+    action: &str,
+    resource: (&str, &str),
+) -> Option<Decision> {
+    let facts = facts?;
+    let asker = through_the_route(asker_of(chat, facts), rewrites);
+    Some(judged_in_plane(
+        root,
+        &asker,
+        action,
+        resource,
+        sealed,
+        Some(floor),
+        |decision, request| settled_by_the_floor(decision, request, floor),
+    ))
+}
+
+/// [`decide_locally`] for an act a forge route sends where no session host decides for the chat
+/// (a route built without one, a test): the shipped default under `strict`, with the facts a host
+/// would hold of a chat it knows nothing of: sandboxed at the floor, unattended, its mode unknown,
+/// owning nothing.
+pub fn route_locally(rewrites: Option<bool>, action: &str, resource: (&str, &str)) -> Decision {
+    let asker = through_the_route(
+        Asker {
+            chat: 0,
+            of: Chat {
+                workspace: None,
+                persona: None,
+            },
+            sandbox: "floor",
+            attended: false,
+            harness_mode: harness_mode_word(None),
+            depth: 0,
+            via: "route",
+            start: None,
+            git: None,
+        },
+        rewrites,
+    );
+    decide_locally(&Request {
+        chat: "0",
+        of: asker.of,
+        action,
+        resource,
+        context: asker.context(action, None, super::owner::Owner::Nobody),
+    })
+}
+
 /// **The timed grants the person gives chat `chat` at its ask** (M75-21): the decision the host
 /// makes for `action` on `resource`, before any answer is applied, handed to [`grants::give_timed`]
 /// so what is granted is what the host decides now, never what a window says the ask was. `None`

@@ -118,6 +118,10 @@ pub enum Refusal {
     /// An administrator's policy pins this forge as never allowed (ADR 0128 D3g): refused for
     /// the chat entirely, whatever its repos and whoever is signed in.
     Pinned,
+    /// **A rule of the project's policy refused an act the request spans** (M75-30a, #7039): a
+    /// forge operation of `guards.forge`, or a pull request's branch update as `guards.git`'s
+    /// `update`. The chat is told the rule that decided, by its `@id`, level and owner.
+    Policy,
 }
 
 impl Refusal {
@@ -220,6 +224,11 @@ pub struct Allowed {
     /// Every repo a GraphQL document named (empty for any other request): the credential is asked
     /// for each, and the request is served only if one account serves them all.
     pub touched: Vec<TouchedRepo>,
+    /// **The acts the policy is asked before the request is sent** (M75-30a, #7039): one for each
+    /// operation of the mapping table the request spans ([`super::operations`]), each on its
+    /// resource. Empty for a read, a git request and a merge `guards.merge` lets through: none of
+    /// them is a forge operation.
+    pub acts: Vec<super::operations::Act>,
 }
 
 /// A repo a GraphQL document named: what a credential is asked for it by.
@@ -980,6 +989,7 @@ impl ChatPolicy {
                     fast_forward_only: Vec::new(),
                     surface: Surface::Api,
                     touched: Vec::new(),
+                    acts: Vec::new(),
                 });
             }
         }
@@ -1081,6 +1091,7 @@ impl ChatPolicy {
                 fast_forward_only: Vec::new(),
                 surface: Surface::Api,
                 touched,
+                acts: decided.acts,
             });
         }
 
@@ -1108,7 +1119,7 @@ impl ChatPolicy {
             } else {
                 commands::parse(body, head.content_type.as_deref())?
             };
-            let class = rest::decide(
+            let (class, acts) = rest::decide(
                 kind,
                 method,
                 &rel,
@@ -1120,6 +1131,7 @@ impl ChatPolicy {
                 merging,
             )?;
             let mut answer = allowed(repo, class, Surface::Api, segments, &target);
+            answer.acts = acts;
             if let Some(b) = parsed {
                 answer.canonical_media = Some(b.media);
                 answer.canonical_body = Some(b.canonical);
@@ -1551,6 +1563,7 @@ fn allowed(
         fast_forward_only: Vec::new(),
         surface,
         touched: Vec::new(),
+        acts: Vec::new(),
     }
 }
 
@@ -1570,6 +1583,7 @@ fn public(host_of: &AllowedRepo, class: Class, segments: &[String], target: &Tar
         fast_forward_only: Vec::new(),
         surface: Surface::Anonymous,
         touched: Vec::new(),
+        acts: Vec::new(),
     }
 }
 

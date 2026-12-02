@@ -1158,6 +1158,19 @@ impl HeldSinks for AppHeldSinks {
         self.quarantines.forget(session);
     }
 
+    fn forge_judge(
+        &self,
+        project: &Path,
+        sessions: Arc<dyn SessionOfRun>,
+    ) -> Option<Arc<dyn purlis_core::forge::proxy::ForgeJudge>> {
+        use tauri::Manager as _;
+        let held = self.app.state::<crate::planes::Planes>().held_at(project)?;
+        Some(Arc::new(HostJudge {
+            held: Arc::downgrade(&held),
+            sessions,
+        }))
+    }
+
     fn push_gate(
         &self,
         project: &Path,
@@ -1172,6 +1185,38 @@ impl HeldSinks for AppHeldSinks {
             parent: self.parent.clone(),
             cache_parent: self.cache_parent.clone(),
         }))
+    }
+}
+
+/// **The session host's decision of a run's forge acts** (M75-30a, #7039): the chat the run is, by
+/// the app's own record of it, under the project's policy in force. A run whose chat is closed, or
+/// whose project went, is decided nothing, so its act is refused.
+struct HostJudge {
+    held: std::sync::Weak<Held>,
+    sessions: Arc<dyn SessionOfRun>,
+}
+
+impl purlis_core::forge::proxy::ForgeJudge for HostJudge {
+    fn judge(
+        &self,
+        chat: &ChatId,
+        act: &purlis_core::forge::proxy::operations::Act,
+    ) -> purlis_core::forge::proxy::Judged {
+        use purlis_core::forge::proxy::judge;
+        let decided = self.held.upgrade().and_then(|held| {
+            let session = self.sessions.session(chat.as_str())?;
+            crate::decisions::route_decision(
+                &held,
+                session,
+                act.rewrites,
+                act.action,
+                (act.kind, &act.id),
+            )
+        });
+        match decided {
+            Some(decision) => judge::judged(&decision, act),
+            None => judge::undecided(act),
+        }
     }
 }
 
