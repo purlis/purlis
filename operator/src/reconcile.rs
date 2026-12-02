@@ -1134,9 +1134,23 @@ async fn renew_image(client: &Client, sandbox: &Sandbox, pool: &Pool) -> Result<
     );
     let name = sandbox.name_any();
     let held = api.get(&name).await?;
-    let Some(mut spec) = held.data.pointer("/spec/podTemplate/spec").cloned() else {
+    let Some(patch) = renew_image_patch(&held, sandbox, pool) else {
         return Ok(());
     };
+    tracing::info!(sandbox = %name, "a suspended kept runner brought to its pool's image and limits");
+    api.patch(&name, &PatchParams::default(), &Patch::Merge(patch))
+        .await?;
+    Ok(())
+}
+
+/// The merge patch that brings `held`, a suspended kept runner's Sandbox as the cluster holds it,
+/// to `pool`'s image and resources, by the uid of `sandbox`, or none when it has them already.
+pub fn renew_image_patch(
+    held: &DynamicObject,
+    sandbox: &Sandbox,
+    pool: &Pool,
+) -> Option<serde_json::Value> {
+    let mut spec = held.data.pointer("/spec/podTemplate/spec").cloned()?;
     let image_changed = lifecycle::with_image(&mut spec, &pool.spec.image);
     let wanted = upstream::template_for(pool, &sandbox.namespace().unwrap_or_default(), Vec::new())
         .spec
@@ -1145,16 +1159,12 @@ async fn renew_image(client: &Client, sandbox: &Sandbox, pool: &Pool) -> Result<
         .unwrap_or_default();
     let resources_changed = lifecycle::with_resources(&mut spec, &wanted);
     if !image_changed && !resources_changed {
-        return Ok(());
+        return None;
     }
-    tracing::info!(sandbox = %name, "a suspended kept runner brought to its pool's image and limits");
-    let patch = serde_json::json!({
+    Some(serde_json::json!({
         "metadata": { "uid": sandbox.metadata.uid },
         "spec": { "podTemplate": { "spec": spec } },
-    });
-    api.patch(&name, &PatchParams::default(), &Patch::Merge(patch))
-        .await?;
-    Ok(())
+    }))
 }
 
 /// **A Claim whose retention has ended deleted** (#3981), by its uid. Its finalizer then removes

@@ -69,7 +69,7 @@ pub use admission::{
 pub use reconcile::{
     CLUSTER_NAMESPACE, FIELD_MANAGER, LinkKeyIs, OVER_QUOTA_AGAIN, UNCOUNTED_FOR,
     claim_status_patch, claims_of_upstream, claims_woken_by, cluster_of, managed_as_applied,
-    pool_objects_go_with, pool_status_patch, retry_after_conflict, run, settled, spec_held_whole,
+    pool_objects_go_with, pool_status_patch, renew_image_patch, retry_after_conflict, run, settled, spec_held_whole,
     status_of, status_of_a_deleted_pool, status_of_a_missing_pool, status_of_a_stopped_claim,
     status_of_a_suspended_runner_of_a_deleted_pool, status_of_an_object_in_the_way, status_patch,
     status_withdrawn, suspending_again, warm_wanted,
