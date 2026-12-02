@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796244290359,
+  "lastUpdate": 1796248309262,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -66234,6 +66234,48 @@ window.BENCHMARK_DATA = {
             "value": 102.080187,
             "unit": "ms",
             "extra": "median of 5 runs: 99.937, 101.604, 102.080, 102.309, 103.173 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "01bcc2c74079dbb2ec0a9e7af91931f244fddd20",
+          "message": "Runners: a moved-off pool's links held for a browser or a draining runner are let go of (#8630) (#8655)\n\n* Tests for #8630: a moved-off pool's links held for a browser or a draining runner\n\nEach fails on main: the link a browser was taken back over is kept after\nit ends, a moved-off pool's browser is listed twice beside a fetch's host,\nand a draining runner's host a fetch asked during the put back keeps its\nlink. SessionHost::a_browser_ended is a no-op so far.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8V61D9J91TWFA983YK8TWSQ\nPurlis-Persona: steward\n\n* Runners: a moved-off pool's links held for a browser or a draining runner are let go of (#8630)\n\n(a) The routing keeps each browser the put back took back by its program,\nand the host of the link it goes on over. The window's word of a\nbrowser's end (chatbrowsers::engine_ended) tells it too\n(SessionHost::a_browser_ended): once no browser goes on over a link, its\nhost is let go of under D-8533-2's guard. A browser heard to end during\nthe put back holds no link.\n(b) The restart notes each moved-off pool's runners it read as it asked;\nbrowsers_left reads none of them again through a fetch's host.\n(c) A fetch hands every host it made to the put back under way, one asked\nof a draining runner too, and browsers_left leaves such a host to it.\n\nADR 0068 amended (D-8630-1/2/3), changelog fragment.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8V61D9J91TWFA983YK8TWSQ\nPurlis-Persona: steward\n\n* Review of #8630: a fetch's host over a browser's link, reads marked only when they found browsers\n\n- A host a fetch made after the put back, over a link a browser goes on\n  over, is kept with that browser's hosts and let go of as it ends (test:\n  a_fetchs_host_over_a_link_a_browser_was_taken_back_over_goes_as_that_browser_ends).\n- A runner the restart asked is marked read only where its read found\n  browsers, so a failed read hides none.\n- browsers_left leaves every draining host of a pool no workspace runs on\n  to the routing, whether the restart asked that pool or not.\n- BrowserOver::goes_over, clearer names, the full lock order in the doc\n  and the ADR amendment.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8V61D9J91TWFA983YK8TWSQ\nPurlis-Persona: steward\n\n* Review of #8655: a browser's end reaches the routing as the window hears it, one dedupe key\n\nA test ends a taken-back browser through chatbrowsers::engine_ended on a\nheld project's chats; it fails with that call taken out. The tests mark the\ncheck that fails without the fix. Held hosts are kept without doubles by\none key. D-8630-1 names #8680 for a browser left running for want of a driver.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8V61D9J91TWFA983YK8TWSQ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T20:11:58Z",
+          "tree_id": "bcde359a57acd268298ba829450b89f9ebea3b96",
+          "url": "https://github.com/purlis/purlis/commit/01bcc2c74079dbb2ec0a9e7af91931f244fddd20"
+        },
+        "date": 1796248301040,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.37851349999999995,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.347, 0.362, 0.379, 0.392, 0.393 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.359655499999995,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.248, 16.333, 16.360, 16.383, 16.395 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.174943,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.551, 100.422, 101.175, 101.336, 101.591 ms"
           }
         ]
       }
