@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796233022623,
+  "lastUpdate": 1796244290359,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -66192,6 +66192,48 @@ window.BENCHMARK_DATA = {
             "value": 102.3093315,
             "unit": "ms",
             "extra": "median of 5 runs: 100.547, 102.300, 102.309, 102.429, 102.514 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d2e18587719ae8831d3c46c02790db1f201e1596",
+          "message": "Main fix: bump yanked pin-project-lite 0.2.17 to 0.2.19 (#8698)\n\npin-project-lite 0.2.17 was yanked upstream, so cargo deny fails every\nmerge-group run. Updated with cargo update -p pin-project-lite in both\nCargo.lock and operator/Cargo.lock.\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VY42YPHRZJC8PQ1GQC9359\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T19:34:07Z",
+          "tree_id": "2d41a262b0172e9daecd3b858e8123a95198578a",
+          "url": "https://github.com/purlis/purlis/commit/d2e18587719ae8831d3c46c02790db1f201e1596"
+        },
+        "date": 1796244281785,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6875365,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.684, 0.684, 0.688, 0.698, 0.721 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.383570499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.266, 16.314, 16.384, 16.558, 16.570 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.080187,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.937, 101.604, 102.080, 102.309, 103.173 ms"
           }
         ]
       }
