@@ -13,9 +13,15 @@
  * by its digest, on the plane the alert was raised for, and a file that moved since accepts
  * nothing. A linked page shows the answer that grants nothing and says where to accept.
  *
- * **The answer that grants nothing is held in this window's memory for now**, against the digest
- * and reasons it was shown for: the core's hold of it for the run, which every window hears, is
- * #7724's. An entry the core already reads as `deferred` is never raised.
+ * **The answer that grants nothing is the core's** (#7724): it is told the entry as it was shown,
+ * holds the answer for the run and tells every window the entry is `deferred`, which is never
+ * raised. This window also holds it at once, against the digest and reasons it was shown for, so
+ * the alert closes on the press and not on the event.
+ *
+ * **Its Notice stands while the entry is in the list** (#7720; ADR 0130 §6): it replaces
+ * `ProjectPolicyNotice`'s for Broken and Waiting, has no Dismiss, and its one way out raises the
+ * alert again, on a linked page too. The list also feeds the pane heads' mark (`holdPolicy`),
+ * from the event, never a poll; the dot on the project's tab hears it too (`prerequisiteWaits.ts`).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -29,7 +35,7 @@ import {
 } from "./bindings";
 import { listen, untilStopped } from "./here";
 import { Notice } from "./Notice";
-import { mayAcceptPolicy, notInForceSaid } from "./ProjectPolicyNotice";
+import { mayAcceptPolicy, notInForceSaid, waitingSaid } from "./ProjectPolicyNotice";
 import { holdPolicy } from "./projectPolicy";
 import { projectName } from "./projectName";
 import { sandboxCommandReturned } from "./sandboxAsked";
@@ -239,10 +245,16 @@ function usePrerequisites(plane: PlaneId): {
   const [list, setList] = useState<Prerequisites>();
   const heard = useRef(0);
   const last = useRef<Prerequisites>(undefined);
-  const hold = useCallback((now: Prerequisites) => {
-    last.current = now;
-    setList(now);
-  }, []);
+  const hold = useCallback(
+    (now: Prerequisites) => {
+      last.current = now;
+      setList(now);
+      // The pane heads' mark, from this list and not a poll of its own.
+      const policy = now.list.find((one) => one.kind === "policy");
+      if (policy !== undefined) holdPolicy(plane, policy.policy);
+    },
+    [plane],
+  );
   const readAgain = useCallback(async (): Promise<Prerequisites | undefined> => {
     const before = heard.current;
     const answer = await commands.projectPrerequisites(plane).catch(() => undefined);
@@ -290,6 +302,8 @@ function PolicyAlert({
   const key = answeredFor(entry);
   const [answered, setAnswered] = useState(() => answeredThisRun.get(plane)?.has(key) === true);
   const [setAside, setSetAside] = useState<string>();
+  // Raised again from its Notice: whatever was answered, until the next answer.
+  const [reopened, setReopened] = useState<string>();
   const [said, setSaid] = useState<string>();
   const openPolicyAfter = useRef(false);
 
@@ -301,13 +315,23 @@ function PolicyAlert({
     setSaid(undefined);
   }
 
-  const raised = entry.state === "open" && !answered && setAside !== key;
+  const raised = reopened === key || (entry.state === "open" && !answered && setAside !== key);
 
   const grantNothing = () => {
     let held = answeredThisRun.get(plane);
     if (held === undefined) answeredThisRun.set(plane, (held = new Set()));
     held.add(key);
     setAnswered(true);
+    setReopened(undefined);
+    // The core keeps it for the run and tells every window (ADR 0130 §6). One it refuses (an
+    // entry it no longer holds) leaves the list as it is: the event says what is open.
+    void commands
+      .deferProjectPrerequisite(plane, {
+        kind: "policy",
+        digest: entry.digest,
+        reasons: entry.reasons,
+      })
+      .catch(() => undefined);
   };
 
   const accept = async () => {
@@ -336,52 +360,119 @@ function PolicyAlert({
   };
 
   return (
-    <RaisedAlert
-      raised={raised}
-      shows={showsOf(entry)}
-      title={
-        <>
-          <code>
-            <Inert text={name} />
-          </code>
-          &apos;s policy needs your answer
-        </>
-      }
-      why={whyOf(entry)}
-      summary={canAccept ? undefined : ACCEPT_IN_THE_WINDOW}
-      cancel={{ children: answerThatGrantsNothing(entry), onPress: grantNothing }}
-      main={
-        canAccept
-          ? { children: grantingAnswer(entry), variant: "grants", onPress: accept }
-          : undefined
-      }
-      className="prerequisite-alert"
-      data-testid="prerequisite-alert"
-      afterClose={() => {
-        if (!openPolicyAfter.current) return;
-        openPolicyAfter.current = false;
-        onOpenPolicy?.();
-      }}
+    <>
+      <RaisedAlert
+        raised={raised}
+        shows={showsOf(entry)}
+        title={
+          <>
+            <code>
+              <Inert text={name} />
+            </code>
+            &apos;s policy needs your answer
+          </>
+        }
+        why={whyOf(entry)}
+        summary={canAccept ? undefined : ACCEPT_IN_THE_WINDOW}
+        cancel={{ children: answerThatGrantsNothing(entry), onPress: grantNothing }}
+        main={
+          canAccept
+            ? { children: grantingAnswer(entry), variant: "grants", onPress: accept }
+            : undefined
+        }
+        className="prerequisite-alert"
+        data-testid="prerequisite-alert"
+        afterClose={() => {
+          if (!openPolicyAfter.current) return;
+          openPolicyAfter.current = false;
+          onOpenPolicy?.();
+        }}
+      >
+        <PolicySummary entry={entry} />
+        {said !== undefined && (
+          <p role="alert" className="ui-text-body">
+            {said}
+          </p>
+        )}
+        {onOpenPolicy !== undefined && (
+          <Button
+            variant="link"
+            onPress={() => {
+              // Closed unanswered: the prerequisite stays open, and its Notice stands.
+              openPolicyAfter.current = true;
+              setSetAside(key);
+              setReopened(undefined);
+            }}
+          >
+            Open the policy in Settings
+          </Button>
+        )}
+      </RaisedAlert>
+      <PolicyNotice
+        plane={plane}
+        entry={entry}
+        canAccept={canAccept}
+        onReview={() => setReopened(key)}
+      />
+    </>
+  );
+}
+
+/** What the Notice says under Broken, after the project's name. */
+export const NOT_ACCEPTED_SAID =
+  "'s policy isn't accepted on this machine, so its chats work in strict mode until you accept it.";
+
+/** What the Notice says under Waiting, where an acceptance is kept, after the rows. */
+export const KEEP_ACCEPTED_SAID =
+  "Its chats keep the policy you accepted before until you accept it.";
+
+/** What the Notice says under Waiting, where nothing was ever kept, after the rows. */
+export const KEEP_SHIPPED_SAID =
+  "Its chats keep purlis's shipped default (watch) until you accept it.";
+
+/** The Notice's one way out: it raises the alert again, where Accept is. */
+export const REVIEW_POLICY = "Review policy…";
+
+/**
+ * **The policy prerequisite's Notice** (#7720; ADR 0130 §6): it stands while the entry is in the
+ * core's list, open or answered with the answer that grants nothing, says what the project's
+ * chats run under until it is accepted, and has one way out, {@link REVIEW_POLICY}, which raises
+ * the alert again. No Dismiss: it goes when the policy is accepted. On a linked page too, where
+ * the alert shows no Accept and says where to accept.
+ */
+export function PolicyNotice({
+  plane,
+  entry,
+  canAccept,
+  onReview,
+}: {
+  plane: PlaneId;
+  entry: PolicyPrerequisite;
+  canAccept: boolean;
+  onReview: () => void;
+}) {
+  const broken = entry.reasons.includes("broken");
+  const rows = entry.policy.waiting.length > 0 ? inertWords(waitingSaid(entry.policy)) : "";
+  return (
+    <Notice
+      cause={`policy-prerequisite:${plane}`}
+      tone="attention"
+      label="The project's policy"
+      fixes={[{ label: REVIEW_POLICY, onPress: onReview }]}
     >
-      <PolicySummary entry={entry} />
-      {said !== undefined && (
-        <p role="alert" className="ui-text-body">
-          {said}
-        </p>
-      )}
-      {onOpenPolicy !== undefined && (
-        <Button
-          variant="link"
-          onPress={() => {
-            // Closed unanswered: the prerequisite stays open, and its Notice stands.
-            openPolicyAfter.current = true;
-            setSetAside(key);
-          }}
-        >
-          Open the policy in Settings
-        </Button>
-      )}
-    </RaisedAlert>
+      <p>
+        <code>
+          <Inert text={projectName(plane)} />
+        </code>
+        {broken
+          ? NOT_ACCEPTED_SAID
+          : `'s policy loosened${rows === "" ? "" : `: ${rows}`}. ${notInForceSaid(entry.policy)}${
+              entry.nothing_kept ? KEEP_SHIPPED_SAID : KEEP_ACCEPTED_SAID
+            }`}
+        {entry.after_new_key && ` ${AFTER_NEW_KEY_WHY}`}
+        {!canAccept && ` ${ACCEPT_IN_THE_WINDOW}`}
+      </p>
+    </Notice>
   );
 }
 

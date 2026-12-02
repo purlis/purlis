@@ -19,6 +19,8 @@ import {
 import { SETTLE_MS } from "./noticeSettle";
 import { WATCH } from "./projectPolicy.fixture";
 import { forgetPolicies } from "./projectPolicy";
+import { PolicyMark } from "./PolicyMark";
+import { ProjectPolicyNotice } from "./ProjectPolicyNotice";
 import {
   ACCEPT_IN_THE_WINDOW,
   AFTER_NEW_KEY_WHY,
@@ -26,7 +28,11 @@ import {
   BROKEN_WHY,
   KEPT_WHY,
   KEYCHAIN_REFUSED,
+  KEEP_ACCEPTED_SAID,
+  KEEP_SHIPPED_SAID,
+  NOT_ACCEPTED_SAID,
   PrerequisiteDialog,
+  REVIEW_POLICY,
   SHIPPED_WHY,
   INERT_CAP,
   acceptedSaid,
@@ -565,5 +571,200 @@ describe("the prerequisite modal", () => {
     await userEvent.click(answer("Accept"));
     const said = await screen.findByText(saying(acceptedSaid(cut)));
     expect(said.querySelector("bdi")?.textContent).toBe(cut);
+  });
+});
+
+describe("the prerequisite's Notice (#7720)", () => {
+  /** The prerequisite's Notice, or null. */
+  const notice = () =>
+    document.querySelector<HTMLElement>(`[data-cause="policy-prerequisite:${PLANE}"]`);
+  /** The prerequisite's Notice, which the test has waited for: it fails here where it is not. */
+  const standing = () => {
+    const found = notice();
+    if (found === null) throw new Error("the prerequisite's Notice is not drawn");
+    return found;
+  };
+
+  const BROKEN: PolicyState = { ...WATCH, unsealed: true, digest: "d2" };
+
+  it("stands after the answer that grants nothing, with no Dismiss, tells the core, and its way out raises the modal again", async () => {
+    const asked = core(() => listOf(entry()));
+    render(<PrerequisiteDialog plane={PLANE} canAccept />);
+    await opened();
+    passes(SETTLE_MS);
+    await userEvent.click(answer("Keep my current rules"));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(asked("defer_project_prerequisite")).toEqual([
+      { plane: PLANE, shown: { kind: "policy", digest: "d1", reasons: ["waiting"] } },
+    ]);
+
+    expect(within(standing()).queryByRole("button", { name: /Dismiss/ })).toBeNull();
+    await userEvent.click(within(standing()).getByRole("button", { name: REVIEW_POLICY }));
+    await opened();
+    expect(asked("accept_project_policy")).toEqual([]);
+  });
+
+  it("stands while the core reads the entry as deferred, and raises the modal from it", async () => {
+    core(() => listOf(entry({ state: "deferred" })));
+    render(<PrerequisiteDialog plane={PLANE} canAccept />);
+    await waitFor(() => expect(notice()).not.toBeNull());
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await userEvent.click(within(standing()).getByRole("button", { name: REVIEW_POLICY }));
+    await opened();
+  });
+
+  it("on a linked page, raises the modal from its way out and has no Dismiss", async () => {
+    core(() => listOf(entry({ state: "deferred" })));
+    render(<PrerequisiteDialog plane={PLANE} canAccept={false} />);
+    await waitFor(() => expect(notice()).not.toBeNull());
+    expect(notice()).toHaveTextContent(ACCEPT_IN_THE_WINDOW);
+    expect(within(standing()).queryByRole("button", { name: /Dismiss/ })).toBeNull();
+    await userEvent.click(within(standing()).getByRole("button", { name: REVIEW_POLICY }));
+    const alert = await opened();
+    expect(answersOf(alert)).toEqual(["Keep my current rules"]);
+  });
+
+  it("says strict mode under Broken, and the new key after one", async () => {
+    core(() => listOf(entry({ reasons: ["broken"], policy: BROKEN, after_new_key: true })));
+    render(<PrerequisiteDialog plane={PLANE} canAccept />);
+    await waitFor(() => expect(notice()).not.toBeNull());
+    expect(notice()).toHaveTextContent(`smart-ide${NOT_ACCEPTED_SAID}`);
+    expect(notice()).toHaveTextContent(AFTER_NEW_KEY_WHY);
+  });
+
+  // The Broken and Waiting cases `ProjectPolicyNotice.test.tsx` held before #7720.
+  const WAITING: [string, Partial<PolicyPrerequisite>, string][] = [
+    [
+      "names each family a loosening waits on",
+      {},
+      "guards.git from enforce to log, guards.merge from log to off.",
+    ],
+    [
+      "names the sandbox's level that waits, and what runs without a sandbox leaves out",
+      {
+        policy: {
+          ...LOOSER,
+          waiting: [{ family: "sandbox", accepted: "floor", committed: "off" }],
+          not_in_force: ["network", "ports", "processes"],
+        },
+      },
+      "sandbox from floor to off. Without a sandbox, network, ports and processes are not in force.",
+    ],
+    [
+      "says the merge opt-in as a change of the forge route",
+      {
+        policy: {
+          ...LOOSER,
+          waiting: [
+            { family: "merges through the forge route", accepted: "held", committed: "log" },
+          ],
+        },
+      },
+      "merges through the forge route from held to log.",
+    ],
+  ];
+  for (const [what, over, rows] of WAITING)
+    it(`${what}, and what the chats keep until Accept`, async () => {
+      core(() => listOf(entry(over)));
+      render(<PrerequisiteDialog plane={PLANE} canAccept />);
+      await waitFor(() => expect(notice()).not.toBeNull());
+      expect(notice()).toHaveTextContent(`smart-ide's policy loosened: ${rows}`);
+      expect(notice()).toHaveTextContent(KEEP_ACCEPTED_SAID);
+    });
+
+  it("says the shipped default where nothing was ever kept", async () => {
+    core(() => listOf(entry({ nothing_kept: true })));
+    render(<PrerequisiteDialog plane={PLANE} canAccept />);
+    await waitFor(() => expect(notice()).not.toBeNull());
+    expect(notice()).toHaveTextContent(KEEP_SHIPPED_SAID);
+  });
+
+  it("lasts until the digest or the reasons change: a change raises the modal again, a change back does not", async () => {
+    core(() => listOf(entry()));
+    render(<PrerequisiteDialog plane={PLANE} canAccept />);
+    await opened();
+    passes(SETTLE_MS);
+    await userEvent.click(answer("Keep my current rules"));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+    // The same digest under another reason is a new question.
+    await act(() => emit(PREREQUISITES_CHANGED, listOf(entry({ reasons: ["broken", "waiting"] }))));
+    await opened("Work in strict mode");
+    passes(SETTLE_MS);
+    await userEvent.click(answer("Work in strict mode"));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+    // Back to the pair already answered this run: nothing is raised, and the Notice stands.
+    await act(() => emit(PREREQUISITES_CHANGED, listOf(entry())));
+    await act(async () => {});
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(notice()).not.toBeNull();
+  });
+
+  it("draws no Notice where nothing is open", async () => {
+    const asked = core(() => listOf());
+    render(<PrerequisiteDialog plane={PLANE} canAccept />);
+    await waitFor(() => expect(asked("project_prerequisites")).toHaveLength(1));
+    await act(async () => {});
+    expect(notice()).toBeNull();
+  });
+
+  it("changes the pane mark when the event says so, with no focus and no poll", async () => {
+    const asked = core(() => listOf());
+    render(
+      <>
+        <PolicyMark plane={PLANE} />
+        <PrerequisiteDialog plane={PLANE} canAccept />
+      </>,
+    );
+    await waitFor(() => expect(asked("project_prerequisites")).toHaveLength(1));
+    await act(() =>
+      emit(
+        PREREQUISITES_CHANGED,
+        listOf(entry({ state: "deferred", reasons: ["broken"], policy: BROKEN })),
+      ),
+    );
+    await waitFor(() =>
+      expect(document.querySelector(".pane-policy")).toHaveAttribute("data-policy", "strict"),
+    );
+    expect(asked("project_policy_state")).toEqual([]);
+  });
+
+  it("clears the Notice and the mark when another window's answer empties the list", async () => {
+    let state: PolicyState = BROKEN;
+    const asked: string[] = [];
+    mockIPC(
+      (cmd) => {
+        asked.push(cmd);
+        if (cmd === "project_prerequisites")
+          return listOf(entry({ state: "deferred", reasons: ["broken"], policy: BROKEN }));
+        if (cmd === "project_policy_state") return state;
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    render(
+      <>
+        <PolicyMark plane={PLANE} />
+        <ProjectPolicyNotice plane={PLANE} canAccept />
+        <PrerequisiteDialog plane={PLANE} canAccept />
+      </>,
+    );
+    await waitFor(() => expect(notice()).not.toBeNull());
+    await waitFor(() =>
+      expect(document.querySelector(".pane-policy")).toHaveAttribute("data-policy", "strict"),
+    );
+    const reads = asked.filter((cmd) => cmd === "project_policy_state").length;
+
+    // Accepted in the other window: the core tells every window the new list.
+    state = WATCH;
+    await act(() => emit(PREREQUISITES_CHANGED, listOf()));
+    await waitFor(() => expect(notice()).toBeNull());
+    await waitFor(() =>
+      expect(document.querySelector(".pane-policy")).toHaveAttribute("data-policy", "watch"),
+    );
+    expect(asked.filter((cmd) => cmd === "project_policy_state")).toHaveLength(reads + 1);
+    // Nothing raised in this window.
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 });
