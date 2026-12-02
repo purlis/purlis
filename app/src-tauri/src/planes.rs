@@ -386,6 +386,9 @@ pub struct Held {
     tidies: crate::dispatches::StartsTidies,
     /// The window, for each line of a dispatch as it is recorded (#1495).
     activity: crate::activity::Teller,
+    /// The window, for each vault a chat is refused for its persona (#1430), where no ask on the
+    /// hook channel carries a teller: a browser login's (#8583).
+    vault_refused: crate::vaultroute::Teller,
     /// Told each task's quiet Notice as it comes or goes (#1981).
     quiet: crate::silence::Teller,
     /// Its chats' Stuck? and work left behind (#6014).
@@ -1276,6 +1279,13 @@ impl Held {
             plane: self.id.clone(),
             line,
         });
+    }
+
+    /// Tells the window a vault chat `session` was refused for its persona (#1430), the first
+    /// time it is: as a brokered run's refusal does, for a refusal no hook-channel teller reaches
+    /// (#8583).
+    pub fn vault_refused_teller(&self) -> &crate::vaultroute::Teller {
+        &self.vault_refused
     }
 
     /// Keeps an Update a task's question made (#4556, #4557).
@@ -7055,6 +7065,7 @@ impl Planes {
             forges: Arc::clone(&self.forges),
             tidies: Arc::clone(&self.tidies),
             activity: Arc::clone(&self.activity),
+            vault_refused: Arc::clone(&self.vault_refused),
             quiet: Arc::clone(&self.quiet),
             question_updates: Arc::clone(&self.question_updates),
             needs_you,

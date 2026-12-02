@@ -1663,6 +1663,10 @@ pub enum Said {
     /// The person did not allow the program the ask named with that vault in this chat, earlier
     /// or now, and nothing was filled (#5244).
     NotAllowed { vault: String, program: String },
+    /// **The vault is one the chat's persona may not use** (#8583): the person is asked to allow
+    /// it, on the vault's own Notice, not to fill the key. Said the same whether or not the vault
+    /// holds the key, so a chat learns nothing of a vault's keys it may not list.
+    AllowAsked { vault: String, key: String },
 }
 
 /// Why a decline the person made is said to be one.
@@ -1725,6 +1729,16 @@ impl Said {
             ),
             Self::Pending { vault, key } => (
                 still_open_said(root, vault, key),
+                super::brokered::WAITING_ON_THE_PERSON,
+            ),
+            Self::AllowAsked { vault, key } => (
+                format!(
+                    "vault {vault} is not one this chat's persona may use, so purlis asked the \
+                     person to allow it there, not to fill {key}: its Allow notice is waiting in \
+                     the window, on this chat's tab and in the Inbox. This chat is told once it \
+                     is allowed; then use {key} with `purlis secret exec --vault {vault}`, or ask \
+                     for it again if the vault holds none"
+                ),
                 super::brokered::WAITING_ON_THE_PERSON,
             ),
         }
@@ -1856,6 +1870,22 @@ pub fn raised_within(
                 );
             }
         }
+    }
+    // **A vault the persona may not use is allowed first, never filled** (#8583): a fill goes
+    // into it only once it is allowed, and a key it holds already would be offered a fill the
+    // person can only decline. The app raises the vault's own Allow Notice on this answer. Where
+    // policy takes the person's vault grants away there is no Allow, and the ask is as before.
+    // Refused by the check as a read would be (a `vaults` family off refuses nothing), and of a
+    // vault the project registers, which is all an Allow is ever made for.
+    if reason.is_none()
+        && super::brokered::authorise(ctx, Some(persona), &vault).is_err()
+        && super::brokered::not_tagged(ctx, Some(persona), &vault).is_some()
+        && !crate::sandbox::policy::Locks::of(&ctx.root).forbids_vault_grants()
+    {
+        return Ok(Said::AllowAsked {
+            vault,
+            key: line.key.clone(),
+        });
     }
     let need = Need {
         chat: Some(chat.chat),
