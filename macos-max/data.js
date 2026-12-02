@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796251902796,
+  "lastUpdate": 1796255067673,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -6308,6 +6308,78 @@ window.BENCHMARK_DATA = {
             "value": 41.5,
             "unit": "ms",
             "extra": "median of 10 switches: 36, 44, 38, 43, 38, 43, 41, 42, 39, 43 ms; worst 44 ms; commit 57d107d8ea33309a72f364ae89aa62d1f2e8ec18, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c81d0fd9b5e81440e205f2d3c71efe8a9268e5ab",
+          "message": "Relay header bound follow-ups: the code stream's deadline is tested and runs from accept (#8654) (#8691)\n\n* Relay header bound follow-ups: the code stream's deadline is tested, and runs from accept (#8654)\n\nA code stream that never says its transfer is let go of at PARKED_FOR,\npinned by a paused-time test. join_one now takes the deadline computed\nin join_views at accept, so a join first polled late does not keep a\nsilent stream longer. The three deadline reads share read_by, and the\ntwo #8539 tests share their setup. The ADR 0068 amendment for D-8539-1\nnumbers its item 1, and the changelog fragment speaks of panes.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8VGQBHV2PCZA73W8M4547Y7\nPurlis-Persona: steward\n\n* Relay tests: a stalled stream's setup is a named struct; the changelog says what the runner stops (#8654)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8VGQBHV2PCZA73W8M4547Y7\nPurlis-Persona: steward\n\n* Relay tests: the deadline from accept is pinned through join_views; Stalled carries its deadline (#8654)\n\nThe test now runs join_views in its own task until it has accepted a\nsilent stream, then moves the paused clock on before the join first\nruns: with by taken at the join's start it fails (seen red). The spawn\nline in join_views is wrapped by hand, since rustfmt does not reach\ninside select!.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8VGQBHV2PCZA73W8M4547Y7\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T21:58:17Z",
+          "tree_id": "a496b89e6286e27496863ac7d9afbe638e03b057",
+          "url": "https://github.com/purlis/purlis/commit/c81d0fd9b5e81440e205f2d3c71efe8a9268e5ab"
+        },
+        "date": 1796255057149,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 40, 42, 42, 41, 43, 41, 41, 37, 42 ms; worst 45 ms; commit c81d0fd9b5e81440e205f2d3c71efe8a9268e5ab, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 45, 43, 44, 43, 44, 46, 43, 46, 42 ms; worst 56 ms; commit c81d0fd9b5e81440e205f2d3c71efe8a9268e5ab, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 51, 47, 51, 65, 51, 44, 50, 50, 49 ms; worst 65 ms; commit c81d0fd9b5e81440e205f2d3c71efe8a9268e5ab, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 48,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 48, 50, 48, 49, 58, 47, 47, 49, 46 ms; worst 58 ms; commit c81d0fd9b5e81440e205f2d3c71efe8a9268e5ab, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 40, 39, 40, 41, 40, 43, 38, 43, 45 ms; worst 45 ms; commit c81d0fd9b5e81440e205f2d3c71efe8a9268e5ab, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 40, 41, 39, 40, 38, 40, 36, 37, 43 ms; worst 43 ms; commit c81d0fd9b5e81440e205f2d3c71efe8a9268e5ab, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 37, 41, 40, 41, 42, 42, 43, 42, 43 ms; worst 43 ms; commit c81d0fd9b5e81440e205f2d3c71efe8a9268e5ab, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 33, 37, 45, 38, 44, 41, 44, 39, 43 ms; worst 45 ms; commit c81d0fd9b5e81440e205f2d3c71efe8a9268e5ab, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
