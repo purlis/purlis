@@ -208,11 +208,7 @@ export const commands = {
 	 *  is gone.
 	 */
 	reposModel: (plane: PlaneId) => typedError<ReposModel, string>(__TAURI_INVOKE("repos_model", { plane })),
-	/**
-	 *  **`merge_watch_focus`** (R-228, a `Model` command of R-315's): the window says what it
-	 *  shows, and every merge watch takes it at once.
-	 */
-	mergeWatchFocus: (focus: MergeFocus) => typedError<null, string>(__TAURI_INVOKE("merge_watch_focus", { focus })),
+	mergeWatchFocus: __WINDOW_ONLY_RESULT,
 	projectHarnessDeclarations: __WINDOW_ONLY_RESULT,
 	openHarnessDeclaration: __WINDOW_ONLY_RESULT,
 	/**
