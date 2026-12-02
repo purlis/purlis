@@ -6,7 +6,7 @@
 
 use purlis_core::forge::proxy::{Outcome, Refusal};
 
-use crate::support::forge_proxy::{Scene, graphql, is_refused};
+use crate::support::forge_proxy::{Scene, graphql, is_refused, is_refused_for_its_document};
 
 fn gh(s: &Scene, query: &str, vars: serde_json::Value) -> Outcome {
     s.send("POST", "api.github.com", "/graphql", &graphql(query, vars))
@@ -106,7 +106,7 @@ fn a_query_that_reaches_another_repo_or_a_way_out_of_the_repo_is_refused() {
         "query{ ...F } fragment F on Query{ viewer{ login } }",
     ] {
         let out = gh(&s, q, serde_json::json!({}));
-        assert!(is_refused(&out, Refusal::GraphqlOtherRepo), "{q}: {out:?}");
+        assert!(is_refused_for_its_document(&out), "{q}: {out:?}");
     }
 }
 

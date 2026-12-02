@@ -224,6 +224,7 @@ pub fn for_a_reopen(chat: &crate::reopen::Chat) -> crate::reopen::Chat {
         ended_with_its_runner: _,
         // Its last run's too (#8509).
         left_behind_in: _,
+        left_behind_container: _,
     } = chat.clone();
     let crate::reopen::Identity {
         id,

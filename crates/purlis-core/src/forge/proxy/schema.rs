@@ -54,6 +54,23 @@ type Table = &'static [(
     &'static [(&'static str, Ty)],
 )];
 
+/// **Whether `type_name` stands for an object that may be another repo's**, shown by what names
+/// it alone: a repo reached from an object, a fork's parent, a pull request's head ref, and the
+/// issues and pull requests a reference or a relation names. A field or a fragment that is not on
+/// such a type's table reaches into that other repo.
+pub(crate) fn is_reference(type_name: &str) -> bool {
+    matches!(
+        type_name,
+        REPO_REF
+            | HEAD_REF
+            | "RepoName"
+            | "RepoParent"
+            | "IssueRef"
+            | "RelatedIssue"
+            | "PullRequestRef"
+    )
+}
+
 /// What a type's table says of one field: its type, or `None` for a field not on the list.
 pub(crate) fn field(kind: Kind, parent: &Ty, name: &str) -> Option<Ty> {
     if name == "__typename" {
@@ -180,6 +197,10 @@ const POSSIBLE: &[(&str, &[&str])] = &[
     ("GitObject", &["Commit", "Blob"]),
     ("IssueOrPullRequest", &["Issue", "PullRequest"]),
     ("StatusCheckRollupContext", &["CheckRun", "StatusContext"]),
+    (
+        "PullRequestTimelineItems",
+        &["AddedToMergeQueueEvent", "RemovedFromMergeQueueEvent"],
+    ),
     (
         "ProjectV2ItemFieldValue",
         &["ProjectV2ItemFieldSingleSelectValue"],
@@ -333,6 +354,20 @@ const GITHUB: Table = &[
         ("pullRequest", Obj("PullRequest")),
         ("headCommit", Obj("Commit")),
     ]),
+    ("PullRequestTimelineItems", &[], &[]),
+    ("AddedToMergeQueueEvent", &["id", "createdAt"], &[
+        ("actor", Obj("Actor")),
+        ("enqueuer", Obj("Actor")),
+        ("mergeQueue", Obj("MergeQueue")),
+        ("pullRequest", Obj("PullRequest")),
+    ]),
+    ("RemovedFromMergeQueueEvent", &["id", "createdAt", "reason"], &[
+        ("actor", Obj("Actor")),
+        ("enqueuer", Obj("Actor")),
+        ("beforeCommit", Obj("Commit")),
+        ("mergeQueue", Obj("MergeQueue")),
+        ("pullRequest", Obj("PullRequest")),
+    ]),
     ("IssueOrPullRequest", &["id", "number", "title", "url", "state", "body"], &[]),
     ("SearchResultItem", &[], &[]),
     ("PullRequestTemplate", &["body", "filename", "isDefault", "repository"], &[]),
@@ -396,6 +431,9 @@ const GITHUB: Table = &[
         "isInMergeQueue", "isMergeQueueEnabled",
     ], &[
         ("mergeQueueEntry", Obj("MergeQueueEntry")),
+        // Why a pull request left the merge queue (#8624): only the merge-queue items of its
+        // timeline ([`POSSIBLE`]); any other item is refused where a fragment names it.
+        ("timelineItems", Conn("PullRequestTimelineItems")),
         ("author", Obj("Actor")),
         ("editor", Obj("Actor")),
         ("mergedBy", Obj("Actor")),

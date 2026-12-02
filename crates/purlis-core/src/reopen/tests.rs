@@ -3474,6 +3474,7 @@ fn a_chat_put_back_left_behind_keeps_its_home_across_a_relaunch_8509() {
     let left = Chat {
         ended_with_its_runner: true,
         left_behind_in: Some("purlis-runner-builds-home".to_owned()),
+        left_behind_container: Some("c0ffee".to_owned()),
         ..claude("ide.7", Some(ID))
     };
     write(
@@ -3491,11 +3492,16 @@ fn a_chat_put_back_left_behind_keeps_its_home_across_a_relaunch_8509() {
         on_disk["chats"][0]["left_behind_in"], "purlis-runner-builds-home",
         "{text}"
     );
-    assert!(
-        on_disk["chats"][1].get("left_behind_in").is_none(),
+    // And the container it was left in (#8581).
+    assert_eq!(
+        on_disk["chats"][0]["left_behind_container"], "c0ffee",
         "{text}"
     );
+    for key in ["left_behind_in", "left_behind_container"] {
+        assert!(on_disk["chats"][1].get(key).is_none(), "{text}");
+    }
     let back = read(plane.path()).chats;
     assert_eq!(back[0], left);
     assert_eq!(back[1].left_behind_in, None);
+    assert_eq!(back[1].left_behind_container, None);
 }

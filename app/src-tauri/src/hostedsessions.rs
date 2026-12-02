@@ -591,6 +591,8 @@ struct LostChat {
     /// (#8473): its home volume, named here, still holds the chat's conversation, though purlis
     /// never links to that runner again.
     left_behind_in: Option<String>,
+    /// The container that runner was left behind in, beside `left_behind_in` (#8581).
+    left_behind_container: Option<String>,
     /// The runner it ended on, as [`HostLink::reached_runner`] names it, where its host said.
     on: Option<String>,
 }
@@ -646,8 +648,9 @@ fn tell_lost_on_a_gone_runner(
                     chat.with_the_runner = true;
                     Some((*id, ITS_RUNNER_WENT))
                 }
-                Whereabouts::LeftBehind { home } => {
+                Whereabouts::LeftBehind { home, container } => {
                     chat.left_behind_in = Some(home);
+                    chat.left_behind_container = Some(container);
                     Some((*id, ITS_RUNNER_LEFT_BEHIND))
                 }
             }
@@ -1728,6 +1731,8 @@ pub struct HostLink {
     /// Whether it ended because purlis left its runner behind on another Docker engine
     /// ([`HostLink::end_off_its_runner`], #8473).
     left_behind_in: Arc<Mutex<Option<String>>>,
+    /// The container that runner was left behind in, beside `left_behind_in` (#8581).
+    left_behind_container: Arc<Mutex<Option<String>>>,
     /// Why the host did not take the window's name on it, where it was named and did not
     /// (#2623): said by whoever opened it, never with the name.
     unnamed: Option<String>,
@@ -2298,6 +2303,7 @@ impl HostLink {
             runner_gone: Arc::default(),
             pool_forgotten: Arc::default(),
             left_behind_in: Arc::default(),
+            left_behind_container: Arc::default(),
             unnamed,
             most_bundle_bytes: purlis_session_protocol::code::MOST_BUNDLE_BYTES,
             pool: relaying.map(str::to_owned),
@@ -2347,8 +2353,9 @@ impl HostLink {
     pub(crate) fn end_off_its_runner(&self, now: Whereabouts) {
         match now {
             Whereabouts::Gone => self.end_with_its_runner(),
-            Whereabouts::LeftBehind { home } => {
+            Whereabouts::LeftBehind { home, container } => {
                 *lock(&self.left_behind_in) = Some(home);
+                *lock(&self.left_behind_container) = Some(container);
                 self.end();
             }
             Whereabouts::Kept => self.end(),
@@ -6469,6 +6476,12 @@ impl SessionHost for HostedSessions {
             .and_then(|lost| lost.left_behind_in.clone())
     }
 
+    fn lost_left_behind_container(&self, id: u32) -> Option<String> {
+        lock(&self.lost)
+            .get(&id)
+            .and_then(|lost| lost.left_behind_container.clone())
+    }
+
     fn started_elsewhere(&self, id: u32) {
         lock(&self.lost).remove(&id);
     }
@@ -7121,6 +7134,7 @@ impl HostedSessions {
         let runner_gone = Arc::clone(&link.runner_gone);
         let pool_forgotten = Arc::clone(&link.pool_forgotten);
         let left_behind_in = Arc::clone(&link.left_behind_in);
+        let left_behind_container = Arc::clone(&link.left_behind_container);
         let on = link.reached_runner().map(str::to_owned);
         let ended = program.to_owned();
         link.when_it_ends(
@@ -7148,6 +7162,7 @@ impl HostedSessions {
                                 with_the_runner: runner_gone.load(Ordering::SeqCst),
                                 pool_forgotten: pool_forgotten.load(Ordering::SeqCst),
                                 left_behind_in: lock(&left_behind_in).clone(),
+                                left_behind_container: lock(&left_behind_container).clone(),
                                 on: on.clone(),
                             },
                         );

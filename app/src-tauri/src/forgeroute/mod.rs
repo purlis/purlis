@@ -912,6 +912,7 @@ impl ForgeRoutes {
             let (tip_chat, tip_project) = (chat.clone(), project.clone());
             let (held_chat, held_project) = (chat.clone(), project.clone());
             let (list_chat, list_project) = (chat.clone(), project.clone());
+            let listed_project = project.clone();
             // A branch is this chat's to move only from the tip it last put there, read from the
             // app's record at each update: a push of another chat through the route moves it, so
             // a branch someone made again is refused, whatever this run read or was told at start.
@@ -926,6 +927,17 @@ impl ForgeRoutes {
                 // own at the forge's very tip, is the chat's to update-branch (#8356).
                 .with_held_heads(Arc::new(move |host, repo_id, branch, oid| {
                     holds.holds_head(&held_project, &held_chat, host, repo_id, branch, oid)
+                }))
+                // The workflows a chat may dispatch (`[workflow_dispatch]`, #8381), read as
+                // `[policy]` is (from `HEAD`, never more than the person accepted) at each
+                // dispatch, so one the project drops is refused at once in a running chat too.
+                .with_dispatchable_workflows(Arc::new(move |_host, path| {
+                    let listed =
+                        purlis_core::enforcement::dispatchable_workflows_in_force(&listed_project);
+                    purlis_core::enforcement::dispatchable_for(&listed, path)
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect()
                 }))
                 .with_created(Box::new(move |created| {
                     recorded.record_created(&project, &chat, created);
@@ -1707,6 +1719,7 @@ fn class_words(class: &Class) -> &'static str {
         Class::IssueWrite => "issue change",
         Class::LabelWrite => "label change",
         Class::CiWrite => "CI rerun or cancel",
+        Class::WorkflowDispatch => "workflow run on the chat's own branch",
         Class::GraphqlQuery => "GraphQL query",
         Class::LfsBatch => "Git LFS download request",
         Class::UploadWrite => "file upload",
@@ -1753,6 +1766,9 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::GraphqlOtherRepo | Refusal::GraphqlPullRequestOtherRepo => {
             "the GraphQL document reaches a repo that is not the chat's"
         }
+        Refusal::GraphqlFieldNotCarried => {
+            "the GraphQL document asks for a field that is not on the list of what a chat may read"
+        }
         Refusal::CredentialInQuery => "a credential was in the query string",
         Refusal::Multipart => "a multipart body is not allowed here",
         Refusal::CredentialInBody => "a credential was in the request body",
@@ -1763,6 +1779,19 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::NoCredential => "purlis had no sign-in to use for it",
         Refusal::CredentialRenewing => "purlis's sign-in was renewing",
         Refusal::Pinned => "an administrator's policy does not allow this forge for chats",
+        Refusal::WorkflowDispatch(
+            purlis_core::forge::proxy::DispatchRef::NotListed
+            | purlis_core::forge::proxy::DispatchRef::ById,
+        ) => "a chat starts only the workflows the project lists for it, named by file",
+        Refusal::WorkflowDispatch(purlis_core::forge::proxy::DispatchRef::Missing) => {
+            "a workflow run from a chat names the branch it runs on, and this one named none"
+        }
+        Refusal::WorkflowDispatch(purlis_core::forge::proxy::DispatchRef::GitLab) => {
+            "a GitLab pipeline trigger is not carried from a chat"
+        }
+        Refusal::WorkflowDispatch(_) => {
+            "a workflow runs from a chat only on a branch the chat owns, never the default, a protected one, a fork's, a tag or a commit"
+        }
     }
 }
 

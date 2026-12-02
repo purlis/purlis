@@ -11,7 +11,9 @@
 
 use purlis_core::forge::proxy::{Outcome, Refusal};
 
-use crate::support::forge_proxy::{ObjectsWithHeads, Scene, graphql, is_refused};
+use crate::support::forge_proxy::{
+    ObjectsWithHeads, Scene, graphql, is_refused, is_refused_for_its_document,
+};
 
 /// What `gh pr create --repo OWNER/REPO` sends first, captured from gh 2.69.0 (the repository and
 /// its fork parent, which are the same fragment).
@@ -376,7 +378,7 @@ fn a_compare_whose_head_cannot_be_read_as_one_string_is_refused() {
     ] {
         let out = compare_of(&s, decl, args, vars.clone());
         assert!(
-            is_refused(&out, Refusal::GraphqlOtherRepo),
+            is_refused_for_its_document(&out),
             "{decl} {args} {vars}: {out:?}"
         );
     }
@@ -430,9 +432,6 @@ fn a_comparison_shows_its_counts_and_nothing_it_holds() {
             "query{{ repository(owner:\"acme\", name:\"app\"){{ defaultBranchRef{{ compare(headRef:\"fix\"){{ {inner} }} }} }} }}"
         );
         let out = send(&s, &q, serde_json::json!({}));
-        assert!(
-            is_refused(&out, Refusal::GraphqlOtherRepo),
-            "{inner}: {out:?}"
-        );
+        assert!(is_refused_for_its_document(&out), "{inner}: {out:?}");
     }
 }
