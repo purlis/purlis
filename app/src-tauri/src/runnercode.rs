@@ -96,14 +96,15 @@ fn have_of(link: &HostLink, project: &str, rel: &str, sent: &Sent) -> Vec<String
 fn whole_if_refused<T>(
     have: &[String],
     mut once: impl FnMut(&[String]) -> Result<T, NotSent>,
-) -> Result<T, String> {
+) -> Result<T, NotSent> {
     match once(have) {
-        Err(first) if first.refused && !have.is_empty() => once(&[]).map_err(|again| {
-            format!(
+        Err(first) if first.refused && !have.is_empty() => once(&[]).map_err(|again| NotSent {
+            why: format!(
                 "{again}. Sent first with what the runner said it held left out, it said: {first}"
-            )
+            ),
+            ..again
         }),
-        answered => answered.map_err(String::from),
+        answered => answered,
     }
 }
 
@@ -126,8 +127,6 @@ pub(crate) fn send(
     let repo = folder_of(root, rel)?;
     let leave_out = leave_out_of(root, rel)?;
     let have = have_of(link, project, rel, sent);
-    // Every byte of it had gone to the runner when the person cancelled (#8527).
-    let reached = std::cell::Cell::new(false);
     let once = |have: &[String]| -> Result<(Vec<Ref>, Vec<String>), NotSent> {
         let scratch = scratch()?;
         let mut not_sent = None;
@@ -142,7 +141,6 @@ pub(crate) fn send(
             .map(core_refs)
             .map_err(|why| {
                 let said = why.why.clone();
-                reached.set(why.reached);
                 not_sent = Some(why);
                 said
             })
@@ -150,10 +148,14 @@ pub(crate) fn send(
         // The host's own words, kept as its refusal where it was one: that alone decides a send
         // made again whole. Its cause and a Cancel are said already, on the step's line
         // (`send_in_its_step`) and in its words, so nothing here carries them (#8498), but
-        // whether it had all gone to the runner, which may have taken it (#8527).
-        sent.map_err(|why| NotSent {
-            refused: not_sent.take().is_some_and(|host| host.refused),
-            ..NotSent::from(why.to_string())
+        // whether it had all gone to the runner, which may have taken it (#8527, #8550).
+        sent.map_err(|why| {
+            let host = not_sent.take();
+            NotSent {
+                refused: host.as_ref().is_some_and(|host| host.refused),
+                reached: host.as_ref().is_some_and(|host| host.reached),
+                ..NotSent::from(why.to_string())
+            }
         })
     };
     // A send that leaves out what the runner held last may be refused where the runner no
@@ -171,7 +173,7 @@ pub(crate) fn send(
     }
     let (held, left_out) = answered.map_err(|why| {
         lock(sent).remove(rel);
-        if reached.get() {
+        if why.reached {
             return format!("the code of {} went to the runner whole: {why}", shown(rel));
         }
         format!("the code of {} did not reach the runner: {why}", shown(rel))
@@ -256,14 +258,33 @@ pub(crate) fn send_ahead(
             }
             Err(why) => {
                 lock(sent).remove(&rel);
-                return Err(format!(
-                    "the code of {} did not reach the runner: {why}",
-                    shown(&rel)
-                ));
+                return Err(not_sent_ahead(&rel, &why));
             }
         }
     }
     Ok(())
+}
+
+/// What a send ahead of clone `rel` that did not land says, `why`.
+/// One the runner may have taken, its link ending once all of it had gone (#8550), is never said
+/// as one that did not reach it.
+pub(crate) fn not_sent_ahead(rel: &str, why: &NotSent) -> String {
+    if why.reached {
+        return format!("the code of {} went to the runner whole: {why}", shown(rel));
+    }
+    format!("the code of {} did not reach the runner: {why}", shown(rel))
+}
+
+/// What a move of clone `rel`'s work tree that did not land says, `why`. One the runner may have
+/// taken (#8550) is never said as one that did not move: the move stops there all the same.
+pub(crate) fn not_moved(rel: &str, why: &NotSent) -> String {
+    if why.reached {
+        return format!("the work in {} went to the runner whole: {why}", shown(rel));
+    }
+    format!(
+        "the work in {} did not move to the runner: {why}",
+        shown(rel)
+    )
 }
 
 /// **Moves the work tree of every clone of `workspace` to the runner** (#2048), as its chat
@@ -303,10 +324,7 @@ pub(crate) fn move_workspace_to(
             }
             Err(why) => {
                 lock(sent).remove(&rel);
-                return Err(format!(
-                    "the work in {} did not move to the runner: {why}",
-                    shown(&rel)
-                ));
+                return Err(not_moved(&rel, &why));
             }
         }
     }
