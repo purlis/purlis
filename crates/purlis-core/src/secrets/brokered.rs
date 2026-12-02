@@ -5234,7 +5234,14 @@ pub(crate) fn profile_on(
     // The floor (#2071): every folder written and the network open, but what the chat's own
     // sandbox denies and holds.
     let mut profile = if confines.level == crate::sandbox::Level::Floor {
-        seatbelt::floor_profile(denied, &confines.held, &own, ports, None)?
+        // The floor's profile has no temp folder of its own: the run's uv marker (#8670) is
+        // given back after its rules, as the full profile gives it back after its own.
+        let mut floor = seatbelt::floor_profile(denied, &confines.held, &own, ports, None)?;
+        for rule in seatbelt::uv_cache_marker_rules(tmp)? {
+            floor.push_str(&rule);
+            floor.push('\n');
+        }
+        floor
     } else {
         seatbelt::profile(denied, &own, folder, tmp, ports, None)?
     };

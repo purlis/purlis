@@ -6580,3 +6580,46 @@ fn a_sandboxed_chat_is_served_no_forge_token_whatever_variable_its_tool_is_decla
     let (frames, _, _) = served_recorded(&asker(project.path(), Some("devops")), plain);
     assert_eq!(stdout(&frames), "ran\n", "{frames:?}");
 }
+
+/// **A run's uv writes its cache's `.git` marker at both levels** (#8670): a persona's MCP
+/// server started through uv caches in the run's own temp folder, and at the floor, whose
+/// profile names no temp folder, its marker is given back as at the full sandbox. A `.git`
+/// anywhere else there, and the git config of the folder the run works in, stay denied.
+#[test]
+fn a_runs_uv_cache_marker_is_written_at_both_levels_and_its_folders_git_config_is_not() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    let project = project();
+    let root = project.path().canonicalize().unwrap();
+    let tmp = root.join("tmp");
+    let work = root.join("work");
+    for level in [crate::sandbox::Level::Full, crate::sandbox::Level::Floor] {
+        let confines = Confines {
+            level,
+            ..compiled(&root)
+        };
+        let profile = profile_on(&confines, &[], &[], &work, &tmp, &[4242]).expect("a profile");
+        let read = Profile::parse(&profile).expect("it reads");
+        let may = |what: FileOp, path: &Path| {
+            read.allows(&Op::File {
+                what,
+                path,
+                kind: Kind::Regular,
+            })
+        };
+        let marker = tmp.join(".cache/uv/sdists-v9/.git");
+        assert!(may(FileOp::Create, &marker), "{level:?}: {profile}");
+        assert!(!may(FileOp::Create, &tmp.join("x/.git")), "{level:?}");
+        assert!(
+            !may(FileOp::WriteData, &work.join(".git/config")),
+            "{level:?}"
+        );
+        assert!(
+            !read.allows(&Op::File {
+                what: FileOp::Unlink,
+                path: &tmp.join(".cache/uv/sdists-v9"),
+                kind: Kind::Directory,
+            }),
+            "{level:?}"
+        );
+    }
+}

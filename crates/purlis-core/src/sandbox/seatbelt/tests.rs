@@ -346,3 +346,84 @@ fn the_ports_off_lift_is_read_by_the_linux_wrap_and_purlis_own_sockets_stay_deni
         assert!(!reaches(own), "{own} is purlis's own");
     }
 }
+
+/// **A tool's own `.git` marker in its cache under the run's temp folder is written, and a
+/// clone's git config is not** (#8670). A persona's MCP server runs with its home in its own
+/// temp folder ([`crate::sandbox::tools::home_of_its_own`]), so uv caches in
+/// `<tmp>/.cache/uv` and writes an empty `.git` file at the top of each bucket. That file, and
+/// only a file there, is the run's to make; each folder above it stays where it is, so a
+/// `.git` made there is never moved out with its parent. Every other `.git` under the temp
+/// folder, and the clone's own git folder, stays denied.
+#[test]
+fn a_uv_cache_marker_in_the_run_s_temp_folder_is_written_and_a_clone_s_git_config_is_not() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    let dir = tempfile::tempdir().expect("a folder");
+    let root = crate::sandbox::real(dir.path());
+    let clone = root.join("clone");
+    let tmp = root.join("charter-chat-run");
+    std::fs::create_dir_all(clone.join(".git")).expect("a clone");
+    std::fs::create_dir_all(&tmp).expect("a temp folder");
+    let text = super::profile(&[], &super::Own::default(), &clone, &tmp, &[4242], None)
+        .expect("a profile");
+    let profile = Profile::parse(&text).expect("a profile purlis writes");
+    let may = |what: FileOp, path: &std::path::Path, kind: Kind| {
+        profile.allows(&Op::File { what, path, kind })
+    };
+    let bucket = tmp.join(".cache/uv/sdists-v9");
+    let marker = bucket.join(".git");
+    assert!(
+        may(FileOp::Create, &marker, Kind::Regular),
+        "uv's marker is the run's: {}",
+        marker.display()
+    );
+    assert!(may(FileOp::WriteData, &marker, Kind::Regular));
+    assert!(may(FileOp::Create, &bucket.join("a/b"), Kind::Regular));
+    assert!(may(FileOp::Unlink, &bucket.join("a"), Kind::Directory));
+    // Not a git folder there, nor a `.git` anywhere else in the temp folder.
+    assert!(!may(FileOp::Create, &marker, Kind::Directory));
+    assert!(!may(FileOp::Create, &marker, Kind::Symlink));
+    // A folder of uv's that is no bucket is uv's to remove, and holds no marker.
+    assert!(may(
+        FileOp::Unlink,
+        &tmp.join(".cache/uv/.tmpAbC"),
+        Kind::Directory
+    ));
+    for other in [
+        ".git",
+        "x/.git",
+        ".cache/.git",
+        ".cache/uv/.git",
+        ".cache/uv/.tmpAbC/.git",
+        ".cache/uv/sdists-v9/a/.git",
+    ] {
+        let other = tmp.join(other);
+        assert!(
+            !may(FileOp::Create, &other, Kind::Regular),
+            "{}",
+            other.display()
+        );
+    }
+    // The folders above the marker are never moved away with it.
+    for folder in [tmp.join(".cache"), tmp.join(".cache/uv"), bucket.clone()] {
+        assert!(
+            !may(FileOp::Unlink, &folder, Kind::Directory),
+            "{}",
+            folder.display()
+        );
+    }
+    // The clone's git folder is held as ever.
+    for held in [".git/config", ".git/hooks/pre-commit"] {
+        let held = clone.join(held);
+        assert!(
+            !may(FileOp::WriteData, &held, Kind::Regular),
+            "{}",
+            held.display()
+        );
+        assert!(
+            !may(FileOp::Create, &held, Kind::Regular),
+            "{}",
+            held.display()
+        );
+    }
+    assert!(!may(FileOp::Create, &clone.join("sub/.git"), Kind::Regular));
+}
