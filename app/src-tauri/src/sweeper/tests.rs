@@ -538,6 +538,7 @@ fn one_measure_worker_runs_per_held_project() {
                 shown: purlis_core::measure::worker::Shown::new(),
                 data: Some(data.path().to_owned()),
             },
+            None,
         )
     };
     // Each project's sweeper holds its own app state's lock: a registry each, as two windows
