@@ -29,5 +29,6 @@ runner that misbehaves, or a link that stalls mid-header.
      is let go of at `PARKED_FOR`, and an end said halfway is told then, not 15 seconds later
      (seen red before the change). A header whose last bytes come 1 ms before the deadline
      still joins its view to the window. A code stream that sends its kind byte and one more,
-     then stalls, is let go of at `PARKED_FOR` too, and a join first run halfway lets its silent
-     stream go at the same moment, `PARKED_FOR` after it was accepted (#8654, each seen red).
+     then stalls, is let go of at `PARKED_FOR` too. A stream `join_views` accepts, whose join is
+     first run halfway, is let go of at the same moment, `PARKED_FOR` after the accept (#8654,
+     each seen red: the code branch read with no deadline, and `by` taken at the join's start).

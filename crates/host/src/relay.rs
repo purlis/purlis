@@ -1779,7 +1779,8 @@ async fn join_views(
                 Ok(from) => {
                     let settling = joining.settling(&mut joining.lock());
                     let by = tokio::time::Instant::now() + PARKED_FOR;
-                    tokio::spawn(join_one(from, by, settling, Arc::clone(&client), joining.clone()));
+                    let joining = joining.clone();
+                    tokio::spawn(join_one(from, by, settling, Arc::clone(&client), joining));
                 }
                 Err(_) => {
                     accepting = false;
