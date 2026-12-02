@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796169543032,
+  "lastUpdate": 1796173680378,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -4580,6 +4580,78 @@ window.BENCHMARK_DATA = {
             "value": 41,
             "unit": "ms",
             "extra": "median of 10 switches: 58, 38, 40, 43, 36, 42, 39, 43, 39, 44 ms; worst 58 ms; commit d072493ab64da3bfdc9fe71ffccb8253fb0f1e1d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "2d72fa0bae97c766b7c38fcb2e87c584f9c2047b",
+          "message": "Repos view F1.2: the full state table, each state moved only by its mover (#8148) (#8604)\n\n* F1.2: the full state table's tests, red (R-030, R-032..R-034, R-037..R-039, R-042, R-045, R-541)\n\nEach rule of design §2.2 and each built row of §2.3 has its test, seen red against\nmain's three-state state(). Facts gains open_request and Marked gains path_gone, and\nreasons() is a stub, so the tests compile and fail on what they assert.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SQMTAYHC8R1JHWS83JKXCY\nPurlis-Persona: steward\n\n* F1.2: state() follows the full table; reasons() keeps each cause (#8148)\n\nRules 0, 1a, 1, 1b, 2, 3, 4 and 6 of design §2.2, in that order, each moved only by\nits mover (§2.3): a marked folder is Removing { by_you }, a gone registration is Gone\nbefore any finished reading, Finished sits above Needs you and Needs you above Working,\nand a running task or a hold that is not finished is Working. Rule 5's slot waits for E1.\n\nreasons() gives the kinds of what keeps a Working, Needs-you or Unfinished folder\n(an open request over commits ahead), Gone, and SetAside with Gone where the entry's\npath is gone: it reads and writes nothing, and recovery settles it (R-629).\n\ntally keeps a removing row's bytes out of Totals.bytes, so the fixture model's\nsubtotals now carry their measured bytes (snapshot re-blessed, diff read).\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SQMTAYHC8R1JHWS83JKXCY\nPurlis-Persona: steward\n\n* F1.2: R-032's Records-level test, red: a gone set-aside path is reported and nothing is written\n\nThe Repos view's read of a workspace's open removal marks (StateRecords::view_marks, a\nstub here) answers a mark set aside before removed with its note, and the path as gone\nonce it is removed by hand; the mark file and the volume's syncs are unchanged.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SQMTAYHC8R1JHWS83JKXCY\nPurlis-Persona: steward\n\n* F1.2: StateRecords::view_marks reads a workspace's open removal marks for the view (R-032, R-033)\n\nEach removal mark with no removed, not released or deleted, by its folder: whether it is\nthe person's own act (trigger you), and where purlis set it aside, its note and whether\nits path is gone. It only reads; recovery settles a gone set-aside path (R-629).\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SQMTAYHC8R1JHWS83JKXCY\nPurlis-Persona: steward\n\n* F1.2: a hold on a kept finished folder is its reason; a removing row leaves unmeasured, a set-aside row's bytes are its own\n\nFrom the self-review: reasons() names the hold that makes a finished-but-kept folder\nWorking; tally neither waits on a removing row's size nor counts a set-aside entry's bytes\nas a folder's (they are set_aside_bytes). Snapshot re-blessed, diff read: the set-aside\nrows' bytes move from bytes to set_aside_bytes.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SQMTAYHC8R1JHWS83JKXCY\nPurlis-Persona: steward\n\n* F1.2 review: tests, red: an unmeasured folder leaves bytes unknown; an unreadable mark reads Removing; a chat's cut reads Finished(Held)\n\nFrom the review of #8604. tally's bytes is never a partial figure (D28.20); view_marks\nanswers an unreadable mark that names its folder as an open removal; R-045 gains a chat's\ncut row, pinning section 2.3's amendment. The fixture model no longer sets bytes by hand.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SQMTAYHC8R1JHWS83JKXCY\nPurlis-Persona: steward\n\n* F1.2 review: bytes is never partial; an unreadable mark reads Removing\n\ntally starts bytes at Some(0.0) and makes it None once a counted folder (not removing,\nnot set aside) is not measured or failed to be (D28.20); a gone row adds nothing and is\nnot unmeasured. view_marks answers a mark that cannot be read, but names its folder, as\nthat folder's open removal (not the person's), so it reads Removing and is never Due.\nSnapshot re-blessed, diff read: the workspace's bytes are now computed from its rows\n(207.8 GB, the two subtotals) instead of set by hand.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SQMTAYHC8R1JHWS83JKXCY\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T00:08:35Z",
+          "tree_id": "9a9a629716941dee4d52ee070771a060cbe13dd3",
+          "url": "https://github.com/purlis/purlis/commit/2d72fa0bae97c766b7c38fcb2e87c584f9c2047b"
+        },
+        "date": 1796173672379,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 42, 41, 41, 40, 42, 40, 42, 47 ms; worst 47 ms; commit 2d72fa0bae97c766b7c38fcb2e87c584f9c2047b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 44, 41, 41, 44, 43, 42, 44, 43, 44 ms; worst 52 ms; commit 2d72fa0bae97c766b7c38fcb2e87c584f9c2047b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 47, 50, 49, 50, 51, 51, 50, 52, 50 ms; worst 52 ms; commit 2d72fa0bae97c766b7c38fcb2e87c584f9c2047b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 47.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 49, 49, 46, 50, 48, 47, 47, 51, 46 ms; worst 51 ms; commit 2d72fa0bae97c766b7c38fcb2e87c584f9c2047b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 39, 39, 42, 40, 43, 38, 39, 38 ms; worst 46 ms; commit 2d72fa0bae97c766b7c38fcb2e87c584f9c2047b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 41, 40, 37, 41, 39, 40, 40, 38, 55 ms; worst 55 ms; commit 2d72fa0bae97c766b7c38fcb2e87c584f9c2047b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 41, 38, 43, 40, 44, 42, 43, 41, 44 ms; worst 44 ms; commit 2d72fa0bae97c766b7c38fcb2e87c584f9c2047b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 35, 42, 42, 44, 42, 40, 42, 44, 40 ms; worst 44 ms; commit 2d72fa0bae97c766b7c38fcb2e87c584f9c2047b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
