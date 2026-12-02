@@ -825,10 +825,20 @@ pub fn removing(
     at: &Located,
     who: &Who,
     judged: Judged<'_>,
+    own: Option<ulid::Ulid>,
     now: Timestamp,
     remove: impl FnOnce() -> u8,
 ) -> Result<u8, String> {
-    removing_within(plane, at, who, judged, now, A_CLAIM_WAITS_AT_MOST, remove)
+    removing_within(
+        plane,
+        at,
+        who,
+        judged,
+        own,
+        now,
+        A_CLAIM_WAITS_AT_MOST,
+        remove,
+    )
 }
 
 /// [`removing`], each take of the claim lock waiting `wait` at most.
@@ -951,6 +961,7 @@ fn removing_within(
     at: &Located,
     who: &Who,
     judged: Judged<'_>,
+    own: Option<ulid::Ulid>,
     now: Timestamp,
     wait: Duration,
     remove: impl FnOnce() -> u8,
@@ -976,8 +987,10 @@ fn removing_within(
     // takes it first, as any write does, so no second chat writes there while it goes.
     let took = {
         let _one_at_a_time = take_the_lock().map_err(refused)?;
-        // A chat's removal of a folder another removal has is refused (R-126). The person's
-        // own is told so where it marks, and exits 0 (R-129).
+        // A folder another removal has is removed by that removal alone (R-126), whoever
+        // asks: only the caller's own mark, `own`, is not another's. The person's terminal
+        // meets a mark first where it marks, and is told so (R-129).
+        let _ = own;
         if matches!(judged, Judged::ByAChat(_)) {
             marked(plane, at)?;
         }

@@ -1319,6 +1319,12 @@ pub fn clear_gone(plane: &Path, ws: &str, repo: &str, piece: &str) -> Result<boo
 /// **`Ok` where no other removal holds the folder `piece`** (A2.3, R-131): its open marker is
 /// not there, or it is this thread's own removal's ([`standing::current_mark`]). A marker
 /// that cannot be read holds it (fail closed).
+///
+/// **Read without the claims lock, which is safe**: a mark is only ever written under that
+/// lock, and a removal never relies on this read. A mark written just after it meets a folder
+/// that its own judge reads again in place, and its manifest check, before anything goes
+/// (design §3.4, steps 6 to 11). So this read only keeps a cut or a clear from acting where a
+/// mark already stands, and a race with a new mark costs no work.
 fn not_marked(plane: &Path, ws: &str, repo: &str, piece: &str) -> Result<(), Refusal> {
     let folder = crate::sweep::Folder {
         ws: ws.to_owned(),
@@ -1382,7 +1388,7 @@ pub(crate) fn clear_registration(
         let unlocked = git::run(
             &clone,
             &["worktree", "unlock", "--", &at.display().to_string()],
-            git::READ,
+            git::WRITES_RECORD,
         )?;
         if !unlocked.ok() {
             return Err(Refusal::Stuck {
@@ -1435,7 +1441,7 @@ pub(crate) fn unlock_registration(
     let unlocked = git::run(
         &clone,
         &["worktree", "unlock", "--", &at.display().to_string()],
-        git::READ,
+        git::WRITES_RECORD,
     )?;
     if !unlocked.ok() {
         return Err(Refusal::Stuck {

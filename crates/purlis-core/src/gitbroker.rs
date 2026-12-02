@@ -344,6 +344,8 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
                 &folder,
                 &who(asker),
                 crate::piececlaim::Judged::ByAChat(asker.live.as_deref()),
+                // Its mark is taken inside, once the folder is held: none is its own yet.
+                None,
                 now,
                 || {
                     let ran = in_a_checked_folder(root, &ask.workspace, repo, piece, &held, || {

@@ -476,8 +476,9 @@ pub fn run(here: &Here, command: WorktreeCommand) -> Result<u8, CliError> {
                 purlis_core::piececlaim::Judged::ByThePerson
             };
             let a_chat = matches!(judged, purlis_core::piececlaim::Judged::ByAChat(_));
+            let own = marking.as_ref().map(purlis_core::prune::Marking::id);
             let code =
-                match purlis_core::piececlaim::removing(&root, &at, &who, judged, now, || {
+                match purlis_core::piececlaim::removing(&root, &at, &who, judged, own, now, || {
                     // A chat's removal keeps what git ignores there (#3879); the person's own
                     // terminal removes as git does.
                     if a_chat

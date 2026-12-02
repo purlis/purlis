@@ -1104,6 +1104,8 @@ fn remove_unrecorded(
         &at,
         asked.asker.who,
         asked.asker.judged(),
+        // A run that records nothing takes no mark: none is its own.
+        None,
         now,
         || {
             let checked = broker.in_folder(plane, folder, asked.isolation, &mut || {

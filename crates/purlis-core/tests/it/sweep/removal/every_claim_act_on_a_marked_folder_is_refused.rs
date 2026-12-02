@@ -90,6 +90,7 @@ fn every_claim_act_on_a_marked_folder_is_refused() {
         &done,
         &asker,
         Judged::ByAChat(Some(&live)),
+        None,
         now,
         || {
             ran = true;
@@ -98,6 +99,36 @@ fn every_claim_act_on_a_marked_folder_is_refused() {
     );
     assert_eq!(removed, Err(refusal.clone()));
     assert!(!ran, "a chat's removal of a folder being removed ran");
+    // Every caller, the terminal's judging included, is refused where the mark is not its own.
+    let removed = piececlaim::removing(
+        &f.plane,
+        &done,
+        &asker,
+        Judged::ByThePerson,
+        None,
+        now,
+        || {
+            ran = true;
+            0
+        },
+    );
+    assert_eq!(removed, Err(refusal.clone()));
+    assert!(!ran, "a removal of a folder another mark holds ran");
+    // The mark's own removal goes on.
+    let removed = piececlaim::removing(
+        &f.plane,
+        &done,
+        &asker,
+        Judged::ByThePerson,
+        Some(marking.id()),
+        now,
+        || {
+            ran = true;
+            1
+        },
+    );
+    assert_eq!(removed, Ok(1));
+    assert!(ran, "the mark's own removal did not run");
     assert_eq!(claims_by(&f, "01ASKING", "done"), 0, "nothing was claimed");
 
     // A marker that cannot be read holds the folder (fail closed): neither folder is taken.
@@ -166,4 +197,52 @@ fn a_chat_claiming_after_step_six_is_refused_by_the_open_marker() {
     assert_eq!(claims_by(&f, "01LATE", "late"), 0);
     assert_eq!(swept.removed.len(), 1, "{said:?}");
     assert!(!path.exists());
+}
+
+#[test]
+fn a_present_folder_another_mark_holds_is_removed_by_that_mark_alone() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("api");
+    let path = cut(&f, "done");
+    let _state = project_state(&f);
+    let now = NOW.parse().unwrap();
+    let marking = purlis_core::prune::mark_removal(
+        &f.plane,
+        &folder(&f, "done"),
+        false,
+        false,
+        &Who::here(None, None, None),
+        now,
+    )
+    .unwrap()
+    .expect("recorded");
+
+    // Any caller of the folder's removal that is not the mark's own, as a dispatch's tidying is.
+    let removed = purlis_core::worktree::remove(&f.plane, &f.ws, &f.repo, "done", true, false);
+    assert!(
+        matches!(
+            &removed,
+            Err(purlis_core::worktree::Refusal::BeingRemoved { piece, .. }) if piece == "done"
+        ),
+        "{removed:?}"
+    );
+    let kept = purlis_core::worktree::remove_keeping_branch(&f.plane, &f.ws, &f.repo, "done");
+    assert!(
+        matches!(
+            &kept,
+            Err(purlis_core::worktree::Refusal::BeingRemoved { .. })
+        ),
+        "{kept:?}"
+    );
+    assert!(path.is_dir(), "a folder another mark holds was removed");
+
+    // The mark's own removal goes on.
+    let removed = marking
+        .removing(now, || {
+            purlis_core::worktree::remove(&f.plane, &f.ws, &f.repo, "done", false, false)
+        })
+        .expect("recorded");
+    assert!(removed.is_ok(), "{removed:?}");
+    assert!(!path.exists());
+    marking.ended(&f.plane, true, now).expect("ended");
 }

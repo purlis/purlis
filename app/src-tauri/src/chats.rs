@@ -3012,7 +3012,8 @@ impl Chats {
     /// UI.8): purlis is removing it, or whether it is cannot be told (fail closed). `None` for a
     /// chat outside a branch folder, or one free to start there.
     fn held_by_a_removal(&self, chat: &Chat) -> Option<String> {
-        let at = purlis_core::worktree::locate(&self.project, chat.cwd.as_deref()?)?;
+        let cwd = chat.cwd.as_deref()?;
+        let at = purlis_core::worktree::locate(&self.project, cwd)?;
         let who =
             purlis_core::pieces::Who::here(None, None, None).for_chat(chat.identity.id.clone());
         purlis_core::piececlaim::starting(&self.project, &at, &who, jiff::Timestamp::now())
@@ -5378,15 +5379,6 @@ impl Chats {
             sign_in,
             first_message,
         )?;
-        // And read again now the chat is registered as open, under the lock a mark is taken
-        // under: a removal reads who is open after it marks (design §3.4, step 6), so of the
-        // two one always sees the other. Refused here, the session is closed.
-        if held && let Some(refused) = self.held_by_a_removal(chat) {
-            if let Err(why) = self.close(session) {
-                tracing::warn!("purlis: a start refused in a folder being removed: {why}");
-            }
-            return Err(refused);
-        }
         Ok(session)
     }
 

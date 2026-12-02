@@ -1274,6 +1274,9 @@ pub(crate) mod pretend {
         ends: Mutex<Option<Ends>>,
         /// Why it starts nothing, while a test has it refuse ([`Pretend::refuses`]).
         refusing: Mutex<Option<String>>,
+        /// What runs as a session is opened, once its number is announced
+        /// ([`Pretend::while_opening`]).
+        while_opening: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
         /// Why it types nothing, while a test has it refuse input ([`Pretend::refuses_input`]).
         refusing_input: Mutex<Option<String>>,
         /// The numbers it starts nothing under, and why ([`Pretend::refuses_number`]).
@@ -1413,6 +1416,12 @@ pub(crate) mod pretend {
     }
 
     impl Pretend {
+        /// Runs `then` as each session is opened, once its number is announced: what happens
+        /// between a start's registering and its program's first moment.
+        pub fn while_opening(&self, then: impl Fn() + Send + Sync + 'static) {
+            *lock(&self.seen.while_opening) = Some(Box::new(then));
+        }
+
         /// Says chat `id` runs on `pool`'s runner from now on (#2047), as a router does.
         pub fn runs_on_pool(&self, id: u32, pool: &str) {
             lock(&self.seen.pools).push((id, pool.to_owned()));
@@ -1938,6 +1947,9 @@ pub(crate) mod pretend {
             let id = wanted.unwrap_or_else(|| self.deal());
             self.seen.dealt.fetch_max(id, Ordering::SeqCst);
             announce(id);
+            if let Some(then) = lock(&self.seen.while_opening).as_ref() {
+                then();
+            }
             while self.seen.held_once_announced.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(2));
             }

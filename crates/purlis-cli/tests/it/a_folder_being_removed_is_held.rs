@@ -185,6 +185,11 @@ impl Project {
 
     /// `purlis` run in `cwd` with `args`, as the person's own terminal runs it.
     fn purlis(&self, args: &[&str]) -> Output {
+        self.purlis_with(args, &[])
+    }
+
+    /// [`Self::purlis`], with `extra` set in its environment as well.
+    fn purlis_with(&self, args: &[&str], extra: &[(&str, &str)]) -> Output {
         support::purlis()
             .args(args)
             .current_dir(&self.root)
@@ -197,6 +202,7 @@ impl Project {
             .env("PATH", "/usr/bin:/bin")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .envs(extra.iter().copied())
             .output()
             .expect("purlis runs")
     }
@@ -394,5 +400,33 @@ fn a_prune_elsewhere_skips_a_marked_folder() {
     );
     marking
         .ended(&p.root, true, jiff::Timestamp::now())
+        .expect("ended");
+}
+
+#[test]
+fn a_remove_that_names_a_chat_but_no_session_is_refused_a_marked_folder() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let marking = p.marked("p1");
+    // A chat's id with no chat number, and no app: judged as the terminal is, and it takes no
+    // mark of its own, so the mark there is another's.
+    let ran = p.purlis_with(
+        &["worktree", "remove", "widget", "p1", "--workspace", "alpha"],
+        &[(hookwire::CHAT_ID_ENV, ME)],
+    );
+    let out = String::from_utf8_lossy(&ran.stdout);
+    let err = String::from_utf8_lossy(&ran.stderr);
+    assert_ne!(ran.status.code(), Some(0), "{out}\n{err}");
+    assert!(
+        format!("{out}{err}").contains(&format!("widget's branch folder 'p1': {TOLD}")),
+        "{out}\n{err}"
+    );
+    assert!(
+        p.p1.is_dir(),
+        "the folder another removal holds was removed"
+    );
+    assert!(p.registered("p1"));
+    marking
+        .ended(&p.root, false, jiff::Timestamp::now())
         .expect("ended");
 }
