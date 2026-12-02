@@ -51,6 +51,8 @@ export const PR_ONLY = {
     "a report of what a failed run left in the registry, kept continue-on-error so it gates nothing; the tool's own tests run in the queue's ci run, and the report runs nightly",
   "one-login-proxy-spike.yml":
     "the spike's own tests/one-login-spike tree and nothing else starts it, so no sibling can break it between a pull request's run and the queue's, and it gates no shipped code",
+  "policy-nightly.yml":
+    "a nightly of the policy proofs (M75), whose pull-request run starts only when its own workflow file changes, so a change to the file is tried before it merges; it gates no shipped code, and its real run is the schedule's",
   "operator-image.yml":
     "a dry run of the operator image's publish, whose real run is main's, called by operator.yml after its checks pass; the queue's operator.yml run covers what the build reads",
   "parity-fixture-images.yml":
