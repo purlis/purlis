@@ -15,7 +15,6 @@ import { CUT, NarrowingStage, aNarrowingCore, fileOf, twoWorkspaces } from "./na
 import {
   atTwiceTheText,
   expectFocusInSight,
-  expectReadableAtTwiceTheText,
   tabInto,
   untilFocused,
   untilFocusWithin,
@@ -260,15 +259,44 @@ export const ANewBranch: Story = {
   },
 };
 
-/** **Narrowed, at twice the text** (R-464's stand-in, T3's `atTwiceTheText`): Files opened by a
- *  narrow, unbroken, with nothing scrolling sideways. */
+/**
+ * **What N1 owns is readable at twice the text** (D28.26): the page does not scroll sideways, and
+ * no two of `rows`' boxes intersect. The Explorer itself scrolls sideways by design, its rows as
+ * wide as their words so a long name's pill and ring reach its end (#1796, `fit="content"`), so
+ * its own views are not held to T3's "nothing scrolls sideways" here.
+ */
+function expectNarrowedReadable(rows: readonly Element[]) {
+  const faults: string[] = [];
+  const page = document.scrollingElement ?? document.documentElement;
+  if (page.scrollWidth > page.clientWidth)
+    faults.push(`the page scrolls sideways (${page.scrollWidth} px in ${page.clientWidth} px)`);
+  const boxes = rows.map((row) => row.getBoundingClientRect());
+  boxes.forEach((one, i) =>
+    boxes.slice(i + 1).forEach((other, j) => {
+      const apart =
+        one.right <= other.left ||
+        other.right <= one.left ||
+        one.bottom <= other.top ||
+        other.bottom <= one.top;
+      if (!apart) faults.push(`row ${i + 1} lies over row ${i + j + 2}`);
+    }),
+  );
+  if (faults.length > 0) throw new Error(`at twice the text: ${faults.join("; ")}`);
+}
+
+/** **Narrowed, at twice the text** (R-464's stand-in, T3's `atTwiceTheText`, as D28.26 holds it):
+ *  Files opened by a narrow, its rows apart, the page not scrolling sideways, and the narrowed
+ *  row drawn and marked. The Explorer's own sideways scroll stays (#1796). */
 export const NarrowedAtTwiceTheText: Story = {
   decorators: [atTwiceTheText],
   play: async ({ canvasElement }) => {
     await expect(getComputedStyle(document.documentElement).fontSize).toBe("28px");
     await narrowByTheKeyboard(canvasElement, "narrow-the-explorer");
     await filesListOnly(canvasElement, X.repo, X.piece);
-    expectReadableAtTwiceTheText(within(sidebar(canvasElement) as HTMLElement).getAllByRole("row"));
+    expectNarrowedReadable(within(sidebar(canvasElement) as HTMLElement).getAllByRole("row"));
+    const narrowed = await rowOf(canvasElement, "narrow-the-explorer");
+    await expect(narrowed).toBeVisible();
+    await expect(narrowed).toHaveAttribute("aria-current", "location");
     await atRest(canvasElement);
   },
 };
