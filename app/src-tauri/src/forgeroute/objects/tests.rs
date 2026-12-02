@@ -259,6 +259,21 @@ fn by_id(name: &str, id: &str) -> String {
     format!("mutation{{ {name}(input:{{pullRequestId:\"{id}\"}}){{ clientMutationId }} }}")
 }
 
+/// The head a pinned merge names (#8712).
+const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
+
+/// `name` on `id`, with a merge now pinned to [`HEAD`] as `gh pr merge` pins it: a merge is
+/// carried only pinned to its head (#8712), and the other acts take no pin.
+fn pinned(name: &str, id: &str) -> String {
+    if name == "mergePullRequest" {
+        format!(
+            "mutation{{ {name}(input:{{pullRequestId:\"{id}\",expectedHeadOid:\"{HEAD}\"}}){{ clientMutationId }} }}"
+        )
+    } else {
+        by_id(name, id)
+    }
+}
+
 const BY_ID: [&str; 4] = [
     "mergePullRequest",
     "enablePullRequestAutoMerge",
@@ -270,7 +285,7 @@ const BY_ID: [&str; 4] = [
 fn a_merge_by_node_id_on_the_recorded_repo_is_forwarded_under_log_and_off() {
     for mode in [Mode::Log, Mode::Off] {
         for name in &BY_ID[..3] {
-            let (out, asked) = sent(mode, &by_id(name, "PR_mine"));
+            let (out, asked) = sent(mode, &pinned(name, "PR_mine"));
             assert!(
                 matches!(out, Outcome::Forward(_)),
                 "{name} {mode:?}: {out:?}"
@@ -281,9 +296,17 @@ fn a_merge_by_node_id_on_the_recorded_repo_is_forwarded_under_log_and_off() {
 }
 
 #[test]
+fn a_merge_by_node_id_that_does_not_pin_its_head_is_never_forwarded() {
+    for mode in [Mode::Log, Mode::Off, Mode::Enforce] {
+        let (out, _) = sent(mode, &by_id("mergePullRequest", "PR_mine"));
+        assert!(!matches!(out, Outcome::Forward(_)), "{mode:?}: {out:?}");
+    }
+}
+
+#[test]
 fn a_merge_by_node_id_is_held_under_enforce_and_never_forwarded() {
     for name in &BY_ID[..3] {
-        let (out, _) = sent(Mode::Enforce, &by_id(name, "PR_mine"));
+        let (out, _) = sent(Mode::Enforce, &pinned(name, "PR_mine"));
         assert!(!matches!(out, Outcome::Forward(_)), "{name}: {out:?}");
     }
 }
@@ -300,7 +323,7 @@ fn a_node_id_of_another_repo_an_unplaced_id_and_a_forge_that_failed_are_refused_
     for mode in [Mode::Log, Mode::Off, Mode::Enforce] {
         for name in BY_ID {
             for id in ["PR_theirs", "U_user", "PR_down", "PR_unknown"] {
-                let (out, _) = sent(mode, &by_id(name, id));
+                let (out, _) = sent(mode, &pinned(name, id));
                 assert!(
                     !matches!(out, Outcome::Forward(_)),
                     "{name} {id} {mode:?}: {out:?}"
