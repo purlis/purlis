@@ -23,15 +23,15 @@ passed on `9720d85e52`.
 
 ## Verdict
 
-Every item that CI and the repository can prove holds. One live item is waiting: the person's dry
-run on smart-ide, before V1.2 and on main. Two live items are deferred: the folder count across a
-timer tick, and the live `repos_model` answer drawn in the story. Each would start a second app on
-the person's plane, beside the purlis that runs every lane, and that risks the plane's locks and
-sockets. They are checked on the person's own app once a dev release carries V3, or at X1 when
-the view mounts. [The live run](#the-live-run) has the details. Track (c) may build on the view
-once the dry run's counts are posted on the epic,
-[#8127](https://github.com/purlis/purlis/issues/8127). K1's ticket, #8136, is closed by hand then,
-not by this pull request.
+Every item that CI and the repository can prove holds, and so does the person's dry run on
+smart-ide, before V1.2 and on main
+([its result on #8127](https://github.com/purlis/purlis/issues/8127#issuecomment-7343374297)).
+Two live items are deferred: the folder count across a timer tick, and the live `repos_model`
+answer drawn in the story. Each would start a second app on the person's plane, beside the purlis
+that runs every lane, and that risks the plane's locks and sockets. They are checked on the
+person's own app once a dev release carries V3, or at X1 when the view mounts.
+[The live run](#the-live-run) has the details. With the dry run's counts posted on the epic, Track
+(c) may build on the view. K1's ticket, #8136, is closed by hand, not by this pull request.
 
 | Item | Rule | Holds | Evidence |
 |---|---|---|---|
@@ -45,7 +45,7 @@ not by this pull request.
 | R-486 | `sweeper.lock`'s tier | yes | [R-486](#r-486-sweeperlocks-tier) |
 | R-509 | tables, no sleeps, controls | yes | [R-509](#r-509-red-then-green-no-sleeps-and-controls) |
 | R-561, R-580 | nothing removed; order | yes | [R-561 and R-580](#r-561-and-r-580-nothing-removed-and-in-order) |
-| The dry run on smart-ide, before V1.2 and on main | ticket, by hand | **waiting** | [The live run](#the-live-run) |
+| The dry run on smart-ide, before V1.2 and on main | ticket, by hand | **holds** | [The live run](#the-live-run), [#8127](https://github.com/purlis/purlis/issues/8127#issuecomment-7343374297) |
 | The folder count across a timer tick, on smart-ide | ticket, by hand | **deferred** | [The live run](#the-live-run) |
 | The live answer in the story | ticket, by hand | **deferred** | [The live run](#the-live-run) |
 
@@ -255,14 +255,27 @@ the top). Each ticket's Blocked by is satisfied by the merges before it.
 These items need the person's real smart-ide plane (168 folders, 253 GB; R-569), which a sandboxed
 chat cannot open. Nothing here fakes them.
 
-**Waiting: the dry run.** The script `workspaces/smart-ide/work/repos-view/k1-live.sh` is in the
+**Holds: the dry run.** The script `workspaces/smart-ide/work/repos-view/k1-live.sh` is in the
 plane, outside this repo. The person runs it read-only in their own terminal, and it removes
 nothing. It builds `purlis` at `5bb41894f6` (the last main before V1.2) and at `origin/main`, each
 into a new temp folder. It runs `purlis worktree prune --dry-run -w smart-ide` with each build and
 diffs their sorted `Kept <folder>: <why>` lines, then prints the "Would remove …" line and the
 counts of Kept lines, by why. It also counts the folders before and after both dry runs; no folder
-gone is the dry run's own evidence that it removes nothing. Post on the epic, #8127: the counts, the folder
-count before and after, and whether the `Kept` lines match.
+gone is the dry run's own evidence that it removes nothing.
+
+The person ran it on 2026-12-02, and its result is
+[on the epic, #8127](https://github.com/purlis/purlis/issues/8127#issuecomment-7343374297):
+
+| | Before V1.2 (`5bb41894f6`) | Main |
+|---|---|---|
+| `Kept` lines | 204 | 205: all 204 from before, word for word, and one more |
+| Branches it would delete / keep | 31 / 60 | 30 / 61 |
+| "Would remove … finished folders and keep …" | remove 0, keep 144 | remove 0, keep 144 |
+| Folders before and after both dry runs | 149 | 149: none gone |
+
+The one difference is meant (D9.1): main keeps a branch whose pull request (#5143) closed without
+merging, whose commits have not reached its base, where the build before V1.2 would have deleted
+it.
 
 **Deferred: the folder count across a timer tick, and the live answer in the story.** Both need a
 dev build of main holding smart-ide. Started beside the person's purlis, which runs every lane on
