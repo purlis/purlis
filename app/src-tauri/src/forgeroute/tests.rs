@@ -228,6 +228,14 @@ impl Recorded for FakeRecorded {
             })
             .collect()
     }
+    fn serving(&self, project: &Path) -> Vec<(String, String)> {
+        lock(&self.repos)
+            .get(project)
+            .into_iter()
+            .flatten()
+            .map(|(_, host, path)| ((*host).to_owned(), (*path).to_owned()))
+            .collect()
+    }
     fn account(&self, project: &Path, host: &str) -> Option<String> {
         lock(&self.accounts)
             .get(&(project.to_path_buf(), host.to_owned()))
@@ -2870,7 +2878,7 @@ fn a_chat_restarted_onto_a_route_after_it_was_put_back_is_not_restarted_without_
     scene.listener.fail.store(true, Ordering::SeqCst);
     let refused = scene
         .routes
-        .guard_again("steward", "run-2", project, None, None)
+        .guard_again("steward", "run-2", project, None, None, true)
         .err()
         .expect("a restart whose route could not be made is not started");
     assert_eq!(refused, NO_ROUTE_LIKE_ITS_EARLIER_RUN);
@@ -2892,7 +2900,7 @@ fn a_chat_restarted_onto_a_route_after_it_was_put_back_is_not_restarted_without_
     assert_eq!(
         scene
             .routes
-            .guard_again("task", "run-t2", project, None, Some(&again))
+            .guard_again("task", "run-t2", project, None, Some(&again), true)
             .err(),
         Some(NO_ROUTE_LIKE_ITS_EARLIER_RUN.to_owned())
     );
@@ -2907,7 +2915,7 @@ fn a_chat_restarted_while_its_earlier_run_has_a_route_is_started_again_once_and_
     let started = std::time::Instant::now();
     let restarted = scene
         .routes
-        .guard_again("steward", "run-2", Path::new("/p/one"), None, None)
+        .guard_again("steward", "run-2", Path::new("/p/one"), None, None, true)
         .expect("the second start makes the route");
     assert!(restarted.params().is_some());
     assert!(started.elapsed() >= ROUTE_RETRY_AFTER);
@@ -2925,7 +2933,7 @@ fn a_chat_with_no_earlier_route_starts_again_as_any_start_does() {
     scene.listener.fail.store(true, Ordering::SeqCst);
     let restarted = scene
         .routes
-        .guard_again("steward", "run-2", Path::new("/p/one"), None, None)
+        .guard_again("steward", "run-2", Path::new("/p/one"), None, None, true)
         .expect("nothing to be held to");
     assert!(restarted.params().is_none());
 }
@@ -2950,8 +2958,66 @@ fn a_chat_restarted_after_its_forges_were_pinned_is_held_to_no_route_it_could_no
     pinned.store(true, Ordering::SeqCst);
     let restarted = scene
         .routes
-        .guard_again("steward", "run-2", Path::new("/p/one"), None, None)
+        .guard_again("steward", "run-2", Path::new("/p/one"), None, None, true)
         .expect("nothing the pin allows holds it");
+    assert!(restarted.params().is_none());
+}
+
+#[test]
+fn a_restart_owed_for_a_tightening_starts_with_no_route_where_none_can_be_made() {
+    // #8673 round 2: a grant taken back or revoked owes a restart, and the old program keeps
+    // what was taken back until it comes. Its earlier run's route never holds it: it restarts,
+    // with no route where none can be made, as it always did.
+    let scene = Scene::new();
+    scene.open("steward", "run-1", "/p/one", 7);
+    scene.listener.fail.store(true, Ordering::SeqCst);
+    let restarted = scene
+        .routes
+        .guard_again("steward", "run-2", Path::new("/p/one"), None, None, false)
+        .expect("a restart for a tightening is never held");
+    assert!(restarted.params().is_none());
+    assert!(
+        scene.routes.is_live("run-1"),
+        "the earlier run is untouched"
+    );
+
+    // A task restarted for one is held to its parent as at any start, not to its earlier run.
+    scene.listener.fail.store(false, Ordering::SeqCst);
+    scene.open("task", "run-t1", "/p/one", 8);
+    scene.listener.fail.store(true, Ordering::SeqCst);
+    let again = Handed {
+        first_start: false,
+        ..handed("nobody", None)
+    };
+    assert!(
+        scene
+            .routes
+            .guard_again(
+                "task",
+                "run-t2",
+                Path::new("/p/one"),
+                None,
+                Some(&again),
+                false
+            )
+            .expect("its parent has no route")
+            .params()
+            .is_none()
+    );
+}
+
+#[test]
+fn a_chat_put_back_whose_repos_are_no_longer_served_restarts_without_its_route() {
+    // #8673 round 2: the account signed out or no longer serving, or the clone no longer
+    // confirmed, leaves the record serving none of the earlier run's repos. That run's route
+    // holds the restart to nothing, so the chat restarts with none rather than keep it.
+    let scene = Scene::new();
+    scene.open("steward", "run-1", "/p/one", 7);
+    scene.recorded.record("/p/one", Vec::new());
+    let restarted = scene
+        .routes
+        .guard_again("steward", "run-2", Path::new("/p/one"), None, None, true)
+        .expect("nothing the record still serves holds it");
     assert!(restarted.params().is_none());
 }
 
