@@ -1419,13 +1419,21 @@ pub enum PolicyAccepted {
 /// ([`crate::secrets::seal::keep`]): an older sealed record put back (its counter is behind) or
 /// one removed reads as [`PolicyAccepted::Broken`] wherever the keyring remembers one was kept.
 pub fn policy_accepted_record(root: &Path) -> PolicyAccepted {
+    policy_accepted_as_read(root).0
+}
+
+/// [`policy_accepted_record`], and **the record's counter from the same read** (the review of
+/// #8700): what a tightening decided over this record is kept only over it
+/// ([`keep_tightening`]), so a press that lands after this read is never sealed over.
+pub fn policy_accepted_as_read(root: &Path) -> (PolicyAccepted, u64) {
     // A tightening the keyring did not take, kept again first where its time has come (#8684).
     keep_unkept_again(root);
+    let held = read(root);
+    let counter = held.policy_counter;
     // A seal key another program made seals nothing (the re-review of #6992, S4).
     if crate::secrets::seal::key_is_foreign() {
-        return PolicyAccepted::Broken;
+        return (PolicyAccepted::Broken, counter);
     }
-    let held = read(root);
     let clone = anchor_key(root);
     let sealed = match (&held.policy_accepted, &held.policy_seal) {
         (Some(accepted), Some(seal)) => {
@@ -1438,7 +1446,7 @@ pub fn policy_accepted_record(root: &Path) -> PolicyAccepted {
         || crate::secrets::seal::kept_holds(POLICY_KIND, &clone, ""),
         |text| crate::secrets::seal::kept_holds(POLICY_KIND, &clone, text),
     );
-    match (sealed, kept, held.policy_accepted) {
+    let record = match (sealed, kept, held.policy_accepted) {
         // Sealed, and the keyring keeps this very one. A sealed record with no anchor is one
         // the keyring never saw kept, or whose anchor was taken away: broken (the re-review of
         // #6992), since the app keeps the anchor before it writes any record.
@@ -1462,7 +1470,8 @@ pub fn policy_accepted_record(root: &Path) -> PolicyAccepted {
             PolicyAccepted::Never
         }
         _ => PolicyAccepted::Broken,
-    }
+    };
+    (record, counter)
 }
 
 /// [`policy_accepted_record`]'s held acceptance, where there is one.
@@ -1605,6 +1614,18 @@ pub fn accept_policy(
     root: &Path,
     accepted: std::collections::BTreeMap<String, String>,
 ) -> io::Result<()> {
+    keep_over(root, accepted, None).map(|_| ())
+}
+
+/// [`accept_policy`], and where `over` names a counter, **only over the record that has it**
+/// (the review of #8700): the counter is read again under [`KEEPING`], so a press or another
+/// keep made since, on any thread, is never sealed over, and the tightening noted for a later
+/// try at that counter is dropped. Whether it was kept.
+fn keep_over(
+    root: &Path,
+    accepted: std::collections::BTreeMap<String, String>,
+    over: Option<u64>,
+) -> io::Result<bool> {
     // One at a time in this process (#8684): the keyring item is made again by a delete and an
     // add, so two keeps of the same anchor at once (two reads at a launch) can each find the
     // other's item in the way, and both fail with the anchor gone.
@@ -1612,11 +1633,18 @@ pub fn accept_policy(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let clone = anchor_key(root);
-    let kept = keep_accepted(root, &clone, accepted);
-    if kept.is_ok() {
-        unkept().remove(&clone);
+    if let Some(counter) = over
+        && read(root).policy_counter != counter
+    {
+        let mut unkept = unkept();
+        if unkept.get(&clone).is_some_and(|was| was.counter == counter) {
+            unkept.remove(&clone);
+        }
+        return Ok(false);
     }
-    kept
+    keep_accepted(root, &clone, accepted)?;
+    unkept().remove(&clone);
+    Ok(true)
 }
 
 /// [`accept_policy`]'s body, under [`KEEPING`].
@@ -1700,21 +1728,41 @@ fn unkept() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<String,
 ///
 /// Never for the person's press, whose failure is said to them at once, and which is never
 /// made later behind their back.
+///
+/// `counter` is the record's as `accepted` was decided over it ([`policy_accepted_as_read`]):
+/// kept only over that record (the review of #8700), so a press or another keep made since
+/// stands, and nothing is kept or tried again.
 pub fn keep_tightening(
     root: &Path,
     accepted: std::collections::BTreeMap<String, String>,
+    counter: u64,
 ) -> io::Result<()> {
-    let kept = accept_policy(root, accepted.clone());
-    if let Err(why) = &kept {
-        note_unkept(root, accepted, why.to_string());
+    just_before(Keep::Tightening);
+    match keep_over(root, accepted.clone(), Some(counter)) {
+        Ok(true) => Ok(()),
+        Ok(false) => {
+            tracing::info!(
+                "purlis: the accepted policy was kept since it was read; the tightening read \
+                 before it is not kept over it"
+            );
+            Ok(())
+        }
+        Err(why) => {
+            note_unkept(root, accepted, counter, why.to_string());
+            Err(why)
+        }
     }
-    kept
 }
 
-/// Notes a tightening the keyring did not take, for [`keep_unkept_again`].
-fn note_unkept(root: &Path, accepted: std::collections::BTreeMap<String, String>, why: String) {
+/// Notes a tightening the keyring did not take over the record at `counter`, for
+/// [`keep_unkept_again`].
+fn note_unkept(
+    root: &Path,
+    accepted: std::collections::BTreeMap<String, String>,
+    counter: u64,
+    why: String,
+) {
     let clone = anchor_key(root);
-    let counter = read(root).policy_counter;
     let mut unkept = unkept();
     let tries = unkept
         .get(&clone)
@@ -1752,12 +1800,13 @@ fn keep_unkept_again(root: &Path) {
             _ => return,
         }
     };
-    if read(root).policy_counter != counter {
-        unkept().remove(&clone);
-        return;
-    }
-    match accept_policy(root, accepted.clone()) {
-        Ok(()) => tracing::info!(
+    just_before(Keep::Retry);
+    match keep_over(root, accepted.clone(), Some(counter)) {
+        Ok(false) => tracing::info!(
+            "purlis: the accepted policy was kept since a tightening was not; that tightening is \
+             not kept over it"
+        ),
+        Ok(true) => tracing::info!(
             "purlis: the accepted policy was kept on a later try, after the keyring had not taken \
              its seal; the acceptance holds again"
         ),
@@ -1765,7 +1814,7 @@ fn keep_unkept_again(root: &Path) {
             tracing::warn!(
                 "purlis: the accepted policy was not kept again ({why}); it is tried again later"
             );
-            note_unkept(root, accepted, why.to_string());
+            note_unkept(root, accepted, counter, why.to_string());
         }
     }
 }
@@ -1780,6 +1829,51 @@ pub fn seal_not_kept(root: &Path) -> Option<String> {
     }
     unkept().get(&anchor_key(root)).map(|was| was.why.clone())
 }
+
+/// **Which keep a test's step runs just before** ([`run_just_before_for_this_test`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Keep {
+    /// [`keep_tightening`]'s keep, after the read its tightening was resolved from.
+    Tightening,
+    /// [`keep_unkept_again`]'s keep of a tightening not kept before.
+    Retry,
+}
+
+#[cfg(test)]
+type Step = (Keep, Box<dyn FnOnce()>);
+
+#[cfg(test)]
+thread_local! {
+    static JUST_BEFORE: std::cell::RefCell<Option<Step>> = const { std::cell::RefCell::new(None) };
+}
+
+/// **Runs `step` once, on this thread, just before the next keep of kind `keep`** (the review
+/// of #8700): what another thread of the app (the person's press, another read's keep) could do
+/// at that moment, made to happen there every time.
+#[cfg(test)]
+pub(crate) fn run_just_before_for_this_test(keep: Keep, step: impl FnOnce() + 'static) {
+    JUST_BEFORE.with_borrow_mut(|was| *was = Some((keep, Box::new(step))));
+}
+
+/// The test's step for `keep`, where one waits ([`run_just_before_for_this_test`]). Taken before
+/// it runs, so a keep the step makes runs no step.
+#[cfg(test)]
+fn just_before(keep: Keep) {
+    let step = JUST_BEFORE.with_borrow_mut(|was| {
+        if was.as_ref().is_some_and(|(at, _)| *at == keep) {
+            was.take().map(|(_, step)| step)
+        } else {
+            None
+        }
+    });
+    if let Some(step) = step {
+        step();
+    }
+}
+
+/// Nothing runs outside tests.
+#[cfg(not(test))]
+fn just_before(_: Keep) {}
 
 /// **A test's backoff has passed** for the plane at `root`: its next read keeps it again.
 #[cfg(test)]

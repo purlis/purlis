@@ -1708,7 +1708,10 @@ pub fn resolved_once<T>(work: impl FnOnce() -> T) -> T {
 fn resolve_in_the_app(root: &Path) -> Resolved {
     #[cfg(test)]
     RESOLUTIONS.with(|count| count.set(count.get() + 1));
-    let accepted = accepted(root);
+    // The counter of the record read here, so a tightening decided over it is kept only over it
+    // (the review of #8700).
+    let (record, counter) = crate::sandbox::local::policy_accepted_as_read(root);
+    let accepted = accepted_of(root, record);
     let settings = Settings::read(root);
     let resolved = Resolved::accepting(
         &Resolved::of(&settings, &crate::sandbox::policy::Locks::of(root)),
@@ -1718,7 +1721,7 @@ fn resolve_in_the_app(root: &Path) -> Resolved {
     // once is no tightening the project made, and would need a press to undo.
     if resolved != accepted
         && !settings.unread
-        && let Err(why) = crate::sandbox::local::keep_tightening(root, resolved.as_kept())
+        && let Err(why) = crate::sandbox::local::keep_tightening(root, resolved.as_kept(), counter)
     {
         tracing::warn!("purlis: the accepted policy was not kept ({why}); it is tried again later");
     }

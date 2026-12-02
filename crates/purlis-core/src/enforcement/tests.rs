@@ -3285,3 +3285,85 @@ fn a_tightening_not_kept_is_dropped_where_the_person_pressed_since() {
     assert_eq!(in_force(root.path()).mode(Family::GuardsMerge), Mode::Off);
     assert_eq!(standing(root.path()).seal_not_kept, None);
 }
+
+// ---- the review of #8700: a later keep is made only over the record it was decided from -----
+
+/// The tightening of [`tightened_after_a_press`] read once while the keyring refuses it, so a
+/// later read keeps it again, its backoff passed already.
+fn a_tightening_not_kept() -> tempfile::TempDir {
+    let root = tightened_after_a_press();
+    crate::secrets::seal::set_keep_fails_for_this_test(Some("refused"));
+    let _ = in_force(root.path());
+    crate::secrets::seal::set_keep_fails_for_this_test(None);
+    crate::sandbox::local::backoff_passed_for_this_test(root.path());
+    root
+}
+
+/// The person loosens the project to `open` and presses for it.
+fn loosened_and_pressed(root: &Path) {
+    std::fs::write(root.join("charter.toml"), "[policy]\ntemplate = \"open\"\n").expect("loosened");
+    press(root, &digest_of(root)).expect("pressed again");
+}
+
+#[test]
+fn a_press_between_the_later_keeps_check_and_its_keep_is_not_undone() {
+    // The review of #8700, scenario A: the later try found the record as it had left it, the
+    // person's press kept their acceptance on another thread, and the later try then sealed
+    // the tightening it had decided before over the press.
+    use crate::sandbox::local::{Keep, run_just_before_for_this_test};
+    let _home = OwnConfigHome::new();
+    let root = a_tightening_not_kept();
+    let pressed = root.path().to_owned();
+    run_just_before_for_this_test(Keep::Retry, move || loosened_and_pressed(&pressed));
+    let _ = in_force(root.path());
+    assert_eq!(
+        in_force(root.path()).mode(Family::GuardsMerge),
+        Mode::Off,
+        "what the person pressed for stands"
+    );
+    assert_eq!(standing(root.path()).seal_not_kept, None);
+}
+
+#[test]
+fn a_press_between_the_read_and_a_keep_the_keyring_refused_drops_the_later_try() {
+    // The review of #8700, scenario B: the tightening's record was read, the person pressed,
+    // and the keep then failed. Noted with the counter read after the failure, the press's,
+    // the later try sealed the tightening over the press five seconds on.
+    use crate::sandbox::local::{Keep, run_just_before_for_this_test};
+    let _home = OwnConfigHome::new();
+    let root = tightened_after_a_press();
+    let pressed = root.path().to_owned();
+    run_just_before_for_this_test(Keep::Tightening, move || {
+        crate::secrets::seal::set_keep_fails_for_this_test(None);
+        loosened_and_pressed(&pressed);
+        crate::secrets::seal::set_keep_fails_for_this_test(Some("refused"));
+    });
+    crate::secrets::seal::set_keep_fails_for_this_test(Some("refused"));
+    let _ = in_force(root.path());
+    crate::secrets::seal::set_keep_fails_for_this_test(None);
+    crate::sandbox::local::backoff_passed_for_this_test(root.path());
+    assert_eq!(
+        in_force(root.path()).mode(Family::GuardsMerge),
+        Mode::Off,
+        "what the person pressed for stands"
+    );
+    assert_eq!(standing(root.path()).seal_not_kept, None);
+}
+
+#[test]
+fn a_tighter_keep_between_the_later_keeps_check_and_its_keep_is_not_loosened() {
+    // The review of #8700, scenario C: where the old anchor held, another read kept a tighter
+    // acceptance between the later try's check and its keep, and the later try sealed its
+    // looser one over it.
+    use crate::sandbox::local::{Keep, policy_accepted, run_just_before_for_this_test};
+    let _home = OwnConfigHome::new();
+    let strict = accepted_plane("[policy]\ntemplate = \"strict\"\n");
+    let tighter = policy_accepted(strict.path()).expect("strict accepted");
+    let root = a_tightening_not_kept();
+    let (kept, at) = (tighter.clone(), root.path().to_owned());
+    run_just_before_for_this_test(Keep::Retry, move || {
+        crate::sandbox::local::accept_policy(&at, kept).expect("the tighter keep");
+    });
+    let _ = policy_accepted(root.path());
+    assert_eq!(policy_accepted(root.path()), Some(tighter));
+}
