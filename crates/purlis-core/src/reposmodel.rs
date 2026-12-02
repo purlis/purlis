@@ -900,7 +900,7 @@ impl FirstReadings {
 }
 
 /// **What `rows` add up to** (C94): each read row counted once, in its state's count; a row
-/// not read yet adds nothing.
+/// not read yet is in no count, and leaves every size total unknown (D28.20).
 ///
 /// A finished row that would go now (`Due` or `Proposed`) counts in `finished_can_go`, a held
 /// one in `finished_held`, and a set-aside one in `set_aside`; each is in `finished` too. A
@@ -921,7 +921,8 @@ impl FirstReadings {
 /// `bytes` is never a partial figure (D28.20): a gone registration has no folder and adds nothing.
 /// Each is `None` while any row it needs is unmeasured, and `bytes` while any read row is. While
 /// any row is not read yet, every `can_go` figure is `None` (never "0 B can go" during the open
-/// sweep), and `bytes` is `None` unless that row's kept size is known.
+/// sweep), and so is `bytes`, whatever that row's kept size (D28.20): it may turn out to be
+/// removing or set aside.
 /// `dormant` and its figures are phase 4's E1 and E2.
 ///
 /// [`Kind::Harness`]: crate::measure::Kind::Harness
@@ -937,11 +938,10 @@ pub fn tally<'a>(
     let mut not_read = false;
     for row in rows {
         let count = match &row.state {
-            // Not read yet (C94): in no count. What can go is not known until it is, and its
-            // bytes are known only where a kept size says them.
+            // Not read yet (C94): in no count. It may turn out to be removing or set aside, so
+            // no size total is known until it is read (D28.20), whatever its kept size.
             FolderState::NotRead => {
                 not_read = true;
-                bytes = add(bytes, known_total(&row.size));
                 continue;
             }
             FolderState::NeedsYou(_) => Some(&mut counts.needs_you),
@@ -1007,6 +1007,7 @@ pub fn tally<'a>(
         bytes = add(bytes, figures.map(|(total, _)| total));
     }
     if not_read {
+        bytes = None;
         finished = None;
         outputs = None;
     }
@@ -1015,15 +1016,6 @@ pub fn tally<'a>(
     totals.can_go_build_outputs = outputs;
     totals.can_go = add(finished, outputs);
     (counts, totals)
-}
-
-/// A size's whole figure: `Some(0)` for a row with no folder, `None` while not measured.
-fn known_total(size: &Size) -> Option<f64> {
-    match size {
-        Size::NoFolder => Some(0.0),
-        Size::NotMeasured | Size::Failed => None,
-        Size::Known { total, .. } => Some(*total),
-    }
 }
 
 /// `sum` and `one`, unknown while either is.

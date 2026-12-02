@@ -1649,7 +1649,10 @@ fn a_folder_not_read_yet_is_left_out_of_counts_and_totals() {
         }
     );
     assert_eq!(totals.folders, 40, "only the 40 read rows are counted");
-    assert_eq!(totals.bytes, None, "a row not read yet makes the bytes unknown (D28.20)");
+    assert_eq!(
+        totals.bytes, None,
+        "a row not read yet makes the bytes unknown (D28.20)"
+    );
     assert_eq!(
         totals.unmeasured, 40,
         "a row not read yet is not an unmeasured one"
