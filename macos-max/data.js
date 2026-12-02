@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796250202616,
+  "lastUpdate": 1796251902796,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -6236,6 +6236,78 @@ window.BENCHMARK_DATA = {
             "value": 41.5,
             "unit": "ms",
             "extra": "median of 10 switches: 38, 36, 44, 42, 41, 43, 41, 44, 40, 43 ms; worst 44 ms; commit 185501722d3fe7316297ca860cbefba95263be8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "57d107d8ea33309a72f364ae89aa62d1f2e8ec18",
+          "message": "A tool that isn't armed names the condition that fails, and a vault's Allow no longer says its tools run (#8669) (#8707)\n\n* A persona's tool not armed names the condition that fails, and its fix (#8669)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VGHA34FJ2W6EX03M7AN4SH\nPurlis-Persona: steward\n\n* A vault's Allow says which of its persona's tools still wait on their own Allow (#8669)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VGHA34FJ2W6EX03M7AN4SH\nPurlis-Persona: steward\n\n* A tool not armed names the folders searched without a command-like phrase; its Allow is held as read by a chat; pin-project-lite 0.2.19\n\n- persona.rs: \"purlis searched\" read as a purlis command by the CLI's command-name check; now \"the folders searched were …\", test updated.\n- windowControls.test.ts: the new not-armed refusal names Allow, read by a chat's secret exec (CHAT), as brokered.rs's Allow.\n- Cargo.lock, operator/Cargo.lock: pin-project-lite 0.2.17 -> 0.2.19 (advisories, as #8698).\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8W4K99D2CKWREJ6HGJJJSHQ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T21:00:51Z",
+          "tree_id": "596e7e4210976134d1c4228da6d4639c6ce97031",
+          "url": "https://github.com/purlis/purlis/commit/57d107d8ea33309a72f364ae89aa62d1f2e8ec18"
+        },
+        "date": 1796251890916,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 39, 38, 40, 37, 40, 41, 41, 40 ms; worst 46 ms; commit 57d107d8ea33309a72f364ae89aa62d1f2e8ec18, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 45, 40, 45, 44, 44, 43, 42, 45, 46 ms; worst 52 ms; commit 57d107d8ea33309a72f364ae89aa62d1f2e8ec18, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 46, 47, 50, 50, 50, 47, 52, 47, 52 ms; worst 56 ms; commit 57d107d8ea33309a72f364ae89aa62d1f2e8ec18, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 61, 54, 50, 48, 49, 51, 48, 49, 51, 49 ms; worst 61 ms; commit 57d107d8ea33309a72f364ae89aa62d1f2e8ec18, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 43, 39, 40, 39, 41, 39, 39, 40, 38 ms; worst 45 ms; commit 57d107d8ea33309a72f364ae89aa62d1f2e8ec18, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 39, 41, 36, 40, 41, 40, 38, 38, 39 ms; worst 41 ms; commit 57d107d8ea33309a72f364ae89aa62d1f2e8ec18, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 38, 38, 43, 41, 44, 43, 45, 41, 44 ms; worst 45 ms; commit 57d107d8ea33309a72f364ae89aa62d1f2e8ec18, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 44, 38, 43, 38, 43, 41, 42, 39, 43 ms; worst 44 ms; commit 57d107d8ea33309a72f364ae89aa62d1f2e8ec18, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
