@@ -1076,6 +1076,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     "pool_setup_create",
     "pool_setup_sign_ins_by_hand",
     "pool_setup_move_runner",
+    // Whether the sign-in strip offers Replace the runner (#8650): read only, for the press that
+    // moves the runner, which is the window's alone as above.
+    "pool_setup_runner_update",
     "pool_setup_sizes",
     "pool_setup_skip",
     "pool_setup_wake",

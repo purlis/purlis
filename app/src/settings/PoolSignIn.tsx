@@ -11,7 +11,7 @@ import {
   type PoolSignInStep,
   type PoolSignInTerminal,
 } from "../bindings";
-import { sentence } from "../coreSentence";
+import { ended } from "../coreSentence";
 import { moveRunnerToThisVersion } from "../pools";
 import { RaiseLimit } from "../RaiseLimit";
 import { Badge } from "../ui/badge/Badge";
@@ -19,6 +19,7 @@ import { Button } from "../ui/button/Button";
 import { Card } from "../ui/card/Card";
 import { TextField } from "../ui/field/Field";
 import { SettingActions } from "./components";
+import { ReplaceRunner } from "./PoolLimits";
 import { SignInTerminal, type Printer } from "./SignInTerminal";
 
 /**
@@ -33,16 +34,18 @@ export type StripStep =
 
 /**
  * **What the strip offers where the pool's runner runs another version than this desktop's**
- * (#8650): asked of the core once a start is refused for it; Update runner where the window can
- * move the pool to this version's image, or why not, in words a sentence is made of.
+ * (#8650): asked of the core once a start is refused for it; Replace the runner where the window
+ * can move the pool to this version's image, the same act, asked first, as everywhere a runner is
+ * replaced (`ReplaceRunner`), or why not, in words a sentence is made of. `at` is where the
+ * replacing is: offered, asked in its dialog, or under way.
  */
 export type RunnerOffer =
   | { state: "asking" }
-  | { state: "offered"; updating: boolean; refused?: string }
+  | { state: "offered"; at: "ready" | "asked" | "replacing"; refused?: string }
   | { state: "not_offered"; why: string };
 
-/** The core's words as a sentence of their own, ended. */
-const ended = (said: string) => `${sentence(said)}${said.endsWith(".") ? "" : "."}`;
+/** What the strip's Replace the runner does: asks, is cancelled, or replaces (#8650). */
+export type RunnerActs = { ask: () => void; cancel: () => void; replace: () => void };
 
 /** A profile's standing on its line while its strip is open (spec #4023 story 29). */
 export type SignInStanding = "signing-in" | "in-the-terminal" | "failed" | "signed-in";
@@ -299,9 +302,12 @@ export function PoolSignIn({
                 if (left) return;
                 setRunner(
                   said.status === "error"
-                    ? { state: "not_offered", why: said.error }
+                    ? {
+                        state: "not_offered",
+                        why: `purlis could not ask whether this pool's runner can be replaced: ${said.error}`,
+                      }
                     : said.data.state === "offered"
-                      ? { state: "offered", updating: false }
+                      ? { state: "offered", at: "ready" }
                       : { state: "not_offered", why: said.data.why },
                 );
               });
@@ -357,14 +363,18 @@ export function PoolSignIn({
     setAttempt((n) => n + 1);
   };
 
-  // A runner of this version is made beside the old one, which keeps its chats until they end,
-  // and the sign-in starts again on it (#8650, #2749).
-  const updateRunner = () => {
-    setRunner({ state: "offered", updating: true });
-    void moveRunnerToThisVersion(pool).then((refused) => {
-      if (refused === undefined) tryAgain();
-      else setRunner({ state: "offered", updating: false, refused });
-    });
+  // Asked first, then a runner of this version is made beside the old one, which keeps its chats
+  // until they end, and the sign-in starts again on it (#8650, #2749).
+  const runnerActs: RunnerActs = {
+    ask: () => setRunner({ state: "offered", at: "asked" }),
+    cancel: () => setRunner({ state: "offered", at: "ready" }),
+    replace: () => {
+      setRunner({ state: "offered", at: "replacing" });
+      void moveRunnerToThisVersion(pool).then((refused) => {
+        if (refused === undefined) tryAgain();
+        else setRunner({ state: "offered", at: "ready", refused });
+      });
+    },
   };
 
   const raiseAndTryAgain = (values: ReadonlyArray<readonly [string, number]>) => {
@@ -435,7 +445,7 @@ export function PoolSignIn({
       limitOffer={limitOffer}
       onRaiseLimit={raiseAndTryAgain}
       runner={runner}
-      onUpdateRunner={updateRunner}
+      runnerActs={runnerActs}
       onEnd={onEnd}
       onTerminal={onTerminal}
       terminal={inTerminal ? { printer, onType: type, attempt } : undefined}
@@ -491,7 +501,7 @@ export type SignInStripProps = {
   onRaiseLimit?: (values: ReadonlyArray<readonly [string, number]>) => void;
   /** What the strip offers where the runner runs another version (#8650). */
   runner?: RunnerOffer;
-  onUpdateRunner?: () => void;
+  runnerActs?: RunnerActs;
   onEnd: (signedIn: boolean) => void;
   onTerminal?: () => void;
   /** The strip's terminal, while a login runs in it or just ended there. */
@@ -543,15 +553,15 @@ export function SignInStrip(props: SignInStripProps) {
           </Button>
         ) : over ? (
           <>
-            {props.runner?.state === "offered" && props.onUpdateRunner !== undefined ? (
-              // Trying again on the same runner would be refused again: this moves it first.
+            {props.runner?.state === "offered" && props.runnerActs !== undefined ? (
+              // Trying again on the same runner would be refused again: this replaces it first.
               <Button
                 size="sm"
                 variant="primary"
-                isDisabled={props.runner.updating}
-                onPress={props.onUpdateRunner}
+                isDisabled={props.runner.at === "replacing"}
+                onPress={props.runnerActs.ask}
               >
-                {props.runner.updating ? "Updating the runner…" : "Update runner"}
+                {props.runner.at === "replacing" ? "Replacing…" : "Replace the runner…"}
               </Button>
             ) : (
               /* The login ended, so the page it opened is over too: this starts another. */
@@ -642,17 +652,21 @@ function Body(props: SignInStripProps & { who: string }) {
           {trouble}
         </p>
       )}
+      {props.runner?.state === "offered" && props.runner.refused !== undefined && (
+        <p className="trouble said-in-full" role="alert">
+          {`The runner was not replaced, and nothing changed for its chats: ${props.runner.refused}${props.runner.refused.endsWith(".") ? "" : "."}`}
+        </p>
+      )}
       {props.runner?.state === "offered" &&
-        (props.runner.refused !== undefined ? (
-          <p className="trouble said-in-full" role="alert">
-            {ended(props.runner.refused)}
-          </p>
-        ) : (
-          <p className="ui-setting-help ui-text-secondary">
-            Update runner starts a runner of this desktop's version beside the old one, then signs
-            in again. Chats on the old runner keep going until they end.
-          </p>
-        ))}
+        props.runner.at === "asked" &&
+        props.runnerActs !== undefined && (
+          <ReplaceRunner
+            pool={props.pool}
+            onCurrentImage
+            onCancel={props.runnerActs.cancel}
+            onReplace={props.runnerActs.replace}
+          />
+        )}
       {props.runner?.state === "not_offered" && (
         <p className="ui-setting-help">{ended(props.runner.why)}</p>
       )}

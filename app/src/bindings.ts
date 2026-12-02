@@ -6375,6 +6375,10 @@ export const ENGINE_DOWNLOAD = "engine-download" as const;
 
 export const ENGINE_SANDBOX_NEEDED = "engine-sandbox-needed" as const;
 
+export const OLDER_RUNNER_CLUSTER = "Ask whoever looks after this pool in the cluster to put its runner on the current image." as const;
+
+export const OLDER_RUNNER_OWN_IMAGE = "purlis never moves your team's image: build it from this version of purlis, remove the pool, then add it again." as const;
+
 export const PERSONA_SCOPE_KEY = "persona/" as const;
 
 export const POOL_MINTS_WITHOUT_ASKING = "pool-mints-without-asking" as const;

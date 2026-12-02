@@ -2635,7 +2635,7 @@ fn this_desktops_runner(config: &Path, pool: &str) -> Result<purlis_core::runner
         "{why}, so purlis signs nothing in or out there itself. Sign in with Open in terminal, or \
          once the runner runs this desktop's version."
     );
-    // Only an older one is offered Update runner: the follow would take a newer one back (#8650).
+    // Only an older one is offered Replace the runner: the follow would take a newer one back (#8650).
     let older = crate::runnerlinks::version_of(&machine, &runner).is_ok_and(|theirs| {
         purlis_core::runnerimage::behind(&theirs, crate::runnerlinks::desktop_version())
     });

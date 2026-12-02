@@ -28,8 +28,11 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-/** How many dev builds' runner assets the `dev` release keeps. */
-export const KEPT = 5;
+/**
+ * How many dev builds' runner assets the `dev` release keeps: about a week of them,
+ * so a desktop that has not updated for a week still finds its own (#8650).
+ */
+export const KEPT = 20;
 
 const RUNNER = /^purlis-(.+)-(?:linux-x86_64|linux-aarch64|macos-arm64)(?:\.sig)?$/;
 const DEV = /^.+-dev\.(\d+)$/;

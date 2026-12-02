@@ -199,7 +199,7 @@ describe("SignInsStep", () => {
     expect(calls.some((call) => call.cmd === "pool_profile_remove")).toBe(false);
   });
 
-  it("updates a runner of another version in the step, then signs in again (#8650)", async () => {
+  it("replaces a runner of another version in the step, asked first, then signs in again (#8650)", async () => {
     let added = false;
     let moved = false;
     const calls = core({
@@ -232,7 +232,13 @@ describe("SignInsStep", () => {
     });
     const { pool } = draw();
     await userEvent.click(await screen.findByRole("button", { name: "Sign in 1 profile" }));
-    await userEvent.click(await screen.findByRole("button", { name: "Update runner" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Replace the runner…" }));
+    expect(calls.some((call) => call.cmd === "pool_setup_move_runner")).toBe(false);
+    await userEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Replace the runner",
+      }),
+    );
 
     await waitFor(() =>
       expect(calls.filter((call) => call.cmd === "pool_sign_in_start")).toHaveLength(2),

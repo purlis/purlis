@@ -261,18 +261,38 @@ function behind(update: unknown) {
   };
 }
 
-/** A runner of another version, and this version's image known: Update runner (#8650). */
+/** A runner of another version, and this version's image known: Replace the runner… (#8650). */
 export const RunnerOfAnotherVersion: Story = {
   beforeEach: behind({ state: "offered" }),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await userEvent.click(await canvas.findByRole("button", { name: "Sign in 1 profile" }));
-    const update = await canvas.findByRole("button", { name: "Update runner" });
-    update.focus();
-    await expect(update).toHaveFocus();
+    const replace = await canvas.findByRole("button", { name: "Replace the runner…" });
+    replace.focus();
+    await expect(replace).toHaveFocus();
     await expectFocusInSight();
     await userEvent.tab();
     await expect(canvas.getByRole("button", { name: "Close" })).toHaveFocus();
+  },
+};
+
+/**
+ * Replace the runner… pressed in the strip: asked first, with what it costs its running chats, as
+ * everywhere a runner is replaced (#8650). Escape leaves it as it was.
+ */
+export const RunnerOfAnotherVersionAsked: Story = {
+  beforeEach: behind({ state: "offered" }),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByRole("button", { name: "Sign in 1 profile" }));
+    await userEvent.click(await canvas.findByRole("button", { name: "Replace the runner…" }));
+    const asked = within(
+      await within(document.body).findByRole("alertdialog", {
+        name: "Replace pool dev-box's runner?",
+      }),
+    );
+    await expect(asked.getByText(/carry on on the old runner until they end/u)).toBeVisible();
+    await expect(asked.getByRole("button", { name: "Replace the runner" })).toBeVisible();
   },
 };
 
@@ -289,7 +309,7 @@ export const RunnerOfAnotherVersionNoImage: Story = {
     await canvas.findByText(
       "The pool stays on its runner, because this version's release has no runner image. Update purlis when a newer version is out.",
     );
-    await expect(canvas.queryByRole("button", { name: "Update runner" })).toBeNull();
+    await expect(canvas.queryByRole("button", { name: "Replace the runner…" })).toBeNull();
     await expect(canvas.getByText("purlis profile sign-in personal --pool dev-box")).toBeVisible();
   },
 };
