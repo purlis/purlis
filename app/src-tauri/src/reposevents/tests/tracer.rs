@@ -3,8 +3,9 @@
 
 //! **Phase 1's tracer, end to end** (K1, #8136; design §13): a project is held over the mock
 //! runtime, its sweeper reads every folder in `Mode::Propose` on the shared `VirtualClock`
-//! with a forge that asks nothing, the model is assembled, `repos-model-changed` follows and
-//! `repos_model` answers; one timer tick later nothing has moved and nothing is removed.
+//! with a forge that asks nothing, the model is assembled, its event (`ReposModelChanged`)
+//! follows and `repos_model` answers; one timer tick later nothing has moved and nothing is
+//! removed.
 //!
 //! What the window is sent is written to `app/src/ReposView.tracer.json`, which the window's
 //! half (`ReposView.tracer.test.tsx`) draws in `ReposView` and checks field for field against
@@ -182,7 +183,7 @@ fn rows(model: &ReposModel) -> Vec<(String, String, FolderState)> {
 }
 
 /// **What the window is sent, as the fixture keeps it**: `repos_model`'s answer and every
-/// `repos-model-changed`, each path under the plane's root written from [`PLANE`] with `/`.
+/// `ReposModelChanged` event, each path under the plane's root written from [`PLANE`] with `/`.
 fn the_fixture(root: &Path, answer: &ReposModel, events: &[ReposModelChanged]) -> String {
     let mut json = serde_json::json!({ "model": answer, "events": events });
     // The canonical root first: on macOS it is the other with `/private` before it, and on
