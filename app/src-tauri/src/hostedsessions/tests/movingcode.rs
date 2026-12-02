@@ -576,6 +576,8 @@ fn a_send_whose_link_drops_mid_send_ends_its_step_refused_as_ended() {
 
     assert!(started.elapsed() < PATIENCE, "{:?}", started.elapsed());
     assert_eq!(ended.cause, Some(Cause::Ended), "{ended:?}");
+    // Cut short, the runner takes none of it (#8550).
+    assert!(!ended.reached, "{ended:?}");
     let line = code_send_line(&logged);
     assert!(line.contains("refused"), "{line}");
     assert!(line.contains("cause: ended"), "{line}");
@@ -1208,4 +1210,135 @@ fn a_send_whose_last_byte_goes_as_the_cancel_is_seen_says_the_runner_may_have_ta
     let not_sent = cancelled.unwrap_err();
     assert!(not_sent.reached, "{not_sent:?}");
     assert!(not_sent.why.contains("may have taken it"), "{not_sent:?}");
+}
+
+/// [`a_link_moving_code_with`] over a line `lines` can cut.
+fn a_cuttable_link_moving_code_with(
+    runtime: &tokio::runtime::Runtime,
+    home: &Path,
+    code: impl purlis_host::Code,
+    lines: purlis_host::standin::Lines,
+) -> HostLink {
+    let projects = std::fs::canonicalize(home).unwrap().join("projects");
+    std::fs::create_dir_all(&projects).unwrap();
+    let hosting = Hosting::running_with(
+        crate::sessionhost::Composes::as_the_tests_ship(),
+        StandIns::default(),
+    )
+    .keeping_projects_in(projects)
+    .moving_code_with(code);
+    let link = runtime
+        .block_on(async {
+            let client = super::a_cuttable_link_to(hosting, lines).await?;
+            HostLink::over(client, tokio::runtime::Handle::current(), || {}).await
+        })
+        .expect("the window speaks to the host");
+    link.call(Command::HoldProject {
+        project: PROJECT.into(),
+        project_path: String::new(),
+    })
+    .expect("held where the host keeps it");
+    link
+}
+
+/// A start's send of `bundle`, held as a start's is, on its `code_send` step.
+fn a_starts_send(link: &HostLink, bundle: &Path, held: SendHeld) -> Result<Vec<CodeRef>, NotSent> {
+    use purlis_session_protocol::steps::{self, Name};
+    let given = held.given;
+    link.send_in_its_step(
+        steps::begin(Name::CodeSend),
+        Some(bundle),
+        held,
+        move |client, transfer| {
+            Box::pin(async move {
+                client
+                    .take_code_held(PROJECT, REPO, transfer, Vec::new(), None, given)
+                    .await
+            })
+        },
+    )
+}
+
+/// **A send whose link ends once every byte of it has gone is said as one the runner may have
+/// taken** (#8550): the runner has the whole send and its end, and is taking it, when the line
+/// under the link is cut. Never "did not reach the runner": its `code_send` line ends `gave_up`,
+/// with the cause `ended`.
+#[test]
+fn a_send_whose_link_ends_after_every_byte_has_gone_says_the_runner_may_have_taken_it() {
+    use purlis_session_protocol::steps::{self, Cause, StartId};
+    let logged = Logged::default();
+    let (runtime, _logs_here) = logging_to(&logged);
+    let home = tempfile::tempdir().unwrap();
+    let host = TakesAsCancelComes::answering(None);
+    let lines = purlis_host::standin::Lines::default();
+    let link = a_cuttable_link_moving_code_with(&runtime, home.path(), host.clone(), lines.clone());
+    let bundle = home.path().join("a.bundle");
+    std::fs::write(&bundle, vec![b'x'; 64 << 10]).unwrap();
+    let held = link.held_for_a_start(Some(&bundle)).unwrap();
+    let taking = Arc::clone(&host.taking);
+    let cuts = std::thread::spawn(move || {
+        until("the runner takes the send", || {
+            taking.load(Ordering::SeqCst)
+        });
+        lines.cut();
+    });
+
+    let starting = steps::starting(StartId::mint());
+    let sent = a_starts_send(&link, &bundle, held);
+    host.released.store(true, Ordering::SeqCst);
+    host.pressed.store(true, Ordering::SeqCst);
+    drop(starting);
+    cuts.join().unwrap();
+
+    let not_sent = sent.unwrap_err();
+    assert!(not_sent.reached, "{not_sent:?}");
+    assert!(!not_sent.cancelled, "{not_sent:?}");
+    assert_eq!(not_sent.cause, Some(Cause::Ended), "{not_sent:?}");
+    assert!(not_sent.why.contains("may have taken it"), "{not_sent:?}");
+    let line = code_send_line(&logged);
+    assert!(line.contains("gave_up"), "{line}");
+    assert!(line.contains("cause: ended"), "{line}");
+}
+
+/// **A Cancel once a start's send has all gone, whose link then ends, says the runner may have
+/// taken it** (#8550): the Cancel waits for the runner's answer (#8527), and the link ending
+/// within that wait is no answer that the runner did not take it.
+#[test]
+fn a_cancel_after_a_send_has_all_gone_whose_link_then_ends_says_the_runner_may_have_taken_it() {
+    use purlis_session_protocol::steps::{self, Cause, StartId};
+    let logged = Logged::default();
+    let (runtime, _logs_here) = logging_to(&logged);
+    let home = tempfile::tempdir().unwrap();
+    let host = TakesAsCancelComes::answering(None);
+    let lines = purlis_host::standin::Lines::default();
+    let link = a_cuttable_link_moving_code_with(&runtime, home.path(), host.clone(), lines.clone());
+    let bundle = home.path().join("a.bundle");
+    std::fs::write(&bundle, vec![b'x'; 64 << 10]).unwrap();
+    let held = SendHeld {
+        answered_after_a_cancel: PATIENCE,
+        ..link.held_for_a_start(Some(&bundle)).unwrap()
+    };
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let presses = host.presses_cancel_as_it_takes(&cancel);
+    let cuts = std::thread::spawn(move || {
+        let pressed = presses.join().unwrap();
+        // Seen by the transfer's next look, so the line is cut within the wait after it.
+        std::thread::sleep(LOOKS_FOR_A_CANCEL_EVERY * 3);
+        lines.cut();
+        pressed
+    });
+
+    let starting = steps::starting(StartId::mint());
+    let sent = cancelled_by(cancel, || a_starts_send(&link, &bundle, held));
+    host.released.store(true, Ordering::SeqCst);
+    drop(starting);
+    cuts.join().unwrap();
+
+    let not_sent = sent.unwrap_err();
+    assert!(not_sent.reached, "{not_sent:?}");
+    assert_eq!(not_sent.cause, Some(Cause::Ended), "{not_sent:?}");
+    assert!(not_sent.why.contains("may have taken it"), "{not_sent:?}");
+    let line = code_send_line(&logged);
+    assert!(line.contains("gave_up"), "{line}");
+    assert!(line.contains("cause: ended"), "{line}");
 }
