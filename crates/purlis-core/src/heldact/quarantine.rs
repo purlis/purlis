@@ -770,13 +770,14 @@ impl Quarantine {
     }
 
     /// **Which of `protected` `tip` merged and `against` lacks** (#8588, #8715): the tips of the
-    /// branches the forge protects ([`super::HeldForge::protected_tips`]), never one a chat named
-    /// or could make by pushing, that are in `tip`'s history: an integration branch a merge of the
-    /// default branch was made into, as the forge has it now. What [`super::check_push_merged`]
-    /// lets one of vouch for the CI files of a push. A tip already in `against` (an older default
-    /// branch) is not one: its CI files are what #8377 holds. A protected branch that has moved on
-    /// since it was merged is not in the history, so it vouches for nothing. Empty where git could
-    /// not answer, so nothing is vouched for. One `git rev-list`, whatever the number of branches.
+    /// branches whose rules stop a direct push ([`super::HeldForge::protected_tips`], #8728), never
+    /// one a chat named or could make by pushing, that are in `tip`'s history: an integration
+    /// branch a merge of the default branch was made into, as the forge has it now. What
+    /// [`super::check_push_merged`] lets one of vouch for the CI files of a push. A tip already in
+    /// `against` (an older default branch) is not one: its CI files are what #8377 holds. A
+    /// protected branch that has moved on since it was merged is not in the history, so it vouches
+    /// for nothing. Empty where git could not answer, so nothing is vouched for. One `git
+    /// rev-list`, whatever the number of branches.
     pub fn merged_tips(
         &self,
         protected: &[HeadSha],

@@ -14,7 +14,8 @@
 //!   forge now** (an integration branch a merge of the default branch was made into, #8588) are no
 //!   change of the push's, as one the branch's own old tip had is not ([`check_push_vouched`]):
 //!   such a merge carries the integration branch's own workflows, which differ from the default
-//!   branch's. Only a branch the forge protects vouches, and one vouches for all or none (#8715);
+//!   branch's. Only a branch whose rules stop a direct push vouches
+//!   ([`super::HeldForge::protected_tips`], #8728), and one vouches for all or none (#8715);
 //! - the same diff covers **every other way a ref moves**: a REST `POST …/git/refs`, a `PATCH`,
 //!   GraphQL's `createRef` and `updateRef`. Their target is a commit, and it is diffed the same
 //!   way: its **tree** against the base's, wherever the objects came from. GitHub shares objects

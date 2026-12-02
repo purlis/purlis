@@ -338,11 +338,15 @@ pub trait HeldForge: Send + Sync {
     fn tag_at(&self, repo: &Repo, name: &TagName) -> Result<Option<HeadSha>, String>;
     /// The project's own `ci_config_path` (GitLab), read now.
     fn ci_config_path(&self, repo: &Repo) -> Result<Option<String>, String>;
-    /// **The tips of the branches the forge protects** in `repo`, read now (#8715): GitHub's
-    /// branch protection or rulesets, GitLab's protected branches. A branch a chat can make, or
-    /// leave behind, by pushing is not one, so only these may vouch for a CI file a merge carries
-    /// ([`check_push_vouched`]). At most one page of them; `Err` where the forge did not say or
-    /// cannot, and then nothing is vouched for.
+    /// **The tips of the branches whose rules stop a direct push** in `repo`, read now (#8715,
+    /// #8728): on GitHub a ruleset that requires a pull request or restricts updates, or classic
+    /// protection that requires reviews or restricts pushes; on GitLab a rule of the branch's own
+    /// name that lets only maintainers or no one push, with no wildcard rule matching it. Being
+    /// "protected" is not enough: a `~ALL` or `release/*` pattern, or protection against deletion
+    /// alone, also covers a branch a chat makes and pushes, which could then vouch for workflows
+    /// `main` has since changed. Only these may vouch for a CI file a merge carries
+    /// ([`check_push_vouched`]). At most one page of them; a branch whose rules the forge does not
+    /// show is not one, and `Err` where the forge did not list them, so nothing is vouched for.
     fn protected_tips(&self, _repo: &Repo) -> Result<Vec<HeadSha>, String> {
         Err("this forge does not say which of its branches are protected".to_owned())
     }
