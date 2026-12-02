@@ -744,6 +744,180 @@ fn a_socket_allowed_once_goes_when_the_session_it_was_allowed_in_ends() {
     chats.close(third).expect("closed");
 }
 
+#[cfg(feature = "forge-wiring")]
+#[test]
+fn only_a_restart_owed_solely_a_new_forge_route_is_held_to_its_earlier_route() {
+    // #8673 round 2: holding a restart to the route its earlier run has keeps the old program
+    // running, with everything it had. That is right for the relaunch put-back (#7962) alone; a
+    // restart owed for a tightening always happens.
+    use purlis_core::sandbox::grant::What;
+    let plane = tempfile::tempdir().expect("a plane");
+    let chats = Chats::on_host(
+        Box::new(|_| {}),
+        Box::new(Pretend::default()),
+        plane.path().to_path_buf(),
+    );
+    let size = Size {
+        columns: 80,
+        rows: 24,
+    };
+    let chat = Chat {
+        program: "/bin/sleep".to_owned(),
+        args: vec!["5".to_owned()],
+        name: "put back".to_owned(),
+        ..Default::default()
+    };
+    let session = chats.start(&chat, size).expect("started");
+    let id = chats.id_of(session).expect("an id");
+    let owed = |told: &[&str]| -> Vec<String> { told.iter().map(|&one| one.to_owned()).collect() };
+
+    assert_eq!(
+        chats
+            .take_route_hold(session, &owed(&[A_NEW_FORGE_ROUTE]))
+            .held,
+        Some(id.clone()),
+        "the relaunch put-back is held"
+    );
+    // A server's grant taken back by the person (`owe_restart_serving`), beside the put-back.
+    let taken_back = "⬢ purlis: running a server on port `3000` — taken back by the person; \
+                      this chat restarted without it.";
+    assert_eq!(
+        chats
+            .take_route_hold(session, &owed(&[A_NEW_FORGE_ROUTE, taken_back]))
+            .held,
+        None,
+        "a grant taken back restarts"
+    );
+    // The person's own Restart, which tells nothing.
+    assert_eq!(chats.take_route_hold(session, &[]).held, None);
+
+    // A grant revoked since it last restarted narrows the restart, whatever it is owed.
+    let host = What::Host(purlis_core::sandbox::hosts::Host::parse("a.example").unwrap());
+    chats.hold_grant(session, host.clone(), 1).expect("granted");
+    assert!(chats.revoke(&id, &host));
+    assert_eq!(
+        chats
+            .take_route_hold(session, &owed(&[A_NEW_FORGE_ROUTE]))
+            .held,
+        None,
+        "a revoke restarts"
+    );
+    chats.close(session).expect("closed");
+}
+
+/// A chat put back after an app restart, as [`Chats::start_recorded_told`] leaves it: owed a
+/// restart solely for a new forge route (#7962), with nothing taken back from it yet.
+#[cfg(feature = "forge-wiring")]
+fn a_chat_owed_only_a_new_route() -> (tempfile::TempDir, Chats, u32, String) {
+    let plane = tempfile::tempdir().expect("a plane");
+    let chats = Chats::on_host(
+        Box::new(|_| {}),
+        Box::new(Pretend::default()),
+        plane.path().to_path_buf(),
+    );
+    let chat = Chat {
+        program: "/bin/sleep".to_owned(),
+        args: vec!["5".to_owned()],
+        name: "put back".to_owned(),
+        ..Default::default()
+    };
+    let size = Size {
+        columns: 80,
+        rows: 24,
+    };
+    let session = chats.start(&chat, size).expect("started");
+    let id = chats.id_of(session).expect("an id");
+    chats.owe_restart(session, A_NEW_FORGE_ROUTE.to_owned());
+    (plane, chats, session, id)
+}
+
+#[cfg(feature = "forge-wiring")]
+#[test]
+fn a_restart_the_person_asks_for_on_a_chat_owed_a_new_route_is_never_held_to_its_route() {
+    // #8704 round 3: a project-level tightening (a host, folder, socket, service or port revoked
+    // for every chat, a pin or policy changed) reaches a running chat only through the restart
+    // the person asks for. On a chat put back, which is owed a new route already, that ask
+    // added nothing to what it is told, so the restart stayed "solely a new route" and was held:
+    // with the forge offline it never started, and the old program kept the looser sandbox.
+    let (_plane, chats, session, id) = a_chat_owed_only_a_new_route();
+    let told = lock(&chats.owed)[&session].clone();
+    assert_eq!(
+        chats.take_route_hold(session, &told).held,
+        Some(id),
+        "held before the person asks"
+    );
+
+    chats.ask_restart(session).expect("asked");
+
+    let told = lock(&chats.owed)[&session].clone();
+    assert_eq!(told, [A_NEW_FORGE_ROUTE], "the ask tells it nothing more");
+    assert_eq!(
+        chats.take_route_hold(session, &told).held,
+        None,
+        "an asked restart starts, with no route if none can be made"
+    );
+    chats.close(session).expect("closed");
+}
+
+#[cfg(feature = "forge-wiring")]
+#[test]
+fn a_host_allow_ended_by_keep_blocked_is_never_held_to_its_route() {
+    // #8704 round 3: Keep blocked takes a chat's Allow of the host back as a Revoke does, so
+    // its next restart narrows it and is never held to the old run's route either.
+    use purlis_core::sandbox::grant::What;
+    let (_plane, chats, session, id) = a_chat_owed_only_a_new_route();
+    let host = purlis_core::sandbox::grant::host("live.example.com").expect("a host");
+    chats
+        .hold_grant(session, What::Host(host.clone()), 1)
+        .expect("held");
+
+    assert!(chats.end_grants_of_host(session, &id, &host, &|_, _| Ok(())));
+
+    let told = lock(&chats.owed)[&session].clone();
+    assert_eq!(
+        chats.take_route_hold(session, &told).held,
+        None,
+        "a host taken back restarts"
+    );
+    chats.close(session).expect("closed");
+}
+
+#[cfg(feature = "forge-wiring")]
+#[test]
+fn a_restarts_narrowed_mark_is_taken_once_and_decides_whether_it_is_held() {
+    // #8704 round 3: the mark is taken and read in one hold, so a revoke between a look and a
+    // take can never be taken unread. What was taken decides `held`, and is handed back for a
+    // restart that does not start to put back.
+    use purlis_core::sandbox::grant::What;
+    let (_plane, chats, session, id) = a_chat_owed_only_a_new_route();
+    let told = lock(&chats.owed)[&session].clone();
+    let host = What::Host(purlis_core::sandbox::hosts::Host::parse("a.example").unwrap());
+    chats.hold_grant(session, host.clone(), 1).expect("granted");
+    assert!(chats.revoke(&id, &host));
+
+    assert_eq!(
+        chats.take_route_hold(session, &told),
+        RouteHold {
+            held: None,
+            narrowed: Some(id.clone()),
+        },
+        "narrowed: taken, and not held"
+    );
+    assert!(
+        !lock(&chats.narrowed_since).contains(&id),
+        "the mark is gone with the take"
+    );
+    assert_eq!(
+        chats.take_route_hold(session, &told),
+        RouteHold {
+            held: Some(id),
+            narrowed: None,
+        },
+        "the next restart, narrowed by nothing since, is held again"
+    );
+    chats.close(session).expect("closed");
+}
+
 #[test]
 fn a_chats_grants_are_its_own_queue_its_restart_and_end_when_it_closes() {
     // #1342 and #1348 (D-1348-1).

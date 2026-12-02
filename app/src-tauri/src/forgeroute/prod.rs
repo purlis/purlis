@@ -214,6 +214,33 @@ impl Recorded for ConfirmedRecorded {
         out
     }
 
+    /// The repos [`Self::repos`] would give with no forge asked: each confirmed repo of the
+    /// project's clones under its chosen account, signed in and allowed, whose clone is trusted
+    /// with it by the id it was confirmed with.
+    fn serving(&self, project: &Path) -> Vec<(String, String)> {
+        let listed = accounts::listed(&self.config_root).unwrap_or_default();
+        self.confirmed_for(project)
+            .into_iter()
+            .filter(|(repo, clone)| {
+                matches!(
+                    confirmed::account_for(&self.config_root, repo, &listed),
+                    Serving::Account(_)
+                ) && matches!(
+                    confirmed::serves(
+                        &self.config_root,
+                        clone,
+                        repo.kind,
+                        &repo.host,
+                        &repo.path,
+                        repo.repo_id
+                    ),
+                    Ok(Admission::Confirmed(_))
+                )
+            })
+            .map(|(repo, _)| (confirmed::address_of(&repo.host).0, repo.path))
+            .collect()
+    }
+
     /// The tip `chat` last put on `branch`: the app's own record under the machine config root
     /// ([`purlis_core::forge::createdbranches`]), read now, keyed by the project's stable id and
     /// the forge's id of the repo. The id is the one the session host holds the project by, so a plane with no stored `[project] id` owns its chats' branches too.
