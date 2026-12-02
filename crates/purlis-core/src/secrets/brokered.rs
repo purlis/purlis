@@ -3011,6 +3011,29 @@ fn login_ready(
     name: &str,
     unconfined: bool,
 ) -> Result<(crate::sandbox::tools::Ready, Ctx), String> {
+    let (ready, ctx) = login_declared(asker, name, unconfined)?;
+    authorise(&ctx, asker.persona.as_deref(), &ready.tool.vault)?;
+    Ok((ready, ctx))
+}
+
+/// **The vault login `name` is refused for chat `asker` on alone** (#8583): the login is declared,
+/// armed and allowed for the chat, and only its vault is one the chat's persona may not use. What
+/// the app raises that vault's Allow Notice for as it refuses the login, so the person has the
+/// Allow the refusal names. It decides nothing: the login's read is [`authorise`]d again.
+pub fn login_vault_refused(asker: &Asker, name: &str, unconfined: bool) -> Option<String> {
+    let (ready, ctx) = login_declared(asker, name, unconfined).ok()?;
+    authorise(&ctx, asker.persona.as_deref(), &ready.tool.vault)
+        .is_err()
+        .then_some(ready.tool.vault)
+}
+
+/// [`login_ready`]'s checks short of its vault's: the login declared, armed and allowed for the
+/// chat. Answers the tool and the context its values are read in.
+fn login_declared(
+    asker: &Asker,
+    name: &str,
+    unconfined: bool,
+) -> Result<(crate::sandbox::tools::Ready, Ctx), String> {
     let persona = asker.persona.as_deref().unwrap_or_default();
     let not_a_login = || {
         format!(
@@ -3081,7 +3104,6 @@ fn login_ready(
         }
         None => Ctx::new(&asker.root, asker.env.clone()).for_a_chat(),
     };
-    authorise(&ctx, asker.persona.as_deref(), &ready.tool.vault)?;
     Ok((ready, ctx))
 }
 
