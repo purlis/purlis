@@ -21,7 +21,9 @@ use purlis_core::worktree::git;
 
 use support::git;
 
+mod a_base_only_the_remote_has;
 mod by_a_merge;
+mod continue_commits_the_whole_resolution;
 mod hostile_record;
 mod sign_and_retry;
 mod signed;

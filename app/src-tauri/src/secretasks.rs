@@ -1196,7 +1196,13 @@ pub fn asked(
     match purlis_core::secrets::ask::raised(&ctx, held.secret_asks(), chat, asked, &|| {
         held.chats().asks_may_have_moved();
     }) {
-        Ok(said) => Answer::Secret(said),
+        Ok(said) => Answer::Secret(crate::vaultroute::allow_asked(
+            held.plane_id(),
+            held.vault_refusals(),
+            &asker,
+            &**held.vault_refused_teller(),
+            said,
+        )),
         Err(why) => Answer::No { why },
     }
 }

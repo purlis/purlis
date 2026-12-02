@@ -71,6 +71,46 @@ fn a_cut_may_not_take_the_name_of_a_branch_a_remote_has() {
     worktree::add(&f.plane, &f.ws, &f.repo, "mine", Some("task/mine")).unwrap();
 }
 
+/// A branch named `origin/x` would shadow the remote-tracking `origin/x` a piece's base can
+/// record: `base_ref` reads `refs/heads` first, so the cut refuses any name a remote's prefix
+/// reads as `<remote>/<branch>`, whether that remote has the branch yet or not, in any case
+/// (`Origin/x`'s loose ref answers for `origin/x` where the disk folds case), and any name
+/// starting with `refs/`, which git's rules for a short name read as the ref it spells (#8632).
+#[test]
+fn a_cut_may_not_take_a_name_that_reads_as_a_remotes_branch() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("thing");
+    remote_has(&f, "elsewhere");
+
+    for asked in [
+        "refs/heads/origin/x",
+        "refs/remotes/origin/x",
+        "Refs/heads/origin/x",
+    ] {
+        let refused = worktree::add(&f.plane, &f.ws, &f.repo, "mine", Some(asked));
+        assert!(
+            matches!(
+                refused,
+                Err(Refusal::BranchNamesARef { ref branch, .. }) if branch == asked
+            ),
+            "{asked}: {refused:?}"
+        );
+    }
+    for asked in ["origin/x", "origin/phase-1-proven", "Origin/x"] {
+        let refused = worktree::add(&f.plane, &f.ws, &f.repo, "mine", Some(asked));
+        assert!(
+            matches!(
+                refused,
+                Err(Refusal::BranchNamesARemote { ref branch, ref remote, .. })
+                    if branch == asked && remote == "origin"
+            ),
+            "{asked}: {refused:?}"
+        );
+    }
+    // A prefix no remote is called is an ordinary name.
+    worktree::add(&f.plane, &f.ws, &f.repo, "mine", Some("upstream/x")).unwrap();
+}
+
 fn own(config: &Path, chat: &str) -> Vec<String> {
     createdbranches::created_by(config, PROJECT, chat, HOST, REPO_ID)
 }

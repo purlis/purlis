@@ -89,6 +89,10 @@ pub enum Refusal {
     GraphqlUnknownMutation,
     /// A GraphQL document that reaches a repo, or an object, that is not the chat's.
     GraphqlOtherRepo,
+    /// A GraphQL read of a field or a type that is not on the tables of what a chat may read
+    /// ([`super::schema`]), and that is not known to reach another repo (#8569): a field the list
+    /// was not told of, a repo's administration, or no field of that type at all.
+    GraphqlFieldNotCarried,
     /// [`Self::GraphqlOtherRepo`] for a `createPullRequest` or `updatePullRequestBranch` mutation
     /// (`gh pr create`, `gh pr update-branch`), the two that have a REST route to be told of.
     GraphqlPullRequestOtherRepo,
@@ -118,6 +122,38 @@ pub enum Refusal {
     /// An administrator's policy pins this forge as never allowed (ADR 0128 D3g): refused for
     /// the chat entirely, whatever its repos and whoever is signed in.
     Pinned,
+    /// A workflow dispatch (`POST actions/workflows/{id}/dispatches`) whose `ref` is not a branch
+    /// this chat owns, and why (#8381).
+    WorkflowDispatch(DispatchRef),
+}
+
+/// **Why a workflow dispatch was refused** (#8381): the route carries GitHub's
+/// `workflow_dispatch` only on a branch of the chat's own repo that the chat owns, decided as
+/// update-branch decides its head.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DispatchRef {
+    /// The body names no `ref`, or one that is empty or not a string.
+    Missing,
+    /// A tag, a commit SHA, or a ref that is not a branch (`refs/tags/…`, `refs/pull/…`).
+    NotABranch,
+    /// The repo's default branch.
+    DefaultBranch,
+    /// A protected branch.
+    Protected,
+    /// A branch of another repo, a fork's (`owner:branch`).
+    Fork,
+    /// A branch this chat has no tip of its own on at the forge's tip now, and does not hold in a
+    /// branch folder of its own at that tip: another chat's, nobody's, one that moved since, or
+    /// one the forge could not say the tip of.
+    NotOwned,
+    /// GitLab: a pipeline trigger is not carried. Whether it should be is a separate question.
+    GitLab,
+    /// The workflow is named by its numeric id, which purlis cannot match to the project's list
+    /// without asking the forge which file it is.
+    ById,
+    /// The workflow is not on the project's list of workflows a chat may start in this repo
+    /// (`[workflow_dispatch]`, as this person accepted it).
+    NotListed,
 }
 
 impl Refusal {
@@ -137,13 +173,53 @@ impl Refusal {
             Self::UnknownChat | Self::WrongSentinel | Self::Locked => Some(
                 "this chat's forge route no longer takes its credential (purlis restarted, or the chat ended or was locked out); push with `purlis worktree push`, or start a new chat",
             ),
+            Self::GraphqlFieldNotCarried => Some(
+                "a field or type this GraphQL document asks for is not on purlis's list of what a chat may read (or is not a field of that type); ask for the fields `gh` itself reads, or read the same through REST (`gh api repos/OWNER/REPO/...`)",
+            ),
             Self::GraphqlPullRequestOtherRepo => Some(
                 "if the repo is this chat's own, the REST route for the same act is answered: `gh api repos/OWNER/REPO/pulls -X POST -f title=... -f head=BRANCH -f base=main` for gh pr create, `gh api -X PUT repos/OWNER/REPO/pulls/N/update-branch` for gh pr update-branch",
             ),
             Self::ProtectedPullHead => Some(
                 "open the pull request from your feature branch into the default branch, never the other way round, and run update-branch or a rebase only on a pull request whose head is one of this chat's own branches in this repo, at the tip this chat pushed (push it first; an update-branch or rebase moves the head, so push again from the new tip). A branch the person pushed for this chat, from a branch folder this chat cut and holds at that very commit, takes only the merge form: `gh api -X PUT repos/OWNER/REPO/pulls/N/update-branch`, never a rebase",
             ),
+            Self::WorkflowDispatch(why) => Some(why.advice()),
             _ => None,
+        }
+    }
+}
+
+impl DispatchRef {
+    /// What the chat is told: why, and what would be carried.
+    #[must_use]
+    pub fn advice(self) -> &'static str {
+        match self {
+            Self::Missing => {
+                "a workflow dispatch's body names its `ref`, one branch of this chat's own: `gh workflow run WORKFLOW --ref BRANCH`, or `gh api -X POST repos/OWNER/REPO/actions/workflows/WORKFLOW/dispatches -f ref=BRANCH`"
+            }
+            Self::NotABranch => {
+                "a workflow is dispatched only on a branch, named as it is or as refs/heads/BRANCH, never on a tag or a commit SHA"
+            }
+            Self::DefaultBranch => {
+                "a chat never dispatches a workflow on the default branch: that is the person's to run, from the forge or the window. Dispatch it on a branch this chat pushed"
+            }
+            Self::Protected => {
+                "a chat never dispatches a workflow on a protected branch: that is the person's to run. Dispatch it on a branch this chat pushed"
+            }
+            Self::Fork => {
+                "a chat dispatches a workflow only on a branch of this repo itself, never a fork's"
+            }
+            Self::NotOwned => {
+                "a chat dispatches a workflow only on a branch this chat owns: one it pushed, at the tip it pushed (push first; if the branch moved since, push again), or one the person pushed for it, held in this chat's own branch folder at that very commit. Another chat's branch, or nobody's, is the person's to run"
+            }
+            Self::ById => {
+                "a chat names the workflow it dispatches by its file name, never its numeric id: `gh workflow run stories.yml --ref BRANCH`, or `gh api -X POST repos/OWNER/REPO/actions/workflows/stories.yml/dispatches -f ref=BRANCH`"
+            }
+            Self::NotListed => {
+                "this workflow is not on the project's list of workflows a chat may start; the person adds it in settings"
+            }
+            Self::GitLab => {
+                "purlis carries GitHub's workflow dispatch only. GitLab's pipeline trigger is not carried from a chat; whether it should be is a separate question for the person"
+            }
         }
     }
 }
@@ -168,6 +244,9 @@ pub enum Class {
     /// A rerun of a workflow run of the chat's repo (#7358), or a retry or cancel of a GitLab
     /// pipeline or job.
     CiWrite,
+    /// A run of an existing workflow on a branch the chat owns (`workflow_dispatch`, #8381): the
+    /// forge operation `ci.dispatch`.
+    WorkflowDispatch,
     GraphqlQuery,
     /// The batch call of Git LFS, asking for download addresses only.
     LfsBatch,
@@ -280,6 +359,14 @@ pub trait ObjectRepo: Send + Sync {
     fn pull_head(&self, _kind: Kind, _host: &str, _pull: PullRef<'_>) -> Option<PullHead> {
         None
     }
+
+    /// The tip of `branch` in the repo `repo` (lower-case `owner/repo`) on `host`, as the forge
+    /// says it now, or `None` when it cannot say. **`None` refuses**: a workflow dispatch runs at
+    /// the branch's tip, so a tip that is not known is not run (#8381). A resolver that does not
+    /// implement it refuses every dispatch.
+    fn branch_tip(&self, _kind: Kind, _host: &str, _repo: &str, _branch: &str) -> Option<String> {
+        None
+    }
 }
 
 /// A pull request's head as the forge says it: the repo it is in (lower-case `owner/repo`, which
@@ -314,6 +401,9 @@ pub(super) enum HeadWrite {
 /// Whether the chat may write to a pull request's head in the form given: the question
 /// update-branch and a rebase are asked ([`ChatPolicy::owns_head`]).
 pub(super) type OwnsHead<'a> = &'a dyn Fn(&AllowedRepo, &PullHead, HeadWrite) -> bool;
+
+/// Whether a chat may dispatch the workflow file named in a repo, asked at the dispatch (#8381).
+pub(super) type Dispatches<'a> = &'a dyn Fn(&AllowedRepo, &str) -> bool;
 
 /// The resolver that knows nothing, so every mutation on an object is refused.
 #[derive(Debug, Default, Clone, Copy)]
@@ -463,6 +553,8 @@ pub struct ChatPolicy {
     /// Where a pull request's head is asked whether this chat holds it in a branch folder of its
     /// own (#8356), when the record names no tip of the chat's on it.
     held: Option<HeldHeads>,
+    /// Where the workflows a chat may dispatch in a repo are read, at each dispatch (#8381).
+    dispatchable: Option<DispatchableWorkflows>,
 }
 
 /// The tip the chat last put on a branch, `(host, forge repo id, branch)`: asked at **every update**
@@ -483,6 +575,12 @@ pub type RecordedBranches = Arc<dyn Fn(&str, u64) -> Vec<String> + Send + Sync>;
 /// chat as the branch's owner: a branch the person pushed from their own terminal for the chat.
 /// `None`, or no, refuses as before.
 pub type HeldHeads = Arc<dyn Fn(&str, u64, &str, &str) -> bool + Send + Sync>;
+
+/// **The workflows a chat may dispatch in a repo** (#8381), `(host, lower-case repo path)`, by
+/// file name (`stories.yml`): asked at **every** dispatch and never kept, so a workflow the
+/// project drops from its list is refused on the very next one. An empty list, or no source at
+/// all, dispatches nothing.
+pub type DispatchableWorkflows = Arc<dyn Fn(&str, &str) -> Vec<String> + Send + Sync>;
 
 /// The kind, path segments, query and host of a request, for the hand-off of a held act.
 pub(super) type HeldRoute = (Kind, Vec<String>, Vec<(String, String)>, String);
@@ -527,6 +625,7 @@ impl ChatPolicy {
             recorded: None,
             advertised: Mutex::new(HashMap::new()),
             held: None,
+            dispatchable: None,
         }
     }
 
@@ -535,6 +634,14 @@ impl ChatPolicy {
     #[must_use]
     pub fn with_held_heads(mut self, held: HeldHeads) -> Self {
         self.held = Some(held);
+        self
+    }
+
+    /// Read the workflows a chat may dispatch from `dispatchable` at each dispatch (#8381).
+    /// Without it, no workflow is dispatched.
+    #[must_use]
+    pub fn with_dispatchable_workflows(mut self, dispatchable: DispatchableWorkflows) -> Self {
+        self.dispatchable = Some(dispatchable);
         self
     }
 
@@ -984,8 +1091,9 @@ impl ChatPolicy {
             }
         }
 
-        // `GET /search/issues?q=`: issues and pull requests of one of the chat's own repos, which
-        // the query must name by exactly one `repo:` (the same reading as GraphQL's `search`).
+        // `GET /search/issues?q=` and `GET /search/commits?q=`: issues and pull requests, or
+        // commits, of one of the chat's own repos, which the query must name by exactly one
+        // `repo:` (the same reading as GraphQL's `search`).
         if method == "GET" && kind == Kind::GitHub {
             let prefix: &[&str] = if on_api_host || host == "github.com" {
                 &[]
@@ -995,7 +1103,7 @@ impl ChatPolicy {
             if (on_api_host || host != "github.com")
                 && strs.len() == prefix.len() + 2
                 && strs[..prefix.len()] == *prefix
-                && strs[prefix.len()..] == ["search", "issues"]
+                && matches!(strs[prefix.len()..], ["search", "issues" | "commits"])
             {
                 if !self.has_one_host(Kind::GitHub) {
                     return Err(Refusal::AmbiguousHost);
@@ -1117,8 +1225,17 @@ impl ChatPolicy {
                 repo,
                 objects,
                 &|r, h, w| self.owns_head(r, h, w),
+                &|r, file| self.dispatches(r, file),
                 merging,
             )?;
+            let mut parsed = parsed;
+            // A dispatch's `ref` is sent as `refs/heads/<branch>`, the branch that was checked
+            // (#8381, N1).
+            if class == Class::WorkflowDispatch
+                && let Some(b) = parsed.as_mut()
+            {
+                rest::canonical_dispatch_ref(b)?;
+            }
             let mut answer = allowed(repo, class, Surface::Api, segments, &target);
             if let Some(b) = parsed {
                 answer.canonical_media = Some(b.media);
@@ -1377,6 +1494,17 @@ impl ChatPolicy {
     /// request's base says, and the head moving since the chat pushed is refused as the push is.
     /// **A head the chat holds by the person's Allow is not written to here**: a rebase replaces
     /// its history, and only a push's own objects show a fast-forward (#7841).
+    /// Whether `file`, a workflow's file name as a dispatch's path names it, is one a chat may
+    /// dispatch in `repo` now: listed, compared exactly (GitHub's file names are case-sensitive),
+    /// as [`DispatchableWorkflows`] answers at this very dispatch (#8381).
+    fn dispatches(&self, repo: &AllowedRepo, file: &str) -> bool {
+        self.dispatchable.as_ref().is_some_and(|listed| {
+            listed(&repo.host, &repo.path.to_ascii_lowercase())
+                .iter()
+                .any(|f| f == file)
+        })
+    }
+
     fn owns_head(&self, repo: &AllowedRepo, head: &PullHead, write: HeadWrite) -> bool {
         if !head.repo.eq_ignore_ascii_case(&repo.path) || repo.protects(&head.branch) {
             return false;
