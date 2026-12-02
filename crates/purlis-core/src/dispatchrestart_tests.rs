@@ -5,6 +5,7 @@ use super::*;
 
 /// The home volume a runner left behind keeps its conversations in, as a test names it.
 const HOME_LEFT: &str = "purlis-runner-builds-home";
+const CONTAINER_LEFT: &str = "c0ffee";
 use crate::dispatchrecord::{Asker, Opening, Worker};
 use crate::harness::SessionId;
 use crate::reopen::{HandedFrom, Identity};
@@ -1723,7 +1724,7 @@ fn a_launch_that_finds_a_tasks_runner_gone_ends_it_with_its_runner() {
         &dispatchrecord::list(&root),
         &|_| false,
         &|chat| (chat.number == Some(TASK)).then_some(Whereabouts::Gone),
-        &|_| true,
+        &|_, _| true,
     );
 
     assert_eq!(numbers(&launch.not_resumed), [TASK], "not told to carry on");
@@ -1782,9 +1783,10 @@ fn a_launch_that_finds_a_tasks_runner_left_behind_ends_it_as_left_behind() {
         &|chat| {
             (chat.number == Some(TASK)).then_some(Whereabouts::LeftBehind {
                 home: HOME_LEFT.to_owned(),
+                container: CONTAINER_LEFT.to_owned(),
             })
         },
-        &|_| true,
+        &|_, _| true,
     );
 
     assert_eq!(numbers(&launch.not_resumed), [TASK], "not told to carry on");
@@ -1822,7 +1824,7 @@ fn a_launch_that_finds_a_tasks_runner_kept_brings_it_back() {
         &dispatchrecord::list(&root),
         &|_| false,
         &|_| Some(Whereabouts::Kept),
-        &|_| true,
+        &|_, _| true,
     );
 
     assert!(launch.not_resumed.is_empty());
@@ -1843,7 +1845,7 @@ fn a_task_still_running_is_brought_back_whatever_its_runner_record_says() {
         &dispatchrecord::list(&root),
         &|chat| chat.number == Some(TASK),
         &|_| Some(Whereabouts::Gone),
-        &|_| true,
+        &|_, _| true,
     );
 
     assert!(launch.not_resumed.is_empty());
@@ -1866,7 +1868,7 @@ fn a_launch_that_finds_a_plain_chats_runner_gone_brings_it_back_ended_with_its_r
         &[],
         &|_| false,
         &|chat| (chat.number == Some(STEWARD)).then_some(Whereabouts::Gone),
-        &|_| true,
+        &|_, _| true,
     );
 
     assert_eq!(launch.back, record, "it comes back");
@@ -1886,7 +1888,7 @@ fn a_launch_that_finds_a_plain_chats_runner_gone_brings_it_back_ended_with_its_r
         &[],
         &|_| false,
         &|chat| (chat.number == Some(STEWARD)).then_some(Whereabouts::Gone),
-        &|_| true,
+        &|_, _| true,
     );
     assert!(launch.ended_with_its_runner(&no_id), "judged by its number");
 }
@@ -1906,9 +1908,10 @@ fn a_launch_that_finds_a_plain_chats_runner_left_behind_does_not_start_it_again(
         &|chat| {
             (chat.number == Some(STEWARD)).then_some(Whereabouts::LeftBehind {
                 home: HOME_LEFT.to_owned(),
+                container: CONTAINER_LEFT.to_owned(),
             })
         },
-        &|_| true,
+        &|_, _| true,
     );
 
     assert_eq!(launch.back.chats.len(), 1, "it comes back");
@@ -1917,9 +1920,13 @@ fn a_launch_that_finds_a_plain_chats_runner_left_behind_does_not_start_it_again(
     // Marked with where its conversation is, so it is said to be left behind, and not gone, at
     // this launch and every one after (#8509).
     assert_eq!(back.left_behind_in.as_deref(), Some(HOME_LEFT));
+    // And with the container it was left in, which a home name reused after `--remove` is not
+    // (#8581).
+    assert_eq!(back.left_behind_container.as_deref(), Some(CONTAINER_LEFT));
     assert_eq!(
         Chat {
             left_behind_in: None,
+            left_behind_container: None,
             ..back.clone()
         },
         the_steward(),
@@ -1939,7 +1946,7 @@ fn a_plain_chat_marked_left_behind_comes_back_left_behind_at_the_next_launch() {
     };
     let record = recorded(vec![marked.clone()]);
 
-    let launch = at_launch_where(&root, &record, &[], &|_| false, &|_| None, &|_| true);
+    let launch = at_launch_where(&root, &record, &[], &|_| false, &|_| None, &|_, _| true);
 
     assert_eq!(launch.back, record, "it comes back, mark and home and all");
     assert!(launch.ended_with_its_runner(&marked));
@@ -1958,7 +1965,7 @@ fn a_plain_chat_marked_left_behind_whose_home_was_removed_comes_back_ended_with_
     };
     let record = recorded(vec![marked.clone()]);
 
-    let launch = at_launch_where(&root, &record, &[], &|_| false, &|_| None, &|_| false);
+    let launch = at_launch_where(&root, &record, &[], &|_| false, &|_| None, &|_, _| false);
 
     assert!(launch.ended_with_its_runner(&marked), "still unstarted");
     assert_eq!(
@@ -1968,6 +1975,50 @@ fn a_plain_chat_marked_left_behind_whose_home_was_removed_comes_back_ended_with_
             ..marked
         },
         "its mark stays, its home goes"
+    );
+}
+
+/// **A chat's mark is judged by the container it was left in, not only its home's name**
+/// (#8581): a name `--remove` freed can be a new runner's, left behind in turn with a home of the
+/// same name, so the launch asks after the mark's container, and drops both with the home.
+#[test]
+fn a_plain_chat_marked_left_behind_is_judged_by_the_container_it_was_left_in() {
+    let (_d, root) = project();
+    let marked = Chat {
+        ended_with_its_runner: true,
+        left_behind_in: Some(HOME_LEFT.to_owned()),
+        left_behind_container: Some(CONTAINER_LEFT.to_owned()),
+        ..the_steward()
+    };
+    let record = recorded(vec![marked.clone()]);
+    let asked = std::cell::RefCell::new(Vec::new());
+
+    let launch = at_launch_where(
+        &root,
+        &record,
+        &[],
+        &|_| false,
+        &|_| None,
+        &|home, container| {
+            asked
+                .borrow_mut()
+                .push((home.to_owned(), container.map(str::to_owned)));
+            false
+        },
+    );
+
+    assert_eq!(
+        asked.into_inner(),
+        [(HOME_LEFT.to_owned(), Some(CONTAINER_LEFT.to_owned()))]
+    );
+    assert_eq!(
+        launch.back.chats[0],
+        Chat {
+            left_behind_in: None,
+            left_behind_container: None,
+            ..marked
+        },
+        "its home and its container go together"
     );
 }
 
@@ -1992,7 +2043,7 @@ fn a_plain_chat_whose_home_is_still_left_behind_keeps_it_beside_one_removed() {
     };
     let record = recorded(vec![kept, removed]);
 
-    let launch = at_launch_where(&root, &record, &[], &|_| false, &|_| None, &|home| {
+    let launch = at_launch_where(&root, &record, &[], &|_| false, &|_| None, &|home, _| {
         home == HOME_LEFT
     });
 
@@ -2021,7 +2072,7 @@ fn a_plain_chat_the_host_still_runs_comes_back_without_a_left_behind_mark() {
         &[],
         &|chat| chat.number == Some(STEWARD),
         &|_| None,
-        &|_| true,
+        &|_, _| true,
     );
 
     assert!(!launch.ended_with_its_runner(&marked), "it is reattached");
@@ -2041,7 +2092,7 @@ fn a_plain_chat_whose_runner_went_is_marked_with_no_home() {
         &[],
         &|_| false,
         &|_| Some(Whereabouts::Gone),
-        &|_| true,
+        &|_, _| true,
     );
 
     assert_eq!(launch.back.chats[0].left_behind_in, None);
@@ -2060,7 +2111,7 @@ fn a_plain_chat_whose_runner_is_kept_or_still_runs_it_comes_back_as_before() {
         &[],
         &|_| false,
         &|_| Some(Whereabouts::Kept),
-        &|_| true,
+        &|_, _| true,
     );
     let still_run = at_launch_where(
         &root,
@@ -2068,7 +2119,7 @@ fn a_plain_chat_whose_runner_is_kept_or_still_runs_it_comes_back_as_before() {
         &[],
         &|chat| chat.number == Some(STEWARD),
         &|_| Some(Whereabouts::Gone),
-        &|_| true,
+        &|_, _| true,
     );
 
     for launch in [kept, still_run] {
@@ -2089,7 +2140,7 @@ fn a_plain_chat_marked_ended_with_its_runner_comes_back_ended_at_the_next_launch
     };
     let record = recorded(vec![marked.clone()]);
 
-    let launch = at_launch_where(&root, &record, &[], &|_| false, &|_| None, &|_| true);
+    let launch = at_launch_where(&root, &record, &[], &|_| false, &|_| None, &|_, _| true);
 
     assert_eq!(launch.back, record, "it comes back, mark and all");
     assert!(launch.ended_with_its_runner(&marked));
