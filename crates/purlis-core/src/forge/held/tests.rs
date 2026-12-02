@@ -603,9 +603,11 @@ fn gitlab_reads_say_what_an_ask_shows() {
 // Which protected branches vouch (#8715, #8728) -------------------------------------------
 
 /// A GitHub repository whose branches are protected in every way a vouch must tell apart:
-/// `m75-policy` by a ruleset that requires a pull request, `phase-1` by a ruleset that restricts
-/// updates, `stable` by classic protection that requires reviews, `frozen` by classic protection
-/// that restricts who pushes, `release/x` by a `release/*` (or `~ALL`) ruleset that stops no push,
+/// `m75-policy` by rulesets that require a pull request and restrict creations, `phase-1` by
+/// rulesets that restrict updates and creations, `pr-only` by a ruleset that requires a pull
+/// request but lets the branch be made, `stable` by classic protection that requires reviews,
+/// `frozen` by classic protection that restricts who pushes and blocks creations, `pushers` by
+/// classic protection that restricts who pushes but not who makes the branch, `release/x` by a `release/*` (or `~ALL`) ruleset that stops no push,
 /// `main` against deletion alone, `classic-checks` by classic protection that only requires a
 /// check, and `unread` by rules the forge would not show.
 fn github_protection(method: &str, path: &str, call: &Call) -> Option<(u16, Value)> {
@@ -628,6 +630,8 @@ fn github_protection(method: &str, path: &str, call: &Call) -> Option<(u16, Valu
                 branch("phase-1", '6'),
                 branch("stable", '8'),
                 branch("frozen", '9'),
+                branch("pr-only", 'd'),
+                branch("pushers", 'e'),
                 branch("release/x", 'a'),
                 branch("classic-checks", 'b'),
                 branch("unread", 'c'),
@@ -637,10 +641,13 @@ fn github_protection(method: &str, path: &str, call: &Call) -> Option<(u16, Valu
             Some((200, rules(&["deletion"])))
         }
         ("GET", "repos/acme/app/rules/branches/m75-policy?per_page=100") => {
-            Some((200, rules(&["deletion", "pull_request"])))
+            Some((200, rules(&["deletion", "pull_request", "creation"])))
         }
         ("GET", "repos/acme/app/rules/branches/phase-1?per_page=100") => {
-            Some((200, rules(&["update"])))
+            Some((200, rules(&["update", "creation"])))
+        }
+        ("GET", "repos/acme/app/rules/branches/pr-only?per_page=100") => {
+            Some((200, rules(&["deletion", "pull_request"])))
         }
         ("GET", "repos/acme/app/rules/branches/release/x?per_page=100") => Some((
             200,
@@ -657,7 +664,13 @@ fn github_protection(method: &str, path: &str, call: &Call) -> Option<(u16, Valu
         )),
         ("GET", "repos/acme/app/branches/frozen/protection") => Some((
             200,
-            json!({"restrictions": {"users": [], "teams": [], "apps": []}}),
+            json!({"restrictions": {"users": [], "teams": [], "apps": []},
+                   "block_creations": {"enabled": true}}),
+        )),
+        ("GET", "repos/acme/app/branches/pushers/protection") => Some((
+            200,
+            json!({"restrictions": {"users": [], "teams": [], "apps": []},
+                   "block_creations": {"enabled": false}}),
         )),
         ("GET", "repos/acme/app/branches/classic-checks/protection") => Some((
             200,
@@ -695,17 +708,31 @@ fn a_github_branch_whose_classic_protection_only_requires_a_check_does_not_vouch
 }
 
 #[test]
-fn a_github_branch_whose_ruleset_requires_a_pull_request_or_restricts_updates_vouches() {
+fn a_github_branch_whose_rulesets_require_a_pull_request_or_restrict_updates_and_restrict_creations_vouches()
+ {
     let vouchers = github_vouchers();
     assert!(vouchers.contains(&sha('5')), "{vouchers:?}");
     assert!(vouchers.contains(&sha('6')), "{vouchers:?}");
 }
 
 #[test]
-fn a_github_branch_whose_classic_protection_requires_reviews_or_restricts_pushes_vouches() {
+fn a_github_branch_whose_ruleset_requires_a_pull_request_but_not_restricting_creations_does_not_vouch()
+ {
+    // A `release/*` or `~ALL` ruleset's rules come back for a branch a chat made itself.
+    assert!(!github_vouchers().contains(&sha('d')));
+}
+
+#[test]
+fn a_github_branch_whose_classic_protection_restricts_pushes_and_blocks_creations_vouches() {
     let vouchers = github_vouchers();
-    assert!(vouchers.contains(&sha('8')), "{vouchers:?}");
     assert!(vouchers.contains(&sha('9')), "{vouchers:?}");
+}
+
+#[test]
+fn a_github_branch_whose_classic_protection_does_not_block_creations_does_not_vouch() {
+    let vouchers = github_vouchers();
+    assert!(!vouchers.contains(&sha('8')), "{vouchers:?}");
+    assert!(!vouchers.contains(&sha('e')), "{vouchers:?}");
 }
 
 #[test]
@@ -715,10 +742,7 @@ fn a_github_branch_whose_rules_cannot_be_read_vouches_for_nothing() {
 
 #[test]
 fn github_vouches_for_exactly_the_branches_whose_rules_stop_a_direct_push() {
-    assert_eq!(
-        github_vouchers(),
-        vec![sha('5'), sha('6'), sha('8'), sha('9')]
-    );
+    assert_eq!(github_vouchers(), vec![sha('5'), sha('6'), sha('9')]);
 }
 
 #[test]
@@ -814,6 +838,28 @@ fn a_gitlab_forge_whose_rules_cannot_be_read_vouches_for_nothing() {
     assert!(forge.protected_tips(&repo("acme/app")).is_err());
     let (forge, _, _) = build(Kind::GitLab, gitlab_protection, vec![]);
     assert!(forge.protected_tips(&repo("acme/other")).is_err());
+}
+
+#[test]
+fn a_gitlab_page_of_a_hundred_protected_branch_rules_vouches_for_nothing() {
+    // A wildcard rule past the first page would be missed, so a full page is not read as all.
+    let (forge, _, _) = build(
+        Kind::GitLab,
+        |method, path, call| match path {
+            "projects/acme%2Fapp/protected_branches?per_page=100" => {
+                let mut rules = vec![json!({"name": "m75-policy",
+                    "push_access_levels": [{"access_level": 40}]})];
+                rules.extend((1..100).map(|n| {
+                    json!({"name": format!("keep-{n}"),
+                           "push_access_levels": [{"access_level": 40}]})
+                }));
+                Some((200, Value::Array(rules)))
+            }
+            _ => gitlab_protection(method, path, call),
+        },
+        vec![],
+    );
+    assert!(forge.protected_tips(&repo("acme/app")).is_err());
 }
 
 #[test]

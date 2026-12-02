@@ -20,24 +20,32 @@ held for, byte for byte and mode included, and lacks every one the push deletes,
 no change of the push's own, just as one the branch's old tip had is not (`check_push_vouched`,
 `check_push_merged`). The branches that count are those `Quarantine::merged_tips` names:
 
-- **the branches whose rules stop a direct push**, read now on the person's credential
-  (`HeldForge::protected_tips`, #8728):
+- **the branches whose rules stop a direct push and the branch's creation**, read now on the
+  person's credential (`HeldForge::protected_tips`, #8728):
   - **GitHub:** of the branches `branches?protected=true` lists, those whose
     `rules/branches/<branch>` include a `pull_request` rule (require a pull request) or an
-    `update` rule (restrict updates), or, failing that, whose classic
-    `branches/<branch>/protection` requires pull request reviews or restricts who pushes;
+    `update` rule (restrict updates) **and** a `creation` rule (restrict creations), or, failing
+    that, whose classic `branches/<branch>/protection` restricts who pushes (`restrictions`)
+    **and** blocks creations (`block_creations.enabled`);
   - **GitLab:** of the branches whose `protected` is true, those that `protected_branches` gives a
     rule of **their own exact name** letting only maintainers (40) or no one (0) push, by role
     alone (no named user, group or deploy key), and that **no wildcard rule matches**: GitLab
     grants the most permissive of the rules that match, and a chat's new branch may match the
-    same wildcard.
+    same wildcard. GitLab reads one page of 100 rules: a full page may hide a wildcard rule past
+    it, so it vouches for nothing.
 
   Being "protected" is not enough. GitHub counts a branch as protected when any ruleset matches
   it, a `~ALL`, `*` or `release/*` pattern included, and GitLab when any wildcard does; protection
   that only forbids deleting or force-pushing a branch, or only requires checks, stops no push
   either. Under such rules a chat could push `release/x` at `main` plus a trivial commit, wait for
   `main`'s workflows to change, then merge `release/x` and put the old workflows back, vouched
-  for. At most one page of 100 branches. A branch whose rules the forge does not show (an error,
+  for. **Nor is stopping a push enough on GitHub.** `rules/branches/<branch>` answers with the
+  rules of every ruleset that matches the branch, and purlis does not read which ruleset matched
+  it, by name or by pattern. A `release/*` or `~ALL` ruleset requiring pull requests therefore
+  answers the same for `release/x`, which a chat may make itself while its CI files equal
+  `main`'s (#8728 round 4); and a branch deleted and made again under its old name keeps the rules
+  of the old one. A `creation` rule (classic: `block_creations`) is what keeps the branch one only
+  the person made. At most one page of 100 branches. A branch whose rules the forge does not show (an error,
   a missing permission) vouches for nothing, and a forge that does not list its branches or
   rules, or cannot say (no adapter for it), vouches for nothing at all;
 - **only those in the tip's history and not in the default branch's tip** (one `git rev-list tip
@@ -56,8 +64,10 @@ it was.
 
 - A CI file that matches neither the default branch's tip nor the one protected branch that holds
   the rest: a conflict in a workflow resolved by hand, or a follow-up commit that edits one.
-- **A branch the forge does not protect** (#8715), **or protects without stopping a direct push**
-  (#8728): a pattern ruleset, deletion-only protection, a GitLab wildcard. A stale branch cut before `main` fixed a
+- **A branch the forge does not protect** (#8715), **or protects without stopping a direct push
+  and its creation** (#8728): rulesets requiring pull requests that let the branch be made (a
+  `release/*` or `~ALL` pattern's included), classic protection without blocked creations,
+  deletion-only protection, a GitLab wildcard. A stale branch cut before `main` fixed a
   workflow, still on the forge and never merged, could otherwise be merged (`git merge -s ours`)
   and its older workflows put back, or a workflow `main` added and it predates deleted, with no
   ask: that undoes `main`'s fix.
@@ -74,9 +84,11 @@ Only a branch whose rules stop a direct push vouches. For a merge of `main` into
 branch such as `m75-policy` or `phase-1-proven` to go on without the person, **the person sets on
 that branch**:
 
-- **GitHub:** a ruleset targeting it by name that **requires a pull request before merging**, or
-  that **restricts updates**; or classic branch protection that requires pull request reviews or
-  restricts who can push. A ruleset that only forbids deletion or force pushes is not enough.
+- **GitHub:** a ruleset targeting it that **requires a pull request before merging** (or
+  **restricts updates**) **and restricts creations**; or classic branch protection that
+  **restricts who can push** with **"Restrict pushes that create matching branches"** on. A ruleset
+  that only forbids deletion or force pushes is not enough, and neither is one that requires pull
+  requests but lets the branch be created.
 - **GitLab:** a protected branch rule of the branch's exact name with **Allowed to push** set to
   Maintainers or No one, and no wildcard rule that also matches it.
 

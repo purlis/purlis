@@ -209,6 +209,9 @@ fn wildcard_matches(pattern: &str, branch: &str) -> bool {
     rest.len() >= last.len() && rest.ends_with(last)
 }
 
+/// The most protected branch rules one GitLab page holds, and that purlis reads.
+const GITLAB_PAGE: usize = 100;
+
 /// **Whether GitLab's protected branch `rules` stop a direct push to `branch`** (#8728): a rule of
 /// its own exact name lets only maintainers (40) or no one (0) push, by role alone, never a named
 /// user, group or deploy key. Where several rules match a branch GitLab grants the most permissive,
@@ -266,10 +269,17 @@ impl GitHubHeld {
         format!("repos/{}", quoted_path(repo.as_str()))
     }
 
-    /// **Whether `branch`'s rules stop a direct push** (#8728): a ruleset that requires a pull
-    /// request (`pull_request`) or restricts updates (`update`), or classic protection that
-    /// requires reviews or restricts who pushes. Protection against deletion or force pushes, or
-    /// one that only requires checks, does not: a chat could still push the branch's content.
+    /// **Whether `branch`'s rules stop a direct push, and its making** (#8728): rulesets that
+    /// require a pull request (`pull_request`) or restrict updates (`update`), **and** restrict
+    /// creations (`creation`); or classic protection that restricts who pushes **and** blocks
+    /// creations (`block_creations`). Protection against deletion or force pushes, or one that
+    /// only requires checks, does not stop a push: a chat could still push the branch's content.
+    /// Nor is stopping a push enough. `rules/branches/<b>` gives the rules of every ruleset that
+    /// matches, and their conditions are not read, so a `release/*` or `~ALL` ruleset requiring
+    /// pull requests counts for a branch a chat made itself, under that pattern, while its CI
+    /// files equalled `main`'s; and a branch deleted and made again under its old name would keep
+    /// the rules that vouched for the old one. Only a rule against creating it keeps the branch
+    /// one the person made.
     /// Fails closed: a name git does not allow, rules the forge does not show (an error, a missing
     /// permission) or that are no list, and classic protection it does not show, all say no.
     fn stops_a_push(&self, repo: &Repo, branch: &str) -> bool {
@@ -284,17 +294,20 @@ impl GitHubHeld {
         let Some(rules) = rules.as_array() else {
             return false;
         };
-        if rules
-            .iter()
-            .any(|rule| matches!(text(rule, "type"), Some("pull_request" | "update")))
-        {
+        let has = |kinds: &[&str]| {
+            rules
+                .iter()
+                .any(|rule| text(rule, "type").is_some_and(|kind| kinds.contains(&kind)))
+        };
+        if has(&["pull_request", "update"]) && has(&["creation"]) {
             return true;
         }
         let classic = format!("{}/branches/{at}/protection", Self::repo_path(repo));
         match self.0.find(self.0.person(), &classic) {
-            Ok(Some(protection)) => ["required_pull_request_reviews", "restrictions"]
-                .iter()
-                .any(|key| protection[key].is_object()),
+            Ok(Some(protection)) => {
+                protection["restrictions"].is_object()
+                    && protection["block_creations"]["enabled"].as_bool() == Some(true)
+            }
             _ => false,
         }
     }
@@ -904,13 +917,25 @@ impl HeldForge for GitLabHeld {
         let listed = self
             .0
             .get(self.0.person(), &path, "reading the protected branches")?;
-        let path = format!("{}/protected_branches?per_page=100", Self::project(repo));
+        let path = format!(
+            "{}/protected_branches?per_page={GITLAB_PAGE}",
+            Self::project(repo)
+        );
         let rules = self
             .0
             .get(self.0.person(), &path, "reading the protected branch rules")?;
         let rules = rules
             .as_array()
             .ok_or_else(|| "the forge's protected branch rules are not a list".to_owned())?;
+        // A full page may have more behind it, and a wildcard rule past it would be missed: one
+        // that matches a branch decides against it, so not reading it would vouch where GitLab
+        // lets a developer push. A short page is all of them; the branches' page, cut short,
+        // only vouches for fewer.
+        if rules.len() >= GITLAB_PAGE {
+            return Err(format!(
+                "the project has {GITLAB_PAGE} or more protected branch rules, more than purlis reads"
+            ));
+        }
         tips_of(
             &listed,
             |branch| &branch["commit"]["id"],
