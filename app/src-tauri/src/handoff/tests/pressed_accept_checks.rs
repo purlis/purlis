@@ -100,7 +100,7 @@ fn a_world(host: &Pretend) -> World {
         &held,
         &plane,
         "orphan",
-        Some(("01JCLOSEDCHATCLOSEDCHAT00", &strict())),
+        Some(("01JC1053DCHATC1053DCHAT000", &strict())),
     );
     World {
         plane,
