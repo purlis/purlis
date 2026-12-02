@@ -16,7 +16,7 @@
 //! - **Only to who holds the view** (R-305): [`Viewers`] records each window that asked
 //!   `repos_model`; the one emit site, [`crate::windows::emit_repos_model_changed`], sends to
 //!   those of the plane's window set alone, and to none when no window holds the plane. The
-//!   plane's other windows get its glance (`repos-glance`, R-258): the disks under pressure and
+//!   plane's other windows get its glance (R-258), from the same site: the disks under pressure and
 //!   the disk notices, only when they change.
 //! - **No process per event** (T6): assembling reads what the sweeper heard, and nothing else.
 //!

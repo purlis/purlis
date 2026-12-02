@@ -15,7 +15,11 @@
 //! **Never used for `bytes_freed`** (C56): other programs move free space too.
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
+
+use super::Mount;
 
 /// The free bytes and the size of the filesystem holding `at`.
 #[cfg(target_os = "macos")]
@@ -48,15 +52,42 @@ pub fn free(at: &Path) -> io::Result<(u64, u64)> {
     ))
 }
 
-/// **The mount point of the filesystem holding `at`** (R-255): `at` made whole, then walked up
-/// while each parent is on the same device, by `lstat` alone. It starts no process and reads no
-/// mount table; the topmost folder on `at`'s device is the mount point.
+/// **The filesystem holding `at`** (R-255): its device by `lstat` (`st_dev`), which every path
+/// on it shares however it is reached, and its name. It starts no process and reads no mount
+/// table.
 #[cfg(unix)]
-pub fn mount(at: &Path) -> io::Result<PathBuf> {
+pub fn mount(at: &Path) -> io::Result<Mount> {
     use std::os::unix::fs::MetadataExt as _;
     let at = std::fs::canonicalize(at)?;
     let device = std::fs::symlink_metadata(&at)?.dev();
-    let mut mount = at.as_path();
+    Ok(Mount {
+        device,
+        name: mounted_on(&at, device)?,
+    })
+}
+
+/// Where the filesystem holding `at` is mounted: `statfs`'s `f_mntonname`, so `/Users` and
+/// `/private/tmp`, firmlinks into one Data volume, both read `/System/Volumes/Data`.
+#[cfg(target_os = "macos")]
+fn mounted_on(at: &Path, _: u64) -> io::Result<PathBuf> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let fs = rustix::fs::statfs(at)?;
+    let name: Vec<u8> = fs
+        .f_mntonname
+        .iter()
+        .map(|c| c.to_ne_bytes()[0])
+        .take_while(|&b| b != 0)
+        .collect();
+    Ok(PathBuf::from(std::ffi::OsStr::from_bytes(&name)))
+}
+
+/// Where the filesystem holding `at` is mounted, as near as `lstat` says: the topmost folder
+/// above `at` on its device. A bind mount's two roots share the device, so they are one disk,
+/// shown by whichever folder named it first.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn mounted_on(at: &Path, device: u64) -> io::Result<PathBuf> {
+    use std::os::unix::fs::MetadataExt as _;
+    let mut mount = at;
     while let Some(parent) = mount.parent() {
         if std::fs::symlink_metadata(parent)?.dev() != device {
             break;
@@ -66,10 +97,9 @@ pub fn mount(at: &Path) -> io::Result<PathBuf> {
     Ok(mount.to_path_buf())
 }
 
-/// The mount point of the filesystem holding `at`: not read on Windows before G1, as
-/// [`free`] is not.
+/// The filesystem holding `at`: not read on Windows before G1, as [`free`] is not.
 #[cfg(not(unix))]
-pub fn mount(at: &Path) -> io::Result<PathBuf> {
+pub fn mount(at: &Path) -> io::Result<Mount> {
     let _ = at;
     Err(io::Error::new(
         io::ErrorKind::Unsupported,

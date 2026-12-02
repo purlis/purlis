@@ -111,3 +111,23 @@ fn an_unreadable_disk_never_reads_as_plenty_of_space() {
         "its notice stays"
     );
 }
+
+#[test]
+fn a_disk_that_answers_no_size_reads_as_unread_not_as_the_floor() {
+    // A statfs of size 0 (a pseudo-filesystem, a mount gone stale) is no reading: the disk is
+    // not shown at the floor, which would hold every task for a figure that means nothing.
+    let disks = two_disks(0, 0, 120 * GB, 1_000 * GB);
+    let clock = Arc::new(VirtualClock::new(1_764_000_000_000, 0));
+    let worker = worker_on(&disks, &clock);
+    then_idle(&clock, || worker.swept(&both_lanes(), &[]));
+    let seen = worker.disks();
+    assert_eq!(
+        seen.disks
+            .iter()
+            .map(|disk| (disk.mount.clone(), disk.pressure.clone()))
+            .collect::<Vec<_>>(),
+        [(disks.beta.display().to_string(), Pressure::Off)],
+        "alpha's answer is no reading"
+    );
+    assert!(seen.notices.is_empty(), "{:?}", seen.notices);
+}

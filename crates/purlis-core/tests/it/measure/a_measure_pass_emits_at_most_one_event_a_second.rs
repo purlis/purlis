@@ -16,8 +16,8 @@ use std::sync::{Arc, Mutex};
 
 use purlis_core::forge::budget::{Time, VirtualClock};
 use purlis_core::forklock::counting::Carried;
-use purlis_core::measure::worker::{Built, Shown, Worker};
 use purlis_core::measure::Measure;
+use purlis_core::measure::worker::{Built, Shown, Worker};
 use purlis_core::sweep::Limits;
 
 use super::{advance_to_its_due, project, readings, then_idle};

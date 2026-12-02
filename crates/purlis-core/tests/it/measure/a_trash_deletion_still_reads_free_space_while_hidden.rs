@@ -28,8 +28,11 @@ impl Volume for Counted {
         Ok((38_000_000_000, 500_000_000_000))
     }
 
-    fn mount(&self, _: &Path) -> io::Result<std::path::PathBuf> {
-        Ok("/".into())
+    fn mount(&self, _: &Path) -> io::Result<purlis_core::measure::Mount> {
+        Ok(purlis_core::measure::Mount {
+            device: 0,
+            name: "/".into(),
+        })
     }
 }
 

@@ -96,8 +96,8 @@ pub(crate) fn note_windows(shown: &Shown, visible: impl IntoIterator<Item = bool
 }
 
 /// **The disk's free space**: `statfs` on macOS, `statvfs` elsewhere
-/// ([`purlis_core::measure::volume::free`]), and the filesystem a path is on, by `lstat` alone
-/// ([`purlis_core::measure::volume::mount`]). Neither starts a process (T6).
+/// ([`purlis_core::measure::volume::free`]), and the filesystem a path is on, its device by
+/// `lstat` ([`purlis_core::measure::volume::mount`]). Neither starts a process (T6).
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct FreeSpace;
 
@@ -106,7 +106,7 @@ impl Volume for FreeSpace {
         purlis_core::measure::volume::free(at)
     }
 
-    fn mount(&self, at: &Path) -> io::Result<PathBuf> {
+    fn mount(&self, at: &Path) -> io::Result<purlis_core::measure::Mount> {
         purlis_core::measure::volume::mount(at)
     }
 }

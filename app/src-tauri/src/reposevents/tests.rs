@@ -608,9 +608,19 @@ fn sources(dir: &Path, into: &mut Vec<PathBuf>) {
 
 #[test]
 fn repos_model_changed_is_emitted_to_this_apps_windows_only() {
-    // R-282: the event's name is written in `windows.rs` alone, which sends it from one
-    // function that never broadcasts; it is named nowhere in the session host, whose link to
-    // other hosts carries only what it names.
+    sent_to_this_apps_windows_only(REPOS_MODEL_CHANGED, "REPOS_MODEL_CHANGED");
+}
+
+#[test]
+fn repos_glance_is_emitted_to_this_apps_windows_only() {
+    // R-282 holds for the glance the other windows get (R-258) as for the model.
+    sent_to_this_apps_windows_only(REPOS_GLANCE, "REPOS_GLANCE");
+}
+
+/// **R-282, for the event `event` its const `name` holds**: the name is written in `windows.rs`
+/// alone, which sends it from one function that never broadcasts; it is named nowhere in the
+/// session host, whose link to other hosts carries only what it names.
+fn sent_to_this_apps_windows_only(event: &str, name: &str) {
     let app = Path::new(env!("CARGO_MANIFEST_DIR"));
     let host = app.join("../../crates/host/src");
     let mut files = Vec::new();
@@ -622,7 +632,7 @@ fn repos_model_changed_is_emitted_to_this_apps_windows_only() {
         .iter()
         .filter(|file| {
             let text = std::fs::read_to_string(file).expect("readable");
-            text.contains(REPOS_MODEL_CHANGED) || text.contains("REPOS_MODEL_CHANGED")
+            text.contains(event) || text.contains(name)
         })
         .map(|file| file.strip_prefix(app).unwrap_or(file).display().to_string())
         .collect();
@@ -633,7 +643,7 @@ fn repos_model_changed_is_emitted_to_this_apps_windows_only() {
     // `lib.rs` exports the const to the window's bindings, once, and sends nothing.
     let lib = std::fs::read_to_string(app.join("src/lib.rs")).expect("lib.rs");
     assert_eq!(
-        lib.matches("REPOS_MODEL_CHANGED").count(),
+        lib.matches(name).count(),
         2,
         "the bindings' constant, by name and by the const"
     );
@@ -641,9 +651,7 @@ fn repos_model_changed_is_emitted_to_this_apps_windows_only() {
 
     let windows = std::fs::read_to_string(app.join("src/windows.rs")).expect("windows.rs");
     assert_eq!(
-        windows
-            .matches(&format!("\"{REPOS_MODEL_CHANGED}\""))
-            .count(),
+        windows.matches(&format!("\"{event}\"")).count(),
         1,
         "its name is written once"
     );
@@ -652,6 +660,7 @@ fn repos_model_changed_is_emitted_to_this_apps_windows_only() {
         .expect("the one emit site");
     let body = &windows[start..];
     let body = &body[..body.find("\n}\n").expect("its end")];
+    assert!(body.contains(name), "it is sent from the one emit site");
     assert!(body.contains(".emit_to("), "it sends to a window by label");
     assert!(!body.contains(".emit("), "it never sends to every window");
     assert!(
@@ -659,7 +668,7 @@ fn repos_model_changed_is_emitted_to_this_apps_windows_only() {
         "nor falls back as that does"
     );
     assert_eq!(
-        windows.matches("REPOS_MODEL_CHANGED").count(),
+        windows.matches(name).count(),
         2,
         "the const and the one emit site's use of it"
     );

@@ -5,9 +5,11 @@
 //! measure worker keeps of free space, read per filesystem, never per folder (R-255), and what
 //! the read model's `disks` and each workspace's disk notices are built from (R-258, R-283).
 //!
-//! - **Placed once**: a folder's filesystem is named by [`Volume::mount`](super::Volume::mount) when the sweep first
-//!   names the folder ([`Disks::place`]), and kept until it is gone.
-//! - **Read per filesystem**: the worker reads one [`Volume::free`] per mount holding a folder
+//! - **Placed once**: a folder's filesystem is named by [`Volume::mount`](super::Volume::mount)
+//!   when the sweep first names the folder ([`Disks::place`]), and kept until it is gone. A
+//!   filesystem is its device, never the path a walk reached it by: two folders on one device,
+//!   through a firmlink or a bind mount, are one disk, shown by its one name.
+//! - **Read per filesystem**: the worker reads one [`Volume::free`] per device holding a folder
 //!   ([`Disks::mounts`]) and keeps each answer ([`Disks::heard`]), turned into its pressure by
 //!   the pure [`Pressure::next`].
 //! - **It fails closed**: a filesystem whose free space cannot be read keeps its last reading
@@ -18,10 +20,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use jiff::Timestamp;
 
+use super::Mount;
 use crate::reposmodel::{Disk, DiskNotice, Pressure};
 use crate::sweep::{Folder, Limits};
 
@@ -29,10 +32,12 @@ use crate::sweep::{Folder, Limits};
 #[derive(Debug, Clone)]
 pub struct Disks {
     limits: Limits,
-    /// Each folder's filesystem, by its mount point.
-    placed: BTreeMap<Folder, PathBuf>,
-    /// Each filesystem's last good reading.
-    read: BTreeMap<PathBuf, Reading>,
+    /// Each folder's filesystem, by its device.
+    placed: BTreeMap<Folder, u64>,
+    /// Each device's one name: the first [`Mount::name`] given for it.
+    names: BTreeMap<u64, PathBuf>,
+    /// Each filesystem's last good reading, by device.
+    read: BTreeMap<u64, Reading>,
 }
 
 /// One filesystem's last good reading.
@@ -65,6 +70,7 @@ impl Disks {
         Disks {
             limits,
             placed: BTreeMap::new(),
+            names: BTreeMap::new(),
             read: BTreeMap::new(),
         }
     }
@@ -78,32 +84,43 @@ impl Disks {
             .collect()
     }
 
-    /// **Each folder, on the filesystem mounted where it says**: named once, by
-    /// [`Volume::mount`](super::Volume::mount), when the sweep first reads the folder.
-    pub fn place(&mut self, placed: impl IntoIterator<Item = (Folder, PathBuf)>) {
+    /// **Each folder, on the filesystem [`Volume::mount`](super::Volume::mount) says**: placed
+    /// once, when the sweep first reads the folder, by the filesystem's device.
+    pub fn place(&mut self, placed: impl IntoIterator<Item = (Folder, Mount)>) {
         for (folder, mount) in placed {
-            self.placed.entry(folder).or_insert(mount);
+            self.names.entry(mount.device).or_insert(mount.name);
+            self.placed.entry(folder).or_insert(mount.device);
         }
     }
 
     /// `folder` is gone: a filesystem that holds no folder any more is no longer shown.
     pub fn forget(&mut self, folder: &Folder) {
         self.placed.remove(folder);
-        let holding: BTreeSet<&PathBuf> = self.placed.values().collect();
-        self.read.retain(|mount, _| holding.contains(mount));
+        let holding: BTreeSet<u64> = self.placed.values().copied().collect();
+        self.read.retain(|device, _| holding.contains(device));
+        self.names.retain(|device, _| holding.contains(device));
     }
 
-    /// The filesystems holding folders, each once.
-    pub fn mounts(&self) -> BTreeSet<PathBuf> {
-        self.placed.values().cloned().collect()
+    /// The filesystems holding folders, each once: its device, and where to read it.
+    pub fn mounts(&self) -> BTreeMap<u64, PathBuf> {
+        self.placed
+            .values()
+            .filter_map(|device| Some((*device, self.names.get(device)?.clone())))
+            .collect()
     }
 
-    /// **Keeps `answer` for `mount`**, read at `at`, where a folder is on it: whether its free
-    /// space, size or pressure moved. An error keeps what was (fails closed).
-    pub fn heard(&mut self, mount: &Path, answer: io::Result<(u64, u64)>, at: Timestamp) -> bool {
-        if !self.placed.values().any(|one| one == mount) {
+    /// **Keeps `answer` for the filesystem on `device`**, read at `at`, where a folder is on
+    /// it: whether its free space, size or pressure moved. An error keeps what was (fails
+    /// closed).
+    pub fn heard(&mut self, device: u64, answer: io::Result<(u64, u64)>, at: Timestamp) -> bool {
+        let Some(mount) = self.names.get(&device).cloned() else {
             return false;
-        }
+        };
+        // A filesystem of no size (a pseudo-filesystem, a stale mount) answered no figure.
+        let answer = answer.and_then(|(free, size)| match size {
+            0 => Err(io::Error::other("the filesystem answered a size of 0")),
+            _ => Ok((free, size)),
+        });
         let (free, size) = match answer {
             Ok(figures) => figures,
             Err(why) => {
@@ -115,7 +132,7 @@ impl Disks {
                 return false;
             }
         };
-        let was = self.read.get(mount);
+        let was = self.read.get(&device);
         let pressure = Pressure::next(
             free,
             size,
@@ -137,12 +154,13 @@ impl Disks {
             at,
             pressure,
         };
-        // A reading that moves nothing but its time tells no one: the next event carries it,
-        // and a window is not woken once a minute for a figure that stood still.
+        // A reading that moves nothing but its time tells no one, so no window is woken once a
+        // minute for a figure that stood still. Its time is kept, but a window sees it only at
+        // the next event or the next `repos_model`: until then its "read 1m ago" can lag.
         let moved = was.is_none_or(|was| {
             (was.free, was.size, &was.pressure) != (now.free, now.size, &now.pressure)
         });
-        self.read.insert(mount.to_path_buf(), now);
+        self.read.insert(device, now);
         moved
     }
 
@@ -163,8 +181,8 @@ impl Disks {
         let disks = self
             .read
             .iter()
-            .map(|(mount, read)| Disk {
-                mount: mount.display().to_string(),
+            .map(|(device, read)| Disk {
+                mount: self.name(*device),
                 free_bytes: bytes(read.free),
                 size_bytes: bytes(read.size),
                 read_at: read.at,
@@ -174,22 +192,30 @@ impl Disks {
             })
             .collect();
         let mut notices: BTreeMap<String, Vec<DiskNotice>> = BTreeMap::new();
-        let mut each: BTreeSet<(&str, &PathBuf)> = BTreeSet::new();
-        for (folder, mount) in &self.placed {
+        let mut each: BTreeSet<(&str, u64)> = BTreeSet::new();
+        for (folder, device) in &self.placed {
             if self
                 .read
-                .get(mount)
+                .get(device)
                 .is_some_and(|read| read.pressure.is_on())
-                && each.insert((folder.ws.as_str(), mount))
+                && each.insert((folder.ws.as_str(), *device))
             {
                 notices
                     .entry(folder.ws.clone())
                     .or_default()
                     .push(DiskNotice {
-                        mount: mount.display().to_string(),
+                        mount: self.name(*device),
                     });
             }
         }
         Seen { disks, notices }
+    }
+
+    /// The name the window shows for the filesystem on `device`.
+    fn name(&self, device: u64) -> String {
+        self.names
+            .get(&device)
+            .map(|name| name.display().to_string())
+            .unwrap_or_default()
     }
 }

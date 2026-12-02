@@ -84,10 +84,22 @@ fn free_space_is_read_after_each_event_and_every_sixty_seconds_while_shown() {
 #[test]
 fn reading_free_space_starts_no_process() {
     let dir = tempfile::tempdir().unwrap();
+    // The control: the scope counts a program started in it, so a zero below is a count.
+    let ((), control) = counting::counted(|| {
+        let scope = counting::carried();
+        scope.enter(|| {
+            purlis_core::forklock::output(&mut std::process::Command::new("true"))
+                .expect("true runs");
+        });
+    });
+    assert_eq!(control.started, 1, "the control's one program");
+
+    // Both halves of a reading: naming the filesystem and reading its free space.
     let ((), tally) = counting::counted(|| {
         let scope = counting::carried();
         scope.enter(|| {
-            let (free, size) = purlis_core::measure::volume::free(dir.path()).expect("read");
+            let mount = purlis_core::measure::volume::mount(dir.path()).expect("named");
+            let (free, size) = purlis_core::measure::volume::free(&mount.name).expect("read");
             assert!(free <= size);
         });
     });

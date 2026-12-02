@@ -146,10 +146,22 @@ pub trait Measure: Send + Sync {
 /// folder is on, and [`disks::Disks`] reads each one's free space once per reading.
 pub trait Volume: Send + Sync {
     fn free(&self, at: &Path) -> io::Result<(u64, u64)>;
-    /// **The mount point of the filesystem holding `at`**: what two folders on one disk share.
-    /// The real one walks up from `at` with `lstat` alone ([`volume::mount`]), so it starts no
+    /// **The filesystem holding `at`**: what two folders on one disk share however they are
+    /// reached. The real one reads `lstat` and `statfs` ([`volume::mount`]), so it starts no
     /// process.
-    fn mount(&self, at: &Path) -> io::Result<PathBuf>;
+    fn mount(&self, at: &Path) -> io::Result<Mount>;
+}
+
+/// **A filesystem, as [`Volume::mount`] names it** (R-255): its device, which every folder on
+/// it shares however it is reached (a firmlink, a bind mount), and the one name the window
+/// shows for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mount {
+    /// The device: `st_dev`, the same for every path on the filesystem.
+    pub device: u64,
+    /// Where it is mounted: `statfs`'s `f_mntonname` on macOS (`/System/Volumes/Data`), else
+    /// the topmost folder on the device above the path.
+    pub name: PathBuf,
 }
 
 /// **One folder, measured** (R-244): its whole figure, and each build output's.
@@ -334,8 +346,11 @@ impl Volume for FixedVolume {
     }
 
     /// One disk: every path is on the filesystem mounted at `/`.
-    fn mount(&self, _: &Path) -> io::Result<PathBuf> {
-        Ok(PathBuf::from("/"))
+    fn mount(&self, _: &Path) -> io::Result<Mount> {
+        Ok(Mount {
+            device: 0,
+            name: PathBuf::from("/"),
+        })
     }
 }
 
@@ -353,6 +368,8 @@ pub struct Volumes {
 #[derive(Debug)]
 struct FakeDisk {
     mount: PathBuf,
+    /// Other folders that reach this disk, as a firmlink or a bind mount does.
+    also: Vec<PathBuf>,
     free: u64,
     size: u64,
     unreadable: bool,
@@ -371,11 +388,20 @@ impl Volumes {
     pub fn disk(self, mount: &Path, free: u64, size: u64) -> Volumes {
         self.held().push(FakeDisk {
             mount: mount.to_path_buf(),
+            also: Vec::new(),
             free,
             size,
             unreadable: false,
             reads: 0,
         });
+        self
+    }
+
+    /// With `root` reaching the disk mounted at `mount` too: one filesystem, two folders a walk
+    /// up stops at (macOS's `/Users` and `/private/tmp` on its Data volume, a bind mount).
+    #[must_use]
+    pub fn also(self, root: &Path, mount: &Path) -> Volumes {
+        self.with(mount, |disk| disk.also.push(root.to_path_buf()));
         self
     }
 
@@ -406,14 +432,20 @@ impl Volumes {
         }
     }
 
-    /// The index of the disk holding `at`: the one mounted deepest above it.
-    fn holding(disks: &[FakeDisk], at: &Path) -> io::Result<usize> {
+    /// The index of the disk holding `at`, and the root it is reached by: the one deepest above
+    /// it.
+    fn holding(disks: &[FakeDisk], at: &Path) -> io::Result<(usize, PathBuf)> {
         disks
             .iter()
             .enumerate()
-            .filter(|(_, disk)| at.starts_with(&disk.mount))
-            .max_by_key(|(_, disk)| disk.mount.components().count())
-            .map(|(n, _)| n)
+            .flat_map(|(n, disk)| {
+                std::iter::once(&disk.mount)
+                    .chain(&disk.also)
+                    .map(move |root| (n, root))
+            })
+            .filter(|(_, root)| at.starts_with(root))
+            .max_by_key(|(_, root)| root.components().count())
+            .map(|(n, root)| (n, root.clone()))
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "on no disk of the fake"))
     }
 }
@@ -422,7 +454,7 @@ impl Volumes {
 impl Volume for Volumes {
     fn free(&self, at: &Path) -> io::Result<(u64, u64)> {
         let mut disks = self.held();
-        let n = Self::holding(&disks, at)?;
+        let (n, _) = Self::holding(&disks, at)?;
         let disk = &mut disks[n];
         disk.reads += 1;
         if disk.unreadable {
@@ -431,8 +463,13 @@ impl Volume for Volumes {
         Ok((disk.free, disk.size))
     }
 
-    fn mount(&self, at: &Path) -> io::Result<PathBuf> {
+    /// The disk's index is its device, and the folder it was mounted at its one name.
+    fn mount(&self, at: &Path) -> io::Result<Mount> {
         let disks = self.held();
-        Self::holding(&disks, at).map(|n| disks[n].mount.clone())
+        let (n, _) = Self::holding(&disks, at)?;
+        Ok(Mount {
+            device: n as u64,
+            name: disks[n].mount.clone(),
+        })
     }
 }

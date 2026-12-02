@@ -38,7 +38,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use super::disks::{Disks, Seen};
 use super::queue::Queue;
 use super::sizes::Sizes;
-use super::{Measure, Volume};
+use super::{Measure, Mount, Volume};
 use crate::forge::budget::Time;
 use crate::forklock::counting::Carried;
 use crate::reposmodel::Size;
@@ -402,7 +402,7 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
                     // Kept where it is a disk that holds folders; the 60 s read keeps its time.
                     if let Ok(mount) = built.volume.mount(&at) {
                         let mut kept = lock(&shared.kept);
-                        if kept.disks.heard(&mount, answer, wall(time)) {
+                        if kept.disks.heard(mount.device, answer, wall(time)) {
                             telling.owed = true;
                         }
                         queue.set_pressure(kept.disks.under_pressure());
@@ -494,7 +494,7 @@ fn wall(time: &dyn Time) -> jiff::Timestamp {
 }
 
 /// **Names the filesystem of each of `folders`**, by [`Volume::mount`]: those it can name.
-fn place(built: &Built, folders: &[Folder]) -> Vec<(Folder, PathBuf)> {
+fn place(built: &Built, folders: &[Folder]) -> Vec<(Folder, Mount)> {
     folders
         .iter()
         .filter_map(|folder| {
@@ -532,15 +532,12 @@ fn read_disks(built: &Built, shared: &Shared, queue: &mut Queue, telling: &mut T
     let any = !mounts.is_empty();
     let answers: Vec<_> = mounts
         .into_iter()
-        .map(|mount| {
-            let answer = built.volume.free(&mount);
-            (mount, answer)
-        })
+        .map(|(device, name)| (device, built.volume.free(&name)))
         .collect();
     let at = wall(&*built.time);
     let mut kept = lock(&shared.kept);
-    for (mount, answer) in answers {
-        if kept.disks.heard(&mount, answer, at) {
+    for (device, answer) in answers {
+        if kept.disks.heard(device, answer, at) {
             telling.owed = true;
         }
     }
