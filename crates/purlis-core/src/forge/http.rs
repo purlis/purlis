@@ -280,7 +280,7 @@ impl Http {
         let (method, url, body) = self.request_of(call)?;
         let conditional = method == http::Method::GET;
         let stored = match (&self.etags, conditional && ask) {
-            (Some(store), true) => store.get(call.path()),
+            (Some(store), true) => store.get(&stored_key(call)),
             _ => None,
         };
         let token = self.tokens.token().map_err(|e| e.to_string())?;
@@ -404,7 +404,7 @@ impl Http {
         {
             let whole = call.conditional.keep_body;
             store.put(
-                call.path(),
+                &stored_key(call),
                 Stored {
                     etag: etag.to_string(),
                     link: reply.header("link").map(str::to_string),
@@ -418,6 +418,17 @@ impl Http {
             );
         }
         Ok(Sent::Reply(reply))
+    }
+}
+
+/// **The key `call`'s answer is kept under**: its path and query, and a tag-only read's apart
+/// from a whole one's, so a read that wants the body never finds a tag kept alone, and a
+/// tag-only read never takes a whole read's entry for its own.
+fn stored_key(call: &Call) -> String {
+    if call.conditional.keep_body {
+        call.path().to_owned()
+    } else {
+        format!("{} (tag only)", call.path())
     }
 }
 

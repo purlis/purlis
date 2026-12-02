@@ -183,7 +183,7 @@ impl MergeWatches {
             if with_folders.contains(repo.as_str()) {
                 self.watch_clone(at);
             } else {
-                self.forget_clone(&at);
+                self.unwatch_clone(&at);
             }
         }
     }
@@ -227,7 +227,7 @@ impl MergeWatches {
     }
 
     /// Watch clone `at` no more. Its repo stays watched while another clone reads it.
-    pub(crate) fn forget_clone(&self, at: &CloneAt) {
+    pub(crate) fn unwatch_clone(&self, at: &CloneAt) {
         let mut inner = lock(&self.inner);
         let Some(Some(key)) = inner.clones.remove(at) else {
             return;
@@ -246,7 +246,7 @@ impl MergeWatches {
         if empty {
             let gone = inner.watches.remove(&key.account);
             drop(inner);
-            // Joined outside the lock.
+            // Told to stop outside the lock; its thread is not joined (see `MergeWatch`).
             drop(gone);
         }
     }
@@ -264,7 +264,7 @@ impl MergeWatches {
         inner.caches.remove(plane);
         drop(inner);
         for at in clones {
-            self.forget_clone(&at);
+            self.unwatch_clone(&at);
         }
     }
 
@@ -483,6 +483,8 @@ fn watching(shared: &Shared) {
     };
     loop {
         let shown = (parts.shown)();
+        // Read before the lock: the meter may read a file, and a focus or prompt must not wait.
+        let usage = parts.lists.usage(&shared.account);
         let (due, next, seen) = {
             let mut state = lock(&shared.state);
             if state.stopped {
@@ -492,12 +494,7 @@ fn watching(shared: &Shared) {
             let focus = if shown { state.focus } else { Focus::Hidden };
             let wall = parts.time.wall() / 1_000;
             let now = shared.now();
-            let every = poll::interval(
-                focus,
-                state.poller.len(),
-                &parts.lists.usage(&shared.account),
-                wall,
-            );
+            let every = poll::interval(focus, state.poller.len(), &usage, wall);
             let due = state.poller.due(now, every);
             let due: Vec<(WatchKey, Asking)> = due
                 .into_iter()
@@ -521,6 +518,14 @@ fn watching(shared: &Shared) {
             enter(&mut || read = parts.lists.closed(&key, &caller, asking));
             {
                 let mut state = lock(&shared.state);
+                if state.stopped {
+                    // Let go of while it read: nobody is told.
+                    return;
+                }
+                if !state.poller.keys().any(|one| *one == key) {
+                    // Forgotten while it read: neither kept as read nor told.
+                    continue;
+                }
                 if read.is_ok() {
                     state.read.insert(key.clone());
                 } else {
