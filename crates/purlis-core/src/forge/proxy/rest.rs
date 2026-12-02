@@ -29,7 +29,12 @@ fn matches(rel: &[String], pattern: &[&str]) -> bool {
 /// Segments after which what follows is a file path or a ref name, not the forge's own words.
 fn free_form_from(rel: &[String]) -> usize {
     match rel {
-        [first, ..] if first.eq_ignore_ascii_case("contents") => 1,
+        // A compare's base and head are branch names, which may hold a `/` (#8621).
+        [first, ..]
+            if first.eq_ignore_ascii_case("contents") || first.eq_ignore_ascii_case("compare") =>
+        {
+            1
+        }
         [first, second, ..]
             if first.eq_ignore_ascii_case("repository")
                 && (second.eq_ignore_ascii_case("files")
@@ -696,14 +701,15 @@ fn head_is_owned(
 }
 
 /// A compare head or base written `owner:branch` or `owner/repo:branch` reaches that fork's
-/// objects: refused unless it names the recorded repo's owner.
+/// objects: refused unless it names the recorded repo's owner. On GitHub the two sides are all
+/// that follows `compare/`, joined back with `/`: a branch's name may hold one (#8621).
 fn compare_is_own(kind: Kind, rel: &[String], target: &Target, repo: &AllowedRepo) -> bool {
     match kind {
-        Kind::GitHub => rel.get(1).is_none_or(|spec| {
-            spec.split("...")
-                .flat_map(|side| side.split(".."))
-                .all(|side| side_is_own(side, repo))
-        }),
+        Kind::GitHub => rel[1..]
+            .join("/")
+            .split("...")
+            .flat_map(|side| side.split(".."))
+            .all(|side| side_is_own(side, repo)),
         Kind::GitLab => target.query.iter().all(|(k, v)| {
             !k.eq_ignore_ascii_case("from_project_id")
                 || repo.project_id.is_some_and(|id| id.to_string() == *v)
@@ -738,7 +744,7 @@ fn read_allowed(kind: Kind, rel: &[String], target: &Target, repo: &AllowedRepo)
     match kind {
         Kind::GitHub => match first.as_str() {
             "pulls" | "issues" | "commits" => listed(GITHUB_READS),
-            "compare" => rel.len() <= 2 && compare_is_own(kind, rel, target, repo),
+            "compare" => compare_is_own(kind, rel, target, repo),
             "branches" | "contents" | "readme" | "languages" | "contributors" | "labels"
             | "milestones" | "tags" | "releases" | "check-runs" | "check-suites" | "statuses"
             | "status" => true,

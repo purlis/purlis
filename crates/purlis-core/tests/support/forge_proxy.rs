@@ -400,6 +400,20 @@ pub fn is_refused(outcome: &Outcome, reason: purlis_core::forge::proxy::Refusal)
     matches!(outcome, Outcome::Refused(r) if *r == reason)
 }
 
+/// Whether a GraphQL document was refused for what it asks: another repo's, not carried, or not
+/// one document (#8569). Which of the three each shape earns is pinned in
+/// `a_chats_forge_proxy_carries_read_only_requests_scoped_to_its_own_repo`.
+pub fn is_refused_for_its_document(outcome: &Outcome) -> bool {
+    use purlis_core::forge::proxy::Refusal;
+    [
+        Refusal::GraphqlOtherRepo,
+        Refusal::GraphqlFieldNotCarried,
+        Refusal::GraphqlParse,
+    ]
+    .into_iter()
+    .any(|reason| is_refused(outcome, reason))
+}
+
 /// The `Content-Type` a client would send with `body`: JSON, a form, or git's own for a push.
 fn content_type_for(target: &str, body: &[u8]) -> Option<&'static str> {
     if body.is_empty() {
