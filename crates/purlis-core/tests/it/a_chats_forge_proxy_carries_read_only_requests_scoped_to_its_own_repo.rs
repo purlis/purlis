@@ -295,6 +295,10 @@ fn an_argument_or_an_input_key_given_twice_is_refused() {
         r#"mutation{updateIssue(input:{id:"I_kwDO_2",labelIds:["LA_x"],labelIds:null}){clientMutationId}}"#,
         r#"mutation{updateIssue(input:{id:"I_kwDO_2",title:"a",body:"b",title:"c"}){clientMutationId}}"#,
         r#"query($i:UpdateIssueInput={id:"I_kwDO_2",id:"I_other"}){repository(owner:"acme",name:"app"){id}}"#,
+        // A byte-order mark, which the parser skips as white space, between a key and its colon.
+        "{repository(owner:\"acme\",name:\"app\",owner\u{feff}:\"evil\"){id}}",
+        "mutation{addComment(input:{subjectId:\"I_other\",body:\"x\",subjectId\u{feff}:\"I_kwDO_2\"}){clientMutationId}}",
+        "query($o:String=\"acme\",$o\u{feff}:String=\"evil\"){repository(owner:$o,name:\"app\"){id}}",
     ] {
         let out = query(&s, q);
         assert!(is_refused(&out, Refusal::GraphqlParse), "{q}: {out:?}");

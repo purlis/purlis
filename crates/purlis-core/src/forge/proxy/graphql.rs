@@ -865,11 +865,14 @@ fn end_of_string(bytes: &[u8], at: usize) -> usize {
     bytes.len()
 }
 
-/// The next byte at or after `at` that is not ignored: white space, a comma, a comment.
+/// The next byte at or after `at` that is not ignored: white space, a comma, a comment, or a
+/// byte-order mark, which the parser skips as white space anywhere, so a key written
+/// `owner<U+FEFF>:` is still counted as a key.
 fn next_significant(bytes: &[u8], mut at: usize) -> Option<u8> {
     while at < bytes.len() {
         match bytes[at] {
             b' ' | b'\t' | b'\n' | b'\r' | b',' => at += 1,
+            0xEF if bytes.get(at + 1..at + 3) == Some(&[0xBB, 0xBF][..]) => at += 3,
             b'#' => at = end_of_comment(bytes, at),
             other => return Some(other),
         }
