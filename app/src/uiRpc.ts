@@ -210,7 +210,8 @@ export const commands = {
 	reposModel: (plane: PlaneId) => typedError<ReposModel, string>(__TAURI_INVOKE("repos_model", { plane })),
 	/**
 	 *  **The window closed `plane`'s Repos view** (V3, #8135; R-305): it is sent the view's event
-	 *  no longer, until it asks [`repos_model`] again. In memory, under `Viewers`' lock. It does
+	 *  no longer, until it asks [`repos_model`] again, and where no window holds it now its
+	 *  sweeper asks the StateCache nothing (M5, R-281, D28.21). In memory, under `Viewers`' lock. It does
 	 *  not wait for an ask still out: [`repos_model`] answers off the window's thread and this on
 	 *  it, so a close sent at once could land first. The window sends it once its last ask settled.
 	 */
