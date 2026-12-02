@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796217850309,
+  "lastUpdate": 1796220435497,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -5660,6 +5660,78 @@ window.BENCHMARK_DATA = {
             "value": 40,
             "unit": "ms",
             "extra": "median of 10 switches: 40, 47, 39, 39, 44, 42, 40, 40, 44, 40 ms; worst 47 ms; commit 7a7b4c40106293a7ef2f09a63080db352ede4686, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b1335f827d6c3c7f4895f7da7ea027df1657a926",
+          "message": "A chat runs a listed workflow on its own branch; a dropped one is refused at once (#8381) (#8641)\n\n* A chat runs an existing workflow on a branch it owns (#8381)\n\nGitHub's workflow_dispatch (POST actions/workflows/{id|file}/dispatches)\nwas refused as administration. By the person's ruling of 2026-12-01 it is\ncarried only when the body's ref is a branch the chat owns, decided as\nupdate-branch decides a head: the forge's tip now equals the chat's\nowned-tip record, or the chat holds the branch in a folder of its own\n(held-head rule). The default branch, a protected branch, a fork, a tag,\na SHA and a missing ref are each refused, and Refusal::WorkflowDispatch\nnames which. Inputs pass through unchanged. repository_dispatch stays\nadministration; GitLab's pipeline trigger is refused as a separate\nquestion and still counted as a request purlis doesn't carry.\n\nObjectRepo gains branch_tip, answered in the app by GraphQL ref lookup,\nfail closed. Class::WorkflowDispatch is the M81 ci.dispatch operation.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8RJR22YCM2GSVDAGG6496ZJ\nPurlis-Persona: steward\n\n* Only workflows the project lists may be dispatched; send the ref as refs/heads/<branch> (#8381)\n\nA chat's workflow_dispatch is carried only for a workflow named by file in the\nproject's committed [workflow_dispatch] list for that repo, read as [policy] is:\nfrom HEAD, and never more than the person accepted (an addition waits for the\npress). A numeric workflow id, and a name with a slash, an encoded slash or ..,\nare refused. The ref is forwarded as refs/heads/<branch> (review notes N1, N2).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SED2W13PC3QGQPD69FTZ2D\nPurlis-Persona: steward\n\n* fmt, and a test that puts policy = 3 at the top level (#8381)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SED2W13PC3QGQPD69FTZ2D\nPurlis-Persona: steward\n\n* A workflow dropped from the list is refused at the next dispatch, in a running chat too (#8381)\n\nThe route read [workflow_dispatch] once when a chat started and froze it in\nAllowedRepo, so a chat already running could still dispatch a workflow the\nperson had dropped. The proxy now asks a DispatchableWorkflows source at\nevery dispatch, as it asks tips, the pin and the merge stance; the app backs\nit with enforcement::dispatchable_workflows_in_force, which fails closed.\n\nAlso: the table is [workflow_dispatch] in the docs comments; examples use\nstories.yml (ci.yml has no workflow_dispatch trigger); plane-format and the\nADR say inputs pass through and dispatch-only jobs need reading too; Missing\nand GitLab get refusal words of their own.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TWWFD9XRD3R7XP6KF6S8QB\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T12:29:41Z",
+          "tree_id": "0791a36fc67a5f7c1ef9a031cf71a64ac81cd47d",
+          "url": "https://github.com/purlis/purlis/commit/b1335f827d6c3c7f4895f7da7ea027df1657a926"
+        },
+        "date": 1796220425164,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 59, 43, 41, 37, 39, 42, 41, 39, 38, 44 ms; worst 59 ms; commit b1335f827d6c3c7f4895f7da7ea027df1657a926, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 46, 43, 44, 43, 45, 43, 43, 44, 44 ms; worst 54 ms; commit b1335f827d6c3c7f4895f7da7ea027df1657a926, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 51, 47, 51, 48, 52, 45, 52, 67, 51 ms; worst 67 ms; commit b1335f827d6c3c7f4895f7da7ea027df1657a926, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 54, 51, 48, 49, 51, 49, 49, 52, 54 ms; worst 54 ms; commit b1335f827d6c3c7f4895f7da7ea027df1657a926, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 42, 44, 40, 43, 41, 43, 41, 41 ms; worst 46 ms; commit b1335f827d6c3c7f4895f7da7ea027df1657a926, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 40, 39, 38, 37, 39, 38, 38, 38, 37 ms; worst 40 ms; commit b1335f827d6c3c7f4895f7da7ea027df1657a926, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 42, 39, 45, 39, 44, 42, 44, 39, 44 ms; worst 45 ms; commit b1335f827d6c3c7f4895f7da7ea027df1657a926, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 38, 43, 42, 43, 42, 40, 42, 46, 41 ms; worst 46 ms; commit b1335f827d6c3c7f4895f7da7ea027df1657a926, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
