@@ -15,7 +15,7 @@
 //! **Never used for `bytes_freed`** (C56): other programs move free space too.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The free bytes and the size of the filesystem holding `at`.
 #[cfg(target_os = "macos")]
@@ -41,6 +41,35 @@ pub fn free(at: &Path) -> io::Result<(u64, u64)> {
 /// The free bytes and the size of the filesystem holding `at`: not read on Windows before G1.
 #[cfg(not(unix))]
 pub fn free(at: &Path) -> io::Result<(u64, u64)> {
+    let _ = at;
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "free space is not read on Windows yet",
+    ))
+}
+
+/// **The mount point of the filesystem holding `at`** (R-255): `at` made whole, then walked up
+/// while each parent is on the same device, by `lstat` alone. It starts no process and reads no
+/// mount table; the topmost folder on `at`'s device is the mount point.
+#[cfg(unix)]
+pub fn mount(at: &Path) -> io::Result<PathBuf> {
+    use std::os::unix::fs::MetadataExt as _;
+    let at = std::fs::canonicalize(at)?;
+    let device = std::fs::symlink_metadata(&at)?.dev();
+    let mut mount = at.as_path();
+    while let Some(parent) = mount.parent() {
+        if std::fs::symlink_metadata(parent)?.dev() != device {
+            break;
+        }
+        mount = parent;
+    }
+    Ok(mount.to_path_buf())
+}
+
+/// The mount point of the filesystem holding `at`: not read on Windows before G1, as
+/// [`free`] is not.
+#[cfg(not(unix))]
+pub fn mount(at: &Path) -> io::Result<PathBuf> {
     let _ = at;
     Err(io::Error::new(
         io::ErrorKind::Unsupported,

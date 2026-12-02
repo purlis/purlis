@@ -23,6 +23,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+pub mod disks;
 pub mod du;
 pub mod queue;
 pub mod sizes;
@@ -140,8 +141,15 @@ pub trait Measure: Send + Sync {
 /// filesystem holding `at`. The real one is the app's, over [`volume::free`]; [`FixedVolume`] is
 /// the test fake. **Never used for `bytes_freed`** (C56): a Removed line's freed bytes are
 /// measured, not read off the disk's free space, which other programs move too.
+///
+/// **Read per filesystem, never per folder** (R-255): [`Volume::mount`] names the filesystem a
+/// folder is on, and [`disks::Disks`] reads each one's free space once per reading.
 pub trait Volume: Send + Sync {
     fn free(&self, at: &Path) -> io::Result<(u64, u64)>;
+    /// **The mount point of the filesystem holding `at`**: what two folders on one disk share.
+    /// The real one walks up from `at` with `lstat` alone ([`volume::mount`]), so it starts no
+    /// process.
+    fn mount(&self, at: &Path) -> io::Result<PathBuf>;
 }
 
 /// **One folder, measured** (R-244): its whole figure, and each build output's.
@@ -323,5 +331,108 @@ impl Volume for FixedVolume {
             .figures
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner))
+    }
+
+    /// One disk: every path is on the filesystem mounted at `/`.
+    fn mount(&self, _: &Path) -> io::Result<PathBuf> {
+        Ok(PathBuf::from("/"))
+    }
+}
+
+/// **The test `Volume` of several disks** (D3, R-255): each disk is mounted at a folder it was
+/// given, holds every path under it, and answers its own free space and size, so a test can put
+/// two workspaces on two filesystems and meet 50 GB, 10% and 15 GB on each. It counts each
+/// read of free space, and a disk set unreadable answers an error.
+#[cfg(any(test, feature = "e2e-clock"))]
+#[derive(Debug, Default)]
+pub struct Volumes {
+    disks: std::sync::Mutex<Vec<FakeDisk>>,
+}
+
+#[cfg(any(test, feature = "e2e-clock"))]
+#[derive(Debug)]
+struct FakeDisk {
+    mount: PathBuf,
+    free: u64,
+    size: u64,
+    unreadable: bool,
+    reads: usize,
+}
+
+#[cfg(any(test, feature = "e2e-clock"))]
+impl Volumes {
+    /// No disk: every path is on none.
+    pub fn new() -> Volumes {
+        Volumes::default()
+    }
+
+    /// With a disk mounted at `mount`, `free` of `size` bytes free.
+    #[must_use]
+    pub fn disk(self, mount: &Path, free: u64, size: u64) -> Volumes {
+        self.held().push(FakeDisk {
+            mount: mount.to_path_buf(),
+            free,
+            size,
+            unreadable: false,
+            reads: 0,
+        });
+        self
+    }
+
+    /// Sets the free bytes the disk at `mount` answers from now on.
+    pub fn set_free(&self, mount: &Path, free: u64) {
+        self.with(mount, |disk| disk.free = free);
+    }
+
+    /// Whether the disk at `mount` answers an error from now on.
+    pub fn unreadable(&self, mount: &Path, unreadable: bool) {
+        self.with(mount, |disk| disk.unreadable = unreadable);
+    }
+
+    /// How many times free space was read, on every disk.
+    pub fn reads(&self) -> usize {
+        self.held().iter().map(|disk| disk.reads).sum()
+    }
+
+    fn held(&self) -> std::sync::MutexGuard<'_, Vec<FakeDisk>> {
+        self.disks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn with(&self, mount: &Path, change: impl FnOnce(&mut FakeDisk)) {
+        if let Some(disk) = self.held().iter_mut().find(|disk| disk.mount == mount) {
+            change(disk);
+        }
+    }
+
+    /// The index of the disk holding `at`: the one mounted deepest above it.
+    fn holding(disks: &[FakeDisk], at: &Path) -> io::Result<usize> {
+        disks
+            .iter()
+            .enumerate()
+            .filter(|(_, disk)| at.starts_with(&disk.mount))
+            .max_by_key(|(_, disk)| disk.mount.components().count())
+            .map(|(n, _)| n)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "on no disk of the fake"))
+    }
+}
+
+#[cfg(any(test, feature = "e2e-clock"))]
+impl Volume for Volumes {
+    fn free(&self, at: &Path) -> io::Result<(u64, u64)> {
+        let mut disks = self.held();
+        let n = Self::holding(&disks, at)?;
+        let disk = &mut disks[n];
+        disk.reads += 1;
+        if disk.unreadable {
+            return Err(io::Error::other("the fake disk is set unreadable"));
+        }
+        Ok((disk.free, disk.size))
+    }
+
+    fn mount(&self, at: &Path) -> io::Result<PathBuf> {
+        let disks = self.held();
+        Self::holding(&disks, at).map(|n| disks[n].mount.clone())
     }
 }

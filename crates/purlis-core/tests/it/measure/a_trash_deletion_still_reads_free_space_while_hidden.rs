@@ -27,6 +27,10 @@ impl Volume for Counted {
         self.0.fetch_add(1, Ordering::SeqCst);
         Ok((38_000_000_000, 500_000_000_000))
     }
+
+    fn mount(&self, _: &Path) -> io::Result<std::path::PathBuf> {
+        Ok("/".into())
+    }
 }
 
 #[test]

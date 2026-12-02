@@ -254,6 +254,11 @@ impl Worker {
             .collect()
     }
 
+    /// **The disks holding this project's folders**, as last read (D3, R-255).
+    pub fn disks(&self) -> super::disks::Seen {
+        super::disks::Seen::default()
+    }
+
     /// Steps by one with each folder measured.
     pub fn generation(&self) -> u64 {
         lock(&self.shared.kept).generation
