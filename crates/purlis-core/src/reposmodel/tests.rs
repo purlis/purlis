@@ -1623,6 +1623,31 @@ fn a_row(repo: &str, n: usize, state: FolderState) -> FolderRow {
     }
 }
 
+/// **A stale row leaves every size total unknown, as a row not read yet does** (D28.23, M5):
+/// a kept reading may turn out to be removing or set aside once the open sweep reads it again,
+/// so one stale Finished row makes `can_go` and `bytes` unknown, whatever its kept size. It is
+/// still counted in the state it is drawn in.
+#[test]
+fn a_stale_row_leaves_can_go_and_bytes_unknown() {
+    let fresh = sized(a_row("api", 0, FolderState::Finished(proposed())), 1.0);
+    let (_, read) = tally(std::slice::from_ref(&fresh), &|_| false);
+    assert_eq!(
+        read.can_go,
+        Some(GB),
+        "the control: a read row's size can go"
+    );
+    assert_eq!(read.bytes, Some(GB));
+
+    let mut kept = sized(a_row("api", 1, FolderState::Finished(proposed())), 1.0);
+    kept.stale = true;
+    let (counts, totals) = tally(&[fresh, kept], &|_| false);
+    assert_eq!(totals.can_go, None, "one stale Finished row: {totals:?}");
+    assert_eq!(totals.can_go_finished, None, "{totals:?}");
+    assert_eq!(totals.bytes, None, "{totals:?}");
+    assert_eq!(counts.finished, 2, "counted in the state it is drawn in");
+    assert_eq!(totals.folders, 2);
+}
+
 #[test]
 fn a_folder_not_read_yet_is_left_out_of_counts_and_totals() {
     let rows: Vec<FolderRow> = (0..133)

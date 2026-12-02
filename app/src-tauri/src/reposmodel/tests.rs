@@ -446,6 +446,7 @@ fn a_row_carries_the_size_its_worker_measured_and_a_mid_turn_folder_is_out_of_ca
     let unfinished = Answer {
         answer: Err(Kept::Not(purlis_core::finished::NotFinished::Ahead)),
         at,
+        stale: false,
     };
     let seen = Seen {
         workspaces: vec!["alpha".to_owned()],
