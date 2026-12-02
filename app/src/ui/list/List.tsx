@@ -285,7 +285,11 @@ export function useCollectionElement<E extends HTMLElement>(
   return useMemo(() => mergeRefs<E>(says, given ?? null), [says, given]);
 }
 
-/** **`aria-busy` on a list's element** while `busy`, which React Aria's grid drops. */
+/**
+ * **`aria-busy` on a list's element** while `busy`, which React Aria's grid drops. A change of
+ * `busy` hands the refs around it the element again, which costs nothing a list that does not
+ * tell its group at its top (`onGroupAtTop`) would notice: busy changes once, as a read ends.
+ */
 function useBusy<E extends HTMLElement>(busy: boolean, given: Ref<E> | undefined) {
   const says = useCallback(
     (element: E | null) => {

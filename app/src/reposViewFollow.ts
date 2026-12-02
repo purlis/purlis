@@ -23,8 +23,11 @@ import type { FolderRow, ReposModel, ReposModelChanged } from "./bindings";
 export type Following = {
   /** The model as last applied, its rows in place; none before the first answer. */
   model: ReposModel | undefined;
-  /** Whether a `repos_model` ask is out. */
+  /** Whether the view waits for a whole model: from mount, after a gap, or after an ask
+   *  failed, until an answer comes. */
   asking: boolean;
+  /** Whether a `repos_model` ask is out now. After one fails, none is, until an event comes. */
+  out: boolean;
   /** Events heard while it is, in the order they came. */
   held: ReposModelChanged[];
 };
@@ -33,7 +36,7 @@ export type Following = {
 export type Step = { following: Following; ask: boolean };
 
 /** **At mount**: nothing held, and the first ask out. */
-export const ASKING: Following = { model: undefined, asking: true, held: [] };
+export const ASKING: Following = { model: undefined, asking: true, out: true, held: [] };
 
 /** **The model answered**: it, with each held event after its `generation` applied in turn. */
 export function answered(following: Following, answer: ReposModel): Step {
@@ -41,20 +44,32 @@ export function answered(following: Following, answer: ReposModel): Step {
   for (const event of following.held) {
     if (event.generation <= model.generation) continue;
     if (event.generation !== model.generation + 1)
-      return { following: { model, asking: true, held: [] }, ask: true };
+      return { following: { model, asking: true, out: true, held: [] }, ask: true };
     model = applied(model, event);
   }
-  return { following: { model, asking: false, held: [] }, ask: false };
+  return { following: { model, asking: false, out: false, held: [] }, ask: false };
+}
+
+/**
+ * **The ask failed** (the project still opening, say): nothing held is kept, since none of it
+ * can be placed without a model, and the next event asks again, as a gap would. The view stays
+ * as it was, busy before its first answer.
+ */
+export function failed(following: Following): Following {
+  return { ...following, out: false, held: [] };
 }
 
 /** **An event was heard** for this view's plane. */
 export function heard(following: Following, event: ReposModelChanged): Step {
   const { model } = following;
-  if (following.asking || model === undefined)
-    return { following: { ...following, held: [...following.held, event] }, ask: false };
+  if (following.asking || model === undefined) {
+    // With no ask out (the last one failed), this event is the reason to ask again.
+    const ask = !following.out;
+    return { following: { ...following, out: true, held: [...following.held, event] }, ask };
+  }
   if (event.generation <= model.generation) return { following, ask: false };
   if (event.generation !== model.generation + 1)
-    return { following: { model, asking: true, held: [] }, ask: true };
+    return { following: { model, asking: true, out: true, held: [] }, ask: true };
   return { following: { ...following, model: applied(model, event) }, ask: false };
 }
 
@@ -64,7 +79,12 @@ const keyOf = (workspace: string, id: string) => `${workspace}\u0000${id}`;
  * **`model` with `event` applied**: its head in place of everything that is not a row, each
  * repo keeping its rows, then the rows gone taken out and the rows upserted put in: in their
  * place where the row was there, else at the end of its repo. A row the event does not name is
- * the same object as before, so the view draws only the rows that moved.
+ * the same object as before, so the view draws only the rows that moved. A new row goes at its
+ * repo's end, not where a fresh ask would place it: V3's list has no order of its own, and U1's
+ * groups sort the rows they draw.
+ *
+ * The generation never starts again while the window lives: it is one counter per plane, kept
+ * outside the emitter, so a project held again continues it (D28.18).
  */
 export function applied(model: ReposModel, event: ReposModelChanged): ReposModel {
   const gone = new Set(event.rows_gone.map((row) => keyOf(row.workspace, row.id)));
@@ -91,9 +111,9 @@ export function applied(model: ReposModel, event: ReposModelChanged): ReposModel
         });
       return { ...repo, folders };
     });
-    for (const { workspace, row } of event.rows_upserted) {
-      const key = keyOf(workspace, row.id);
-      if (workspace !== ws.workspace) continue;
+    // Once each, by its last state: the map holds one row per key.
+    for (const [key, row] of upserted) {
+      if (!key.startsWith(keyOf(ws.workspace, ""))) continue;
       if (placed.has(key) && repos.some((r) => r.folders.includes(row))) continue;
       const home = repos.find((r) => r.repo === row.repo);
       if (home !== undefined) home.folders = [...home.folders, row];

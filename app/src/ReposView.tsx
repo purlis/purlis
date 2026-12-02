@@ -14,7 +14,7 @@ import {
 } from "./bindings";
 import { counted } from "./dispatches";
 import { listen, untilStopped } from "./here";
-import { ASKING, answered, heard, type Following, type Step } from "./reposViewFollow";
+import { ASKING, answered, failed, heard, type Following, type Step } from "./reposViewFollow";
 import { askSettingsLink } from "./settings/links";
 import { Button } from "./ui/button/Button";
 import { EmptyState } from "./ui/empty-state/EmptyState";
@@ -51,7 +51,8 @@ function ReposOf({ plane, workspace }: { plane: PlaneId; workspace: string }) {
   const busy = model === undefined || reading !== undefined;
   const folders = ws?.repos.flatMap((repo) => repo.folders) ?? [];
 
-  if (!busy && ws !== undefined && ws.repos.length === 0) {
+  // A workspace the model does not name has no repos the core reads.
+  if (!busy && (ws === undefined || ws.repos.length === 0)) {
     return (
       <EmptyState
         variant="panel"
@@ -124,7 +125,7 @@ export function nameOf(row: FolderRow): string {
     row.title ||
     row.branch ||
     (row.path
-      ?.split("/")
+      ?.split(/[\\/]/)
       .filter((part) => part !== "")
       .at(-1) ??
       row.id)
@@ -154,7 +155,7 @@ const ReposRow = memo(function ReposRow({ row }: { row: FolderRow }) {
  * **The model of `plane`, followed** (for one `plane` only: `ReposView` keys it): asked once the view listens for its event, so no event
  * falls between the answer and the listener, then kept by each event in order
  * (`reposViewFollow.ts`). `undefined` until the first answer; an ask that fails leaves the view
- * as it was, busy, until the next one.
+ * as it was, and the next event asks again.
  */
 function useReposModel(plane: PlaneId): ReposModel | undefined {
   const [following, setFollowing] = useState<Following>(ASKING);
@@ -167,10 +168,16 @@ function useReposModel(plane: PlaneId): ReposModel | undefined {
       if (again) ask();
     };
     const ask = () => {
-      void commands.reposModel(plane).then((answer) => {
-        if (gone || answer.status !== "ok") return;
-        step(answered(held.current, answer.data));
-      });
+      const fails = () => {
+        if (gone) return;
+        held.current = failed(held.current);
+        setFollowing(held.current);
+      };
+      commands.reposModel(plane).then((answer) => {
+        if (gone) return;
+        if (answer.status === "ok") step(answered(held.current, answer.data));
+        else fails();
+      }, fails);
     };
     const listening = listen<ReposModelChanged>(REPOS_MODEL_CHANGED, ({ payload }) => {
       if (gone || payload.plane !== plane) return;

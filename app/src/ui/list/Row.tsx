@@ -165,7 +165,7 @@ const RowLeadDrawn = slot("lead");
  * **Its marks**, before its words: a state, an icon, a persona's tile. Inside an option a mark
  * is kept from a reader; one that says something its words do not (a hit's line number) is
  * given that in words (`said`), which the option hears after the rest of its description
- * (#6075). In a list's row, those words are the row's description (`HeardInRow`).
+ * (#6075). In a list's or a tree's row, those words are the row's description (`HeardInRow`).
  */
 export function RowLead({ said, children, ...rest }: Slot & { said?: string }) {
   const option = useContext(InOption);
@@ -186,7 +186,8 @@ export function RowLead({ said, children, ...rest }: Slot & { said?: string }) {
 RowLead.displayName = "Row.lead";
 
 /**
- * **A mark's words, heard in its row's description** (V3, #8135): a list's row is named by its
+ * **A mark's words, heard in its row's description** (V3, #8135): a list's or a tree's row, each
+ * of which hands its parts `RowHeard`, is heard by its name first. A list's row is named by its
  * `textValue` alone (React Aria's `aria-label`), so a mark given words (`RowLead`'s `said`, a
  * folder's state) is heard after the name, where the row's `aria-describedby` points at it
  * (`RowHeard`). Drawn only for a mark with words, so no other row's ids move; nothing outside a
