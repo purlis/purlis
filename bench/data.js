@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796254008350,
+  "lastUpdate": 1796255610109,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -66444,6 +66444,48 @@ window.BENCHMARK_DATA = {
             "value": 102.023206,
             "unit": "ms",
             "extra": "median of 5 runs: 101.064, 101.686, 102.023, 102.148, 103.119 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "2fca233c60036416625cc2e3f6273c688171969f",
+          "message": "A send the runner may have taken says so once; reached tested on send and retry (#8679) (#8690)\n\n* A send the runner may have taken says so once, and its reached is tested on send and retry (#8679)\n\n- runnercode::send keeping the host's reached, and whole_if_refused keeping it\n  on a retry, are tested; each test was seen red with its line broken.\n- What a send, a move or a conversation the runner may have taken says is\n  worded once, by NotSent::said_of: the end of the send no longer says again\n  that all of it had gone and may have been taken, nor does the Cancel's.\n- not_sent_ahead is not_sent, for a start's send and a send ahead alike.\n- The send's all-gone mark is one Arc, borrowed by the write and the race.\n- A move made again after the runner took the first lands onto what it took,\n  fresh or taken over: tested in the core, and said in an ADR 0078 amendment.\n- The changelog fragment names all four sends.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VR4BM12E7AJCGQ6PMA0WT7\nPurlis-Persona: steward\n\n* Review of #8679: the changelog says a move or a conversation no longer says it did not move\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VR4BM12E7AJCGQ6PMA0WT7\nPurlis-Persona: steward\n\n* Review of #8690: a pool's wait is told as why the runner did not answer, once, and says_it_once counts only purlis's words (#8679)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VR4BM12E7AJCGQ6PMA0WT7\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T22:10:59Z",
+          "tree_id": "7412d6141fe21d6f45a5f375e665eba3d5ba7b03",
+          "url": "https://github.com/purlis/purlis/commit/2fca233c60036416625cc2e3f6273c688171969f"
+        },
+        "date": 1796255599524,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5782715,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.556, 0.557, 0.578, 0.581, 0.607 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.377222,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.252, 16.300, 16.377, 16.586, 16.765 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.59642400000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.319, 101.571, 101.596, 102.519, 103.670 ms"
           }
         ]
       }
