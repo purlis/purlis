@@ -2464,8 +2464,14 @@ pub enum UpdateStep {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         take_base_baselines: bool,
     },
-    /// Stage the files a stopped rebase or merge named, once resolved, and go on.
+    /// Stage the files a stopped rebase or merge named, once resolved, and every other tracked
+    /// change in the folder, and go on (#8364).
     Continue,
+    /// [`Self::Continue`], committing a stopped merge with `message` in place of purlis's own
+    /// (#8364). A rebase keeps each commit's own message, so it is refused there. **A step of
+    /// its own** for [`Self::Merge`]'s reason: an app that does not know it answers nothing,
+    /// where one that dropped the message would commit with another.
+    ContinueWith { message: String },
     /// Put the branch back where it was before the rebase or merge began.
     Abort,
     /// Fetch the remote, and move nothing else.
@@ -2651,10 +2657,18 @@ pub enum Answer {
     /// Waiting** ([`crate::enforcement::Resolved::unaccepted`], ADR 0130 §7), by their keys: a
     /// refusal by one names the unaccepted policy as its cause. Absent from an older app, which
     /// leaves every refusal its own words.
+    ///
+    /// **`pressed`: whether the person pressed Accept for this project since the asking chat
+    /// started**, by the app's record of both ([`crate::enforcement::Presses`]; ADR 0125 as
+    /// amended 2026-11-26): only then does the hook run this answer without its start's floor
+    /// ([`crate::enforcement::in_force`]). Absent from an older app, which reads as no press, so
+    /// the floor holds.
     Policy {
         spelled: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         unaccepted: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pressed: bool,
     },
     /// **The commits a remote's branches and tags are at** ([`Ask::RemoteRefs`], #7302), full
     /// object ids as `ls-remote` names them.

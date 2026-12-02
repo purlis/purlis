@@ -197,6 +197,18 @@ pub(crate) fn run_through(
     };
     let mut swept = Swept::default();
     for ws in asked.scope.workspaces() {
+        // Before it reads: the marks this run can take that stopped after their folder went are
+        // finished, and a `pending` branch delete retried (R-117, R-583).
+        if matches!(act, AfterReading::Remove) && asked.records.unrecorded().is_none() {
+            super::removing::settle_owned(
+                plane,
+                ws,
+                asked,
+                now,
+                &|| Box::new(standing::patiently()),
+                say,
+            );
+        }
         let Some(mut reading) =
             read_workspace(plane, ws, asked, prune.as_ref(), say, heard, broker)
         else {
@@ -681,7 +693,7 @@ fn branch_of(listed: &finished::Listed, folder: &Folder) -> Option<String> {
 }
 
 /// `folder`'s real path, where it can be read.
-fn real_path(plane: &Path, folder: &Folder) -> Option<PathBuf> {
+pub(super) fn real_path(plane: &Path, folder: &Folder) -> Option<PathBuf> {
     worktree::path_for(plane, &folder.ws, &folder.repo, &folder.piece)
         .ok()
         .and_then(|path| std::fs::canonicalize(path).ok())
@@ -835,14 +847,20 @@ fn judged(
         }
         Some(finished::held::Holder::Chat { by, why }) => Some((by, why)),
     };
-    // git's lock on its registration keeps it from every cleanup (C45).
+    // Step 1 (R-113, C45): git's lock on its registration, for a reason that is not purlis's,
+    // keeps it from every cleanup, with that reason. purlis's own lock names a mark, whose open
+    // marker refuses another removal at step 3.
     let locked = listed
         .of(&folder.repo)
         .ok()
         .and_then(|pieces| pieces.iter().find(|p| p.piece == folder.piece))
-        .is_some_and(|p| p.locked.is_some());
-    let commits = if locked {
-        Err(PruneKept::Locked)
+        .and_then(|p| p.locked.clone())
+        .filter(|reason| super::purlis_locked(reason).is_none());
+    let commits = if let Some(reason) = locked {
+        let reason = reason.trim();
+        Err(PruneKept::Locked(
+            (!reason.is_empty()).then(|| reason.to_owned()),
+        ))
     } else {
         let mut read = finished::own_read(
             plane,

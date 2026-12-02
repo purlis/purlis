@@ -168,7 +168,8 @@ const MOST_PUSHED_QUEUED: usize = 1024;
 /// let go of: the link's own deadline for hearing nothing (ADR 0078, amended 2026-10-14). It
 /// also bounds a view's end (#8488): an end waits at most this long for the link's streams to
 /// settle before it is told ([`Joining::ours_once_settled`]), and one told before its attach's
-/// answer is kept this long for that answer, then let go of ([`Joins::ended_early`]).
+/// answer is kept this long for that answer, then let go of ([`Joins::ended_early`]). And a stream
+/// says what it is within this long of coming, or is let go of (#8539, [`join_one`]).
 const PARKED_FOR: Duration = Duration::from_secs(30);
 
 /// What a relay keeps for each client link, by the client link's number.
@@ -1801,20 +1802,26 @@ async fn join_views(
 
 /// Joins `from`, one stream the other host opened, settling until it is parked or has sent the
 /// client its last byte.
+///
+/// **A stream says what it is within [`PARKED_FOR`] of coming, or is let go of** (#8539): its
+/// kind and header are read by then, so one that never says them holds no end of the link's
+/// views past that, and is not kept for ever.
 async fn join_one(
     mut from: Stream,
     mut settling: Settling,
     client: Arc<ClientLink>,
     joining: Joining,
 ) {
+    let by = tokio::time::Instant::now() + PARKED_FOR;
     // A code stream (1.34, #2046) is joined as it comes, under its own header: the
     // transfer it names is the client's own number, which the command carried.
-    let Ok(kind) = from.read_u8().await else {
+    let Ok(Ok(kind)) = tokio::time::timeout_at(by, from.read_u8()).await else {
         return;
     };
     if kind == code::CODE {
         drop(settling);
-        if let Ok(header) = code::Header::read_after_kind(&mut from).await {
+        let header = tokio::time::timeout_at(by, code::Header::read_after_kind(&mut from)).await;
+        if let Ok(Ok(header)) = header {
             client.join_code(from, header).await;
         }
         return;
@@ -1822,7 +1829,8 @@ async fn join_one(
     if kind != purlis_session_protocol::view::VIEW {
         return;
     }
-    let Ok(header) = Header::read_after_kind(&mut from).await else {
+    let Ok(Ok(header)) = tokio::time::timeout_at(by, Header::read_after_kind(&mut from)).await
+    else {
         return;
     };
     let theirs = header.view.0;

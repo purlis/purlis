@@ -690,10 +690,31 @@ use crate::view::{Limits, Views};
 /// its folder, so the window's sweeper knows who is open without waiting for its own chats to come
 /// back. A host before 1.104 refuses it `unknown_command`, and the window reads who is open as not
 /// known, keeping every branch folder, as it did.
+///
+/// 1.105 has a host keep each chat's start policy, as its launch's `PURLIS_POLICY` spelled it,
+/// and hand it back with the program ([`HeldProgram::start_policy`], #7729, R11): what a window
+/// that takes the chat back after it restarted holds its forge route to. A host before 1.105
+/// hands none, which the window reads as no recorded start.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 104,
+    minor: 105,
 };
+
+/// **The variable a chat's launch carries its start policy in** (`purlis_core::enforcement::ENV`,
+/// #7729): the host keeps its last value in the launch as the chat's start policy
+/// ([`HeldProgram::start_policy`]).
+pub const START_POLICY_ENV: &str = "PURLIS_POLICY";
+
+/// **A launch's start policy**: the last `START_POLICY_ENV` it sets, as a later one of a name wins
+/// ([`Launch::set`]). None where it sets none.
+pub fn start_policy_of(launch: &Launch) -> Option<String> {
+    launch
+        .set
+        .iter()
+        .rev()
+        .find(|(name, _)| name == START_POLICY_ENV)
+        .map(|(_, value)| value.clone())
+}
 
 /// The version that first keeps the window's notes of the programs it relays to another host
 /// (#3380): no note of a runner's browser is sent to a host before.
@@ -3158,6 +3179,13 @@ pub struct HeldProgram {
     /// none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pools_held: Option<Vec<String>>,
+    /// **The policy the chat started under, as its launch's `PURLIS_POLICY` spelled it** (1.105,
+    /// #7729, R11): what a window that takes the chat back after it restarted holds the chat's
+    /// forge route to, and what its Notice says. Taken from what the window launched it with,
+    /// never from anything the chat sent. Absent from a host before 1.105, for a shell, and for a
+    /// start this host composed: no recorded start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_policy: Option<String>,
 }
 
 /// The kill switch as the host holds it (1.5, ADR 0071).
@@ -6013,5 +6041,42 @@ mod base64_bytes {
     pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<u8>, D::Error> {
         let text = String::deserialize(from)?;
         STANDARD.decode(text).map_err(serde::de::Error::custom)
+    }
+}
+
+#[cfg(test)]
+mod start_policy_tests {
+    use super::*;
+
+    fn launch(set: &[(&str, &str)]) -> Launch {
+        serde_json::from_value(serde_json::json!({
+            "program": "claude",
+            "set": set,
+        }))
+        .expect("a launch")
+    }
+
+    #[test]
+    fn a_launchs_start_policy_is_the_last_it_sets_and_none_where_it_sets_none() {
+        assert_eq!(start_policy_of(&launch(&[("HOME", "/h")])), None);
+        assert_eq!(
+            start_policy_of(&launch(&[
+                (START_POLICY_ENV, "guards.git=log"),
+                ("HOME", "/h"),
+                (START_POLICY_ENV, "guards.git=enforce"),
+            ])),
+            Some("guards.git=enforce".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_held_program_from_a_host_before_1_105_has_no_start_policy() {
+        let older = serde_json::json!({
+            "program": "p", "kind": "harness", "number": 1, "cols": 80, "rows": 24,
+        });
+        let held: HeldProgram = serde_json::from_value(older).expect("an older answer reads");
+        assert_eq!(held.start_policy, None);
+        let wire = serde_json::to_value(&held).expect("written");
+        assert!(!wire.to_string().contains("start_policy"), "{wire}");
     }
 }

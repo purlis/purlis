@@ -13809,3 +13809,52 @@ fn a_start_the_window_named_is_the_one_a_chats_start_goes_on_under() {
         "none named: one is minted"
     );
 }
+
+// ----- a re-attached chat is held to the start its host recorded (#7729, R11) -----
+
+#[test]
+fn a_chat_reattached_after_an_app_restart_is_held_to_the_start_its_host_recorded() {
+    let plane = a_sandboxed_plane();
+    let host = Pretend::default();
+    host.leaves_running(3, None);
+    let strict = purlis_core::enforcement::Resolved::strict().spelled();
+    host.left_started_under(3, &strict);
+    let chats = restartable_chats_of(plane.path(), host.clone());
+    chats.put_back(
+        &left_running_in(plane.path(), a_resumable_chat_in(plane.path())),
+        SIZE,
+    );
+    assert_eq!(host.reattached(), [3]);
+    // Its Notice reads what its host recorded.
+    assert_eq!(
+        chats.start_recorded(3),
+        Some(crate::chats::StartRecorded::Recorded(strict.clone()))
+    );
+    // Its route is held to it, and no press of the app before the restart reaches it.
+    let floors = chats.route_floors(CHAT_ID, None);
+    assert_eq!(floors.started, Some(strict));
+    assert!(!(floors.pressed)());
+}
+
+#[test]
+fn a_chat_reattached_from_a_host_that_recorded_no_start_reads_the_policy_in_force_and_says_so() {
+    let plane = a_sandboxed_plane();
+    let host = Pretend::default();
+    host.leaves_running(3, None);
+    let chats = restartable_chats_of(plane.path(), host.clone());
+    chats.put_back(
+        &left_running_in(plane.path(), a_resumable_chat_in(plane.path())),
+        SIZE,
+    );
+    assert_eq!(host.reattached(), [3]);
+    // Its Notice says it started before purlis recorded start rules.
+    assert_eq!(
+        chats.start_recorded(3),
+        Some(crate::chats::StartRecorded::NotRecorded)
+    );
+    // Its route takes the policy in force as it is made, not the strictest floor.
+    assert_eq!(chats.route_floors(CHAT_ID, None).started, None);
+    // Started afresh, it has no recorded start to say.
+    chats.started_afresh(CHAT_ID);
+    assert_eq!(chats.start_recorded(3), None);
+}

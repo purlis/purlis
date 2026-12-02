@@ -1187,6 +1187,19 @@ impl HeldSinks for AppHeldSinks {
         self.quarantines.forget(session);
     }
 
+    fn floors(
+        &self,
+        project: &Path,
+        chat: &str,
+        chain: Option<&str>,
+    ) -> purlis_core::forge::mergestance::ChatFloors {
+        use tauri::Manager as _;
+        match self.app.state::<crate::planes::Planes>().held_at(project) {
+            Some(held) => held.chats().route_floors(chat, chain),
+            None => purlis_core::forge::mergestance::ChatFloors::fixed(chain),
+        }
+    }
+
     fn push_gate(
         &self,
         project: &Path,

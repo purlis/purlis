@@ -7,8 +7,8 @@
 
 use purlis_core::sweep::intent::MarkFile;
 use purlis_core::sweep::{
-    BranchFate, Digests, FailWhy, IntentLine, Mark, Place, PlaceRoot, Records, SetAsideWhy, Step,
-    StepKind,
+    BranchOutcome, Digests, FailWhy, IntentLine, Mark, Place, PlaceRoot, Records, SetAsideWhy,
+    Step, StepKind,
 };
 
 use super::{EXAMPLE_LINES, MARK, TS, example, folder, state};
@@ -90,7 +90,7 @@ fn every_intent_line_round_trips() {
         },
         Step::DeleteAsked { ts: TS.to_owned() },
         Step::Branch {
-            fate: BranchFate::Kept,
+            fate: BranchOutcome::Kept,
             why: Some("its base has changed it since".to_owned()),
         },
     ];
