@@ -3209,3 +3209,79 @@ fn accepting_a_plane_a_list_that_does_not_hold_names_takes_it_off_that_list() {
     press(other.path(), &digest_of(other.path())).expect("accepted");
     assert!(crate::secrets::seal::replaced().is_empty());
 }
+
+// ---- #8684: a tightening's seal the keyring did not take ------------------------------------
+
+/// A plane of `watch` accepted with a press, then tightened to `hold` while purlis was closed.
+fn tightened_after_a_press() -> tempfile::TempDir {
+    let root = plane("[policy]\ntemplate = \"watch\"\n", None);
+    press(root.path(), &digest_of(root.path())).expect("pressed");
+    std::fs::write(
+        root.path().join("charter.toml"),
+        "[policy]\ntemplate = \"hold\"\n",
+    )
+    .expect("tightened");
+    root
+}
+
+#[test]
+fn a_tightening_the_keyring_did_not_take_at_launch_is_said_and_kept_once_it_answers() {
+    // #8684: at a launch the keychain took the anchor away and refused the new one, so the
+    // acceptance read as Broken (strict) for hours with no reason said, until the person
+    // pressed again. Strict meanwhile, the keyring's words beside it, and kept again with no
+    // press once the keyring answers.
+    let _home = OwnConfigHome::new();
+    let kept = tightened_after_a_press();
+    let want = in_force(kept.path());
+    let root = tightened_after_a_press();
+    const LOCKED: &str = "the keychain is locked (User interaction is not allowed.)";
+    crate::secrets::seal::set_keep_fails_for_this_test(Some(LOCKED));
+    let _ = in_force(root.path());
+    let at_launch = (in_force(root.path()), standing(root.path()));
+    crate::secrets::seal::set_keep_fails_for_this_test(None);
+    // The keyring answers now, but the backoff has not passed: still strict, and a chat that
+    // starts meanwhile keeps nothing in place of the tightening.
+    let meanwhile = (broken(root.path()), in_force(root.path()));
+    crate::sandbox::local::backoff_passed_for_this_test(root.path());
+    let later = (in_force(root.path()), standing(root.path()));
+
+    assert_eq!(at_launch.0, broken_accepted(), "strict while not kept");
+    assert!(at_launch.1.broken);
+    assert!(
+        at_launch
+            .1
+            .seal_not_kept
+            .as_deref()
+            .is_some_and(|why| why.contains(LOCKED)),
+        "the keyring's words are said: {:?}",
+        at_launch.1.seal_not_kept
+    );
+    assert!(meanwhile.0, "broken until the backoff passes");
+    assert_eq!(meanwhile.1, broken_accepted());
+    assert_eq!(
+        later.0, want,
+        "the tightening is kept, as where the keyring took it"
+    );
+    assert!(!later.1.broken);
+    assert_eq!(later.1.seal_not_kept, None);
+}
+
+#[test]
+fn a_tightening_not_kept_is_dropped_where_the_person_pressed_since() {
+    // #8684: the later try keeps only what the app decided over the record it read; the
+    // person's press since keeps what they pressed, and nothing is kept over it.
+    let _home = OwnConfigHome::new();
+    let root = tightened_after_a_press();
+    crate::secrets::seal::set_keep_fails_for_this_test(Some("refused"));
+    let _ = in_force(root.path());
+    crate::secrets::seal::set_keep_fails_for_this_test(None);
+    std::fs::write(
+        root.path().join("charter.toml"),
+        "[policy]\ntemplate = \"open\"\n",
+    )
+    .expect("loosened");
+    press(root.path(), &digest_of(root.path())).expect("pressed again");
+    crate::sandbox::local::backoff_passed_for_this_test(root.path());
+    assert_eq!(in_force(root.path()).mode(Family::GuardsMerge), Mode::Off);
+    assert_eq!(standing(root.path()).seal_not_kept, None);
+}

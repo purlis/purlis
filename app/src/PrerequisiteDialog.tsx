@@ -43,6 +43,13 @@ export const BROKEN_WHY = "Until you answer, the project's chats work in strict 
 export const AFTER_NEW_KEY_WHY =
   "purlis made a new key on this machine; accept this project's policy again.";
 
+/**
+ * The why-line under Broken where the keyring did not take the acceptance's seal (#8684), before
+ * {@link BROKEN_WHY}: purlis keeps it again on its own once the keychain answers.
+ */
+export const SEAL_NOT_KEPT_WHY =
+  "purlis could not keep your acceptance in the keychain, and tries again on its own.";
+
 /** The why-line under Waiting, where an acceptance is kept. */
 export const KEPT_WHY = "Until you accept it, your chats keep the policy you accepted before.";
 
@@ -114,8 +121,10 @@ function Inert({ text }: { text: string }) {
 
 /** The why-line of `entry`: the effect of each answer, by state. */
 export function whyOf(entry: PolicyPrerequisite): string {
-  if (entry.reasons.includes("broken"))
-    return entry.after_new_key ? `${AFTER_NEW_KEY_WHY} ${BROKEN_WHY}` : BROKEN_WHY;
+  if (entry.reasons.includes("broken")) {
+    if (entry.after_new_key) return `${AFTER_NEW_KEY_WHY} ${BROKEN_WHY}`;
+    return entry.seal_not_kept ? `${SEAL_NOT_KEPT_WHY} ${BROKEN_WHY}` : BROKEN_WHY;
+  }
   return entry.nothing_kept ? SHIPPED_WHY : KEPT_WHY;
 }
 
