@@ -8,7 +8,9 @@
 
 use purlis_core::forge::proxy::{Class, Outcome, Refusal, TokenKind};
 
-use crate::support::forge_proxy::{Objects, Scene, graphql, is_refused};
+use crate::support::forge_proxy::{
+    Objects, Scene, graphql, is_refused, is_refused_for_its_document,
+};
 
 fn class(out: Outcome) -> Class {
     match out {
@@ -205,7 +207,7 @@ fn a_merge_queue_of_another_repo_its_settings_and_its_enqueue_are_refused() {
         "query{ repository(owner:\"acme\", name:\"app\"){ pullRequest(number:7){ mergeQueueEntry{ somethingNew } } } }",
     ] {
         let out = query(&s, q);
-        assert!(is_refused(&out, Refusal::GraphqlOtherRepo), "{q}: {out:?}");
+        assert!(is_refused_for_its_document(&out), "{q}: {out:?}");
     }
     for q in [
         "mutation{ enqueuePullRequest(input:{pullRequestId:\"PR_other\"}){ clientMutationId } }",

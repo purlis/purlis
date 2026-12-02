@@ -115,6 +115,10 @@ const LINEAGE_ROW: &str = "lineage through the forge route";
 /// What a waiting row for a protected branch the project dropped is named, before the branch.
 const PROTECTED_ROW: &str = "protected branch";
 
+/// What a waiting row for a workflow the project now lists as dispatchable is named, before the
+/// `owner/name:file` (#8381).
+const DISPATCH_ROW: &str = "workflow_dispatch";
+
 /// The project's `[policy]` as the window says it: one [`enforcement::standing`], so the template,
 /// the families set apart, what waits and the digest Accept names are all of one read of the
 /// file. Only reads: the core alone resolves the policy, and nothing here keeps anything.
@@ -196,6 +200,18 @@ pub(crate) fn state_of_standing(standing: enforcement::Standing) -> PolicyState 
                         family: format!("{PROTECTED_ROW} {name}"),
                         accepted: "protected".to_owned(),
                         committed: "lifted".to_owned(),
+                    }),
+            )
+            // A workflow the project now lists as one a chat may start (#8381):
+            // `workflow_dispatch owner/name:stories.yml from refused to dispatchable`.
+            .chain(
+                standing
+                    .dispatch_added
+                    .into_iter()
+                    .map(|workflow| PolicyWaiting {
+                        family: format!("{DISPATCH_ROW} {workflow}"),
+                        accepted: "refused".to_owned(),
+                        committed: "dispatchable".to_owned(),
                     }),
             )
             .collect(),
