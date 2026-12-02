@@ -118,11 +118,9 @@ fn repository_administration_is_refused_to_read_and_to_write() {
             "/repos/acme/app/collaborators/someone",
         ),
         ("POST", "api.github.com", "/repos/acme/app/transfer"),
-        (
-            "POST",
-            "api.github.com",
-            "/repos/acme/app/actions/workflows/ci.yml/dispatches",
-        ),
+        // `repository_dispatch`. A workflow's own dispatch is carried on a branch the chat owns
+        // (#8381): `a_chats_forge_proxy_dispatches_a_workflow_only_on_a_branch_it_owns`.
+        ("POST", "api.github.com", "/repos/acme/app/dispatches"),
         ("POST", "gitlab.com", "/api/v4/projects/42/hooks"),
         ("POST", "gitlab.com", "/api/v4/projects/42/deploy_keys"),
         ("POST", "gitlab.com", "/api/v4/projects/42/variables"),
@@ -169,8 +167,8 @@ fn a_write_route_that_is_not_on_the_list_is_refused_whatever_it_is() {
             "api.github.com",
             "/repos/acme/app/actions/runs/9/cancel",
         ),
-        ("POST", "gitlab.com", "/api/v4/projects/42/pipeline"),
-        ("POST", "gitlab.com", "/api/v4/projects/42/trigger/pipeline"),
+        // GitLab's pipeline triggers are refused as a separate question from GitHub's workflow
+        // dispatch (#8381): `a_chats_forge_proxy_dispatches_a_workflow_only_on_a_branch_it_owns`.
         (
             "POST",
             "gitlab.com",

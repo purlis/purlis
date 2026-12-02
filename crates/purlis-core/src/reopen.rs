@@ -384,6 +384,13 @@ pub struct Chat {
     /// other chat, and every record written before this field — not a format change, for
     /// [`Self::pinned`]'s reason.
     pub left_behind_in: Option<String>,
+    /// **The id of the container that runner was left behind in**, beside
+    /// [`Self::left_behind_in`] (#8581): `purlis pool left-behind --remove` frees the runner's
+    /// name, so a new runner of the pool, left behind in turn, can have a home of the same name
+    /// holding another conversation, and the mark is judged by this container where it names
+    /// one. `None` is every other chat, and every mark written before this field, which is judged
+    /// by its home alone — not a format change, for [`Self::pinned`]'s reason.
+    pub left_behind_container: Option<String>,
 }
 
 /// **A chat's hibernation as the record keeps it** ([`Chat::hibernated`]): its cause and when.
@@ -2021,6 +2028,10 @@ struct ChatOnDisk {
     /// [`Chat::left_behind_in`]. Absent for every other chat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     left_behind_in: Option<String>,
+    /// The container its runner was left behind in — see [`Chat::left_behind_container`]. Absent
+    /// for every other chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    left_behind_container: Option<String>,
 }
 
 /// The pieces of own work a record holds, each that reads whole and is of its shape, the latest
@@ -2336,6 +2347,7 @@ impl From<&Chat> for ChatOnDisk {
             hibernated: chat.hibernated,
             ended_with_its_runner: chat.ended_with_its_runner,
             left_behind_in: chat.left_behind_in.clone(),
+            left_behind_container: chat.left_behind_container.clone(),
         }
     }
 }
@@ -2430,6 +2442,7 @@ impl From<ChatOnDisk> for Chat {
             hibernated: chat.hibernated,
             ended_with_its_runner: chat.ended_with_its_runner,
             left_behind_in: chat.left_behind_in,
+            left_behind_container: chat.left_behind_container,
         }
     }
 }

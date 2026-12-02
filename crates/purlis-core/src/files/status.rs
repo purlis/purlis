@@ -739,7 +739,12 @@ pub(super) fn recorded_base(
         }
         None => {
             name::branch_name_ok(value).ok()?;
-            let mut reference = repo.find_reference(name::as_ref(value).as_str()).ok()?;
+            // The clone's branch, else the remote-tracking branch a base may be recorded as
+            // (`origin/x`, #8365), as [`worktree::base_ref`] reads it.
+            let mut reference = repo
+                .find_reference(name::as_ref(value).as_str())
+                .or_else(|_| repo.find_reference(format!("refs/remotes/{value}").as_str()))
+                .ok()?;
             (reference.peel_to_commit().ok()?.id, value.to_string())
         }
     };

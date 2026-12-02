@@ -74,6 +74,11 @@ pub const TEMPLATE_KEY: &str = "template";
 /// the forge route: `"allow"` (the default, nothing set) or `"deny"`, the strict value.
 pub const LINEAGE_KEY: &str = "lineage";
 
+/// **The table of the committed settings file that lists the workflows a chat may dispatch**
+/// (#8381): each key a GitHub repo's `owner/name`, each value the workflow file names
+/// (`stories.yml`) a chat may start on a branch it owns there.
+pub const DISPATCH_TABLE: &str = "workflow_dispatch";
+
 /// The variable a chat's hooks read what their chat started with from ([`Resolved::spelled`]).
 /// Set by the app at the launch, after anything a profile set, and never inherited.
 pub const ENV: &str = "PURLIS_POLICY";
@@ -552,6 +557,57 @@ pub struct Settings {
     /// committed text as the rest, so a list edited in the working tree and not committed is no
     /// list; an unread file adds none, which [`Resolved`]'s accepted floor then keeps.
     pub protected: Vec<String>,
+    /// **The workflows the project's committed `[workflow_dispatch]` lists** ([`DISPATCH_TABLE`],
+    /// #8381), each spelled `owner/name:file.yml` ([`dispatchable_in`]): what a chat may start
+    /// on a branch it owns. An allowance: a file that does not read, or holds a value purlis
+    /// cannot read anywhere in `[policy]`, lists none.
+    pub dispatchable: Vec<String>,
+}
+
+/// **The workflows `top`, a parsed settings file, lists under `[workflow_dispatch]`** (#8381),
+/// each spelled `owner/name:file.yml`, sorted and once each. A key that is not a GitHub
+/// `owner/name`, a value that is not a list, and a name that is not a workflow's file name
+/// (`[A-Za-z0-9._-]`, ending `.yml` or `.yaml`, no `..`, not starting with `.`) add nothing.
+pub(crate) fn dispatchable_in(top: &toml::Table) -> Vec<String> {
+    let name_ok = |part: &str| {
+        !part.is_empty()
+            && !part.starts_with('.')
+            && !part.contains("..")
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+    };
+    let Some(table) = top.get(DISPATCH_TABLE).and_then(toml::Value::as_table) else {
+        return Vec::new();
+    };
+    let mut listed = BTreeSet::new();
+    for (repo, files) in table {
+        let repo = repo.to_ascii_lowercase();
+        let Some((owner, name)) = repo.split_once('/') else {
+            continue;
+        };
+        if !name_ok(owner) || !name_ok(name) {
+            continue;
+        }
+        for file in files.as_array().into_iter().flatten() {
+            let Some(file) = file.as_str() else { continue };
+            if name_ok(file) && (file.ends_with(".yml") || file.ends_with(".yaml")) {
+                listed.insert(format!("{repo}:{file}"));
+            }
+        }
+    }
+    listed.into_iter().collect()
+}
+
+/// **The workflows `listed` names for the repo `path`** (lower-case `owner/name`): the file names
+/// of the entries spelled `path:file` ([`Settings::dispatchable`]).
+pub fn dispatchable_for<'a>(listed: &'a [String], path: &str) -> Vec<&'a str> {
+    listed
+        .iter()
+        .filter_map(|entry| entry.split_once(':'))
+        .filter(|(repo, _)| repo.eq_ignore_ascii_case(path))
+        .map(|(_, file)| file)
+        .collect()
 }
 
 impl Settings {
@@ -581,6 +637,7 @@ impl Settings {
             said.template_said = true;
             said.overrides.clear();
             said.lineage_denied = true;
+            said.dispatchable.clear();
         }
         // A `log` a family does not take is that family enforced, and said (the review of
         // #7105): read, so never the whole policy strict.
@@ -605,16 +662,19 @@ impl Settings {
         };
         let sandbox = SandboxLevel::of_sandbox_mode(&top);
         let protected = crate::askrisk::protected_in(&top);
+        let dispatchable = dispatchable_in(&top);
         let Some(table) = top.get(TABLE).cloned() else {
             return Self {
                 sandbox,
                 protected,
+                dispatchable,
                 ..Self::default()
             };
         };
         let mut said = Self {
             sandbox,
             protected,
+            dispatchable,
             ..Self::default()
         };
         let Some(table) = table.as_table() else {
@@ -624,6 +684,7 @@ impl Settings {
                 "[{TABLE}] is not a table, so every family is enforced"
             ));
             said.lineage_denied = true;
+            said.dispatchable.clear();
             return said;
         };
         for (key, value) in table {
@@ -736,6 +797,7 @@ impl Settings {
                 denies: crate::dispatchgrant::Denied::all(),
                 lineage_denied: true,
                 protected: Vec::new(),
+                dispatchable: Vec::new(),
             },
         };
         let local = Self::from_text(layer_text(root, Which::Local).text());
@@ -746,6 +808,7 @@ impl Settings {
         project.lineage_denied |= local.lineage_denied;
         project.protected.sort();
         project.protected.dedup();
+        // The dispatchable workflows are the committed file's alone too: the local file adds none.
         for family in Family::ALL {
             // Only what the local file says: a family it is silent on is the project's.
             let mine = local
@@ -903,12 +966,13 @@ fn digest(resolved: &Resolved) -> String {
     use sha2::Digest;
     // The denies are part of what is accepted, so of what is digested (the review of #7113).
     let text = format!(
-        "{}\n{}\nmerges={}\nlineage={}\nprotected={}",
+        "{}\n{}\nmerges={}\nlineage={}\nprotected={}\ndispatchable={}",
         resolved.spelled(),
         resolved.denies.spelled(),
         resolved.merges,
         resolved.lineage,
-        resolved.protected_spelled()
+        resolved.protected_spelled(),
+        resolved.dispatchable_spelled()
     );
     crate::extension::hex(&sha2::Sha256::digest(text.as_bytes()))
 }
@@ -924,6 +988,11 @@ const LINEAGE_KEPT: &str = "lineage";
 /// The key an acceptance keeps the protected branches it accepted under
 /// ([`Resolved::protected_branches`]), one per line (a branch name has no control character).
 const PROTECTED_KEPT: &str = "risk.protected_branches";
+
+/// The key an acceptance keeps the dispatchable workflows it accepted under
+/// ([`Resolved::dispatchable_workflows`]), one `owner/name:file` per line. An acceptance from
+/// before it existed has none, so a listed workflow waits for the press.
+const DISPATCHABLE_KEPT: &str = "workflow_dispatch";
 
 /// The key an acceptance keeps the merge opt-in under ([`Resolved::merges_opted_in`]), kept only
 /// where it was accepted: an acceptance from before it existed has none, which reads as not opted in.
@@ -955,6 +1024,10 @@ pub struct Resolved {
     /// as this person accepted them: never fewer ([`Self::stricter`]), and a name the project
     /// drops waits for the press ([`Self::protection_lifted`]).
     protected: BTreeSet<String>,
+    /// **The workflows a chat may dispatch** ([`Settings::dispatchable`], #8381), as this person
+    /// accepted them: an allowance, so never more than either lists ([`Self::stricter`]), and one
+    /// the project adds waits for the press ([`Self::dispatch_added`]). One it drops goes at once.
+    dispatchable: BTreeSet<String>,
     /// **The families enforced only because this machine's acceptance is Broken or Waiting**
     /// (ADR 0130 §7): enforced here, where the project's committed file under this machine's
     /// locks would not enforce them. What a refusal names as its cause ([`Self::unaccepted`]).
@@ -982,6 +1055,7 @@ impl PartialEq for Resolved {
             && self.merges == other.merges
             && self.lineage == other.lineage
             && self.protected == other.protected
+            && self.dispatchable == other.dispatchable
     }
 }
 
@@ -1033,6 +1107,7 @@ impl Resolved {
             merges,
             lineage: true,
             protected: BTreeSet::new(),
+            dispatchable: BTreeSet::new(),
             unaccepted: BTreeSet::new(),
             unaccepted_denies: crate::dispatchgrant::Denied::default(),
             pressed: false,
@@ -1061,6 +1136,7 @@ impl Resolved {
         let mut resolved = Self::of_modes(modes, level, settings.denies.clone(), merges);
         resolved.lineage = !settings.lineage_denied && !locks.forbids_lineage();
         resolved.protected = settings.protected.iter().cloned().collect();
+        resolved.dispatchable = settings.dispatchable.iter().cloned().collect();
         resolved
     }
 
@@ -1116,6 +1192,13 @@ impl Resolved {
         // An allowance holds only where both allow it; a protection where either has it.
         stricter.lineage = self.lineage && other.lineage;
         stricter.protected = self.protected.union(&other.protected).cloned().collect();
+        // A dispatchable workflow only where both list it: a chain's policy, which carries none,
+        // lists none.
+        stricter.dispatchable = self
+            .dispatchable
+            .intersection(&other.dispatchable)
+            .cloned()
+            .collect();
         // **A cause is said only where acceptance is the reason for this chat** (ADR 0130 §7): a
         // family one side enforces with no cause (the start's [`ENV`], the chain's policy, which
         // carry none) is enforced on its own merits, and the press would not lift its refusal.
@@ -1229,6 +1312,29 @@ impl Resolved {
             || !self.lifts(accepted).is_empty()
             || self.lineage_looser_than(accepted)
             || !self.protection_lifted(accepted).is_empty()
+            || !self.dispatch_added(accepted).is_empty()
+    }
+
+    /// **The workflows a chat may dispatch**, each `owner/name:file`: what the committed file
+    /// lists and this person accepted, never more than either (#8381).
+    pub fn dispatchable_workflows(&self) -> Vec<String> {
+        self.dispatchable.iter().cloned().collect()
+    }
+
+    /// The dispatchable workflows `self` lists and `accepted` does not: what a press would add.
+    pub fn dispatch_added(&self, accepted: &Self) -> Vec<String> {
+        self.dispatchable
+            .difference(&accepted.dispatchable)
+            .cloned()
+            .collect()
+    }
+
+    fn dispatchable_spelled(&self) -> String {
+        self.dispatchable
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     /// The protected branches `accepted` holds and `self` does not: what a press would lift.
@@ -1360,6 +1466,9 @@ impl Resolved {
         if !self.protected.is_empty() {
             kept.insert(PROTECTED_KEPT.to_owned(), self.protected_spelled());
         }
+        if !self.dispatchable.is_empty() {
+            kept.insert(DISPATCHABLE_KEPT.to_owned(), self.dispatchable_spelled());
+        }
         kept
     }
 
@@ -1368,8 +1477,14 @@ impl Resolved {
             &kept
                 .iter()
                 .filter(|(key, _)| {
-                    ![DENIES_KEPT, MERGES_KEPT, LINEAGE_KEPT, PROTECTED_KEPT]
-                        .contains(&key.as_str())
+                    ![
+                        DENIES_KEPT,
+                        MERGES_KEPT,
+                        LINEAGE_KEPT,
+                        PROTECTED_KEPT,
+                        DISPATCHABLE_KEPT,
+                    ]
+                    .contains(&key.as_str())
                 })
                 .map(|(family, mode)| format!("{family}={mode}"))
                 .collect::<Vec<_>>()
@@ -1384,6 +1499,16 @@ impl Resolved {
         resolved.lineage = !kept.contains_key(LINEAGE_KEPT);
         resolved.protected = kept
             .get(PROTECTED_KEPT)
+            .map(|spelled| {
+                spelled
+                    .lines()
+                    .filter(|line| !line.is_empty())
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        resolved.dispatchable = kept
+            .get(DISPATCHABLE_KEPT)
             .map(|spelled| {
                 spelled
                     .lines()
@@ -1689,6 +1814,9 @@ pub struct Standing {
     /// Each protected branch this person accepted that the project's committed file no longer
     /// names: still protected until the press, which would lift it.
     pub protection_lifted: Vec<String>,
+    /// Each workflow the project's committed file now lists as dispatchable that this person has
+    /// not accepted (`owner/name:file`, #8381): still refused until the press, which would add it.
+    pub dispatch_added: Vec<String>,
     /// What the project's `[policy]` holds that purlis could not read, each enforced.
     pub refused: Vec<String>,
     /// Whether an acceptance is kept here whose seal does not hold: it counts as none.
@@ -1755,6 +1883,7 @@ impl Standing {
             || !self.lifted.is_empty()
             || self.lineage_waiting
             || !self.protection_lifted.is_empty()
+            || !self.dispatch_added.is_empty()
     }
 }
 
@@ -1789,6 +1918,7 @@ pub fn standing(root: &Path) -> Standing {
         lifted: now.lifts(&accepted),
         lineage_waiting: now.lineage_looser_than(&accepted),
         protection_lifted: now.protection_lifted(&accepted),
+        dispatch_added: now.dispatch_added(&accepted),
         refused: settings.refused.clone(),
         // Of the same read of the record: `policy_unsealed` is whether it is Broken.
         unsealed: broken,
@@ -2064,6 +2194,21 @@ pub fn protected_branches_in_force(root: &Path) -> Vec<String> {
         resolved_in_the_app(root).protected_branches()
     } else {
         Settings::read(root).protected
+    }
+}
+
+/// **The workflows a chat may dispatch in the project at `root`** (`[workflow_dispatch]`,
+/// [`DISPATCH_TABLE`], #8381), each `owner/name:file`, read as `[policy]` is:
+///
+/// - **In the app**: the committed file's at `HEAD`, never the working tree's, **and never more
+///   than this person accepted**: a workflow a commit adds waits for the press ([`press`]); one it
+///   drops is refused at once. A file that does not read lists none.
+/// - **Anywhere else**: the committed file's at `HEAD`. Only the app's route asks.
+pub fn dispatchable_workflows_in_force(root: &Path) -> Vec<String> {
+    if in_the_app() {
+        resolved_in_the_app(root).dispatchable_workflows()
+    } else {
+        Settings::read(root).dispatchable
     }
 }
 

@@ -7,7 +7,7 @@
 
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, Time};
 use k8s_openapi::jiff::{SignedDuration, Timestamp};
-use kube::api::ObjectMeta;
+use kube::api::{ApiResource, DynamicObject, ObjectMeta};
 use purlis_cluster_operator::lifecycle::{
     DELETION_NOTICE, Retention, RetentionFloor, STUCK, idle_condition, pausing_idle,
     pool_object_is_orphaned, retention, retention_above, saying_stuck, status_of_an_idle_runner,
@@ -18,7 +18,7 @@ use purlis_cluster_operator::upstream::{
     SUSPENDED, Sandbox, SandboxSpec, SandboxStatus, Suspension,
 };
 use purlis_cluster_operator::{
-    Claim, ClaimSpec, ClaimStatus, Pool, PoolSpec, status_of_a_stopped_claim,
+    Claim, ClaimSpec, ClaimStatus, Pool, PoolSpec, renew_image_patch, status_of_a_stopped_claim,
     status_of_an_object_in_the_way,
 };
 use serde_json::json;
@@ -254,6 +254,44 @@ fn only_the_images_of_a_sandboxs_pod_change() {
         })
     );
     assert!(!with_image(&mut spec, "new"), "nothing to do twice");
+}
+
+/// **A suspended kept runner's pod template is written only over the Sandbox as it was read**
+/// (#8666): its patch names the `resourceVersion` of the Sandbox it was worked out from, so the
+/// cluster refuses it with a conflict where the Sandbox changed since, and the next pass reads it
+/// as it is. A merge patch replaces the whole list of containers, so one worked out from an older
+/// read would otherwise take away whatever was written in between.
+#[test]
+fn a_sandboxs_pod_template_is_written_only_over_the_sandbox_as_it_was_read() {
+    let mut sandbox = suspended_at(Timestamp::UNIX_EPOCH);
+    sandbox.metadata.uid = Some("s1".into());
+    let mut held = DynamicObject::new("ada-1", &ApiResource::erase::<Sandbox>(&())).data(json!({
+        "spec": { "podTemplate": { "spec": {
+            "containers": [{ "name": "runner", "image": "old" }],
+        } } },
+    }));
+    held.metadata.uid = Some("s1".into());
+    held.metadata.resource_version = Some("41".into());
+    let patch = renew_image_patch(&held, &sandbox, &pool()).expect("a change");
+    assert_eq!(patch["metadata"]["resourceVersion"], "41");
+    assert_eq!(patch["metadata"]["uid"], "s1", "still by the sandbox's uid");
+    assert_eq!(
+        patch["spec"]["podTemplate"]["spec"]["containers"][0]["image"],
+        IMAGE
+    );
+    held.metadata.resource_version = None;
+    let patch = renew_image_patch(&held, &sandbox, &pool()).expect("a change");
+    assert_eq!(
+        patch["metadata"],
+        json!({ "uid": "s1" }),
+        "a sandbox read with no version names none"
+    );
+    held.data["spec"]["podTemplate"]["spec"] = patch["spec"]["podTemplate"]["spec"].clone();
+    assert_eq!(
+        renew_image_patch(&held, &sandbox, &pool()),
+        None,
+        "nothing written where nothing changes"
+    );
 }
 
 #[test]
