@@ -1482,12 +1482,12 @@ fn the_window_says(
         ));
     };
     let why = why.unwrap_or_else(|| "the removal stopped".to_owned());
-    // Where the run stopped says where the folder is: before git acted it is there; at git's
-    // step, wherever git left it; past it, gone.
+    // Only a stop at the branch or removed line, written once the folder went, says it is gone.
+    // At any other step, the mark's and git's included, it is where it stands, and a step not
+    // known here is judged so too: a folder that cannot be read is never said to be kept or gone.
     let gone = match failure.step {
-        sweep::StepKind::Marked => Some(false),
-        sweep::StepKind::GitRemoving => stands(folder).map(|there| !there),
-        _ => Some(true),
+        sweep::StepKind::Branch | sweep::StepKind::Removed => Some(true),
+        _ => stands(folder).map(|there| !there),
     };
     Err(match gone {
         Some(false) => format!("'{piece}' was kept: {why}. Nothing was removed."),
