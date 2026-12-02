@@ -5918,7 +5918,8 @@ fn a_chat_whose_runner_was_left_behind_on_another_engine_is_not_said_gone() {
     assert_eq!(
         at(1),
         Some(Whereabouts::LeftBehind {
-            home: "purlis-runner-first-old-home".to_owned()
+            home: "purlis-runner-first-old-home".to_owned(),
+            container: "b".repeat(64),
         }),
         "its home is on the engine before, named"
     );

@@ -812,6 +812,85 @@ fn a_chat_left_behind_while_open_is_refused_a_restart() {
     assert_eq!(host.asked().len(), started, "nothing started for it");
 }
 
+/// **A chat left behind while open is judged by the container it was left in** (#8581): once
+/// `purlis pool left-behind --remove` removed that runner, or a new runner of the same name holds a
+/// home of the same name in another container, its conversation is gone, and it stands as a chat
+/// whose runner went; the container its host named is what its lost chat is judged by too.
+#[test]
+fn a_chat_left_behind_while_open_stands_gone_once_its_container_no_longer_holds_its_home() {
+    const LEFT_IN: &str = "b";
+    let config = tempfile::tempdir().unwrap();
+    let home = runners_left_behind(config.path(), &[LEFT_IN]);
+    let host = Pretend::default();
+    let (mut chats, _project) = three_started(&host);
+    chats.keeping_pools_in(Some(config.path().to_path_buf()));
+
+    host.program_ends_left_behind_in(2, &home, &LEFT_IN.repeat(64));
+
+    assert_eq!(
+        chats.left_behind_container(2),
+        Some(LEFT_IN.repeat(64)),
+        "what its lost chat is judged by"
+    );
+    assert_eq!(
+        chats.unresumable(2),
+        Some(crate::chats::Unresumable::RunnerLeftBehind),
+        "its container still holds its home"
+    );
+
+    runners_left_behind(config.path(), &["c"]);
+    assert_eq!(
+        chats.unresumable(2),
+        Some(crate::chats::Unresumable::RunnerGone),
+        "a new runner of the same name holds a home of the same name"
+    );
+
+    runners_left_behind(config.path(), &[]);
+    assert_eq!(
+        chats.unresumable(2),
+        Some(crate::chats::Unresumable::RunnerGone),
+        "its runner was removed"
+    );
+}
+
+/// The runners left behind under `config`, one named `first-old` for each container's letter in
+/// `containers`, as `runners-left.json` records them (#6270). Answers the home volume of that
+/// name, where there is one.
+fn runners_left_behind(config: &std::path::Path, containers: &[&str]) -> String {
+    use std::os::unix::fs::PermissionsExt as _;
+    const IMAGE: &str = "ghcr.io/purlis/purlis-runner@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let dir = purlis_core::machine::dir(config);
+    std::fs::create_dir_all(&dir).unwrap();
+    let runner = |container: &&str| {
+        serde_json::json!({
+            "name": "first-old",
+            "pool": "first",
+            "container": container.repeat(64),
+            "image": IMAGE,
+            "user": "10001:10001",
+            "home": "/home/purlis",
+            "engine": "ABCD:EFGH",
+            "since": 1,
+        })
+    };
+    let path = dir.join(purlis_core::runners::left::FILE);
+    std::fs::write(
+        &path,
+        serde_json::json!({
+            "version": 1,
+            "runners": containers.iter().map(runner).collect::<Vec<_>>(),
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    purlis_core::runners::left::read(config)
+        .unwrap()
+        .first()
+        .map(purlis_core::runners::left::Left::volume)
+        .unwrap_or_default()
+}
+
 /// **A chat a launch put back with its runner left behind is said so to the window** (#8509): it
 /// has no program, so no screen, and its restart is refused as left behind, not gone.
 #[test]
