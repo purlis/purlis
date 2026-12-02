@@ -1346,6 +1346,8 @@ impl Settling {
             *joins.flowing.entry(theirs).or_default() += 1;
             joins.streamed.insert(theirs);
             self.of = Some(theirs);
+            // One unread stream fewer: an end of another view may be waiting on that alone.
+            self.joining.settled.notify_waiters();
         }
     }
 }
@@ -1786,7 +1788,12 @@ async fn join_views(
                 Some((theirs, why)) => {
                     joining.end_after_its_streams(theirs, why, Arc::clone(&client));
                 }
-                None => return,
+                // The link has ended, though its acceptor may not have said so yet: no stream
+                // comes from it any more, so no end waits for one.
+                None => {
+                    joining.streams_ended();
+                    return;
+                }
             },
         }
     }

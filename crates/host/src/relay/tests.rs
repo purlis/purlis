@@ -535,6 +535,31 @@ async fn an_end_waits_for_no_stream_once_its_link_accepts_none() {
     assert_eq!(at_once(ending).await.unwrap(), Some(7));
 }
 
+/// D-8488-5: the ends the other host said are all handed on once its link has ended, even while
+/// the link's acceptor has not yet said it accepts no more: an answered view whose stream never
+/// came is told as it ended, at once, not after `PARKED_FOR`.
+#[tokio::test(start_paused = true)]
+async fn an_end_said_on_a_link_that_ended_waits_for_no_stream_its_acceptor_still_awaits() {
+    let (client, mut pushed, _window, _host) = a_window_with_views(&[10]).await;
+    let joining = Joining::default();
+    let _ = joining.joined(1, 10);
+    // The link's acceptor stays open: it has not said yet that no stream comes.
+    let (mut theirs, _ours) = a_link().await;
+    let views = theirs.acceptor();
+    let (said, ends) = mpsc::unbounded_channel();
+    said.send((1, ViewEnd::ProgramEnded)).unwrap();
+    drop(said);
+
+    join_views(views, ends, Arc::clone(&client), joining).await;
+
+    match tokio::time::timeout(PATIENCE, pushed.recv()).await {
+        Ok(Some(Pushed::ViewEnded { view, why })) => {
+            assert_eq!((view, why), (10, ViewEnd::ProgramEnded));
+        }
+        other => panic!("its end is told at once: {other:?}"),
+    }
+}
+
 /// The stream of the other host's view `theirs` came and has sent the client its last byte.
 fn its_stream_came(joining: &Joining, theirs: u32) {
     let settled = joining.flowing(&mut joining.lock(), theirs);
