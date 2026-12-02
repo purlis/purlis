@@ -933,8 +933,9 @@ pub struct Chats {
     /// (#8673). Marked by [`Self::restart`] for that one start alone.
     #[cfg(feature = "forge-wiring")]
     held_to_its_route: Mutex<std::collections::HashSet<String>>,
-    /// The chats, by id, a grant was taken back from ([`Self::revoke`]) since they last
-    /// restarted: their next restart narrows them, so nothing holds it back (#8673).
+    /// The chats, by id, a grant was taken back from ([`Self::revoke`], Keep blocked) or whose
+    /// restart the person asked for ([`Self::ask_restart`]) since they last restarted: their
+    /// next restart may narrow them, so nothing holds it back (#8673, #8704).
     #[cfg(feature = "forge-wiring")]
     narrowed_since: Mutex<std::collections::HashSet<String>>,
     late_notes: Mutex<HashMap<u32, Vec<String>>>,
@@ -1720,6 +1721,16 @@ pub const A_NEW_FORGE_ROUTE: &str = "⬢ purlis: started again on this conversat
 #[cfg(feature = "forge-wiring")]
 fn owed_only_a_new_route(told: &[String]) -> bool {
     !told.is_empty() && told.iter().all(|one| one == A_NEW_FORGE_ROUTE)
+}
+
+/// What [`Chats::take_route_hold`] took for one restart (#8673, #8704): the chat's id where the
+/// restart is held to its earlier run's route, and where it had been narrowed since it last
+/// restarted, which a restart that does not start puts back.
+#[cfg(feature = "forge-wiring")]
+#[derive(Debug, PartialEq, Eq)]
+struct RouteHold {
+    held: Option<String>,
+    narrowed: Option<String>,
 }
 
 /// **A grant reserved for one chat and not kept yet** ([`Chats::reserve_grant`], #2454): it
@@ -3710,6 +3721,14 @@ impl Chats {
                 "purlis did not restart chat {session}: it is not open."
             ));
         }
+        // **An asked restart is never held to its route** (#8704): it is how a tightening of
+        // the project's settings (a host or folder revoked for every chat, a pin or policy
+        // changed) reaches a running chat. Marked even while a restart is under way: should that
+        // one fail, its retry is not held either.
+        #[cfg(feature = "forge-wiring")]
+        if let Some(id) = self.id_of(session) {
+            lock(&self.narrowed_since).insert(id);
+        }
         // Read on its own: a lock is never taken while another of these is held.
         let restarting = lock(&self.restarting).contains(&session);
         if !restarting {
@@ -4037,6 +4056,12 @@ impl Chats {
         if ended {
             self.took_back(id);
         }
+        drop(grants);
+        // Narrowed, as a Revoke is: its next restart is never held to its route (#8704).
+        #[cfg(feature = "forge-wiring")]
+        if ended {
+            lock(&self.narrowed_since).insert(id.to_owned());
+        }
         ended
     }
 
@@ -4279,14 +4304,10 @@ impl Chats {
         // a restart owed for anything besides, a tightening above all (a grant revoked or taken
         // back, a pin narrowed), always starts, with no route if none can be made, as it did
         // before; the old program never keeps what was taken back from it.
+        // The mark is taken now, before this start compiles what the chat holds, so a revoke
+        // while it starts marks the next restart.
         #[cfg(feature = "forge-wiring")]
-        let held = self.held_to_its_route_at(session, &told);
-        // Taken now, before this start compiles what the chat holds: a revoke while it starts
-        // marks the next restart.
-        #[cfg(feature = "forge-wiring")]
-        let narrowed = self
-            .id_of(session)
-            .filter(|id| lock(&self.narrowed_since).remove(id));
+        let RouteHold { held, narrowed } = self.take_route_hold(session, &told);
         #[cfg(feature = "forge-wiring")]
         if let Some(id) = &held {
             lock(&self.held_to_its_route).insert(id.clone());
@@ -4361,14 +4382,22 @@ impl Chats {
         }
     }
 
-    /// **The id of chat `session` where its restart, owed `told`, is held to its earlier run's
-    /// route** (#8673): only one owed solely to hand it a route back ([`A_NEW_FORGE_ROUTE`]),
-    /// with no grant of it revoked since it last restarted. Never a restart for its project
-    /// settings ([`Self::restart_for_project_settings`]), which ends the old run first.
+    /// **Takes chat `session`'s narrowed mark, and whether its restart, owed `told`, is held to
+    /// its earlier run's route** (#8673): only one owed solely to hand it a route back
+    /// ([`A_NEW_FORGE_ROUTE`]), with no grant of it taken back and no restart asked for since it
+    /// last restarted. Never a restart for its project settings
+    /// ([`Self::restart_for_project_settings`]), which ends the old run first.
+    ///
+    /// The mark is taken in one hold and `held` read from what it took (#8704): a revoke landing
+    /// between a look and a take would otherwise be taken unread, and the restart held.
     #[cfg(feature = "forge-wiring")]
-    fn held_to_its_route_at(&self, session: u32, told: &[String]) -> Option<String> {
-        self.id_of(session)
-            .filter(|id| owed_only_a_new_route(told) && !lock(&self.narrowed_since).contains(id))
+    fn take_route_hold(&self, session: u32, told: &[String]) -> RouteHold {
+        let id = self.id_of(session);
+        let narrowed = id
+            .clone()
+            .filter(|id| lock(&self.narrowed_since).remove(id));
+        let held = id.filter(|_| narrowed.is_none() && owed_only_a_new_route(told));
+        RouteHold { held, narrowed }
     }
 
     /// Wakes hibernated chat `session` (SC-4a, #7630): the same chat on its conversation, in
