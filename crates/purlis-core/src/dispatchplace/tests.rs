@@ -2003,3 +2003,30 @@ fn the_explorer_says_a_folder_git_did_not_remove_was_kept() {
     assert!(said.contains("'done' was kept: git stopped"), "{said}");
     assert!(said.contains("Nothing was removed"), "{said}");
 }
+
+#[test]
+fn the_explorer_judges_a_removal_that_stopped_short_of_the_branch_line_by_whether_its_folder_stands()
+ {
+    // A2.4, delta review: only a failure at the branch or removed line, past git, says the
+    // folder went. At any other step, the mark's included and a step the window does not know,
+    // the folder is judged where it stands, so a step not known fails closed.
+    let mut wrong = Vec::new();
+    for step in [
+        crate::sweep::StepKind::Marked,
+        crate::sweep::StepKind::Moved,
+        crate::sweep::StepKind::Deleting,
+    ] {
+        let (at, swept, failed) = failed_at(step, "it stopped");
+        for (stands, says) in [
+            (Some(true), "'done' was kept: it stopped"),
+            (None, "cannot tell"),
+            (Some(false), "'done' was removed"),
+        ] {
+            let said = the_window_says(&at, &swept, &failed, |_| stands).unwrap_err();
+            if !said.contains(says) || !said.contains("it stopped") {
+                wrong.push(format!("{step:?}, {stands:?}: {said}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
