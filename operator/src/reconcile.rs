@@ -1175,12 +1175,13 @@ pub fn renew_image_patch(
     if !image_changed && !resources_changed {
         return None;
     }
-    let mut patch = over_the_object_as_read(
-        serde_json::json!({ "spec": { "podTemplate": { "spec": spec } } }),
+    Some(over_the_object_as_read(
+        serde_json::json!({
+            "metadata": { "uid": sandbox.metadata.uid },
+            "spec": { "podTemplate": { "spec": spec } },
+        }),
         &held.metadata,
-    );
-    patch["metadata"]["uid"] = serde_json::json!(sandbox.metadata.uid);
-    Some(patch)
+    ))
 }
 
 /// **A Claim whose retention has ended deleted** (#3981), by its uid. Its finalizer then removes
@@ -1621,7 +1622,7 @@ pub fn claim_status_patch(
 /// refuses it with a conflict unless the object is still as it was read (#8554, #8640, #8666).
 fn over_the_object_as_read(mut patch: serde_json::Value, read: &ObjectMeta) -> serde_json::Value {
     if let Some(version) = read.resource_version.as_ref() {
-        patch["metadata"] = serde_json::json!({ "resourceVersion": version });
+        patch["metadata"]["resourceVersion"] = serde_json::json!(version);
     }
     patch
 }

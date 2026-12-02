@@ -279,6 +279,19 @@ fn a_sandboxs_pod_template_is_written_only_over_the_sandbox_as_it_was_read() {
         patch["spec"]["podTemplate"]["spec"]["containers"][0]["image"],
         IMAGE
     );
+    held.metadata.resource_version = None;
+    let patch = renew_image_patch(&held, &sandbox, &pool()).expect("a change");
+    assert_eq!(
+        patch["metadata"],
+        json!({ "uid": "s1" }),
+        "a sandbox read with no version names none"
+    );
+    held.data["spec"]["podTemplate"]["spec"] = patch["spec"]["podTemplate"]["spec"].clone();
+    assert_eq!(
+        renew_image_patch(&held, &sandbox, &pool()),
+        None,
+        "nothing written where nothing changes"
+    );
 }
 
 #[test]
