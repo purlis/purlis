@@ -768,7 +768,7 @@ fn a_marked_folder_reads_removing_and_leaves_the_totals() {
         // Measured or not, a removing row's size is not waited on.
         a_row("api", 3, state(&marked)),
     ];
-    let (counts, totals) = tally(&rows);
+    let (counts, totals) = tally(&rows, &|_| false);
     assert_eq!(
         totals.unmeasured, 0,
         "a removing row is not left to measure"
@@ -835,18 +835,21 @@ fn an_unmeasured_folder_leaves_the_bytes_unknown() {
             1,
         ),
     ] {
-        let (_, totals) = tally(&[measured(), other]);
+        let (_, totals) = tally(&[measured(), other], &|_| false);
         assert_eq!(totals.bytes, bytes, "{what}");
         assert_eq!(totals.unmeasured, unmeasured, "{what}");
     }
     // One of each: still unknown.
-    let (_, totals) = tally(&[
-        measured(),
-        row(1, FolderState::Unfinished, Size::NotMeasured),
-        row(2, FolderState::Working, Size::Failed),
-    ]);
+    let (_, totals) = tally(
+        &[
+            measured(),
+            row(1, FolderState::Unfinished, Size::NotMeasured),
+            row(2, FolderState::Working, Size::Failed),
+        ],
+        &|_| false,
+    );
     assert_eq!(totals.bytes, None);
-    let (_, none) = tally(&[]);
+    let (_, none) = tally(&[], &|_| false);
     assert_eq!(none.bytes, Some(0.0), "no folder adds up to nothing");
 }
 
@@ -862,7 +865,7 @@ fn a_set_aside_entry_s_bytes_are_its_own_and_not_the_folders() {
         sized(a_row("api", 0, FolderState::Finished(Removal::Due)), 5.0),
         sized(a_row("api", 1, state(&set_aside)), 3.0),
     ];
-    let (counts, totals) = tally(&rows);
+    let (counts, totals) = tally(&rows, &|_| false);
     assert_eq!(totals.bytes, Some(5.0 * GB));
     assert_eq!(totals.set_aside_bytes, 3.0 * GB);
     assert_eq!(counts.set_aside, 1);
@@ -944,17 +947,20 @@ fn a_failed_removal_is_never_needs_you() {
         state(&failed),
         FolderState::Finished(Removal::Failed(FailWhy::InUse))
     );
-    let (alone, _) = tally(&[a_row("api", 0, state(&failed))]);
+    let (alone, _) = tally(&[a_row("api", 0, state(&failed))], &|_| false);
     assert_eq!(alone.needs_you, 0, "a failed removal adds nothing");
 
     let conflicting = Facts {
         needs_you: vec![a_conflict()],
         ..read(None, vec![held("“Fix it” holds it")])
     };
-    let (both, _) = tally(&[
-        a_row("api", 0, state(&failed)),
-        a_row("api", 1, state(&conflicting)),
-    ]);
+    let (both, _) = tally(
+        &[
+            a_row("api", 0, state(&failed)),
+            a_row("api", 1, state(&conflicting)),
+        ],
+        &|_| false,
+    );
     assert_eq!(both.needs_you, 1, "a conflict on a working folder adds one");
 }
 
@@ -1531,7 +1537,7 @@ fn a_held_finished_folder_is_never_due_or_listed_and_counts_as_held() {
         a_row("api", 0, state(&held)),
         a_row("api", 1, FolderState::Finished(Removal::Due)),
     ];
-    let (counts, _) = tally(&rows);
+    let (counts, _) = tally(&rows, &|_| false);
     assert_eq!(counts.finished_held, 1);
     assert_eq!(counts.finished_can_go, 1);
     assert_eq!(counts.finished, 2);
@@ -1575,7 +1581,7 @@ fn only_a_folder_that_may_go_now_goes_now() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// R-031: a folder not read yet adds nothing.
+// R-031: a folder not read yet is in no count, and makes every size total unknown (D28.20).
 
 fn folder(repo: &str, piece: &str) -> Folder {
     Folder {
@@ -1631,7 +1637,7 @@ fn a_folder_not_read_yet_is_left_out_of_counts_and_totals() {
             a_row("purlis", n, state)
         })
         .collect();
-    let (counts, totals) = tally(&rows);
+    let (counts, totals) = tally(&rows, &|_| false);
     assert_eq!(
         counts,
         Counts {
@@ -1643,6 +1649,10 @@ fn a_folder_not_read_yet_is_left_out_of_counts_and_totals() {
         }
     );
     assert_eq!(totals.folders, 40, "only the 40 read rows are counted");
+    assert_eq!(
+        totals.bytes, None,
+        "a row not read yet makes the bytes unknown (D28.20)"
+    );
     assert_eq!(
         totals.unmeasured, 40,
         "a row not read yet is not an unmeasured one"
@@ -1910,7 +1920,7 @@ fn the_fixture_model() -> ReposModel {
             };
             rows.push(row);
         }
-        let (_, subtotal) = tally(&rows);
+        let (_, subtotal) = tally(&rows, &|_| false);
         all.extend(rows.iter().cloned());
         repos.push(RepoFolders {
             repo: repo.to_owned(),
@@ -1929,7 +1939,7 @@ fn the_fixture_model() -> ReposModel {
             folders: rows,
         });
     }
-    let (counts, totals) = tally(&all);
+    let (counts, totals) = tally(&all, &|_| false);
     ReposModel {
         workspaces: vec![WorkspaceRepos {
             workspace: "smart-ide".to_owned(),
@@ -2005,4 +2015,350 @@ fn the_repos_model_serializes_as_its_snapshot() {
     assert_eq!(every_folder_state().len(), 17);
     assert_eq!(ws.totals.folders, 157);
     assert_snapshot("src/reposmodel/snapshots/model.json", &model);
+}
+
+// ---------------------------------------------------------------------------------------------
+// D2 (#8162): sizes in the model, R-579, R-292, R-296.
+
+/// A known size of `total` and `outputs` bytes, measured at 0.
+fn known(total: f64, outputs: f64) -> Size {
+    Size::Known {
+        total,
+        build_outputs: outputs,
+        measured_at: at(0),
+        stale: false,
+    }
+}
+
+#[test]
+fn each_size_variant_serializes_as_its_snapshot() {
+    let each = [
+        (Size::NoFolder, r#"{"kind":"no_folder"}"#),
+        (Size::NotMeasured, r#"{"kind":"not_measured"}"#),
+        (Size::Failed, r#"{"kind":"failed"}"#),
+        (
+            Size::Known {
+                total: 2_500_000_000.0,
+                build_outputs: 1_500_000_000.0,
+                measured_at: at(0),
+                stale: true,
+            },
+            r#"{"kind":"known","total":2500000000.0,"build_outputs":1500000000.0,"measured_at":"2025-11-24T16:00:00Z","stale":true}"#,
+        ),
+    ];
+    for (size, snapshot) in each {
+        assert_eq!(serde_json::to_string(&size).unwrap(), snapshot);
+    }
+}
+
+#[test]
+fn a_size_is_read_from_its_kept_figures() {
+    use crate::measure::sizes::FolderSizes;
+    let kept = |total, build_outputs| FolderSizes {
+        total,
+        build_outputs,
+        measured_at: 1_764_000_000_000,
+        dirty: false,
+    };
+    assert_eq!(Size::of(None, false), Size::NotMeasured, "never measured");
+    assert_eq!(
+        Size::of(Some(&kept(Some(2048), Some(1024))), false),
+        Size::Known {
+            total: 2048.0,
+            build_outputs: 1024.0,
+            measured_at: at(0),
+            stale: false,
+        }
+    );
+    assert_eq!(
+        Size::of(Some(&kept(None, Some(0))), false),
+        Size::Failed,
+        "a measure whose root figure did not come"
+    );
+    assert_eq!(
+        Size::of(Some(&kept(Some(2048), None)), false),
+        Size::Failed,
+        "a measure whose outputs' figure did not come"
+    );
+    assert_eq!(
+        Size::of(Some(&kept(None, None)), true),
+        Size::NotMeasured,
+        "a relaunch's kept failure is not this run's"
+    );
+}
+
+/// Rows of one fixture, each by its piece: a due folder, a held one, a restored one not worked
+/// in since, an unfinished one with build outputs, one a chat is mid-turn in with build
+/// outputs, a gone one and one not read yet.
+fn a_fixture_of_sizes() -> Vec<FolderRow> {
+    let row = |n, state, size| {
+        let mut row = a_row("purlis", n, state);
+        row.size = size;
+        row
+    };
+    vec![
+        row(
+            0,
+            FolderState::Finished(Removal::Due),
+            known(10.0 * GB, 4.0 * GB),
+        ),
+        row(
+            1,
+            FolderState::Finished(Removal::Held {
+                by: "Fix it".to_owned(),
+            }),
+            known(20.0 * GB, 8.0 * GB),
+        ),
+        row(
+            2,
+            FolderState::Finished(Removal::NotWorkedIn { restored: true }),
+            known(40.0 * GB, 16.0 * GB),
+        ),
+        row(3, FolderState::Unfinished, known(80.0 * GB, 32.0 * GB)),
+        row(4, FolderState::Working, known(160.0 * GB, 64.0 * GB)),
+        row(5, FolderState::Gone, Size::NoFolder),
+        row(6, FolderState::NotRead, Size::NotMeasured),
+    ]
+}
+
+/// [`a_fixture_of_sizes`] once every first reading has ended: its row not read yet left out.
+fn a_read_fixture_of_sizes() -> Vec<FolderRow> {
+    let mut rows = a_fixture_of_sizes();
+    rows.retain(|row| row.state != FolderState::NotRead);
+    rows
+}
+
+/// Whether a chat is mid-turn in `row`: the fixture's fifth.
+fn mid_turn_in_the_fifth(row: &FolderRow) -> bool {
+    row.branch.as_deref() == Some("fix-4")
+}
+
+#[test]
+fn each_can_go_figure_equals_its_definition() {
+    let rows = a_read_fixture_of_sizes();
+    let (_, totals) = tally(&rows, &mid_turn_in_the_fifth);
+    // can_go_finished: every Finished folder whose Removal goes now, measured: the due one
+    // alone. The held one (20) and the restored one (40) are out.
+    assert_eq!(totals.can_go_finished, Some(10.0 * GB));
+    // can_go_build_outputs: the build outputs of every other folder no chat is mid-turn in:
+    // the held one's 8, the restored one's 16, the unfinished one's 32; not the mid-turn
+    // one's 64, nor the gone one, nor the one not read yet.
+    assert_eq!(totals.can_go_build_outputs, Some(56.0 * GB));
+    assert_eq!(totals.can_go, Some(66.0 * GB), "their sum");
+    assert_eq!(totals.bytes, Some(310.0 * GB), "every read row's total");
+    assert_eq!(totals.unmeasured, 0, "the gone row has nothing to measure");
+    assert_eq!(totals.folders, 6);
+    assert_eq!(totals.dormant, None, "phase 4's E1");
+    assert_eq!(totals.dormant_can_go, None, "phase 4's E2");
+    assert_eq!(totals.dormant_can_go_count, 0);
+}
+
+#[test]
+fn one_unmeasured_row_makes_can_go_unknown() {
+    for (n, unmeasured) in [(0, Size::NotMeasured), (3, Size::Failed)] {
+        let mut rows = a_read_fixture_of_sizes();
+        rows[n].size = unmeasured.clone();
+        let (_, totals) = tally(&rows, &mid_turn_in_the_fifth);
+        assert_eq!(totals.unmeasured, 1, "{unmeasured:?}");
+        assert_eq!(totals.can_go, None, "{unmeasured:?}");
+        assert_eq!(totals.bytes, None, "{unmeasured:?}");
+        if n == 0 {
+            assert_eq!(totals.can_go_finished, None);
+            assert_eq!(totals.can_go_build_outputs, Some(56.0 * GB));
+        } else {
+            assert_eq!(totals.can_go_finished, Some(10.0 * GB));
+            assert_eq!(totals.can_go_build_outputs, None);
+        }
+    }
+    // The mid-turn row unmeasured is in no can_go figure, but is still unmeasured.
+    let mut rows = a_read_fixture_of_sizes();
+    rows[4].size = Size::NotMeasured;
+    let (_, totals) = tally(&rows, &mid_turn_in_the_fifth);
+    assert_eq!(totals.unmeasured, 1);
+    assert_eq!(totals.can_go, Some(66.0 * GB));
+}
+
+#[test]
+fn a_failed_du_reads_failed_and_counts_unmeasured() {
+    struct Failing;
+    impl crate::measure::Measure for Failing {
+        fn kb(&self, paths: &[std::path::PathBuf]) -> Vec<Option<u64>> {
+            vec![None; paths.len()]
+        }
+    }
+    let folder = std::path::Path::new("/plane/.worktrees/purlis/fix-0");
+    let measured = crate::measure::folder(
+        &Failing,
+        folder,
+        &[(folder.join("target"), crate::measure::Kind::Target)],
+    );
+    let size = Size::of(Some(&measured.sizes(1_764_000_000_000)), false);
+    assert_eq!(size, Size::Failed);
+    let mut rows = a_read_fixture_of_sizes();
+    let (_, before) = tally(&rows, &mid_turn_in_the_fifth);
+    rows[3].size = size;
+    let (_, after) = tally(&rows, &mid_turn_in_the_fifth);
+    assert_eq!(after.unmeasured, before.unmeasured + 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_relaunch_keeps_its_figures_as_stale() {
+    use crate::measure::sizes::Sizes;
+    let data = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let measured = crate::measure::Measured {
+        total_kb: Some(4),
+        outputs: vec![(
+            std::path::PathBuf::from("/f/target"),
+            crate::measure::Kind::Target,
+            Some(2),
+        )],
+    };
+    let mut sizes = Sizes::load(data.path(), project.path());
+    sizes.set(folder("purlis", "fix"), measured.sizes(1_764_000_000_000));
+    sizes.save().unwrap();
+
+    let relaunched = Sizes::load(data.path(), project.path());
+    let kept = relaunched.get(&folder("purlis", "fix"));
+    assert_eq!(
+        Size::of(kept, true),
+        Size::Known {
+            total: 4096.0,
+            build_outputs: 2048.0,
+            measured_at: at(0),
+            stale: true,
+        }
+    );
+}
+
+#[test]
+fn every_byte_field_of_the_bindings_is_a_number_and_no_result_is_serialized() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let bindings = std::fs::read_to_string(root.join("../../app/src/bindings.ts")).unwrap();
+    let size = bindings
+        .lines()
+        .find(|line| line.starts_with("export type Size = "))
+        .expect("Size is in the bindings");
+    for field in ["total", "build_outputs"] {
+        assert!(
+            size.contains(&format!("{field}: number")),
+            "Size's {field} is a number: {size}"
+        );
+    }
+    let totals = bindings
+        .split("export type Totals = {")
+        .nth(1)
+        .and_then(|rest| rest.split("};").next())
+        .expect("Totals is in the bindings");
+    for field in [
+        "bytes",
+        "can_go",
+        "can_go_finished",
+        "can_go_build_outputs",
+        "dormant",
+        "dormant_can_go",
+        "set_aside_bytes",
+    ] {
+        assert!(
+            totals.contains(&format!("\t{field}: number")),
+            "Totals' {field} is a number"
+        );
+    }
+    let source = std::fs::read_to_string(root.join("src/reposmodel.rs")).unwrap();
+    assert!(
+        !source
+            .lines()
+            .any(|line| !line.trim_start().starts_with("//") && line.contains("Result<()")),
+        "no Result<(), _> is in a serialized struct of the model"
+    );
+}
+
+#[test]
+fn one_row_not_read_yet_leaves_can_go_unknown() {
+    // The open sweep has not read every folder: what can go is not known yet, never 0 B.
+    let mut rows = a_fixture_of_sizes();
+    assert_eq!(rows[6].state, FolderState::NotRead);
+    let (_, totals) = tally(&rows, &mid_turn_in_the_fifth);
+    assert_eq!(totals.can_go, None);
+    assert_eq!(totals.can_go_finished, None);
+    assert_eq!(totals.can_go_build_outputs, None);
+    assert_eq!(totals.bytes, None, "the row not read yet has no size known");
+    assert_eq!(totals.folders, 6, "it is still in no count");
+    // Its size kept from a relaunch is known, and still the bytes are not (D28.20): until it
+    // is read it may be removing or set aside, which are out of `bytes`.
+    rows[6].size = known(1.0 * GB, 0.0);
+    let (_, totals) = tally(&rows, &mid_turn_in_the_fifth);
+    assert_eq!(totals.bytes, None);
+    assert_eq!(totals.can_go, None);
+    // Every row read: as before.
+    rows.pop();
+    let (_, totals) = tally(&rows, &mid_turn_in_the_fifth);
+    assert_eq!(totals.can_go, Some(66.0 * GB));
+}
+
+#[test]
+fn a_removing_rows_bytes_leave_the_totals_and_a_set_aside_rows_stand_apart() {
+    // R-033: a removing row is drawn but its bytes are out of the totals, and its size is not
+    // waited on; a set-aside entry's bytes are `set_aside_bytes`, never the folders' `bytes`
+    // nor build outputs that can go.
+    let mut rows = a_read_fixture_of_sizes();
+    let mut removing = a_row("purlis", 7, FolderState::Removing { by_you: true });
+    removing.size = known(500.0 * GB, 100.0 * GB);
+    let mut removing_unmeasured = a_row("purlis", 8, FolderState::Removing { by_you: false });
+    removing_unmeasured.size = Size::NotMeasured;
+    let mut set_aside = a_row(
+        "purlis",
+        9,
+        FolderState::Finished(Removal::SetAside {
+            why: SetAsideWhy::CouldNotFinish(FailWhy::DiskFull),
+            path: "/trash/01J".to_owned(),
+        }),
+    );
+    set_aside.size = known(7.0 * GB, 3.0 * GB);
+    rows.extend([removing, removing_unmeasured, set_aside]);
+
+    let (_, totals) = tally(&rows, &mid_turn_in_the_fifth);
+
+    assert_eq!(totals.bytes, Some(310.0 * GB), "as without them");
+    assert_eq!(totals.set_aside_bytes, 7.0 * GB);
+    assert_eq!(
+        totals.unmeasured, 0,
+        "a removing row's size is not waited on"
+    );
+    assert_eq!(totals.can_go_finished, Some(10.0 * GB));
+    assert_eq!(
+        totals.can_go_build_outputs,
+        Some(56.0 * GB),
+        "as without them"
+    );
+    assert_eq!(totals.folders, 9, "each is still drawn");
+}
+
+#[test]
+fn a_kept_size_with_no_time_it_can_say_is_not_measured_never_the_epoch() {
+    // D28.11: no made-up time. A figure whose time does not read is not drawn as 1970's.
+    let kept = crate::measure::sizes::FolderSizes {
+        total: Some(2048),
+        build_outputs: Some(0),
+        measured_at: u64::MAX,
+        dirty: false,
+    };
+    assert_eq!(Size::of(Some(&kept), false), Size::NotMeasured);
+    assert_eq!(Size::of(Some(&kept), true), Size::NotMeasured);
+}
+
+#[test]
+fn a_row_not_read_yet_with_a_kept_size_makes_the_bytes_unknown() {
+    // D28.20: a row not read yet may turn out to be removing or set aside, both out of
+    // `bytes`, so its kept size neither adds nor is left out: the total is not known.
+    let mut rows = a_read_fixture_of_sizes();
+    let (_, read) = tally(&rows, &mid_turn_in_the_fifth);
+    assert_eq!(read.bytes, Some(310.0 * GB), "the control: every row read");
+    let mut not_read = a_row("purlis", 7, FolderState::NotRead);
+    not_read.size = known(1.0 * GB, 0.0);
+    rows.push(not_read);
+    let (_, totals) = tally(&rows, &mid_turn_in_the_fifth);
+    assert_eq!(totals.bytes, None);
+    assert_eq!(totals.can_go, None);
 }

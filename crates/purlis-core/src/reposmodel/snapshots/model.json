@@ -7,7 +7,7 @@
         "at": "2025-11-24T16:00:05Z"
       },
       "totals": {
-        "bytes": 207821428571.42886,
+        "bytes": null,
         "folders": 157,
         "can_go": null,
         "can_go_finished": null,
@@ -37,7 +37,7 @@
             "kind": "cloned"
           },
           "subtotal": {
-            "bytes": 147583333333.33316,
+            "bytes": null,
             "folders": 112,
             "can_go": null,
             "can_go_finished": null,
@@ -5420,7 +5420,7 @@
             "kind": "cloned"
           },
           "subtotal": {
-            "bytes": 60238095238.09518,
+            "bytes": null,
             "folders": 45,
             "can_go": null,
             "can_go_finished": null,

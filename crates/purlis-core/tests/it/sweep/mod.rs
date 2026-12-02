@@ -179,6 +179,7 @@ fn swept_hearing(
         records,
         limits: &limits,
         trigger: Trigger::ProjectOpened,
+        sizes: None,
     };
     let mut said = Vec::new();
     let answer = sweep::run_heard(
