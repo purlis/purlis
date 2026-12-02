@@ -24,10 +24,11 @@ use std::sync::Arc;
 
 use purlis_core::forge::Kind;
 use purlis_core::forge::accounts::workflow::{
-    self, AfterRefused, Availability, CiPushCredential, Outcome, Renewing,
+    self, AfterRefused, Availability, CiPushCredential, Outcome, ReadBack, Renewing,
 };
 use purlis_core::forge::accounts::{self, ForgeAccount, Method};
 use purlis_core::forge::credential::SignedIn;
+use purlis_core::forge::credential::renewal::Renewal;
 use purlis_core::forge::oauth::{Answer, Endpoint, Endpoints};
 use purlis_core::forge::refresh::Refresher;
 use purlis_core::forge::registration;
@@ -941,6 +942,216 @@ fn approving_a_later_code_while_an_earlier_one_is_live_leaves_the_account_unknow
         accounts::workflow_doubt(&sign_in_again(&scene)),
         accounts::WorkflowDoubt::No
     );
+}
+
+/// The app's renewal thread, reading scopes back at the scene's stand-in forge.
+fn renewal(scene: &Scene) -> Renewal {
+    let github = registration::on(Kind::GitHub, "github.com").unwrap();
+    Renewal::through(
+        Refresher::through(
+            &scope(),
+            scene.home.path(),
+            Arc::new(Never),
+            Endpoints::of(github),
+        ),
+        scene.home.path(),
+    )
+    .reading_back_at(Arc::new(scene.tokens.reach()))
+}
+
+/// The account's record of codes, rewritten as if every one of them lapsed long ago.
+fn every_code_lapses(scene: &Scene) {
+    let file = accounts::path(scene.home.path());
+    let mut json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let codes = json["accounts"][0]["ci_flows"].as_object_mut().unwrap();
+    for until in codes.values_mut() {
+        *until = serde_json::json!(1);
+    }
+    std::fs::write(&file, serde_json::to_string(&json).unwrap()).unwrap();
+}
+
+/// The person's report of 2026-12-02 (#8664): two codes, the later one allowed, the earlier one
+/// left live. The second token was kept and the everyday one was served to no chat, until a new
+/// sign-in that nothing asked for.
+#[test]
+fn once_the_earlier_code_lapses_chats_are_served_again_without_a_sign_in() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    start_flow(&scene, "A");
+    start_flow(&scene, "B");
+    scene
+        .tokens
+        .know(SECOND, "octocat", "repo, read:org, workflow");
+    let outcome = scene
+        .second_sign_in_for("B", SECOND, "repo,read:org,workflow")
+        .unwrap();
+    assert!(matches!(outcome, Outcome::KeptAccountHeld), "{outcome:?}");
+    assert!(!served(&scene));
+    // While A can still be approved, nothing is read back.
+    assert_eq!(
+        renewal(&scene).read_back_scopes(),
+        vec![("octocat".to_string(), Ok(ReadBack::Waiting))]
+    );
+    assert!(!served(&scene), "code A could still fold `workflow` in");
+    every_code_lapses(&scene);
+    let found = renewal(&scene).read_back_scopes();
+    assert!(
+        matches!(found.as_slice(), [(_, Ok(ReadBack::Recorded(_)))]),
+        "{found:?}"
+    );
+    assert!(served(&scene), "chats are served the everyday token again");
+    assert_eq!(
+        workflow::availability(scene.keyring().as_ref(), &scene.listed()),
+        Availability::Ready,
+        "and CI files stay allowed"
+    );
+}
+
+#[test]
+fn a_read_back_that_finds_workflow_on_the_everyday_token_records_it_and_serves_no_chat() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    start_flow(&scene, "A");
+    every_code_lapses(&scene);
+    // Code A was approved before it lapsed, and GitHub folded `workflow` into the everyday grant.
+    scene
+        .tokens
+        .know(EVERYDAY, "octocat", "repo, read:org, workflow");
+    let found = renewal(&scene).read_back_scopes();
+    assert!(
+        matches!(found.as_slice(), [(_, Ok(ReadBack::Folded(_)))]),
+        "{found:?}"
+    );
+    assert!(!served(&scene));
+    assert_eq!(
+        accounts::workflow_doubt(&scene.listed()),
+        accounts::WorkflowDoubt::Holds
+    );
+}
+
+#[test]
+fn a_read_back_while_a_code_is_being_asked_for_records_nothing() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    // The press has begun and the forge is being asked; no code is named yet.
+    workflow::begin(&scope(), scene.home.path(), &scene.account).unwrap();
+    assert_eq!(
+        renewal(&scene).read_back_scopes(),
+        vec![("octocat".to_string(), Ok(ReadBack::Waiting))]
+    );
+    assert!(!served(&scene));
+}
+
+/// The security review of #8676: a read-back already in flight when the press begins must not
+/// record scopes beside the code being asked for, wherever between `begin`'s writes it lands.
+#[test]
+fn a_read_back_that_lands_while_a_press_begins_records_nothing() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    // An earlier flow left the scopes not known, and its code has lapsed: a read-back is due.
+    start_flow(&scene, "A");
+    every_code_lapses(&scene);
+    let mut between = Vec::new();
+    workflow::begin_interrupted(&scope(), scene.home.path(), &scene.account, || {
+        between = renewal(&scene).read_back_scopes();
+    })
+    .unwrap();
+    assert!(
+        !served(&scene),
+        "the everyday token is served while a code can be approved (read back: {between:?})"
+    );
+    assert_eq!(
+        accounts::workflow_doubt(&scene.listed()),
+        accounts::WorkflowDoubt::Unknown
+    );
+}
+
+/// The account left not known with no code live, and a read-back made through `reach`.
+fn read_back_through(
+    scene: &Scene,
+    reach: purlis_core::forge::credential::renewal::Reacher,
+) -> Vec<(String, Result<ReadBack, String>)> {
+    start_flow(scene, "A");
+    every_code_lapses(scene);
+    let github = registration::on(Kind::GitHub, "github.com").unwrap();
+    Renewal::through(
+        Refresher::through(
+            &scope(),
+            scene.home.path(),
+            Arc::new(Never),
+            Endpoints::of(github),
+        ),
+        scene.home.path(),
+    )
+    .reading_back_at(reach)
+    .read_back_scopes()
+}
+
+fn still_unknown(scene: &Scene) {
+    assert_eq!(
+        accounts::workflow_doubt(&scene.listed()),
+        accounts::WorkflowDoubt::Unknown
+    );
+    assert!(!served(scene));
+}
+
+#[test]
+fn a_read_back_the_network_fails_records_nothing() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    let found = read_back_through(
+        &scene,
+        Arc::new(
+            |_: &purlis_core::forge::Forge, _: Arc<dyn purlis_core::forge::http::TokenSource>| {
+                Err(purlis_core::forge::ForgeError::transport(
+                    "the network is down",
+                ))
+            },
+        ),
+    );
+    assert!(matches!(found.as_slice(), [(_, Err(_))]), "{found:?}");
+    still_unknown(&scene);
+}
+
+#[test]
+fn a_read_back_the_forge_refuses_records_nothing() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    scene.tokens.forget(EVERYDAY);
+    let found = read_back_through(&scene, Arc::new(scene.tokens.reach()));
+    assert!(matches!(found.as_slice(), [(_, Err(_))]), "{found:?}");
+    still_unknown(&scene);
+}
+
+#[test]
+fn a_read_back_that_answers_as_another_login_records_nothing() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    scene.tokens.know(EVERYDAY, "mallory", "repo, read:org");
+    let found = read_back_through(&scene, Arc::new(scene.tokens.reach()));
+    match found.as_slice() {
+        [(_, Err(why))] => assert!(why.contains("mallory"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    still_unknown(&scene);
+}
+
+#[test]
+fn a_read_back_that_says_nothing_of_scopes_records_nothing() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    scene.tokens.know_without_scopes(EVERYDAY, "octocat");
+    let found = read_back_through(&scene, Arc::new(scene.tokens.reach()));
+    assert_eq!(found, vec![("octocat".to_string(), Ok(ReadBack::Unsaid))]);
+    still_unknown(&scene);
+}
+
+#[test]
+fn an_account_whose_scopes_are_known_is_not_read_back() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    assert!(renewal(&scene).read_back_scopes().is_empty());
 }
 
 #[test]

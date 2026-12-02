@@ -152,6 +152,9 @@ const UNLINKED: Readonly<Record<string, string>> = {
   "crates/purlis-core/src/projectgit.rs: Save": CHAT,
   "crates/purlis-core/src/rootupdate.rs: Update": CHAT,
   "crates/purlis-core/src/sandbox/level_why.rs: Confirm": BESIDE,
+  // Why a persona's tool is not armed (#8669) is the refusal a chat's `secret exec` reads; it
+  // names the persona's hosts-and-tools Allow in Asks.
+  "crates/purlis-core/src/sandbox/persona.rs: Allow": CHAT,
   "crates/purlis-core/src/savefix.rs: Continue": CHAT,
   "crates/purlis-core/src/secrets/ask/run.rs: Allow once": CHAT,
   "crates/purlis-core/src/secrets/brokered.rs: Allow": CHAT,

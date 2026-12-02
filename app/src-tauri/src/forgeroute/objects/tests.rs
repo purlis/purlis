@@ -35,6 +35,10 @@ impl NodeRepos for Answers {
             None => Err("unknown to the test".to_owned()),
         }
     }
+
+    fn pull_number_of_node(&self, _: &CredentialRequest, _: &str) -> Result<Option<u64>, String> {
+        Ok(None)
+    }
 }
 
 fn run(lookup: Arc<dyn NodeRepos>) -> RunObjects {
@@ -153,6 +157,13 @@ fn the_cache_is_bounded_and_forgets_the_oldest_first() {
         fn repo_of_node(&self, _: &CredentialRequest, _: &str) -> Result<Option<String>, String> {
             self.0.fetch_add(1, Ordering::SeqCst);
             Ok(Some("acme/widgets".to_owned()))
+        }
+        fn pull_number_of_node(
+            &self,
+            _: &CredentialRequest,
+            _: &str,
+        ) -> Result<Option<u64>, String> {
+            Ok(None)
         }
     }
     let lookup = Arc::new(Everywhere(AtomicUsize::new(0)));
@@ -385,6 +396,13 @@ fn a_run_asks_for_a_pull_requests_head_only_on_github_and_only_where_it_has_a_re
         fn repo_of_node(&self, _: &CredentialRequest, _: &str) -> Result<Option<String>, String> {
             Ok(None)
         }
+        fn pull_number_of_node(
+            &self,
+            _: &CredentialRequest,
+            _: &str,
+        ) -> Result<Option<u64>, String> {
+            Ok(None)
+        }
         fn pull_head(
             &self,
             _: &CredentialRequest,
@@ -462,6 +480,13 @@ mod through_the_policy {
 
     impl NodeRepos for Heads {
         fn repo_of_node(&self, _: &CredentialRequest, _: &str) -> Result<Option<String>, String> {
+            Ok(None)
+        }
+        fn pull_number_of_node(
+            &self,
+            _: &CredentialRequest,
+            _: &str,
+        ) -> Result<Option<u64>, String> {
             Ok(None)
         }
         fn pull_head(
@@ -635,4 +660,28 @@ fn a_run_cannot_say_a_branchs_tip_where_its_lookup_cannot_read_one() {
         objects.branch_tip(Kind::GitLab, "github.com", "acme/widgets", "fix"),
         None
     );
+}
+
+#[test]
+fn the_forges_own_lookup_asks_for_a_pull_requests_number_and_says_when_it_could_not() {
+    // #8647: the route's lookup once answered every number with the trait's "no pull request",
+    // so a held GraphQL merge named nothing and nobody was asked. With no sign-in to ask with,
+    // the lookup must say it could not ask.
+    struct NoSignIn;
+    impl CredentialSource for NoSignIn {
+        fn credential_for(&self, _: &CredentialRequest) -> Result<Credential, CredentialError> {
+            Err(CredentialError::Unavailable)
+        }
+    }
+    let lookup: Arc<dyn NodeRepos> = Arc::new(ForgeLookup::new(Arc::new(NoSignIn)));
+    let request = CredentialRequest {
+        kind: Kind::GitHub,
+        host: "github.com".to_owned(),
+        port: 443,
+        repo_id: None,
+        chat: ChatId::new("run-1"),
+        repo: "acme/widgets".to_owned(),
+    };
+    let answer = lookup.pull_number_of_node(&request, "PR_kwDOAbCdEf");
+    assert!(answer.is_err(), "{answer:?}");
 }
