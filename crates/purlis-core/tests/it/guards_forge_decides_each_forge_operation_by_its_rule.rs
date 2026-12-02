@@ -14,7 +14,7 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use purlis_core::forge::proxy::judge::{self, ForgeJudge, Judged};
+use purlis_core::forge::proxy::judge::{self, ForgeJudge, Judged, Pass};
 use purlis_core::forge::proxy::operations::Act;
 use purlis_core::forge::proxy::{ChatId, Outcome, Refusal};
 use purlis_core::policy::World;
@@ -78,7 +78,7 @@ fn loaded(rules: Option<&str>) -> Loaded {
 }
 
 /// A judge that decides by `loaded` as the session host would for a chat of workspace `web`, and
-/// records each act it was asked.
+/// records each act it was asked (once, in the pass that foresees).
 struct ByPolicy {
     loaded: Loaded,
     asked: Arc<Mutex<Vec<Act>>>,
@@ -123,8 +123,10 @@ impl ByPolicy {
 }
 
 impl ForgeJudge for ByPolicy {
-    fn judge(&self, _: &ChatId, act: &Act) -> Judged {
-        self.asked.lock().unwrap().push(act.clone());
+    fn judge(&self, _: &ChatId, act: &Act, pass: Pass) -> Judged {
+        if pass == Pass::Foresee {
+            self.asked.lock().unwrap().push(act.clone());
+        }
         judge::judged(&self.decision(act), act)
     }
 }
@@ -378,4 +380,64 @@ fn an_assignee_change_through_gitlab_graphql_is_refused_before_the_policy() {
     let out = s.send("POST", "gitlab.com", "/api/graphql", &document);
     assert!(!forwarded(&out), "{out:?}");
     assert!(names(&asked).is_empty());
+}
+
+/// A judge holding Once grants, as the session host does: one serves one act, foreseeing shows it
+/// serving and spends nothing, deciding spends it. `refused` is an action no grant serves.
+struct OnceGrants {
+    left: Mutex<usize>,
+    refused: &'static str,
+}
+
+impl ForgeJudge for OnceGrants {
+    fn judge(&self, _: &ChatId, act: &Act, pass: Pass) -> Judged {
+        let mut left = self.left.lock().unwrap();
+        if act.action == self.refused || *left == 0 {
+            return Judged::Refuse(format!("no grant serves `{}`", act.action));
+        }
+        if pass == Pass::Spend {
+            *left -= 1;
+        }
+        Judged::Allow
+    }
+}
+
+#[test]
+fn a_request_refused_for_its_second_act_spends_no_grant_of_its_first() {
+    purlis_core::unsteered!();
+    let objects = || {
+        let mut known = std::collections::HashMap::new();
+        known.insert("I_7".to_owned(), "acme/app".to_owned());
+        known.insert("IC_9".to_owned(), "acme/app".to_owned());
+        Objects(known)
+    };
+    let document = graphql(
+        "mutation($i:AddCommentInput!,$u:UpdateIssueCommentInput!){ \
+         a: addComment(input:$i){ clientMutationId } \
+         b: updateIssueComment(input:$u){ clientMutationId } }",
+        serde_json::json!({
+            "i": {"subjectId": "I_7", "body": "x"},
+            "u": {"id": "IC_9", "body": "y"},
+        }),
+    );
+    let send = |refused: &'static str| {
+        let grants = Arc::new(OnceGrants {
+            left: Mutex::new(2),
+            refused,
+        });
+        let judge = grants.clone();
+        let s = Scene::tuned(objects(), move |p| p.with_judge(judge));
+        let out = s.send("POST", "api.github.com", "/graphql", &document);
+        let left = *grants.left.lock().unwrap();
+        (out, left)
+    };
+    // The second act is refused: the request is, and the grant the first would have used is left.
+    let (out, left) = send("comment.update");
+    let said = refused_by_policy(&out);
+    assert!(said.contains("comment.update"), "{said}");
+    assert_eq!(left, 2, "a refused request spent a Once grant");
+    // Every act allowed: each spends its grant, and the request goes.
+    let (out, left) = send("");
+    assert!(forwarded(&out), "{out:?}");
+    assert_eq!(left, 0, "an allowed request did not spend its grants");
 }

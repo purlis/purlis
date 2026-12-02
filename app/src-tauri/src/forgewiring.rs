@@ -1201,6 +1201,7 @@ impl purlis_core::forge::proxy::ForgeJudge for HostJudge {
         &self,
         chat: &ChatId,
         act: &purlis_core::forge::proxy::operations::Act,
+        pass: purlis_core::forge::proxy::Pass,
     ) -> purlis_core::forge::proxy::Judged {
         use purlis_core::forge::proxy::judge;
         let decided = self.held.upgrade().and_then(|held| {
@@ -1211,6 +1212,7 @@ impl purlis_core::forge::proxy::ForgeJudge for HostJudge {
                 act.rewrites,
                 act.action,
                 (act.kind, &act.id),
+                pass == purlis_core::forge::proxy::Pass::Spend,
             )
         });
         match decided {

@@ -1193,7 +1193,11 @@ fn through_the_route(asker: Asker<'_>, rewrites: Option<bool>) -> Asker<'_> {
 /// [`for_chat`], for an act the chat's forge route sends (M75-30a, #7039): a forge operation on its
 /// `Repo`, or `guards.git`'s `update` of a pull request's head (`rewrites` set), `context.via` the
 /// route. `None` for a chat the host does not have open, which the route then refuses.
-#[allow(clippy::too_many_arguments, reason = "one decision, its eight inputs")]
+///
+/// With `spend` false the decision is foreseen: the person's answers apply as they would, and a
+/// Once grant that would serve shows serving but is not spent, so the route can judge every act of
+/// a request before it spends any (`forge::proxy::Pass`).
+#[allow(clippy::too_many_arguments, reason = "one decision, its nine inputs")]
 pub fn for_chats_route(
     root: &std::path::Path,
     chat: u32,
@@ -1203,17 +1207,31 @@ pub fn for_chats_route(
     rewrites: Option<bool>,
     action: &str,
     resource: (&str, &str),
+    spend: bool,
 ) -> Option<Decision> {
     let facts = facts?;
     let asker = through_the_route(asker_of(chat, facts), rewrites);
-    Some(judged_in_plane(
+    Some(judged_then(
         root,
         &asker,
         action,
         resource,
         sealed,
+        sealed.owner(),
         Some(floor),
+        How::Host,
         |decision, request| settled_by_the_floor(decision, request, floor),
+        |refusal| refusal,
+        |decision, request| {
+            grants::apply(
+                decision,
+                request,
+                sealed.chat.as_deref(),
+                &sealed.standing,
+                sealed.at(),
+                &mut |texts| !spend || answers::use_once_grants(root, texts).is_ok(),
+            )
+        },
     ))
 }
 

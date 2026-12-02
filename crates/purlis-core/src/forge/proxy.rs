@@ -85,7 +85,7 @@ pub use endpoint::UnixEndpoint;
 pub use endpoint::{ChatEndpoint, EndpointKind, LoopbackEndpoint, pick_endpoint};
 pub use graphql::mutation_repo;
 pub use held::{BranchAsk, Held, HeldSink};
-pub use judge::{ForgeJudge, Judged};
+pub use judge::{ForgeJudge, Judged, Pass};
 pub use policy::{
     Allowed, BodyNeed, ChatPolicy, Class, ConnectVerdict, Decision, GITLAB_COM, GithubAlias,
     HeldHeads, NoObjects, NotYours, ObjectRepo, PullHead, PullRef, RecordedBranches, Refusal,
@@ -1046,29 +1046,15 @@ impl ForgeProxy {
         if let (true, Err(refusal)) = (allowed.credentialed(), sentinel) {
             return self.refuse(chat, inbound, None, refusal);
         }
-        // **The policy, for each act the request spans** (M75-30a, #7039): after the mapping table
-        // and every structural check, and only for a chat that proved itself. One refusal refuses
-        // the request, naming the rule that decided it, and nothing of it is sent.
-        for act in &allowed.acts {
-            if let Judged::Refuse(said) = self.judge.judge(chat, act) {
-                self.audit.record(
-                    chat,
-                    inbound.head,
-                    Some(&allowed),
-                    Verdict::Refused(Refusal::Policy),
-                );
-                return Outcome::Held(Held {
-                    refusal: Refusal::Policy,
-                    said,
-                });
-            }
-        }
         // A request body arrives encoded only for a fetch (git compresses its own request); on
         // anything else it is a body that was not read as it is sent.
         if has_header(inbound.headers, "content-encoding") && allowed.class != Class::GitFetch {
             return self.refuse(chat, inbound, None, Refusal::MalformedRequest);
         }
         if !allowed.credentialed() {
+            if let Some(refused) = self.judged_acts(chat, inbound, &allowed) {
+                return refused;
+            }
             // A public read: the chat's own headers without any credential, and none added.
             self.audit
                 .record(chat, inbound.head, Some(&allowed), Verdict::Allowed);
@@ -1136,6 +1122,9 @@ impl ForgeProxy {
                 return self.refuse(chat, inbound, Some(&allowed), Refusal::NoCredential);
             }
         };
+        if let Some(refused) = self.judged_acts(chat, inbound, &allowed) {
+            return refused;
+        }
         // A `401` is reported against what was asked: the request's repo, or a document's first.
         let asked = match allowed.touched.first() {
             Some(repo) => request(repo.repo_id, &repo.repo),
@@ -1185,6 +1174,37 @@ impl ForgeProxy {
             Recognised::Refuse(why) => Some(said::refused_request(&why)),
             Recognised::Other => None,
         }
+    }
+
+    /// **The policy, for each act the request spans** (M75-30a, #7039): after the mapping table
+    /// and every structural, encoding and credential check, so a request refused for any of those
+    /// never reaches it. Every act is foreseen first, and only when every one is allowed is each
+    /// decided again, spending the Once grants that serve: a request refused for one act never uses
+    /// up a grant another would have spent. One refusal refuses the request, naming the rule that
+    /// decided it, and nothing of it is sent. `None` when every act is allowed.
+    fn judged_acts(
+        &self,
+        chat: &ChatId,
+        inbound: &Inbound<'_>,
+        allowed: &Allowed,
+    ) -> Option<Outcome> {
+        for pass in [Pass::Foresee, Pass::Spend] {
+            for act in &allowed.acts {
+                if let Judged::Refuse(said) = self.judge.judge(chat, act, pass) {
+                    self.audit.record(
+                        chat,
+                        inbound.head,
+                        Some(allowed),
+                        Verdict::Refused(Refusal::Policy),
+                    );
+                    return Some(Outcome::Held(Held {
+                        refusal: Refusal::Policy,
+                        said,
+                    }));
+                }
+            }
+        }
+        None
     }
 
     fn refuse(

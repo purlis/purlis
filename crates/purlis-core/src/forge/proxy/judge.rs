@@ -14,6 +14,11 @@
 //! judge decides as a process outside any plane does: the shipped default under `strict`
 //! ([`ShippedDefault`]). Neither is ever looser than the other's shipped rules.
 //!
+//! **Every act is judged before any is spent.** The route asks about each act twice: first
+//! foreseeing ([`Pass::Foresee`]: a Once grant that would serve is shown serving, and stays unspent),
+//! then, only when every act was allowed, deciding ([`Pass::Spend`]), which spends the grants that
+//! serve. A request refused for any act never uses up a grant another act would have spent.
+//!
 //! **An ask is not raised here yet**: a rule that asks the person about a forge operation refuses
 //! it, and the chat is told to ask the person (#7804 and #7806 raise the ask and hold the request).
 
@@ -30,17 +35,27 @@ pub enum Judged {
     Refuse(String),
 }
 
+/// **Which of the route's two passes over a request's acts a decision is.**
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pass {
+    /// Every act, before anything is spent: a Once grant that would serve shows serving and stays
+    /// unspent.
+    Foresee,
+    /// Every act again, once all were allowed: a Once grant that serves is spent.
+    Spend,
+}
+
 /// **What decides a forge route's acts for a chat.**
 pub trait ForgeJudge: Send + Sync {
-    /// The policy's answer for chat `chat`'s `act`.
-    fn judge(&self, chat: &ChatId, act: &Act) -> Judged;
+    /// The policy's answer for chat `chat`'s `act`, in `pass`.
+    fn judge(&self, chat: &ChatId, act: &Act, pass: Pass) -> Judged;
 }
 
 /// **The shipped default under `strict`**: a route with no session host to ask.
 pub struct ShippedDefault;
 
 impl ForgeJudge for ShippedDefault {
-    fn judge(&self, _chat: &ChatId, act: &Act) -> Judged {
+    fn judge(&self, _chat: &ChatId, act: &Act, _pass: Pass) -> Judged {
         judged(
             &decide::route_locally(act.rewrites, act.action, (act.kind, &act.id)),
             act,
