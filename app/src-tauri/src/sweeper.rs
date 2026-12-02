@@ -4,7 +4,8 @@
 //! **The app's sweepers** (V2.3, design §3.2): one per held project, on `planes::Held` beside
 //! its auto-save, started where [`crate::planes::Planes::telling_sweeper`] was told to. The thread
 //! is the core's ([`purlis_core::sweep::sweeper`]); this module gives it the project's app state,
-//! the shared clock and the window's side of who is open.
+//! the shared clock and who is open: the session host's side where the project's chats run in a
+//! host ([`HostSide`], H1.1), else the window's ([`Window`]).
 //!
 //! - **Nothing runs on the opening thread** (R-072, ADR 0086 row A1): the app state is made, git's
 //!   isolation read and every folder read on the sweeper's own thread.
@@ -17,7 +18,7 @@ use std::sync::{Arc, Weak};
 
 use purlis_core::dispatchplace::OpenChats;
 use purlis_core::forge::budget::Time;
-use purlis_core::sweep::sweeper::{Built, Real, Status, Steps, Sweeper, WhoIsOpen};
+use purlis_core::sweep::sweeper::{AskTheHost, Built, Real, Status, Steps, Sweeper, WhoIsOpen};
 
 use crate::planes::Held;
 
@@ -196,9 +197,7 @@ fn starting(
             }
         }
         let told = Arc::downgrade(held);
-        let open = open
-            .clone()
-            .unwrap_or_else(|| Arc::new(Window(Arc::downgrade(held))) as Arc<dyn WhoIsOpen>);
+        let open = open.clone().unwrap_or_else(|| who_is_open(held, &time));
         let root = held.root().to_path_buf();
         let plane = root.clone();
         let state = state.clone();
@@ -285,6 +284,62 @@ impl Status for TellingStatus {
         if let Some(held) = self.held.upgrade() {
             held.repos_model_moved();
         }
+    }
+}
+
+/// **Who is open in `held`, as the sweeper reads it** (R-069): from the session host where the
+/// project's chats run in one (H1.1), so it is known without waiting for the window's chats to
+/// come back (D28.9); else from the window.
+fn who_is_open(held: &Arc<Held>, time: &Arc<dyn Time>) -> Arc<dyn WhoIsOpen> {
+    let sessions = held.chats().sessions_kept();
+    if sessions
+        .upgrade()
+        .is_some_and(|sessions| sessions.answers_who_is_open())
+    {
+        Arc::new(HostSide {
+            sessions,
+            ask: AskTheHost::new(
+                Arc::clone(time),
+                purlis_core::sweep::Limits::default().host_answer_within,
+            ),
+        })
+    } else {
+        Arc::new(Window(Arc::downgrade(held)))
+    }
+}
+
+/// **Who is open, as the session host says it** (H1.1, R-630, R-069's session-host side): asked
+/// on the sweeper's thread, under no lock of the project's, and waited for at most
+/// `Limits.host_answer_within` on the shared clock ([`AskTheHost`]). Until the host answers,
+/// over a lost link, past that bound and from a host too old to know the call, it does not know,
+/// and says why ([`purlis_core::dispatchplace::HostUnknown`]): every folder is kept. Once the
+/// project is gone, it does not know either.
+pub(crate) struct HostSide {
+    sessions: Weak<dyn crate::host::SessionHost>,
+    ask: AskTheHost,
+}
+
+impl HostSide {
+    /// The host side over `sessions`, waiting on `time` at most `within` for each answer.
+    #[cfg(test)]
+    pub(crate) fn over(
+        sessions: Arc<dyn crate::host::SessionHost>,
+        time: Arc<dyn Time>,
+        within: std::time::Duration,
+    ) -> HostSide {
+        HostSide {
+            sessions: Arc::downgrade(&sessions),
+            ask: AskTheHost::new(time, within),
+        }
+    }
+}
+
+impl WhoIsOpen for HostSide {
+    fn open_chats(&self) -> OpenChats {
+        let Some(sessions) = self.sessions.upgrade() else {
+            return not_known();
+        };
+        self.ask.open_chats(|said| sessions.ask_who_is_open(said))
     }
 }
 

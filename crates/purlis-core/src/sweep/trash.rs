@@ -1,0 +1,322 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **Each removal's trash place, on its folder's own disk** (A3a, #8146, design §3.5). A trash
+//! entry is `<trash>/<mark>/<piece>`, the mark folder holding the renamed folder and nothing
+//! else. [`move_in`] tries the places in order, and which one is used is decided by the rename's
+//! own error, never by comparing devices, which a bind mount or a Btrfs subvolume would fool:
+//!
+//! 1. `<state>/trash/`, the app state's ([`PlaceRoot::State`]);
+//! 2. on `EXDEV`, `<project>/<state folder>/trash/`, the project's ([`PlaceRoot::Project`]);
+//! 3. on `EXDEV` again, the folder is on another disk: [`Landed::OtherDisk`], and nothing is
+//!    moved. What then becomes of it is A3b.2's.
+//!
+//! No place is under `.worktrees`, and none is ever made there.
+//!
+//! **purlis makes each trash folder itself**, `0700`, and before each use checks it is a plain
+//! folder of this user's with no link on the way: [`crate::contain::no_link_on_the_way`] over the
+//! path, then every open through a held descriptor, `O_NOFOLLOW` ([`PrivateDirectory`],
+//! [`HeldDirectory`]), so a link put in its place after the check is refused by the kernel and
+//! never followed. On macOS it writes `.metadata_never_index` in it, so Spotlight stays out.
+//!
+//! **The folder is checked before any trash is touched**: inside its workspace and reached
+//! without a link ([`crate::worktree::confine::within_workspace`], as `remove_as` checks it), a
+//! directory and not a link to one, and moved by one `renameat` between the held descriptor of
+//! its parent and the mark folder's.
+//!
+//! No chat reads or writes either place: the sandbox denies both by their fixed paths
+//! (`sandbox::app_state_trash_held`, and the project's under every spelling of its state folder).
+//! That is not what makes deletion safe: the deleter checks identity (A4.1).
+
+use std::io;
+use std::path::Path;
+
+use purlis_same_user::{EntryKind, HeldDirectory, PrivateDirectory};
+
+use super::{Place, PlaceRoot};
+use crate::worktree::confine::{self, Outside};
+
+/// A trash place's folder in `<state>` and in `<project>/<state folder>`.
+pub const DIR: &str = super::TRASH;
+
+/// The file that keeps Spotlight out of a folder on macOS.
+pub const NEVER_INDEX: &str = ".metadata_never_index";
+
+/// **Where a move may go** (see the module), each as the kernel names it.
+#[derive(Debug, Clone, Copy)]
+pub struct Places<'a> {
+    /// The plane: the project's root, which its state folder is in.
+    pub plane: &'a Path,
+    /// `<state>`, the clone's app state: `<data>/app-state/<clone key>`.
+    pub state: &'a Path,
+    /// `<project>/<state folder>`, the project's state folder in use.
+    pub project_state: &'a Path,
+}
+
+/// **The move itself**, a seam a test fakes to answer `EXDEV`: `name` in the folder `from` holds,
+/// renamed into `into` as `to`. The system's own error comes back untouched.
+pub trait Rename: Send + Sync {
+    fn rename(
+        &self,
+        from: &HeldDirectory,
+        name: &str,
+        into: &PrivateDirectory,
+        to: &str,
+    ) -> io::Result<()>;
+}
+
+/// The rename on the disk: one `renameat` between two held descriptors.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OnDisk;
+
+impl Rename for OnDisk {
+    fn rename(
+        &self,
+        from: &HeldDirectory,
+        name: &str,
+        into: &PrivateDirectory,
+        to: &str,
+    ) -> io::Result<()> {
+        into.rename_from(from, name, to)
+    }
+}
+
+/// **Where the folder went.**
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Landed {
+    /// In a trash place, as `trash/<mark>/<piece>` below its root, with the device and inode the
+    /// folder had where it stood, which a rename keeps: what a `moved` line records.
+    Trash { place: Place, dev: u64, ino: u64 },
+    /// Both places answered `EXDEV`: the folder is on another disk, and is where it was.
+    OtherDisk,
+}
+
+/// **Why nothing was moved.** Each leaves the folder where it was.
+#[derive(Debug, thiserror::Error)]
+pub enum Refused {
+    /// The folder is not inside its workspace, or is reached through a link.
+    #[error(transparent)]
+    Outside(#[from] Outside),
+    /// The folder is no folder purlis moves: not there, not a directory, or a link.
+    #[error("purlis did not move {path}: {why}")]
+    Source { path: String, why: String },
+    /// A trash place is not a plain folder of purlis's own, or could not be made.
+    #[error("purlis did not use the trash {path}: {why}")]
+    Trash { path: String, why: String },
+    /// What the rename moved is not the folder whose identity was read: it was put back.
+    #[error("purlis did not move {path}: {why}")]
+    Swapped { path: String, why: String },
+    /// The rename failed for another reason than another disk.
+    #[error("purlis could not move {path} to the trash: {why}")]
+    Move { path: String, why: String },
+}
+
+/// **Moves the branch folder `folder` of workspace `ws` into a trash place**, as
+/// `<trash>/<mark>/<piece>` (see the module). The folder is checked first and nothing is made
+/// for a folder refused; a place that answers `EXDEV` keeps no mark folder behind.
+pub fn move_in(
+    places: &Places<'_>,
+    ws: &str,
+    folder: &Path,
+    mark: ulid::Ulid,
+    rename: &dyn Rename,
+) -> Result<Landed, Refused> {
+    let folder = confine::within_workspace(places.plane, ws, folder)?;
+    let source = |why: String| Refused::Source {
+        path: folder.display().to_string(),
+        why,
+    };
+    let anchor = confine::workspace_dir(places.plane, ws)?;
+    let (Some(parent), Some(piece)) = (
+        folder.parent(),
+        folder.file_name().and_then(|name| name.to_str()),
+    ) else {
+        return Err(source("it names no folder".to_owned()));
+    };
+    let below = parent
+        .strip_prefix(&anchor)
+        .map_err(|_| source("it is not below its workspace".to_owned()))?;
+    let from = HeldDirectory::open_below(&anchor, below).map_err(|why| source(why.to_string()))?;
+    // Opened as itself, `O_NOFOLLOW`: a link in its place is refused, never moved.
+    let (dev, ino) = from
+        .open_dir(piece)
+        .and_then(|held| held.identity())
+        .map_err(|why| source(why.to_string()))?;
+    let mark = mark.to_string();
+
+    for (root, place) in [
+        (PlaceRoot::State, places.state),
+        (PlaceRoot::Project, places.project_state),
+    ] {
+        let trash = trash_folder(root, places, place)?;
+        let entry = trash.open_dir(&mark, true).map_err(|why| Refused::Trash {
+            path: trash.path().join(&mark).display().to_string(),
+            why: why.to_string(),
+        })?;
+        // The mark folder holds the renamed folder and nothing else.
+        match entry.is_empty() {
+            Ok(true) => {}
+            Ok(false) => {
+                return Err(Refused::Trash {
+                    path: entry.path().display().to_string(),
+                    why: "it already holds something".to_owned(),
+                });
+            }
+            Err(why) => {
+                return Err(Refused::Trash {
+                    path: entry.path().display().to_string(),
+                    why: why.to_string(),
+                });
+            }
+        }
+        match rename.rename(&from, piece, &entry, piece) {
+            Ok(()) => {
+                // The rename went by name: what it moved must be the folder whose identity was
+                // read, or it goes back where it was.
+                if let Err(why) = the_same(&entry, piece, (dev, ino)) {
+                    return Err(put_back(&trash, &entry, &mark, &from, piece, &folder, why));
+                }
+                return Ok(Landed::Trash {
+                    place: Place {
+                        at: root,
+                        path: format!("{DIR}/{mark}/{piece}"),
+                    },
+                    dev,
+                    ino,
+                });
+            }
+            Err(why) if is_another_disk(&why) => {
+                // Nothing of this mark is left in a place it did not go to.
+                trash.remove_dir(&mark).map_err(|also| Refused::Trash {
+                    path: entry.path().display().to_string(),
+                    why: format!("the folder is on another disk, and its empty mark folder could not be taken away: {also}"),
+                })?;
+            }
+            Err(why) => {
+                // The folder is where it was: its empty mark folder goes too, where it can.
+                let _ = trash.remove_dir(&mark);
+                return Err(Refused::Move {
+                    path: folder.display().to_string(),
+                    why: why.to_string(),
+                });
+            }
+        }
+    }
+    Ok(Landed::OtherDisk)
+}
+
+/// Whether `piece` in `entry` is the directory `(dev, ino)` names, read `AT_SYMLINK_NOFOLLOW`:
+/// the mismatch said where it is not.
+fn the_same(entry: &PrivateDirectory, piece: &str, (dev, ino): (u64, u64)) -> Result<(), String> {
+    let landed = entry
+        .entry(piece)
+        .map_err(|why| format!("what was moved could not be read again ({why})"))?;
+    if landed.kind != EntryKind::Folder {
+        return Err(format!(
+            "what was moved is not the folder but a {}",
+            match landed.kind {
+                EntryKind::File => "file",
+                EntryKind::Link => "link",
+                _ => "thing that is no folder",
+            }
+        ));
+    }
+    if (landed.dev, landed.ino) != (dev, ino) {
+        return Err(format!(
+            "what was moved is not the folder: device {} inode {}, where the folder was device {dev} inode {ino}",
+            landed.dev, landed.ino
+        ));
+    }
+    Ok(())
+}
+
+/// **Puts back what a rename moved that was not the folder**, and takes its mark folder away:
+/// the refusal names the mismatch, and says so where the putting back failed too.
+fn put_back(
+    trash: &PrivateDirectory,
+    entry: &PrivateDirectory,
+    mark: &str,
+    from: &HeldDirectory,
+    piece: &str,
+    folder: &Path,
+    why: String,
+) -> Refused {
+    let why = match entry.rename_back(piece, from, piece) {
+        Ok(()) => match trash.remove_dir(mark) {
+            Ok(()) => why,
+            Err(also) => format!("{why}; it was put back, but its mark folder stays ({also})"),
+        },
+        Err(also) => format!(
+            "{why}; it could not be put back, and is at {} ({also})",
+            entry.path().join(piece).display()
+        ),
+    };
+    Refused::Swapped {
+        path: folder.display().to_string(),
+        why,
+    }
+}
+
+/// Whether a rename's error says the two folders are on different disks: `EXDEV`.
+fn is_another_disk(why: &io::Error) -> bool {
+    why.raw_os_error() == Some(libc::EXDEV)
+}
+
+/// **`<place>/trash`, made by purlis and checked before this use** (see the module): no link on
+/// the way, a directory this user owns, `0700`, with Spotlight kept out on macOS.
+fn trash_folder(
+    root: PlaceRoot,
+    places: &Places<'_>,
+    place: &Path,
+) -> Result<PrivateDirectory, Refused> {
+    let path = place.join(DIR);
+    let refused = |why: String| Refused::Trash {
+        path: path.display().to_string(),
+        why,
+    };
+    let trash = match root {
+        // The app state is purlis's own folder, made this user's alone where it is made.
+        PlaceRoot::State => {
+            crate::contain::no_link_on_the_way(place, &path)
+                .map_err(|why| refused(why.to_string()))?;
+            PrivateDirectory::open_existing(place)
+                .and_then(|state| state.open_dir(DIR, true))
+                .map_err(|why| refused(why.to_string()))?
+        }
+        // The project's state folder is reached from the plane, a part at a time; its own mode
+        // is the project's and is left as it is.
+        PlaceRoot::Project => {
+            crate::contain::no_link_on_the_way(places.plane, &path)
+                .map_err(|why| refused(why.to_string()))?;
+            let below = place
+                .strip_prefix(places.plane)
+                .map_err(|_| refused("it is not in the project".to_owned()))?;
+            HeldDirectory::open_below(places.plane, below)
+                .and_then(|state| state.private_dir(DIR, true))
+                .map_err(|why| refused(why.to_string()))?
+        }
+    };
+    never_indexed(&trash).map_err(|why| refused(why.to_string()))?;
+    Ok(trash)
+}
+
+/// On macOS, `.metadata_never_index` in `trash`, made where it is not there; one already there
+/// must be a regular file, read without following a link, or the trash is not purlis's own.
+fn never_indexed(trash: &PrivateDirectory) -> io::Result<()> {
+    if !cfg!(target_os = "macos") {
+        return Ok(());
+    }
+    match trash.create_file(NEVER_INDEX, b"") {
+        Err(why) if why.kind() == io::ErrorKind::AlreadyExists => {
+            if trash.entry(NEVER_INDEX)?.kind == EntryKind::File {
+                Ok(())
+            } else {
+                Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("its {NEVER_INDEX} is not a regular file"),
+                ))
+            }
+        }
+        other => other,
+    }
+}

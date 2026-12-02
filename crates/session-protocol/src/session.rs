@@ -684,9 +684,15 @@ use crate::view::{Limits, Views};
 /// #3070), and a host take nothing from a code stream that ends short of it: a send the window
 /// gave up on resets its stream, which Yamux reads as its end. A host before 1.103 ignores the
 /// field and relies on git's check of the pack, as before; a window before names none.
+///
+/// 1.104 has a host say who is open in a project it holds ([`Command::OpenChatsOf`], H1.1): each
+/// chat program no client has closed, its chat's own id where its start named it, its number and
+/// its folder, so the window's sweeper knows who is open without waiting for its own chats to come
+/// back. A host before 1.104 refuses it `unknown_command`, and the window reads who is open as not
+/// known, keeping every branch folder, as it did.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 103,
+    minor: 104,
 };
 
 /// The version that first keeps the window's notes of the programs it relays to another host
@@ -1333,6 +1339,13 @@ pub enum Command {
     /// the window that link named (#4271). Each confinement it answers is named to the link that asked, which may act on it and hear it
     /// from then on (#2444).
     ProgramsOf { project: String },
+    /// **Who is open in a held project** (1.104, H1.1): each chat program the host runs there
+    /// that no client has closed, ended or not, with its chat's own id where its start named it,
+    /// its number and the folder it stands in. Answered [`Answer::OpenChats`]. Asked by the
+    /// window's sweeper, which judges no branch folder an open chat stands in or holds; the
+    /// window's, as `programs_of` is ([`crate::grants::Power::ProgramsOf`]). A host before 1.104
+    /// refuses it `unknown_command`, which the window reads as who is open not known.
+    OpenChatsOf { project: String },
     /// The window is quitting (1.13, ADR 0068 §2): the host ends every program it runs as a quit
     /// would, answers once they are gone, and stops. A window's link that ends without it is a
     /// crash, after which the host keeps its programs for the grace period. The window's alone
@@ -2940,6 +2953,8 @@ pub enum Answer {
     Board(serde_json::Value),
     /// The programs a held project still has: [`Command::ProgramsOf`] (1.13).
     Programs(Vec<HeldProgram>),
+    /// The chats open in a held project: [`Command::OpenChatsOf`] (1.104).
+    OpenChats(Vec<OpenChat>),
     /// Where the confinement it started is: [`Command::Confine`] (1.4).
     Confined(Confined),
     /// The hosts held connections gave up on before an Allow, which the chat is told to retry:
@@ -3058,6 +3073,23 @@ pub enum SignInBy {
 pub struct SignInEnded {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<i32>,
+}
+
+/// **One chat open in a held project**, as [`Command::OpenChatsOf`] answers it (1.104, H1.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenChat {
+    /// Its chat's own id (ADR 0066), where its start named it; none where the host minted one,
+    /// so no claim could be matched to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
+    /// Its number in its project.
+    pub number: u32,
+    /// The folder it stands in: where it started, where its start said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    /// Whether its program has ended: its tab is still open, and it holds no claim any more.
+    #[serde(default)]
+    pub ended: bool,
 }
 
 /// One program a held project still has, as [`Command::ProgramsOf`] answers it (1.13): what a
@@ -3581,6 +3613,7 @@ wire_words!(Command {
     Record => "record",
     Browse => "browse",
     ProgramsOf => "programs_of",
+    OpenChatsOf => "open_chats_of",
     Quit => "quit",
     TakeOver => "take_over",
     HandBack => "hand_back",
@@ -3667,7 +3700,7 @@ impl Command {
             | Command::CancelEngineDownload { .. } => Power::Browser,
             Command::LogIn { .. } | Command::FillSecret { .. } => Power::LogIn,
             Command::Inspect { .. } | Command::InspectorInput { .. } => Power::Inspect,
-            Command::ProgramsOf { .. } => Power::ProgramsOf,
+            Command::ProgramsOf { .. } | Command::OpenChatsOf { .. } => Power::ProgramsOf,
             Command::NoteProgram { .. }
             | Command::NoteStrays { .. }
             | Command::Hold { .. }
@@ -3760,6 +3793,7 @@ wire_words!(Answer {
     Dealt => "dealt",
     Board => "board",
     Programs => "programs",
+    OpenChats => "open_chats",
     Confined => "confined",
     ReachChanged => "reach_changed",
     Reach => "reach",
@@ -4233,6 +4267,8 @@ impl Lane {
             | Command::Rearm
             | Command::KillSwitch
             | Command::MidTurn { .. }
+            // A read of what the host already holds, which waits for no move (H1.1).
+            | Command::OpenChatsOf { .. }
             | Command::Quit
             | Command::TakeBack { .. }
             | Command::NameWindow { .. }
@@ -4959,6 +4995,19 @@ impl Client {
             .await?
         {
             Answer::Programs(programs) => Ok(programs),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Who is open in `project` (1.104, H1.1).
+    pub async fn open_chats_of(&self, project: &str) -> Result<Vec<OpenChat>, CallError> {
+        match self
+            .call(Command::OpenChatsOf {
+                project: project.into(),
+            })
+            .await?
+        {
+            Answer::OpenChats(chats) => Ok(chats),
             other => Err(unexpected(&other)),
         }
     }
