@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796233663460,
+  "lastUpdate": 1796244713297,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -6020,6 +6020,78 @@ window.BENCHMARK_DATA = {
             "value": 42,
             "unit": "ms",
             "extra": "median of 10 switches: 57, 38, 40, 43, 43, 42, 40, 42, 43, 41 ms; worst 57 ms; commit bf87514631406e5f484ed04cdf14fc08976f8815, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d2e18587719ae8831d3c46c02790db1f201e1596",
+          "message": "Main fix: bump yanked pin-project-lite 0.2.17 to 0.2.19 (#8698)\n\npin-project-lite 0.2.17 was yanked upstream, so cargo deny fails every\nmerge-group run. Updated with cargo update -p pin-project-lite in both\nCargo.lock and operator/Cargo.lock.\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VY42YPHRZJC8PQ1GQC9359\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T19:34:07Z",
+          "tree_id": "2d41a262b0172e9daecd3b858e8123a95198578a",
+          "url": "https://github.com/purlis/purlis/commit/d2e18587719ae8831d3c46c02790db1f201e1596"
+        },
+        "date": 1796244703156,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 43, 40, 39, 43, 40, 42, 43, 39, 44 ms; worst 46 ms; commit d2e18587719ae8831d3c46c02790db1f201e1596, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 45, 42, 45, 43, 42, 45, 43, 44, 44 ms; worst 53 ms; commit d2e18587719ae8831d3c46c02790db1f201e1596, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 49, 50, 50, 51, 51, 51, 50, 52, 55 ms; worst 56 ms; commit d2e18587719ae8831d3c46c02790db1f201e1596, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 49, 51, 46, 51, 47, 49, 44, 51, 66 ms; worst 66 ms; commit d2e18587719ae8831d3c46c02790db1f201e1596, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 39, 40, 42, 44, 42, 42, 42, 39, 44 ms; worst 47 ms; commit d2e18587719ae8831d3c46c02790db1f201e1596, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 41, 41, 40, 40, 38, 36, 36, 36, 41 ms; worst 41 ms; commit d2e18587719ae8831d3c46c02790db1f201e1596, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 42, 43, 42, 44, 41, 43, 49, 42, 44 ms; worst 49 ms; commit d2e18587719ae8831d3c46c02790db1f201e1596, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 37, 38, 41, 43, 42, 39, 44, 42, 42 ms; worst 58 ms; commit d2e18587719ae8831d3c46c02790db1f201e1596, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
