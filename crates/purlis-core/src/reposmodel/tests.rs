@@ -1581,7 +1581,7 @@ fn only_a_folder_that_may_go_now_goes_now() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// R-031: a folder not read yet adds nothing.
+// R-031: a folder not read yet is in no count, and makes every size total unknown (D28.20).
 
 fn folder(repo: &str, piece: &str) -> Folder {
     Folder {
@@ -1649,6 +1649,7 @@ fn a_folder_not_read_yet_is_left_out_of_counts_and_totals() {
         }
     );
     assert_eq!(totals.folders, 40, "only the 40 read rows are counted");
+    assert_eq!(totals.bytes, None, "a row not read yet makes the bytes unknown (D28.20)");
     assert_eq!(
         totals.unmeasured, 40,
         "a row not read yet is not an unmeasured one"
@@ -2281,10 +2282,11 @@ fn one_row_not_read_yet_leaves_can_go_unknown() {
     assert_eq!(totals.can_go_build_outputs, None);
     assert_eq!(totals.bytes, None, "the row not read yet has no size known");
     assert_eq!(totals.folders, 6, "it is still in no count");
-    // Its size kept from a relaunch is known: the bytes are, what can go is still not.
+    // Its size kept from a relaunch is known, and still the bytes are not (D28.20): until it
+    // is read it may be removing or set aside, which are out of `bytes`.
     rows[6].size = known(1.0 * GB, 0.0);
     let (_, totals) = tally(&rows, &mid_turn_in_the_fifth);
-    assert_eq!(totals.bytes, Some(311.0 * GB));
+    assert_eq!(totals.bytes, None);
     assert_eq!(totals.can_go, None);
     // Every row read: as before.
     rows.pop();
@@ -2341,4 +2343,19 @@ fn a_kept_size_with_no_time_it_can_say_is_not_measured_never_the_epoch() {
     };
     assert_eq!(Size::of(Some(&kept), false), Size::NotMeasured);
     assert_eq!(Size::of(Some(&kept), true), Size::NotMeasured);
+}
+
+#[test]
+fn a_row_not_read_yet_with_a_kept_size_makes_the_bytes_unknown() {
+    // D28.20: a row not read yet may turn out to be removing or set aside, both out of
+    // `bytes`, so its kept size neither adds nor is left out: the total is not known.
+    let mut rows = a_read_fixture_of_sizes();
+    let (_, read) = tally(&rows, &mid_turn_in_the_fifth);
+    assert_eq!(read.bytes, Some(310.0 * GB), "the control: every row read");
+    let mut not_read = a_row("purlis", 7, FolderState::NotRead);
+    not_read.size = known(1.0 * GB, 0.0);
+    rows.push(not_read);
+    let (_, totals) = tally(&rows, &mid_turn_in_the_fifth);
+    assert_eq!(totals.bytes, None);
+    assert_eq!(totals.can_go, None);
 }
