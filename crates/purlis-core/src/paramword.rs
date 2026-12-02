@@ -593,6 +593,29 @@ struct Taking {
     lead: Lead,
 }
 
+impl Taking {
+    /// **A substitution, read as a line of its own** (#8723 round 2): `opener` (`$(`, a
+    /// backquote, `<(`, `>(`) is written, then `inner` rewritten with a [`Lead`] of its own, so
+    /// a command word begins at its start inside double quotes too (`echo "$($a cat f)"`), and
+    /// then `closer`. The reader of the text around it goes on past it as past one part of the
+    /// word it stands in.
+    fn substitution(&mut self, opener: &[char], inner: &[char], closer: char, depth: usize) {
+        self.lead.catch_up(self.out.as_bytes());
+        self.out.extend(opener);
+        let around = std::mem::replace(
+            &mut self.lead,
+            Lead {
+                at: self.out.len(),
+                ..Lead::START
+            },
+        );
+        rewrite(inner, depth + 1, Context::LINE, self);
+        self.out.push(closer);
+        self.lead = around;
+        self.lead.past_a_part(self.out.len());
+    }
+}
+
 /// Where the text [`rewrite`] reads stands.
 #[derive(Clone, Copy)]
 struct Context {
@@ -647,9 +670,7 @@ fn rewrite(src: &[char], depth: usize, at: Context, st: &mut Taking) {
                     Some(end)
                 } else {
                     let open = if c == '`' { k + 1 } else { k + 2 };
-                    st.out.extend(&src[k..open]);
-                    rewrite(&src[open..end - 1], depth + 1, Context::LINE, st);
-                    st.out.push(closer);
+                    st.substitution(&src[k..open], &src[open..end - 1], closer, depth);
                     k = end;
                     continue;
                 }
@@ -663,27 +684,27 @@ fn rewrite(src: &[char], depth: usize, at: Context, st: &mut Taking) {
                     }
                     return;
                 };
-                st.out.extend(&src[k..k + 2]);
-                rewrite(&src[k + 2..end - 1], depth + 1, Context::LINE, st);
-                st.out.push(')');
+                st.substitution(&src[k..k + 2], &src[k + 2..end - 1], ')', depth);
                 k = end;
                 continue;
             }
             // A `$name` where a command word begins gives nothing where every variable is unset,
-            // and the word after it is the program (#8706: `$a cat <vault>`).
-            ('$', Some(n)) if may_give_nothing(n) && !st.set && !at.body => {
-                let len = if n.is_ascii_alphabetic() || n == '_' {
-                    1 + name_len(&src[k + 1..])
-                } else {
-                    2
-                };
-                if !zsh_modifier_at(src, k + len) && st.lead.at_command_word(st.out.as_bytes()) {
+            // and the word after it is the program (#8706: `$a cat <vault>`), in bash's reading
+            // and zsh's (#8723 round 2: `$=a`, `$a[1]`, `$aé`).
+            ('$', Some(n)) if n != '{' && !st.set && !at.body => match unbraced(src, k) {
+                Some(len) if st.lead.at_command_word(st.out.as_bytes()) => {
+                    if zsh_modifier_at(src, k + len) || src.get(k + len) == Some(&'[') {
+                        // A zsh modifier or a subscript whose end is not read: what it gives
+                        // where the variable is unset is not read either.
+                        st.unread = true;
+                        return;
+                    }
                     st.taken = true;
                     k += len;
                     continue;
                 }
-                None
-            }
+                _ => None,
+            },
             ('$', Some('{')) => {
                 let Some(end) = past(src, k, depth, quoted) else {
                     if src[k + 2..].contains(&'}') {
@@ -791,18 +812,64 @@ fn rewrite(src: &[char], depth: usize, at: Context, st: &mut Taking) {
 
 /// Whether a `$` followed by `n` is a `$name`, a positional parameter or a special parameter that
 /// gives nothing where it is unset: never `$0`, `$#`, `$?`, `$$` or `$-`, which always give a
-/// word (#8706).
+/// word (#8706). A name may begin with a letter outside ASCII, as zsh reads one.
 fn may_give_nothing(n: char) -> bool {
-    n.is_ascii_alphabetic() || n == '_' || ('1'..='9').contains(&n) || matches!(n, '@' | '*' | '!')
+    n.is_alphabetic() || n == '_' || ('1'..='9').contains(&n) || matches!(n, '@' | '*' | '!')
 }
 
-/// **Whether a `${…}` with this body gives nothing where its variable is unset** (#8706): a
+/// **The length of the unbraced expansion at `k` (a `$`) that may give nothing where its
+/// variable is unset** ([`may_give_nothing`]), or `None` where none begins there (#8706, #8723
+/// round 2). It is read as zsh reads it, which reads more of it than bash: zsh's flags before
+/// the name (`$=a`, `$~a`, `$^a`), every letter of the name, ASCII or not (`$aé`), every digit
+/// of a positional parameter (`$12`), and a subscript after it (`$a[1]`). What bash reads past
+/// is a word of its own there, never one that reads a file. A subscript with a blank, a quote,
+/// an expansion or an operator before its `]` is left for the caller to see at the end.
+fn unbraced(src: &[char], k: usize) -> Option<usize> {
+    let mut j = k + 1;
+    while src.get(j).is_some_and(|c| matches!(c, '=' | '~' | '^')) {
+        j += 1;
+    }
+    let first = *src.get(j)?;
+    if !may_give_nothing(first) {
+        return None;
+    }
+    j += if first.is_alphabetic() || first == '_' {
+        src[j..]
+            .iter()
+            .take_while(|c| c.is_alphanumeric() || **c == '_')
+            .count()
+    } else if first.is_ascii_digit() {
+        src[j..].iter().take_while(|c| c.is_ascii_digit()).count()
+    } else {
+        1
+    };
+    if src.get(j) == Some(&'[') {
+        let mut close = j + 1;
+        while let Some(&c) = src.get(close) {
+            if c == ']' {
+                return Some(close + 1 - k);
+            }
+            if c.is_whitespace() || "'\"\\$`;&|<>()[".contains(c) {
+                break;
+            }
+            close += 1;
+        }
+    }
+    Some(j - k)
+}
+
+/// **Whether a `${…}` with this body may give nothing where its variable is unset** (#8706): a
 /// plain `${x}`, `${x[0]}`, `${!x}`, `${1}` or `${@}`, and a trim, a substring or a case change
-/// of one. Not a length (`${#x}` is `0`), an error form (`${x:?}` runs nothing), a parameter
-/// that is never empty, or a form that writes a word, which [`gives`] reads.
+/// of one; a replacement, which bash gives nothing for an unset variable whatever its new text
+/// (`${a/x/y}`, #8723 round 2); and a form [`gives`] does not read, zsh's flags among them
+/// (`${=a}`, `${~a}`, `${(q)a}`), which this cannot say gives a word. Not a length (`${#x}` is
+/// `0`), an error form (`${x:?}` runs nothing), a parameter that is never empty, or a default,
+/// an assignment or an alternate, whose word the caller takes.
 fn gives_nothing_where_unset(body: &[char]) -> bool {
-    if gives(body) != Gives::Own {
-        return false;
+    match gives(body) {
+        Gives::Own => {}
+        Gives::Replacement(_) | Gives::Unknown => return true,
+        Gives::Word(_) | Gives::Alternate(_) => return false,
     }
     let k = usize::from(body.first() == Some(&'!') && body.len() > 1);
     let Some(&first) = body.get(k) else {
@@ -822,17 +889,22 @@ fn gives_nothing_where_unset(body: &[char]) -> bool {
 }
 
 /// Whether a `$name`, positional or special parameter that may give nothing
-/// ([`may_give_nothing`]) stands where a command word begins in `cmd` (#8706), read in one pass:
-/// only such a line, or one with a `${`, is read again by [`with_defaults_taken`].
+/// ([`may_give_nothing`], [`unbraced`]) may stand where a command word begins in `cmd` (#8706),
+/// read in one pass: only such a line, or one with a `${`, is read again by
+/// [`with_defaults_taken`]. In a line with a substitution any such `$name` may: this pass reads
+/// a substitution's text as the text around it, a double-quoted string's included.
 fn a_command_word_may_be_an_expansion(cmd: &str) -> bool {
     let bytes = cmd.as_bytes();
+    let nested =
+        cmd.contains("$(") || cmd.contains('`') || cmd.contains("<(") || cmd.contains(">(");
     let mut lead = Lead::START;
     bytes.iter().enumerate().any(|(k, &b)| {
         b == b'$'
-            && bytes
-                .get(k + 1)
-                .is_some_and(|&n| may_give_nothing(char::from(n)))
-            && lead.at_command_word(&bytes[..k])
+            && bytes.get(k + 1).is_some_and(|&n| {
+                // A byte past ASCII begins a letter that may be a name's (`$é`).
+                !n.is_ascii() || may_give_nothing(char::from(n)) || matches!(n, b'=' | b'~' | b'^')
+            })
+            && (nested || lead.at_command_word(&bytes[..k]))
     })
 }
 
@@ -841,7 +913,8 @@ fn a_command_word_may_be_an_expansion(cmd: &str) -> bool {
 /// expansions it holds. It knows quotes, escapes, comments, the operators that end a command and
 /// the reserved words, assignments, redirections and wrappers that leave the next word the
 /// program; it is not a parser, and where it cannot tell it answers that no command begins,
-/// which leaves the line as it is read without this round.
+/// which leaves the line as it is read without this round. A substitution is no text it reads:
+/// [`rewrite`] reads one with a reader of its own ([`Taking::substitution`], #8723 round 2).
 #[derive(Clone, Copy)]
 struct Lead {
     /// How much of the text has been read.
@@ -856,7 +929,10 @@ struct Lead {
     comment: bool,
     /// Whether the word to come is a redirection's target.
     target: bool,
-    /// Whether this command's program is a wrapper ([`WRAPPERS`]).
+    /// Whether the last character read was a redirection operator's, so that a `&`, a `|`, a
+    /// `!`, a `<` or a `>` after it is the operator's too (`>&2`, `>|f`, `>!f`, `2>&-`).
+    operator: bool,
+    /// Whether this command's program is a wrapper ([`is_a_wrapper`]).
     wrapped: bool,
 }
 
@@ -866,12 +942,44 @@ struct WordSoFar {
     command: bool,
     /// Whether anything but quotes has been read in it.
     text: bool,
-    /// Its first bytes, enough for a reserved word or a wrapper's name, and how many there are.
-    head: [u8; 8],
+    /// The first bytes of its last path segment, lower-cased, enough for a reserved word or a
+    /// wrapper's name (`/usr/bin/SUDO` is `sudo`), and how many there are.
+    head: [u8; 16],
     len: usize,
     /// Whether it may still be an assignment (`name=`, `name+=`, `name[…]=`): `Some(true)` once
     /// its `=` is read.
     assignment: Option<bool>,
+    /// Whether, read so far, it may be a redirection's descriptor (`2`, `12`, `{fd}`).
+    descriptor: Descriptor,
+}
+
+/// How far a word [`Lead`] reads is a redirection's descriptor: digits, or a `{name}`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Descriptor {
+    Empty,
+    Digits,
+    Open,
+    Name,
+    Closed,
+    No,
+}
+
+impl Descriptor {
+    fn after(self, b: u8) -> Self {
+        match (self, b) {
+            (Self::Empty | Self::Digits, b'0'..=b'9') => Self::Digits,
+            (Self::Empty, b'{') => Self::Open,
+            (Self::Open, b) if b.is_ascii_alphabetic() || b == b'_' => Self::Name,
+            (Self::Name, b) if b.is_ascii_alphanumeric() || b == b'_' => Self::Name,
+            (Self::Name, b'}') => Self::Closed,
+            _ => Self::No,
+        }
+    }
+
+    /// Whether a `<` or `>` right after it makes it the redirection's.
+    fn is_one(self) -> bool {
+        matches!(self, Self::Digits | Self::Closed)
+    }
 }
 
 /// The reserved words after which the next word is still the program.
@@ -879,12 +987,15 @@ const RESERVED: [&[u8]; 10] = [
     b"if", b"then", b"else", b"elif", b"do", b"while", b"until", b"!", b"{", b"time",
 ];
 
-/// The wrappers that run a program their operands name: every word after one, its options and
-/// their values included, is read as one that may be the program, as taking an expansion off
-/// anywhere in a command is what the shell does where it is unset.
-const WRAPPERS: [&[u8]; 9] = [
-    b"env", b"exec", b"command", b"builtin", b"nohup", b"nice", b"sudo", b"doas", b"eval",
-];
+/// Whether a program, by the last segment of its path lower-cased, runs a program its operands
+/// name: one of the guards' wrappers ([`crate::shellwrap::is_wrapper`], `timeout`, `stdbuf`,
+/// `xargs`, zsh's `noglob` among them), or `eval`, `coproc`, `function` or zsh's `-`. Every word
+/// after one, its options and their values included, is read as one that may be the program,
+/// as taking an expansion off anywhere in a command is what the shell does where it is unset.
+fn is_a_wrapper(base: &[u8]) -> bool {
+    matches!(base, b"eval" | b"coproc" | b"function" | b"-")
+        || std::str::from_utf8(base).is_ok_and(crate::shellwrap::is_wrapper)
+}
 
 impl Lead {
     const START: Self = Self {
@@ -895,16 +1006,22 @@ impl Lead {
         escaped: false,
         comment: false,
         target: false,
+        operator: false,
         wrapped: false,
     };
 
-    /// Reads `text` from where it stopped, and answers whether a word that begins at its end,
-    /// or the word that has only quotes in it so far, is a command word.
-    fn at_command_word(&mut self, text: &[u8]) -> bool {
+    /// Reads `text` from where it stopped.
+    fn catch_up(&mut self, text: &[u8]) {
         while self.at < text.len() {
             self.read(text[self.at]);
             self.at += 1;
         }
+    }
+
+    /// Reads `text` from where it stopped, and answers whether a word that begins at its end,
+    /// or the word that has only quotes in it so far, is a command word.
+    fn at_command_word(&mut self, text: &[u8]) -> bool {
+        self.catch_up(text);
         // A `$` that is quoted, escaped or in a comment is no expansion.
         if self.quote == Some(b'\'') || self.escaped || self.comment || self.target {
             return false;
@@ -915,7 +1032,16 @@ impl Lead {
         }
     }
 
+    /// Reads a substitution that ends at `at` as one part of the word it stands in, which it
+    /// may be the whole of: what it gives is text, never an operator.
+    fn past_a_part(&mut self, at: usize) {
+        self.text(b'$');
+        self.operator = false;
+        self.at = at;
+    }
+
     fn read(&mut self, b: u8) {
+        let operator = std::mem::take(&mut self.operator);
         if self.comment {
             if b == b'\n' {
                 self.comment = false;
@@ -929,7 +1055,7 @@ impl Lead {
             self.escaped = false;
             // A continuation joins two lines into one word.
             if b != b'\n' {
-                self.text(b);
+                self.quoted(b);
             }
             return;
         }
@@ -939,17 +1065,20 @@ impl Lead {
             } else if b == b'\\' && q == b'"' {
                 self.escaped = true;
             } else {
-                self.text(b);
+                self.quoted(b);
             }
             return;
         }
         match b {
+            // A redirection operator's own characters: `>&`, `<&`, `>|`, `>>`, `<>`, `<<`, zsh's
+            // `>!`. Its target is the next word, whatever operator it is (#8723 round 2).
+            b'&' | b'|' | b'!' | b'<' | b'>' if operator => self.operator = true,
             b'\\' => {
-                self.begin();
+                self.begin_quoted();
                 self.escaped = true;
             }
             b'"' | b'\'' => {
-                self.begin();
+                self.begin_quoted();
                 self.quote = Some(b);
             }
             b' ' | b'\t' => self.end(),
@@ -967,16 +1096,13 @@ impl Lead {
                 self.wrapped = false;
             }
             b'<' | b'>' => {
-                // A descriptor's digits in front of it are the redirection's (`2>/dev/null`).
-                if self.word.is_some_and(|w| {
-                    w.text
-                        && w.len <= w.head.len()
-                        && w.head[..w.len].iter().all(u8::is_ascii_digit)
-                }) {
+                // A descriptor in front of it is the redirection's (`2>/dev/null`, `{fd}>x`).
+                if self.word.is_some_and(|w| w.descriptor.is_one()) {
                     self.word = None;
                 }
                 self.end();
                 self.target = true;
+                self.operator = true;
             }
             b'#' if self.word.is_none() => self.comment = true,
             _ => self.text(b),
@@ -988,10 +1114,27 @@ impl Lead {
             self.word = Some(WordSoFar {
                 command: self.command && !self.target,
                 text: false,
-                head: [0; 8],
+                head: [0; 16],
                 len: 0,
                 assignment: None,
+                descriptor: Descriptor::Empty,
             });
+        }
+    }
+
+    /// A quote or an escape that opens or continues a word, which is then no descriptor.
+    fn begin_quoted(&mut self) {
+        self.begin();
+        if let Some(word) = self.word.as_mut() {
+            word.descriptor = Descriptor::No;
+        }
+    }
+
+    /// A quoted or escaped character: text, and never a descriptor.
+    fn quoted(&mut self, b: u8) {
+        self.text(b);
+        if let Some(word) = self.word.as_mut() {
+            word.descriptor = Descriptor::No;
         }
     }
 
@@ -1002,10 +1145,15 @@ impl Lead {
         };
         let first = !word.text;
         word.text = true;
-        if word.len < word.head.len() {
-            word.head[word.len] = b;
+        word.descriptor = word.descriptor.after(b);
+        if b == b'/' {
+            word.len = 0;
+        } else {
+            if word.len < word.head.len() {
+                word.head[word.len] = b.to_ascii_lowercase();
+            }
+            word.len += 1;
         }
-        word.len += 1;
         word.assignment = match word.assignment {
             None if first && (b.is_ascii_alphabetic() || b == b'_') => Some(false),
             Some(false)
@@ -1034,10 +1182,11 @@ impl Lead {
         if !word.command {
             return;
         }
-        let head = &word.head[..word.len.min(word.head.len())];
-        let named = |words: &[&[u8]]| word.len <= word.head.len() && words.contains(&head);
-        self.wrapped |= named(&WRAPPERS);
-        self.command = self.wrapped || word.assignment == Some(true) || named(&RESERVED);
+        let head = word.head.get(..word.len);
+        self.wrapped |= head.is_some_and(is_a_wrapper);
+        self.command = self.wrapped
+            || word.assignment == Some(true)
+            || head.is_some_and(|head| RESERVED.contains(&head));
     }
 }
 
@@ -1175,7 +1324,8 @@ mod tests {
             taken("git commit ${a:+-m} ${x:---no-verify}"),
             ["git commit  --no-verify", "git commit -m ${x:---no-verify}"]
         );
-        assert_eq!(taken("${x/a/git} f"), ["git f"]);
+        // Where `x` is unset bash gives nothing for a replacement, and zsh may give its word.
+        assert_eq!(taken("${x/a/git} f"), [" f", "git f"]);
     }
 
     #[test]
@@ -1259,6 +1409,38 @@ mod tests {
             ("${x:-$a} cat f", " cat f"),
             ("$a \\\ncat f", " \\\ncat f"),
             ("cat <<E\n$a\nE\n$a cat f", "cat <<E\n$a\nE\n cat f"),
+            // #8723 round 2: a substitution in double quotes is a line of its own.
+            ("echo \"$($a cat f)\"", "echo \"$( cat f)\""),
+            ("echo \"`$a cat f`\"", "echo \"` cat f`\""),
+            ("x=\"$($a cat f)\"", "x=\"$( cat f)\""),
+            // A replacement, and a form not read, give nothing where the variable is unset.
+            ("${a/x/y} cat f", " cat f"),
+            ("$a${b//x/y} cat f", " cat f"),
+            ("${=a} ${(q)a} cat f", "  cat f"),
+            // A wrapper by its path's last segment, or one the guards know.
+            ("/usr/bin/env $a cat f", "/usr/bin/env  cat f"),
+            ("timeout 5 $a cat f", "timeout 5  cat f"),
+            ("time -p $a cat f", "time -p  cat f"),
+            ("NOGLOB $a cat f", "NOGLOB  cat f"),
+            // A redirection's operator with its `&`, `|` or `!`, and a descriptor in front.
+            (">&2 $a cat f", ">&2  cat f"),
+            (">| out $a cat f", ">| out  cat f"),
+            ("2>&- $a cat f", "2>&-  cat f"),
+            ("{fd}>x $a cat f", "{fd}>x  cat f"),
+            // zsh's forms.
+            ("$=a $~a $^a cat f", "   cat f"),
+            ("$a[1] cat f", " cat f"),
+            ("$aé cat f", " cat f"),
+            ("$12 cat f", " cat f"),
+            // A word longer than the reader keeps of it is no wrapper and no reserved word.
+            (
+                "a_very_long_program_name x; $a cat f",
+                "a_very_long_program_name x;  cat f",
+            ),
+            (
+                "/a/very/long/path/to/an/env $a cat f",
+                "/a/very/long/path/to/an/env  cat f",
+            ),
         ] {
             assert!(
                 taken(cmd).contains(&unset.to_owned()),
@@ -1281,8 +1463,18 @@ mod tests {
             "$# $? $$ $- cat f",
             "${#a} ${a:?no} cat f",
             "x=$a make",
+            "echo \"x $a\" $(echo $a)",
+            "\"2\">x $a cat f",
+            "2 >x $a cat f",
         ] {
             assert_eq!(taken(cmd), Vec::<String>::new(), "{cmd:?}");
+        }
+    }
+
+    #[test]
+    fn a_subscript_or_a_modifier_whose_end_is_not_read_makes_the_line_unread() {
+        for cmd in ["$a[1 cat f", "$a:h cat f", "$a[x y] cat f"] {
+            assert_eq!(with_defaults_taken(cmd), Err(LineUnread), "{cmd:?}");
         }
     }
 }

@@ -1762,7 +1762,29 @@ fn reason_in(
             note(&place);
             moved = false;
         }
-        let it = shellwrap::split_env_chdir(toks.as_slice());
+        let mut it = shellwrap::split_env_chdir(toks.as_slice());
+        // A brace expansion that makes the command (`{cat,<vault>}`, #8723 round 2): the shell
+        // runs its first word with the others as its arguments, read here as written that way.
+        // One that is not read is no program, and its words are files it may open.
+        match shellwrap::brace_words(&it.prog) {
+            Some(Some(words)) => {
+                let mut again = it.taken.clone();
+                again.extend(words);
+                again.extend(it.argv.iter().skip(1).cloned());
+                it = shellwrap::split_env_chdir(&again);
+            }
+            Some(None) => {
+                let pieces: Vec<String> = it
+                    .argv
+                    .iter()
+                    .flat_map(|word| word.split(['{', '}', ',']))
+                    .filter(|piece| !piece.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                it.reads.extend(pieces);
+            }
+            None => {}
+        }
         let base = base_lower(&it.prog);
         if !it.prog.is_empty() && CHDIR_BUILTINS.contains(&base.as_str()) {
             // `cd`/`pushd` relocate the shell for every LATER segment.
@@ -2160,8 +2182,13 @@ impl Sources {
     /// begins, its quotes still open there, or `None` where that place cannot be found in it.
     fn add_tails(&mut self, text: &str, whole: Option<&str>) {
         let mut at: Vec<usize> = Vec::new();
-        if text.starts_with('-') && !text.starts_with("--") && text.len() > 2 {
-            at.push(2);
+        // A short option's value begins after its letter, which may be more than a byte long
+        // (`-Ïx`): cut where that letter ends, never inside it.
+        if text.starts_with('-')
+            && !text.starts_with("--")
+            && let Some((letter, _)) = text.char_indices().nth(2)
+        {
+            at.push(letter);
         }
         if let Some(eq) = text.find('=') {
             at.push(eq + 1);
@@ -3087,6 +3114,16 @@ mod tests {
             // option grammars rather than about one fixture's contents; the walk against a real
             // tree is what `the_leak_guard_answers_what_the_python_answers.rs` replays.
             let _ = leak_reason(&cmd, &cwd, std::path::Path::new("/nonexistent-plane-state"));
+        }
+
+        /// A short option whose letter is more than a byte long is cut after the letter, never
+        /// inside it (a case the property above found).
+        #[test]
+        fn a_short_option_with_a_wide_letter_does_not_make_the_guard_panic(
+            tail in "[$x]{1,3}",
+        ) {
+            let cmd = format!("cat -Ï{tail} -é=$y");
+            let _ = leak_reason(&cmd, "", std::path::Path::new("/nonexistent-plane-state"));
         }
 
         /// The guard asks the upload table, not the recorded reading ([`gh_file_operands`]), so

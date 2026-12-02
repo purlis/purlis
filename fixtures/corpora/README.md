@@ -379,6 +379,17 @@ to the read refusal: in each the cut is a substitution the line never closes (an
 closing backtick, or a `)` only inside a `# note`), a line no shell runs, and the words read
 after it are a heredoc body naming a vault path.
 
+**And a descriptor in front of its redirection is no program (#8724, #8723 round 2).** The
+lexer gives the `2` of `2>/dev/null cat <vault>` (and the `{fd}` of `{fd}>x`) as a word of its
+own, and the frozen Python, like the port, named it the program, so the vault read behind it
+passed every guard. A number or a `{name}` in front of a redirection operator is now stepped
+over with it. Three keys moved, `lp`, `sec` and `gseg`, on three rows, and `lr` on one.
+Oracle row 156 (`2>/dev/null env cat .charter/vaults/x.json`) now names `cat`, the program the
+shell runs, where it named `2`, and its `lr` moves from `null` to the read refusal: the vault
+read the recording let through. Generated rows 1286 (`1<>…`) and 1712 (`1<<\|…`) name no
+program where they named `1`: the rest of each segment is the redirection's target. No verdict
+loosened.
+
 ## The session recording
 
 Re-record with:

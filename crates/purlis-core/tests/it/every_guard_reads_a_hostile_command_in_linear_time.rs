@@ -269,6 +269,28 @@ fn shapes(deep: usize) -> Vec<Shape> {
             "expansions as arguments, none of them where a command begins",
             Box::new(|b| format!("cat {}", fill("$a ", b))),
         ),
+        // A substitution in double quotes is read with a reader of its own, and a wrapper by
+        // its path's last segment, each character still read once (#8723 round 2).
+        (
+            "expansions in front of programs in double-quoted substitutions, again and again",
+            Box::new(|b| fill("echo \"x $($a cat b) `$a cat b`\"; ", b)),
+        ),
+        (
+            "double-quoted substitutions nested in one another",
+            Box::new(|b| {
+                let open = "echo \"$($a ".repeat(MAX_NESTING);
+                let close = ")\"".repeat(MAX_NESTING);
+                fill(&format!("{open}cat b{close}; "), b)
+            }),
+        ),
+        (
+            "wrappers by path, redirections and zsh forms in front of every program",
+            Box::new(|b| fill("/usr/bin/env >&2 2>&- {fd}>x $=a $a[1] ${a/x/y} cat b; ", b)),
+        ),
+        (
+            "a long run of redirections in front of one program",
+            Box::new(|b| format!("{}$a cat b", fill("2>&1 >&2 {fd}>x ", b))),
+        ),
         (
             "a wrapper's directory cut at a substitution, again and again",
             Box::new(|b| fill("env -C ${x:-a}$(true) cat b; ", b)),

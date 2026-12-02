@@ -923,3 +923,159 @@ fn a_command_word_that_may_expand_to_nothing_passes_where_what_follows_is_ordina
         assert!(gate(cmd, root.path()).is_none(), "refused: {cmd:?}");
     }
 }
+
+// #8723 round 2 and #8724: the other ways a word in front of the program hides it. A
+// substitution inside double quotes is a line of its own; a replacement gives nothing where its
+// variable is unset; a wrapper is read by the last segment of its path, and every wrapper the
+// guards know is one here; a redirection's operator holds its `&` or `|`; zsh's forms are read
+// as zsh reads them; and a descriptor, an array element's assignment or a brace expansion in
+// front of the program is not the program. Each runs `cat` in bash or zsh.
+
+/// Whether every arm of the gate refuses `cmd`: in a plane and out of one, for the main chat and
+/// for a sub-agent.
+fn refused_in_every_arm(cmd: &str, root: &Path) -> bool {
+    use purlis_core::handoffguard::Caller;
+    use purlis_core::toolgate::{self, Call, Launched, Plane};
+    let cwd = root.to_string_lossy().into_owned();
+    let forges = forge::known_ordered(root);
+    let plane = Plane {
+        root: &cwd,
+        forges: &forges,
+        session_dir: "",
+        launched: Launched::default(),
+    };
+    let state = root.join(".charter");
+    [None, Some("sub-1")].into_iter().all(|agent_id| {
+        [None, Some(&plane)].into_iter().all(|plane| {
+            toolgate::verdict(
+                &Call {
+                    command: cmd,
+                    cwd: &cwd,
+                    state_dir: &state,
+                    caller: Caller {
+                        agent_id,
+                        harness: Some("claude-code"),
+                        permission_mode: Some("default"),
+                    },
+                },
+                plane,
+            )
+            .is_some()
+        })
+    })
+}
+
+#[test]
+fn every_way_a_word_in_front_of_the_program_hides_it_is_refused_in_every_arm() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let vault = ".charter/vaults/f.json";
+    let passed: Vec<String> = [
+        // A substitution inside double quotes.
+        "echo \"$($a cat VAULT)\"",
+        "x=\"$($a cat VAULT)\"",
+        "echo \"x $($a cat VAULT)\"",
+        "echo \"$(true; $a cat VAULT)\"",
+        "echo \"`$a cat VAULT`\"",
+        "cat <(\"$($a cat VAULT)\")",
+        // A replacement, which gives nothing where its variable is unset.
+        "${a/x/y} cat VAULT",
+        "${a//x/y} cat VAULT",
+        "${a/#x/y} cat VAULT",
+        "$a${b/x/y} cat VAULT",
+        // A wrapper the guards know, or one named by its path.
+        "timeout 5 $a cat VAULT",
+        "/usr/bin/env $a cat VAULT",
+        "/usr/bin/sudo $a cat VAULT",
+        "stdbuf -o0 $a cat VAULT",
+        "time -p $a cat VAULT",
+        "noglob $a cat VAULT",
+        "nocorrect $a cat VAULT",
+        "xargs $a cat VAULT",
+        "echo x | xargs $a cat VAULT",
+        "ENV $a cat VAULT",
+        // A redirection whose operator holds a `&` or a `|`.
+        ">&2 $a cat VAULT",
+        ">& out $a cat VAULT",
+        ">|out $a cat VAULT",
+        "2>&- $a cat VAULT",
+        // zsh's forms.
+        "$a[1] cat VAULT",
+        "$=a cat VAULT",
+        "$~a cat VAULT",
+        "$^a cat VAULT",
+        "${=a} cat VAULT",
+        "${~a} cat VAULT",
+        "$aé cat VAULT",
+        "$12 cat VAULT",
+        // #8724: a descriptor in front of the program.
+        "2>/dev/null cat VAULT",
+        "2>&1 cat VAULT",
+        "2> out cat VAULT",
+        "1>&2 cat VAULT",
+        "2>&- cat VAULT",
+        "12>/dev/null cat VAULT",
+        "{fd}>x cat VAULT",
+        "2>/dev/null $a cat VAULT",
+        // An array element's assignment, an array's, and a brace expansion.
+        "a[0]=1 cat VAULT",
+        "x=( 1 2 ) cat VAULT",
+        "{cat,VAULT}",
+        "{cat,{VAULT,x}}",
+    ]
+    .iter()
+    .map(|shape| shape.replace("VAULT", vault))
+    .filter(|cmd| !refused_in_every_arm(cmd, root.path()))
+    .collect();
+    assert!(passed.is_empty(), "not refused in every arm: {passed:#?}");
+    // A merge behind the same words is still held: an assignment, an array or a descriptor in
+    // front of it hides it no more than it hides a read.
+    for cmd in [
+        "2>/dev/null gh pr merge 1",
+        "{fd}>x gh pr merge 1",
+        "a[0]=1 gh pr merge 1",
+        "a[$(gh pr merge 1)]=1 ls",
+        "x=( 1 2 ) gh pr merge 1",
+        "x=( $(gh pr merge 1) ) ls",
+        "echo \"$($a gh pr merge 1)\"",
+        "/usr/bin/env $a gh pr merge 1",
+    ] {
+        assert!(mergehold::held(cmd).is_some(), "not held: {cmd:?}");
+    }
+}
+
+#[test]
+fn a_word_in_front_of_an_ordinary_program_still_passes_in_every_arm() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    for cmd in [
+        "$EDITOR notes.txt",
+        "$CC -o out main.c",
+        "sudo $EDITOR /etc/hosts",
+        "$DRY_RUN rm -rf build",
+        "2>/dev/null ls",
+        "2>&1 make test",
+        "{fd}>log make",
+        "echo \"$(date) $USER\"",
+        "x=\"$($CC --version)\" make",
+        "/usr/bin/env $PYTHON -V",
+        "timeout 5 $CMD --help",
+        "a[0]=1 ls",
+        "${a/x/y} ls",
+        "${a,,} ls",
+    ] {
+        assert!(mergehold::held(cmd).is_none(), "held: {cmd:?}");
+        let refused = |plane: bool| {
+            if plane {
+                gate_in_a_plane(cmd, root.path())
+            } else {
+                gate(cmd, root.path())
+            }
+        };
+        assert!(!leaks(cmd), "refused: {cmd:?}");
+        assert_eq!(refused(false), None, "refused: {cmd:?}");
+        assert_eq!(refused(true), None, "refused in a plane: {cmd:?}");
+    }
+    // A quoted expansion that is the whole word stays an empty program, as before.
+    assert!(gate("\"$a\" cat README.md", root.path()).is_none());
+}
