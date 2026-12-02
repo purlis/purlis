@@ -3,13 +3,17 @@
 
 //! **The full measure pass over the 168-folder fixture, for phase 2's gate** (R-253, K2): perf
 //! evidence, not a CI assertion, so it is ignored by default and timed from outside, as no
-//! file of the effort reads the real clock (R-606):
+//! file of the effort reads the real clock (R-606). **The pass alone is timed**, not the
+//! fixture's building: it prints a line once the fixture is built and another once the 168
+//! walks have ended, and the time between the two is the pass:
 //!
-//! `time cargo test -p purlis-core --test it -- --ignored the_full_measure_pass_over_168`
+//! `cargo test -p purlis-core --test it -- --ignored the_full_measure_pass_over_168 --nocapture
+//! | perl -MTime::HiRes=time -ne 'printf "%.3f %s", time, $_'`
 //!
-//! Each folder holds a `target/` of 400 files and a checkout of 100, warm in the page cache
-//! once built; the worker runs its launch pass with the real `du`, two at a time, in the
-//! background class.
+//! Each folder holds a `target/` of 400 files and a checkout of 100, about 2 MB, warm in the
+//! page cache once built; the worker runs its launch pass with the real `du`, two at a time,
+//! in the background class. It is not comparable with D5.1's real `target/` trees: the
+//! real-tree and cold figures are #8611's.
 
 use std::sync::Arc;
 
