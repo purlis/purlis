@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796209363767,
+  "lastUpdate": 1796211558459,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -65856,6 +65856,48 @@ window.BENCHMARK_DATA = {
             "value": 100.626904,
             "unit": "ms",
             "extra": "median of 5 runs: 100.273, 100.504, 100.627, 101.677, 102.718 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "47a3f2b57ee30f2264a312010dd608ab2dc96544",
+          "message": "Forge route: carry read-only requests scoped to a chat's own repo, and say why a GraphQL read is refused (#8642)\n\n* Forge route: carry read-only requests scoped to a chat's own repo, and say why a GraphQL read is refused (#8569, #8618, #8619, #8621, #8622, #8624)\n\n- A compare whose branch holds a slash is read (sides are everything after compare/).\n- GET /search/commits is read as /search/issues is: only q scoped by one repo: to the chat's repo.\n- PullRequest.timelineItems is on the GraphQL tables with only the merge-queue events;\n  REST issues/{n}/timeline and /events stay off (cross-references carry other repos' issues).\n- A field not on the tables is GraphqlFieldNotCarried, with advice; GraphqlOtherRepo only where\n  another repo is involved (REACHES_OUT, or under a name-only reference type).\n- An argument or input key given twice is refused as GraphqlParse (#8418).\n- ADR 0128 amendment of 2026-12-02 and a changelog fragment.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TQ6C4GC600C3EBZTT88531\nPurlis-Persona: steward\n\n* A byte-order mark between a key and its colon no longer hides a duplicate GraphQL key (#8418, review of #8636)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T10:52:32Z",
+          "tree_id": "02ece9ff34737b08f0315310d71cd3f3cbbe63e6",
+          "url": "https://github.com/purlis/purlis/commit/47a3f2b57ee30f2264a312010dd608ab2dc96544"
+        },
+        "date": 1796211548173,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7084465,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.694, 0.707, 0.708, 0.710, 0.724 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5013365,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.187, 16.309, 16.501, 16.652, 16.656 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.51989850000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.727, 101.107, 101.520, 101.811, 101.829 ms"
           }
         ]
       }
