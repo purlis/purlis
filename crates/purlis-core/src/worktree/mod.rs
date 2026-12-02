@@ -1266,6 +1266,9 @@ fn remove_as(
     // is given below — checking one string and passing another is how a link is laundered.
     let path = within_workspace(plane, ws, &path)?;
     let clone = clone_dir(plane, ws, repo)?;
+    // A folder another removal holds, there or gone, is that removal's (R-126, R-131): every
+    // caller is checked, and only this thread's own mark passes.
+    not_marked(plane, ws, repo, piece)?;
 
     // Asked while it is there: the folder's git directory goes with it.
     let git_dir = git::run(&path, &["rev-parse", "--absolute-git-dir"], git::READ)
@@ -1277,8 +1280,6 @@ fn remove_as(
     let removed = if exists {
         remove_present(&path, &clone, piece, force, delete_branch, branch_stays)
     } else {
-        // A gone folder another removal holds is that removal's to clear (R-131).
-        not_marked(plane, ws, repo, piece)?;
         clear_stale(plane, ws, repo, piece, &clone)
     };
     if removed.is_ok() {

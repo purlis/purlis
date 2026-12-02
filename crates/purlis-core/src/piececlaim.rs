@@ -530,6 +530,19 @@ fn marked(plane: &Path, at: &Located) -> Result<(), String> {
     }
 }
 
+/// **`Err` with the chat's refusal where a mark other than `own` holds `at`** (A2.3, R-126):
+/// its open marker names another mark, or cannot be read (fail closed). Read by the caller
+/// under the workspace's claims lock.
+fn marked_by_another(plane: &Path, at: &Located, own: Option<ulid::Ulid>) -> Result<(), String> {
+    let folder = folder_of(at);
+    match crate::sweep::marker_held_by(plane, &folder) {
+        Ok(None) => Ok(()),
+        Ok(Some(held)) if own.is_some_and(|own| held.trim() == own.to_string()) => Ok(()),
+        Ok(Some(_)) => Err(crate::sweep::BeingRemoved { folder }.refusal()),
+        Err(why) => Err(crate::sweep::BeingRemoved::unread(&folder, &why)),
+    }
+}
+
 /// `at`, as the sweep names a folder.
 fn folder_of(at: &Located) -> crate::sweep::Folder {
     crate::sweep::Folder {
@@ -956,6 +969,7 @@ fn let_go_within(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn removing_within(
     plane: &Path,
     at: &Located,
@@ -990,10 +1004,7 @@ fn removing_within(
         // A folder another removal has is removed by that removal alone (R-126), whoever
         // asks: only the caller's own mark, `own`, is not another's. The person's terminal
         // meets a mark first where it marks, and is told so (R-129).
-        let _ = own;
-        if matches!(judged, Judged::ByAChat(_)) {
-            marked(plane, at)?;
-        }
+        marked_by_another(plane, at, own)?;
         take_for_removal(plane, at, who, judged, now).map_err(|not| match not {
             NotTaken::Held(why) => why,
             NotTaken::Unrecorded(why) => refused(why),

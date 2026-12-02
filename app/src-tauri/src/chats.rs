@@ -3013,7 +3013,16 @@ impl Chats {
     /// chat outside a branch folder, or one free to start there.
     fn held_by_a_removal(&self, chat: &Chat) -> Option<String> {
         let cwd = chat.cwd.as_deref()?;
-        let at = purlis_core::worktree::locate(&self.project, cwd)?;
+        let Some(at) = purlis_core::worktree::locate(&self.project, cwd) else {
+            // A path that names a branch folder but cannot be read as one is held (fail
+            // closed); any other is no branch folder's.
+            return names_a_branch_folder(&self.project, cwd).then(|| {
+                purlis_core::piececlaim::NotStarted::Unread(
+                    "its folder could not be read".to_owned(),
+                )
+                .in_window()
+            });
+        };
         let who =
             purlis_core::pieces::Who::here(None, None, None).for_chat(chat.identity.id.clone());
         purlis_core::piececlaim::starting(&self.project, &at, &who, jiff::Timestamp::now())
@@ -5379,6 +5388,15 @@ impl Chats {
             sign_in,
             first_message,
         )?;
+        // And read again now the chat is registered as open, under the lock a mark is taken
+        // under: a removal reads who is open after it marks (design §3.4, step 6), so of the
+        // two one always sees the other. Refused here, the session is closed.
+        if held && let Some(refused) = self.held_by_a_removal(chat) {
+            if let Err(why) = self.close(session) {
+                tracing::warn!("purlis: a start refused in a folder being removed: {why}");
+            }
+            return Err(refused);
+        }
         Ok(session)
     }
 
@@ -11302,6 +11320,21 @@ pub(crate) fn task_of(
     chat.from.as_ref().filter(|from| {
         from.chat == asker && number != asker && from.mode == purlis_core::reopen::Mode::Task
     })
+}
+
+/// Whether `cwd`, as written, lies in a branch folder of the project at `project`:
+/// `<project>/workspaces/<ws>/.worktrees/<repo>/<piece>`, or below it.
+fn names_a_branch_folder(project: &Path, cwd: &Path) -> bool {
+    let Ok(rest) = cwd.strip_prefix(project.join("workspaces")) else {
+        return false;
+    };
+    let mut parts = rest.components();
+    let _ws = parts.next();
+    parts
+        .next()
+        .is_some_and(|dir| dir.as_os_str() == purlis_core::worktree::DIR_NAME)
+        && parts.next().is_some()
+        && parts.next().is_some()
 }
 
 /// The built-in skills of the bundle beside this app, which count against a chat's skill budget

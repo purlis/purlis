@@ -948,13 +948,20 @@ fn branches_marks_hold(records: &dyn Records, ws: &str) -> Result<Vec<(String, S
     let mut held = Vec::new();
     for mark in marks {
         match records.steps_of(mark.id) {
-            Ok(Some(steps)) => {
-                if let Some(Step::Marked(marked)) = steps.first()
-                    && !marked.branch.is_empty()
-                {
-                    held.push((marked.repo.clone(), marked.branch.clone()));
+            Ok(Some(steps)) => match steps.first() {
+                Some(Step::Marked(marked)) => {
+                    if !marked.branch.is_empty() {
+                        held.push((marked.repo.clone(), marked.branch.clone()));
+                    }
                 }
-            }
+                // An open mark whose branch cannot be read may hold any of them (fail closed).
+                _ => {
+                    return Err(format!(
+                        "the record of removal {} does not begin with its mark",
+                        mark.id
+                    ));
+                }
+            },
             Ok(None) => {}
             Err(why) => return Err(why.to_string()),
         }
