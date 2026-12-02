@@ -702,15 +702,12 @@ import type { Snoozing } from "./AsksSnooze";
 import type { SecretAskGiven } from "./SecretAskNotice";
 import type { SecretAskEnded } from "./StartChat";
 import { useTextSizes } from "./textSize";
-import { focusStands } from "./Cockpit";
 import {
-  narrowingOf,
   narrowingsKept,
-  narrowingsSaid,
   renamedIn,
-  samePlace,
+  useNarrowed,
   useNarrowings,
-  widened,
+  useNarrowingsSaid,
 } from "./narrowing";
 import {
   landing,
@@ -1825,13 +1822,6 @@ export const PlaneView = memo(function PlaneView({
    * `narrow` and `widen` (below), and by a launch, a rename and a gone folder.
    */
   /**
-   * **The branch a new branch's answer just cut, with its folder** (R-376): narrowed at once, and
-   * standing until the workspace's listing names it, which it is read again for. Without it, the
-   * listing read before the cut would make the new folder read as gone, and the narrowing would
-   * widen before the folder it was cut for was ever listed.
-   */
-  const [justCut, setJustCut] = useState<{ place: Place; path: string }>();
-  /**
    * The panel row whose card is open on the right-hand region, if any, as
    * `<panel key>/<row key>` — `charter/personas/steward`, `charter/todos/<slug>`,
    * `ext/acme/reviews/<key>`.
@@ -1866,7 +1856,8 @@ export const PlaneView = memo(function PlaneView({
    * another view, leaving the keyboard on the row that narrowed. Every caller goes through them:
    * the Explorer's own pick, a new branch's answer, the cockpit's and the repo menu's.
    */
-  const { narrowings, setNarrowings, narrow, widen } = useNarrowings(showSide);
+  const held = useNarrowings(showSide);
+  const { narrowings, setNarrowings, narrow, widen, newBranch: newBranchNarrows } = held;
   /**
    * **What the Search view asks** (#1676): the Search tab's own question, held here because the
    * view is in the side and not in a tab. Nothing until the view is first shown, so a window
@@ -2324,7 +2315,7 @@ export const PlaneView = memo(function PlaneView({
         layoutHeard.current = true;
         setViewsHeard(true);
       });
-  }, [change, plane, reopeningOf, settleChatNotes, tabWindow, windowsOf]);
+  }, [change, plane, reopeningOf, setNarrowings, settleChatNotes, tabWindow, windowsOf]);
 
   /**
    * The window's view tabs, told to the core whenever they change — so the record brings them
@@ -3485,69 +3476,15 @@ export const PlaneView = memo(function PlaneView({
 
   /** The repos the workspace in front names, once its plane is read. */
   const cloneNames = workspaceState.panels?.repos;
-  /** The workspace in front's narrowing, while it stands (`focusStands`), or none. */
-  const narrowing = narrowingOf(narrowings, ofWorkspace);
-  /** Whether `place` is the branch a new branch's answer just cut, not yet listed. */
-  const cutJustNow = (place: Place | undefined) =>
-    place !== undefined && justCut !== undefined && samePlace(justCut.place, place);
-  // The just-cut branch stands aside once its workspace's listing names it: from then on the
-  // listing is what it stands by.
-  if (justCut !== undefined && focusStands(workspaceState, justCut.place)?.piece !== undefined)
-    setJustCut(undefined);
   /**
    * The branch or repo's own folder Files is narrowed to in the workspace in front, while the
-   * workspace still lists it (`Explorer`'s own rule) or it was just cut, and else none: what
-   * Files lists, where the next chat starts, and what ⌘P and ⌘⇧F look in first.
+   * workspace still lists it or it was just cut, and else none: what Files lists, what ⌘P and ⌘⇧F
+   * look in first; and `spot`, it with its folder, where the next chat starts. A narrowing whose
+   * folder is gone is forgotten here (`useNarrowed`).
    */
-  const cockpit = useMemo(() => {
-    if (narrowing === undefined) return undefined;
-    if (cutJustNow(narrowing)) return narrowing;
-    return focusStands(workspaceState, narrowing) === undefined ? undefined : narrowing;
-    // `cutJustNow` reads `justCut` alone.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [narrowing, justCut, workspaceState]);
-  // **A narrowing whose branch was removed is forgotten** (#1152), once the workspace's listing
-  // has answered without it, so the record the window keeps does not put it back at the next
-  // launch. Never while the listing is still being read, never on a refusal, which says nothing
-  // of the branch, and never for the branch just cut. Only for the workspace in front: another
-  // one's listing is not read here.
-  //
-  // Set while rendering, React's way of adjusting state to what a render found: an effect would
-  // draw the gone narrowing once more first, and the answer is already here.
-  if (
-    narrowing !== undefined &&
-    !cutJustNow(narrowing) &&
-    focusGone(workspaceState, narrowing)
-  )
-    setNarrowings((was) => widened(was, narrowing.workspace));
-  /** The narrowed place as the Explorer marks it, with its folder: where the next chat starts. */
-  const spot = useMemo<Spot | undefined>(() => {
-    if (cockpit === undefined) return undefined;
-    const path =
-      cockpit.piece === null
-        ? workspaceState.panels?.paths[cockpit.repo]
-        : (workspaceState.pieces[cockpit.repo]?.find((one) => one.piece === cockpit.piece)?.path ??
-          (cutJustNow(cockpit) ? justCut?.path : undefined));
-    return path === undefined
-      ? undefined
-      : { repo: cockpit.repo, ...(cockpit.piece === null ? {} : { piece: cockpit.piece }), path };
-    // `cutJustNow` reads `justCut` alone.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cockpit, justCut, workspaceState.panels, workspaceState.pieces]);
+  const { place: cockpit, spot } = useNarrowed(held, ofWorkspace, workspaceState);
+  useNarrowingsSaid(plane, ofWorkspace, narrowings, viewsHeard);
 
-  /** Each workspace's narrowing, told to the core when it changes (R-377), after the record is
-   *  heard for the views' reason: a value said first would write over the record's. Only the
-   *  workspace in front's feeds the branch watch (`focus`); `focuses` is every workspace's. */
-  const lastFocusSaid = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (!viewsHeard) return;
-    const front = narrowingOf(narrowings, ofWorkspace) ?? null;
-    const each = narrowingsSaid(narrowings);
-    const text = JSON.stringify([front, each]);
-    if (text === lastFocusSaid.current) return;
-    lastFocusSaid.current = text;
-    void commands.windowFocus(plane, front, each).catch(() => undefined);
-  }, [narrowings, ofWorkspace, plane, viewsHeard]);
 
   // Where a chat starts: **the spot the explorer picked**, and the focused workspace's own
   // directory when nothing is picked — so the sidebar can file it under that workspace.
@@ -6491,9 +6428,7 @@ export const PlaneView = memo(function PlaneView({
       setBranchTrouble(undefined);
       // **The new branch's answer narrows to the folder it cut** (R-376), through `narrow`, and
       // stands until its workspace's listing names it.
-      const place = { workspace, repo, piece: answer.data.piece };
-      setJustCut({ place, path: answer.data.path });
-      narrow(workspace, place);
+      newBranchNarrows(workspace, repo, answer.data);
       setRereadWorkspace((asked) => asked + 1);
       setReport({
         from: "worktree.add",
@@ -6504,7 +6439,7 @@ export const PlaneView = memo(function PlaneView({
         ].join(" "),
       });
     },
-    [branching, narrow, plane],
+    [branching, newBranchNarrows, plane],
   );
 
   /** Asks for a new workspace. It makes nothing: the dialog is what asks, and
@@ -6911,7 +6846,7 @@ export const PlaneView = memo(function PlaneView({
       setPinning((asked) => asked + 1);
       setReplan((asked) => asked + 1);
     },
-    [change, plane, root],
+    [change, plane, root, setNarrowings],
   );
 
   /**
@@ -13987,20 +13922,6 @@ const CORE_ROOT_WORD = "project root";
 const NO_ROWS_DRAWN: ReadonlySet<number> = new Set();
 
 const NO_NEEDS: readonly Needing[] = [];
-/**
- * Whether the listing of `focus`'s workspace has answered without its branch (#1152): its repo's
- * branches were listed and it is not among them, or the workspace no longer holds the repo. A
- * listing still being read, or refused, has not said so. A focus on a repo's own folder (#1152)
- * is gone once the workspace no longer holds the repo.
- */
-function focusGone(state: WorkspaceState, focus: Place): boolean {
-  const repos = state.panels?.repos;
-  if (repos !== undefined && !repos.includes(focus.repo)) return true;
-  if (focus.piece === null) return false;
-  if (state.piecesRefused[focus.repo] !== undefined) return false;
-  const listed = state.pieces[focus.repo];
-  return listed !== undefined && !listed.some((one) => one.piece === focus.piece);
-}
 
 /** The queue the catalogue is built with: none (#1034, `withQueue`). */
 const NO_QUEUE: readonly number[] = [];

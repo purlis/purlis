@@ -1,8 +1,20 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useState, type Dispatch, type SetStateAction } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
+import { commands, type PlaneId } from "./bindings";
+import { focusStands } from "./Cockpit";
+import type { Spot } from "./Explorer";
 import type { Place } from "./pieceViews";
+import type { WorkspaceState } from "./workspaceState";
 
 /**
  * **One narrowing value per workspace** (R-376, R-377, N1 #8178; design UI.6): for each
@@ -71,20 +83,42 @@ export function narrowingsKept(kept: readonly Place[]): Narrowings {
   );
 }
 
+/** The branch a new branch's answer just cut, and its folder, until its listing names it. */
+type JustCut = { place: Place; path: string };
+
+/** What a workspace is narrowed to, as the window draws it (`useNarrowed`). */
+export type Narrowed = {
+  /** The narrowed place while it stands, else none: what Files lists and the head says. */
+  place: Place | undefined;
+  /** It as the Explorer marks it, with its folder: where the next chat starts. */
+  spot: Spot | undefined;
+};
+
 /**
- * **The window's narrowing, held** (R-376): every workspace's value, and `narrow` and `widen`, the
- * only ways in and out. `narrow` also opens the sidebar on Files through `show`, from hidden or
- * from another view (R-378's later part); the keyboard is left where it is. `setNarrowings` is
- * for what is no caller's narrowing: a launch putting the record back, a rename, a gone folder.
- * `PlaneView` holds the window's; a story holds one of its own over the same hook.
+ * **The window's narrowing, held** (R-376, R-378's later part): every workspace's value, and
+ * `narrow` and `widen`, the only ways in and out. `narrow` also opens the sidebar on Files
+ * through `show`, from hidden or from another view; the keyboard is left where it is.
+ * `newBranch` is a new branch's answer narrowing to the folder it cut. `setNarrowings` is for what
+ * is no caller's narrowing: a launch putting the record back, a rename. `PlaneView` holds the
+ * window's; a story holds one of its own over the same hook.
  */
 export function useNarrowings(show: (view: "explorer") => void): {
   narrowings: Narrowings;
   setNarrowings: Dispatch<SetStateAction<Narrowings>>;
   narrow: (workspace: string, place: Place) => void;
   widen: (workspace: string) => void;
+  newBranch: (workspace: string, repo: string, cut: { piece: string; path: string }) => void;
+  justCut: JustCut | undefined;
+  setJustCut: Dispatch<SetStateAction<JustCut | undefined>>;
 } {
   const [narrowings, setNarrowings] = useState<Narrowings>(NARROWED_NOWHERE);
+  /**
+   * **The branch a new branch's answer just cut, with its folder**: narrowed at once, and standing
+   * until the workspace's listing names it, which it is read again for. Without it, the listing
+   * read before the cut would make the new folder read as gone, and the narrowing would widen
+   * before the folder it was cut for was ever listed.
+   */
+  const [justCut, setJustCut] = useState<JustCut>();
   const narrow = useCallback(
     (workspace: string, place: Place) => {
       setNarrowings((was) => narrowed(was, workspace, place));
@@ -95,5 +129,88 @@ export function useNarrowings(show: (view: "explorer") => void): {
   const widen = useCallback((workspace: string) => {
     setNarrowings((was) => widened(was, workspace));
   }, []);
-  return { narrowings, setNarrowings, narrow, widen };
+  const newBranch = useCallback(
+    (workspace: string, repo: string, cut: { piece: string; path: string }) => {
+      const place = { workspace, repo, piece: cut.piece };
+      setJustCut({ place, path: cut.path });
+      narrow(workspace, place);
+    },
+    [narrow],
+  );
+  return { narrowings, setNarrowings, narrow, widen, newBranch, justCut, setJustCut };
+}
+
+/**
+ * **What `workspace` is narrowed to, as drawn** (R-376), from its listing `state`: the place while
+ * it stands (`focusStands`) or was just cut, and its folder. Called while rendering, it also
+ * adjusts the state to what the render found, React's way: the just-cut branch stands aside
+ * once listed, and **a narrowing whose folder the answered listing lacks is forgotten** (#1152),
+ * so the record does not put it back at the next launch. Never while the listing is read, never
+ * on a refusal, and never for the branch just cut.
+ */
+export function useNarrowed(
+  held: Pick<ReturnType<typeof useNarrowings>, "narrowings" | "setNarrowings" | "justCut" | "setJustCut">,
+  workspace: string | undefined,
+  state: WorkspaceState,
+): Narrowed {
+  const { narrowings, setNarrowings, justCut, setJustCut } = held;
+  const narrowing = narrowingOf(narrowings, workspace);
+  const cut = justCut !== undefined && narrowing !== undefined && samePlace(justCut.place, narrowing);
+  if (justCut !== undefined && focusStands(state, justCut.place)?.piece !== undefined)
+    setJustCut(undefined);
+  if (narrowing !== undefined && !cut && focusGone(state, narrowing))
+    setNarrowings((was) => widened(was, narrowing.workspace));
+  const place =
+    narrowing !== undefined && (cut || focusStands(state, narrowing) !== undefined)
+      ? narrowing
+      : undefined;
+  const spot = useMemo<Spot | undefined>(() => {
+    if (place === undefined) return undefined;
+    const path =
+      place.piece === null
+        ? state.panels?.paths[place.repo]
+        : (state.pieces[place.repo]?.find((one) => one.piece === place.piece)?.path ??
+          (cut ? justCut?.path : undefined));
+    return path === undefined
+      ? undefined
+      : { repo: place.repo, ...(place.piece === null ? {} : { piece: place.piece }), path };
+  }, [place, cut, justCut, state.panels, state.pieces]);
+  return { place, spot };
+}
+
+/**
+ * **Whether the narrowed folder is gone** (#1152): its repo gone from the workspace, or its
+ * branch folder missing from a listing that answered. A listing still read, or refused, says
+ * nothing of it.
+ */
+export function focusGone(state: WorkspaceState, focus: Place): boolean {
+  const repos = state.panels?.repos;
+  if (repos !== undefined && !repos.includes(focus.repo)) return true;
+  if (focus.piece === null) return false;
+  if (state.piecesRefused[focus.repo] !== undefined) return false;
+  const listed = state.pieces[focus.repo];
+  return listed !== undefined && !listed.some((one) => one.piece === focus.piece);
+}
+
+/**
+ * **Each workspace's narrowing, told to the core when it changes** (R-377), once `ready` (the
+ * record heard, for the views' reason: a value said first would write over the record's). Only
+ * `front`'s feeds the branch watch, as `focus`; `focuses` is every workspace's.
+ */
+export function useNarrowingsSaid(
+  plane: PlaneId,
+  front: string | undefined,
+  narrowings: Narrowings,
+  ready: boolean,
+): void {
+  const lastSaid = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!ready) return;
+    const focus = narrowingOf(narrowings, front) ?? null;
+    const focuses = narrowingsSaid(narrowings);
+    const text = JSON.stringify([focus, focuses]);
+    if (text === lastSaid.current) return;
+    lastSaid.current = text;
+    void commands.windowFocus(plane, focus, focuses).catch(() => undefined);
+  }, [front, narrowings, plane, ready]);
 }
