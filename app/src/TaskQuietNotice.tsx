@@ -10,7 +10,9 @@ import { READS, readAgain, useRead } from "./reads";
  * **A task gone quiet, on its tab** (#1981, D-6): purlis watches each task's last activity, and
  * after a quiet stretch says so here and to the chat that asked (`task-quiet`). The note is
  * purlis's own, made from what the task's hooks were heard say, and **it ends nothing**. It comes
- * down by itself when the task is heard from again, and **Dismiss** puts it away.
+ * down by itself when the task is heard from again, and **Dismiss** puts it away. The core words
+ * the whole line for the person (`purlis_core::silence::Note::in_window`), apart from the note
+ * the chat that asked is given.
  */
 export function TaskQuietNotice({ plane, session }: { plane: PlaneId; session: number }) {
   const quiet = useTaskQuiet(plane, session);
@@ -25,8 +27,7 @@ export function TaskQuietNotice({ plane, session }: { plane: PlaneId; session: n
 
   return (
     <Notice cause={`task-quiet:${session}`} at="pane" label="Quiet" onDismiss={putAway}>
-      purlis notes that {quiet.said}. It is still running: purlis ends nothing for it, and the chat
-      that asked was told too.
+      {quiet.said}
     </Notice>
   );
 }
