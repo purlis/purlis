@@ -332,13 +332,14 @@ pub fn prune(
     let live = asker.live.map(<[piececlaim::Live]>::to_vec);
     // Who is open as the sweep reads it: the live chats' claims and where each open chat
     // stands, so a chat standing in a folder with no claim on it keeps it (A2.4).
+    // Not knowing where chats stand keeps every folder (fail closed).
+    let unknown = asked.stand_at.is_none();
     let stand_at = asked.stand_at.unwrap_or_default().to_vec();
-    // STUB(R-133, review): who stands where not being known is not read yet.
     let open = move || crate::dispatchplace::OpenChats {
         live: live.clone(),
         stand_at: stand_at.clone(),
         unnamed: false,
-        unknown: false,
+        unknown,
         unknown_why: None,
     };
     let ask = |_: &str, repo: &str, branch: &str| asked.forge.ask(repo, branch);

@@ -1445,7 +1445,8 @@ fn removed_by_the_steps(
     }
     if let Some((_, sweep::Removal::Held { by })) = swept.proposed.first() {
         return Err(format!(
-            "'{piece}' was kept: an open chat holds it ({by}). Nothing was removed."
+            "'{piece}' was kept: an open chat holds it ({by}). Close that chat or let it finish, \
+             then remove the folder again. Nothing was removed."
         ));
     }
     // Each line the run failed on names its folder first, as prune says it: the window's
@@ -1453,12 +1454,15 @@ fn removed_by_the_steps(
     let named = format!("{} · {}: ", at.repo, at.piece);
     Err(match failed.last() {
         Some(said) => format!(
-            "'{piece}' was not removed: {}. Nothing was removed.",
+            "'{piece}' was kept: {}.",
             said.strip_prefix(&named)
                 .unwrap_or(said)
                 .trim_end_matches('.')
         ),
-        None => format!("'{piece}' was not removed. Nothing was removed."),
+        None => format!(
+            "'{piece}' was kept: the removal stopped before it took the folder. Try again. \
+             Nothing was removed."
+        ),
     })
 }
 

@@ -8,3 +8,6 @@
   it too. The Remove also checks which chat holds the folder, or stands in it, while it
   takes the folder. It records the removal like the other removals do, and the folder's
   branch stays (#8005, #8020).
+- **A chat's prune keeps a folder another open chat is working in.** It used to see only
+  the folders open chats had claimed, so it could remove a folder a chat was working in
+  without a claim on it.

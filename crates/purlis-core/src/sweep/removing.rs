@@ -532,12 +532,16 @@ fn judged_in_place(
     let checked = broker.in_folder(plane, &one.folder, asked.isolation, &mut || {
         judged = Some(in_place(plane, asked, &one.folder, marked));
     });
-    let unread = |why: String| Some(PruneKept::NotFinished(finished::NotFinished::Unread(why)));
     match (checked, judged) {
         (Ok(()), Some(judged)) => judged,
         (Err(why), _) => unread(why),
         (Ok(()), None) => unread("it could not be judged again before it was removed".to_owned()),
     }
+}
+
+/// Kept, for `why` it could not be read as finished.
+fn unread(why: String) -> Option<PruneKept> {
+    Some(PruneKept::NotFinished(finished::NotFinished::Unread(why)))
 }
 
 /// [`judged_in_place`]'s reading, inside the checked folder.
@@ -548,11 +552,7 @@ fn in_place(
     marked: &Marked,
 ) -> Option<PruneKept> {
     let Folder { ws, repo, piece } = folder;
-    let changed = || {
-        Some(PruneKept::NotFinished(finished::NotFinished::Unread(
-            CHANGED_WHILE_REMOVING.to_owned(),
-        )))
-    };
+    let changed = || unread(CHANGED_WHILE_REMOVING.to_owned());
     let listed = worktree::list(plane, ws, repo).map_err(|why| why.to_string());
     // On the branch it was judged on: a folder switched to another is not the one judged.
     let on = listed
@@ -564,9 +564,7 @@ fn in_place(
         Some(branch) if branch == marked.branch => {}
         Some(_) => return changed(),
         None => {
-            return Some(PruneKept::NotFinished(finished::NotFinished::Unread(
-                format!("git no longer lists {repo} · {piece}"),
-            )));
+            return unread(format!("git no longer lists {repo} · {piece}"));
         }
     }
     if !marked.branch.is_empty() {
@@ -574,9 +572,10 @@ fn in_place(
             Some(tip) if !tip.is_empty() && tip == marked.judged_tip => {}
             Some(_) => return changed(),
             None => {
-                return Some(PruneKept::NotFinished(finished::NotFinished::Unread(
-                    format!("the commit of branch {} could not be read", marked.branch),
-                )));
+                return unread(format!(
+                    "the commit of branch {} could not be read",
+                    marked.branch
+                ));
             }
         }
     }
