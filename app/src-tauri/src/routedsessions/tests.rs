@@ -1780,6 +1780,30 @@ fn a_chat_lost_with_its_runner_leaves_its_record_at_once() {
     assert!(machine.kept().is_empty());
 }
 
+/// **A host that cannot say who is open is told at once, with its cause** (review of #8545):
+/// this machine's host's link is lost while a pool's never answers. Waiting for the pool would
+/// read only that nobody answered in time.
+#[test]
+fn a_host_that_cannot_say_who_is_open_is_told_at_once_with_its_cause() {
+    let (told, heard) = std::sync::mpsc::channel();
+    let one = joined(2, Box::new(move |answer| told.send(answer).expect("heard")));
+    let _the_pool_never_says = one();
+    one()(Err(HostUnknown::LinkLost));
+    assert_eq!(heard.try_recv(), Ok(Err(HostUnknown::LinkLost)));
+}
+
+/// Every host's chats, once each has said.
+#[test]
+fn who_is_open_in_every_host_is_told_once_each_has_said() {
+    let (told, heard) = std::sync::mpsc::channel();
+    let one = joined(2, Box::new(move |answer| told.send(answer).expect("heard")));
+    let (here, pool) = (one(), one());
+    here(Ok(OpenChats::nobody()));
+    assert!(heard.try_recv().is_err(), "the pool has not said yet");
+    pool(Ok(OpenChats::nobody()));
+    assert_eq!(heard.try_recv(), Ok(Ok(OpenChats::nobody())));
+}
+
 /// The end of a put back that took no browser back (#8533), once its let-go has run.
 fn a_put_back_that_took_nothing_back(window: &RoutedSessions) {
     window.close_what_was_not_reattached();

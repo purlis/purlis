@@ -1629,9 +1629,10 @@ impl OneHost {
     }
 }
 
-/// A `local-ui` link to `hosting` over an in-memory stream, whose serving is kept in `serving`.
-async fn a_served_link(
-    hosting: Hosting,
+/// A `local-ui` link to `hosting` over an in-memory stream, whose serving is kept in `serving`:
+/// a test ends the link as a killed host would by aborting it.
+pub(crate) async fn a_served_link<H: session::Host>(
+    hosting: H,
     serving: Arc<Mutex<Vec<tokio::task::AbortHandle>>>,
 ) -> Result<HostLink, String> {
     use purlis_session_protocol::auth::{Credentials, Scope};

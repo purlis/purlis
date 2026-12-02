@@ -396,6 +396,7 @@ fn limits_default_holds_every_number_the_design_fixes() {
             measure_at_once: 2,
             working_tree_reread: 10 * minute,
             readers: 8,
+            host_answer_within: Duration::from_secs(2),
             reserve: 1024 * 1024,
         }
     );
@@ -599,6 +600,7 @@ fn no_limit_literal_outside_limits() {
         "measure_at_once",
         "working_tree_reread",
         "readers",
+        "host_answer_within",
     ];
     let mut files = Vec::new();
     for place in SETTINGS {
