@@ -1170,7 +1170,7 @@ fn a_cancel_after_a_send_has_all_gone_whose_runner_does_not_answer_says_it_may_h
     let not_sent = sent.unwrap_err();
     assert!(not_sent.cancelled, "{not_sent:?}");
     assert!(not_sent.reached, "{not_sent:?}");
-    assert!(not_sent.why.contains("may have taken it"), "{not_sent:?}");
+    says_it_once(&not_sent.said_of("the code", "did not reach the runner"));
     // Its wait is the one it was given after the Cancel: the runner is still taking it.
     assert!(
         ended.duration_since(pressed) < Duration::from_secs(5),
@@ -1213,7 +1213,7 @@ fn a_send_whose_last_byte_goes_as_the_cancel_is_seen_says_the_runner_may_have_ta
 
     let not_sent = cancelled.unwrap_err();
     assert!(not_sent.reached, "{not_sent:?}");
-    assert!(not_sent.why.contains("may have taken it"), "{not_sent:?}");
+    says_it_once(&not_sent.said_of("the code", "did not reach the runner"));
 }
 
 /// A start's send of `bundle`, held as a start's is, on its `code_send` step.
@@ -1269,7 +1269,7 @@ fn a_send_whose_link_ends_after_every_byte_has_gone_says_the_runner_may_have_tak
     assert!(not_sent.reached, "{not_sent:?}");
     assert!(!not_sent.cancelled, "{not_sent:?}");
     assert_eq!(not_sent.cause, Some(Cause::Ended), "{not_sent:?}");
-    assert!(not_sent.why.contains("may have taken it"), "{not_sent:?}");
+    says_it_once(&not_sent.said_of("the code", "did not reach the runner"));
     let line = code_send_line(&logged);
     assert!(line.contains("gave_up"), "{line}");
     assert!(line.contains("cause: ended"), "{line}");
@@ -1313,7 +1313,7 @@ fn a_cancel_after_a_send_has_all_gone_whose_link_then_ends_says_the_runner_may_h
     let not_sent = sent.unwrap_err();
     assert!(not_sent.reached, "{not_sent:?}");
     assert_eq!(not_sent.cause, Some(Cause::Ended), "{not_sent:?}");
-    assert!(not_sent.why.contains("may have taken it"), "{not_sent:?}");
+    says_it_once(&not_sent.said_of("the code", "did not reach the runner"));
     let line = code_send_line(&logged);
     assert!(line.contains("gave_up"), "{line}");
     assert!(line.contains("cause: ended"), "{line}");
@@ -1340,7 +1340,7 @@ fn a_link_that_ends_as_the_answer_after_every_byte_has_gone_says_the_runner_may_
 
     assert!(ended.reached, "{ended:?}");
     assert_eq!(ended.cause, Some(Cause::Ended), "{ended:?}");
-    assert!(ended.why.contains("may have taken it"), "{ended:?}");
+    says_it_once(&ended.said_of("the code", "did not reach the runner"));
 }
 
 /// **A link that ends as the runner's answer before every byte has gone says the send did not
@@ -1399,7 +1399,7 @@ fn a_moves_work_whose_link_ends_after_every_byte_has_gone_says_the_runner_may_ha
     let not_moved = moved.unwrap_err();
     assert!(not_moved.reached, "{not_moved:?}");
     assert_eq!(not_moved.cause, Some(Cause::Ended), "{not_moved:?}");
-    assert!(not_moved.why.contains("may have taken it"), "{not_moved:?}");
+    says_it_once(&not_moved.said_of("the code", "did not reach the runner"));
 }
 
 /// **A moving chat's conversation the runner may have taken is never said as one that did not
@@ -1409,10 +1409,7 @@ fn a_moves_work_whose_link_ends_after_every_byte_has_gone_says_the_runner_may_ha
 fn a_conversation_the_runner_may_have_taken_never_says_it_did_not_move() {
     let reached = NotSent {
         reached: true,
-        ..NotSent::from(
-            "the link is closed, after all of it had gone to the runner, which may have taken it"
-                .to_owned(),
-        )
+        ..NotSent::from("the link is closed".to_owned())
     };
     let short = NotSent::from("the link is closed".to_owned());
 
@@ -1425,4 +1422,98 @@ fn a_conversation_the_runner_may_have_taken_never_says_it_did_not_move() {
         not_moved.contains("did not move to the runner"),
         "{not_moved}"
     );
+}
+
+/// A repository of one commit on `main` at `dir`, for a send of real code.
+fn a_repository(dir: &Path) {
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(dir.join("a.txt"), "a").unwrap();
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &["add", "a.txt"],
+        &["commit", "-q", "-m", "a"],
+    ] {
+        let mut command = std::process::Command::new("git");
+        command
+            .arg("-C")
+            .arg(dir)
+            .args([
+                "-c",
+                "init.templateDir=",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.invalid",
+            ])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+        let out = purlis_core::forklock::output(&mut command).expect("git runs");
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+    }
+}
+
+/// **A start's code whose link ends once every byte has gone never says it did not reach the
+/// runner** (#8550, #8679): [`crate::runnercode::send`] keeps what the host's send said, that
+/// the runner has the whole of it and may have taken it, so nothing between the link and the
+/// start's words loses it.
+#[test]
+fn a_starts_code_whose_link_ends_after_every_byte_has_gone_never_says_it_did_not_reach_it() {
+    let runtime = runtime();
+    let home = tempfile::tempdir().unwrap();
+    let host = TakesAsCancelComes::answering(None);
+    let lines = purlis_host::standin::Lines::default();
+    let link = a_link_moving_code_with(&runtime, home.path(), host.clone(), Some(lines.clone()));
+    let root = home.path().join("project");
+    a_repository(&root);
+    let taking = Arc::clone(&host.taking);
+    let cuts = std::thread::spawn(move || {
+        until("the runner takes the send", || {
+            taking.load(Ordering::SeqCst)
+        });
+        lines.cut();
+    });
+
+    let sent = crate::runnercode::Sent::default();
+    let said = crate::runnercode::send(&link, PROJECT, &root, "", &sent);
+    host.released.store(true, Ordering::SeqCst);
+    host.pressed.store(true, Ordering::SeqCst);
+    cuts.join().unwrap();
+
+    let said = said.unwrap_err();
+    assert!(!said.contains("did not reach"), "{said}");
+    assert!(said.contains("went to the runner whole"), "{said}");
+    says_it_once(&said);
+}
+
+/// That `said`, of a send the runner may have taken, says so once (#8679): that all of it went,
+/// and that the runner may have taken it, each once, as docs/ui-copy.md asks.
+fn says_it_once(said: &str) {
+    assert_eq!(said.matches("may have taken it").count(), 1, "{said}");
+    assert_eq!(
+        said.matches(" went ").count() + said.matches(" gone ").count(),
+        1,
+        "{said}"
+    );
+}
+
+/// **What a send, a move or a conversation the runner may have taken says, it says once**
+/// (#8679): whether its link ended once all of it had gone or the person cancelled then, the
+/// words say it went to the runner whole and may have been taken, and then why, never twice.
+#[test]
+fn a_send_the_runner_may_have_taken_says_so_once() {
+    let ended = ended_after_it_all_went(
+        ended_said("the link is closed".to_owned()),
+        &std::sync::atomic::AtomicBool::new(true),
+    );
+    let cancelled = NotSent::from(Cancelled::AfterItAllWent { waited: None });
+
+    for why in [ended, cancelled] {
+        assert!(why.reached, "{why:?}");
+        says_it_once(&crate::runnercode::not_sent(REPO, &why));
+        says_it_once(&crate::runnercode::not_moved(REPO, &why));
+        says_it_once(&conversation_not_moved(&why));
+    }
 }

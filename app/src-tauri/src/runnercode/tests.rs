@@ -1654,13 +1654,10 @@ fn a_send_ahead_or_a_move_the_runner_may_have_taken_never_says_it_did_not_reach_
     use crate::hostedsessions::NotSent;
     let reached = NotSent {
         reached: true,
-        ..NotSent::from(
-            "the link is closed, after all of it had gone to the runner, which may have taken it"
-                .to_owned(),
-        )
+        ..NotSent::from("the link is closed".to_owned())
     };
 
-    let ahead = crate::runnercode::not_sent_ahead("workspaces/app/web", &reached);
+    let ahead = crate::runnercode::not_sent("workspaces/app/web", &reached);
     let moved = crate::runnercode::not_moved("workspaces/app/web", &reached);
 
     assert!(!ahead.contains("did not reach"), "{ahead}");
@@ -1675,9 +1672,38 @@ fn a_send_ahead_or_a_move_that_came_short_says_it_did_not_reach_the_runner() {
     use crate::hostedsessions::NotSent;
     let short = NotSent::from("the link is closed".to_owned());
 
-    let ahead = crate::runnercode::not_sent_ahead("workspaces/app/web", &short);
+    let ahead = crate::runnercode::not_sent("workspaces/app/web", &short);
     let moved = crate::runnercode::not_moved("workspaces/app/web", &short);
 
     assert!(ahead.contains("did not reach the runner"), "{ahead}");
     assert!(moved.contains("did not move to the runner"), "{moved}");
+}
+
+/// **A send made again whole whose link ends once every byte has gone keeps that the runner may
+/// have taken it** (#8550, #8679): the send that left out what the runner held is refused, the
+/// one made whole all goes and its link ends, and it is the second's word that is kept.
+#[test]
+fn a_send_made_again_whole_keeps_that_the_runner_may_have_taken_it() {
+    use crate::hostedsessions::NotSent;
+    let mut sends = 0;
+
+    let answered: Result<(), NotSent> = super::whole_if_refused(&["0123".to_owned()], |have| {
+        sends += 1;
+        Err(if have.is_empty() {
+            NotSent {
+                reached: true,
+                ..NotSent::from("the link is closed".to_owned())
+            }
+        } else {
+            NotSent {
+                refused: true,
+                ..NotSent::from("a prerequisite is missing".to_owned())
+            }
+        })
+    });
+
+    let not_sent = answered.unwrap_err();
+    assert_eq!(sends, 2);
+    assert!(not_sent.reached, "{not_sent:?}");
+    assert!(!not_sent.refused, "{not_sent:?}");
 }
